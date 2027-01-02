@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Server Center › AI: what is left of your own AI subscriptions, as your computer last said. */
+	/** Server Center › AI and bots: what is left of your own AI subscriptions, as your computer last said. */
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { limitName, limitWindow, loadAiLimits, type AiLimits, type AiLimitWindow } from '$lib/aiLimits';

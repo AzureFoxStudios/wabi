@@ -396,7 +396,7 @@ owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It answers one me
 it may send up to five posts to one message of a person. With an older Wabi server
 `afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
-("Posts on its own" in its settings in Server Center > AI); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
+("Posts on its own" in its settings in Server Center > AI and bots); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.
 
 ### When Wabi tells the AI to wait
@@ -416,14 +416,14 @@ do something else first:
   An AI does not finish, scrap or archive such a card.
 - An AI connected this way has no tool to vote on forum posts. A bot with a key of its own may vote.
 
-The server owner sets both numbers in Server Center > AI.
+The server owner sets both numbers in Server Center > AI and bots.
 
 ### Which rooms it may open
 
 You decide this on the Wabi server, not in the connector. The server owner lets the
 bot into each room, one by one.
 
-The app has a screen for this: Server Center > AI, the **…** in the bot's row. For each room the
+The app has a screen for this: Server Center > AI and bots, the **…** in the bot's row. For each room the
 owner chooses Off, Read only, Can post or Posts on its own
 ([what they mean](AI_CONNECTIONS.md#what-an-ai-may-do-in-a-channel); this table is live since
 28 December 2026). A room that is limited to moderators

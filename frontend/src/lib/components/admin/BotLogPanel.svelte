@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: what one bot did, newest first, for the owner. Read when it is opened; the
+	 * Server Center › AI and bots: what one bot did, newest first, for the owner. Read when it is opened; the
 	 * server decides what a line says about a private chat (botLog.ts). Bots that are switched off
 	 * are in the list too, because their log stays.
 	 */

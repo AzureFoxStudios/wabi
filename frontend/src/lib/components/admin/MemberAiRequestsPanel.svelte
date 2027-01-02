@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: the owner answers members who ask for an AI of their own. The AIs they said
+	 * Server Center › AI and bots: the owner answers members who ask for an AI of their own. The AIs they said
 	 * yes to are in the table of AIs; they are here only while the server cannot read its file with
 	 * them, to pause or retire one all the same. What the list says and what an answer means is
 	 * decided in ownerAiRequests.ts. Only the owner sees this: the server refuses admins.

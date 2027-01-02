@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: whether AIs may answer each other, whether members' AIs may call the
+	 * Server Center › AI and bots: whether AIs may answer each other, whether members' AIs may call the
 	 * server's, and the four limits that end such a conversation. The owner changes them, each part with its own save; admins read them.
 	 */
 	import { onMount, untrack } from 'svelte';

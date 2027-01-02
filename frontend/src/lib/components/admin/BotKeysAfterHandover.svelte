@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: after the server changed hands, the bots whose key the former owner may
+	 * Server Center › AI and bots: after the server changed hands, the bots whose key the former owner may
 	 * still have, each with a button for a new key. Gone when all are renewed or the owner says
 	 * "I know". The server works the list out; what an answer means is in botKeysAfterHandover.ts.
 	 */

@@ -8,7 +8,7 @@ import { currentUser } from './socket';
 import { toast } from './toast';
 
 /** Tells somebody who became the owner, and an owner who comes back, that a former owner may still
- *  have bot keys. The list itself is on Server Center › AI. Returns what stops it. */
+ *  have bot keys. The list itself is on Server Center › AI and bots. Returns what stops it. */
 export function startOldBotKeysNotice(): () => void {
 	let turn = 0;
 	const owned = derived([activeServerUrl, currentUser], ([server, user]) => (user?.highestRole === 'owner' ? server : null));

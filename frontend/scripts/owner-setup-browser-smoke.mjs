@@ -365,7 +365,7 @@ try {
 	await writeFile(aiFile, 'not json');
 	await page.getByRole('button', { name: 'Review set-up choices' }).click();
 	await tab(page, 'bots').click();
-	await panel(page).getByText('They can be reset under Admin › AI.', { exact: false }).waitFor();
+	await panel(page).getByText('They can be reset under Admin › AI and bots.', { exact: false }).waitFor();
 	assert.equal(await setup(page).getByText('The server cannot read its settings file').count(), 0);
 	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 2);
 	await picture(page, 'desktop-9-unreadable-ai-settings');

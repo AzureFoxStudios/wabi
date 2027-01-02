@@ -99,7 +99,7 @@ try {
 		await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
 		await settings.locator('.admin-destination').first().click();
 		const admin = page.locator('.admin-center-stage');
-		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI', exact: true }).click();
+		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI and bots', exact: true }).click();
 		const toggle = admin.getByRole('switch', { name: 'Members may let their own AI into rooms' });
 		await toggle.scrollIntoViewIfNeeded();
 		assert.equal(await toggle.getAttribute('aria-checked'), 'true');

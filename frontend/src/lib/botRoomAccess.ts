@@ -1,5 +1,5 @@
 /**
- * What an AI may do in which room (Server Center › AI, the … of an AI; server owner only).
+ * What an AI may do in which room (Server Center › AI and bots, the … of an AI; server owner only).
  *
  * The rules this file keeps:
  * - What the server lists after a save is the truth. A request that answered "ok", failed or

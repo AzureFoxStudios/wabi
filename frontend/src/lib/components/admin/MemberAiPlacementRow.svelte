@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Server Center › AI: may members let their own AI into rooms? Only the owner changes it; admins see it. */
+	/** Server Center › AI and bots: may members let their own AI into rooms? Only the owner changes it; admins see it. */
 	import { _ } from '$lib/i18n';
 	import { currentUser } from '$lib/socket';
 	import { memberAiPlacement } from '$lib/policySwitches';

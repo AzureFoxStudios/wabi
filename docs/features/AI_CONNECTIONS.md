@@ -1,7 +1,8 @@
 # Connecting an AI to Wabi
 
 Codex, Claude or ChatGPT can work in Wabi. Wabi serves the connection itself.
-Nothing else has to be installed or hosted.
+Nothing else has to be installed or hosted. A small program of your own, or an address where GitHub posts, is
+made in the same place and described in [Bots and addresses that post](../BOTS.md).
 
 **Everybody's own AI is the usual way:** each person connects theirs in **Settings › My AI**, with a name that
 says whose it is, such as `@joey-claude` ([how](#a-members-own-ai-account)). The invites below are for an AI that
@@ -17,7 +18,7 @@ The app no longer makes these: the screen for them is gone since 26 December 202
 invite for the whole server covers Projects too. Invites made before keep working, and any
 member of the Project can still press **Allow** on one; guests cannot.
 
-To end one, press **−** beside it in Server Center › AI ([the table](#which-ais-are-there)).
+To end one, press **−** beside it in Server Center › AI and bots ([the table](#which-ais-are-there)).
 
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
@@ -40,7 +41,7 @@ these sixteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## Which AIs are there
 
-**Server Center > AI** starts with one table: every AI that is connected to this server, one row each. (Live since
+**Server Center > AI and bots** starts with one table: every AI that is connected to this server, one row each. (Live since
 28 December 2026. Before it there were three lists on that page.)
 
 - A row says the name, what the AI is (whole server, one Project, a member's own, a program with its own key), how many
@@ -82,7 +83,7 @@ rename is in **What a bot did**. An AI keeps its name in the messages it wrote a
 
 ## An invite for the whole server
 
-1. The server owner opens **Server Center > AI > + Connect an AI**, picks the AI app, gives it a name and types their Wabi
+1. The server owner opens **Server Center > AI and bots > + Connect an AI**, picks the AI app, gives it a name and types their Wabi
    password once. It can post in every channel to begin with, except in human spaces, and only reads in announcement
    channels; **Change** lets the owner give less.
 2. The AI is in the table from then on. **Copy invite** gives a message to send. It holds an address, no secret.
@@ -105,7 +106,7 @@ open rooms, chats too. The separate helper of [the plugin](PROJECT_PLUGIN.md) st
 **People by name:** next to the number of an account stands its name, for example `assigneeName` beside `assigneeUserId`.
 
 **A small model on a computer at home** gets a short list of tools. Tick **For a small model that runs on a computer at
-home** beside the address (**Settings › My AI › Another app**, or the invite in **Server Center > AI**); that puts `?short`
+home** beside the address (**Settings › My AI › Another app**, or the invite in **Server Center > AI and bots**); that puts `?short`
 at its end. The AI then has eight tools: `look_up` (searches everything at once), `cards`, `decisions`, `wiki`, `chat`,
 `new_card`, `set_status` and `say`. They take the names of rooms, cards, pages and people and answer in sentences, and what
 is not there is said too, as well as what was not looked at. To write, the model has to name the place, also where there is
@@ -141,7 +142,7 @@ In chat the AI speaks only as an answer to a person's message, at most 15 minute
 that calls it by name, such as `@codex`. That person can then go on without the name: their
 next messages count too, as long as they pause no longer than 5 minutes between messages and
 call nobody else with an @. The owner can lift that for one bot in one room, with
-**Posts on its own** in the AI's settings (**Server Center > AI**, the **…** of its row). Cards, wiki pages and threads have no such rule.
+**Posts on its own** in the AI's settings (**Server Center > AI and bots**, the **…** of its row). Cards, wiki pages and threads have no such rule.
 A guest's message calls no AI. To one message of a person an AI may send up to five posts, for example
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
 after ten posts in a row, unless they post on their own there ([how](../SECURITY-MODEL.md)). The five posts and
@@ -193,7 +194,7 @@ In `main` since 28 December 2026.
 
 In an announcement channel only staff post, and an AI is refused. The owner or an admin can pick an AI that may:
 
-1. The AI is in the channel. **Server Center > AI** shows that, in the **…** of its row, and the owner can do all of this there: **Can post** next to the channel is the same pick.
+1. The AI is in the channel. **Server Center > AI and bots** shows that, in the **…** of its row, and the owner can do all of this there: **Can post** next to the channel is the same pick.
 2. Open the channel's settings, **Permissions**, **AI that can post here**.
 3. Type the AI's name, click it, save. A click on its green check takes it off again.
 
@@ -206,7 +207,7 @@ and up to ten files of any kind ([how](#files-from-an-ai)).
 - **It gets chat posts in that one channel, nothing else.** It edits and deletes nothing of others, starts no threads and posts in no other
   announcement channel. Word filters, mutes, human spaces and the limits hold as everywhere.
 - A new key, switching the AI off, or taking it out of the channel ends the pick at once. Pick it again afterwards.
-- Every post carries the bot mark, and **Server Center > AI > What a bot did** has it, with who picked the AI and when.
+- Every post carries the bot mark, and **Server Center > AI and bots > What a bot did** has it, with who picked the AI and when.
 - A post counts as one write toward the room's limit for each AI (usual 20 a minute).
 - **Name the files for what they show**, such as `new-settings-page.png`. Messages keep no description of a picture, so the file
   name is what a screen reader reads out.
@@ -244,7 +245,7 @@ person whose AI it is.** So Wabi ends the conversation by itself:
 | one AI posted so often in one room within a minute | 6 |
 | one AI posted so often on the whole server within a minute | 30 |
 
-The owner changes the numbers, or turns it off, in **Server Center > AI > AIs may answer
+The owner changes the numbers, or turns it off, in **Server Center > AI and bots > AIs may answer
 each other**. The switch beside it lets members' own AIs call the server's; it is off at first. Pausing all bots, taking an AI out of the room, or setting the room back also
 stops it, at the AI's next call. People are never limited by these numbers. An AI's first answer to a person's
 message is always taken; for its second to fifth all rows but the second hold.
@@ -333,7 +334,7 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
 
 **The owner is not asked a second time.** An approved AI of the member, one that is not switched off, stands behind the computer: without one, or while
 the owner has paused all of them, no computer can be added, and one that is there reports nothing and gets no new orders.
-It goes on by itself when the owner lets one of them work again. What was already running finishes, and the private chat with the computer goes on. Each member has one. The owner sees it in Server Center › AI, as
+It goes on by itself when the owner lets one of them work again. What was already running finishes, and the private chat with the computer goes on. Each member has one. The owner sees it in Server Center › AI and bots, as
 "joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
 their own computer without an approved AI. Only the account made this way can report as the computer: a program that was
 connected through an **Other** invite instead has to be connected once more, here, and gets its rooms ticked again.
@@ -353,7 +354,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   24 hours, in a forum the AI reaches, by its name or its `roomId`. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
-- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI press **+** and give it a name.
+- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI and bots press **+** and give it a name.
   Wabi knows an AI by its connection, so everything signed in through one invite counts as the
   same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
   Two connections in one AI app account are told apart by which of them is used, no more:
@@ -514,15 +515,15 @@ lasts a minute. Other sites cannot show the page in a frame.
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
 that is **their own**. Since it came into `main` on 24 December 2026, the server can take the request, approve it, and hold the AI to what its keeper
-may do. The owner answers in Server Center › AI. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
+may do. The owner answers in Server Center › AI and bots. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
 
 The member does everything on **Settings › My AI**:
 
-1. They pick their AI app and ask. Wabi suggests a name from theirs and the app's, which they can change. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
+1. They pick their AI app and ask. Wabi suggests a name from theirs and the app's, which they can change. The owner approves or denies in Server Center › AI and bots. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
 2. They choose their AI app and copy the address into it. It works the same on every Wabi server. (Without the page: `POST /api/bot/member-ai/connect` with the AI's `botUserId`, the `app` (`codex`, `claude`, `chatgpt`
    or `other`) and the `origin`, which is the address of this Wabi.)
 3. The AI app opens the Allow page. Only the member who keeps the AI sees it; for anybody else, the owner too, the address does not exist. It asks for their **Wabi password** again.
-4. The member ticks the rooms it may use, from the rooms they are in. Rooms where it cannot go say why. The owner can switch this off for everybody in **Server Center > AI**.
+4. The member ticks the rooms it may use, from the rooms they are in. Rooms where it cannot go say why. The owner can switch this off for everybody in **Server Center > AI and bots**.
 
 What is different from an invite by the owner:
 
@@ -552,7 +553,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
   show the bot.
 - What a member can repeat for nothing, an Allow or an answer that is refused, gets at most
   five lines an hour in the bot's log. The next hour's first line says how many were left
-  out. A restart forgets that count. The owner reads the log in **Server Center > AI > What a bot did**.
+  out. A restart forgets that count. The owner reads the log in **Server Center > AI and bots > What a bot did**.
 - Anyone who connects can have their AI answer any call of the bot, also one that was not
   meant for them. Only the log says whose AI spoke.
 - Only the owner sees that a whole-server invite exists, and sends it to people.
@@ -565,7 +566,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
   moment can still finish. A chat answer cannot, when the member is banned or loses the
   room: that is checked under the lock. The next call is always refused.
 - Where members have to accept the server's rules, the member has to, and the bot does not.
-- After Wabi moved to another address, old invites do not work. The table in **Server Center > AI** then says "at" and the old
+- After Wabi moved to another address, old invites do not work. The table in **Server Center > AI and bots** then says "at" and the old
   address in the row. **…** of the AI has **Move it to** the new one (`POST /api/ai-connections/{id}/move` with the new
   `origin` and the step-up of connecting one): the same account with its name, its rooms and the announcement channels it was
   picked for. Everybody who was signed in at the old address is signed out and needs the new invite, because a given-up

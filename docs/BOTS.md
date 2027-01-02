@@ -1,70 +1,120 @@
-# Bots
+# Bots and addresses that post
 
-An ordinary bot is a program with a key. The owner makes it in Server Center › AI and bots.
+A **bot** is a program of your own with a key. It hears what is meant for it, and answers. An **address that posts** is for things that only tell you something: GitHub, a build, a thermometer. Both are made by the server owner in **Server Center › AI and bots › Add**, and have a row there with everything else: name, picture, channels, log, a new key or address, and the − that ends them.
 
-## Five calls
+Apps like Claude or ChatGPT come in another way: [AI connections](features/AI_CONNECTIONS.md).
 
-**Make a bot** (owner, password):
+## A bot in two minutes
 
-```http
-POST /api/bot/create
-{"username": "dice"}
+1. **Add › Make a bot.** Give it a name, and the channels it may use. Your password is asked once.
+2. The page shows the key, this once, and a small dice program with your server's address and the key in it. Save it, start it with `node dice.mjs` or `python3 dice.py`, and the page says "It's here."
+3. Write `/roll 2d6` or `@dice 2d6` in one of its channels.
+
+The program is [`examples/bots/dice.mjs`](../examples/bots/dice.mjs), the same in Python is [`dice.py`](../examples/bots/dice.py). Neither needs a package. Change the part that rolls, and it is yours. It can run on any computer that reaches the server; nothing has to be opened in a router.
+
+## The five calls
+
+Every call carries the key: `Authorization: Bot <key>`. Answers are JSON, a refusal has an `error` in plain English. `SERVER` is your Wabi's address.
+
+**1. Who am I, and where?**
+
+```bash
+curl -H "Authorization: Bot $KEY" "$SERVER/api/bot/rooms"
 ```
 
-The answer holds `botToken` once. Later calls use `Authorization: Bot <key>`.
+`bot.username` is its name now, `rooms` are its channels with what it may do there.
 
-**Listen:**
+**2. My commands.** They show up in the list that opens when somebody types `/`, in the channels this bot is in. Sending the list again replaces it.
 
-```http
-GET /api/bot/inbox?after=<cursor>&wait=25
-Authorization: Bot <key>
+```bash
+curl -X PUT -H "Authorization: Bot $KEY" -H "Content-Type: application/json" \
+  -d '{"commands": [{"name": "roll", "description": "roll some dice, like 2d6"}]}' "$SERVER/api/bot/commands"
 ```
 
-The answer comes at once when there is something, otherwise after `wait` seconds (at most 25) with an empty list. The next question carries the cursor. A cursor holds a mark of this start of the server. After a restart an old cursor gives `"fresh": true` and listening begins now.
+**3. What is there for me?** The server answers as soon as there is something, or after `wait` seconds (25 at most) with an empty list. Then ask again, with the `cursor` from the last answer: that also says that the events before it have arrived.
 
-**Register commands:**
-
-```http
-PUT /api/bot/commands
-Authorization: Bot <key>
-{"commands": [{"name": "roll", "description": "roll some dice"}]}
+```bash
+curl -H "Authorization: Bot $KEY" "$SERVER/api/bot/inbox?wait=25&after=$CURSOR"
 ```
 
-**Ask whether it may answer:**
-
-```http
-GET /api/bot/may-answer?channelId=<id>&replyTo=<message>
-Authorization: Bot <key>
+```json
+{
+  "events": [{
+    "kind": "command", "command": "roll", "rest": "2d6",
+    "channelId": "12", "messageId": "3-41", "text": "/roll 2d6",
+    "author": { "id": 1, "name": "mira" }
+  }],
+  "cursor": "k3x9:41",
+  "fresh": false
+}
 ```
 
-**Post:**
+`kind` is `mention`, `reply` or `command`; only a command has `command` and `rest`. Without `after`, or with a cursor from before the server's last start, `fresh` is true and the bot begins to hear from now on.
 
-```http
-POST /api/bot/send-message
-Authorization: Bot <key>
-{"channel_id": "<id>", "content": "4", "replyTo": "<message>"}
+**4. Answer.** `replyTo` is the message that called the bot.
+
+```bash
+curl -X POST -H "Authorization: Bot $KEY" -H "Content-Type: application/json" \
+  -d '{"channel_id": "12", "replyTo": "3-41", "content": "3 + 5 = 8"}' "$SERVER/api/bot/send-message"
+```
+
+**5. May I still answer?** For a bot that thinks for a while. Nothing is sent or counted.
+
+```bash
+curl -H "Authorization: Bot $KEY" "$SERVER/api/bot/may-answer?channelId=12&replyTo=3-41"
 ```
 
 ## What a bot hears
 
-A bot hears messages that @-mention it, answers to its own messages, and its own commands, in channels that are open to it. Nothing else. Never a private chat or a group.
+- A message that calls it with `@`, a reply to one of its own messages, and its own commands, in channels that are open to it.
+- Nothing else. No other message of these channels, no private chat and no group, no channel marked as a human space, nothing from before such a mark was taken away.
+- No guest, and no address that posts, can call a bot. Another bot can, only in a channel marked as an AI space and within the limits for AIs that answer each other.
 
-The inbox keeps the last 200 events or 15 minutes, in memory. What nobody has asked for in 15 minutes goes away. Two programs with the same key: the newer question wins. Text, kind and command are taken from the message as it is when it is handed out.
+Every event is looked at once more when it is handed out. A message that was deleted or hidden meanwhile does not arrive, an edited one arrives as it is now, and a channel that was closed to the bot is closed at once.
 
-A command is a second way to call the bot. `/roll 2d6` is an ordinary message. If two bots share a command, the menu sends `/roll@dice`.
+A command is an ordinary message that everybody in the channel sees. Where two bots have the same command, the list shows both and sends `/roll@dice`.
 
 ## Limits
 
-At most 30 commands. A name is `[a-z0-9_-]{1,32}`. Names the app itself uses are refused. The same rules that decide what an AI may read decide what a bot may hear: the channel, hidden messages, a human space, mute, ban, and the pause of all bots.
+| | |
+|---|---|
+| Waiting events | The last 200, for 15 minutes, in memory. After that, or when the server starts again, they are gone. Nothing is kept for a bot that has not asked for 15 minutes |
+| Programs | One per key. When a second one asks, the first gets `409 Another program is listening with this key` |
+| Commands | 30 per bot. Names of 1 to 32 characters from `a-z 0-9 _ -`, descriptions up to 100. Names the app uses itself, like `/map`, are refused |
+| Answers | To a message that calls it, for 15 minutes, five to the same message at most. A reply without an `@` can be answered when the same person called the bot in the five minutes before; otherwise the bot hears it and may not answer |
+| Posting without a call | Only in channels where the owner set "Posts on its own" |
+| Text | 20,000 characters |
+
+"Pause all bots" in Server Center stops everything here at once. A paused bot gets a refusal and can go on asking until the pause is over.
 
 ## An address that posts
 
-The owner makes an address for one channel. Whoever sends something to it posts there.
+**Add › An address that posts:** a name, a picture, one channel. What is sent to the address appears in that channel. The address holds a secret, and the server shows it once and keeps only a hash of it. Whoever has it can post there, and do nothing else. "New address" makes the old one dead at once.
 
-- `{"text": "…"}`
-- Discord's webhook form: `content`, `username`, `embeds` with title, description, url and fields. Discord's libraries send `payload_json` in a form as soon as a file comes along: the text is taken, the file is left out. The answer is 204 without a body, or 200 with `?wait=true`.
-- GitHub: the same address with `/github`, for push, pull request, issue and release. GitHub sends a form with `payload=…` unless somebody changes it; JSON is taken too.
+```bash
+curl -d '{"text": "The cake is ready"}' "$ADDRESS"
+```
 
-The body is at most 64 kB (GitHub 1 MB). Thirty posts a minute. A wrong or dead address is always 404. An empty text is refused. `@everyone`, roles and people in such a text alert nobody. A link that holds an @ stays as it is. Nothing is fetched because of a post.
+Three forms, told apart by themselves:
 
-See `examples/bots/dice.mjs` and `examples/bots/dice.py`.
+- **Text:** `{"text": "…"}`.
+- **What Discord's webhooks take:** `content`, and `embeds` with title, description, address and fields. Whatever can post to a Discord webhook can post here with the address changed. When a program sends files along, the text is taken and the files are left out. `username` and `avatar_url` are ignored: the post has the name and the picture you gave it. The answer is `204`, or `200` with `?wait=true`.
+- **GitHub:** the same address with `/github` at the end. In a repository under Settings › Webhooks › Add webhook, put it into "Payload URL". Both content types work. Pushes, tags, releases, and opened, closed, reopened and merged pull requests and issues become a line with a link. For everything else GitHub gets its "ok", and nobody has to read it.
+
+| The answer | Means |
+|---|---|
+| `200`, `204` | It is in the channel, or GitHub sent something nobody has to read (`"posted": false`) |
+| `400` | There is no text in it, it is too long for a message, or it is no JSON |
+| `403` | The channel does not take it: a human space, a word filter, or the channel's own rules. The log in Server Center says which |
+| `404` | Wrong or dead address. Always the same words |
+| `413` | More than 64 kB, or 1 MB from GitHub |
+| `429` | More than 30 in a minute. `Retry-After` says how long to wait |
+| `503` | Bots are paused, or the server has trouble. Try later |
+
+An `@name`, `@everyone` or `/command` in such a post calls nobody and alerts nobody. Links stay links, and the server opens none of them because of a post.
+
+## Under the hood
+
+Keys and addresses are kept as hashes, in `bots.json` and `bot_addresses.json` in the server's data folder; commands are in `bot_commands.json`. None of it is in the database, and an older server ignores the two new files. Keys and secrets are in no log. `GET /api/bot/channel-commands` is what the app asks for the `/` list.
+
+Bots made with the API before there was this page go on as they are and have a row in the table too.

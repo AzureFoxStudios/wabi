@@ -69,7 +69,7 @@ try {
 		await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
 		await settings.locator('.admin-destination').first().click();
 		await admin.waitFor();
-		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI', exact: true }).click();
+		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI and bots', exact: true }).click();
 	};
 	let invite;
 	try {
@@ -79,8 +79,9 @@ try {
 		await page.keyboard.press('Enter');
 		await waitForAppShell(page);
 		await openChannels();
-		await panel.getByText('No AI is connected.').waitFor();
+		await panel.getByText('No AI and no bot yet.').waitFor();
 		await page.screenshot({ path: `${shots}/1-empty.png` });
+		await panel.getByRole('button', { name: 'Add', exact: true }).click();
 		await panel.getByRole('button', { name: 'Connect an AI' }).click();
 		await panel.getByRole('button', { name: 'Codex', exact: true }).click();
 		await panel.locator('summary').click();
@@ -252,6 +253,7 @@ try {
 	assert.equal(await fits(page), true);
 	await panel.screenshot({ path: `${shots}/7-phone.png` });
 	await openSettings();
+	await panel.getByRole('button', { name: 'Add', exact: true }).click();
 	await panel.getByRole('button', { name: 'Connect an AI' }).click();
 	await panel.getByText(/^Every channel \(\d+\)/).waitFor();
 	await panel.screenshot({ path: `${shots}/8-phone-form.png` });

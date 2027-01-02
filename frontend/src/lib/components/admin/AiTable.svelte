@@ -181,8 +181,8 @@
 				{#each PICKS as [what, label] (what)}<button type="button" onclick={() => (pick = what)}><b>{$_(label)}</b><small>{$_(`bots.about_${what}`)}</small></button>{/each}
 			</div>
 		{/if}
-		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => (pick = null)} />
-		{:else if adding && pick}<MakeBotForm kind={pick} {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => (pick = null)} />{/if}
+		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => { adding = false; pick = null; }} />
+		{:else if adding && pick}<MakeBotForm kind={pick} {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => { adding = false; pick = null; }} />{/if}
 		{#if !ais.length}
 			{#if !adding}<p>{$_('ai_list.none')}</p>{/if}
 		{:else}

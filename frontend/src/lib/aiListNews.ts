@@ -1,4 +1,4 @@
-/** News about this server's AIs, for the lists in Server Center › AI that are open. */
+/** News about this server's AIs, for the lists in Server Center › AI and bots that are open. */
 const listening = new Set<() => void>();
 
 /** The server says so (`ai-list-changed`), or it may have while the connection was away. */

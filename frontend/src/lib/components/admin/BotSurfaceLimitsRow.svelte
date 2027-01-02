@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: how much AIs write in forums, wikis and on cards. Two numbers under those for
+	 * Server Center › AI and bots: how much AIs write in forums, wikis and on cards. Two numbers under those for
 	 * AIs that answer each other. The owner changes them; admins read them.
 	 */
 	import { onMount, untrack } from 'svelte';

@@ -106,12 +106,15 @@ try {
 	await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
 	await settings.locator('.admin-destination').first().click();
 	await admin.waitFor();
-	await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI', exact: true }).click();
-	await table.getByText('No AI is connected.').waitFor();
+	await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI and bots', exact: true }).click();
+	await table.getByText('No AI and no bot yet.').waitFor();
 	await shot('1-empty');
 
 	// ---- + -------------------------------------------------------------------------------------
-	const add = table.getByRole('button', { name: 'Connect an AI' });
+	const add = { async click() {
+		await table.getByRole('button', { name: 'Add', exact: true }).click();
+		await table.getByRole('button', { name: 'Connect an AI' }).click();
+	} };
 	await add.click();
 	const form = table.locator('form');
 	assert.equal(await form.getByLabel('Name').inputValue(), 'claude');
@@ -250,7 +253,7 @@ try {
 	await answered(end);
 	await question.getByRole('button', { name: 'Disconnect', exact: true }).click();
 	await table.getByText('herald is disconnected.').waitFor();
-	await table.getByText('No AI is connected.').waitFor();
+	await table.getByText('No AI and no bot yet.').waitFor();
 	assert.equal((await claude.rpc('ping')).status, 404);
 	assert.deepEqual((await api('/api/bot/ais', owner.accessToken)).ais, []);
 	ok('− asks once, ends the sign-in at once and takes the row away');

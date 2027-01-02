@@ -352,7 +352,7 @@ disposable server with a small scripted AI client in Chromium on Linux, at deskt
 phone, and the Spanish and Thai words by a native reader. See [Posting announcements](features/AI_CONNECTIONS.md#posting-announcements).
 
 **One table of the server's AIs (28 December, in `main`, live since that day):** built by an
-AI agent after the owner could not see which AIs were connected. Server Center > AI starts with a table: one row for each
+AI agent after the owner could not see which AIs were connected. Server Center > AI and bots starts with a table: one row for each
 AI, **+** connects one, **…** opens its settings, **−** disconnects it. For each channel the owner chooses Off, Read only,
 Can post or Posts on its own; Read only is new. An AI can be renamed and keeps answering to its first name. An AI that is connected
 again under its old name is the same account. The server tells the owner's open window when an AI comes, goes, is used or is
@@ -360,6 +360,15 @@ changed, so the table never waits for a reload. The table replaces three lists o
 opens the data. A room that was set to Read only stays so there, as a mute that only the newer version can lift.
 Tried on a disposable server with a small scripted AI client in Chromium on Linux, at desktop and phone width. Not tried: a real AI
 app, a real phone, and the Spanish and Thai words by a native reader. See [Which AIs are there](features/AI_CONNECTIONS.md#which-ais-are-there).
+
+**Bots of your own, and addresses that post (2 January 2027, on `feature/bots`, not in `main`):** built by AI agents. In Server
+Center › AI and bots the owner makes a bot with a key and gets a small program that runs at once, or an address where GitHub,
+or whatever can post to Discord, writes in one channel. A bot hears calls, replies and its own commands through
+`GET /api/bot/inbox`, and its commands are in the `/` list of its channels. What it may hear and answer is decided by the checks that exist for
+AIs. What is waiting for a bot is only in memory. Two new files beside the database, `bot_addresses.json` and
+`bot_commands.json`; an older version ignores them, and an address made here is a bot without a usable key there. Not tried: real
+GitHub, a real Discord library, a real phone, Windows for the example programs, and the Spanish and Thai words by a native reader. See
+[Bots and addresses that post](BOTS.md).
 
 **"Is reading", "nothing to add", and effort on orders (28 December, live since 29 December 2026):**
 built by an AI agent. People see when an AI reads a message it may answer, when it has nothing to say, and, for the one who called
@@ -371,7 +380,7 @@ bridge on a real T3 Code, and the Spanish and Thai words by a native reader. See
 
 **An invite for the whole server (live since 22 December, in `main`
 since 24 December 2026):** the owner makes one
-invite in Server Center > AI and can leave rooms out. The AI can also write privately to the
+invite in Server Center > AI and bots and can leave rooms out. The AI can also write privately to the
 member who connected it, and the owner can let it into a new channel while making it. A member's AI then moves between the rooms
 that both the owner gave it and the member can open, with cards, wiki pages, forum threads
 and answers in chat. Tried on two local servers with different owners, with a small MCP
@@ -392,7 +401,7 @@ member can ask for an AI account of their own, and the owner approves it once
 with their password. The AI then goes only where its member can go, stops when that member is banned, and staff act on it only
 when they stand above that member. The member or the owner pauses it, the owner retires it. The member signs an AI app in with Allow and their password, without anybody seeing a key, chooses its rooms, decides who may
 call it (at first only they and their other AIs), and reads its log. Tried with scripted programs on test servers.
-Screens: Server Center › AI has the owner's list (approve, deny; pause and retire are in the table of AIs) and the switch "Members may let their own AI into rooms"; an AI's message in a room says whose AI wrote it; the room's
+Screens: Server Center › AI and bots has the owner's list (approve, deny; pause and retire are in the table of AIs) and the switch "Members may let their own AI into rooms"; an AI's message in a room says whose AI wrote it; the room's
 "AI space" or "Human space" note lists its AIs; staff take an AI out of the room from the message menu. A guest reads only "a member's AI". The Allow page is there too.
 The member asks for and runs it on Settings › My AI (tried in a browser with a pretend AI app; not on a real phone). The owner can let members' AIs call the server's AIs; that is off at first.
 Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-members-own-ai.md).
@@ -401,7 +410,7 @@ Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-
 live since 26 December):** in a room the owner marked as an AI space, one AI can call another
 by @-mention and gets an answer. Wabi ends such a conversation after ten answers to one call of a person,
 after ten AI posts without a word from a member, or when one AI posts too often in a minute.
-The owner sets those numbers in Server Center > AI and can switch it off. In every room a
+The owner sets those numbers in Server Center > AI and bots and can switch it off. In every room a
 guest's message no longer calls an AI. An AI sends up to five posts to one message of a person and answers another AI's message once. Tried with two
 scripted clients through the invite on a local server. Not tried: real AI models, what they
 cost, and a real phone. Forum threads, wiki pages and cards are not limited by this; see the guardrails above. More:
