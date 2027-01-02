@@ -431,9 +431,12 @@ pub(crate) fn at_one_moment<T>(path: &Path, work: impl Fn(&Connection) -> Result
 /// kind of connection needs a folder it can write into, and leaves two files in it.
 fn from_outside<T>(path: &Path, look: impl Fn(&Connection) -> Result<T>) -> Result<T> {
     let in_use = || connection::log_of(path).symlink_metadata().is_ok();
+    // A server that stops takes its log away again, but the file is newer then.
+    let file = || path.metadata().ok().map(|file| (file.len(), file.modified().ok()));
+    let before = file();
     if !in_use() {
         let found = connection::open_at_rest(path).and_then(|sql| look(&sql));
-        if !in_use() {
+        if !in_use() && file() == before {
             return found;
         }
         // A server started meanwhile, and can have changed what was being read.
