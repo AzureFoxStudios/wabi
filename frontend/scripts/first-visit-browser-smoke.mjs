@@ -169,7 +169,7 @@ try {
 		assert.equal(left.size, 0, 'the styles were lost');
 		assert.deepEqual(await page.evaluate((styles) => styles.filter((path) => ![...document.styleSheets].some((sheet) => sheet.href?.endsWith(path))), styles), []);
 		await context.close();
-		const privacy = await losing(list.languages.en.app, '/privacy');
+		const privacy = await losing([...list.languages.en.app, ...list.languages.en.later], '/privacy');
 		await privacy.page.locator('h1').first().waitFor();
 		assert.equal(privacy.left.size, 0, 'the text was lost');
 		assert.deepEqual(await rawKeys(privacy.page), [], '/privacy after a lost file');
@@ -205,6 +205,48 @@ try {
 		gone = false;
 		await page.getByRole('button', { name: 'Try again', exact: true }).click();
 		await page.locator(SIGN_IN).waitFor();
+		await context.close();
+	}
+
+	for (const language of ['en', 'th']) { // What the app does not say itself comes behind it: nothing on the screen needs it, and what does waits for it.
+		const { context, page, broken } = await visitor(WIDE, { language });
+		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		const later = new Set([...list.languages.en.later, ...list.languages[language].later]);
+		assert.ok(later.size, 'the page names the second part of a language');
+		let on, lose = false; const line = new Promise((go) => { on = go; });
+		await page.route((url) => later.has(url.pathname), async (route) => { await line; return lose ? route.abort('connectionreset') : route.continue(); });
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).fill('sent before the rest was here');
+		await page.keyboard.press('Enter');
+		const sent = page.locator('.message-list, .messages-container, main').getByText('sent before the rest was here').first();
+		await sent.waitFor();
+		assert.deepEqual(await rawKeys(page), [], `the room, ${language}`);
+		await sent.click({ button: 'right' });
+		await page.locator('[role="menu"]').first().waitFor();
+		assert.deepEqual(await rawKeys(page), [], `the menu of a message, ${language}`);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('Control+k');
+		await page.locator('[role="dialog"]').first().waitFor();
+		assert.deepEqual(await rawKeys(page), [], `search, ${language}`);
+		await page.keyboard.press('Escape');
+		const settings = page.getByRole('tablist').getByRole('tab').filter({ hasText: language === 'en' ? 'About' : '' }).first();
+		const gear = page.locator('.sb-foot-settings:visible').first();
+		await gear.click();
+		await page.waitForTimeout(2500);
+		assert.deepEqual(await rawKeys(page), [], `settings on their way, ${language}`);
+		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-on-their-way-${language}.png` });
+		lose = language === 'en'; // and once they get lost altogether
+		on();
+		if (lose) { await page.waitForTimeout(7000); assert.deepEqual(await rawKeys(page), [], 'settings without their words'); lose = false; }
+		// What lost its words opens with the next press.
+		if (language === 'en') await gear.click();
+		await settings.waitFor();
+		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-here-${language}.png` });
+		assert.deepEqual(await rawKeys(page), [], `settings, ${language}`);
+		assert.deepEqual(broken, []);
 		await context.close();
 	}
 

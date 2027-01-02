@@ -82,7 +82,7 @@ if (env.STATIC_BUILD) {
 
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
 	// Every browser with a service worker reads woff2, so the older font formats stay out of the copy.
-	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
+	const first = [...visit.door, ...visit.app, ...visit.languages.en.app, ...visit.languages.en.later];
 	// The 3D engine, the pictures of the looks and those in What's new stay out as well: they are stored
 	// when somebody uses them.
 	const onDemand = new Set([...changePictures(files), ...openingPictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
