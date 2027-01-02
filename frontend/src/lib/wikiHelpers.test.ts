@@ -4,7 +4,6 @@ import { describe, expect, test } from 'bun:test';
 import {
 	buildWikiTree,
 	canDeleteWikiPage,
-	placeWikiLinks,
 	wikiChildPages,
 	wikiRevisionCaption,
 	extractWikiHeadings,
@@ -16,6 +15,7 @@ import {
 	wikiHighlights,
 	wikiDate,
 	slugifyWikiTitle,
+	drawWikiLinks,
 	mapWikiLinks,
 	wikiBacklinks,
 	wikiLead,
@@ -26,6 +26,7 @@ import {
 	wikiReadingOrder,
 	wikiWantedPages,
 } from './wikiHelpers';
+import { COVER } from './hiddenWords';
 import type { WikiPage } from './wikiStore';
 import { afterWikiEdit, sourceMarkdown, wikiChanges, wikiSourceUrl } from './wikiEvidence';
 import {
@@ -149,6 +150,26 @@ describe('finding the way through a wiki', () => {
 		const body = 'See [[Opening]] and [[closing | the evening]].\n\n`[[not this]]`\n\n```\n[[nor this]]\n```\n\n[[opening]]';
 		expect(wikiLinkTitles(body)).toEqual(['Opening', 'closing']);
 		expect(mapWikiLinks(body, (title, label) => `<${label ?? title}>`)).toContain('See <Opening> and <the evening>.\n\n`[[not this]]`');
+	});
+
+	test('a link between hidden marks is told nowhere else, and its words are covered where they stand', () => {
+		const body = 'See [[Opening]], ||ask [[Rose]]|| or [[Lamp|the ||key||]].';
+		expect(wikiLinkTitles(body)).toEqual(['Opening', 'Lamp']);
+		expect(wikiWantedPages([at('home', '', { body })]).map((one) => one.title)).toEqual(['Opening', 'Lamp']);
+		expect(wikiBacklinks([at('home', '', { body }), at('rose')], 'rose')).toEqual([]);
+		expect(wikiLead('||Rose|| did it.\n\nThe rest.')).toBe('••• did it. The rest.');
+		const link = (title: string, words: string) => `<a href="#${title}">${words}</a>`;
+		expect(drawWikiLinks('[[Lamp|the ||<key>||]] and [[A & B]]', (staged) => `<p>${staged}</p>`, link)).toBe(`<p><a href="#Lamp">the ${COVER}&lt;key&gt;</span></a> and <a href="#A & B">A &amp; B</a></p>`);
+	});
+
+	test('a link in the words of another link is words, and in a tag it stays as it was written', () => {
+		const link = (title: string, words: string) => `<a href="#${title}">${words}</a>`;
+		const around = (staged: string) => `<a href="https://a.example" title="1 > 0, ${staged}">${COVER}see ${staged}</span></a> ${staged}`;
+		expect(drawWikiLinks('[[Lamp|the ||key||]]', around, link)).toBe(
+			`<a href="https://a.example" title="1 > 0, [[Lamp|the •••]]">${COVER}see the ${COVER}key</span></span></a> <a href="#Lamp">the ${COVER}key</span></a>`);
+		// Somebody who writes such a word in a page keeps it.
+		expect(drawWikiLinks('wabiwikilinkx7x', (staged) => `<p title="${staged}">${staged}</p>`, link)).toBe('<p title="wabiwikilinkx7x">wabiwikilinkx7x</p>');
+		expect(drawWikiLinks('[[Lamp]] wabiwikilinkx0x', (staged) => staged, link)).toBe('<a href="#Lamp">Lamp</a> wabiwikilinkx0x');
 	});
 
 	test('a link finds its page by title, slug or words, and never a page in another script', () => {
@@ -418,14 +439,15 @@ describe('wiki research', () => {
 });
 
 describe('links between pages, put into the finished text', () => {
-	const links = [{ html: '<a href="#wikipage-1" class="wiki-link">Plan &amp; map</a>', written: '[[Plan|Plan & "map"]]' }];
+	const link = (title: string, words: string) => `<a href="#${title}" class="wiki-link">${words}</a>`;
 
 	test('stand where they were written', () => {
-		expect(placeWikiLinks('<p>See wabiwikilinkx0x.</p>', links)).toBe('<p>See <a href="#wikipage-1" class="wiki-link">Plan &amp; map</a>.</p>');
+		expect(drawWikiLinks('See [[Plan|Plan & map]].', (staged) => `<p>${staged}</p>`, link)).toBe('<p>See <a href="#Plan" class="wiki-link">Plan &amp; map</a>.</p>');
 	});
 
 	test('in the address or the title of another link they stay words, and that link stays whole', () => {
-		expect(placeWikiLinks('<p><a href="https://a.example/wabiwikilinkx0x" title="1 > 0 wabiwikilinkx0x">x</a> wabiwikilinkx7x</p>', links))
-			.toBe('<p><a href="https://a.example/[[Plan|Plan &amp; &quot;map&quot;]]" title="1 > 0 [[Plan|Plan &amp; &quot;map&quot;]]">x</a> </p>');
+		const around = (staged: string) => `<p><a href="https://a.example/${staged}" title="1 > 0 ${staged}">x</a></p>`;
+		expect(drawWikiLinks('[[Plan|Plan & "map"]]', around, link))
+			.toBe('<p><a href="https://a.example/[[Plan|Plan &amp; &quot;map&quot;]]" title="1 > 0 [[Plan|Plan &amp; &quot;map&quot;]]">x</a></p>');
 	});
 });

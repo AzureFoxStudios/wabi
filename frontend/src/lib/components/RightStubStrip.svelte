@@ -5,7 +5,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile, focusMode } from '$lib/layoutStoreStates';
 	import { channels, channelUnreadCounts, currentUser } from '$lib/socket';
-	import { activeTransfers, incomingFileOffers } from '$lib/p2pFileTransfer';
+	import { activeTransfers, incomingFileOffers, isOpen as isTransferOpen } from '$lib/fileTransfers';
 	import {
 		canAccessWorkspacePanel,
 		workspacePanelList,
@@ -68,7 +68,8 @@
 		if (seededChannelPanels) return;
 		if (!panelById.has('wiki') || !panelById.has('forum')) return;
 		seededChannelPanels = true;
-		const ids = $layoutStore.stubStrip;
+		// A file that was offered may have put Transfers there first.
+		const ids = $layoutStore.stubStrip.filter((id) => id !== 'transfers');
 		const isLegacyDefault =
 			ids.length === 3 && ids[0] === 'users' && ids[1] === 'dms' && ids[2] === 'notes';
 		if (isLegacyDefault) {
@@ -77,9 +78,7 @@
 		}
 	});
 	const transferOffers = $derived($incomingFileOffers.length);
-	const transfersRunning = $derived(
-		$activeTransfers.filter((t) => t.status !== 'complete' && t.status !== 'cancelled' && t.status !== 'failed').length
-	);
+	const transfersRunning = $derived($activeTransfers.filter(isTransferOpen).length);
 	const transferBadgeCount = $derived(transferOffers + transfersRunning);
 	// The DMs stub carries the same unread total as the sidebar's DMs row.
 	const dmUnread = $derived(

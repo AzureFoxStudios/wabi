@@ -21,9 +21,9 @@ describe('who may offer a file directly', () => {
 		expect(searchSettings('transfer', false)[0]).toMatchObject({ tab: 'privacy', label: locale('en').title });
 	});
 
-	test('a refused offer ends the transfer with the words of the server', () => {
+	test('a refused offer ends the transfer, and says as little about the person as the server does', () => {
 		expect(read('../socketConnectionCore.ts')).toContain("on('p2p-error'");
-		expect(read('../p2pFileTransfer.ts')).toMatch(/handleP2PRefused[\s\S]{0,400}'failed', refusal\.error/);
+		expect(read('../p2pFileTransfer.ts')).toMatch(/handleP2PRefused[\s\S]{0,400}'failed', named\('transfer\.why_refused'/);
 	});
 
 	test('three languages, each in its own words', () => {

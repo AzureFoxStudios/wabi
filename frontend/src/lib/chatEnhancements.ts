@@ -31,10 +31,15 @@ export interface CustomQuotePayload {
 	messageId?: string;
 }
 
+/** A part of a message that the filter covered: where it stood, and how long what stands there now is. */
+export interface FilteredPiece { from: number; to: number; now: number }
+
 export interface ChatFilterResult {
 	hidden: boolean;
 	text: string;
 	matchedTerms: string[];
+	/** What was covered, in order. */
+	pieces: FilteredPiece[];
 }
 
 const CHAT_ALIASES_KEY = 'wabi.chatEnhancements.aliases';
@@ -253,7 +258,7 @@ const wholePieces = (text: string) => [...text.matchAll(WHOLE)]
  * A blocked word stays readable inside a piece that would break without it. "@kai", ":rumor:", "bad.example"
  * or an address, blocked as such, covers itself and every piece it touches; in code it covers only itself.
  */
-function coverOutgoing(text: string, terms: string[], replacement: string): string {
+function coveredOutgoing(text: string, terms: string[]): { from: number; to: number }[] {
 	const pieces = wholePieces(text);
 	const covers = terms.flatMap((term) => [...text.matchAll(new RegExp(escapeRegExp(term), 'gi'))].flatMap(({ 0: found, index }) => {
 		const own = { from: index, to: index + found.length };
@@ -262,71 +267,45 @@ function coverOutgoing(text: string, terms: string[], replacement: string): stri
 		const all = [own, ...touched.filter((piece) => !piece.isCode)];
 		return [{ from: Math.min(...all.map(({ from }) => from)), to: Math.max(...all.map(({ to }) => to)) }];
 	})).sort((a, b) => a.from - b.from);
-	let covered = '';
-	let at = 0;
+	const joined: { from: number; to: number }[] = [];
 	for (const { from, to } of covers) {
-		if (from >= at) covered += text.slice(at, from) + replacement;
-		at = Math.max(at, to);
+		const last = joined[joined.length - 1];
+		if (last && from < last.to) last.to = Math.max(last.to, to);
+		else joined.push({ from, to });
 	}
-	return covered + text.slice(at);
+	return joined;
 }
 
 /** What somebody else wrote: a word you blocked is covered wherever it stands, or "#word" would get past you. */
-const coverIncoming = (text: string, terms: string[], replacement: string): string =>
-	text.replace(new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|'), 'gi'), () => replacement);
+const coveredIncoming = (text: string, terms: string[]): { from: number; to: number }[] =>
+	[...text.matchAll(new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|'), 'gi'))].map(({ 0: found, index }) => ({ from: index, to: index + found.length }));
+
+/** What was picked in a message, a name, a room, a page, as it stands in the words that the filter left: a covered one is none any more. */
+export function pickedAfter<Picked extends { start: number; end: number }>(picked: readonly Picked[], pieces: readonly FilteredPiece[]): Picked[] {
+	return picked.filter(({ start, end }) => !pieces.some(({ from, to }) => from < end && start < to)).map((one) => {
+		const moved = pieces.reduce((sum, { from, to, now }) => (to <= one.start ? sum + now - (to - from) : sum), 0);
+		return moved ? { ...one, start: one.start + moved, end: one.end + moved } : one;
+	});
+}
 
 export function applyChatFilter(
 	text: string,
 	direction: 'incoming' | 'outgoing',
 	settings: ChatFilterSettings = get(chatFilterStore)
 ): ChatFilterResult {
-	if (!settings.enabled) {
-		return {
-			hidden: false,
-			text,
-			matchedTerms: []
-		};
-	}
-
-	if (direction === 'incoming' && !settings.applyToIncoming) {
-		return {
-			hidden: false,
-			text,
-			matchedTerms: []
-		};
-	}
-
-	if (direction === 'outgoing' && !settings.applyToOutgoing) {
-		return {
-			hidden: false,
-			text,
-			matchedTerms: []
-		};
-	}
+	const untouched: ChatFilterResult = { hidden: false, text, matchedTerms: [], pieces: [] };
+	if (!settings.enabled || !(direction === 'incoming' ? settings.applyToIncoming : settings.applyToOutgoing)) return untouched;
 
 	const lowerText = text.toLowerCase();
 	const matchedTerms = settings.terms.filter((term) => lowerText.includes(term));
-	if (matchedTerms.length === 0) {
-		return {
-			hidden: false,
-			text,
-			matchedTerms: []
-		};
-	}
+	if (matchedTerms.length === 0) return untouched;
+	if (settings.mode === 'hide') return { hidden: true, text: '', matchedTerms, pieces: [] };
 
-	if (settings.mode === 'hide') {
-		return {
-			hidden: true,
-			text: '',
-			matchedTerms
-		};
-	}
-
-	return {
-		hidden: false,
-		text: (direction === 'outgoing' ? coverOutgoing : coverIncoming)(text, matchedTerms, settings.replacement),
-		matchedTerms
-	};
+	const pieces = (direction === 'outgoing' ? coveredOutgoing : coveredIncoming)(text, matchedTerms)
+		.map((one) => ({ ...one, now: settings.replacement.length }));
+	let covered = '', at = 0;
+	for (const { from, to } of pieces) { covered += text.slice(at, from) + settings.replacement; at = to; }
+	return { hidden: false, text: covered + text.slice(at), matchedTerms, pieces };
 }
 
 export function setCustomQuoteTemplate(template: string): void {

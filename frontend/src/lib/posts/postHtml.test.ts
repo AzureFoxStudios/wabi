@@ -56,3 +56,14 @@ test('nothing in a post gets out of its place: titles, labels, words, names and 
 	}
 	expect(cover).toContain('width="NaN"');
 });
+
+test('hidden words are under a cover wherever they stand, and in no tag', () => {
+	const { body } = renderPost(
+		'# A\n\nIt was ||the butler||, 2*3 ||is 6 and 2*4 is butler||.\n\n- **||Butler||**: ||the butler||\n\n## ||The butler||\n\nhis code:||```js\nbutler || 1\n```||\n\nand the rest',
+		[], 'Open');
+	expect(body.split('<span class="spoiler" data-spoiler="true">')).toHaveLength(7);
+	const left = body.replace(/<span class="spoiler".*?<\/span>/gs, '');
+	expect(left).not.toMatch(/butler|wabi-hidden|\|\|/i);
+	for (const tag of ['<h2></h2>', '<dt></dt>', '<dd><p></p></dd>', '<p>and the rest</p>']) expect(left).toContain(tag);
+	expect(body).not.toMatch(/<p><span class="spoiler" data-spoiler="true"><p/);
+});

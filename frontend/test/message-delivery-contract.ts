@@ -7,6 +7,8 @@ import { connected } from '../src/lib/socketConnectionState';
 import { clearAuthSession, getAuthToken, setAuthToken } from '../src/lib/authSession';
 import { groupMembership } from '../src/lib/groupAccess';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from '../src/lib/messageDelivery';
+import { followUnsentMessages, patience } from '../src/lib/unsentMessages';
+import { toasts } from '../src/lib/toast';
 import { openWabiDB, getWabiDB } from '../src/lib/wabidb';
 import { QueueDB } from '../src/lib/wabidb/queue/db';
 import { drainOutboundQueue } from '../src/lib/wabidb/drain';
@@ -22,7 +24,11 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
   await openWabiDB(); const db = getWabiDB()!; const raw = new QueueDB();
   const ids: string[] = [];
   const queueRow = async (id: string) => (await db.listQueue()).find(action => action.id === id)!;
+  /** The server has it, so nothing of it stays on this device. */
+  const gone = async (id: string) => !await queueRow(id);
   const row = (id: string) => get(channelMessages).general?.find(message => message.clientMessageId === id);
+  /** It left, and nobody knows whether it arrived. */
+  const undecided = (id: string) => row(id)?.deliveryState === 'sending' && row(id)?.deliveryOutcome === 'unknown';
   const send = async (text: string, options = {}) => {
     const result = await sendMessage('general', text, 'text', options);
     assert(result.ok, 'message handoff failed');
@@ -37,6 +43,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
   };
   const emitCount = (id: string, transport = controls.socket()) => transport.sent.filter(([event, payload]: [string, any]) =>
     event === 'message' && payload?.clientMessageId === id).length;
+  const unfollow = followUnsentMessages(); // as the app shell does
   try {
     currentUser.set(controls.owner); channelMessages.set({ general: [] });
     const id = await send('original', { channelId: 'wrong', clientMessageId: 'wrong', text: 'wrong' });
@@ -63,13 +70,24 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
 
     const lost = await send('uncertain');
     const oldHandlers = [...controls.socket().listeners.get('message-accepted')];
+    await until(async () => (await queueRow(lost))?.attemptedAt !== undefined); // kept until the server has it
     controls.socket().disconnect();
-    assert(row(lost)?.deliveryError === UNCONFIRMED_MESSAGE, 'disconnect left online intent sending');
+    assert(undecided(lost), 'disconnect left online intent sending');
     controls.install(); controls.init(); currentUser.set(controls.owner);
     oldHandlers.forEach((handler: any) => handler(receipt(lost)));
-    assert(row(lost)?.deliveryState === 'failed', 'retired socket receipt crossed replacement');
+    assert(undecided(lost), 'retired socket receipt crossed replacement');
     receive('message-accepted', receipt(lost));
     assert(row(lost)?.deliveryState === undefined, 'valid late receipt could not confirm uncertain intent');
+    await until(() => gone(lost));
+
+    // No answer at all, but the room has it: it arrived, and it is not sent again.
+    const shown = await send('shown by the room');
+    controls.socket().disconnect(); controls.install(); controls.init(); currentUser.set(controls.owner);
+    receive('channel-messages', { channelId: 'general', messages: [{ id: 'msg_shown', user: 'Owner', userId: 'user-1', senderStableId: 'user-1',
+      clientMessageId: shown, type: 'text', text: 'shown by the room', timestamp: Date.now() }] });
+    assert(row(shown)?.id === 'msg_shown' && row(shown)?.deliveryState === undefined, 'a message that the room has stayed undecided');
+    await until(() => gone(shown)); await drainOutboundQueue();
+    assert(emitCount(shown) === 0, 'a message that the room has was sent again');
 
     const aba = await send('logout boundary');
     clearAuthSession(); setAuthToken(previous.token); // same-account ABA before old callback resumes
@@ -88,7 +106,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     connected.set(true); await drainOutboundQueue();
     assert(row(offline)?.deliveryState === 'sending', 'queued message did not enter its submitted state');
     receive('message-accepted', receipt(offline));
-    await until(async () => (await queueRow(offlineQueue.id)).status === 'synced');
+    await until(() => gone(offlineQueue.id));
     assert(row(offline)?.deliveryState === undefined, 'accepted offline message stayed pending');
 
     const realm = groupMembership.realm()!;
@@ -109,16 +127,19 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
       ids.push(copy.id); await raw.put(copy.key, copy);
     }
     messageDeliveries.unconfirm(controls.socket(), { channelId: 'general', clientMessageId: 'receipt-queue' });
-    await until(async () => (await queueRow(queuedId)).deliveryOutcome === 'unknown');
+    await drainOutboundQueue(); await db.retryFailed(); await drainOutboundQueue();
+    assert((await queueRow(queuedId)).status === 'pending' && emitCount('receipt-queue') === 1, 'an attempt without an answer was repeated or given up by itself');
+    await db.settleMessageReceipt('general', 'receipt-queue', realm, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown' });
+    assert((await queueRow(queuedId)).deliveryOutcome === 'unknown', 'uncertainty was not recorded');
     receive('message-error', { ...receipt('receipt-queue'), outcome: 'rejected', error: 'Denied before write' });
     await until(async () => (await queueRow(queuedId)).deliveryOutcome === 'rejected');
     receive('message-error', { ...receipt('receipt-queue'), outcome: 'unknown' });
     await new Promise(resolve => setTimeout(resolve, 20));
     assert((await queueRow(queuedId)).error === 'Not sent: Denied before write', 'late uncertainty replaced classified queue result');
     receive('message-accepted', receipt('receipt-queue'));
-    await until(async () => (await queueRow(queuedId)).status === 'synced');
+    await until(() => gone(queuedId));
     await db.settleMessageReceipt('general', 'receipt-queue', realm, { status: 'failed', error: 'late timeout', outcome: 'unknown' });
-    assert((await queueRow(queuedId)).status === 'synced', 'timeout overwrote committed acceptance');
+    assert(await gone(queuedId), 'timeout brought an accepted message back');
     for (const suffix of ['account', 'channel', 'type']) assert((await queueRow(`receipt-${suffix}`)).status === 'pending', 'receipt adopted another queue owner');
 
     // Remove only these isolated collision fixtures before general drain.
@@ -149,7 +170,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
         await until(async () => emitCount(clientId) === 1);
         assert((await queueRow(storedId)).attemptedAt !== undefined, 'post-commit send was not durably claimed');
         receive('message-accepted', receipt(clientId));
-        await until(async () => (await queueRow(storedId)).status === 'synced');
+        await until(() => gone(storedId));
         await drainOutboundQueue();
         assert(emitCount(clientId) === 1, 'post-commit replay duplicated the message');
       } finally {
@@ -177,7 +198,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
         await drainOutboundQueue();
         assert(emitCount(clientId) === 1, 'committed queue intent did not drain during suspended handoff');
         receive('message-accepted', receipt(clientId));
-        await until(async () => (await queueRow(storedId)).status === 'synced');
+        await until(() => gone(storedId));
         assert(row(clientId)?.deliveryState === undefined, 'acceptance did not settle suspended handoff');
         returnGate.release();
         assert((await handoff).ok, 'accepted queue handoff failed');
@@ -196,7 +217,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // from the old epoch must not go out on the new one either.
     {
       await drainOutboundQueue();
-      const clientId = `claim-aba-${crypto.randomUUID()}`;
+      const clientId = `optimistic:claim-aba-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'claim before logout', type: 'text' } }); ids.push(storedId);
       const originalClaim = db.claimMessage; const claimGate = gate();
@@ -234,12 +255,19 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // unclassified permanent failure which discards a later definite rejection.
     {
       await drainOutboundQueue();
-      const clientId = `prior-attempt-${crypto.randomUUID()}`;
+      const clientId = `optimistic:prior-attempt-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'previous attempt', type: 'text' } }); ids.push(storedId);
       assert(await db.claimMessage(storedId), 'prior-attempt fixture could not claim its own record');
       await drainOutboundQueue();
-      assert((await queueRow(storedId)).deliveryOutcome === 'unknown', 'prior-attempt drain did not record classified uncertainty');
+      assert((await queueRow(storedId)).status === 'pending', 'prior attempt was given up before anybody looked for it');
+      // The room is here without it. Now its writer has to decide.
+      const { late } = patience; patience.late = 0;
+      try {
+        receive('channel-messages', { channelId: 'general', messages: [] });
+        await until(async () => (await queueRow(storedId)).deliveryOutcome === 'unknown');
+      } finally { patience.late = late; }
+      assert(row(clientId)?.deliveryState === 'failed' && row(clientId)?.deliveryOutcome === 'unknown', 'prior attempt has no row that says so');
       assert(emitCount(clientId) === 0, 'prior attempt was replayed without server idempotency');
       receive('message-error', { ...receipt(clientId), outcome: 'rejected', error: 'Rejected before write' });
       await until(async () => (await queueRow(storedId)).deliveryOutcome === 'rejected');
@@ -250,7 +278,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // a separate Promise.finally callback would release its in-flight owner.
     {
       await drainOutboundQueue();
-      const clientId = `drain-tail-${crypto.randomUUID()}`;
+      const clientId = `optimistic:drain-tail-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'queued at drain tail', type: 'text' } }); ids.push(storedId);
       const originalList = db.listQueue;
@@ -270,7 +298,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
         await until(async () => emitCount(clientId) === 1);
         await tailDrain;
         receive('message-accepted', receipt(clientId));
-        await until(async () => (await queueRow(storedId)).status === 'synced');
+        await until(() => gone(storedId));
       } finally {
         db.listQueue = originalList;
         await tailDrain?.catch(() => undefined);
@@ -286,11 +314,14 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     assert(controls.socket().sent.filter(([event]: [string]) => event === 'message').length === sentBefore, 'unowned old intent replayed as new account');
 
     setAuthToken(null); connected.set(false);
+    toasts.clear();
     const noOwner = await sendMessage('general', 'guest offline draft');
-    assert(!noOwner.ok, 'unowned offline message reported queued');
-    assert(get(channelMessages).general.at(-1)?.deliveryError?.includes('signed-in account'), 'ownership failure falsely blamed storage');
+    assert(noOwner.ok === false && noOwner.told, 'unowned offline message reported queued');
+    assert(!get(channelMessages).general.some(message => message.text === 'guest offline draft'), 'a message that nobody keeps got a row');
+    assert(toasts.snapshot().current?.message.includes('signed in'), 'ownership failure falsely blamed storage');
     return true;
   } finally {
+    unfollow();
     for (const id of ids) await raw.delete(`corechat:${id}`);
     setAuthToken(previous.token); controls.install(); controls.init();
     channelMessages.set(previous.messages); currentUser.set(previous.user);

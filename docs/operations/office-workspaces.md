@@ -1,6 +1,6 @@
 # Documents, Sheets, and Present operations
 
-This guide describes the feature implementation on PR #236. It is not release acceptance evidence. Use the latest checkpoint and exact-commit CI results to determine readiness; a queued test is not a passing test.
+How Documents, Sheets and Present work for whoever runs a server. All three are live and count as a preview: what was tried is in the [project status](../PROJECT_STATUS.md). Documents stays a Markdown editor on purpose, without fonts, sizes or underline; that and the other choices are in the [plan of 16 November 2026](../plans/2026-11-16-office-ux-parity-plan.md).
 
 ## Independent installation and data ownership
 

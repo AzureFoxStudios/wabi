@@ -22,8 +22,11 @@
 	let room: WatchRoomState | null = null;
 	let expanded = false;
 	let overlayEnabled = false;
-	let queued = false;
+	/** Pressed "Queue This Video", and the server has not answered yet. */
+	let asked = false;
 	let seekInput = '0';
+	/** A time somebody typed. The clock leaves it alone until they go there or fold the panel. */
+	let seekTyped = false;
 	let infoMessage = '';
 	let playerHost: HTMLDivElement | null = null;
 	let player: any = null;
@@ -66,6 +69,7 @@
 
 	$: initialVideoId = extractVideoId(url);
 	$: activeVideoId = room?.currentVideoId || initialVideoId;
+	$: queued = placeOf(initialVideoId, room) !== null;
 	$: canPresent = Boolean(socket && room && (room.controlMode === 'open' || !room.presenterUserId || room.presenterUserId === socket.id));
 	$: canManageQueue = Boolean(canPresent && room?.controlMode !== 'vote');
 	$: canModerateQueue = Boolean(canManageQueue);
@@ -78,14 +82,22 @@
 		function actionWord(type: string): string { return type === 'play' ? $_('yt.action_play') : type === 'pause' ? $_('yt.action_pause') : type === 'seek' ? $_('yt.action_seek') : type === 'skip' ? $_('yt.action_skip') : type; }
 		function emitWatch(event: string, payload: Record<string, any> = {}): void { if (!socket || !channelId) return; socket.emit(event, { channelId, ...payload }); }
 	function requestState(): void { emitWatch('watch:get-state'); }
-	function queueThisVideo(): void { if (!initialVideoId) return; emitWatch('watch:add', { url }); queued = true; infoMessage = room?.queueModerated ? $_('yt.queued_pending') : $_('yt.queued_room'); }
+	function queueThisVideo(): void { if (!initialVideoId) return; asked = true; emitWatch('watch:add', { url }); }
+	/** Where the server has a video: waiting for a yes, in the room (queued or playing), or nowhere. */
+	function placeOf(videoId: string | null, state: WatchRoomState | null): 'pending' | 'room' | null {
+		const isIt = (item: QueueItem) => item.videoId === videoId;
+		if (!videoId || !state) return null;
+		if (state.pendingQueue?.some(isIt)) return 'pending';
+		return state.currentVideoId === videoId || state.queue?.some(isIt) ? 'room' : null;
+	}
+	function showPosition(seconds: number): void { if (!seekTyped) seekInput = String(Math.round(seconds)); }
 	function claimPresenter(): void { emitWatch('watch:presenter:set'); }
 	function setMode(mode: 'open' | 'presenter' | 'vote'): void { emitWatch('watch:mode:set', { mode }); }
 	function startVote(actionType: 'play' | 'pause' | 'seek' | 'skip'): void { const payload: Record<string, any> = { actionType }; if (actionType === 'seek') { const positionSec = Number.parseFloat(seekInput); if (!Number.isFinite(positionSec)) return; payload.positionSec = positionSec; } emitWatch('watch:vote:start', payload); }
 	function castVote(approve: boolean): void { emitWatch('watch:vote:cast', { approve }); }
 	function play(): void { if (room?.controlMode === 'vote') { startVote('play'); return; } emitWatch('watch:play', { positionSec: room?.positionSec || 0 }); }
 	function pause(): void { if (room?.controlMode === 'vote') { startVote('pause'); return; } emitWatch('watch:pause', { positionSec: room?.positionSec || 0 }); }
-	function seek(): void { const positionSec = Number.parseFloat(seekInput); if (!Number.isFinite(positionSec)) return; if (room?.controlMode === 'vote') { startVote('seek'); return; } emitWatch('watch:seek', { positionSec }); }
+	function seek(): void { const positionSec = Number.parseFloat(seekInput); if (!Number.isFinite(positionSec)) return; seekTyped = false; if (room?.controlMode === 'vote') { startVote('seek'); return; } emitWatch('watch:seek', { positionSec }); }
 	function skip(): void { if (room?.controlMode === 'vote') { startVote('skip'); return; } emitWatch('watch:skip'); }
 	function queuePlayNow(queueId: string): void { emitWatch('watch:queue:play-now', { queueId }); }
 	function queuePlayNext(queueId: string): void { emitWatch('watch:queue:play-next', { queueId }); }
@@ -135,19 +147,21 @@
 		if (player) { try { const currentId = player.getVideoData?.()?.video_id; if (currentId !== activeVideoId) { applySuppressWindow(); player.loadVideoById?.(activeVideoId); } } catch {} return; }
 		const YT = (window as any).YT;
 		player = new YT.Player(playerHost, { videoId: activeVideoId, playerVars: { rel: 0, modestbranding: 1, playsinline: 1 }, events: { onReady: () => { playerReady = true; if (room) syncPlayer(room); }, onStateChange: onPlayerStateChange } });
+		// Runs as long as this player does, so it is there again when the panel is opened again.
+		localPollTimer = setInterval(() => { if (!playerReady) return; try { const t = Number(player.getCurrentTime?.() || 0); if (Number.isFinite(t)) showPosition(t); } catch {} }, 600);
 	}
-	function destroyPlayer(): void { playerReady = false; if (localPollTimer) { clearInterval(localPollTimer); localPollTimer = null; } if (player?.destroy) { try { player.destroy(); } catch {} } player = null; }
-	function onWatchState(state: WatchRoomState): void { if (!state || state.channelId !== channelId) return; room = state; seekInput = String(Math.round(state.positionSec || 0)); if (expanded) syncPlayer(state); }
+	function destroyPlayer(): void { playerReady = false; seekTyped = false; if (localPollTimer) { clearInterval(localPollTimer); localPollTimer = null; } if (player?.destroy) { try { player.destroy(); } catch {} } player = null; }
+	function onWatchState(state: WatchRoomState): void { if (!state || state.channelId !== channelId) return; room = state; showPosition(state.positionSec || 0); if (expanded) syncPlayer(state); const place = placeOf(initialVideoId, state); if (asked && place) { asked = false; infoMessage = $_(place === 'pending' ? 'yt.queued_pending' : 'yt.queued_room'); } }
 	function onWatchAction(action: { channelId: string; type: string; payload?: Record<string, any> }): void {
 		if (!action || action.channelId !== channelId) return;
 		if (action.type === 'play') { applySuppressWindow(); player?.playVideo?.(); }
 		if (action.type === 'pause') { applySuppressWindow(); player?.pauseVideo?.(); }
-		if (action.type === 'seek' && Number.isFinite(action.payload?.positionSec)) { applySuppressWindow(); player?.seekTo?.(action.payload?.positionSec, true); seekInput = String(Math.round(action.payload?.positionSec || 0)); }
+		if (action.type === 'seek' && Number.isFinite(action.payload?.positionSec)) { applySuppressWindow(); player?.seekTo?.(action.payload?.positionSec, true); showPosition(action.payload?.positionSec || 0); }
 		if (action.type === 'skip') infoMessage = $_('yt.skipped');
 	}
-	function onWatchError(payload: { message?: string }): void { if (payload?.message) infoMessage = payload.message; }
+	function onWatchError(payload: { message?: string }): void { asked = false; if (payload?.message) infoMessage = payload.message; }
 	function onVoteResolved(payload: { channelId: string; passed: boolean; action: { type: string } }): void { if (!payload || payload.channelId !== channelId) return; infoMessage = payload.passed ? $_('yt.vote_passed', { values: { action: actionWord(payload.action.type) } }) : $_('yt.vote_failed', { values: { action: actionWord(payload.action.type) } }); }
-	function onQueuedPending(payload: { channelId: string }): void { if (!payload || payload.channelId !== channelId) return; infoMessage = $_('yt.submitted_approval'); }
+	function onQueuedPending(payload: { channelId: string }): void { if (!payload || payload.channelId !== channelId) return; asked = false; infoMessage = $_('yt.submitted_approval'); }
 
 	onMount(() => {
 		if (!socket) return;
@@ -157,11 +171,11 @@
 		socket.on('watch:vote:resolved', onVoteResolved);
 		socket.on('watch:queued:pending', onQueuedPending);
 		requestState();
-		localPollTimer = setInterval(() => { if (!expanded || !player || !playerReady) return; try { const t = Number(player.getCurrentTime?.() || 0); if (Number.isFinite(t)) seekInput = String(Math.round(t)); } catch {} }, 600);
 		return () => { socket.off('watch:state', onWatchState); socket.off('watch:action', onWatchAction); socket.off('watch:error', onWatchError); socket.off('watch:vote:resolved', onVoteResolved); socket.off('watch:queued:pending', onQueuedPending); };
 	});
 	onDestroy(() => { destroyPlayer(); });
-	$: if (expanded) void mountPlayer(); else destroyPlayer();
+	// The box for the player is there only once the open panel has been drawn.
+	$: if (expanded && playerHost) void mountPlayer(); else if (!expanded) destroyPlayer();
 	$: if (expanded && player && playerReady && activeVideoId) { try { const currentId = player.getVideoData?.()?.video_id; if (currentId !== activeVideoId) { applySuppressWindow(); player.loadVideoById?.(activeVideoId); } } catch {} }
 </script>
 
@@ -183,7 +197,7 @@
 			<button type="button" class="w-btn w-btn--sm" on:click={pause} disabled={!canPresent && room?.controlMode !== 'vote'}><Icon name="pause" />{$_('yt.pause')}</button>
 			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={skip} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('login.wizard.skip')}</button>
 			<span class="watch-seek">
-				<input class="w-field" type="number" min="0" step="1" bind:value={seekInput} placeholder={$_('yt.seek_placeholder')} aria-label={$_('yt.seek_placeholder')} />
+				<input class="w-field" type="number" min="0" step="1" bind:value={seekInput} on:input={() => (seekTyped = true)} on:blur={() => { if (Number.isNaN(Number.parseFloat(seekInput))) seekTyped = false; }} placeholder={$_('yt.seek_placeholder')} aria-label={$_('yt.seek_placeholder')} />
 				<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={seek} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('yt.seek')}</button>
 			</span>
 			<label class="w-choice"><input type="checkbox" class="w-check" bind:checked={overlayEnabled} /><span>{$_('yt.art_overlay')}</span></label>
