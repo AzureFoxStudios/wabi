@@ -359,11 +359,13 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				await new Promise((resolve) => setTimeout(resolve, 100));
 				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
 				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')];
-				const seen = (one) => one.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
+				// While a camera is off its video stays there, hidden and with nothing in it.
+				const video = (one) => [...one.querySelectorAll('video')].find(({ srcObject }) => srcObject);
+				const seen = (one) => video(one)?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
 				await new Promise((resolve) => setTimeout(resolve, 500));
 				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
 					name: text(one, '.name > span, .cstage-person__name'),
-					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
+					...(video(one) ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
 					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
 			}, open),

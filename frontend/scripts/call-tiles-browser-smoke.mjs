@@ -6,19 +6,25 @@ import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const lab = await startCallLab(chromium, { mode: 'auto', talk: true });
-const { step, person, ringing, state, end } = callWalk(lab, 'auto');
+const { step, person, ringing, reconnects, state, end } = callWalk(lab, 'auto');
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** What is on the screen: the room, the call bar, and every tile somebody can see, in the order of the page. */
 const look = (page) => page.evaluate(() => {
 	const rect = (one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x, y, width, height }; };
+	/** How much of the width and of the height of a camera's picture can be seen. */
+	const left = (video) => {
+		if (!video?.videoWidth || getComputedStyle(video).objectFit !== 'cover') return [1, 1];
+		const { clientWidth, clientHeight, videoWidth, videoHeight } = video, scale = Math.max(clientWidth / videoWidth, clientHeight / videoHeight);
+		return [clientWidth / (videoWidth * scale), clientHeight / (videoHeight * scale)].map((part) => Number(part.toFixed(3)));
+	};
 	const room = document.querySelector('.call-tiles'), bar = document.querySelector('.call-dock'), more = room?.querySelector('.more');
 	if (!room || !bar) return null;
 	return {
 		room: rect(room), bar: rect(bar), scrolls: [room, room.closest('.call-stage')].some((one) => one.scrollHeight > one.clientHeight + 1 || one.scrollWidth > one.clientWidth + 1),
 		tiles: [...room.querySelectorAll('.call-tile:not(.hidden)')].map((tile) => ({
 			...rect(tile), id: tile.dataset.tileId, kind: tile.dataset.kind, name: tile.querySelector('.name > span').textContent.trim(), says: tile.querySelector('.press').ariaLabel,
-			picked: tile.querySelector('.press').ariaPressed === 'true', fills: tile.classList.contains('fills')
+			picked: tile.querySelector('.press').ariaPressed === 'true', fills: tile.classList.contains('fills'), left: left(tile.querySelector('video:not([hidden])'))
 		})),
 		more: more && { ...rect(more), says: more.textContent.trim() }
 	};
@@ -37,7 +43,7 @@ const middle = ({ x, y, width, height }) => [x + width / 2, y + height / 2], are
 const near = (a, b, by = 2) => ['x', 'y', 'width', 'height'].every((side) => Math.abs(a[side] - b[side]) <= by);
 const of = ({ tiles }, id) => tiles.find((tile) => tile.id === id);
 
-/** Everybody is in sight: nobody outside the room or under the bar, nobody over somebody else, nothing to scroll, and the room is used. */
+/** Everybody is in sight: nobody outside the room or under the bar, nobody over somebody else, no face cut, nothing to scroll, and the room is used. */
 async function inSight(page, count, why, { used = 0.55, behind = 0 } = {}) {
 	const seen = await calm(page), { room, bar, tiles, more } = seen, all = more ? [...tiles, more] : tiles, about = `${why}: ${JSON.stringify(seen)}`;
 	assert.equal(tiles.length + Number(more?.says.slice(1) ?? 0), count, `so many people, ${about}`);
@@ -46,6 +52,8 @@ async function inSight(page, count, why, { used = 0.55, behind = 0 } = {}) {
 	assert.equal(seen.scrolls, false, `nothing to scroll, ${about}`);
 	for (const [i, a] of all.entries()) {
 		assert.ok(a.width >= 44 && a.height >= 36, `large enough to see, ${about}`);
+		// All cameras here are wide ones. KEEPS_WIDTH and KEEPS_HEIGHT in callTiles.ts.
+		if (a.left) assert.ok(a.left[0] > 0.49 && a.left[1] > 0.69, `of the picture of ${a.name} only ${a.left.join(' by ')} is left, ${about}`);
 		assert.ok(a.x >= room.x - 1 && a.y >= room.y - 1 && a.x + a.width <= room.x + room.width + 1 && a.y + a.height <= room.y + room.height + 1, `${a.name} is inside, ${about}`);
 		for (const b of all.slice(i + 1)) assert.ok(a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1, `${a.name} and ${b.name} do not overlap, ${about}`);
 	}
@@ -147,6 +155,15 @@ try {
 		assert.equal(her.kind, 'person');
 		assert.match(her.says, /^tile_cat, No camera/);
 		assert.ok(area(her) < area(of(seen, bob.stable)) / 3, 'without a picture the tile is small');
+		// A lost line is no end of the call. Leaving is one: the next call begins anew, also right after it.
+		await click(ann.page, bob.stable); await picks(ann.page, [bob.stable], 'in a voice room');
+		await reconnects(ann);
+		await pictures(ann, 2);
+		await picks(ann.page, [bob.stable], 'after the line was lost');
+		await ann.leave(id); await lab.ended(ann);
+		await ann.enter(id); await ann.press('openChannelCallPanel');
+		await pictures(ann, 1); // hers is off now
+		await picks(ann.page, [], 'whoever left begins anew');
 		for (const one of [ann, bob, cat]) await one.leave(id);
 		await lab.ended(ann, bob, cat);
 	});
@@ -262,6 +279,17 @@ try {
 
 	await step('a camera off and on, and somebody who drops out for a moment: the place and the pick stay', async () => {
 		const before = await only(page, cat.stable);
+		await watchVideos(page);
+		// Whether there is ever neither a face nor a picture on her tile.
+		await page.evaluate((id) => {
+			window.__bare = 0;
+			const look = () => {
+				const tile = document.querySelector(`[data-tile-id="${id}"]`);
+				if (tile && !tile.querySelector('.stamp') && !tile.querySelector('video:not([hidden])')?.videoWidth) window.__bare++;
+				window.__looks = requestAnimationFrame(look);
+			};
+			look();
+		}, cat.stable);
 		await cat.camera();
 		await until('cat has no picture', async () => of(await look(page), cat.stable)?.kind === 'person');
 		const off = await inSight(page, 4, 'cat without a camera', { used: 0.5 });
@@ -270,6 +298,8 @@ try {
 		await until('cat has a picture again', async () => of(await look(page), cat.stable)?.kind === 'camera');
 		await pictures(ann, 4);
 		assert.equal(of(await calm(page), cat.stable).picked, true);
+		await videosStayed(page, 4);
+		assert.equal(await page.evaluate(() => { cancelAnimationFrame(window.__looks); return window.__bare; }), 0, 'her face stays until her picture is there');
 		await cat.hangUp(); await lab.ended(cat);
 		await until('cat is gone', async () => !of(await look(page), cat.stable));
 		await inSight(page, 3, 'three are left');
@@ -290,6 +320,7 @@ try {
 		await pictures(ann, 5);
 		const seen = await inSight(page, 5, 'a screen and four people', { used: 0.7 }), others = seen.tiles.filter(({ id }) => id !== screen);
 		assert.ok(area(of(seen, screen)) > 2 * Math.max(...others.map(area)), 'the screen is the biggest');
+		assert.equal(of(seen, screen).says, "tile_bob's Screen", 'nobody picked it, and nobody is told so');
 		const cut = await page.locator(`[data-tile-id="${screen}"] video`).evaluate((video) => ({ fit: getComputedStyle(video).objectFit, shape: video.videoWidth / video.videoHeight, tile: video.clientWidth / video.clientHeight }));
 		assert.equal(cut.fit, 'contain');
 		assert.ok(Math.abs(cut.shape / cut.tile - 1) < 0.08, `nothing around it: ${JSON.stringify(cut)}`);
@@ -297,6 +328,8 @@ try {
 		const picked = await inSight(page, 5, 'dan before the screen', { used: 0.65 });
 		assert.ok(area(of(picked, dan.stable)) > area(of(picked, screen)), 'who was picked goes before the screen');
 		assert.ok(area(of(picked, screen)) > area(of(picked, cat.stable)), 'and the screen before the others');
+		assert.match(of(picked, dan.stable).says, /, biggest$/);
+		assert.equal(of(picked, screen).says, "tile_bob's Screen");
 		await videosStayed(page, 4);
 	}, { fresh: false });
 
@@ -360,21 +393,104 @@ try {
 		await nobody();
 	}, { fresh: false });
 
+	/** As many people as this cannot come for real: they are put on the list of a voice room, some with a painted camera. */
+	const guests = (id, count, cameras) => page.evaluate(async ({ id, count, cameras }) => {
+		const { voiceChannelMembers } = await import('/src/lib/presenceStore.ts'), { wabidbRemoteVideoSessions } = await import('/src/lib/pictureStreams.ts');
+		const own = (list) => list.filter(({ userId }) => !userId.startsWith('user-9000'));
+		window.__canvas ??= Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+		const pen = window.__canvas.getContext('2d'); let hue = 0;
+		window.__drawing ??= setInterval(() => { pen.fillStyle = `hsl(${hue++} 50% 40%)`; pen.fillRect(0, 0, 320, 180); }, 100);
+		wabidbRemoteVideoSessions.update((all) => new Map(all).set(id, new Map(Array.from({ length: cameras }, (_, i) => [`user-9000${i}:camera`, window.__canvas.captureStream(5)]))));
+		voiceChannelMembers.update((rooms) => ({ ...rooms, [id]: [...own(rooms[id] ?? []), ...Array.from({ length: count }, (_, i) => ({ userId: `user-9000${i}`, username: `guest ${i}`, isMuted: false, isListeningOnly: i >= cameras }))] }));
+	}, { id, count, cameras });
+
+	await step('a camera that stands still is noticed, also while somebody else talks', async () => {
+		const { body: { id } } = await lab.api('/channels', { token: ann.account.token, body: { name: 'Still', channel_type: 'voice' } });
+		await nobody();
+		await ann.enter(id); await ann.camera(); await ann.press('openChannelCallPanel');
+		await guests(id, 3, 2); await pictures(ann, 3);
+		const marks = page.evaluate(async () => {
+			const { speakingUsers } = await import('/src/lib/calling.ts'), end = Date.now() + 12_000;
+			clearInterval(window.__drawing); window.__drawing = undefined; // from now on no new picture comes from the two
+			let times = 0;
+			for (let on = true; Date.now() < end; on = !on, times++) { speakingUsers.set(new Set(on ? ['user-90002'] : [])); await new Promise((done) => setTimeout(done, 150)); }
+			return times;
+		});
+		await until('both have a face in place of the last picture', () => page.evaluate(() => [0, 1].every((i) => { const tile = document.querySelector(`[data-tile-id="user-9000${i}"]`); return tile.querySelector('video').hidden && tile.querySelector('.stamp'); })), 10_000);
+		assert.ok(await marks > 40, 'somebody talked all the time');
+		await guests(id, 3, 2); await pictures(ann, 3);
+		await ann.leave(id); await lab.ended(ann);
+	});
+
+	await step('a screen in a LiveKit room: nothing of it comes before View, and Stop ends it', async () => {
+		const { body: { id } } = await lab.api('/channels', { token: ann.account.token, body: { name: 'Relay', channel_type: 'voice' } });
+		await lab.api(`/channels/${id}/join`, { token: bob.account.token, body: {} });
+		await nobody();
+		// No LiveKit server runs here. This is as much of its library as callingLivekit.ts asks for.
+		await page.route(/livekit-client/, (route) => route.fulfill({ contentType: 'text/javascript', body: `
+			export const RoomEvent = new Proxy({}, { get: (_, name) => name });
+			export class Room {
+				remoteParticipants = new Map(); heard = {};
+				localParticipant = { setMicrophoneEnabled: async () => {}, setCameraEnabled: async () => {} };
+				constructor() { window.__livekit = this; }
+				on(what, act) { (this.heard[what] ??= []).push(act); return this; }
+				say(what, ...about) { for (const act of this.heard[what] ?? []) act(...about); }
+				async connect() {} async disconnect() {}
+			}` }));
+		await page.route(/api\/media\/livekit\/token/, (route) => route.fulfill({
+			headers: { 'access-control-allow-origin': route.request().headers().origin ?? '*', 'access-control-allow-credentials': 'true' },
+			json: { url: 'ws://nowhere.invalid', token: 'none', source: 'origin', canPublish: false, canPublishMicrophone: false }
+		}));
+		await ann.enter(id); await bob.enter(id); await bob.camera(); await ann.press('openChannelCallPanel');
+		await pictures(ann, 1);
+		await page.evaluate(async ({ id, bob }) => {
+			await (await import('/src/lib/callingLivekit.ts')).connectLivekitSfu(id, 'tile_ann');
+			const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), pen = canvas.getContext('2d'); let hue = 0;
+			window.__painting = setInterval(() => { pen.fillStyle = `hsl(${hue++} 60% 50%)`; pen.fillRect(0, 0, 640, 360); }, 100);
+			const mediaStreamTrack = canvas.captureStream(10).getVideoTracks()[0], room = window.__livekit, asked = window.__asked = [];
+			const one = { identity: `user:${bob.replace('user-', '')}:signin:a:device:b`, name: 'tile_bob' }, screen = {
+				source: 'screen_share', isSubscribed: false,
+				setSubscribed(wanted) { this.isSubscribed = wanted; asked.push(wanted); if (!wanted) room.say('TrackUnsubscribed', { mediaStreamTrack }, screen, one); }
+			};
+			one.trackPublications = new Map([['screen', screen]]);
+			window.__arrives = () => room.say('TrackSubscribed', { mediaStreamTrack }, screen, one);
+			room.say('ParticipantConnected', one);
+		}, { id, bob: bob.stable });
+		const screen = `${bob.stable}:screen`, tile = page.locator(`[data-tile-id="${screen}"]`), asked = () => page.evaluate(() => window.__asked);
+		const view = tile.getByRole('button', { name: 'View', exact: true }), stop = tile.getByRole('button', { name: 'Stop viewing', exact: true });
+		await until('the screen has a tile', async () => of(await look(page), screen)?.kind === 'screen');
+		await view.waitFor({ timeout: 5_000 });
+		await inSight(page, 3, 'a screen nobody asked for yet', { used: 0.5 });
+		assert.deepEqual(await asked(), [], 'nothing is downloaded');
+		for (const size of [{ width: 320, height: 720 }, { width: 740, height: 360 }, { width: 1280, height: 800 }]) {
+			await page.setViewportSize(size); await calm(page);
+			await view.click({ trial: true }); // it can be pressed: nothing lies over it, and it is not cut off
+		}
+		await view.click();
+		await tile.getByText('Connecting to the screen…').waitFor();
+		assert.equal(await view.isDisabled(), true);
+		await picks(page, [], 'View is no click on the tile');
+		await page.evaluate(() => window.__arrives());
+		await pictures(ann, 2);
+		assert.equal(await view.count(), 0);
+		const [key, dots] = await Promise.all([stop, tile.locator('.thing-dots')].map((one) => one.boundingBox()));
+		assert.ok(key.x + key.width <= dots.x, 'Stop lies beside the dots');
+		await stop.click();
+		await view.waitFor();
+		await pictures(ann, 1);
+		assert.deepEqual(await asked(), [true, false]);
+		await page.evaluate(() => clearInterval(window.__painting));
+		for (const one of [ann, bob]) await one.leave(id);
+		await lab.ended(ann, bob);
+		await page.unroute(/livekit-client/); await page.unroute(/api\/media\/livekit\/token/);
+	});
+
 	await step('a hundred who only listen: four cameras stay in sight, "+n" has all the names, and it stays quick', async () => {
 		const { body: { id } } = await lab.api('/channels', { token: ann.account.token, body: { name: 'Hall', channel_type: 'voice' } });
 		await nobody();
 		await ann.enter(id); await ann.camera(); await ann.press('openChannelCallPanel');
 		await pictures(ann, 1);
-		// As many people as this cannot come for real: they are put on the list of the room, some with a painted camera.
-		const crowd = (count, cameras) => page.evaluate(async ({ id, count, cameras }) => {
-			const { voiceChannelMembers } = await import('/src/lib/presenceStore.ts'), { wabidbRemoteVideoSessions } = await import('/src/lib/pictureStreams.ts');
-			const own = (list) => list.filter(({ userId }) => !userId.startsWith('user-9000'));
-			window.__canvas ??= Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
-			const pen = window.__canvas.getContext('2d'); let hue = 0;
-			window.__drawing ??= setInterval(() => { pen.fillStyle = `hsl(${hue++} 50% 40%)`; pen.fillRect(0, 0, 320, 180); }, 100);
-			wabidbRemoteVideoSessions.update((all) => new Map(all).set(id, new Map(Array.from({ length: cameras }, (_, i) => [`user-9000${i}:camera`, window.__canvas.captureStream(5)]))));
-			voiceChannelMembers.update((rooms) => ({ ...rooms, [id]: [...own(rooms[id] ?? []), ...Array.from({ length: count }, (_, i) => ({ userId: `user-9000${i}`, username: `guest ${i}`, isMuted: false, isListeningOnly: i >= cameras }))] }));
-		}, { id, count, cameras });
+		const crowd = (count, cameras) => guests(id, count, cameras);
 		const session = await page.context().newCDPSession(page);
 		/** The longest time the page did not answer, on a computer as fast as this one and on one a quarter as fast. The best of three: others work on this machine too. */
 		const busy = async (act) => {

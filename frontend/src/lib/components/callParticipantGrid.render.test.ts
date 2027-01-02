@@ -6,6 +6,7 @@ import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 registerSvelteServerPlugin();
 // The whole call engine, for one flag.
 mock.module('$lib/calling', () => ({ isMuted: readable(false) }));
+mock.module('$lib/callingLivekit', () => ({ viewLivekitScreenShare() {}, hideLivekitScreenShare() {} }));
 const troubles = writable(new Map<string, string>()), overServer = writable(new Map<string, MediaStream>());
 const state = { ...await import('$lib/callingVideoState') };
 mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble: troubles, selectedRemoteVideo: overServer }));
@@ -68,6 +69,24 @@ test('a picture that a weak line made small, still or took away says so, one\'s 
 	expect(four).toContain('Weak connection: no picture');
 	expect(screen).toContain('Weak connection<');
 	expect(own).toContain('Weak connection<');
+});
+
+test('a screen in a LiveKit room can be asked for and stopped, and nothing stands for it as if it were black', () => {
+	const marks = { __wabiLivekitShare: true, __wabiLivekitShareOwnerId: 'user-5', __wabiLivekitSharePending: true, __wabiLivekitShareViewing: false };
+	const shared = { ...marks } as unknown as MediaStream, html = () => stage([tile('user-5', { kind: 'screen', stream: shared }), tile('local', { isLocal: true, stream: null })]).split('data-tile-id="user-5:screen"')[1].split('data-tile-id="')[0];
+	const button = (words: string) => new RegExp(`<button[^>]*>${words}</button>`).exec(html())?.[0];
+	expect(button('View')).toBeDefined();
+	expect(button('View')).not.toContain('disabled');
+	expect(html()).toContain('Nothing is downloaded until you open it.');
+	expect(html()).not.toMatch(/<video|class="stamp/);
+	Object.assign(shared, { __wabiLivekitShareViewing: true }); // the same stream goes on standing for it
+	expect(button('View')).toContain('disabled');
+	expect(html()).toContain('Connecting to the screen');
+	Object.assign(shared, { __wabiLivekitSharePending: false });
+	expect(html()).toMatch(/<video(?![^>]* hidden)/);
+	expect(button('View')).toBeUndefined();
+	expect(button('Stop viewing')).toBeDefined();
+	expect(stage([tile('user-5', { kind: 'screen' })])).not.toContain('Stop viewing'); // one that comes by itself
 });
 
 test('in a group: a camera that comes straight from the other computer stays, however weak the way through the server is', () => {

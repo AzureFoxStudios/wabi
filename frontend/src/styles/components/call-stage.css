@@ -1,8 +1,8 @@
 /* ==========================================================================
    CallStage (design contract §8.5, §7.12). Owner (wave 1): w1-call-shell.
    The channel call's stage inside the call shell: a calm audio room of 88px stamps, or, once
-   someone shares a screen or turns a camera on, 16:9 tiles on --w-sink with the people as a
-   compact row; plus the spatial seat map. Role tokens and type tokens only; scoped by .cstage-.
+   someone shares a screen or turns a camera on, everybody as a tile (CallTiles.svelte, with its
+   own styles); plus the spatial seat map. Role tokens and type tokens only; scoped by .cstage-.
    ========================================================================== */
 
 .cstage {

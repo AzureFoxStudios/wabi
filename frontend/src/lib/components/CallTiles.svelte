@@ -35,6 +35,7 @@
 	import { _ } from '$lib/i18n';
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { watchCameraFrames } from '$lib/cameraFrames';
+	import { livekitShareOf } from '$lib/livekitShare';
 	import { inkFor } from '$lib/theme/identity';
 	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
 	import { shapesOf, type CallTile } from '$lib/callTiles';
@@ -44,6 +45,7 @@
 	} from '$lib/callTileOrder';
 	import { callTilePicks } from '$lib/callTilePicks';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
+	import LivekitShareGate from './LivekitShareGate.svelte';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { callThing } from '$lib/context-menu/callThing';
@@ -238,30 +240,50 @@
 	// ---------- a picture ----------
 	/** Cameras from which no new picture has come for a while. */
 	let stills = $state.raw<Record<string, boolean>>({});
-	function watchVideo(node: HTMLVideoElement, { id, kind, isLocal }: ShownTile) {
+	/** Who has a `<video>`. It stays in the tile, hidden, while their camera is off. */
+	const filmed = new Set<string>();
+	type Watched = Pick<ShownTile, 'id' | 'kind' | 'isLocal'>;
+	function watchVideo(node: HTMLVideoElement, tile: Watched) {
+		const { id } = tile;
+		let stop: (() => void) | undefined;
+		const still = (now: boolean) => { if (Boolean(stills[id]) !== now) stills = { ...stills, [id]: now }; };
+		const watch = ({ kind, isLocal }: Watched) => { stop = kind === 'camera' && !isLocal ? watchCameraFrames(node, still) : undefined; };
 		const read = () => {
 			const aspect = aspectOf(node.videoWidth, node.videoHeight, aspects[id]);
 			if (aspect !== (aspects[id] ?? 16 / 9)) aspects = { ...aspects, [id]: aspect };
+			if (node.videoWidth) still(false); // both events come with a new picture
 		};
 		read();
 		node.addEventListener('loadedmetadata', read);
 		node.addEventListener('resize', read);
-		const stop = kind === 'camera' && !isLocal ? watchCameraFrames(node, (still) => { stills = { ...stills, [id]: still }; }) : undefined;
+		filmed.add(id);
+		watch(tile);
 		return {
+			// This comes whenever somebody speaks, and then nothing is different.
+			update(next: Watched) {
+				if (next.kind === tile.kind && next.isLocal === tile.isLocal) return;
+				tile = next;
+				stop?.();
+				watch(next);
+				still(next.kind === 'camera'); // the camera is on again: their face stays until the first picture is there
+			},
 			destroy() {
 				node.removeEventListener('loadedmetadata', read);
 				node.removeEventListener('resize', read);
 				stop?.();
-				stills = { ...stills, [id]: false };
+				filmed.delete(id);
+				still(false);
 			}
 		};
 	}
 
+	/** 1 for the biggest, then 2 and 3, of those this person picked. A screen that is big by itself was not picked. */
+	const rankOf = (id: string): number => (memory.picked.includes(id) ? (places.get(id)?.rank ?? 0) : 0);
 	function wordsFor(tile: ShownTile, said: PictureTrouble | null): string {
 		const kind = tile.kind === 'screen' ? '' : $_(tile.kind === 'camera' ? 'call_tile.camera' : 'call_tile.no_camera');
 		const sound = tile.muted ? $_('call_stage.muted') : tile.listenOnly ? $_('call_stage.listening') : '';
 		const trouble = said ? $_(PICTURE_WORDS[said]) : tile.away ? $_('call_tile.disconnected') : '';
-		const rank = places.get(tile.id)?.rank ?? 0;
+		const rank = rankOf(tile.id);
 		return [tile.name, kind, sound, trouble, rank ? $_(['call_tile.biggest', 'call_tile.second', 'call_tile.third'][Math.min(rank, 3) - 1]) : ''].filter(Boolean).join(', ');
 	}
 
@@ -297,7 +319,9 @@
 		{@const whole = tile.kind === 'screen' || fills || memory.whole.includes(tile.id)}
 		{@const shape = shapesOf({ ...callTileOf(tile), whole })}
 		{@const { said, blank } = cameraShows(tile.trouble ?? null, Boolean(stills[tile.id]), tile.straight ?? null)}
-		{@const picture = tile.kind !== 'person' && tile.stream}
+		{@const share = tile.kind === 'screen' ? livekitShareOf(tile.stream) : null}
+		{@const waits = share !== null && share.state !== 'open'}
+		{@const picture = tile.kind !== 'person' && !waits ? tile.stream : null}
 		{@const draws = presenterOverlayVisible && tile.kind === 'screen'}
 		{@const menu = menuOf(tile)}
 		<div
@@ -319,10 +343,20 @@
 			style:--widest={shape.widest}
 			use:thing={draws ? null : menu}
 		>
-			{#if picture}
-				<video class="tile-video" class:mirror={tile.mirror} class:contain={whole} hidden={blank} autoplay playsinline muted use:bindMediaStream={tile.stream} use:watchVideo={tile}></video>
+			{#if picture || filmed.has(tile.id)}
+				<video
+					class="tile-video"
+					class:mirror={tile.mirror}
+					class:contain={whole}
+					hidden={!picture || blank}
+					autoplay
+					playsinline
+					muted
+					use:bindMediaStream={picture}
+					use:watchVideo={{ id: tile.id, kind: tile.kind, isLocal: tile.isLocal }}
+				></video>
 			{/if}
-			{#if !picture || blank}
+			{#if !waits && (!picture || blank)}
 				<span class="stamp" style={$inkFor(tile.color)}>
 					{#if tile.avatarUrl}<img src={shownUrl(tile.avatarUrl)} alt="" />
 					{:else}<span aria-hidden="true">{tile.initial}</span>{/if}
@@ -358,7 +392,8 @@
 				{#if said}<span class="away">{$_(PICTURE_WORDS[said])}</span>
 				{:else if tile.away}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 			</span>
-			{#if !alone && at?.rank && memory.picked.includes(tile.id)}<span class="rank" aria-hidden="true">{at.rank}</span>{/if}
+			{#if !alone && !fills && rankOf(tile.id)}<span class="rank" aria-hidden="true">{rankOf(tile.id)}</span>{/if}
+			{#if share}<LivekitShareGate {share} />{/if}
 			<span class="corner"><ThingDots thing={menu} always class="w-ibtn w-ibtn--sm" /></span>
 		</div>
 	{/each}
