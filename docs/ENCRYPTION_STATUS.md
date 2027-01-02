@@ -98,7 +98,7 @@ Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No ou
 
 ## Calls
 
-Since 2 January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
+Since January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
 
 Group calls, voice rooms and calls over LiveKit are not encrypted from device to device yet. They are server-readable, like a channel, and nothing there says otherwise.
 
