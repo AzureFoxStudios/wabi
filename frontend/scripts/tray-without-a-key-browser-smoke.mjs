@@ -136,6 +136,15 @@ try {
 	const [opened] = await boxes(), answered = looks.find(({ hasKey }) => hasKey);
 	assert(answered && opened > answered.at, `the box opened before the chat was looked at with the new key: ${opened} ${JSON.stringify(looks)}`);
 	ok('it asks again by itself, gets its key, and opens once the chat was looked at with it');
+
+	// Nobody has handed the new device the key of this chat, and the page was told otherwise (above): what it
+	// knows is wrong, so nothing can be sent.
+	await box.fill('Soup at seven?');
+	await box.press('Enter');
+	await page.getByText('Nothing was sent.').first().waitFor();
+	assert.equal(await box.inputValue(), 'Soup at seven?');
+	assert.equal(await tray.locator('.micro-dm-row').filter({ hasText: 'Soup at seven?' }).count(), 0);
+	ok('what could not be sent still stands in the box');
 } finally {
 	await browser.close();
 	await server.stop();

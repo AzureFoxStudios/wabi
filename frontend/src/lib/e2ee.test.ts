@@ -919,3 +919,27 @@ test('a file sealed for the first account is not given to whoever is signed in b
 	await send();
 	expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'encrypt' }, () => attach())).toEqual(somebodyElse);
 });
+
+// `room`: how many letters still fit, once with this device's own line in the list and once only the bare fact.
+for (const [room, sends] of [[900, true], [300, false]] as const) test(`a full browser, loaded again without a line, still holds the key of a conversation, and ${sends ? 'seals with it' : 'sends nothing where its own line did not fit'}`, async () => {
+	await withItsOwnIdentity(async (mine) => {
+		const { setItem } = localStorage;
+		const others = Array.from({ length: 8 }, (_, n) => ({ ...senderBundle, deviceId: `d_other_${n}` }));
+		localStorage.setItem = (key: string, value: string) => { if (value.length > room) throw new Error('QuotaExceededError'); setItem(key, value); };
+		try {
+			setStatus({ devices: [mine, ...others] });
+			await getE2eeRoomStatus(channel, false);
+			expect(JSON.parse(store.get(statusKey())!).devices.map(({ deviceId }: { deviceId: string }) => deviceId)).toEqual(sends ? [mine.deviceId] : []);
+			roomStatus = noAnswer;
+			// The page is loaded again: only what was written down is left.
+			const again: typeof import('./e2ee') = await import(`./e2ee?again=${room}`);
+			const known = again.storedE2eeRoomStatus(channel)!;
+			expect([known.enabled, again.hasRoomKey(channel, known)]).toEqual([true, true]);
+			// The key of another time, and of another conversation, is none.
+			expect([again.hasRoomKey(channel, { ...known, epoch: 2 }), again.hasRoomKey(`${channel}-other`, known)]).toEqual([false, false]);
+			const sealed = again.encryptMessageForChannel(channel, 'hello', 'text');
+			if (sends) expect((await sealed)?.epoch).toBe(1);
+			else await expect(sealed).rejects.toThrow('Failed to fetch');
+		} finally { localStorage.setItem = setItem; }
+	});
+});

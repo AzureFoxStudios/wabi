@@ -391,11 +391,6 @@ const lists = (status: E2eeRoomStatus, mine: Pick<StoredDeviceIdentity, 'deviceI
 	status.devices.some((device) => device.deviceId === mine.deviceId && !device.revokedAt &&
 		device.encryptionPublicKey === mine.encryptionPublicKey && device.signingPublicKey === mine.signingPublicKey);
 
-/** Whether a conversation's list of devices has this one, with exactly the keys it holds. Without that nothing can be sealed there. */
-export function hasThisDevice(status: E2eeRoomStatus): boolean {
-	try { return lists(status, JSON.parse(safeLocalGet(deviceStorageKey(e2eeClientRealmKey()))!)); } catch { return false; }
-}
-
 /**
  * The identity this device seals and opens with in a conversation. Where the list of its devices has this one, the
  * server has nothing to add: that saves a request for every message, and it works without a line. The server looks
@@ -589,7 +584,11 @@ function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): E2eeRoomSta
 	if (status.enabled && !prior?.enabled && unwritten.has(key)) {
 		// Nothing may say "not encrypted" here after the next start. The bare fact fits where that stood.
 		safeLocalRemove(key);
-		try { safeLocalSet(key, JSON.stringify({ ...status, devices: [], keyEnvelopes: [] })); } catch { /* then the server is asked */ }
+		// With this device's own line in it, if that fits too: then it can go on sealing without a connection.
+		const mine = storedDeviceId(e2eeClientRealmKey());
+		for (const devices of [status.devices.filter(({ deviceId }) => deviceId === mine), []]) {
+			try { safeLocalSet(key, JSON.stringify({ ...status, devices, keyEnvelopes: [] })); break; } catch { /* then the server is asked */ }
+		}
 	}
 	return status;
 }
@@ -858,6 +857,11 @@ async function cachedRoomKey(account: string, channelId: string, epoch: number):
 	const raw = kept(roomKeyStorageKey(account, channelId, epoch));
 	if (!raw) return null;
 	try { return await unwrapLocalBytes(account, JSON.parse(raw)); } catch { return null; }
+}
+
+/** Whether this device holds the key a conversation is sealed with now, as far as it knows. Known without a line. */
+export function hasRoomKey(channelId: string, status: E2eeRoomStatus): boolean {
+	try { return kept(roomKeyStorageKey(e2eeClientRealmKey(), channelId, status.epoch)) !== null; } catch { return false; }
 }
 
 function normalizeMessageUserId(value: string | undefined): number {

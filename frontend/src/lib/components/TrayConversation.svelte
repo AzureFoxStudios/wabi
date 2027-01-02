@@ -17,7 +17,7 @@
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
 	import { cachedE2eeStatus, deviceHasKey, e2eeStatusRevision, ensureE2eeStatus, keyIsNewHere, refreshE2eeStatus, timesToLook, whyNoKeyHere } from '$lib/dm/dmE2eeState';
-	import { hasThisDevice } from '$lib/e2ee';
+	import { hasRoomKey } from '$lib/e2ee';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { inFewWords, type FewWords } from '$lib/inFewWords';
@@ -45,11 +45,12 @@
 	// Who can read this conversation, and whether it can take a message now: the same rules as in the
 	// conversation itself. Until that is known, sending waits.
 	let policy = $derived.by(() => { void $e2eeStatusRevision; return cachedE2eeStatus(id); });
-	// An encrypted one takes a message only where this device has a key that counts there: the list of its devices has it, which is
-	// known without a line too. As long as nobody has said so this stays shut, as it does after a refusal.
+	// An encrypted one takes a message only where this device can seal it: it holds the key of the conversation, which is known
+	// without a line too, or it asked for one of its own and got it. Until then this stays shut, as it does after a refusal.
 	let sealed = $derived(Boolean(policy?.enabled));
 	let refused = $derived(Boolean(whyNoKeyHere($e2eeStatusRevision)));
-	let keyWaits = $derived(Boolean(policy?.enabled) && !refused && (keyIsNewHere(id, $e2eeStatusRevision) || !hasThisDevice(policy!)));
+	let hasKey = $state(false);
+	let keyWaits = $derived(Boolean(policy?.enabled) && !refused && (keyIsNewHere(id, $e2eeStatusRevision) || !(hasKey || hasRoomKey(id, policy!))));
 	let canSend = $derived(!dmSendGate(policy) && !(sealed && refused) && !keyWaits);
 	let channelType = $derived($channels.find((channel) => channel.id === id)?.type || 'dm');
 	// Asked again each time this opens, so a conversation that became ready is not held.
@@ -65,8 +66,9 @@
 		try {
 			const has = await deviceHasKey();
 			unanswered = false;
-			// Looked at once more, and not at `keyWaits`: this device can have begun anew with another key just now.
-			if (has && (keyIsNewHere(id) || !policy || !hasThisDevice(policy))) await refreshE2eeStatus(id);
+			// What was known of the conversation can be from before this key.
+			if (has && keyWaits) await refreshE2eeStatus(id);
+			hasKey = has;
 		} catch (error) {
 			unanswered = true;
 			console.warn('[tray] no answer about the key yet', error);
