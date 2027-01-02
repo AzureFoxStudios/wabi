@@ -47,7 +47,7 @@
 		tiles,
 		presenterOverlayVisible = false,
 		activePresenterOverlayTileId = '',
-		presenterOverlayTool = 'pen' as PresenterOverlayTool,
+		presenterOverlayTool = 'pen',
 		presenterOverlayColor = '',
 		presenterOverlayStrokeWidth = 2,
 		presenterOverlayElementsByTile = {} as Record<string, PresenterOverlayElement[]>,
@@ -78,7 +78,6 @@
 	let moving = $state<string | null>(null);
 	let over = $state<string | null>(null);
 	let namesOpen = $state(false);
-	let focusId = $state<string | null>(null);
 	let videos = $state<Record<string, HTMLVideoElement | undefined>>({});
 
 	let waitPick: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -235,10 +234,7 @@
 		const next = neighbourOf(arrangement.tiles, id, dir[0], dir[1]);
 		if (!next) return;
 		if (event.shiftKey) swap(id, next);
-		else {
-			focusId = next;
-			queueMicrotask(() => roomEl?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(next)}"]`)?.focus());
-		}
+		else queueMicrotask(() => roomEl?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(next)}"]`)?.focus());
 	}
 
 	function watchVideo(id: string, node: HTMLVideoElement) {

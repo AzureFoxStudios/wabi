@@ -70,7 +70,6 @@ export class RecordingVideoComposer {
 	private notes = new Map<string, PictureNote>();
 	private memory: TileMemory = loadMemory('');
 	private lastArrangement: TileArrangement | null = null;
-	private sessionId = '';
 
 	constructor(preset: CallRecordingPresetConfig) {
 		this.width = preset.width;
@@ -96,8 +95,8 @@ export class RecordingVideoComposer {
 	sync(snapshot: CallRecordingSnapshot): void {
 		const { participants, shares } = whoIsInThePicture(snapshot);
 		this.orderedTiles = buildRenderTiles(participants, shares);
-		this.sessionId = snapshot.sessionIds[0] ?? '';
-		this.memory = snapshot.picks ? { ...loadMemory(this.sessionId), picked: snapshot.picks } : loadMemory(this.sessionId);
+		const sessionId = snapshot.sessionIds[0] ?? '';
+		this.memory = snapshot.picks ? { ...loadMemory(sessionId), picked: snapshot.picks } : loadMemory(sessionId);
 		this.notes = new Map(this.orderedTiles.flatMap((tile) => { const note = noteAt(tile, snapshot); return note ? [[tile.id, note] as const] : []; }));
 		this.syncVideoElements();
 	}
