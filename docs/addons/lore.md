@@ -1015,6 +1015,35 @@ wire contract. `.wabi-sync.json` (the link) is committed-adjacent; the
 
 ---
 
+## 14b. A folder in the desktop app, and a server with another address
+
+The app's **Changes** page links a folder to one address, one account and one
+project. The link and the versions of all files it last saw there are in
+`.wabi-workspace/state.json` in the folder; the list of linked folders is in the
+app's own settings.
+
+When the server gets another address, only the address differs. The app then
+compares the folder's list with the project at the new address, as the
+signed-in person:
+
+| What it finds | What happens |
+|---|---|
+| At least half of the files are there in the version the folder knows | It asks whether both addresses are one server. The page offers the folder by itself. |
+| The folder knows no files yet | It asks, and says that it can't check. Only after somebody chose the folder. |
+| Fewer, or another account or project | It is refused, and the folder stays as it is. |
+| The new address doesn't answer | The page says so, and the folder stays as it is. |
+| The link in the folder is broken | It is refused, never taken for a new folder. |
+
+Until somebody says yes, the app opens the folder for nothing but that question.
+Yes keeps what was changed and ticked, writes the new address into
+`state.json` and puts the one from before into `.wabi-workspace/backups`. A
+server that people use at two addresses is asked about at each change.
+
+Matching files show that it is the same project, not who runs the server.
+`wabi-sync` has `link --keep-state` for the same case.
+
+---
+
 ## 15. Known Limitations & Future Work
 
 - **Phase 1 = CLI wrapper.** All Lore ops shell out to the `lore` binary.

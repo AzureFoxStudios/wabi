@@ -12,7 +12,7 @@ on:
       - 'scripts/tests/desktop-host-*.test.mjs'
       - 'frontend/src/lib/*host*'
       - 'frontend/src/lib/*Hosting*'
-      - 'frontend/src/routes/host/**'
+      - 'frontend/src/routes/(app)/host/**'
       - 'frontend/src/routes/join/**'
   workflow_dispatch:
 
