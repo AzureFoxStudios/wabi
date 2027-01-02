@@ -1,7 +1,7 @@
 // Proves that the rehearsal would notice a loss: spoils a copy in every way
 // spoil.mjs knows, opens it with the new version, and wants the comparison to
-// say so each time. What the old version had saved in tables is also in its log,
-// so there the new version has to put it right, and the comparison has to notice
+// say so each time. What an old version with a log had saved in tables is also in that
+// log, so there the new version has to put it right, and the comparison has to notice
 // the same damage after the move. Needs data from an earlier `rehearse.mjs --keep FOLDER`.
 //
 //   node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER [--spoil one,two]
@@ -15,7 +15,7 @@ import { moveTo } from './fill.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { aboutTheMove, argument, copyHome, killAll, start, stop, throwAway, TrialFailed, twoPrograms, workFolder } from './server.mjs';
 import { rehearseOwner } from './owner.mjs';
-import { SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER, SPOILERS_TABLES } from './spoil.mjs';
+import { IN_ONE_OF_TWO, SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER, SPOILERS_TABLES, TO_THE_LOG } from './spoil.mjs';
 import { filesDifferences, inOneFile, rowsFromTheLog, rowsWrittenBy, storedDifferences } from './stored.mjs';
 import { look } from './view.mjs';
 import { load } from './world.mjs';
@@ -23,7 +23,7 @@ import { load } from './world.mjs';
 const [older, newer] = await twoPrograms('Usage: node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER');
 assert.ok(argument('--keep'), 'needs --keep FOLDER with the data of an earlier rehearsal');
 const base = join(argument('--keep'), 'base-full'), root = await workFolder('wabi-spoiled-'), world = await load(base);
-const viewers = ['owner', 'moderator', 'member_01', 'member_03', 'member_25', 'nobody'];
+const viewers = ['owner', 'moderator', 'member_01', 'member_03', 'member_25', 'nobody'], hasALog = !inOneFile(base);
 const whole = await rowsWrittenBy(older, base);
 /** Everything up to the damage has to work. Otherwise a server would get the credit for noticing what nobody did. */
 const prepared = async steps => { try { return await steps(); } catch (error) { throw new TrialFailed(error.message, { cause: error }); } };
@@ -70,8 +70,8 @@ function failed(name, what, error, repaired) {
 }
 const tryOut = async (name, spoil, repaired, moved) => { try { const after = await picture(newer, name, spoil, moved); tell(name, { ...compare(after), what: after.what }, repaired); } catch (error) { failed(name, name, error, repaired); } };
 // One at a time: every copy keeps the address of the first. To be quicker, start this program several times, each with a network of its own (README.md).
-for (const [name, spoil] of chosen(SPOILERS)) await tryOut(name, spoil);
-for (const [name, spoil] of chosen(SPOILERS_TABLES)) { await tryOut(name, spoil, true); await tryOut(name, spoil, false, true); }
+for (const [name, spoil] of chosen(SPOILERS)) if (hasALog || !TO_THE_LOG.includes(name)) await tryOut(name, spoil);
+for (const [name, spoil] of chosen(SPOILERS_TABLES)) { await tryOut(name, spoil, hasALog || IN_ONE_OF_TWO.includes(name)); await tryOut(name, spoil, false, true); }
 
 // What the new version stored: used, stopped, damaged, and started again.
 const later = chosen(SPOILERS_AFTER);
@@ -98,7 +98,7 @@ for (const [name, spoil] of chosen(SPOILERS_OWNER)) for (const moved of [false, 
 	let what = name, isDone = false;
 	const spoilIt = (home, made) => prepared(async () => { what = await spoil(home, made); isDone = true; return what; });
 	await mkdir(folder);
-	try { await rehearseOwner({ root: folder, older, newer, report, moved, say: () => {}, spoil: spoilIt }); tell(name, { what, screens: report.findings.map(({ line }) => line), rows: [], files: [], log: [], move: report.move }, !moved); } catch (error) { failed(name, what, isDone ? error : new TrialFailed(error.message, { cause: error }), !moved); }
+	try { await rehearseOwner({ root: folder, older, newer, report, moved, say: () => {}, spoil: spoilIt }); tell(name, { what, screens: report.findings.map(({ line }) => line), rows: [], files: [], log: [], move: report.move }, hasALog && !moved); } catch (error) { failed(name, what, isDone ? error : new TrialFailed(error.message, { cause: error }), hasALog && !moved); }
 	killAll(); // A check that failed leaves its server running.
 }
 if (bad) { console.error(`${bad} times damage was neither noticed nor put right, or not done at all`); process.exitCode = 1; }

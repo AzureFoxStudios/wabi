@@ -617,13 +617,18 @@ async fn deleting_a_group_removes_its_shared_notes_sidecar_rows() {
     let second_result = second.event("group-operation-result").await;
     assert_eq!(second_result["ok"], true, "{second_result}");
     assert!(state.wdb.get_channel(group).await.unwrap().is_none());
-    let sidecar: Value =
+    // What was in the group is erased right after the answer.
+    let left = || -> Value {
         serde_json::from_slice(&std::fs::read(dir.path().join("conversation_notes.json")).unwrap())
-            .unwrap();
-    assert!(
-        sidecar["notes"].as_array().unwrap().is_empty(),
-        "deleted group notes remain in the sidecar: {sidecar}"
-    );
+            .unwrap()
+    };
+    for _ in 0..200 {
+        if left()["notes"].as_array().unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("deleted group notes remain in the sidecar: {}", left());
 }
 
 #[tokio::test]

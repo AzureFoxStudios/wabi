@@ -73,6 +73,7 @@ mod tests {
     fn it_names_every_page_that_changed() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.sqlite3");
+        crate::store::prepare_sqlite();
         let mut sql = Connection::open(&path).unwrap();
         sql.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;

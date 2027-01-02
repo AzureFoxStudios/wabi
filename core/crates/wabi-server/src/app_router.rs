@@ -1041,8 +1041,13 @@ async fn build_files_are_the_same_for_all(request: Request, next: axum::middlewa
 /// What every Wabi tells the browser, with or without a proxy in front: no guessing at the kind of a
 /// file, and a page of this server stands in no frame of another site. Answers that say it themselves,
 /// stricter, keep their own. `Caddyfile.example` sets more; then the browser follows the stricter one.
+///
+/// A refused file is left out. An app at another address would see a broken line instead of the
+/// refusal; a playing video then tries again and again and never asks for a new link.
 async fn browser_rules(request: Request, next: axum::middleware::Next) -> Response {
+    let of_a_file = request.uri().path().starts_with("/uploads/");
     let mut response = next.run(request).await;
+    let refused_file = of_a_file && !response.status().is_success();
     let headers = response.headers_mut();
     let page = headers
         .get(CONTENT_TYPE)
@@ -1051,7 +1056,9 @@ async fn browser_rules(request: Request, next: axum::middleware::Next) -> Respon
     let mut unless_said = |name: header::HeaderName, value: &'static str| {
         headers.entry(name).or_insert(header::HeaderValue::from_static(value));
     };
-    unless_said(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if !refused_file {
+        unless_said(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    }
     if page {
         unless_said(header::X_FRAME_OPTIONS, "SAMEORIGIN");
         unless_said(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'; base-uri 'self'");

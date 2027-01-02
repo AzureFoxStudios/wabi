@@ -103,9 +103,9 @@ function cameIntoTheDatabase(home, name) {
 	database.close();
 	return !!here;
 }
-/** The files that the server remembers to have had, without those whose content came into the database. */
+/** The files that the server remembers to have had, without those whose content came into the database, and without what it notes about that. */
 export async function rememberedFiles(home) {
-	const { seen, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
+	const { seen, moved: _moved, read: _read, just_made: _justMade, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
 	return JSON.stringify([(seen ?? []).filter(name => !MOVED_FILES.includes(name)).sort(), others]);
 }
 /** The ids of the messages in a STOPPED copy whose end is not the one that the times of their room give them. */
@@ -176,14 +176,16 @@ export function changeMessage(home, { id, room, bothRows }, { author, text } = {
 	const today = database.prepare("select 1 from sqlite_master where name = 'message_rooms'").get();
 	database.close();
 	const stored = /^msg_[0-9a-f]{32}$/.test(id) ? Buffer.from(id.slice(4), 'hex') : id;
-	const [which, value] = today
-		? id ? ['id = ?', stored] : ['n = (select min(n) from messages join message_rooms on no = n >> 34 where message_rooms.id = ?)', room]
-		: id ? ['message_id = ?', id] : ['key = (select min(key) from messages where channel_id = ?)', room];
+	// Of a room the first message, or the first one that has the text which is changed.
+	const has = id || !text ? '' : ` and instr(${today ? 'body, ?' : 'hex(record), hex(?)'})`, value = [id ? (today ? stored : id) : room, ...(has ? [text[0]] : [])];
+	const which = today
+		? id ? 'id = ?' : `n = (select min(n) from messages join message_rooms on no = n >> 34 where message_rooms.id = ?${has})`
+		: id ? 'message_id = ?' : `key = (select min(key) from messages where channel_id = ?${has})`;
 	for (const table of bothRows && !today ? ['messages', 'message_versions'] : ['messages']) {
-		if (author) changeDatabase(home, `update ${table} set ${today ? 'author' : 'author_user_id'} = ? where ${which}`, author, value);
-		else if (text && today) changeDatabase(home, `update ${table} set body = replace(body, ?, ?) where ${which}`, ...text, value);
-		else if (text) changeDatabase(home, `update ${table} set record = unhex(replace(hex(record), hex(?), hex(?))) where ${which}`, ...text, value);
-		else changeDatabase(home, `delete from ${table} where ${which}`, value);
+		if (author) changeDatabase(home, `update ${table} set ${today ? 'author' : 'author_user_id'} = ? where ${which}`, author, ...value);
+		else if (text && today) changeDatabase(home, `update ${table} set body = replace(body, ?, ?) where ${which}`, ...text, ...value);
+		else if (text) changeDatabase(home, `update ${table} set record = unhex(replace(hex(record), hex(?), hex(?))) where ${which}`, ...text, ...value);
+		else changeDatabase(home, `delete from ${table} where ${which}`, ...value);
 	}
 }
 /** Runs one statement on the messages, rooms or members. */

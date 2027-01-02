@@ -130,6 +130,9 @@ async function usedToo() {
 	return more;
 }
 const used = await usedToo();
+// What is about the log of an older OLD. One file has none: there is nothing to read again, and no older files stand beside it.
+const oneFile = inOneFile(base('full')), ofALog = oneFile ? wanted.filter(part => ['snapshot', 'index'].includes(part)) : [];
+if (ofALog.length) { for (const part of ofALog) wanted.splice(wanted.indexOf(part), 1); say(`left out, because the old version has no log: ${ofALog.join(', ')}`); }
 const LARGE_VIEWERS = ['owner', 'member_01', 'guest'];
 for (const [name, value] of Object.entries(world.ids)) if (/refused/i.test(name) && value) say(`the old version refused while filling: ${name}: ${short(value)}`);
 say(`doors not tried, for want of a made-up thing: ${doorsNotTried(world).join(', ')}`);
@@ -285,7 +288,7 @@ if (wanted.includes('snapshot')) {
 if (wanted.includes('back')) {
 	const before = await oldPicture('full');
 	// `--ways clean,chat` takes only those, so that several processes can share them.
-	const WAYS = ['kept', 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
+	const WAYS = [...(oneFile ? [] : ['kept']), 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
 	for (const way of ways) assert.ok(WAYS.includes(way), `--ways knows ${WAYS.join(', ')}; not ${way}`);
 	const goes = (...names) => names.some(name => ways.includes(name));
 	const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
@@ -328,6 +331,7 @@ done
 			},
 			'what --write-older-files prints': async (home, most) => await goBackToTheLog(newer, home, most) <= most
 		};
+		if (oneFile) delete steps['the commands of the runbook'];
 		for (const [title, go] of Object.entries(steps)) {
 			for (let most = 0, done = false; !done; most++) {
 				const left = await copyHome(since, join(root, 'halfway-left'));
@@ -393,9 +397,10 @@ done
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
 		// Every start notes which files it saw, and whoever opens the database first after a hard stop
-		// brings what lies in the journal beside it into the file. Neither changes what is stored.
+		// brings what lies in the journal beside it into the file. Neither changes what is stored. (A
+		// version with a log does not open the file, so after an ordinary stop it has to stay as it is.)
 		let rows;
-		const sameRows = () => rows ??= (async () => more && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length)();
+		const sameRows = () => rows ??= (async () => (more || oneFile) && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length)();
 		const theSame = {
 			'seen_files.json': async () => await rememberedFiles(left) === await rememberedFiles(home),
 			'wabidb/wabi.sqlite3': sameRows,
@@ -420,7 +425,7 @@ done
 		await stop(server);
 		if (accepted) allThere(`back ${title}`, home, accepted);
 		if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
-		await compareStored(`back ${title}`, newer, left, older, home);
+		await compareStored(`back ${title}`, newer, left, older, home, { rows: announcedRows.back });
 
 		// Forward again, as it was left. (Reading changes nothing, so the pictures can be compared.)
 		const again = await copyHome(home, `${home}-forward`);
@@ -430,7 +435,7 @@ done
 		compare(`forward again ${title}`, who, seen, then, announced.update);
 		asPutIn(`forward again ${title}`, who, then, { more });
 		await stop(forward);
-		await compareStored(`forward again ${title}`, newer, left, newer, again);
+		await compareStored(`forward again ${title}`, newer, left, newer, again, { rows: announcedRows.back });
 		if (accepted) allThere(`forward again ${title}`, again, accepted);
 		await throwAway(again);
 

@@ -656,6 +656,7 @@ mod tests {
     use super::*;
 
     fn tables() -> Connection {
+        crate::store::prepare_sqlite();
         let sql = Connection::open_in_memory().unwrap();
         sql.execute_batch(TABLES).unwrap();
         sql
