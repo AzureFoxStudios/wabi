@@ -80,6 +80,18 @@
 .app-container.servers-right .server-rail-container {
 	order: 5;
 }
+/* On the side of the stubs it still keeps the very edge of the window, whatever opens beside it: the strip and its
+   panel stand inside it, and the row (.rail-on) leaves room for all three. */
+.app-container.servers-outside .server-rail-container {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+}
+.app-container.servers-outside.servers-right .server-rail-container {
+	right: 0;
+	left: auto;
+}
 
 .app-container.nav-right .channel-sidebar-container {
 	order: 3;
@@ -116,13 +128,13 @@
    companion makes room beside the stage (no overlap); a peek floats over it. MainLayout sets
    --w-dock-w on .app-container from dockClamp.ts, so a pin never leaves the stage under 600px. */
 .app-container.rail-on {
-	padding-right: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px));
+	padding-right: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px) + var(--w-servers-right, 0px));
 	box-sizing: border-box;
 	transition: padding var(--w-dur-3) var(--w-ease);
 }
 .app-container.rail-on.rail-left {
 	padding-right: 0;
-	padding-left: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px));
+	padding-left: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px) + var(--w-servers-left, 0px));
 }
 .app-container.resizing.rail-on { transition: none; }
 
@@ -132,7 +144,7 @@
 	flex: 0 0 auto;
 	position: fixed;
 	top: 0;
-	right: var(--w-rail-w, 46px);
+	right: calc(var(--w-rail-w, 46px) + var(--w-servers-right, 0px));
 	bottom: 0;
 	z-index: 899; /* below the rail (900) and modal overlays (--z-overlay 1000), above stage content */
 	box-shadow: none;
@@ -142,7 +154,7 @@
 	transition: none;
 }
 
-.right-panel-zone.stub-left { left: var(--w-rail-w, 46px); right: auto; }
+.right-panel-zone.stub-left { left: calc(var(--w-rail-w, 46px) + var(--w-servers-left, 0px)); right: auto; }
 
 /* A stowed pin (no room beside the stage) stays mounted so the panel keeps its own state, but it is
    not drawn and takes no pointer; MainLayout also makes it inert, so nothing in it can be focused or

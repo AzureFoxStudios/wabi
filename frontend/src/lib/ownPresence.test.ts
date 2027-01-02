@@ -1,5 +1,8 @@
 import { expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
+import en from './i18n/locales/en.json';
+import es from './i18n/locales/es.json';
+import th from './i18n/locales/th.json';
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) } });
@@ -22,4 +25,12 @@ test('every place that shows your own status hears of a change made in another o
 	restorePresence();
 	expect(get(ownPresence)).toBe('away');
 	stop();
+});
+
+test('the status that is stored as "busy" has one name, wherever it is read', () => {
+	for (const words of [en, es, th]) {
+		expect(words.main_layout.status_busy).toBe(words.user.status.busy);
+		expect(Object.keys(words.profile_settings)).not.toContain('presence_busy');
+	}
+	expect(en.user.status.busy).toBe('Do not disturb');
 });

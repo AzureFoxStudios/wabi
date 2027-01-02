@@ -34,13 +34,15 @@ export function getViewportRect(): Rect {
 	return { x: 0, y: top, width: window.innerWidth, height: window.innerHeight - top };
 }
 
-/** Where panels may go: the viewport less the stub rail, which is how a panel gets back. */
+/** Where panels may go: the viewport up to the stub rail, which is how a panel gets back. */
 export function getWorkArea(): Rect {
 	const viewport = getViewportRect();
 	const rail = browser ? document.querySelector?.('.rail')?.getBoundingClientRect() : undefined;
 	if (!rail?.width) return viewport;
 	const onLeft = rail.left < viewport.width / 2;
-	return { ...viewport, x: viewport.x + (onLeft ? rail.width : 0), width: viewport.width - rail.width };
+	// The server rail may stand between the stubs and the edge of the window.
+	const from = onLeft ? rail.left + rail.width : viewport.x;
+	return { ...viewport, x: from, width: (onLeft ? viewport.x + viewport.width : rail.left) - from };
 }
 
 const topZ = (list: readonly FloatingPanel[]) => list.reduce((max, panel) => Math.max(max, panel.z), 0);

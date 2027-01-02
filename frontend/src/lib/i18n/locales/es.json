@@ -3435,7 +3435,6 @@
   },
   "profile_settings": {
     "this_community": "esta comunidad",
-    "presence_busy": "Ocupado",
     "default_set": "Esta cuenta ahora es el perfil predeterminado de {brand} en este dispositivo.",
     "import_failed": "La importación no se completó.",
     "copied": "Se copió {fields}.",
@@ -5446,7 +5445,30 @@
     "now_off": "{name} está desactivado.",
     "kind_on": "{on} de {total} activados",
     "always_on": "Siempre activado",
-    "not_in_build": "Desactivado en esta versión"
+    "not_in_build": "Desactivado en esta versión",
+    "options": "Opciones",
+    "show_options": "Mostrar las opciones de {name}",
+    "hide_options": "Ocultar las opciones de {name}",
+    "sheets_summary": "Hojas de cálculo en el centro, junto a tus canales.",
+    "present_summary": "Diapositivas que puedes presentar en una llamada.",
+    "office_loads": "Su editor se carga solo cuando abres {name}.",
+    "office_shares_nothing": "Activarlo no comparte ningún archivo.",
+    "office_other_stays": "{name} se queda como está.",
+    "office_checking": "Comprobando esta versión…",
+    "office_not_in_build": "No viene en esta versión de la app.",
+    "office_on": "Activado en este dispositivo.",
+    "office_off": "Desactivado en este dispositivo."
+  },
+  "addon_kinds": {
+    "chat": "Chat",
+    "spoilers": "Spoilers",
+    "search": "Búsqueda",
+    "navigation": "Navegación",
+    "identity": "Identidad",
+    "notifications": "Notificaciones",
+    "media": "Multimedia",
+    "appearance": "Apariencia",
+    "utilities": "Utilidades"
   },
   "live": {
     "promise": "Vive el momento. No se guarda nada.",
@@ -7008,7 +7030,8 @@
     "project_failed": "No se pudo cargar el proyecto. Prueba a recargar Wabi.",
     "loading_files": "Cargando archivos…",
     "files_failed": "No se pudieron cargar los archivos. Prueba a recargar Wabi.",
-    "select_conversation": "Selecciona una conversación"
+    "select_conversation": "Selecciona una conversación",
+    "status_now": "{name}: {status}"
   },
   "boosters": {
     "label": "Refuerzos voluntarios",
@@ -10865,6 +10888,53 @@
     "staff_tag_desc": "Marca a los propietarios, administradores y moderadores junto a sus nombres.",
     "top_role_label": "Rol principal en todas partes",
     "top_role_desc": "Muestra el rol más alto de cada persona junto a su nombre."
+  },
+  "addon_navigation": {
+    "muted_label": "Ocultar los canales silenciados",
+    "muted_desc": "Deja fuera de la barra lateral los canales que silenciaste en este dispositivo.",
+    "muted_none": "No hay canales silenciados en este servidor.",
+    "muted_one": "1 canal silenciado en este servidor.",
+    "muted_many": "{count} canales silenciados en este servidor.",
+    "unmute_all": "Quitar el silencio a todos",
+    "unmute_title": "¿Quitar el silencio a todos los canales de este servidor?",
+    "unmute_body": "Los canales que silenciaste en este dispositivo se vuelven a ver y avisan otra vez.",
+    "adult_label": "Marcar los canales para adultos",
+    "adult_desc": "Añade una etiqueta de aviso bien visible a los canales marcados para adultos.",
+    "people_label": "Herramientas de la lista de personas",
+    "people_desc": "Añade búsqueda, filtros y orden al panel Personas."
+  },
+  "addon_spoilers": {
+    "all_label": "Ocultar cada mensaje tras un spoiler",
+    "all_desc": "Cada mensaje de cada servidor espera tras un spoiler hasta que lo muestras. Solo cambia lo que ves tú.",
+    "reveal_label": "Mostrar todos los spoilers a la vez",
+    "reveal_desc": "Mantén pulsado Ctrl (⌘ en Mac) y haz clic en un spoiler para mostrar todos los de ese mensaje.",
+    "min_role": "Rol mínimo",
+    "server_label": "Ocultar este servidor tras spoilers",
+    "server_desc": "Cada mensaje de este servidor espera tras un spoiler. Solo cambia lo que ves tú.",
+    "show_label": "Mostrar todo en este servidor",
+    "show_desc": "Muestra todos los spoilers de este servidor, diga lo que diga el canal o el mensaje. Vale más que las opciones de arriba. Solo cambia lo que ves tú.",
+    "changed": "{server} · cambiado respecto a lo normal"
+  },
+  "addon_alerts": {
+    "label": "Avisos de estado",
+    "desc": "Un aviso cuando alguien que elegiste se conecta o se ausenta.",
+    "only_list": "Solo las personas de mi lista",
+    "list_one": "1 persona en tu lista. Haz clic derecho en alguien en Personas para añadirlo o quitarlo.",
+    "list_many": "{count} personas en tu lista. Haz clic derecho en alguien en Personas para añadirlo o quitarlo.",
+    "clear": "Vaciar la lista de avisos de estado",
+    "clear_title": "¿Vaciar tu lista de avisos de estado?",
+    "clear_body": "Dejas de recibir avisos cuando estas personas se conectan o se ausentan.",
+    "clear_confirm": "Vaciar la lista"
+  },
+  "addon_search": {
+    "pinned_label": "Controles de búsqueda fijos",
+    "pinned_desc": "Mantiene a la vista los controles de búsqueda mientras recorres los resultados.",
+    "web_label": "Buscar en la web",
+    "web_desc": "Añade a la búsqueda del chat un botón para buscar las mismas palabras en la web.",
+    "engine": "Buscador",
+    "custom": "Plantilla propia",
+    "bad_address": "Usa una dirección http(s) que incluya {token}, por ejemplo {example}.",
+    "token_hint": "Pon {token} donde van tus palabras de búsqueda."
   },
   "addon_chat": {
     "spellcheck_label": "Corrector ortográfico",

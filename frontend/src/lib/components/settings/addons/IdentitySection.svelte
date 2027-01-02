@@ -140,7 +140,7 @@
 				/>
 				<Select
 					ariaLabel={$_('addon_identity.presence_label')}
-					options={[{ value: 'active', label: $_('user.status.online') }, { value: 'away', label: $_('user.status.away') }, { value: 'busy', label: $_('profile_settings.presence_busy') }]}
+					options={[{ value: 'active', label: $_('user.status.online') }, { value: 'away', label: $_('user.status.away') }, { value: 'busy', label: $_('user.status.busy') }]}
 					value={customStatusPresetPresenceDraft}
 					onchange={(value) => (customStatusPresetPresenceDraft = value as CustomStatusPresetPresence)}
 					disabled={!customStatusPresetsEnabled}
@@ -179,7 +179,7 @@
 							<div class="addon-item__main">
 								<div class="addon-item__name">{preset.label}</div>
 								<div class="addon-item__meta">
-									{preset.status === 'active' ? $_('user.status.online') : preset.status === 'away' ? $_('user.status.away') : $_('profile_settings.presence_busy')}{preset.note ? ` · ${preset.note}` : ''}
+									{preset.status === 'active' ? $_('user.status.online') : preset.status === 'away' ? $_('user.status.away') : $_('user.status.busy')}{preset.note ? ` · ${preset.note}` : ''}
 								</div>
 							</div>
 							<div class="addon-actions">

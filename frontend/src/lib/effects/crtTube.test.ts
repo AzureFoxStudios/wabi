@@ -25,6 +25,9 @@ describe('the slider reaches the screen', () => {
 		expect(source).toContain("url(#wabi-crt-tube)");
 		expect(source).toContain('id="wabi-crt-tube"');
 		expect(source).toMatch(/document\.body\.style\.filter = filtered\s*\? `url\(#wabi-crt-tube\) /);
+		// Color assist puts a filter on the same element: both are in the one line that counts.
+		expect(source).toMatch(/document\.body\.style\.filter = filtered\s*\? `[^`]+ var\(--w-color-assist,\)`/);
+		expect(readFileSync(new URL('../../styles/base.css', import.meta.url), 'utf8')).toMatch(/\[data-color-assist='true'\] body \{\s*filter: var\(--w-color-assist\);/);
 	});
 
 	// WebKitGTK draws the filter once, without a picture that is still loading.

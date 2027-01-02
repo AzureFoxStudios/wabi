@@ -3,7 +3,8 @@ import {
 	LOCAL_ADDON_CONTROL_META,
 	addonControlMatches,
 	tokenizeAddonSearchQuery,
-	type AddonSectionId
+	type AddonSectionId,
+	type AddonWords
 } from './addonSettingsRegistry';
 
 /**
@@ -12,12 +13,13 @@ import {
  * filter narrow the same set of local controls.
  * Bundled client-side addons such as Translator Assist remain discoverable here
  * even while their runtime mode is disabled; turning the addon on is itself a
- * local setting.
+ * local setting. `say` gives the words of the rows, so a search finds what the person reads.
  */
 export function createAddonSettingsView(
 	query: string,
 	enabledOnly: boolean,
-	enabledState: Record<string, boolean>
+	enabledState: Record<string, boolean>,
+	say: AddonWords
 ) {
 	const tokens = tokenizeAddonSearchQuery(query);
 	const isAvailable = (id: string) => Object.hasOwn(LOCAL_ADDON_CONTROL_META, id);
@@ -25,7 +27,7 @@ export function createAddonSettingsView(
 	const matches = new Set(
 		available.filter(
 			(id) =>
-				addonControlMatches(id, tokens, isAvailable) &&
+				addonControlMatches(id, tokens, isAvailable, say) &&
 				// Rows that have not reported yet stay visible; the registry fills in as sections mount.
 				(!enabledOnly || enabledState[id] !== false)
 		)

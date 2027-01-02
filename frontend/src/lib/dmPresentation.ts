@@ -87,7 +87,7 @@ function wordsOf(message: Message, t: Translate): string {
 
 /** What a row says to somebody who hears the list, beyond the words they see: read right after the name. */
 export function conversationFacts(row: { isGroup: boolean; presence: DmPresence; unread: number; pinned: boolean }, t: Translate): string[] {
-	const presence = { active: 'dm_hub.a11y_online', away: 'user.status.away', busy: 'profile_settings.presence_busy', offline: '', unavailable: '' }[row.presence];
+	const presence = { active: 'dm_hub.a11y_online', away: 'user.status.away', busy: 'user.status.busy', offline: '', unavailable: '' }[row.presence];
 	return [
 		row.isGroup ? t('dm_hub.a11y_group') : '',
 		presence ? t(presence) : '',

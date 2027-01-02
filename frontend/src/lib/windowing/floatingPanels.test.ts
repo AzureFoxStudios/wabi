@@ -28,6 +28,19 @@ beforeEach(() => {
 	(globalThis.window as { innerWidth: number }).innerWidth = 1400;
 });
 
+test('a panel may go up to the strip of stubs, also where the server rail stands behind it', () => {
+	const strip = (left: number) => Object.assign(globalThis.document, { querySelector: () => ({ getBoundingClientRect: () => ({ left, width: 44 }) }) });
+	const across = () => { const { x, width } = floats.getWorkArea(); return [x, width]; };
+	strip(1356);
+	expect(across()).toEqual([0, 1356]);
+	strip(1356 - 84);
+	expect(across()).toEqual([0, 1272]);
+	strip(84);
+	expect(across()).toEqual([128, 1272]);
+	delete (globalThis.document as { querySelector?: unknown }).querySelector;
+	expect(across()).toEqual([0, 1400]);
+});
+
 describe('a panel is in one place', () => {
 	test('floating a pinned panel takes it out of the dock and leaves the other pins', () => {
 		dock.pinPanel('users');

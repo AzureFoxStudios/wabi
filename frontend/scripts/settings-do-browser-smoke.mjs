@@ -40,11 +40,30 @@ const addon = async (page, search, options) => {
 	await settings.getByRole('button', { name: new RegExp(`options for ${options}$`) }).click();
 	return settings;
 };
-/** The server rail, the channel list and the page between them, from the left edge of the window. `edge` is where the strip of stubs on the right begins, or the panel pinned beside it. */
-const frame = async (page) => ({
-	rail: await box(page, '.server-rail'), list: await box(page, '.channel-sidebar-container'), page: await box(page, '.main-content'),
-	edge: await page.evaluate(() => Math.min(...[...document.querySelectorAll('.rail.side-right, .right-panel-zone.pinned')].map((part) => part.getBoundingClientRect().left)))
-});
+/** The server rail, the strip of stubs, the channel list and the page between them, from the left edge of the window. `edge` is where the strip begins, or the panel pinned beside it. */
+const frame = async (page) => {
+	const strip = await box(page, '.rail'), panel = await page.locator('.right-panel-zone.pinned').count() ? await box(page, '.right-panel-zone.pinned') : strip;
+	const left = strip.left < page.viewportSize().width / 2;
+	return { rail: await box(page, '.server-rail'), strip, list: await box(page, '.channel-sidebar-container'), page: await box(page, '.main-content'), edge: left ? Math.max(strip.right, panel.right) : Math.min(strip.left, panel.left) };
+};
+/** Everywhere the server rail was while `run` went on, picture by picture. */
+const railDuring = async (page, run) => {
+	await page.evaluate(() => {
+		const seen = window.__rail = new Set();
+		const look = () => { if (window.__rail !== seen) return; seen.add(Math.round(document.querySelector('.server-rail')?.getBoundingClientRect().left ?? -1)); requestAnimationFrame(look); };
+		look();
+	});
+	await run();
+	await page.waitForTimeout(600);
+	return page.evaluate(() => { const seen = [...window.__rail]; window.__rail = null; return seen; });
+};
+const stubs = async (page, side) => {
+	await page.getByRole('button', { name: 'Add panels' }).click();
+	await page.getByRole('radiogroup', { name: 'Side', exact: true }).getByRole('radio', { name: side, exact: true }).click();
+	await page.keyboard.press('Escape');
+	await page.waitForTimeout(500);
+	await page.keyboard.press('Escape'); // the tip of the button, which has the focus again
+};
 /** Nothing lies over the rail, and a press in the middle of it gets there. */
 const free = (page) => page.evaluate(() => { const { left, width } = document.querySelector('.server-rail').getBoundingClientRect(); return Boolean(document.elementFromPoint(left + width / 2, innerHeight / 2)?.closest('.server-rail')); });
 
@@ -73,29 +92,34 @@ try {
 	await check('with the navigation on the right it is there too, until somebody chooses a side for it', async () => {
 		await choose(page, 'Navigation side', 'Right');
 		const at = await frame(page);
-		assert.ok(near(at.rail.right, at.edge) && near(at.list.right, at.rail.left) && near(at.page.right, at.list.left), JSON.stringify(at));
+		assert.ok(near(at.rail.right, WIDTH) && near(at.strip.right, at.rail.left) && near(at.list.right, at.edge) && near(at.page.right, at.list.left), JSON.stringify(at));
 		await picture(page, 'both-right');
 	}, () => choose(page, 'Navigation side', 'Left'));
-	await check('"Server rail side: Right" puts the rail on the right edge of the window', async () => {
+	await check('"Server rail side: Right" puts the rail on the very edge of the window, outside the panel and its tabs', async () => {
 		await choose(page, 'Server rail side', 'Right');
 		const at = await frame(page);
 		await picture(page, 'rail-right-people');
-		assert.ok(near(at.rail.right, at.edge) && near(at.list.left, 0) && near(at.page.left, at.list.right) && near(at.page.right, at.rail.left), JSON.stringify(at));
-		// Without a panel the strip of stubs is all that stands behind it.
-		await page.locator('.stub[data-panel-id="users"]').click();
-		await page.locator('.right-panel-zone').waitFor({ state: 'detached' });
+		assert.ok(near(at.rail.right, WIDTH) && near(at.strip.right, at.rail.left) && at.edge < at.strip.left - 200 && near(at.page.right, at.edge) && near(at.list.left, 0) && near(at.page.left, at.list.right), JSON.stringify(at));
+	});
+	await check('there it stays while a panel closes and opens', async () => {
+		const people = page.locator('.stub[data-panel-id="users"]');
+		assert.deepEqual(await railDuring(page, async () => { await people.click(); await page.locator('.right-panel-zone').waitFor({ state: 'detached' }); }), [WIDTH - 84]);
 		await page.mouse.move(600, 400);
-		await page.waitForTimeout(500);
-		const alone = await frame(page);
+		await page.waitForTimeout(300);
 		await picture(page, 'rail-right');
-		assert.ok(near(alone.rail.right, alone.edge) && alone.edge > WIDTH - 60 && near(alone.page.right, alone.rail.left), JSON.stringify(alone));
+		const alone = await frame(page);
+		assert.ok(near(alone.page.right, alone.strip.left) && near(alone.strip.right, alone.rail.left), JSON.stringify(alone));
+		assert.deepEqual(await railDuring(page, () => people.click()), [WIDTH - 84]);
+		await people.click();
+		await page.mouse.move(600, 400);
+		await page.waitForTimeout(400);
 	});
 	await check('it is still there after a reload, and nothing covers it', async () => {
 		await page.reload();
-		await waitForAppShell(page);
-		await page.locator('.server-rail').waitFor();
+		const seen = await railDuring(page, async () => { await waitForAppShell(page); await page.locator('.server-rail').waitFor(); });
+		assert.deepEqual(seen.filter((left) => left !== -1), [WIDTH - 84], 'it starts on its side');
 		const at = await frame(page);
-		assert.ok(near(at.rail.right, at.edge) && near(at.page.right, at.rail.left), JSON.stringify(at));
+		assert.ok(near(at.rail.right, WIDTH) && near(at.strip.right, at.rail.left) && near(at.page.right, at.edge), JSON.stringify(at));
 		assert.ok(await free(page), 'nothing covers it');
 	});
 	await check('the menu of a folder opens into the window, beside the rail', async () => {
@@ -105,7 +129,9 @@ try {
 		await menu.waitFor();
 		const at = await menu.boundingBox();
 		await picture(page, 'folder-menu');
+		const onTop = await page.evaluate(({ x, y, width, height }) => [0.1, 0.5, 0.95].every((share) => document.elementFromPoint(x + width * share, y + height / 2)?.closest('[role="menu"]')), at);
 		await page.keyboard.press('Escape');
+		assert.ok(onTop, 'the strip of stubs does not cover the menu');
 		assert.ok(at.x >= 0 && at.x + at.width <= rail.left + 1, JSON.stringify({ at, rail }));
 	});
 	await check('the list of servers opens beside the rail, on its side', async () => {
@@ -115,9 +141,10 @@ try {
 		await page.waitForTimeout(400);
 		const at = await box(page, '.server-switcher');
 		await picture(page, 'server-list');
+		assert.ok(await page.evaluate((x) => document.elementFromPoint(x, innerHeight / 2)?.closest('.server-switcher') !== null, rail.left - 20), 'the strip of stubs does not cover it');
 		await page.keyboard.press('Escape');
 		await page.locator('.server-switcher').waitFor({ state: 'hidden' });
-		assert.ok(near(at.right, rail.left, 14) && at.left > WIDTH / 2, JSON.stringify({ at, rail }));
+		assert.ok(near(at.right, rail.left) && at.left > WIDTH / 2, JSON.stringify({ at, rail }));
 	});
 	await check('the channel list follows the hand that pulls its edge', async () => {
 		for (const [side, way] of [['Left', 1], ['Right', -1]]) {
@@ -156,18 +183,99 @@ try {
 		await page.waitForTimeout(500);
 		const at = await frame(page), panel = await box(page, '.right-panel');
 		await picture(page, 'panel-and-rail');
-		assert.ok(panel.width > 200 && near(at.rail.right, panel.left) && near(at.page.right, at.rail.left), JSON.stringify({ ...at, panel }));
+		assert.ok(panel.width > 200 && near(at.rail.right, WIDTH) && near(panel.right, at.strip.left) && near(at.page.right, panel.left), JSON.stringify({ ...at, panel }));
 		assert.ok(await free(page), 'nothing covers it');
 		await settingsPage(page, 'Layout & panels');
 		await picture(page, 'settings-layout');
 		await closeSettings(page);
+	});
+	/** Pulls the edge of the panel toward the page by 60 and back again, and says what its width did. The hand takes the middle of the grip, four beside the edge. */
+	const pullPanel = async (toPage) => {
+		const width = async () => (await box(page, '.right-panel-zone')).width, grip = await page.locator('.resize-handle-right').boundingBox();
+		const from = { x: grip.x + grip.width / 2, y: grip.y + 400 }, widths = [await width()];
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		for (const way of [30, 60, 0]) { await page.mouse.move(from.x + toPage * way, from.y, { steps: 3 }); await page.waitForTimeout(80); widths.push(await width()); }
+		await page.mouse.up();
+		return widths.map((one) => Math.round(one - widths[0]));
+	};
+	await check('the edge of a panel follows the hand that pulls it, and the rail stays', async () => {
+		let moved;
+		assert.deepEqual(await railDuring(page, async () => { moved = await pullPanel(-1); }), [WIDTH - 84]);
+		assert.ok([0, 30, 60, 0].every((want, at) => near(moved[at], want, 5)), JSON.stringify(moved));
 	}, () => page.locator('.stub[data-panel-id="media"]').click());
+	await check('a tab can be peeked at, and the peek goes when the pointer does', async () => {
+		await page.mouse.move(600, 400);
+		await page.waitForTimeout(400);
+		await page.keyboard.down('Shift');
+		const stub = await page.locator('.stub[data-panel-id="media"]').boundingBox();
+		const seen = await railDuring(page, async () => {
+			await page.mouse.move(stub.x + stub.width / 2, stub.y + 20, { steps: 4 });
+			await page.locator('.right-panel-zone.peek').waitFor();
+			await page.waitForTimeout(500);
+		});
+		const peek = await box(page, '.right-panel-zone.peek'), at = await frame(page);
+		await picture(page, 'peek');
+		assert.deepEqual(seen, [WIDTH - 84]);
+		assert.ok(near(peek.right, at.strip.left) && near(at.page.right, at.strip.left), JSON.stringify({ ...at, peek }));
+		// Into the panel it stays, out over the rail it goes.
+		await page.mouse.move(peek.left + 60, 400, { steps: 6 });
+		await page.waitForTimeout(700);
+		assert.ok(await page.locator('.right-panel-zone.peek:not(.closing)').isVisible(), 'the pointer is in it');
+		await page.keyboard.up('Shift');
+		await page.mouse.move(at.rail.left + 40, 600, { steps: 12 });
+		await page.locator('.right-panel-zone').waitFor({ state: 'detached' });
+	}, async () => { await page.keyboard.up('Shift'); await page.mouse.move(600, 400); });
+	await check('a panel taken out of the strip goes back onto it', async () => {
+		await page.locator('.stub[data-panel-id="media"]').click();
+		await page.waitForTimeout(500);
+		const head = await box(page, '.right-panel .w-panel__a');
+		const grab = { x: head.left + 60, y: head.top + 20 };
+		await page.mouse.move(grab.x, grab.y);
+		await page.mouse.down();
+		await page.mouse.move(grab.x - 250, grab.y + 120, { steps: 8 });
+		await page.mouse.up();
+		const float = page.locator('.float');
+		await float.waitFor();
+		const out = await box(page, '.float'), strip = await box(page, '.rail');
+		await page.mouse.move(out.left + 60, out.top + 18);
+		await page.mouse.down();
+		await page.mouse.move(strip.left + 10, 300, { steps: 10 });
+		await page.waitForTimeout(150);
+		await page.mouse.up();
+		await float.waitFor({ state: 'detached' });
+		await page.waitForTimeout(400);
+		const at = await frame(page), panel = await box(page, '.right-panel-zone.pinned');
+		assert.ok(near(panel.right, at.strip.left) && near(at.rail.right, WIDTH), JSON.stringify({ ...at, panel }));
+	}, async () => { if (await page.locator('.right-panel-zone.pinned').count()) await page.locator('.stub[data-panel-id="media"]').click(); });
+	await check('on the left it is the same: rail, tabs, panel, page', async () => {
+		await choose(page, 'Server rail side', 'Left');
+		await choose(page, 'Navigation side', 'Right');
+		await stubs(page, 'Left');
+		const media = page.locator('.stub[data-panel-id="media"]');
+		assert.deepEqual(await railDuring(page, () => media.click()), [0]);
+		const at = await frame(page), moved = await pullPanel(1);
+		await picture(page, 'all-left');
+		assert.ok(near(at.rail.left, 0) && near(at.strip.left, at.rail.right) && at.edge > at.strip.right + 200 && near(at.page.left, at.edge) && near(at.list.right, WIDTH) && near(at.page.right, at.list.left), JSON.stringify(at));
+		assert.ok([0, 30, 60, 0].every((want, step) => near(moved[step], want, 5)), JSON.stringify(moved));
+		await media.click();
+	}, async () => { await stubs(page, 'Right'); await choose(page, 'Navigation side', 'Left'); await choose(page, 'Server rail side', 'Right'); });
 	await check('a narrow window keeps the rail on its side, and the channels open over the page', async () => {
 		await resizeWindow(page, { width: 900, height: 760 });
 		await page.waitForTimeout(500);
 		const at = await frame(page);
 		await picture(page, 'narrow-window');
-		assert.ok(near(at.rail.right, at.edge) && at.edge > 840 && near(at.list.left, 0), JSON.stringify(at));
+		assert.ok(near(at.rail.right, 900) && near(at.strip.right, at.rail.left) && near(at.list.left, 0), JSON.stringify(at));
+		// No room beside the page: the panel lies over it, up to the strip.
+		const media = page.locator('.stub[data-panel-id="media"]');
+		await media.click();
+		await page.locator('.right-panel-zone.peek').waitFor();
+		await page.waitForTimeout(400);
+		const over = await box(page, '.right-panel-zone.peek'), shade = await box(page, '.stage-scrim');
+		await picture(page, 'narrow-window-panel');
+		await page.keyboard.press('Escape');
+		await page.locator('.right-panel-zone').waitFor({ state: 'detached' });
+		assert.ok(near(over.right, at.strip.left) && near(shade.right, at.strip.left) && near(shade.left, at.list.right), JSON.stringify({ over, shade, at }));
 		await page.locator('.compact-sidebar-toggle').click();
 		await page.waitForTimeout(500);
 		const wide = await box(page, '.channel-sidebar-container > .channel-sidebar');
@@ -244,10 +352,32 @@ try {
 		assert.deepEqual(await looks(), { plain: false, dot: null });
 	});
 
+	await check('Color assist and Old monitor count together', async () => {
+		const filter = () => page.evaluate(() => getComputedStyle(document.body).filter);
+		await polish((settings) => settings.getByRole('switch', { name: 'Color assist' }).click());
+		const alone = await filter();
+		assert.match(alone, /^saturate\([\d.]+\) contrast\([\d.]+\)$/);
+		await settingsPage(page, 'Appearance', 'Effects');
+		await page.locator('#crt-distortion').fill('0.4');
+		// Without a graphics card the glass is soon too slow and lets go of its filter: the first look counts.
+		let both = '';
+		await until('the old monitor is on', async () => (both = await filter()).includes('url('));
+		assert.ok(both.endsWith(alone), `${both} should end with ${alone}`);
+		await page.locator('#crt-distortion').fill('0');
+		await until('it is off again', async () => (await filter()) === alone);
+		await closeSettings(page);
+		await polish((settings) => settings.getByRole('switch', { name: 'Color assist' }).click());
+		assert.equal(await filter(), 'none');
+	});
+
 	const me = page.locator('.profile-card .sb-foot-avatar');
 	await check('your status is the same everywhere, wherever it was changed', async () => {
 		const settings = await settingsPage(page, 'Profile', 'About you');
-		await settings.getByRole('radiogroup', { name: 'Show me as' }).getByRole('radio', { name: 'Busy' }).click();
+		await settings.getByRole('radiogroup', { name: 'Show me as' }).getByRole('radio', { name: 'Do not disturb', exact: true }).click();
+		const words = await settings.locator('#profile-presence-label').boundingBox();
+		await settings.locator('#profile-presence-label').scrollIntoViewIfNeeded();
+		await picture(page, 'status');
+		assert.ok(words.width >= 200, `the words beside the choices have room: ${words.width}`);
 		await closeSettings(page);
 		await until('the foot says so', async () => /Do not disturb/.test(await me.getAttribute('aria-label')), 3000);
 	});
@@ -365,6 +495,12 @@ try {
 				await found.waitFor({ state: 'attached', timeout: 4000 });
 				assert.ok((await found.innerText()).includes(row));
 			}
+			// The add-ons have a search of their own, and it knows the names of the rows as well.
+			await dialog(other).getByRole('tab', { name: words.settings.tabs.addons, exact: true }).click();
+			await dialog(other).locator('.settings-content input[type="search"]').fill(words.addon_navigation.muted_label);
+			await dialog(other).getByRole('button', { name: words.addon.show_options.replace('{name}', words.addon_navigation.muted_label) }).click();
+			await dialog(other).getByText(words.addon_navigation.muted_none).waitFor();
+			await picture(other, `addons-${language}`);
 			await there.close();
 		}
 	});

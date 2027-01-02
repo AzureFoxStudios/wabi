@@ -3435,7 +3435,6 @@
   },
   "profile_settings": {
     "this_community": "this community",
-    "presence_busy": "Busy",
     "default_set": "This account is now the default {brand} profile on this device.",
     "import_failed": "The import did not finish.",
     "copied": "Copied {fields}.",
@@ -5446,7 +5445,30 @@
     "now_off": "{name} is off.",
     "kind_on": "{on} of {total} on",
     "always_on": "Always on",
-    "not_in_build": "Off in this build"
+    "not_in_build": "Off in this build",
+    "options": "Options",
+    "show_options": "Show options for {name}",
+    "hide_options": "Hide options for {name}",
+    "sheets_summary": "Spreadsheets in center stage, beside your channels.",
+    "present_summary": "Slide decks you can present to a call.",
+    "office_loads": "Its editor loads only when you open {name}.",
+    "office_shares_nothing": "Turning it on shares no files.",
+    "office_other_stays": "{name} stays as it is.",
+    "office_checking": "Checking this build…",
+    "office_not_in_build": "Not included in this build of the app.",
+    "office_on": "On for this device.",
+    "office_off": "Off on this device."
+  },
+  "addon_kinds": {
+    "chat": "Chat",
+    "spoilers": "Spoilers",
+    "search": "Search",
+    "navigation": "Navigation",
+    "identity": "Identity",
+    "notifications": "Notifications",
+    "media": "Media",
+    "appearance": "Appearance",
+    "utilities": "Utilities"
   },
   "live": {
     "promise": "Be here now. Nothing is saved.",
@@ -7001,14 +7023,15 @@
     "friend_requests": "{count} new friend requests. Open Friends to respond.",
     "status_online": "Online",
     "status_away": "Away",
-    "status_busy": "Do Not Disturb",
+    "status_busy": "Do not disturb",
     "status_offline": "Offline",
     "status_changed": "Status changed from {status}.",
     "loading_project": "Loading Project…",
     "project_failed": "Couldn't load Project. Try reloading Wabi.",
     "loading_files": "Loading Files…",
     "files_failed": "Couldn't load Files. Try reloading Wabi.",
-    "select_conversation": "Select a conversation"
+    "select_conversation": "Select a conversation",
+    "status_now": "{name} is now {status}"
   },
   "boosters": {
     "label": "Volunteer boosters",
@@ -10865,6 +10888,53 @@
     "staff_tag_desc": "Marks owners, admins and moderators beside their names.",
     "top_role_label": "Top role everywhere",
     "top_role_desc": "Shows each person's highest role beside their name."
+  },
+  "addon_navigation": {
+    "muted_label": "Hide muted channels",
+    "muted_desc": "Leave channels you muted on this device out of the sidebar.",
+    "muted_none": "No muted channels on this server.",
+    "muted_one": "1 muted channel on this server.",
+    "muted_many": "{count} muted channels on this server.",
+    "unmute_all": "Unmute all",
+    "unmute_title": "Unmute every channel on this server?",
+    "unmute_body": "Channels you muted on this device show and alert again.",
+    "adult_label": "Mark adult channels",
+    "adult_desc": "Adds a clear warning tag to channels marked for adults.",
+    "people_label": "People list tools",
+    "people_desc": "Adds search, filters and sorting to the People panel."
+  },
+  "addon_spoilers": {
+    "all_label": "Hide every message behind a spoiler",
+    "all_desc": "Every message on every server waits behind a spoiler until you reveal it. Only your view changes.",
+    "reveal_label": "Reveal all spoilers at once",
+    "reveal_desc": "Hold Ctrl (⌘ on Mac) and click a spoiler to reveal every spoiler in that message.",
+    "min_role": "Minimum role",
+    "server_label": "Hide this server behind spoilers",
+    "server_desc": "Every message on this server waits behind a spoiler. Only your view changes.",
+    "show_label": "Reveal everything on this server",
+    "show_desc": "Shows every spoiler on this server, whatever the channel or message says. Overrides the choices above. Only your view changes.",
+    "changed": "{server} · changed from the default"
+  },
+  "addon_alerts": {
+    "label": "Status alerts",
+    "desc": "An alert when people you choose come online or go away.",
+    "only_list": "Only people on my list",
+    "list_one": "1 person on your list. Right-click someone in People to add or remove them.",
+    "list_many": "{count} people on your list. Right-click someone in People to add or remove them.",
+    "clear": "Clear status alerts list",
+    "clear_title": "Clear your status alerts list?",
+    "clear_body": "You stop getting alerts when these people come online or go away.",
+    "clear_confirm": "Clear list"
+  },
+  "addon_search": {
+    "pinned_label": "Pinned search controls",
+    "pinned_desc": "Keeps the search controls in view while you scroll through results.",
+    "web_label": "Search the web",
+    "web_desc": "Adds Search on the web to chat search, so you can take the same words to a search engine.",
+    "engine": "Search engine",
+    "custom": "Custom template",
+    "bad_address": "Use an http(s) address that includes {token}, such as {example}.",
+    "token_hint": "Put {token} where your search words go."
   },
   "addon_chat": {
     "spellcheck_label": "Spell check",

@@ -114,8 +114,8 @@
 <style>
 	.badge-region {
 		position: fixed;
-		/* Clear of the footer band and the rail, and above what is docked there: it is only drawn in trouble. */
-		right: calc(var(--w-rail-w, 44px) + 10px);
+		/* Clear of the footer band and the rails, and above what is docked there: it is only drawn in trouble. */
+		right: calc(var(--w-rail-w, 44px) + var(--w-servers-right, 0px) + 10px);
 		bottom: calc(var(--w-foot, 80px) + 10px);
 		z-index: var(--z-lightbox, 2000);
 		pointer-events: none;

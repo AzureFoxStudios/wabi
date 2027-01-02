@@ -7,7 +7,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { _ as t } from '$lib/i18n';
-	import { ADDON_SECTION_LABELS, LOCAL_ADDON_CONTROL_META, type AddonSectionId } from './addonSettingsRegistry';
+	import { LOCAL_ADDON_CONTROL_META, type AddonSectionId } from './addonSettingsRegistry';
 	import { createAddonSettingsView } from './addonSettingsView';
 	import { addonEnabledState } from './addonEnabledRegistry.svelte';
 	import {
@@ -72,8 +72,7 @@
 			await setWorkspaceAddonEnabled(id, next);
 		} catch (error) {
 			console.warn('[Add-ons] office add-on switch failed:', error);
-			const name = id === 'sheets' ? 'Sheets' : 'Present';
-			officeError = { id, text: $t(next ? 'addon.office_fail_on' : 'addon.office_fail_off', { values: { name } }) };
+			officeError = { id, text: $t(next ? 'addon.office_fail_on' : 'addon.office_fail_off', { values: { name: $t(`places.${id}`) } }) };
 		} finally {
 			officeBusy = null;
 		}
@@ -116,7 +115,7 @@
 	let addonSwitchBusy = $state<string | null>(null);
 	let addonSwitchStatus = $state('');
 
-	const addonView = $derived(createAddonSettingsView(addonSearchQuery, enabledOnly, addonEnabledState));
+	const addonView = $derived(createAddonSettingsView(addonSearchQuery, enabledOnly, addonEnabledState, $t));
 	const localAddonControlMatches = $derived(addonView.localAddonControlMatches);
 	const visibleBackendAddons = $derived(backendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'server')));
 	const visibleFrontendAddons = $derived(frontendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'bundled')));
@@ -208,15 +207,18 @@
 		{#each OFFICE_ADDON_ROWS as row (row.id)}
 			{@const available = officeAvailable[row.id]}
 			{@const on = $workspaceAddonEnabled[row.id]}
+			{@const name = $t(`places.${row.id}`)}
 			<div class="w-srow addons-office__row">
 				<div class="w-srow__text">
 					<p class="w-srow__label">
-						<span id={`addons-office-${row.id}`}>{row.name}</span>
+						<span id={`addons-office-${row.id}`}>{name}</span>
 						<span class="w-tag w-tag--mat" title={word('maturity.preview_title', PREVIEW_TITLE)}>{word('maturity.preview', 'Preview')}</span>
 					</p>
-					<p class="w-srow__hint" id={`addons-office-${row.id}-hint`}>{row.summary} {officeAddonState(available, on)}</p>
-					<ul class="addons-office__facts" aria-label={$t('addon.office_turning_on', { values: { name: row.name } })}>
-						{#each row.facts as fact (fact)}<li>{fact}</li>{/each}
+					<p class="w-srow__hint" id={`addons-office-${row.id}-hint`}>{$t(`addon.${row.id}_summary`)} {$t(officeAddonState(available, on))}</p>
+					<ul class="addons-office__facts" aria-label={$t('addon.office_turning_on', { values: { name } })}>
+						<li>{$t('addon.office_loads', { values: { name } })}</li>
+						<li>{$t('addon.office_shares_nothing')}</li>
+						<li>{$t('addon.office_other_stays', { values: { name: $t(`places.${row.other}`) } })}</li>
 					</ul>
 					{#if officeError?.id === row.id}
 						<p class="addon-note is-error" role="alert"><Icon name="alert" size={14} />{officeError.text}</p>
@@ -282,7 +284,7 @@
 	<div class="settings-folds w-addons">
 		{#each LOCAL_KINDS as { id, Section } (id)}
 			<div hidden={filtering && !addonView.addonSectionMatchCount(id)}>
-				<SettingsFold id={`addons-kind-${id}`} label={ADDON_SECTION_LABELS[id]} state={$t('addon.kind_on', { values: kindCount(id) })} forced={filtering}>
+				<SettingsFold id={`addons-kind-${id}`} label={$t(`addon_kinds.${id}`)} state={$t('addon.kind_on', { values: kindCount(id) })} forced={filtering}>
 					<Section {localAddonControlMatches} />
 				</SettingsFold>
 			</div>

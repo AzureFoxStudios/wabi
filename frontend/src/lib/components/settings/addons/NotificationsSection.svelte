@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore, setFriendNotificationsEnabled, setFriendNotificationsTrackedOnly } from '$lib/displayEnhancements';
 	import { clearAllTrackedPersonStatusAlerts, trackedStatusAlertPersonCountStore } from '$lib/peopleTracker';
 	import { confirmAction } from '$lib/confirm';
@@ -24,9 +25,9 @@
 
 	async function clearFriendNotificationTrackedUsers(): Promise<void> {
 		const confirmed = await confirmAction({
-			title: 'Clear your status alerts list?',
-			body: 'You stop getting alerts when these people come online or go away.',
-			confirm: 'Clear list',
+			title: $_('addon_alerts.clear_title'),
+			body: $_('addon_alerts.clear_body'),
+			confirm: $_('addon_alerts.clear_confirm'),
 			danger: true
 		});
 		if (confirmed) clearAllTrackedPersonStatusAlerts();
@@ -36,18 +37,18 @@
 {#if localAddonControlMatches('friend_notifications')}
 	<AddonRow
 		id="friend_notifications"
-		label="Status alerts"
-		description="An alert when people you choose come online or go away."
+		label={$_('addon_alerts.label')}
+		description={$_('addon_alerts.desc')}
 		enabled={friendNotificationsEnabled}
 		onToggle={toggleFriendNotificationsAddon}
 	>
 		{#snippet preferences()}
-<div class="addon-option">
-				<span class="addon-option__label" id="addon-opt-status-list">Only people on my list</span>
+			<div class="addon-option">
+				<span class="addon-option__label" id="addon-opt-status-list">{$_('addon_alerts.only_list')}</span>
 				<Switch labelledby="addon-opt-status-list" checked={friendNotificationsTrackedOnly} disabled={!friendNotificationsEnabled} onchange={toggleFriendNotificationsTrackedOnlyAddon} />
 			</div>
 			<div class="addon-note">
-				{$trackedStatusAlertPersonCountStore === 1 ? '1 person' : `${$trackedStatusAlertPersonCountStore} people`} on your list. Right-click someone in People to add or remove them.
+				{$_($trackedStatusAlertPersonCountStore === 1 ? 'addon_alerts.list_one' : 'addon_alerts.list_many', { values: { count: $trackedStatusAlertPersonCountStore } })}
 			</div>
 			<div class="addon-actions">
 				<button
@@ -55,7 +56,7 @@
 					on:click={clearFriendNotificationTrackedUsers}
 					disabled={$trackedStatusAlertPersonCountStore === 0}
 				>
-					Clear status alerts list
+					{$_('addon_alerts.clear')}
 				</button>
 			</div>
 		{/snippet}

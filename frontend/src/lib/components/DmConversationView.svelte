@@ -99,7 +99,7 @@
   $: layoutOtherUser = context === 'right' ? $dmOtherUser : null;
   $: otherUser = otherUserProp ?? layoutOtherUser ?? resolveDmOtherUser(channel, $currentUser, $users, $serverMembers);
   $: recipientPresence = isGroup ? 'unavailable' : livePresenceForUser(otherUser, $users, $connected);
-  $: recipientPresenceLabel = recipientPresence === 'active' ? $_('user.status.online') : recipientPresence === 'away' ? $_('user.status.away') : recipientPresence === 'busy' ? $_('profile_settings.presence_busy') : recipientPresence === 'offline' ? $_('user.status.offline') : '';
+  $: recipientPresenceLabel = recipientPresence === 'active' ? $_('user.status.online') : recipientPresence === 'away' ? $_('user.status.away') : recipientPresence === 'busy' ? $_('user.status.busy') : recipientPresence === 'offline' ? $_('user.status.offline') : '';
   $: groupParticipants = groupRecipientSummary(channel, $currentUser, [...$serverMembers, ...$users]);
   $: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
   // AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);

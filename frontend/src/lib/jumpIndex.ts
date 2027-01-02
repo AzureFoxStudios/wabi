@@ -300,7 +300,7 @@ const DOCUMENT_KIND: Readonly<Record<JumpDocumentInput['kind'], { tool: OfficeTo
 const PRESENCE_WORD: Readonly<Record<JumpPersonTile['presence'], string>> = {
 	active: 'Here now',
 	away: 'Away',
-	busy: 'Busy',
+	busy: 'Do not disturb',
 	offline: 'Offline'
 };
 

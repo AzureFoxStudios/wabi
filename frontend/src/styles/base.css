@@ -70,8 +70,12 @@ textarea {
 	letter-spacing: inherit;
 }
 
+/* Old monitor puts a filter of its own on the page and takes this one along (CRTPostProcess.svelte). */
+:root[data-color-assist='true'] {
+	--w-color-assist: saturate(var(--app-saturation)) contrast(var(--app-contrast));
+}
 :root[data-color-assist='true'] body {
-	filter: saturate(var(--app-saturation)) contrast(var(--app-contrast));
+	filter: var(--w-color-assist);
 }
 
 /* Headings */

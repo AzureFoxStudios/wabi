@@ -68,10 +68,10 @@
 					class="w-btn w-btn--sm w-btn--quiet w-addon__more"
 					aria-expanded={expanded}
 					aria-controls={`${domId}-body`}
-					aria-label={`${expanded ? 'Hide' : 'Show'} options for ${label}`}
+					aria-label={$_(expanded ? 'addon.hide_options' : 'addon.show_options', { values: { name: label } })}
 					onclick={() => (expanded = !expanded)}
 				>
-					Options<Icon name="chevDown" size={14} />
+					{$_('addon.options')}<Icon name="chevDown" size={14} />
 				</button>
 			{/if}
 			{#if fixed}

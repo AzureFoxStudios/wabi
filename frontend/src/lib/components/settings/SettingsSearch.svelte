@@ -35,7 +35,7 @@
 		const direct = searchDestinations(query, canManageAdmin, extra ?? {}, $t);
 		const rows = searchSettings(query, canManageAdmin, undefined, extra, $t)
 			.filter(row => !direct.some(hit => hit.tab === row.tab && hit.label === row.label && hit.part === row.part));
-		return [...direct, ...rows, ...searchLongLists(query, mac)];
+		return [...direct, ...rows, ...searchLongLists(query, mac, $t)];
 	});
 	const showResults = $derived(open && query.trim().length > 0);
 	const rows = $derived(results.map((result) => ({

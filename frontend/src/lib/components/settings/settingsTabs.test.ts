@@ -118,18 +118,15 @@ describe('Privacy & security › This device (the old Server tab)', () => {
 
 describe('Add-ons', () => {
 	test('Sheets and Present are per-device switches with PREVIEW and consent facts', () => {
-		expect(OFFICE_ADDON_ROWS.map((row) => row.id)).toEqual(['sheets', 'present']);
-		for (const row of OFFICE_ADDON_ROWS) {
-			expect(row.facts.length).toBeGreaterThanOrEqual(2);
-			expect(row.facts.join(' ')).toContain('shares no files');
-		}
+		expect(OFFICE_ADDON_ROWS.map((row) => [row.id, row.other])).toEqual([['sheets', 'present'], ['present', 'sheets']]);
+		for (const fact of ['Its editor loads only when you open', 'Turning it on shares no files.', 'stays as it is.']) expect(tabs.addons).toContain(fact);
 	});
 
 	test('the row hint states availability and this device choice', () => {
-		expect(officeAddonState(null, false)).toBe('Checking this build…');
-		expect(officeAddonState(false, true)).toBe('Not included in this build of the app.');
-		expect(officeAddonState(true, true)).toBe('On for this device.');
-		expect(officeAddonState(true, false)).toBe('Off on this device.');
+		expect(officeAddonState(null, false)).toBe('addon.office_checking');
+		expect(officeAddonState(false, true)).toBe('addon.office_not_in_build');
+		expect(officeAddonState(true, true)).toBe('addon.office_on');
+		expect(officeAddonState(true, false)).toBe('addon.office_off');
 	});
 
 	test('a retired control is neither rendered nor counted', () => {

@@ -30,6 +30,7 @@ import { pageSearch, takePageSearch } from './settingsParts';
 import { THEMES } from '../../theme/themes';
 import es from '../../i18n/locales/es.json';
 import th from '../../i18n/locales/th.json';
+import { englishFor } from '../../i18n/sourceEnglish';
 import { get } from 'svelte/store';
 import { ICONS } from '../ui/icons';
 
@@ -119,16 +120,17 @@ describe('the parts of a long page', () => {
 });
 
 describe('what is folded away can still be searched for', () => {
-	const found = (query: string) => searchLongLists(query).map(({ tab, count }) => [tab, count! > 0]);
+	const say = (key: string) => englishFor(key) ?? key;
+	const found = (query: string) => searchLongLists(query, false, say).map(({ tab, count }) => [tab, count! > 0]);
 
 	test('an add-on or a shortcut is offered as its page with the search typed in', () => {
-		expect(searchLongLists(' spoiler ').at(-1)).toMatchObject({ tab: 'addons', within: 'spoiler', pageLabel: 'Add-ons', count: 4 });
+		expect(searchLongLists(' spoiler ', false, say).at(-1)).toMatchObject({ tab: 'addons', within: 'spoiler', pageLabel: 'Add-ons', count: 4 });
 		expect(found('mention')).toContainEqual(['addons', true]);
 		expect(found('search')).toContainEqual(['keyboard', true]);
 	});
 
 	test('nothing is offered for a letter or two, or for words that are nowhere', () => {
-		for (const query of ['', 'a', 'sp', 'no-such-thing']) expect(searchLongLists(query)).toEqual([]);
+		for (const query of ['', 'a', 'sp', 'no-such-thing']) expect(searchLongLists(query, false, say)).toEqual([]);
 	});
 
 	test('the search is handed to the page it is for, once', () => {
@@ -140,7 +142,7 @@ describe('what is folded away can still be searched for', () => {
 
 	test('every theme is found by its name, in either script', () => {
 		for (const theme of Object.values(THEMES)) for (const name of theme.name.split(' · ')) {
-			expect(searchLongLists(name).find((result) => result.theme === theme.id), name).toMatchObject({ tab: 'appearance', part: 'theme', label: theme.name });
+			expect(searchLongLists(name, false, say).find((result) => result.theme === theme.id), name).toMatchObject({ tab: 'appearance', part: 'theme', label: theme.name });
 		}
 	});
 });

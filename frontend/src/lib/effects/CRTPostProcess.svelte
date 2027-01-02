@@ -110,9 +110,9 @@
 	// On <body> itself: a property of the root is handed down to every element, which is then worked out again.
 	$effect(() => {
 		if (!on) return;
-		// The lines take light away; the picture gets as much back.
+		// The lines take light away; the picture gets as much back. Color assist comes last: it counts for the picture as it is seen.
 		document.body.style.filter = filtered
-			? `url(#wabi-crt-tube) contrast(${1 + strength * 0.08}) saturate(${1 + strength * 0.12}) brightness(${1 + tube.lines * 0.4})`
+			? `url(#wabi-crt-tube) contrast(${1 + strength * 0.08}) saturate(${1 + strength * 0.12}) brightness(${1 + tube.lines * 0.4}) var(--w-color-assist,)`
 			: '';
 	});
 

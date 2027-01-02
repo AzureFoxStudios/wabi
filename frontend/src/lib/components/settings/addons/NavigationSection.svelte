@@ -1,10 +1,10 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import {
 		displayEnhancementSettingsStore,
 		setBetterFriendListEnabled, setBetterNsfwTagEnabled,
 		setHideMutedCategoriesEnabled
 	} from '$lib/displayEnhancements';
-	import { brandName } from '$lib/branding';
 	import { activeServerSettings, clearServerMutedChannelIds } from '$lib/serverSettings';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
@@ -28,9 +28,9 @@
 
 	async function clearMutedChannelsAddon(): Promise<void> {
 		const confirmed = await confirmAction({
-			title: 'Unmute every channel on this server?',
-			body: 'Channels you muted on this device show and alert again.',
-			confirm: 'Unmute all',
+			title: $_('addon_navigation.unmute_title'),
+			body: $_('addon_navigation.unmute_body'),
+			confirm: $_('addon_navigation.unmute_all'),
 			danger: true
 		});
 		if (confirmed) clearServerMutedChannelIds();
@@ -48,20 +48,20 @@
 {#if localAddonControlMatches('hide_muted_categories')}
 	<AddonRow
 		id="hide_muted_categories"
-		label="Hide muted channels"
-		description="Leave channels you muted on this device out of the sidebar."
+		label={$_('addon_navigation.muted_label')}
+		description={$_('addon_navigation.muted_desc')}
 		enabled={hideMutedCategoriesEnabled}
 		onToggle={toggleHideMutedCategoriesAddon}
 	>
 		{#snippet preferences()}
-			<div class="addon-note">{mutedChannelCount === 0 ? 'No muted channels on this server.' : `${mutedChannelCount} muted ${mutedChannelCount === 1 ? 'channel' : 'channels'} on this server.`}</div>
+			<div class="addon-note">{$_(mutedChannelCount === 0 ? 'addon_navigation.muted_none' : mutedChannelCount === 1 ? 'addon_navigation.muted_one' : 'addon_navigation.muted_many', { values: { count: mutedChannelCount } })}</div>
 			<div class="addon-actions">
 				<button
 					class="w-btn w-btn--sm"
 					on:click={clearMutedChannelsAddon}
 					disabled={mutedChannelCount === 0}
 				>
-					Unmute all
+					{$_('addon_navigation.unmute_all')}
 				</button>
 			</div>
 		{/snippet}
@@ -71,8 +71,8 @@
 {#if localAddonControlMatches('better_nsfw_tag')}
 	<AddonRow
 		id="better_nsfw_tag"
-		label="Mark adult channels"
-		description="Adds a clear warning tag to channels marked for adults."
+		label={$_('addon_navigation.adult_label')}
+		description={$_('addon_navigation.adult_desc')}
 		enabled={betterNsfwTagEnabled}
 		onToggle={toggleBetterNsfwTagAddon}
 	/>
@@ -81,8 +81,8 @@
 {#if localAddonControlMatches('better_friend_list')}
 	<AddonRow
 		id="better_friend_list"
-		label="People list tools"
-		description="Adds search, filters and sorting to the People panel."
+		label={$_('addon_navigation.people_label')}
+		description={$_('addon_navigation.people_desc')}
 		enabled={betterFriendListEnabled}
 		onToggle={toggleBetterFriendListAddon}
 	/>

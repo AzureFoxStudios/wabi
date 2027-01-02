@@ -1,6 +1,7 @@
 /**
- * What stands between the edges of the window and the page in the middle: the server rail, the channel list and
- * the strip of stubs, each on the side somebody chose for it.
+ * What stands between the edges of the window and the page in the middle, each on the side somebody chose for it.
+ * From the edge inwards: the server rail, the strip of stubs with the panel pinned beside it, the channel list.
+ * The rail is outermost, so it stays where it is while panels come and go.
  */
 export type FrameSide = 'left' | 'right';
 
@@ -23,10 +24,12 @@ export function stageInsets(parts: FrameParts): Record<FrameSide, number> {
 	return inset;
 }
 
-/**
- * How far in from an edge of the window the channel list begins, or would begin: past the strip of stubs and then
- * the server rail. Its grip is measured from there, and the list of servers opens there.
- */
-export function channelsInset({ rail, channels, stubs }: FrameParts, side: FrameSide = channels.side): number {
-	return [rail, stubs].reduce((sum, part) => sum + (part.side === side ? part.width : 0), 0);
+/** How far in from its edge of the window the strip of stubs begins: past the server rail, when both are on one side. */
+export function stubsInset({ rail, stubs }: FrameParts): number {
+	return rail.side === stubs.side ? rail.width : 0;
+}
+
+/** How far in from its edge of the window the channel list begins: past the rail and the strip. Its grip is measured from there. */
+export function channelsInset({ rail, channels, stubs }: FrameParts): number {
+	return [rail, stubs].reduce((sum, part) => sum + (part.side === channels.side ? part.width : 0), 0);
 }

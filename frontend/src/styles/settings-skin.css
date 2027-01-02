@@ -409,6 +409,18 @@
 .settings-srow--sub .w-srow__text {
 	padding-left: 16px;
 }
+/* Beside the card of a profile a row has half the page: choices that leave their words no room drop under them. */
+.settings-srow--wrap {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px 16px;
+}
+.settings-srow--wrap .w-srow__text {
+	flex: 1 1 200px;
+}
+.settings-srow--wrap .w-srow__control {
+	margin-left: auto;
+}
 .settings-srow--off .w-srow__label {
 	color: var(--w-mute);
 }

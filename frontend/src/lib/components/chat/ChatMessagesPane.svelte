@@ -142,7 +142,7 @@
 		{#if $displayEnhancementSettingsStore.googleSearchReplaceEnabled}
 			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={onSearchCurrentQueryInBrowser}>
 				<Icon name="externalLink" />
-				Search on the web
+				{$_('chat_header.search_web')}
 			</button>
 		{/if}
 		{#if currentChannelPersistMessages}

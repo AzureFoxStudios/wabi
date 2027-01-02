@@ -1,6 +1,6 @@
 /* ==========================================================================
    Stub rail `.w-rail` (design contract §7.22, §8.4): a slim, always-present column of panel
-   stubs at the screen edge. Click pins a panel (the stage makes room) or, with no room, opens it
+   stubs at the screen edge, or beside the server rail when that is on the same side. Click pins a panel (the stage makes room) or, with no room, opens it
    as a held peek; hold the peek key and hover to look without committing; drag to reorder.
    Plane 0 (§4.5): --w-bg, the same page as the stage, with a hairline toward the stage. A pinned
    stub is a folder tab: the panel's --w-bg2 runs into it and it draws its three outer edges.
@@ -23,8 +23,8 @@
 }
 /* The hairline is painted inside the rail (not a border), so the stubs sit on it and a folder tab
    covers it where it joins the panel. */
-.rail.side-right { right: 0; box-shadow: inset var(--w-bw) 0 0 var(--w-line); }
-.rail.side-left { left: 0; box-shadow: inset calc(-1 * var(--w-bw)) 0 0 var(--w-line); }
+.rail.side-right { right: var(--w-servers-right, 0px); box-shadow: inset var(--w-bw) 0 0 var(--w-line); }
+.rail.side-left { left: var(--w-servers-left, 0px); box-shadow: inset calc(-1 * var(--w-bw)) 0 0 var(--w-line); }
 /* A panel pinned in flow sits against the rail: the panel's own edge is the column rule toward
    the stage, and the colour change (--w-bg2 to --w-bg) is the edge between them. */
 .rail.joined { box-shadow: none; }

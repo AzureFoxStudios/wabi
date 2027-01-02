@@ -12,7 +12,7 @@
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, homeLayout, isCompactShell, isNavRail, railDensity, railEdge } from '$lib/layoutStoreStates';
-	import { channelsInset, SERVER_RAIL_WIDTHS, stageInsets, type FrameParts, type FrameSide } from '$lib/railFrame';
+	import { channelsInset, SERVER_RAIL_WIDTHS, stageInsets, stubsInset, type FrameParts, type FrameSide } from '$lib/railFrame';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
@@ -296,6 +296,19 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: peekInset = scrim[frameParts.stubs.side];
 	$: withPanel = { ...frameParts, stubs: { ...frameParts.stubs, width: dockRail + (dockPinned ? dock.width : 0) } };
 	$: gripInset = channelsInset(withPanel);
+	// The server rail keeps the very edge of the window; the strip of stubs, its panel and a peek stand inside it.
+	// On the page's root, because what is fixed to an edge of the window outside this row keeps clear of it too.
+	$: dockEdge = stubsInset(frameParts);
+	$: railOutside = dockEdge > 0 && !$focusMode;
+	$: serversLeft = frameParts.rail.side === 'left' ? frameParts.rail.width : 0;
+	$: serversRight = frameParts.rail.side === 'right' ? frameParts.rail.width : 0;
+	$: tellServersWidth(serversLeft, serversRight);
+	function tellServersWidth(left: number, right: number): void {
+		if (typeof document === 'undefined') return;
+		document.documentElement.style.setProperty('--w-servers-left', `${left}px`);
+		document.documentElement.style.setProperty('--w-servers-right', `${right}px`);
+	}
+	onDestroy(() => tellServersWidth(0, 0));
 
 	// Under a held peek's scrim the covered stage (masthead, surface, voice strip) is out of
 	// reach for the pointer, so it is inert for the keyboard too. The covered parts stay direct
@@ -453,7 +466,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	/** Width from the pointer to the rail edge the panel hangs from, clamped to what fits. */
 	function dockWidthAtPointer(clientX: number): number {
 		const fromEdge = $layoutStore.stubSide === 'left' ? clientX : window.innerWidth - clientX;
-		return Math.min(Math.max(DOCK_MIN_PANEL, dock.max), Math.max(DOCK_MIN_PANEL, Math.round(fromEdge - dockRail)));
+		return Math.min(Math.max(DOCK_MIN_PANEL, dock.max), Math.max(DOCK_MIN_PANEL, Math.round(fromEdge - dockRail - dockEdge)));
 	}
 
 	function handleDockSeparatorKeydown(event: KeyboardEvent): void {
@@ -945,9 +958,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	}
 
 	/** Over the channel list, or beside the rail it was opened from. */
-	let switcherSide: FrameSide = 'left';
-	function openServerSwitcher(side: FrameSide = frameParts.channels.side): void {
-		switcherSide = side;
+	let switcherAt: 'channels' | 'rail' = 'channels';
+	$: switcherSide = frameParts[switcherAt].side satisfies FrameSide;
+	$: switcherInset = switcherAt === 'rail' ? frameParts.rail.width : gripInset;
+	function openServerSwitcher(at: typeof switcherAt = 'channels'): void {
+		switcherAt = at;
 		showServerSwitcher = true;
 	}
 
@@ -1285,7 +1300,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		if (!shouldNotifyFriendStatus(trackedPersonKey)) return;
 		try {
 			playNotificationSound();
-			const notification = new Notification(`${username} is now ${formatPresenceStatus(nextStatus)}`, {
+			const notification = new Notification($_('main_layout.status_now', { values: { name: username, status: formatPresenceStatus(nextStatus) } }), {
 				body: $_('main_layout.status_changed', { values: { status: formatPresenceStatus(previousStatus) } })
 			});
 			setTimeout(() => notification.close(), 6000);
@@ -1565,6 +1580,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class:compact-shell={compactShell}
 		class:nav-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
 		class:servers-right={$railEdge === 'right'}
+		class:servers-outside={railOutside}
 		class:obvious-grab-rails={$layoutStore.obviousGrabRails}
 		class:rail-on={!$layoutStore.isMobile && !$focusMode}
 		class:dock-pinned={dockPinned}
@@ -1595,7 +1611,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	{#if desktopServerRailVisible}
 		<div class="server-rail-container">
-			<ServerRail on:manage={() => openServerSwitcher($railEdge)} />
+			<ServerRail on:manage={() => openServerSwitcher('rail')} />
 		</div>
 	{/if}
 
@@ -1662,9 +1678,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			class="server-switcher-overlay"
 			class:mobile={$layoutStore.isMobile}
 			class:dock-right={!$layoutStore.isMobile && switcherSide === 'right'}
-			style:width={!$layoutStore.isMobile ? `${channelsInset(withPanel, switcherSide) + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
+			style:width={!$layoutStore.isMobile ? `${switcherInset + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
 		>
-			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={switcherSide} inset={channelsInset(withPanel, switcherSide)} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
+			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={switcherSide} inset={switcherInset} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
 		</div>
 	{/if}
 

@@ -1,6 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore, setBetterSearchPageEnabled, setGoogleSearchReplaceEnabled } from '$lib/displayEnhancements';
-	import { brandName } from '$lib/branding';
 	import { getSearchEngineProvider, getCustomSearchEngineTemplate, setCustomSearchEngineTemplate, setSearchEngineProvider, type SearchEngineProvider } from '$lib/searchEngineJump';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
@@ -11,10 +11,11 @@
 	let betterSearchPageEnabled = true;
 	let googleSearchReplaceEnabled = true;
 	let searchEngineProvider: SearchEngineProvider = 'brave';
-	let searchEngineCustomTemplate = 'https://search.brave.com/search?q={query}';
+	let searchEngineCustomTemplate = '';
 	const SEARCH_ENGINE_CUSTOM_TEMPLATE_PLACEHOLDER = 'https://example.com/search?q={query}';
+	const WORKING_TEMPLATE = 'https://search.brave.com/search?q={query}';
 	const SEARCH_ENGINE_CUSTOM_QUERY_TOKEN = '{query}';
-	let templateError = '';
+	let templateRefused = false;
 
 	$: betterSearchPageEnabled = $displayEnhancementSettingsStore.betterSearchPageEnabled;
 	$: googleSearchReplaceEnabled = $displayEnhancementSettingsStore.googleSearchReplaceEnabled;
@@ -50,10 +51,10 @@
 	function saveCustomSearchEngineTemplateFromSettings(): void {
 		const saved = setCustomSearchEngineTemplate(searchEngineCustomTemplate);
 		if (!saved) {
-			templateError = 'Use an http(s) address that includes {query}, such as https://search.brave.com/search?q={query}.';
+			templateRefused = true;
 			return;
 		}
-		templateError = '';
+		templateRefused = false;
 		searchEngineCustomTemplate = getCustomSearchEngineTemplate();
 	}
 </script>
@@ -61,8 +62,8 @@
 {#if localAddonControlMatches('better_search_page')}
 	<AddonRow
 		id="better_search_page"
-		label="Pinned search controls"
-		description="Keeps the search controls in view while you scroll through results."
+		label={$_('addon_search.pinned_label')}
+		description={$_('addon_search.pinned_desc')}
 		enabled={betterSearchPageEnabled}
 		onToggle={toggleBetterSearchPageAddon}
 	/>
@@ -71,15 +72,15 @@
 {#if localAddonControlMatches('google_search_replace')}
 	<AddonRow
 		id="google_search_replace"
-		label="Search the web"
-		description="Adds Search on the web to chat search, so you can take the same words to a search engine."
+		label={$_('addon_search.web_label')}
+		description={$_('addon_search.web_desc')}
 		enabled={googleSearchReplaceEnabled}
 		onToggle={toggleGoogleSearchReplaceAddon}
 	>
 		{#snippet preferences()}
 			<div class="addon-field">
-				<span class="w-label">Search engine</span>
-				<Select ariaLabel="Search engine" options={[{ value: 'brave', label: 'Brave' }, { value: 'duckduckgo', label: 'DuckDuckGo' }, { value: 'startpage', label: 'Startpage' }, { value: 'bing', label: 'Bing' }, { value: 'google', label: 'Google' }, { value: 'custom', label: 'Custom template' }]} value={searchEngineProvider} onchange={(value) => updateSearchEngineProvider(value)} disabled={!googleSearchReplaceEnabled} />
+				<span class="w-label">{$_('addon_search.engine')}</span>
+				<Select ariaLabel={$_('addon_search.engine')} options={[{ value: 'brave', label: 'Brave' }, { value: 'duckduckgo', label: 'DuckDuckGo' }, { value: 'startpage', label: 'Startpage' }, { value: 'bing', label: 'Bing' }, { value: 'google', label: 'Google' }, { value: 'custom', label: $_('addon_search.custom') }]} value={searchEngineProvider} onchange={(value) => updateSearchEngineProvider(value)} disabled={!googleSearchReplaceEnabled} />
 			</div>
 			{#if searchEngineProvider === 'custom'}
 				<div class="addon-actions">
@@ -95,11 +96,11 @@
 						on:click={saveCustomSearchEngineTemplateFromSettings}
 						disabled={!googleSearchReplaceEnabled}
 					>
-						Save template
+						{$_('utilities.save_template')}
 					</button>
 				</div>
-				{#if templateError}<div class="addon-note is-error" role="alert">{templateError}</div>{/if}
-				<div class="addon-note">Put <code>{SEARCH_ENGINE_CUSTOM_QUERY_TOKEN}</code> where your search words go.</div>
+				{#if templateRefused}<div class="addon-note is-error" role="alert">{$_('addon_search.bad_address', { values: { token: SEARCH_ENGINE_CUSTOM_QUERY_TOKEN, example: WORKING_TEMPLATE } })}</div>{/if}
+				<div class="addon-note">{$_('addon_search.token_hint', { values: { token: SEARCH_ENGINE_CUSTOM_QUERY_TOKEN } })}</div>
 			{/if}
 		{/snippet}
 	</AddonRow>

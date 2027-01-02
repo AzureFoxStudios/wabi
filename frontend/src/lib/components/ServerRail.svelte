@@ -14,8 +14,8 @@
 	  name. The list scrolls, so anything drawn inside it would be cut off at the rail's edge.
 	- The foot band (80px, on the shared footer rule) holds Admin dashboard (a shield, so it is
 	  never mistaken for the sidebar foot's Settings gear) and Add or switch servers.
-	- The rail reports its rendered width (lib/serverSwitcherLayout.ts) so the switcher opens
-	  beside it instead of over it.
+	- It stands at the very edge of the window, on either side; the switcher opens beside it, not over it
+	  (lib/railFrame.ts).
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';

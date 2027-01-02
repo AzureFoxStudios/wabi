@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import {
 		displayEnhancementSettingsStore, setRevealAllSpoilersEnabled, setRevealAllSpoilersMinRole,
 		setSpoilerAllMessagesEnabled, type RevealAllSpoilersMinRole
@@ -13,11 +14,12 @@
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
+	const ROLES = ['guest', 'member', 'mod', 'admin', 'owner'] as const satisfies readonly RevealAllSpoilersMinRole[];
 
 	// Reactive so switching servers updates the labels live.
 	$: activeServerUrl = getServerUrl();
 	$: activeServerHasSettings = $activeServerSpoilAll || $activeServerUnspoilAll;
-	$: serverScopeMeta = `${activeServerUrl}${activeServerHasSettings ? ' · changed from the default' : ''}`;
+	$: serverScopeMeta = activeServerHasSettings ? $_('addon_spoilers.changed', { values: { server: activeServerUrl } }) : activeServerUrl;
 
 	$: spoilerAllMessagesEnabled = $displayEnhancementSettingsStore.spoilerAllMessagesEnabled;
 	$: revealAllSpoilersEnabled = $displayEnhancementSettingsStore.revealAllSpoilersEnabled;
@@ -51,8 +53,8 @@
 {#if localAddonControlMatches('spoiler_all_messages')}
 	<AddonRow
 		id="spoiler_all_messages"
-		label="Hide every message behind a spoiler"
-		description="Every message on every server waits behind a spoiler until you reveal it. Only your view changes."
+		label={$_('addon_spoilers.all_label')}
+		description={$_('addon_spoilers.all_desc')}
 		enabled={spoilerAllMessagesEnabled}
 		onToggle={toggleSpoilerAllMessages}
 	/>
@@ -61,15 +63,15 @@
 {#if localAddonControlMatches('reveal_all_spoilers')}
 	<AddonRow
 		id="reveal_all_spoilers"
-		label="Reveal all spoilers at once"
-		description="Hold Ctrl (⌘ on Mac) and click a spoiler to reveal every spoiler in that message."
+		label={$_('addon_spoilers.reveal_label')}
+		description={$_('addon_spoilers.reveal_desc')}
 		enabled={revealAllSpoilersEnabled}
 		onToggle={toggleRevealAllSpoilersAddon}
 	>
 		{#snippet preferences()}
 			<div class="addon-field">
-				<span class="w-label">Minimum role</span>
-				<Select ariaLabel="Minimum role" options={[{ value: 'guest', label: 'Guest' }, { value: 'member', label: 'Member' }, { value: 'mod', label: 'Moderator' }, { value: 'admin', label: 'Admin' }, { value: 'owner', label: 'Owner' }]} value={revealAllSpoilersMinRole} onchange={(value) => updateRevealAllSpoilersRole(value)} disabled={!revealAllSpoilersEnabled} />
+				<span class="w-label">{$_('addon_spoilers.min_role')}</span>
+				<Select ariaLabel={$_('addon_spoilers.min_role')} options={ROLES.map((role) => ({ value: role, label: $_(`upop.role_${role}`) }))} value={revealAllSpoilersMinRole} onchange={(value) => updateRevealAllSpoilersRole(value)} disabled={!revealAllSpoilersEnabled} />
 			</div>
 		{/snippet}
 	</AddonRow>
@@ -78,10 +80,10 @@
 {#if localAddonControlMatches('server_spoiler_all')}
 	<AddonRow
 		id="server_spoiler_all"
-		label="Hide this server behind spoilers"
-		description="Every message on this server waits behind a spoiler. Only your view changes."
+		label={$_('addon_spoilers.server_label')}
+		description={$_('addon_spoilers.server_desc')}
 		enabled={serverSpoilAll}
-		badge="this server"
+		badge={$_('emoji_tab.this_server')}
 		meta={serverScopeMeta}
 		onToggle={toggleServerSpoilAll}
 	/>
@@ -90,10 +92,10 @@
 {#if localAddonControlMatches('server_unspoil_all')}
 	<AddonRow
 		id="server_unspoil_all"
-		label="Reveal everything on this server"
-		description="Shows every spoiler on this server, whatever the channel or message says. Overrides the choices above. Only your view changes."
+		label={$_('addon_spoilers.show_label')}
+		description={$_('addon_spoilers.show_desc')}
 		enabled={serverUnspoilAll}
-		badge="this server"
+		badge={$_('emoji_tab.this_server')}
 		meta={serverScopeMeta}
 		onToggle={toggleServerUnspoilAll}
 	/>

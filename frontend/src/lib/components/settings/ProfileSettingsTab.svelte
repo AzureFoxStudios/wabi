@@ -186,7 +186,7 @@
 	const PRESENCE_OPTIONS: { value: PresenceState; label: string }[] = [
 		{ value: 'active', label: $_('user.status.online') },
 		{ value: 'away', label: $_('user.status.away') },
-		{ value: 'busy', label: $_('profile_settings.presence_busy') },
+		{ value: 'busy', label: $_('user.status.busy') },
 		{ value: 'invisible', label: $_('user.status.invisible') }
 	];
 	function changePresence(next: PresenceState): void {
@@ -797,7 +797,7 @@
 		<section class="settings-block" aria-labelledby="profile-presence-title">
 			<h3 class="settings-block__title" id="profile-presence-title">{$_('shell.you.presence')}</h3>
 			<div class="w-srows">
-				<div class="w-srow">
+				<div class="w-srow settings-srow--wrap">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="profile-presence-label">{$_('profile_settings.show_me_as')}</p>
 						<p class="w-srow__hint">{$_('profile_settings.presence_hint')}</p>

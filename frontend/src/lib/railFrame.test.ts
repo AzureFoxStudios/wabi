@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { channelsInset, SERVER_RAIL_WIDTHS, stageInsets, type FrameParts, type FrameSide } from './railFrame';
+import { channelsInset, SERVER_RAIL_WIDTHS, stageInsets, stubsInset, type FrameParts, type FrameSide } from './railFrame';
 
 const frame = (rail: FrameSide, channels: FrameSide): FrameParts => ({
 	rail: { side: rail, width: SERVER_RAIL_WIDTHS.full },
@@ -22,8 +22,11 @@ test('the grip of the channel list is measured from where the list begins', () =
 	expect(channelsInset({ ...frame('right', 'right'), stubs: { side: 'right', width: 48 + 360 } })).toBe(492);
 });
 
-test('the list of servers opens beside the rail, whichever side each is on', () => {
-	expect(channelsInset(frame('right', 'left'), 'right')).toBe(132);
-	expect(channelsInset(frame('left', 'right'), 'left')).toBe(132);
-	expect(channelsInset(frame('right', 'left'), 'left')).toBe(0);
+test('the rail keeps the edge of the window, and the strip of stubs begins inside it', () => {
+	expect(stubsInset(frame('right', 'left'))).toBe(84);
+	expect(stubsInset(frame('left', 'right'))).toBe(84);
+	expect(stubsInset(frame('left', 'left'))).toBe(0);
+	expect(stubsInset(frame('right', 'right'))).toBe(0);
+	// However wide the panel beside the strip is, the rail does not hear of it.
+	expect(stubsInset({ ...frame('right', 'left'), stubs: { side: 'right', width: 48 + 360 } })).toBe(84);
 });

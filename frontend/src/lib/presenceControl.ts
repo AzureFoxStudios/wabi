@@ -1,7 +1,7 @@
 /**
  * presenceControl.ts — client side of self-selected presence.
  *
- * Owns the four-state picker (Online / Away / Busy / Invisible): persistence
+ * Owns the four-state picker (Online / Away / Do not disturb / Invisible): persistence
  * in localStorage, optimistic local store updates, and the `set-presence`
  * socket emit. Invisible never exists as a wire value — the server masks it
  * to "offline" before broadcasting, so this module also writes the MASKED
@@ -60,7 +60,7 @@ export function selectPresence(presence: PresenceState): void {
 
 /**
  * Re-assert the stored presence after (re)connect. Called once init lands
- * so a page reload restores Invisible/Away/Busy instead of snapping back
+ * so a page reload restores Invisible/Away/Do not disturb instead of snapping back
  * to Active. No-op for the default state.
  */
 export function restorePresence(): void {

@@ -157,7 +157,7 @@
 		{#snippet preferences()}
 			<div class="addon-field">
 				<span class="w-label">{$_('media_addon.reverse_provider')}</span>
-				<Select ariaLabel="Reverse image search provider" options={[{ value: 'google_lens', label: 'Google Lens' }, { value: 'bing', label: 'Bing Visual Search' }, { value: 'tineye', label: 'TinEye' }, { value: 'yandex', label: 'Yandex Images' }]} value={reverseImageSearchProvider} onchange={(value) => updateReverseSearchProvider(value as ReverseImageSearchProvider)} />
+				<Select ariaLabel={$_('media_addon.reverse_provider')} options={[{ value: 'google_lens', label: 'Google Lens' }, { value: 'bing', label: 'Bing Visual Search' }, { value: 'tineye', label: 'TinEye' }, { value: 'yandex', label: 'Yandex Images' }]} value={reverseImageSearchProvider} onchange={(value) => updateReverseSearchProvider(value as ReverseImageSearchProvider)} />
 			</div>
 		{/snippet}
 	</AddonRow>
@@ -214,7 +214,7 @@
 			</div>
 			<div class="addon-field">
 				<span class="w-label">{$_('media_addon.gif_style')}</span>
-				<Select ariaLabel="Caption style" options={[{ value: 'plain', label: $_('media_addon.style_plain') }, { value: 'accent', label: $_('media_addon.style_accent') }, { value: 'card', label: $_('media_addon.style_card') }]} value={gifCaptionerCaptionStyle} onchange={(value) => updateGifCaptionerStyle(value)} disabled={!gifCaptionerEnabled} />
+				<Select ariaLabel={$_('media_addon.gif_style')} options={[{ value: 'plain', label: $_('media_addon.style_plain') }, { value: 'accent', label: $_('media_addon.style_accent') }, { value: 'card', label: $_('media_addon.style_card') }]} value={gifCaptionerCaptionStyle} onchange={(value) => updateGifCaptionerStyle(value)} disabled={!gifCaptionerEnabled} />
 			</div>
 			<div class="addon-note">
 				{$_('media_addon.gif_max', { values: { max: GIF_CAPTIONER_MAX_CAPTION_LENGTH } })}
