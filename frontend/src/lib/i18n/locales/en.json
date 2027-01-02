@@ -10712,6 +10712,8 @@
     "action_role_assigned": "Server role assigned",
     "action_role_removed": "Server role removed",
     "action_channel_settings": "Channel settings updated",
+    "action_channels_deleted": "Channels deleted",
+    "deleted_so_much": "{folders, plural, =0 {} one {# folder, } other {# folders, }}{channels, plural, =0 {} one {# channel, } other {# channels, }}{messages, plural, =0 {no messages} one {# message} other {# messages}}",
     "admin_change": "Administration change",
     "recent_changes": "Recent recorded changes",
     "audit_feed_desc": "This audit feed covers the change types the server currently records. The moderation inbox is the better place for report/case work.",

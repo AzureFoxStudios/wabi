@@ -228,6 +228,47 @@ async fn the_answer_counts_the_messages_of_every_room_that_went() {
     assert_eq!(server.state.wdb.list_messages_typed(&kept, 50).await.unwrap().len(), 1);
 }
 
+/// The list of what staff did, as the overview of the admins shows it.
+async fn recorded(server: &Server) -> Vec<Value> {
+    let stats = ok(server, "GET", "/admin/stats", server.owner, Value::Null).await;
+    stats["recentAudit"].as_array().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_reads_who_deleted_how_much_and_when_and_no_name() {
+    let server = Server::start().await;
+    let folder = room(&server, "quokkacorner", ChannelKind::Category).await;
+    for (name, said) in [("quokkatalk", 1), ("quokkanotes", 2)] {
+        let inside = room(&server, name, ChannelKind::Text).await;
+        server.state.wdb.update_channel(&inside, &json!({"parent_id": folder}), server.owner).await.unwrap();
+        for _ in 0..said { server.say(&inside, server.anna, "quokkaphone").await; }
+    }
+    let gone = room(&server, "quokkahall", ChannelKind::Text).await;
+
+    // One press, one line, however many rooms went with it.
+    let before = chrono::Utc::now().timestamp_micros();
+    ok(&server, "DELETE", &format!("/channels/{folder}"), server.owner, Value::Null).await;
+    let lines = recorded(&server).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!((&lines[0]["action"], &lines[0]["performedBy"]), (&json!("channels_deleted"), &json!("owner")));
+    assert_eq!(lines[0]["details"], "1 folder, 2 channels, 3 messages");
+    assert_eq!(lines[0]["deleted"], json!({"folders": 1, "channels": 2, "messages": 3}));
+    let at = chrono::DateTime::parse_from_rfc3339(lines[0]["createdAt"].as_str().unwrap()).unwrap().timestamp_micros();
+    assert!((before..=chrono::Utc::now().timestamp_micros()).contains(&at), "{at}");
+
+    ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
+    assert_eq!(recorded(&server).await[0]["details"], "1 channel");
+    assert_eq!(places_with(&server, "quokka").await, Vec::<String>::new(), "a name of it is nowhere, this list included");
+
+    // Somebody else pressed a moment later: there was nothing left to delete.
+    server.call("DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
+    // And a group that ends with its last person is nobody's business here.
+    server.state.wdb.create_group("group-small", "quokkagroup", server.anna, &[server.anna, server.ben]).await.unwrap();
+    for user in [server.anna, server.ben] { server.leave_group("group-small", user).await; }
+    goes_soon(&server, "quokkagroup").await;
+    assert_eq!(recorded(&server).await.len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_after_the_delete_is_made_good_at_the_next_start() {
     let server = Server::start().await;

@@ -10712,6 +10712,8 @@
     "action_role_assigned": "Rol del servidor asignado",
     "action_role_removed": "Rol del servidor quitado",
     "action_channel_settings": "Ajustes del canal actualizados",
+    "action_channels_deleted": "Canales eliminados",
+    "deleted_so_much": "{folders, plural, =0 {} one {# carpeta, } other {# carpetas, }}{channels, plural, =0 {} one {# canal, } other {# canales, }}{messages, plural, =0 {sin mensajes} one {# mensaje} other {# mensajes}}",
     "admin_change": "Cambio administrativo",
     "recent_changes": "Cambios recientes registrados",
     "audit_feed_desc": "Este registro de auditoría cubre los tipos de cambios que el servidor registra actualmente. La bandeja de moderación es el mejor lugar para trabajar con informes y casos.",

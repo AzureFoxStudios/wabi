@@ -52,6 +52,8 @@ export interface AdminActivity {
 	targetChannel: string | null;
 	details: string | null;
 	createdAt: string | null;
+	/** How much went with one press on "Delete". Only such a line has it. */
+	deleted?: { folders: number; channels: number; messages: number };
 }
 
 export interface DashboardStats {
@@ -85,7 +87,8 @@ export function parseDashboardStats(value: unknown): DashboardStats {
 	if (!Array.isArray(value.statusDistribution) || !value.statusDistribution.every(row => object(row) && typeof row.status === 'string' && count(row.count))) throw invalid();
 	if (!Array.isArray(value.recentAudit) || !value.recentAudit.every(row => object(row) &&
 		(typeof row.id === 'string' || count(row.id)) && typeof row.action === 'string' &&
-		['performedBy', 'targetUser', 'targetChannel', 'details', 'createdAt'].every(key => nullableText(row[key])))) throw invalid();
+		['performedBy', 'targetUser', 'targetChannel', 'details', 'createdAt'].every(key => nullableText(row[key])) &&
+		(row.deleted === undefined || (object(row.deleted) && [row.deleted.folders, row.deleted.channels, row.deleted.messages].every(count))))) throw invalid();
 	const extra = object(value.extra) ? value.extra : undefined;
 	const health = extra?.health;
 	if (health !== undefined) {

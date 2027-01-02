@@ -2861,6 +2861,30 @@ mod dashboard_tests {
         assert!(!row.to_string().contains("SECRET-CANARY"));
         assert!(!row.to_string().contains("PRIVATE-STREAM"));
     }
+
+    #[test]
+    fn a_line_about_deleted_channels_says_who_when_and_how_much() {
+        let users = std::collections::HashMap::from([(7, "kim")]);
+        let row = |folders: u64, channels: u64, messages: u64| {
+            let entry = wabidb::projections::audit::AuditEntry {
+                commit_seq: 12,
+                event_type: "channels_deleted".into(),
+                stream_id: "channels".into(),
+                payload: serde_json::json!({
+                    "assigned_by": 7, "at_micros": 1_767_225_600_000_000i64,
+                    "folders": folders, "channels": channels, "messages": messages,
+                }),
+            };
+            dashboard_audit_entry(entry, &users, &Default::default())
+        };
+        let all = row(1, 3, 24);
+        assert_eq!((&all["performedBy"], &all["details"]), (&"kim".into(), &"1 folder, 3 channels, 24 messages".into()));
+        assert_eq!(all["createdAt"], "2026-01-01T00:00:00+00:00");
+        assert_eq!(all["deleted"], serde_json::json!({ "folders": 1, "channels": 3, "messages": 24 }));
+        assert_eq!(row(0, 1, 1)["details"], "1 channel, 1 message");
+        // A folder whose channels were kept.
+        assert_eq!(row(1, 0, 0)["details"], "1 folder");
+    }
 }
 
 /// `lost_uploads`: uploaded files that are not there any more.
@@ -2903,6 +2927,7 @@ fn dashboard_audit_entry(
             .filter(|id| *id > 0)
             .and_then(|id| users.get(&id).copied())
     };
+    let number = |key: &str| entry.payload.get(key).and_then(Value::as_u64).unwrap_or(0);
     let role = match entry
         .payload
         .get("role")
@@ -2922,6 +2947,7 @@ fn dashboard_audit_entry(
         "role_assigned" => format!("Assigned {role} role"),
         "role_removed" => "Removed a server role".into(),
         "channel_settings_updated" => "Updated channel settings".into(),
+        "channels_deleted" => so_much([(number("folders"), "folder"), (number("channels"), "channel"), (number("messages"), "message")]),
         _ => "Recorded an administration change".into(),
     };
     let channel = entry
@@ -2929,16 +2955,28 @@ fn dashboard_audit_entry(
         .get("channel_id")
         .and_then(Value::as_str)
         .and_then(|id| public_channels.get(id).copied());
-    json!({
+    let mut row = json!({
         "id": entry.commit_seq.to_string(),
         "action": entry.event_type,
         "performedBy": user_name("assigned_by"),
         "targetUser": user_name("user_id"),
         "targetChannel": channel,
         "details": details,
-        // AuditEntry has no time.
-        "createdAt": null,
-    })
+        // Only a line about deleted channels says when.
+        "createdAt": entry.payload.get("at_micros").and_then(Value::as_i64)
+            .and_then(chrono::DateTime::from_timestamp_micros).map(|at| at.to_rfc3339()),
+    });
+    if entry.event_type == "channels_deleted" {
+        // For an app that says it in the reader's language.
+        row["deleted"] = json!({ "folders": number("folders"), "channels": number("channels"), "messages": number("messages") });
+    }
+    row
+}
+
+/// "1 folder, 3 channels, 24 messages", without what there was none of.
+fn so_much(what: [(u64, &str); 3]) -> String {
+    let parts = what.iter().filter(|(count, _)| *count > 0);
+    parts.map(|(count, one)| format!("{count} {one}{}", if *count == 1 { "" } else { "s" })).collect::<Vec<_>>().join(", ")
 }
 
 async fn get_dashboard_stats(
@@ -3084,7 +3122,7 @@ async fn get_dashboard_stats(
             "usersSeenLast24h": seen_24h,
             "channelsByKind": kind_counts,
             "health": dashboard_health(&state, state.upload_registry.how_many_lost().await),
-            "auditCoverage": ["server_roles", "channel_settings"],
+            "auditCoverage": ["server_roles", "channel_settings", "deleted_channels"],
             // Additive read-model metadata: zero/empty placeholders below do
             // not claim real counts or an absence of activity. Old clients
             // keep their response shape; new clients can label these honestly.

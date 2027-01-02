@@ -17,7 +17,7 @@ use crate::error::{AppError, Result};
 use crate::state::AppState;
 use crate::ai_spaces::SpaceMode;
 use crate::api::retention_policy::{timed_ms, KeepTime, WITHOUT_A_CHOICE};
-use wabidb::{engine::wabi_store::WabiStore, projections::keep_times};
+use wabidb::{engine::wabi_store::WabiStore, projections::{deleted_rooms, keep_times}};
 
 /// The kind of a channel in the words the API uses (`channel_type`).
 pub(crate) fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
@@ -285,6 +285,29 @@ pub(crate) async fn note_settings_change(state: &AppState, channel_id: &str, cha
     let line = serde_json::json!({ "channelId": channel_id, "changed": changed, "changedBy": by });
     if let Err(error) = state.wdb.ingest_event("channel", "update_settings", &line).await {
         tracing::warn!(channel_id, %error, "a change of a room's settings is not in the list of what staff did");
+    }
+}
+
+/// Write down who deleted these rooms: one line in the list of what staff did, however many
+/// went at once, with how much it was and no name. `before` are the rooms there were; one
+/// that was gone already does not count.
+async fn note_deleted_rooms(state: &AppState, before: &[wabidb::domain::Channel], deleted: &[String], by: i64) {
+    let stored = state.wdb.engine().projection_state();
+    let note = async {
+        let (mut channels, mut folders, mut messages) = (0u64, 0u64, 0u64);
+        for room in before.iter().filter(|room| deleted.contains(&room.channel_id)) {
+            let kind = if room.channel_kind == wabidb::domain::ChannelKind::Category { &mut folders } else { &mut channels };
+            *kind += 1;
+            messages += deleted_rooms::get(stored, &room.channel_id)?.map_or(0, |room| room.messages);
+        }
+        if channels + folders == 0 {
+            return Ok(());
+        }
+        let line = serde_json::json!({ "deletedBy": by, "channels": channels, "folders": folders, "messages": messages });
+        state.wdb.ingest_event("channel", "delete", &line).await
+    };
+    if let Err(error) = note.await {
+        tracing::warn!(%error, "deleted channels are not in the list of what staff did");
     }
 }
 
@@ -843,6 +866,7 @@ async fn delete_channel(
                 crate::socketio::emit_channels_deleted(io, seen, &id, &deleted_ids);
             }
             crate::socketio::announce_hidden_since(&state, guests_saw);
+            note_deleted_rooms(&state, &all_channels, &deleted_ids, auth.user_id).await;
             if let Some(error) = failed {
                 return Err(error.into());
             }

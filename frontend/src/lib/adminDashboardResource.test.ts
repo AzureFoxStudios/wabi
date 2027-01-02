@@ -41,6 +41,17 @@ describe('administration snapshot boundary', () => {
 		expect(parseDashboardStats(health({ olderFilesStay: 'perhaps' })).extra?.health?.olderFilesStay).toBe('perhaps');
 		expect(() => parseDashboardStats(health({ olderFilesStay: true }))).toThrow('invalid');
 	});
+	test('a line about deleted channels says how much went, or is not taken', () => {
+		const line = (deleted?: unknown) => ({ ...dashboardFixture(), recentAudit: [{
+			id: '12', action: 'channels_deleted', performedBy: 'kim', targetUser: null, targetChannel: null,
+			details: '1 folder, 2 channels, 3 messages', createdAt: '2027-01-02T20:00:00+00:00', deleted,
+		}] });
+		expect(parseDashboardStats(line({ folders: 1, channels: 2, messages: 3 })).recentAudit[0].deleted).toEqual({ folders: 1, channels: 2, messages: 3 });
+		expect(parseDashboardStats(line()).recentAudit[0].details).toBe('1 folder, 2 channels, 3 messages');
+		for (const wrong of [null, 3, {}, { folders: 1, channels: 2 }, { folders: 1, channels: -2, messages: 3 }]) {
+			expect(() => parseDashboardStats(line(wrong))).toThrow('invalid');
+		}
+	});
 	test('missing measurements are not formatted as zero', () => {
 		expect(formatDashboardBytes(null)).toBe('Not available');
 		expect(formatDashboardBytes(0)).toBe('0 B');

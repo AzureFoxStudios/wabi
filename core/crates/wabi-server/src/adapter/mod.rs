@@ -1714,6 +1714,20 @@ impl WabiStore for WdbAdapter {
                 )
                 .await?;
             }
+            // Who deleted how much at once. What it was called went with it.
+            ("channel", "delete") => {
+                let deleted_by = payload["deletedBy"].as_u64().unwrap_or(0);
+                let pl = serde_json::json!({
+                    "assigned_by": deleted_by,
+                    "at_micros": now_micros(),
+                    "channels": payload["channels"],
+                    "folders": payload["folders"],
+                    "messages": payload["messages"],
+                });
+                // No room is the stream: into one that is gone nothing is written any more.
+                self.run(deleted_by, "ingest_channel_delete", "channels".into(), "channels_deleted", Self::payload_json(&pl)?, false)
+                    .await?;
+            }
             _ => {
                 return Err(WabiError::Validation {
                     command: "ingest_event".into(),

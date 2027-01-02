@@ -14,6 +14,7 @@
 //! | `role_assigned` | `ingest_event("rbac", "assign_role", ...)` |
 //! | `role_removed` | `ingest_event("rbac", "remove_role", ...)` |
 //! | `channel_settings_updated` | `ingest_event("channel", "update_settings", ...)`: who changed which settings, not what they wrote |
+//! | `channels_deleted` | `ingest_event("channel", "delete", ...)`: who deleted how much at once, and when; no name and no id of it |
 //!
 //! Payment events (`payment_*`) are stored in the generic `"events"` index
 //! by the dispatcher's fallback path (no dedicated audit handler needed).
@@ -72,6 +73,7 @@ impl Projection for AuditProjection {
             "role_assigned",
             "role_removed",
             "channel_settings_updated",
+            "channels_deleted",
         ]
     }
 
@@ -259,6 +261,7 @@ mod tests {
         assert!(proj.event_types().contains(&"role_assigned"));
         assert!(proj.event_types().contains(&"role_removed"));
         assert!(proj.event_types().contains(&"channel_settings_updated"));
+        assert!(proj.event_types().contains(&"channels_deleted"));
     }
 
     #[test]

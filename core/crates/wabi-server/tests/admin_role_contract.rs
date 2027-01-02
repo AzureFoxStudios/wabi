@@ -623,7 +623,7 @@ async fn dashboard_returns_real_health_and_bounded_sanitized_durable_activity_wi
     assert_eq!(status, StatusCode::OK);
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before_read);
     assert_eq!(stats["overview"]["totalAuditEntries"], 15);
-    assert_eq!(stats["extra"]["auditCoverage"], json!(["server_roles", "channel_settings"]));
+    assert_eq!(stats["extra"]["auditCoverage"], json!(["server_roles", "channel_settings", "deleted_channels"]));
     let rows = stats["recentAudit"].as_array().unwrap();
     assert_eq!(rows.len(), 10);
     assert!(rows.windows(2).all(|pair| pair[0]["id"].as_str().unwrap().parse::<u64>().unwrap()
