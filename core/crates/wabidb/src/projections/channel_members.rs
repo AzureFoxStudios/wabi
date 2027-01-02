@@ -117,7 +117,7 @@ pub fn encode_key(channel_id: &str, user_id: u64) -> Vec<u8> {
 }
 
 /// Key prefix shared by every member row of one channel.
-fn channel_prefix(channel_id: &str) -> Vec<u8> {
+pub(crate) fn channel_prefix(channel_id: &str) -> Vec<u8> {
     let mut prefix = Vec::new();
     prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
     prefix.extend_from_slice(channel_id.as_bytes());
@@ -143,10 +143,10 @@ impl ChannelMembersProjection {
         channel_id: &str,
     ) -> Result<Vec<ChannelMemberRecord>> {
         let prefix = channel_prefix(channel_id);
-        let upper = crate::projections::messages::prefix_successor(&prefix);
+        let upper = crate::store::end_of_prefix(&prefix);
         let mut results = Vec::new();
         state.read(|conn| {
-            rows::scan(conn, Table::ChannelMembers, &prefix, Some(&upper), false, |_key, value| {
+            rows::scan(conn, Table::ChannelMembers, &prefix, upper.as_deref(), false, |_key, value| {
                 results.push(decode_record(value)?);
                 Ok(true)
             })

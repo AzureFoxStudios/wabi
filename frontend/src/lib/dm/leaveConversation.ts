@@ -9,8 +9,9 @@ import { _ } from '$lib/i18n';
 import type { Translate } from '$lib/i18n/translate';
 import { layoutStore } from '$lib/layoutStore';
 import { centerDmChannelId, selectedDmChannelId } from '$lib/layoutStoreStates';
+import { getDmDirectoryKey } from '$lib/dmUserDirectory';
 import { setPinnedDm } from '$lib/pinDms';
-import { deleteDM, leaveGroup, serverMembers, users } from '$lib/socket';
+import { currentUser, deleteDM, leaveGroup, serverMembers, users } from '$lib/socket';
 import type { Channel } from '$lib/socket-types';
 import { showToast } from '$lib/toast';
 import { hasBotMember } from './botSwitch';
@@ -22,6 +23,19 @@ const NOT_LEFT: Record<string, string> = { OFFLINE: 'bot_keys.not_sent', UNAUTHO
 const isOut = (groupId: string): Promise<boolean | null> =>
 	ensureChannelMembership(groupId).then(() => false, (error) => (error instanceof RoomRefusedError && error.status !== 401 ? true : null));
 
+/** Nobody but bots stays behind: the group ends then, with everything in it. */
+export function isLastPerson(group: Channel): boolean {
+	const me = get(currentUser);
+	if (!me || !group.members) return false;
+	const gone = new Set([me, ...[...get(serverMembers), ...get(users)].filter((person) => person.isBot === true)].map(getDmDirectoryKey));
+	return group.members.every((id) => gone.has(id));
+}
+
+/** What somebody reads before they leave this group. */
+export function leaveGroupBody(group: Channel, t: Translate): string {
+	return t(isLastPerson(group) ? 'dm.leave_group_last' : 'dm.leave_group_body', { values: { name: group.name || t('dm.this_group') } });
+}
+
 /** The server's answer closes every view of it. One it refuses, for example of somebody who is timed out, stays open and says why. */
 export async function leaveConversation(channel: Channel): Promise<void> {
 	const words = get(_);
@@ -29,7 +43,7 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 		const realm = groupMembership.realm()!;
 		if (!(await confirmAction({
 			title: words('dm.leave_group_title'),
-			body: words('dm.leave_group_body', { values: { name: channel.name || words('dm.this_group') } }),
+			body: leaveGroupBody(channel, words),
 			confirm: words('dm.leave_group_confirm'),
 			danger: true
 		}))) return;

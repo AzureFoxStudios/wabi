@@ -320,6 +320,11 @@ pub(super) async fn require_edit_participation(
     auth: &AuthUser,
 ) -> Result<()> {
     if let Some(channel) = &artifact.channel_id {
+        if state.app.wdb.get_channel(channel).await?.is_none() {
+            // Somebody deleted the room. The document is still its owner's, and that of the
+            // people they gave it to by name.
+            return Ok(());
+        }
         channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
     }
     Ok(())
@@ -537,7 +542,7 @@ async fn set_access(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
     Path(id): Path<String>,
-    Json(payload): Json<Access>,
+    Json(mut payload): Json<Access>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
@@ -548,6 +553,8 @@ async fn set_access(
     if payload.expected_revision!=artifact.access_revision{return Err(AppError::Conflict("Sharing changed elsewhere. Reload the access list before saving".into()));}
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
     for user in payload.grants.keys(){if !state.app.wdb.get_user(*user).await?.is_some_and(|recipient|recipient.is_active&&!recipient.password_hash.is_empty()){return Err(bad("Recipient must be a registered account"));}}
+    // It was shared in a room that somebody deleted since: so in none.
+    if payload.channel_id.is_some()&&payload.channel_id==artifact.channel_id&&state.app.wdb.get_channel(payload.channel_id.as_deref().unwrap_or_default()).await?.is_none(){payload.channel_id=None;}
     if let Some(channel)=&payload.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
     let less=payload.mode==artifact.mode&&payload.grants.iter().all(|(user,role)|artifact.grants.get(user).is_some_and(|before|role<=before))
         &&(payload.channel_id.is_none()||payload.channel_id==artifact.channel_id&&payload.channel_role<=artifact.channel_role);

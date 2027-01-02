@@ -30,6 +30,7 @@
 //! In most of these folders the tables are right and the log is damaged, and the tables are all
 //! that is needed then. So whatever cannot be read here is left out, and is no doubt.
 
+use super::layout_one::messages::{self, MessagesProjection};
 use super::log::{Gap, Log, Streams};
 use super::{describe, is_own, say_how_far, There};
 use crate::domain::ChannelKind;
@@ -37,7 +38,6 @@ use crate::error::{Result, WabiError};
 use crate::projections::channel_members::{self, ChannelMembersProjection};
 use crate::projections::channels::{decode_stored, ChannelProjection};
 use crate::projections::handler::DurableEvent;
-use crate::projections::messages::{self, MessagesProjection};
 use crate::projections::{owner, recovery_codes, user_deletion, users};
 use crate::store::ProjectionState;
 use std::cmp::Ordering;
@@ -336,7 +336,7 @@ impl<'a> Look<'a> {
         Ok(match &*event.event_type {
             "message_created" => self.message(from, event, &MessagesProjection::created(event)?)?,
             "message_edited" | "message_deleted" => {
-                self.message(from, event, &messages::decode_record(&event.payload)?)?
+                self.message(from, event, &messages::decode(&event.payload)?)?
             }
             "channel_messages_cleared" => {
                 let channel_id = &event.stream_id;
@@ -406,7 +406,7 @@ impl<'a> Look<'a> {
     }
 
     /// A message that is deleted stays as a row.
-    fn message(&mut self, from: Source, event: &DurableEvent, said: &messages::MessageRecord) -> Result<Seen> {
+    fn message(&mut self, from: Source, event: &DurableEvent, said: &messages::OldMessage) -> Result<Seen> {
         let last = MessagesProjection::last_change(self.state, &said.channel_id, &said.message_id)?;
         Ok(self.row(from, event, last.unwrap_or(0)))
     }

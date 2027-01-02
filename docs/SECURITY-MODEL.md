@@ -466,6 +466,29 @@ nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.r
 An invitation can be for a group and carry one listed role, which opens rooms and gives no power over the
 server. Everybody who holds the link gets that role. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md#coming-in).
 
+**Invitations the owner can follow (built 2 January 2027).**
+
+- Only the owner makes, sees, changes and ends links (`/api/invites`). Admins get 403. A link lasts 1 hour to a year or
+  has no end, and lets in 1 to 500 people or has no limit. A link without an end and without a limit lets in anybody
+  who gets hold of it until the owner takes it back; the form says so.
+- Who comes in is decided by `join-invites-v1.json` alone, in the shape an older version reads: "no end" is a date far
+  away, "no limit" a number nobody reaches. What only the list shows (for whom, opened, who joined) is in
+  `join-invites-notes.json`. If that one is damaged, links still work and the list says what it doesn't know.
+- The secret of a link is an HMAC of the server's signing key and the link's id, and only its digest is stored. So the
+  owner can copy a link again, and the file alone lets nobody in. **Whoever has the signing key and the file can make
+  the links again**; with that key they could already sign in as anybody. After the key changed, links that are out
+  still work and can't be copied any more. The same goes for links from before this change.
+- `POST /api/invites/look` tells a friend's page whether a link still works, before anything is typed. It asks for no
+  sign-in. The secret is in the body, so it stands in no log of addresses. Whoever doesn't have one gets
+  `unknown` and nothing else, and one home may ask 300 times an hour. With a good secret it says waiting, used, ran out
+  (and when), taken back or closed: never who made it, who it is for or who came in.
+- Each such question counts as "opened", with the time of the last one. Who asked is not kept. A preview or a second
+  look counts too, so it is a hint and no proof.
+- Taken back is final. A link that ran out or is used up can get more time or places, and then the same link lets
+  people in again, also those who still have it from before.
+
+Contract: `tests/invitations_contract.rs`.
+
 **The password proof from the desktop app (in `main` since 24 December 2026).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may
@@ -1014,6 +1037,7 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
 | Albums, galleries, incidents and new groups | They count with those 20 MB. A caption, comment or description has 20,000 characters, a link 4,000 | the owner and admins, from the 20 MB |
 | Messages, edits, pins and keys for a room | 50 MB an hour for each account, all rooms together | the owner and admins |
 | Shared documents, sheets and presentations | 100 MB an hour go in, and 2 GB an hour are stored whole again, also when a presentation starts in a channel. Taking access back goes on after that, and on a full disk, for 200 MB more | the owner and admins |
+| Files on the disk | The files of one person, with those of their AIs, fill at most half of what is free: Admin › Storage has the number (`upload_share`). Asked when a new file begins; what is stored stays, and an upload goes on | the owner and admins |
 | Layout, theme and profile | 256 KB, and 50 MB an hour | nobody |
 | Signals in calls | 20 MB an hour | the owner and admins |
 | Encryption keys | 20 new devices an hour, and the keys of all rooms of an account grow by 2 MB an hour | nobody |
@@ -1029,12 +1053,25 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
   `limit reached: messages and keys in an hour (account 12)`. If that happens to people who do nothing unusual, the limit is
   too low. A text that is too long, full notes, too many uploads and a full disk are there without the account. What ends
   before somebody signs in is not in it, and neither are new devices or a shorter page of messages.
+- A file counts for its share while it lies on the disk, so also after its message was deleted, unless the owner lets the
+  files of deleted messages be erased (`erase_deleted_message_files`). Whoever reaches the share reads which of the two holds.
+  Free is what lies above the reserve for the database. A second account of somebody is a share of its own, and so is each AI
+  of the owner and of admins.
+- Messages, documents and pages do not count with the files, and neither do the files of Lore projects: those have their
+  own longest size. What is uploaded to a project, imported, mirrored or brought back leaves the reserve free as every
+  other file does, asked before and while it arrives. A file counts three times there: in the project, in Lore's store and
+  in the folder of its version (`core/crates/wabi-server/src/api/lore_room.rs`). On a full disk a project can still be
+  read, and a change that only takes files away goes in; "Download project" needs room for its archive. After a restart
+  the parts of unfinished uploads count for nobody until they are cleared, a day later.
+- Whoever is at their limit and begins a new file gives up their own uploads for which nothing came in ten minutes, the longest
+  ones first and only as many as it takes.
 - A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
 - The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
   again, and a damaged one still stops messages.
 
 Contracts: `tests/one_account_limits_contract.rs`, `entry_limits_contract.rs`, `latest_messages_contract.rs`,
-`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
+`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`, and for Lore
+`lore_room_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
 `live_accounts.rs`, `unsent_answers.rs` and `api/server_center.rs`.
 
 ### The desktop app's door to private access
@@ -1084,6 +1121,25 @@ with a new token pair that continues the caller's sign-in; every other session i
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
 
+**A guest's place waits, and can be kept (built 2 January 2027).** A guest whose connection ends is no longer deleted
+at once. The account stays for 24 hours from when the minute sweep first finds them gone, which is as long as a guest's sign-in lives
+(`guest_places.rs`, `guest-places.json`). Only the device that holds that sign-in gets back in. It ends at once when
+the guest signs out, is signed out or sent away by an admin, or when guest access closes, and at most 500 places wait: above that
+the one who has been away longest goes first. While it waits, the name stays taken and the lists of people don't show the
+guest. What that costs: a guest's account, and what hangs on it, is there for up to a day longer than before.
+
+`POST /api/auth/keep-place` gives the signed-in guest's own account a password and makes it a member's. It keeps its
+number, name, messages and rooms. The join rules are those for a new account at that moment (closed, invite only,
+raid mode, the limit for sign-ups), read again after the password was hashed, and an invitation is used up as in a sign-up. It
+runs under the same lock as the sweep that deletes guests, so an account is either kept or gone. Every other token of
+the guest stops working at once, and so does the refresh token it was asked with. The access token it was asked with
+runs out by itself, within 15 minutes, as after a member's own change of password. Until then it renews nothing,
+changes no password and gets no step-up, even with the right password. In everyday things the server goes by the
+account and not by the token, so there it can do what the new member can. The answer carries a member's pair. Another window of the same guest that asks for a renewal
+hears that the place is kept; it goes on with the member's sign-in if the browser remembers it, and asks for the
+password otherwise. A second try answers 409 and never changes the
+password. Contract: `tests/guest_places_contract.rs`.
+
 One exception, since 30 December 2026 (`lost_renewals.rs`): when the answer to a renewal got lost on
 the way, the device only has the spent token. For 24 hours from the moment it was spent, or until it expires
 if that is sooner, the server renews with it again, as long as nobody has used either half of the pair it sent. Both halves are
@@ -1120,6 +1176,7 @@ HTTP endpoints:
   same browser that share the sign-in go to the sign-in page either way; a tab signed
   in separately, as somebody else or a second time, stays, and so does what the browser remembers of
   another person.
+- `POST /api/admin/guests/{id}/end`  (admin) ends a guest's visit for good: every sign-in of it, and the account with it. Like a ban it asks for no step-up; it refuses everybody who is not a guest
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible). An id that carries a sign-in
@@ -1468,6 +1525,7 @@ in memory for tests) returns `Ok(None)`: it knows no roles.
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner, and a new password when one is sent |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token; wrong ones are slowed for that sign-in |
 | POST | `/api/admin/users/clear-login-lockout` | admin | forgets wrong passwords counted for an account; same rank rule as `reset-password` |
+| POST | `/api/admin/guests/{id}/end` | admin | guests only; ends the visit and the account with it |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
@@ -1497,6 +1555,7 @@ in memory for tests) returns `Ok(None)`: it knows no roles.
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |
 | GET/POST | `/api/admin/policies/bot_surface_limits` | admin read; owner write | how much AIs write outside chat; no step-up; unreadable means 1 and 1 |
+| GET/POST | `/api/admin/policies/upload_share` | admin read; owner write | how much of the free disk one person's files can fill, 1 to 100 percent; no step-up; unreadable means 50 |
 | POST | `/api/bot/member-ai/connect`, `/disconnect`; GET `/connections` | the AI's keeper; 404 for everybody else | an address for an AI app; no password, because Allow asks for it (`/api/ai-connections/{id}/allow` with **step-up** minted within 120 s, for a member's own AI only) |
 | POST | `/api/bot/member-ai/withdraw` | the member who asked; 404 for everybody else | only while the request is open |
 | POST | `/api/bot/member-ai/wake` | the keeper; the owner only to turn off | who may call the AI in chat |
@@ -1759,8 +1818,15 @@ more than 150 KB also makes a copy of at most 960 pixels a side, and the message
 **A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
-Office documents count too: their owner still opens them. Nothing is erased by this. Closing breakout rooms deletes them, so
-their files close the same way.
+Office documents count too: their owner still opens them. Within a minute the bytes of the closed files are erased, whatever
+the owner's rule below says, also those of files that were closed before (not in `main` yet, built 1 January 2027; the
+owner decided that a deleted room is really erased). An open report keeps a file on the disk until it is closed, by the rules
+below, and each erase is written down first, as there. Closing breakout rooms deletes them, so their files go the same way.
+
+**What was written in a deleted room is erased** (owner's answer to H2, 30 December 2026): messages and everything the
+room's tools held, from the database, within seconds and also after a stop in between. What stays is listed in
+[the overview](architecture/overview.md#deleting-a-room). Who may delete a room is unchanged, and so is closing breakout
+rooms, which now erases what was said in them.
 
 **A private chat that everybody in it deleted** takes its files with it: they close and their bytes go, whatever the owner's rule
 below says. A file that is used outside the chat, for example forwarded to a room or shown on a page, stays, by the same rules.
@@ -1795,8 +1861,7 @@ While it is on, a file that a deleted message closes is erased from the uploads 
 - **A stop at any moment** leaves a file that does not open. What was still to be erased is noted beforehand in
   `upload_closings.json` and done at the next start. When the disk refuses, it is tried again every ten minutes.
 - **Switching the rule** either way ends the waiting: what waits for a report then stays on the disk for good.
-- **Not erased:** files closed before the rule was on, files of messages that ran out, of a cleared channel or a deleted
-  room, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
+- **Not erased:** files closed before the rule was on, files of messages that ran out or of a cleared channel, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
   Lore, on helper machines, in backups, and what people saved. The disk itself may
   keep the bytes until it writes over them. The server's own copy of the message text is another matter:
   see [the privacy stance](PRIVACY_STANCE.md).

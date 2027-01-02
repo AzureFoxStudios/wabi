@@ -223,7 +223,9 @@ impl WdbAdapter {
         };
         change.validate()?;
         let (event, payload) = if members.is_empty() {
-            ("channel_deleted", serde_json::json!({"channel_id": id}))
+            // Nobody can open it any more, so what was in it goes (`crate::room_erase`).
+            let erase = wabidb::projections::deleted_rooms::Erase { at_micros: now_micros(), by_user: actor };
+            ("channel_deleted", serde_json::json!({"channel_id": id, "erase": erase}))
         } else {
             (
                 "channel_updated",

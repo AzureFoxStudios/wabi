@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { A_HEAD, DECODER_GOES_ON } from './oggPages';
 import { WabidbMediaRelay } from './wabidbMediaRelay';
 
 const globals = { window: globalThis.window, AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, Worker: globalThis.Worker };
@@ -37,7 +38,7 @@ async function fixture(suspended = false) {
 	globalThis.Worker = class {
 		onmessage = (_event: any) => {}; onerror = (_event: any) => {};
 		messages: any[] = []; terminated = false;
-		constructor() { workers.push(this); }
+		constructor(readonly url: string) { workers.push(this); }
 		postMessage(data: any) { this.messages.push(data); }
 		terminate() { this.terminated = true; }
 	} as any;
@@ -289,11 +290,26 @@ describe('relay streaming media integration', () => {
 			expect([asked, later, f.errors.length]).toEqual([['thin', 'thin', 'thin'], [], 2]);
 		} finally { globalThis.setTimeout = wait; }
 	});
-	test('headerless pages are rejected; socket loss immediately closes the emission gate', async () => {
+	test('a voice whose head is gone gets one of ours, but old sound that a server kept is not played', async () => {
+		const f = await fixture(), sound = btoa('OggS\0\0' + '\0'.repeat(20) + '\x01\x03abc');
+		const piece = (seq: number) => f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq, payload: sound });
+		piece(0);
+		piece(1);
+		expect([f.workers.length, f.relay.getDiagnostics().droppedHeaderless]).toEqual([0, 2]);
+		piece(900);
+		piece(901);
+		expect(f.workers).toHaveLength(1);
+		const [init, head, ...played] = f.workers[0].messages;
+		expect([init.command, head.pages, f.relay.getDiagnostics().droppedHeaderless]).toEqual(['init', A_HEAD, 2]);
+		expect(played.map(({ command, pages }: any) => [command, new DataView(pages.buffer).getUint32(18, true) > 1])).toEqual([['decode', true], ['decode', true]]);
+	});
+	test('a decoder comes with the line that lets it go on after a page that is no sound', async () => {
 		const f = await fixture();
-		f.page('remote', false, false);
-		expect(f.workers).toHaveLength(0);
-		expect(f.relay.getDiagnostics().droppedHeaderless).toBe(1);
+		f.page();
+		expect(await (await fetch(f.workers[0].url)).text()).toEndWith(DECODER_GOES_ON);
+	});
+	test('socket loss immediately closes the emission gate', async () => {
+		const f = await fixture();
 		let sent = 0;
 		f.socket.on('wabidb-media', () => sent++);
 		await f.relay.setRoomReady(true);

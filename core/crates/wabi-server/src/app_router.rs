@@ -29,18 +29,19 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
-use tower_http::trace::TraceLayer;
 use wabidb::engine::wabi_store::WabiStore;
 
-/// The request log names the path only. The query can hold a key: that of a
-/// signed file link, for one.
-fn request_span(request: &Request) -> tracing::Span {
-    tracing::debug_span!(
-        "request",
-        method = %request.method(),
-        path = %crate::upload_links::log_uri(request.uri()),
-        version = ?request.version(),
-    )
+/// Middleware: a request that the server could not answer gets a line in its log. That names the
+/// path only: the query can hold a key, that of a signed file link, for one. The others get no
+/// line. Two for each of them were most of what a quiet server wrote to its disk.
+async fn log_what_failed(request: Request, next: axum::middleware::Next) -> Response {
+    let (method, uri, start) = (request.method().clone(), request.uri().clone(), std::time::Instant::now());
+    let response = next.run(request).await;
+    if response.status().is_server_error() {
+        let (path, status, ms) = (crate::upload_links::log_uri(&uri), response.status(), start.elapsed().as_millis());
+        tracing::error!("{method} {path} was answered with {status} after {ms} ms");
+    }
+    response
 }
 
 /// Serve a file from the uploads directory.
@@ -84,6 +85,9 @@ async fn upload_response(
     if state.upload_registry.is_revoked(&filename).await {
         return (StatusCode::GONE, "File has been revoked").into_response();
     }
+    if state.upload_registry.is_lost(&filename).await {
+        return not_there(&state, &filename).await;
+    }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
     let file_path = uploads_dir.join(&filename);
     let (canonical, file_canonical) = tokio::join!(
@@ -95,12 +99,12 @@ async fn upload_response(
     match (canonical, file_canonical) {
         (Some(root), Some(file)) if file.starts_with(&root) => {}
         (Some(_), Some(_)) => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
-        _ => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        _ => return not_there(&state, &filename).await,
     }
     let metadata = match tokio::fs::symlink_metadata(&file_path).await {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
         Ok(_) => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
-        Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        Err(_) => return not_there(&state, &filename).await,
     };
     let canonical_record = match state.wdb.engine().projection_state().get(
         wabidb::projections::upload_assets::INDEX,
@@ -114,7 +118,7 @@ async fn upload_response(
     };
     let etag = if let Some(record) = canonical_record {
         let record = match wabidb::projections::upload_assets::decode(&record) {
-            Ok(record) if record.filename == filename && record.size == metadata.len() => record,
+            Ok(record) if record.filename == filename => record,
             _ => {
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -123,7 +127,21 @@ async fn upload_response(
                     .into_response()
             }
         };
-        Some(format!("\"sha256-{}\"", record.sha256))
+        // Other bytes than the uploaded ones.
+        if record.size != metadata.len() {
+            return not_there(&state, &filename).await;
+        }
+        // Somebody wrote to it. Mostly a moment settles whether it is still the uploaded file. A
+        // long film goes out meanwhile, and no device keeps it under the name of the uploaded bytes.
+        let mut is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        if !is_untouched {
+            crate::lost_uploads::look_for_a_moment(&state).await;
+            if state.upload_registry.is_lost(&filename).await {
+                return not_there(&state, &filename).await;
+            }
+            is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        }
+        is_untouched.then(|| format!("\"sha256-{}\"", record.sha256))
     } else {
         None
     };
@@ -189,7 +207,7 @@ async fn upload_response(
     };
     let mut file = match tokio::fs::File::open(&file_path).await {
         Ok(file) => file,
-        Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        Err(_) => return not_there(&state, &filename).await,
     };
     let (status, start, length) = match range {
         Some((start, end)) => {
@@ -221,6 +239,21 @@ async fn upload_response(
         }
     });
     (status, headers, Body::from_stream(stream)).into_response()
+}
+
+/// There is nothing to hand out. Nobody may have deleted it: then a copy on somebody's own device
+/// stays, and they see that one (`uploadHandler` in `frontend/static/sw.js`).
+async fn not_there(state: &AppState, filename: &str) -> Response {
+    let registry = &state.upload_registry;
+    // It can have been deleted a moment ago.
+    if registry.is_revoked(filename).await {
+        return (StatusCode::GONE, "File has been revoked").into_response();
+    }
+    if registry.get(filename).await.is_none() {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    }
+    let lost = [(crate::lost_uploads::HEADER, "lost")];
+    (StatusCode::NOT_FOUND, lost, "This file is not on the server any more").into_response()
 }
 
 /// The small copy of a photo that may be opened. Its mark for caches comes from the photo's: a copy is
@@ -482,6 +515,43 @@ fn is_safe_local_origin(origin: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod request_log_tests {
+    use super::{get, log_what_failed, Arc, Body, Request, Router, StatusCode};
+    use std::sync::Mutex;
+    use tower::ServiceExt;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_request_that_failed_is_in_the_log_and_without_its_key() {
+        let log = Log::default();
+        let writer = log.clone();
+        let listens = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_ansi(false).with_writer(move || writer.clone());
+        let _here = tracing::subscriber::set_default(listens.finish());
+        let app = Router::new()
+            .route("/fine", get(|| async { "" }))
+            .route("/broken", get(|| async { StatusCode::BAD_GATEWAY }))
+            .layer(axum::middleware::from_fn(log_what_failed));
+        for address in ["/fine?lk=secret", "/broken?lk=secret", "/none"] {
+            app.clone().oneshot(Request::builder().uri(address).body(Body::empty()).unwrap()).await.unwrap();
+        }
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("GET /broken was answered with 502 Bad Gateway after ") && !log.contains("secret"), "{log}");
+    }
 }
 
 #[cfg(test)]
@@ -1225,7 +1295,7 @@ async fn json_body_budget_middleware(
         .unwrap_or("");
     let method = request.method();
     // These routes have a small body contract regardless of Content-Type.
-    let sign_in = method == Method::POST && path.starts_with("/api/auth/");
+    let sign_in = method == Method::POST && (path.starts_with("/api/auth/") || path == "/api/invites/look");
     let small_route = sign_in
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
     let ordinary_json = path.starts_with("/api/")
@@ -1289,8 +1359,8 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
 /// New live connections of one address. Far more than people need who all come
 /// back at once behind one address after a restart: their apps try again.
 /// The second is for all people behind a proxy that `WABI_TRUSTED_PROXIES` does not name.
-fn live_connection_limit() -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
-    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies();
+fn live_connection_limit(state: &AppState) -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
+    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies().with_private_access(&state.tailcat);
     (limit(20, 200), limit(200, 2000))
 }
 
@@ -1408,7 +1478,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret);
+    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret).with_private_access(&state.tailcat);
 
     Router::new()
         // Health checks (no rate limit)
@@ -1448,7 +1518,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(crate::socketio::create_socket_layer(state.clone()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::socketio::live_requests))
         .layer(axum::middleware::from_fn_with_state(
-            live_connection_limit(),
+            live_connection_limit(&state),
             crate::rate_limit::live_connection_middleware,
         ))
         // A live-connection request whose bytes do not come holds up no backup.
@@ -1474,7 +1544,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // smaller at this speed and holds several MB for each until the last byte is taken. The
         // build's own files are there in Brotli already (`embedded_immutable_asset`).
         .layer(CompressionLayer::new().no_br())
-        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(log_what_failed))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -1505,7 +1575,7 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         .fallback(operator_door_fallback)
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
-        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(log_what_failed))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }

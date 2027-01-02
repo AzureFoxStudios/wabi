@@ -367,7 +367,8 @@ fn plain(text: &str, room: &str, number: i64) -> String {
     for next in text.chars().chain(['\0']) {
         if next.is_ascii_hexdigit() || (next == '-' && !run.is_empty()) || (run.len() >= 10 && run.contains('-') && "T:.Z".contains(next)) { run.push(next); continue; }
         let digits = run.chars().filter(char::is_ascii_digit).count();
-        if run == number.to_string() { out += "NUMBER" } else if run.len() >= 10 && digits >= 5 { out += "NEW" } else { out += &run }
+        // Not the 64 in "i64".
+        if run == number.to_string() && !out.ends_with(char::is_alphabetic) { out += "NUMBER" } else if run.len() >= 10 && digits >= 5 { out += "NEW" } else { out += &run }
         run.clear();
         if next != '\0' { out.push(next); }
     }

@@ -100,6 +100,7 @@ async fn upload_blob(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Query(q): Query<UploadBlobQuery>,
+    headers: HeaderMap,
     body: axum::body::Body,
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
@@ -109,6 +110,9 @@ async fn upload_blob(
     if q.message_id.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID_BYTES) {
         return Err(BlobApiError::Refused(crate::error::AppError::BadRequest("This is no message".into())));
     }
+    // Asked before it comes, with the size it says it has, and again when more comes than that.
+    let said = headers.get(axum::http::header::CONTENT_LENGTH).and_then(|said| said.to_str().ok()?.parse().ok()).unwrap_or(0);
+    let mut share = crate::upload_share::admit_blob(&state, auth.user_id, said).await.map_err(BlobApiError::Refused)?;
     let mut incoming = state.blob_registry.receive().await?;
     let mut parts = body.into_data_stream();
     while let Some(part) = parts.next().await {
@@ -117,6 +121,9 @@ async fn upload_blob(
             false => BlobApiError::BrokeOff,
         })?;
         incoming.write(&part).await?;
+        if let Some(share) = &mut share {
+            share.arrived(&state, incoming.size()).await.map_err(BlobApiError::Refused)?;
+        }
     }
     // Everything below is asked after the last byte came: a large file takes
     // long enough for a ban, a mute or a pause to happen meanwhile.
@@ -163,6 +170,7 @@ async fn upload_blob(
         .store_received(incoming, q.original_name, q.mime_type, uploaded_by, q.channel_id, q.message_id)
         .await
         .map_err(BlobApiError::from)?;
+    drop(share);
     // The same bytes may already be stored with the tag of a private chat of others, a
     // hidden room or, for an AI account, a human space. The caller then gets their own
     // labels, now and when they ask for the file: otherwise they could find out what

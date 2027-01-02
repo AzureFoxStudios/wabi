@@ -33,6 +33,8 @@ export interface AdminServerHealth {
 	projectionHealthy: boolean;
 	/** Nothing is saved until there is room; it goes on by itself then. Older servers do not say it. */
 	diskFull?: boolean;
+	/** Uploaded files that are not on the server any more. Older servers do not say it. */
+	lostUploads?: number;
 	/** Why the files of the version before the database stay: perhaps something is missing. Older servers do not say it. */
 	olderFilesStay?: string | null;
 	appliedCommitSeq: string;
@@ -50,6 +52,8 @@ export interface AdminActivity {
 	targetChannel: string | null;
 	details: string | null;
 	createdAt: string | null;
+	/** How much went with one press on "Delete". Only such a line has it. */
+	deleted?: { folders: number; channels: number; messages: number };
 }
 
 export interface DashboardStats {
@@ -83,13 +87,15 @@ export function parseDashboardStats(value: unknown): DashboardStats {
 	if (!Array.isArray(value.statusDistribution) || !value.statusDistribution.every(row => object(row) && typeof row.status === 'string' && count(row.count))) throw invalid();
 	if (!Array.isArray(value.recentAudit) || !value.recentAudit.every(row => object(row) &&
 		(typeof row.id === 'string' || count(row.id)) && typeof row.action === 'string' &&
-		['performedBy', 'targetUser', 'targetChannel', 'details', 'createdAt'].every(key => nullableText(row[key])))) throw invalid();
+		['performedBy', 'targetUser', 'targetChannel', 'details', 'createdAt'].every(key => nullableText(row[key])) &&
+		(row.deleted === undefined || (object(row.deleted) && [row.deleted.folders, row.deleted.channels, row.deleted.messages].every(count))))) throw invalid();
 	const extra = object(value.extra) ? value.extra : undefined;
 	const health = extra?.health;
 	if (health !== undefined) {
 		if (!object(health) || !['ready', 'degraded'].includes(String(health.status)) ||
 			typeof health.writerRunning !== 'boolean' || typeof health.projectionHealthy !== 'boolean' ||
 			!['undefined', 'boolean'].includes(typeof health.diskFull) ||
+			!(health.lostUploads === undefined || count(health.lostUploads)) ||
 			!(health.olderFilesStay == null || typeof health.olderFilesStay === 'string') ||
 			typeof health.appliedCommitSeq !== 'string' || !/^\d+$/.test(health.appliedCommitSeq) ||
 			!(health.committedSeq === null || (typeof health.committedSeq === 'string' && /^\d+$/.test(health.committedSeq))) ||

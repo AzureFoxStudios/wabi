@@ -638,8 +638,8 @@ async fn the_first_owner_chooses_how_long_messages_are_kept() {
     assert_eq!(status, StatusCode::OK, "{owner}");
     s.owner = owner["user"]["id"].as_u64().unwrap();
     assert_eq!(s.call(s.owner, "GET", "/server-center/privacy", &Value::Null).await.1["policy"]["defaultRetention"], "forever");
-    let kept = wabi_server::api::retention_policy::all(&s.state.config.data_dir).unwrap();
-    assert_eq!(kept.values().map(String::as_str).collect::<Vec<_>>(), ["forever"]);
+    let kept = wabidb::projections::keep_times::all(s.state.wdb.engine().projection_state()).unwrap();
+    assert_eq!(kept.values().map(|times| times.label()).collect::<Vec<_>>(), ["forever"]);
     assert_eq!(s.preview(&blueprint("business")).await["retention"], "forever");
     // Nobody else chooses it this way.
     assert_eq!(s.sign_up_from(SCHOOL_WIFI, "nok", json!({ "defaultRetention": "live" })).await.0, StatusCode::BAD_REQUEST);

@@ -7,7 +7,9 @@
 //!
 //! Not in the list: `community_roster.json`, `revocations.json` and
 //! `recovery_codes.json`. An older version wrote them; they are read once, when
-//! their content moves into the database, and never again.
+//! their content moves into the database, and never again. That is true of
+//! `channel_retention.json` and the files in `moved_files` as well, but their
+//! first start needs them to be there.
 
 use crate::state::AppState;
 use std::path::Path;
@@ -59,25 +61,26 @@ pub const FILES: &[SmallFile] = &[
     file("bot_requests.json", "the AIs of members", "", |state| state.member_ais.file_is_damaged()),
     file("bots.json", "the bot accounts and the hashes of their keys", "",
         |state| crate::bot_registry::read_file(&at(state, "bots.json")).is_err()),
-    file("channel_retention.json", "how long each room keeps its messages", "",
-        |state| crate::api::retention_policy::all(&state.config.data_dir).is_err()),
+    file(crate::api::retention_policy::OLD_FILE, "how long each room keeps its messages", "", |_| false),
     file("community_setup.json", "the community set-up that is being built, and the last ones that were",
         "Rooms of a set-up that was not finished stay closed until it is repaired.", |state| state.community_setups.file_is_damaged()),
     file("conversation_bot_workspace.json", "in which private chats a bot may use shared work", "",
         |state| state.conversation_bots.file_is_damaged()),
-    file("conversation_hidden.json", "which private chats people deleted for themselves", "",
-        |state| state.conversation_hidden.file_is_damaged()),
+    file(crate::conversation_hidden::OLD_FILE.name, "which private chats people deleted for themselves", "", |_| false),
     file("conversation_notes.json", "the shared notes of private chats", "",
         |state| !crate::api::conversation_notes::file_reads(&state.config.data_dir)),
-    file("e2ee_state.json", "the devices and rooms of the experimental encryption", "",
-        |state| !crate::api::e2ee::file_reads(&state.config.data_dir)),
+    file(crate::api::e2ee::OLD_FILE.name, "the devices and rooms of the experimental encryption", "", |_| false),
     file("field_sessions_v1.json", "the sessions of the field pilot", "",
         |state| !crate::api::field::file_reads(&state.config.data_dir)),
     file("file_offer_policy.json", "who accepts direct file offers", "", |state| state.file_offers.file_is_damaged()),
     file("forum_extras.json", "the labels of the forums and the awards people gave there", "", |state| state.forum_extras.is_damaged()),
+    file(crate::guest_places::FILE, "since when guests are away", "Their places wait again from the start.",
+        |state| state.guest_places.file_is_damaged()),
     file("job_queue.json", "work that waits for helper machines", "The next start keeps a copy and begins a new one.",
         |state| crate::jobs::file_is_damaged(&at(state, "job_queue.json"))),
     file("join-invites-v1.json", "the invitations", "", |state| !crate::api::invites::file_reads(&state.config.data_dir)),
+    file(crate::invite_notes::FILE, "who each invitation is for, how often it was opened and who joined with it",
+        "Invitations work without it. The next new one starts it again.", |state| state.invite_notes.file_is_damaged()),
     file("lore_backups.json", "where the Git backups of Lore projects go, and the tokens for that",
         "Until then nothing is backed up to Git. If there is no backup, remove it, restart and set the Git backups up again.",
         |state| crate::sidecar_store::read::<serde_json::Map<String, serde_json::Value>>(&at(state, "lore_backups.json")).is_err()),
@@ -90,9 +93,11 @@ pub const FILES: &[SmallFile] = &[
         |state| crate::api::service_access::file_is_damaged(&at(state, "service_endpoints.json"))),
     file("staff-password-resets-v1.json", "which passwords staff reset", "",
         |state| !crate::api::staff_resets::file_reads(&state.config.data_dir)),
+    file(crate::invite_door::FILE, "which invitations let in somebody from another home",
+        "The next such invitation starts a new one; make the open ones again.", |state| state.invite_door.file_is_damaged()),
     file("tailcat/keys.json", "the devices for private access and which of them are blocked", "",
         |state| state.tailcat.check_keys_readable().is_err()),
-    file("upload_closings.json", "which files of deleted messages are still being closed",
+    file("upload_closings.json", "which files of deleted messages and rooms are still being closed or erased",
         "The next deleted message with a file starts a new one.", |state| state.pending_closings.file_is_damaged()),
     file("upload_registry.json", "whose each uploaded file is and which ones were closed",
         "", |state| crate::upload_registry::UploadRegistry::new_persistent(&state.config.data_dir).is_err()),

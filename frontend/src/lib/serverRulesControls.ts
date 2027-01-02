@@ -52,6 +52,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	plain_upload_links: UPLOAD_LINKS,
 	upload_link_lifetime: UPLOAD_LINKS,
 	erase_deleted_message_files: { control: 'admin/EraseDeletedFilesRow.svelte', policyKey: 'erase_deleted_message_files', savedBy: SWITCHES },
+	upload_share: { control: 'admin/DiskShareRow.svelte', policyKey: 'upload_share' },
 	private_chat_word_filters: PRIVACY,
 	report_snapshot_days: PRIVACY,
 	default_retention: PRIVACY,

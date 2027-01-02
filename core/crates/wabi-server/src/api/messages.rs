@@ -321,7 +321,7 @@ async fn send_message(
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
         let mut created_at_micros = state.wdb.now_in(&req.channel_id);
-        let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
+        let is_live = state.wdb.room_is_live(&req.channel_id)?;
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
 
@@ -341,22 +341,10 @@ async fn send_message(
             "type": &message_type, "isSpoiler": is_spoiler, "encrypted": e2ee, "files": [],
         });
         if is_live {
-            let cap = state.live_channel_cap.read().await.get(&req.channel_id).copied().unwrap_or(1000);
-            let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
-            let mut session = state.session_messages.write().await;
-            let msgs = session.entry(req.channel_id.clone()).or_default();
-            state.live_sent.make_room(msgs, cap as usize);
-            msgs.push(view.clone());
-            state.live_sent.remember(&message_id, created_at_micros / 1000);
-            state.latest_bytes.added(&mut session, &req.channel_id, crate::event_budget::Weight::bytes(&view));
+            state.keep_live_message(&req.channel_id, view.clone()).await;
         }
         drop(turn);
         drop(retention_guard);
-
-        if let Some(rule) = safety_flag {
-            crate::api::server_center::record_safety_flag(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, &rule)
-                .await.map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))?;
-        }
 
         // E2EE means no server-side content fan-out. Webhooks, Steam detection,
         // previews and classifiers cannot receive plaintext that the server never had.
@@ -373,6 +361,7 @@ async fn send_message(
             let is_dm = channel_kind.as_deref() == Some("dm");
             crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
         }
+        crate::api::server_center::report_flagged(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, safety_flag.as_ref()).await;
 
         Ok(Json(MessageResponse {
             id: message_id,

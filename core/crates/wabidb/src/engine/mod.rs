@@ -23,6 +23,7 @@ use crate::error::{Result, WabiError};
 use crate::fingerprint::root_key_name;
 pub use crate::import::OlderFiles;
 use crate::import;
+use crate::projections::{keep_times, server_notes};
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
 use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
@@ -178,9 +179,20 @@ impl WabiDbEngine {
                     handlers: &handlers,
                 })?;
                 let opened = store::open(&config.data_dir, || import::may_begin(&config.data_dir))?;
+                import::old_messages::upgrade(&opened)?;
                 import::note_the_end(&config.data_dir, &opened)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
+                if opened.layout < schema::SCHEMA_VERSION {
+                    opened.change(saved, |state| state.write(schema::note_layout))?;
+                }
+                if saved == 0 && !keep_times::are_here(&opened.readers)? {
+                    let now = import::now_micros();
+                    opened.change(saved, |state| {
+                        keep_times::begin(state, now)?;
+                        server_notes::begin(state, now)
+                    })?;
+                }
                 if !modules.is_empty() {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
                 }
@@ -241,10 +253,17 @@ impl WabiDbEngine {
     ///
     /// Whoever stops waiting for the answer does not stop the change.
     pub async fn run_command(&self, command: CommandCommit) -> Result<CommandOutcome> {
+        self.hand_over(command).await?.saved().await
+    }
+
+    /// Give a change its place in the line, and come back before it is saved.
+    /// Changes are saved in the order they were handed over, those that wait at
+    /// the same moment in one save.
+    pub async fn hand_over(&self, command: CommandCommit) -> Result<Saving> {
         let essential = command.essential;
         let (to, answer) = oneshot::channel();
         self.submit(Job::Command(command, to), essential).await?;
-        answer.await.map_err(|_| ended_without_answer())?
+        Ok(Saving(answer))
     }
 
     /// Change the tables past the commands, for repairs and for tests that need
@@ -521,6 +540,15 @@ impl WabiDbEngine {
         self.change_tables(|state| state.write(import::note_sign_out)).await
     }
 
+    /// For small files whose content came into the database with an update: whether the
+    /// server has run on ten different days with exactly these `things` (one line) beside it.
+    /// `day` is the number of today's date. To be called every hour or so.
+    pub async fn ran_ten_days_with(&self, things: String, day: i64) -> Result<bool> {
+        let beside = things.clone();
+        self.change_tables(move |state| state.write(|sql| import::note_day_with(sql, &beside, day))).await?;
+        self.projection_state().read(|sql| import::ran_long_enough_with(sql, &things))
+    }
+
     #[cfg(test)]
     pub(crate) fn look_at_pages_now(&self) {
         self.database.look_at_pages_now();
@@ -611,6 +639,17 @@ impl Drop for WabiDbEngine {
 
 fn closed() -> WabiError {
     WabiError::InternalInvariantViolated { invariant: "the database is closed; nothing was saved".into() }
+}
+
+/// A change that was handed over. Dropping this does not stop it.
+#[must_use]
+pub struct Saving(oneshot::Receiver<Result<CommandOutcome>>);
+
+impl Saving {
+    /// The same answer as that of `run_command`.
+    pub async fn saved(self) -> Result<CommandOutcome> {
+        self.0.await.map_err(|_| ended_without_answer())?
+    }
 }
 
 fn ended_without_answer() -> WabiError {

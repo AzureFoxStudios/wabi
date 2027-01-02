@@ -506,11 +506,9 @@ fn hide_written(
             continue;
         }
         let cutoff = now.hidden_before.unwrap_or(0);
-        // Newest first. Reactions go with their message.
-        let message = MessagesProjection::list_messages_in_time_range(&stored, &room, cutoff, i64::MAX, 1)
-            .map_err(|error| format!("read the newest message of a room that opens: {error}"))?
-            .first()
-            .map(|message| message.created_at_micros);
+        // Reactions go with their message.
+        let message = MessagesProjection::newest_made(stored, &room)
+            .map_err(|error| format!("find the newest message of a room that opens: {error}"))?;
         let post = ForumProjection::newest_created_at(&stored, &room)
             .map_err(|error| format!("read the newest forum post of a room that opens: {error}"))?;
         let newest = message.max(post);

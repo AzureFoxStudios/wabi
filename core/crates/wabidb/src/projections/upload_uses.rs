@@ -74,7 +74,7 @@ impl Names {
 impl ProjectionState {
     /// Every stored row whose bytes contain one of `names`, in every table of a projection
     /// and in the channels, with the name of its table. Messages are left out: ask
-    /// `MessagesProjection::live_messages_naming_upload`. `f` returns `Ok(false)` to stop.
+    /// `MessagesProjection::live_messages_naming_uploads`. `f` returns `Ok(false)` to stop.
     /// A table added later is read like all others.
     pub fn rows_naming(
         &self,

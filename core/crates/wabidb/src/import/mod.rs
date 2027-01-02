@@ -18,6 +18,10 @@
 //! true ([`look`]), and when it is not, everything comes from what there is of the log. When each
 //! of the two sides has something that the other one lacks, an operator has to decide.
 //!
+//! **The database gets layout 1 first** ([`layout_one`]), which is as close to those files as it
+//! ever was, and everything above is about that one. The last step makes it a database of today,
+//! the same way as for every server that had layout 1 already ([`old_messages::bring_up`]).
+//!
 //! **The old files are not changed** until the new one is finished, checked and
 //! on the disk. A start that is cut off, a full disk or something that cannot be
 //! read leaves them as they were, and the version before starts on them again.
@@ -40,8 +44,10 @@
 pub(crate) mod back;
 mod folder;
 pub(crate) use folder::has_a_meaning;
+pub(crate) mod layout_one;
 mod log;
 mod look;
+pub(crate) mod old_messages;
 mod read_model;
 mod snapshot;
 #[cfg(test)]
@@ -55,12 +61,13 @@ use crate::fingerprint::root_key_name;
 use crate::inspect;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
 use crate::projections::{
-    albums, auth_revocations, channel_members, channels, forum, messages, owner, recovery_codes, user_deletion, users,
+    albums, auth_revocations, channel_members, channels, forum, owner, recovery_codes, user_deletion, users,
     voice_restrictions,
 };
 use crate::storage::fsync::fsync_dir_sync;
-use crate::store::rows::{self, Table};
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
+use layout_one::messages;
+use layout_one::rows::{self, Table};
 use log::{Gap, KeyFits, Log, Streams};
 use read_model::Found;
 use rusqlite::Connection;
@@ -82,6 +89,9 @@ const IMPORTED_LOG: &str = "imported_log";
 const DOUBT: &str = "imported_with_doubt";
 const PUT_AWAY: &str = "older_files_put_away";
 const DAYS: &str = "older_files_days";
+/// What else is beside the database since an update, and the days on which the server ran
+/// with it.
+const BESIDE: &str = "small_files_days";
 /// 1 as long as everybody still has to be signed out, because changes were lost.
 const SIGN_OUT: &str = "sign_everybody_out";
 /// On how many different days a server runs before it deletes the older files. They
@@ -288,14 +298,44 @@ pub(crate) fn has_kept_files(data_dir: &Path) -> bool {
     folder::note(data_dir).is_some() || !folder::in_the_way(data_dir).is_empty()
 }
 
+/// `days` with this one in it.
+fn with_day(days: &str, day: i64) -> String {
+    let day = day.to_string();
+    if days.split(' ').any(|noted| noted == day) {
+        return days.to_owned();
+    }
+    format!("{days} {day}").trim_start().to_owned()
+}
+
 /// Note that the server ran on this day.
 pub(crate) fn note_day(sql: &Connection, day: i64) -> Result<()> {
     let days = schema::read_about::<String>(sql, DAYS)?.unwrap_or_default();
-    let day = day.to_string();
-    if days.split(' ').any(|noted| noted == day) {
+    let now = with_day(&days, day);
+    if now == days {
         return Ok(());
     }
-    schema::write_about(sql, DAYS, format!("{days} {day}").trim()).map_err(sql_error)
+    schema::write_about(sql, DAYS, now).map_err(sql_error)
+}
+
+/// Note that the server ran on this day with `things` beside the database. When they are not
+/// the same as before, the days begin anew.
+pub(crate) fn note_day_with(sql: &Connection, things: &str, day: i64) -> Result<()> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    let now = format!("{things}\n{}", with_day(days_with(&noted, things), day));
+    if now == noted {
+        return Ok(());
+    }
+    schema::write_about(sql, BESIDE, now).map_err(sql_error)
+}
+
+fn days_with<'a>(noted: &'a str, things: &str) -> &'a str {
+    noted.split_once('\n').filter(|(noted, _)| *noted == things).map_or("", |(_, days)| days)
+}
+
+/// Whether those were enough days to delete them.
+pub(crate) fn ran_long_enough_with(sql: &Connection, things: &str) -> Result<bool> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    Ok(days_with(&noted, things).split_whitespace().count() >= DAYS_KEPT)
 }
 
 /// Delete the files of the older version when the server has run on enough days
@@ -442,9 +482,10 @@ fn is_full(error: &WabiError) -> bool {
 /// What an operator can do about it.
 fn explain(start: &Start, error: WabiError) -> WabiError {
     if is_full(&error) {
-        // An event takes at least three times its size in the log.
+        // An event takes at least three times its size in the log. For a moment the messages are
+        // there in both layouts.
         let size = |folder: &str| size_of(&start.data_dir.join(folder));
-        let needed = size("projections").max(size("streams") / 3) / 1_000_000 + 10;
+        let needed = size("projections").max(size("streams") / 3) * 3 / 2 / 1_000_000 + 10;
         return WabiError::Database {
             fault: DatabaseFault::Full,
             detail: format!(
@@ -490,7 +531,7 @@ fn remove_database(file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn now_micros() -> i64 {
+pub(crate) fn now_micros() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |now| i64::try_from(now.as_micros()).unwrap_or(i64::MAX))
@@ -863,7 +904,7 @@ fn from_the_log_alone(
     if !is_whole && (moments.is_empty() || !older.can_be_compared()) {
         return Ok(Err(compared));
     }
-    let new = store::make(unfinished, false)?;
+    let new = layout_one::make(unfinished, false)?;
     new.writer.note_removed()?;
     let (mut witness, mut next) = (Witness::default(), 1);
     for until in moments {
@@ -956,7 +997,7 @@ fn fill(
     }
 
     // Only then a change is taken back.
-    let new = store::make(unfinished, start.accept_missing_changes)?;
+    let new = layout_one::make(unfinished, start.accept_missing_changes)?;
     if there.own > 0 {
         new.writer.read(|sql| read_model::copy(sql, data_dir))?;
         check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
@@ -1062,10 +1103,12 @@ fn complete(start: &Start, new: &Opened, older: &Older, doubt: &Doubt) -> Result
                 .map_err(sql_error)
         })
     })?;
-    new.writer.read(store::is_sound)?;
     let count = |table| new.writer.read(|sql| rows::count(sql, table));
     let (messages, rooms) = (count(Table::Messages)?, count(Table::Channels)?);
-    Ok(format!("{messages} messages, {rooms} rooms, {} accounts", new.writer.index_len("users")?))
+    let holds = format!("{messages} messages, {rooms} rooms, {} accounts", new.writer.index_len("users")?);
+    old_messages::bring_up(new)?;
+    new.writer.read(store::is_sound)?;
+    Ok(holds)
 }
 
 /// Why nobody could run this server: the next person to sign up would own it, or the owner
@@ -1278,7 +1321,13 @@ fn apply(
     if let Some(module) = start.modules.iter().find(|module| module.event_types.contains(&&*event.event_type)) {
         return domain_modules::keep_event(state, module.id, event).map(|()| true);
     }
-    let Some(handler) = start.handlers.get(&event.event_type) else { return Ok(false) };
+    // The handler of today knows messages only as layout 2 has them.
+    let of_layout_one: &dyn Projection = &messages::MessagesProjection;
+    let handler = match start.handlers.get(&event.event_type) {
+        _ if of_layout_one.event_types().contains(&&*event.event_type) => of_layout_one,
+        Some(handler) => &**handler,
+        None => return Ok(false),
+    };
     if event.event_type == user_deletion::UserDeletionProjection.event_type() {
         // The one change that is in both.
         let user_id = user_deletion::decode_payload(&event.payload)?.user_id;

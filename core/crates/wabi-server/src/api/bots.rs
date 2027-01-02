@@ -972,7 +972,7 @@ async fn store_bot_post(
         }
         drop(turn);
         state.bot_policy.record(posted).await;
-        report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
+        super::server_center::report_flagged(&state, &req.channel_id, &message_id, sender_id as i64, &sender_username, flag.as_ref()).await;
         super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
         return Ok(Json(BotSendMessageResponse {
             message_id,
@@ -999,7 +999,7 @@ async fn store_bot_post(
     }
     drop(turn);
     state.bot_policy.record(posted).await;
-    report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
+    super::server_center::report_flagged(&state, &req.channel_id, &message_id, sender_id as i64, &sender_username, flag.as_ref()).await;
 
     // H1b: fire webhook delivery for this message.
     crate::bot_delivery::deliver_unless_human_space(
@@ -1050,14 +1050,6 @@ async fn hold_files(
     super::upload::hold_prepared(state, auth, member.id, answer.channel_id, wanted).await
 }
 
-/// The report a flagging word filter opens for a stored bot post. Call it with
-/// every lock given back.
-async fn report_flag(state: &AppState, flag: Option<SafetyRule>, channel_id: &str, message_id: &str, bot: u64, name: &str) -> Result<()> {
-    let Some(rule) = flag else { return Ok(()) };
-    super::server_center::record_safety_flag(state, channel_id, message_id, bot as i64, name, &rule).await
-        .map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))
-}
-
 /// A member's AI does not say what the server's word filters stop the member
 /// from saying. The text is only refused: neither the member nor the bot, which
 /// works for other members too, is timed out or banned for words an AI chose. A
@@ -1100,7 +1092,7 @@ fn stopped_by(rule: SafetyRule) -> AppError {
 /// the server cannot read is never looked at.
 async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: &AuthUser, content: &str) -> Result<Option<SafetyRule>> {
     let room = channel.channel_id.as_str();
-    if super::e2ee::room_blocks_server_content(&state.config.data_dir, room)
+    if super::e2ee::room_blocks_server_content(state, room)
         .map_err(|error| AppError::Internal(format!("Encryption state could not be checked; bot post refused: {error}")))?
     {
         return Ok(None);
@@ -1276,13 +1268,7 @@ async fn authorize_bot_post<'a>(
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     crate::api::e2ee::require_bot_post_allowed(state, channel_id).await?;
-    if state
-        .channel_auto_delete_label
-        .read()
-        .await
-        .get(channel_id)
-        .is_some_and(|label| label == "live")
-    {
+    if state.wdb.room_is_live(channel_id)? {
         return Err(AppError::BadRequest(
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));

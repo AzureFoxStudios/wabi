@@ -38,26 +38,14 @@ fn room(number: usize) -> String {
 }
 
 fn message(number: usize) -> EventToWrite {
-    let record = MessageRecord {
+    messages::created(&MessageRecord {
         message_id: format!("message-{number}"),
         channel_id: room(number),
         author_user_id: number as u64 % PEOPLE + 1,
-        author_device_id: "bench".into(),
         created_at_micros: number as i64,
         encrypted_body_ref: "See you at eight, I bring the drinks and the second controller.".into(),
-        idempotency_key: None,
-        edit_history: vec![],
-        edited_at_micros: None,
-        is_deleted: false,
-        is_spoiler: false,
-        files: vec![],
-        extras: Default::default(),
-    };
-    EventToWrite {
-        stream_id: record.channel_id.clone(),
-        event_type: "message_created".into(),
-        payload: messages::encode_record(&record),
-    }
+        ..Default::default()
+    })
 }
 
 fn member(user_id: u64) -> EventToWrite {
@@ -121,7 +109,7 @@ fn reading(c: &mut Criterion) {
         b.iter(|| message_lookup::get(state, black_box("message-54321")).unwrap().unwrap());
     });
     group.bench_function("the last 50 messages of a room", |b| {
-        b.iter(|| MessagesProjection::list_messages_tail(state, black_box(&first_room), 50, false).unwrap());
+        b.iter(|| MessagesProjection::list_messages_tail(state, black_box(&first_room), 50).unwrap());
     });
     group.bench_function("whether somebody is in a room", |b| {
         b.iter(|| ChannelMembersProjection::get_member(state, black_box(&first_room), 4321).unwrap().unwrap());

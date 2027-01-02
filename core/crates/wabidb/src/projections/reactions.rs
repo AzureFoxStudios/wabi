@@ -93,14 +93,22 @@ impl ReactionsProjection {
 
     /// List all reactions on a given message.
     pub fn list_reactions(state: &ProjectionState, message_id: &str) -> Result<Vec<Reaction>> {
-        let mut prefix = Vec::from(message_id.as_bytes());
-        prefix.push(0);
         let mut results = Vec::new();
-        state.prefix_scan("reactions", &prefix, |key, value| {
+        state.prefix_scan("reactions", &all_on(message_id), |key, value| {
             results.extend(readable("reactions", key, decode_reaction(value)));
         })?;
         Ok(results)
     }
+}
+
+/// How the keys of all reactions on a message begin.
+fn all_on(message_id: &str) -> Vec<u8> {
+    [message_id.as_bytes(), &[0]].concat()
+}
+
+/// The message is deleted.
+pub(crate) fn remove_all_on(state: &ProjectionState, message_id: &str) -> Result<()> {
+    state.remove_prefix("reactions", &all_on(message_id)).map(drop)
 }
 
 impl Projection for ReactionsProjection {
@@ -136,9 +144,7 @@ impl QueryableProjection for ReactionsProjection {
         match &filter.message_id {
             // message_id is the leading key component, so this is a prefix scan.
             Some(message_id) => {
-                let mut prefix = Vec::from(message_id.as_bytes());
-                prefix.push(0);
-                state.prefix_scan("reactions", &prefix, |key, value| {
+                state.prefix_scan("reactions", &all_on(message_id), |key, value| {
                     if let Some(reaction) = readable("reactions", key, decode_reaction(value)) {
                         if let Some(uid) = filter.user_id {
                             if reaction.user_id != uid {

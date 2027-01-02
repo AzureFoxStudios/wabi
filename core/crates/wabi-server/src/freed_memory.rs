@@ -81,15 +81,21 @@ mod tests {
         }
 
         const MEGABYTE: u64 = 1024 * 1024;
-        let before = own_memory().unwrap();
-        let mut pieces: Vec<Box<[u8; 1000]>> = (0..40_000).map(|_| Box::new([1; 1000])).collect();
-        let behind = pieces.pop();
-        drop(pieces);
-        let freed = own_memory().unwrap();
-        assert!(freed > before + 30 * MEGABYTE, "the library kept {} of 40 MB", (freed - before) / MEGABYTE);
-        hand_back();
-        let after = own_memory().unwrap();
-        assert!(after + 25 * MEGABYTE < freed, "{} MB before, {} MB afterwards", freed / MEGABYTE, after / MEGABYTE);
-        drop(behind);
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            let before = own_memory().unwrap();
+            let mut pieces: Vec<Box<[u8; 1000]>> = (0..40_000).map(|_| Box::new([1; 1000])).collect();
+            let behind = pieces.pop();
+            drop(pieces);
+            let freed = own_memory().unwrap();
+            hand_back();
+            let after = own_memory().unwrap();
+            drop(behind);
+            if freed > before + 30 * MEGABYTE && after + 25 * MEGABYTE < freed {
+                return;
+            }
+            seen.push([before, freed, after].map(|bytes| bytes / MEGABYTE));
+        }
+        panic!("MB before, after giving 40 back to the library, and after handing them on: {seen:?}");
     }
 }

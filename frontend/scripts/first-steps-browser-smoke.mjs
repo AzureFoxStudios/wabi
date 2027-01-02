@@ -244,7 +244,7 @@ await part('lost link', { at: '10.0.0.5' }, async ({ page, context, steps, next,
 	await context.route('**/api/invites', async (route) => { if (route.request().method() !== 'POST') return route.fallback(); await route.fetch({ url: route.request().url().replace('10.0.0.5', '127.0.0.1') }); await route.abort(); }, { times: 1 });
 	await next(); await steps.getByText('The link didn’t come').waitFor({ timeout: 60_000 }); await steps.locator('section').getByRole('button', { name: 'Try again' }).click();
 	await steps.locator('.copy code').waitFor(); const { invites } = await ask('/invites', { token: await owner() });
-	assert.deepEqual(invites.filter((one) => !one.revoked).length, 1, 'the one nobody saw is taken back');
+	assert.deepEqual(invites.filter((one) => !one.revoked).length, 1, 'asked for twice, made once');
 	// Coming back to this page makes no second one by itself.
 	await page.reload(); await steps.getByRole('button', { name: 'Make another link' }).waitFor({ timeout: 90_000 }); await picture('again');
 	assert.equal((await ask('/invites', { token: await owner() })).invites.filter((one) => !one.revoked).length, 1);

@@ -69,6 +69,10 @@
 	let look: Look | null = null, looked = '';
 	let coming: AbortController | null = null;
 	let gone = false;
+	/** When the graphics card was last taken away from it. */
+	let takenAt = -Infinity;
+	/** It was taken while nobody saw it, and begins again when somebody does. */
+	let waits = false;
 	let seen = true;
 
 	const FEW = 4;
@@ -100,10 +104,27 @@
 		void tick().then(() => { const mark = lines?.querySelector<HTMLElement>('mark'); if (mark && lines) lines.scrollTop = mark.offsetTop - lines.clientHeight / 2; });
 	}
 
+	/** A card that went away is asked once more by itself: after a sleep or a new driver it is there again. Not twice in a minute. */
+	function dropped(what: Trouble) {
+		if (performance.now() - takenAt < 60_000) return fail(what);
+		takenAt = performance.now();
+		player = null;
+		stage = 'off';
+		waits = true;
+		see();
+	}
+	/** Another one that somebody started meanwhile keeps its place. */
+	async function resume() {
+		waits = false;
+		const { onePlays } = await import('$lib/shaders/play');
+		if (!gone && stage === 'off' && !onePlays()) void start(false, moving, true);
+	}
+
 	/** The first press. Where less motion is wanted it shows a still picture, and the next press moves it. */
-	async function start(quiet = false) {
+	async function start(quiet = false, moves = !calm(), yields = false) {
 		if (stage === 'coming' || stage === 'on') return;
 		stage = 'coming';
+		waits = false;
 		trouble = null;
 		const mine = ++run;
 		const late = () => gone || mine !== run;
@@ -131,7 +152,7 @@
 				most: big ? 1920 : 960,
 				frames: 60,
 				thing: lies && box ? { mesh: lies, look: look ??= play.firstLook(place === 'plane'), ground: play.colorParts(getComputedStyle(box).backgroundColor) } : undefined,
-				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) fail(what); },
+				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) (what.why === 'taken' ? dropped : fail)(what); },
 				onshown: () => { play.tooHeavy.delete(src); if (!late()) { stage = 'on'; still = null; } },
 				onstopped: (last) => { if (!late()) { still = last; stage = 'off'; moving = false; player = null; } }
 			});
@@ -139,9 +160,9 @@
 			if (accent && /^rgb/.test(getComputedStyle(canvas).color)) one.setAccent(accent.map((part) => part / 255));
 			one.set($state.snapshot(values));
 			for (const [place, which] of wantedPictures(chosen)) await hang(one, place, which, chosen);
-			if (late()) return one.stop();
+			if (late() || (yields && play.onePlays())) return one.stop();
 			shape = one.shape;
-			moving = !calm();
+			moving = moves;
 			await one.begin(moving);
 			see();
 		} catch (error) {
@@ -255,7 +276,10 @@
 	}
 	/** What can stand in a box that holds a picture. */
 	const choicesFor = (knob: Knob) => [...choices, ...ownPictureNames(knob).map((value) => ({ value, label: $_(`shader.picture.${value}`) }))];
-	const see = () => player?.rest(!seen || document.hidden);
+	const see = () => {
+		player?.rest(!seen || document.hidden);
+		if (waits && seen && !document.hidden) void resume();
+	};
 	/** Fingers and the mouse button that hold the thing, and where they were. */
 	const held = new Map<number, { x: number; y: number }>();
 	function hold(event: PointerEvent) {
@@ -324,7 +348,7 @@
 				<b>{$_(`shader.trouble.${trouble.why}`, { values: { word: trouble.word ?? '' } })}</b>
 				{#if trouble.box}<span>{$_('shader.in_box', { values: { box: trouble.box.title } })}</span>
 				{:else if trouble.line}<span>{$_('shader.line', { values: { line: trouble.line } })}</span>{/if}
-				{#if trouble.why === 'heavy' || trouble.why === 'not_loaded'}<button type="button" class="w-btn w-btn--sm" onclick={() => void start()}>{$_(trouble.why === 'heavy' ? 'shader.try_anyway' : 'common.retry')}</button>{/if}
+				{#if trouble.why === 'heavy' || trouble.why === 'taken' || trouble.why === 'not_loaded'}<button type="button" class="w-btn w-btn--sm" onclick={() => void start()}>{$_(trouble.why === 'heavy' ? 'shader.try_anyway' : 'common.retry')}</button>{/if}
 			</div>
 		{/if}
 	</div>

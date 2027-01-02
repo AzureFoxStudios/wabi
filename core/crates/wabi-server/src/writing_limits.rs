@@ -14,7 +14,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
-use wabidb::engine::wabi_store::WabiStore;
+use wabidb::{engine::wabi_store::WabiStore, projections::messages::MessageRecord};
 
 use crate::{
     error::{AppError, Result},
@@ -220,7 +220,7 @@ pub async fn admit_message_change(state: &AppState, account: i64, message_id: &s
             if text.is_some() {
                 message.content.clear();
             }
-            wabidb::projections::messages::encode_record(&message.into()).len() + words
+            MessageRecord::from(message).stored_bytes() + words
         }
         // A Live message is only in memory. The store itself says when it cannot be read.
         Ok(None) | Err(_) => words,

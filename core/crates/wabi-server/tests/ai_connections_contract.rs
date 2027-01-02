@@ -1,4 +1,7 @@
 //! An AI app joins one Project, or the whole server, by a member pressing Allow, end to end.
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
+
 use std::{net::SocketAddr, path::Path, sync::Arc};
 
 use axum::{
@@ -16,6 +19,7 @@ use wabi_server::{
     auth_extractor::{JwtClaims, STEPUP_TTL_SECONDS},
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     state::AppState,
+    upload_limits::room_for_tests,
 };
 use wabidb::{
     domain::{ChannelKind, MemberRole},
@@ -87,6 +91,9 @@ struct World {
 }
 
 async fn world() -> World {
+    // One person's share is half of what is free. These tests announce up to 10 GB, and the test
+    // folder often sits on a small disk, so the waiting cap would never be the one that answers.
+    room_for_tests(100 * 1024 * 1024 * 1024);
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let owner = state.wdb.create_user("owner", None, "x").await.unwrap();
@@ -2133,7 +2140,7 @@ async fn an_answer_waiting_for_its_turn_does_not_outlive_its_members_access() {
     for ending in ["timeout", "ban from the room", "ban", "sign out everywhere", "another address", "leaves", "bot muted"] {
         let r = rooms().await;
         let w = &r.w;
-        let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).lock().await;
+        let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).write().await;
         let answer = json!({"name": "reply_in_chat", "arguments": {"roomId": r.chat, "messageId": r.called, "text": "Too late"}});
         let call = w.rpc(&r.id, &r.access, "tools/call", answer);
         tokio::pin!(call);
@@ -2355,14 +2362,12 @@ async fn an_encrypted_private_chat_stays_closed_to_the_ai() {
     let chat = private_chat(w.member, r.bot);
     let people = [w.member, r.bot].map(|id| format!("user-{id}"));
     w.state.wdb.create_dm_channel(&chat, "DM", Some(&people), w.member as i64).await.unwrap();
-    let file = w._dir.path().join("e2ee_state.json");
-    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {&chat: {"mode": "pending_encryption", "createdAt": "2026-12-01T00:00:00Z", "chosenByUserId": null, "consentingUserIds": []}}});
-    std::fs::write(&file, pending.to_string()).unwrap();
+    saved_notes::waits_for_encryption(&w.state, &chat).await;
+    let before = saved_notes::encryption_state(&w.state);
     assert!(r.refused("message_my_person", &json!({"text": "Hello"})).await.contains("set to be encrypted"));
     assert_eq!(r.tool("read_my_private_chat", json!({})).await["items"], json!([]));
     assert!(w.state.wdb.list_messages_typed(&chat, 10).await.unwrap().is_empty());
-    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(kept["newRoomPolicies"][&chat], pending["newRoomPolicies"][&chat]);
+    assert_eq!(saved_notes::encryption_state(&w.state), before);
 }
 
 /// A message wakes its person's devices, as one from a friend does, and nobody
@@ -2489,7 +2494,7 @@ async fn what_was_in_a_deleted_private_chat_never_reaches_the_ai_again() {
     let people = [w.member, r.bot];
     // The delete is saved for both in one write. Before the erase is done it is
     // gone for the AI already.
-    w.state.conversation_hidden.delete_for(&chat, &people, chrono::Utc::now().timestamp_micros() + 1, &Default::default()).unwrap();
+    w.state.conversation_hidden.delete_for(&chat, &people, chrono::Utc::now().timestamp_micros() + 1, &Default::default()).await.unwrap();
     for erased in [false, true] {
         if erased {
             wabi_server::conversation_erase::finish_pending(&w.state).await;

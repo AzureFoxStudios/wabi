@@ -22,7 +22,7 @@ zip = { version = "9.1", default-features = false, features = ["deflate-flate2-z
 
 # Socket.IO server
 socketioxide = { version = "0.16", features = ["extensions", "state"] }
-# Our copy, for `engineioxide::visitor`.
+# Our copy (`crates/engineioxide`): for what must arrive and what may be left out, and for `visitor`.
 engineioxide = "0.16.2"
 
 # Embed static assets
@@ -84,7 +84,7 @@ jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
 bcrypt = "0.17"
 
 # UUID
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 # Command-line args
 clap = { version = "4", features = ["derive"] }

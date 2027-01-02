@@ -5,7 +5,7 @@
 //! When a check or a projection says no, the whole change is taken back.
 
 use super::handler::{DispatchTable, DurableEvent};
-use super::{auth_revocations, call_sessions, recovery_codes, room_placement, room_writes, users, workspace_writes};
+use super::{auth_revocations, call_sessions, deleted_rooms, recovery_codes, room_placement, room_writes, users, workspace_writes};
 use crate::error::{Result, WabiError};
 use crate::command::{EventToWrite, RoomOwnerPrecondition};
 use crate::store::ProjectionState;
@@ -27,11 +27,12 @@ pub(crate) fn check(
             reason: "a stream id is empty, longer than 255 bytes, or has a slash or a control character".into(),
         });
     }
+    deleted_rooms::preflight(events, owner, state)?;
     if let Some(owner) = owner {
         room_placement::preflight_room_owner(owner, state, node_id)?;
     }
     workspace_writes::preflight_command(events, owner, state)?;
-    room_writes::preflight_command(events, owner, state, seq)?;
+    room_writes::preflight_command(events, owner, state)?;
     call_sessions::preflight_room_writes(events, owner, state)?;
     room_placement::preflight_command(events, seq, state)?;
     auth_revocations::preflight(events, state, timestamp_micros.max(0) as u64 / 1_000_000)?;

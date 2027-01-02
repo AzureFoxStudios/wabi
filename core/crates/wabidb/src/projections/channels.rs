@@ -8,6 +8,7 @@ use crate::domain::{Channel, ChannelKind};
 use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
+use crate::projections::{deleted_rooms, keep_times};
 use crate::projections::query::{apply_limit, ChannelsFilter, QueryableProjection};
 use crate::store::rows::{self, Table};
 
@@ -196,23 +197,37 @@ impl ChannelProjection {
         state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
-    /// The id of the channel that a `channel_deleted` event removes; `None` when it names
-    /// none. Payload is `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
+    /// What a `channel_deleted` event says: `{"channel_id": "...", "erase": {...}}` (what
+    /// `WdbAdapter::delete_channel` emits).
+    fn deletion<T: serde::de::DeserializeOwned>(event: &DurableEvent) -> Result<T> {
+        serde_json::from_slice(&event.payload).map_err(|e| crate::error::WabiError::Validation {
+            command: "channels_projection".into(),
+            reason: format!("failed to decode channel_deleted payload: {e}"),
+        })
+    }
+
+    /// The id of the channel that a `channel_deleted` event removes; `None` when it names none.
     pub(crate) fn deleted(event: &DurableEvent) -> Result<Option<String>> {
-        let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
-            crate::error::WabiError::Validation {
-                command: "channels_projection".into(),
-                reason: format!("failed to decode channel_deleted payload: {e}"),
-            }
-        })?;
+        let value: serde_json::Value = Self::deletion(event)?;
         let channel_id = value.get("channel_id").or_else(|| value.get("row").and_then(|r| r.get("channel_id")));
         Ok(channel_id.and_then(|v| v.as_str()).filter(|id| !id.is_empty()).map(str::to_owned))
     }
 
-    /// Remove the channel row from the `channels` table.
+    /// Remove the channel row from the `channels` table, and how long the room
+    /// kept its messages. With `erase` everything that was in the room goes too, see
+    /// `deleted_rooms`. A private chat has none, and older versions did not say it.
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Deletion {
+            erase: Option<deleted_rooms::Erase>,
+        }
         let Some(channel_id) = Self::deleted(event)? else { return Ok(()) };
-        state.remove_row_of(Table::Channels, channel_id.as_bytes()).map(drop)
+        state.remove_row_of(Table::Channels, channel_id.as_bytes())?;
+        keep_times::forget(state, &channel_id)?;
+        match Self::deletion::<Deletion>(event)?.erase {
+            Some(erase) => deleted_rooms::note(state, &channel_id, event.commit_seq, &erase),
+            None => Ok(()),
+        }
     }
 
     /// The id of the channel that a `channel_updated` event changes, empty when it names none,
@@ -248,7 +263,8 @@ impl ChannelProjection {
             Some(bytes) => Some(decode_stored(&bytes)?),
             None => None,
         };
-        if existing.is_none() && !Self::has_a_name(&patch) {
+        // A room that somebody deleted does not come back at all.
+        if existing.is_none() && (!Self::has_a_name(&patch) || deleted_rooms::get(state, &channel_id)?.is_some()) {
             return Ok(());
         }
         let mut channel = existing.unwrap_or_else(|| blank_channel(&channel_id));

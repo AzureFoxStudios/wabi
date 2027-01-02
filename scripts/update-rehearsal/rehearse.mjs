@@ -21,7 +21,7 @@ import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, st
 import { SPOILERS as BESIDE, SPOILERS_TABLES } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
-import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences } from './stored.mjs';
+import { filesDifferences, goBackToTheLog, inOneFile, MOVED_FILES, notStored, rememberedFiles, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -92,6 +92,10 @@ async function compareFiles(title, before, after, allowed = []) {
 async function compareStored(title, writer, before, program, home, { rows = {}, files = [] } = {}) {
 	const was = await rowsWrittenBy(writer, before), now = await rowsWrittenBy(program, home);
 	compareRows(title, was, now, rows);
+	if (program === newer) {
+		const wrong = await wrongEnds(home);
+		expect(`${title}: every message is over when the time of its room says so`, !wrong.length, `${wrong.length} are not, such as ${wrong[0]}`);
+	}
 	await compareFiles(title, before, home, files);
 	// A damaged file beside the log is no loss as long as the log holds everything.
 	if (writer === older && program === newer && !inOneFile(before)) compareRows(`${title}, read from the log alone`, was, await rowsFromTheLog(program, before), rows);
@@ -126,6 +130,9 @@ async function usedToo() {
 	return more;
 }
 const used = await usedToo();
+// What is about the log of an older OLD. One file has none: there is nothing to read again, and no older files stand beside it.
+const oneFile = inOneFile(base('full')), ofALog = oneFile ? wanted.filter(part => ['snapshot', 'index'].includes(part)) : [];
+if (ofALog.length) { for (const part of ofALog) wanted.splice(wanted.indexOf(part), 1); say(`left out, because the old version has no log: ${ofALog.join(', ')}`); }
 const LARGE_VIEWERS = ['owner', 'member_01', 'guest'];
 for (const [name, value] of Object.entries(world.ids)) if (/refused/i.test(name) && value) say(`the old version refused while filling: ${name}: ${short(value)}`);
 say(`doors not tried, for want of a made-up thing: ${doorsNotTried(world).join(', ')}`);
@@ -281,7 +288,7 @@ if (wanted.includes('snapshot')) {
 if (wanted.includes('back')) {
 	const before = await oldPicture('full');
 	// `--ways clean,chat` takes only those, so that several processes can share them.
-	const WAYS = ['kept', 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
+	const WAYS = [...(oneFile ? [] : ['kept']), 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
 	for (const way of ways) assert.ok(WAYS.includes(way), `--ways knows ${WAYS.join(', ')}; not ${way}`);
 	const goes = (...names) => names.some(name => ways.includes(name));
 	const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
@@ -324,6 +331,7 @@ done
 			},
 			'what --write-older-files prints': async (home, most) => await goBackToTheLog(newer, home, most) <= most
 		};
+		if (oneFile) delete steps['the commands of the runbook'];
 		for (const [title, go] of Object.entries(steps)) {
 			for (let most = 0, done = false; !done; most++) {
 				const left = await copyHome(since, join(root, 'halfway-left'));
@@ -382,18 +390,28 @@ done
 	}
 
 	async function goBack(title, home, who, seen, { accepted } = {}) {
-		const more = Boolean(accepted), files = await fingerprints(`${home}/data`);
+		// What the new version left, before anything else opens it.
+		const more = Boolean(accepted), files = await fingerprints(`${home}/data`), left = await copyHome(home, `${home}-as-left`);
 		// The old version must leave alone what it cannot read.
 		const asItIs = await open(older, home);
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
-		const changed = await touched(`${home}/data`, files);
+		// Every start notes which files it saw, and whoever opens the database first after a hard stop
+		// brings what lies in the journal beside it into the file. Neither changes what is stored. (A
+		// version with a log does not open the file, so after an ordinary stop it has to stay as it is.)
+		let rows;
+		const sameRows = () => rows ??= (async () => (more || oneFile) && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length)();
+		const theSame = {
+			'seen_files.json': async () => await rememberedFiles(left) === await rememberedFiles(home),
+			'wabidb/wabi.sqlite3': sameRows,
+			'wabidb/wabi.sqlite3-wal': sameRows
+		};
+		const changed = [];
+		for (const name of await touched(`${home}/data`, files)) if (!await theSame[name]?.()) changed.push(name);
 		expect(`back ${title}: and changes nothing`, !changed.length, changed.join());
 		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
 		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
 
-		// What the new version left, before anything is written for the old one.
-		const left = await copyHome(home, `${home}-as-left`);
 		seen ??= (await picture_(newer, home, 'before-going-back', who)).seen;
 		const began = performance.now();
 		await goBackToTheLog(newer, home);
@@ -407,7 +425,7 @@ done
 		await stop(server);
 		if (accepted) allThere(`back ${title}`, home, accepted);
 		if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
-		await compareStored(`back ${title}`, newer, left, older, home);
+		await compareStored(`back ${title}`, newer, left, older, home, { rows: announcedRows.back });
 
 		// Forward again, as it was left. (Reading changes nothing, so the pictures can be compared.)
 		const again = await copyHome(home, `${home}-forward`);
@@ -417,7 +435,7 @@ done
 		compare(`forward again ${title}`, who, seen, then, announced.update);
 		asPutIn(`forward again ${title}`, who, then, { more });
 		await stop(forward);
-		await compareStored(`forward again ${title}`, newer, left, newer, again);
+		await compareStored(`forward again ${title}`, newer, left, newer, again, { rows: announcedRows.back });
 		if (accepted) allThere(`forward again ${title}`, again, accepted);
 		await throwAway(again);
 
@@ -471,13 +489,13 @@ if (wanted.includes('files')) {
 	// The same after the update: the new version knows by then which files there were, and opens nothing they had closed.
 	const since = await copyHome(base('full'), join(root, 'lost-later'));
 	await stop(await start(newer, since));
-	for (const name of ['server_center.json', 'channel_retention.json', 'ai_spaces.json', 'admin_policies.json']) {
+	for (const name of ['server_center.json', 'ai_spaces.json', 'admin_policies.json']) {
 		const home = await copyHome(since, join(root, `later-without-${name}`));
 		await rm(`${home}/data/${name}`);
 		const server = await start(newer, home), { people: P, rooms: R } = moveTo(world, server);
 		const status = async (person, path) => (await person.call(path)).status;
 		const seen = { owner: await status(P.owner, '/api/channels'), member: await status(P.member_01, '/api/channels'), staffRoom: await status(P.member_01, `/api/messages/${R.mods_only}`), botInHumanRoom: await status(P.bot_helper, `/api/messages/${R.human}`) };
-		const ownerOnly = ['server_center.json', 'channel_retention.json'].includes(name);
+		const ownerOnly = name === 'server_center.json';
 		expect(`${name} lost after the update opens nothing${ownerOnly ? ', and only the owner is let in' : ''}`, seen.owner === 200 && seen.staffRoom !== 200 && seen.botInHumanRoom !== 200 && (seen.member === 200) === !ownerOnly, JSON.stringify(seen));
 		report.files[`${name}, lost after the update`] = seen;
 		console.log(`    ${name} lost after the update: ${JSON.stringify(seen)}`);
@@ -489,7 +507,7 @@ if (wanted.includes('files')) {
 // ---------------------------------------------------------------- the same files, cut off in the middle
 if (wanted.includes('damaged')) {
 	// docs/deployment/BACKUP_AND_RECOVERY.md, "A damaged small file": these stop the start.
-	const STOPS = ['bots.json', 'server_center.json', 'channel_retention.json', 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
+	const STOPS = ['bots.json', 'server_center.json', ...MOVED_FILES, 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
 	const names = [...(await readdir(`${base('full')}/data`)).filter(name => /\.jsonl?$/.test(name)), 'blacklist.txt', 'jwt_secret', 'wabidb/root_key'].sort();
 	for (const name of names) {
 		const home = await copyHome(base('full'), join(root, `damaged-${name.replace('/', '-')}`)), path = `${home}/data/${name}`;
@@ -507,11 +525,12 @@ if (wanted.includes('damaged')) {
 			told = JSON.stringify(seen);
 			await stop(server);
 		}
-		// What is left of it is all that a person can still save something from.
+		// What is left of it is all that a person can still save something from. Not of
+		// the list of files that were there: the server makes that one anew.
 		const around = await readdir(path.slice(0, path.lastIndexOf('/')));
 		const copies = await Promise.all(around.filter(file => file.startsWith(name.split('/').pop())).map(file => readFile(join(path, '..', file))));
 		const kept_ = copies.some(copy => copy.subarray(0, half.length).equals(half));
-		expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
+		if (name !== 'seen_files.json') expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
 		report.files[`${name}, cut in half`] = { starts: Boolean(server.origin), told, kept: kept_ };
 		console.log(`    ${name} cut in half: ${server.origin ? 'starts' : 'does not start'}: ${told}`);
 		await throwAway(home);

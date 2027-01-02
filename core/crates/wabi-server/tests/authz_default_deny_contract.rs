@@ -36,6 +36,7 @@ const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/setup/status", "first-run check on every page load (routes.rs comment); anonymous in tests/first_boot_onboarding.rs:89"),
     ("POST", "/auth/register", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:194-231; tests/first_boot_onboarding.rs)"),
     ("POST", "/auth/guest", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:276-285, 625-661)"),
+    ("POST", "/invites/look", "a friend's page asks whether its link still works; the secret is the body, and without it the answer is always \"unknown\" (tests/invitations_contract.rs)"),
     ("GET", "/media/runtime", "capability snapshot is public; relay host/port and LiveKit URL only to signed-in non-bot callers (answers 8 and 14; tests/media_helper_address_contract.rs, tests/turn_configuration_contract.rs)"),
     ("GET", "/push/vapid-public-key", "VAPID public key; the only route not marked (auth) in the api/push.rs module doc"),
 ];
@@ -75,7 +76,6 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/admin/users/clear-login-lockout", 422, Some((r#"{"targetUserId":1}"#, 401)), "admin_auth after Json"),
     ("POST", "/admin/users/reset-password", 422, Some((r#"{"newPassword":"another-password","targetUserId":1}"#, 401)), "admin_auth after Json"),
     ("PUT", "/boosters/policy", 422, Some((r#"{"enabled":true}"#, 403)), "boosters::admin_gate after Json"),
-    ("POST", "/invites", 422, Some((r#"{"expiresInHours":1}"#, 403)), "owner check after Json"),
     ("POST", "/nodes/pairing-tokens", 422, Some((r#"{"capabilities":[],"label":"l"}"#, 401)), "nodes::require_admin after Json (api/nodes.rs:102-107)"),
     ("POST", "/payments/access", 422, Some((r#"{"policy":{}}"#, 401)), "admit_payment_admin after Json and policy validation"),
     ("POST", "/payments/account-links", 422, Some((r#"{"pluginId":"p","providerAccountRef":"r"}"#, 401)), "authenticate_account after Json"),

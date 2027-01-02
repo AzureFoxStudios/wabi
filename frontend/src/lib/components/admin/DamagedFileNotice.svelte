@@ -27,7 +27,10 @@
 
 	/** Words for the three things the button can mean. */
 	const words = $derived(file === 'blacklist.txt' ? 'nobody_banned' : file === 'admin_policies.json' ? 'start_again' : 'go_on_without');
-	const advice = $derived(words === 'go_on_without' && isGone ? $_('rules_overview.file_gone') : usual);
+	/** The files of the private chats hold something else than the settings of rooms. */
+	const PRIVATE: Record<string, string> = { 'e2ee_state.json': '_encryption', 'conversation_hidden.json': '_deleted_chats' };
+	const about = $derived(words === 'go_on_without' ? (PRIVATE[file] ?? '') : '');
+	const advice = $derived(words === 'go_on_without' && isGone ? $_(about ? 'rules_overview.file_gone_private' : 'rules_overview.file_gone') : usual);
 	let busy = $state(false);
 	let problem = $state('');
 
@@ -40,7 +43,7 @@
 		try {
 			const password = await promptPassword({
 				title: $_(`rules_overview.${words}_title`),
-				body: $_(`rules_overview.${words}_body`),
+				body: $_(`rules_overview.${words}_body${about}`),
 				confirm: $_(`rules_overview.${words}`),
 				cancel: $_('common.cancel'),
 				label: $_('rules_overview.start_again_password'),

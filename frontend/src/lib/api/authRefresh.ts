@@ -84,6 +84,7 @@ export function getRefreshToken(serverUrl?: string | null): string | null {
 
 export function setRefreshToken(token: string | null, serverUrl?: string | null): void {
 	if (!browser || lender) return;
+	if (token) keptElsewhere.delete(normalizeServerUrl(serverUrl || getServerUrl()) ?? '');
 	safeSet(scopeKey(serverUrl), normalize(token) ?? null);
 }
 
@@ -124,6 +125,14 @@ export function signInIsOver(serverUrl?: string | null): boolean {
 	const base = normalizeServerUrl(serverUrl || getServerUrl());
 	return !getAuthToken(base) || !getRefreshToken(base);
 }
+
+/** Servers where this window was a guest whose place another window kept. */
+const keptElsewhere = new Set<string>();
+export const placeWasKept = (serverUrl?: string | null): boolean => keptElsewhere.has(normalizeServerUrl(serverUrl || getServerUrl()) ?? '');
+/** What the server says then (`KEPT_ALREADY` in core/crates/wabi-server/src/api/auth.rs). */
+const KEPT_ALREADY = 'This place is kept already';
+/** The other window has the answer a moment after the server has ended this one's sign-in. */
+const KEPT_PATIENCE_MS = 8_000;
 
 /**
  * Exchange the stored refresh token for a fresh access+refresh pair.
@@ -174,6 +183,19 @@ export async function tryRefresh(serverUrl?: string | null): Promise<boolean> {
 			// 401 here means the refresh token itself is expired/revoked/reused.
 			// Surface as "needs login" — do NOT recurse into another refresh.
 			if (!res.ok) {
+				const said = res.status === 401 ? await res.json().catch(() => null) as { error?: unknown } | null : null;
+				if (String(said?.error).includes(KEPT_ALREADY)) {
+					for (const until = Date.now() + KEPT_PATIENCE_MS; stillCurrent(); await new Promise((next) => setTimeout(next, 250))) {
+						const members = getRememberedWebAuthPair(base);
+						if (members && members.refreshToken !== refreshToken) {
+							setAuthToken(members.accessToken, base);
+							setRefreshToken(members.refreshToken, base);
+							return true;
+						}
+						if (Date.now() >= until) break;
+					}
+					if (stillCurrent()) keptElsewhere.add(base);
+				}
 				if ((res.status === 401 || res.status === 403) && stillCurrent()) {
 					clearRefreshToken(base);
 					clearAuthToken(base);

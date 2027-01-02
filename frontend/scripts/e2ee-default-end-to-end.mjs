@@ -1,8 +1,9 @@
 // Disposable two-account proof for the experimental new-room encryption default.
 // Never point this at a live Authority or an existing data directory.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { io } from 'socket.io-client';
@@ -248,10 +249,10 @@ try {
 	const oldCreated = event(aliceSocket, 'dm-created', (row) => row.otherUser?.id === `user-${bob.user.id}`);
 	aliceSocket.emit('create-dm', { targetUserId: `user-${bob.user.id}` });
 	const oldDm = await oldCreated;
-	const registryPath = `${scratch}/data/e2ee_state.json`;
-	const registry = JSON.parse(await readFile(registryPath, 'utf8'));
-	delete registry.newRoomPolicies[oldDm.channelId];
-	await writeFile(registryPath, JSON.stringify(registry));
+	const database = new DatabaseSync(`${scratch}/data/wabidb/wabi.sqlite3`, { timeout: 5000 });
+	const removed = database.prepare('DELETE FROM server_notes WHERE k = ?').run(Buffer.from(`new_room_modes\0${oldDm.channelId}`));
+	database.close();
+	assert.equal(removed.changes, 1, 'the new DM had a mode');
 	const oldStatus = await api(`/api/e2ee/channels/${oldDm.channelId}`, 'GET', null, alice.accessToken);
 	assert.equal(oldStatus.pendingDefault, false, 'fixture is an existing server-readable room');
 	await openDmConversation(alicePage, oldDm.channelId);

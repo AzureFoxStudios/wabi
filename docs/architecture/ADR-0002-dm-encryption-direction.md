@@ -66,7 +66,7 @@
 
 ### 1.6 What the server stores, and what it can do with it
 
-`data/wabi-server/e2ee_state.json` (mode 0600, written atomically) holds three things:
+The database holds, as small documents (since 31 December 2026; before that all of it was in `data/wabi-server/e2ee_state.json`):
 
 - `devices`: user, device ID, label, the two public keys, timestamps, and revocation time;
 - `rooms`: per room, the enabled flag, epoch, revision, who enabled it, timestamps, and the current wrapped copies;

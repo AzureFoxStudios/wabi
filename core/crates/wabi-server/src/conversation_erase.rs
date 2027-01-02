@@ -9,7 +9,7 @@
 //! were made before still have it.
 
 use std::{path::Path, time::{Duration, Instant}};
-use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::{forum::ForumProjection, messages::MessagesProjection}};
 
 use crate::{
     channel_access::{marks_unreadable, people_in_number},
@@ -136,7 +136,7 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     let there = state.wdb.get_channel(channel_id).await?.is_some();
     {
         let _retention = state.retention_policy_lock.write().await;
-        if !state.wdb.list_messages_typed(channel_id, 1).await?.is_empty() {
+        if state.wdb.last_message_made(channel_id)?.is_some() {
             state.wdb.clear_channel_messages(channel_id, actor).await?;
         }
         state.session_messages.write().await.remove(channel_id);
@@ -152,21 +152,13 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     state.upload_state.drop_channel(channel_id).await?;
     crate::call_access::end_with_dm(state, channel_id, actor).await?;
     crate::socketio::evict_channel_games(state, channel_id);
-    crate::api::e2ee::forget_albums_agreement(&state.config.data_dir, channel_id)?;
+    crate::api::e2ee::forget_albums_agreement(state, channel_id).await?;
     crate::api::workspace::unlink_channel(state, channel_id).await?;
     state.conversation_bots.forget(channel_id).map_err(not_erased)?;
-    {
-        let _retention = state.retention_policy_lock.write().await;
-        crate::api::retention_policy::remove(&state.config.data_dir, channel_id)
-            .map_err(|error| AppError::Internal(format!("retention entry: {error}")))?;
-        state.channel_auto_delete_ms.write().await.remove(channel_id);
-        state.channel_auto_delete_label.write().await.remove(channel_id);
-        state.fast_retention_channels.write().await.remove(channel_id);
-        state.live_channel_ttl_ms.write().await.remove(channel_id);
-        state.live_channel_cap.write().await.remove(channel_id);
-    }
+    state.live_channel_ttl_ms.write().await.remove(channel_id);
+    state.live_channel_cap.write().await.remove(channel_id);
     state.wdb.delete_channel(channel_id, actor).await?;
-    state.conversation_hidden.forget(channel_id).map_err(not_erased)?;
+    state.conversation_hidden.forget(channel_id).await?;
     tracing::info!("a direct chat was erased: everyone in it had deleted it");
     Ok(Turn::Done)
 }
@@ -244,7 +236,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
 /// share one entry there, and nothing tells that they were.
 async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
     let folder = Path::new(&state.config.uploads_dir);
-    let (mut open, mut unsaved, mut going) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut open, mut unsaved, mut going, mut away) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut all = true;
     for file in state.upload_registry.by_channel(channel_id).await {
         // The registry only holds names it made, but this deletes: look again.
@@ -254,6 +246,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
         let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine())?;
         if saved && !folder.join(&file.filename).exists() {
+            away.push(file.filename);
             continue;
         }
         let outside = looked.map_or(OutsideUse::Unknown, |looked| looked.about(&file.filename));
@@ -266,8 +259,11 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         }
         if saved { going.push(file.filename) } else if revoked { unsaved.push(file.filename) } else { open.push(file.filename) }
     }
+    // Almost all of these were erased already. One that is only away, as with its disk, goes
+    // when it comes back.
+    state.upload_registry.erase_when_back(&away).await?;
     // Closed in memory only, by a closing that could not be saved. A start that finds a
-    // file neither closed nor on the disk refuses to go on, so that is saved first.
+    // file neither closed nor on the disk calls it lost, so that is saved first.
     if !unsaved.is_empty() {
         state.upload_registry.revoke_all(&unsaved, state.wdb.engine(), actor).await?;
         going.extend(unsaved);
@@ -284,7 +280,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         state.small_copies.remove(&name).await?;
         match tokio::fs::remove_file(folder.join(&name)).await {
             Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.upload_registry.erase_when_back(&[name]).await?,
             Err(error) => return Err(error.into()),
         }
     }
@@ -294,9 +290,8 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
     Ok(all)
 }
 
-/// Finish what an error or a crash left, and drop notes nobody sees any more.
-/// The minute sweep calls it, for the first time right after the server
-/// started. Messages nobody sees are dropped by `sweep_expired_channel`.
+/// Finish what an error or a crash left, and drop messages and notes nobody sees any
+/// more. Every minute, for the first time right after the server started.
 pub async fn finish_pending(state: &AppState) {
     let ids = match state.conversation_hidden.channel_ids() {
         Ok(ids) => ids,
@@ -310,6 +305,7 @@ pub async fn finish_pending(state: &AppState) {
             if is_due(state, &id).await? {
                 finish_in_turns(state, &id).await?;
             } else if let Some(before) = unseen(state, &id).await? {
+                drop_messages_before(state, &id, before).await?;
                 // The file is looked at without the lock; almost always nothing is left.
                 if !crate::api::conversation_notes::has_notes_before(&state.config.data_dir, &id, before)? {
                     return Ok(());
@@ -321,6 +317,23 @@ pub async fn finish_pending(state: &AppState) {
         }.await;
         if let Err(error) = result {
             tracing::warn!(%error, "a deleted chat could not be erased yet; it is tried again in a minute");
+        }
+    }
+}
+
+/// How many messages one save deletes here.
+const TOGETHER: usize = 200;
+
+/// What everyone in a DM deleted for themselves is over, whatever time the DM keeps
+/// its messages. Nobody is told: nobody sees it.
+async fn drop_messages_before(state: &AppState, channel_id: &str, before: i64) -> Result<()> {
+    loop {
+        // The first messages of a room are its oldest.
+        let ids = MessagesProjection::first_made_before(state.wdb.engine().projection_state(), channel_id, before, TOGETHER)?;
+        if ids.is_empty() { return Ok(()); }
+        state.wdb.erase_messages(channel_id, &ids, 0).await?;
+        if let Some(messages) = state.session_messages.write().await.get_mut(channel_id) {
+            messages.retain(|item| !item.get("id").and_then(|id| id.as_str()).is_some_and(|id| ids.iter().any(|gone| gone == id)));
         }
     }
 }

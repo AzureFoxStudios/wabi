@@ -46,8 +46,8 @@ pub(crate) fn ensure_authority_not_fenced(data_dir: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// In-memory message cache shared between Socket.IO and HTTP handlers.
-/// channel_id → Vec of message JSON objects (capped at 1000 per channel).
+/// The messages of Live rooms, as the apps get them, by room. They are kept nowhere else,
+/// and only the last thousand of each. What a stored room holds is asked from the database.
 pub type SessionMessages = Arc<RwLock<HashMap<String, Vec<serde_json::Value>>>>;
 
 /// Composed (brand-injected) index.html, cached against the read policy value.
@@ -104,10 +104,8 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub sent_ids: crate::sent_ids::SentIds,
     pub latest_bytes: crate::latest_messages::LatestBytes,
-    /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
-    /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
-    pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
     /// Orders the rules a room's text is stored under (how long it is kept,
     /// whether it must be encrypted, who may read it) against the text itself.
     /// Whoever stores text takes it with `read`, side by side with everybody
@@ -115,12 +113,6 @@ pub struct AppState {
     /// takes it with `write` and is alone. Taken before a publication gate, and
     /// never twice by one task: a waiting `write` stops every new `read`.
     pub retention_policy_lock: tokio::sync::RwLock<()>,
-    /// Channels with any sub-minute retention epoch. Hydrated before serving
-    /// and updated with each policy change; the fast sweep never rereads the
-    /// complete sidecar on every tick.
-    pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
-    /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
-    pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
     pub live_channel_ttl_ms: Arc<RwLock<HashMap<String, u64>>>,
     /// Per-channel live room message count cap. Default: 1000.
@@ -228,7 +220,7 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
-    /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
+    /// Who deleted which DM.
     pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
     /// The community set-up that is being built, and the ones that are done.
     pub community_setups: crate::community_setup::CommunitySetups,
@@ -263,10 +255,10 @@ pub struct AppState {
     pub channel_tree_lock: Mutex<()>,
     /// Bounded channel locks serialize receive admission, board policy/version
     /// writes, publication and completed eviction. See channel_access.
-    pub channel_publication_gates: [Mutex<()>; 64],
+    pub channel_publication_gates: [tokio::sync::RwLock<()>; 64],
     /// Where a room's messages wait for each other before one of them goes on to
     /// the gate above. Only `channel_access::message_turn` takes these.
-    pub(crate) channel_message_gates: [Mutex<()>; 64],
+    pub(crate) channel_message_gates: [Mutex<Option<crate::channel_access::Before>>; 64],
     /// Serialize each call's authorize/read/write/push boundary.
     pub call_session_locks: crate::call_access::SessionLocks,
     /// Channel that internal call-session handlers push (session_id, WsMessage) to.
@@ -298,6 +290,10 @@ pub struct AppState {
     /// gated — disabled = no subprocess, zero footprint). See
     /// core/addons/tailcat/backend and docs/plans/2026-09-01-tailcat-private-access.md.
     pub tailcat: Arc<wabi_tailcat::TailcatManager>,
+    /// The invitations that open private access for somebody without an account.
+    pub(crate) invite_door: Arc<crate::invite_door::InviteDoor>,
+    pub(crate) invite_notes: Arc<crate::invite_notes::InviteNotes>,
+    pub(crate) guest_places: Arc<crate::guest_places::GuestPlaces>,
     /// Parsed profile_media per user (t_55544bc2). The init payload builds a
     /// UserView for every registered user on every socket connect; each used
     /// to serde_json-parse that user's whole layout_json. Cache maps
@@ -396,6 +392,12 @@ impl RevocationStore {
             self.epoch,
             self.user_iat_revoked.get(&user_id).copied().unwrap_or(0),
         )
+    }
+
+    /// Whether every sign-in this account had was ended by somebody since it was made.
+    pub(crate) fn ended_everywhere_since(&self, user_id: i64, made: i64) -> bool {
+        let (epoch, floor) = self.account_watermark(user_id);
+        self.users.contains(&user_id) || floor > 0 || epoch > made.max(0) as u64
     }
 
     pub(crate) fn next_user_floor(&self, user_id: i64, now: i64) -> u64 {
@@ -670,20 +672,6 @@ impl AppState {
         let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
         let forum_extras = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::forum_extras::FILE);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
-        // Resolve exact storage policy before accepting requests or opening WabiDB.
-        // A background hydration task can let the first Live message persist.
-        let retention_labels = crate::api::retention_policy::all(&config.data_dir)
-            .map_err(cannot_read("channel_retention.json"))?;
-        let retention_timers = retention_labels
-            .iter()
-            .filter_map(|(channel, label)| {
-                crate::api::retention_policy::timed_ms(label).map(|ms| (channel.clone(), ms))
-            })
-            .collect();
-        let fast_retention_channels =
-            crate::api::retention_policy::fast_sweep_channels(&config.data_dir)?
-                .into_iter()
-                .collect();
         let owner_user_id = Arc::new(RwLock::new(None));
         blacklist.follow_owner(owner_user_id.clone());
         let addon_switches =
@@ -699,14 +687,13 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("bots.json"))?;
-        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let community_setups = crate::community_setup::CommunitySetups::open(&config.data_dir);
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
         #[cfg(feature = "wabi-lore")]
         let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
-        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
+        let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -741,23 +728,32 @@ impl AppState {
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
         // Nobody gets an answer until it is done. The log has it too, but on the
         // screen of the server (`docker logs`) is only what is printed.
-        let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
-        if moves {
+        use wabidb::inspect::ComesFirst;
+        let comes_first = wabidb::inspect::comes_first(&wdb_data_dir);
+        // Better now than afterwards: the version before does not start on what is there then.
+        crate::moved_files::look(&config.data_dir, &wdb_data_dir.join("wabi.sqlite3"))?;
+        if let Some(what) = comes_first {
+            crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(
-                "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
-                 The server answers when that is done; please do not stop it."
+                "Wabi: {} now, once. The server answers when that is done; please do not stop it.",
+                match what {
+                    ComesFirst::TheMove => "the data of this server was written by an older version. It moves into one database",
+                    ComesFirst::NewMessages => "the messages of this server get a new form in the database",
+                }
             );
         }
         let wdb: Arc<WdbAdapter> = Arc::new(
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
-        if moves {
+        match comes_first {
             // When something may be missing, the job that deletes them says so at every start.
-            eprintln!(
+            Some(ComesFirst::TheMove) => eprintln!(
                 "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
                  wabidb/before-sqlite; a note there says for how long."
-            );
+            ),
+            Some(ComesFirst::NewMessages) => eprintln!("Wabi: the messages have their new form."),
+            None => {}
         }
         // Changes were lost in the move, and one of them can have been a new password or a
         // stolen device. So everybody signs in again, as after a restore (further down).
@@ -767,10 +763,7 @@ impl AppState {
             // There was no marker yet when it was read. The clock of this computer can be behind.
             newest_change = wdb.engine().latest_change_time()?.and_then(crate::instance_archive::plausible_secs);
         }
-        wdb.set_clock_floor({
-            let hidden = conversation_hidden.clone();
-            Box::new(move |channel_id| hidden.first_free_micros(channel_id))
-        });
+        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::new(wdb.clone()));
         // Also cover a marker created while the engine was opening.
         anyhow::ensure!(
             !wdb.engine().local_writer_fenced().await,
@@ -779,10 +772,19 @@ impl AppState {
         ensure_authority_not_fenced(&config.data_dir)?;
         // Not earlier: only now is this data directory certainly ours.
         blob_registry.forget_unfinished().await;
+        // Before anybody writes: otherwise the first message of a Live room is stored.
+        crate::api::retention_policy::take_over(&wdb, &config.data_dir, &seen_files).await?;
+        crate::moved_files::take_over(&wdb, &config.data_dir, &seen_files).await?;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
-        upload_registry
-            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
-            .await?;
+        let looked_for = upload_registry
+            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine(), crate::upload_registry::accepted_losses())
+            .await;
+        if let Err(error) = looked_for {
+            if let Some(most) = error.get_ref().and_then(|why| why.downcast_ref::<crate::upload_registry::MostAreLost>()) {
+                anyhow::bail!(most.refuses_to_start(desktop_bootstrap_token.is_some()));
+            }
+            return Err(error.into());
+        }
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies
             .forget_erased(Path::new(&config.uploads_dir), |name| {
@@ -808,7 +810,7 @@ impl AppState {
             blacklist.nobody_was_banned_yet().await;
         }
         blacklist.hold(seen_files.is_waiting() && has_accounts);
-        if seen_files.wait_is_over { blacklist.note_opening(); }
+        if seen_files.wait_is_over && !seen_files.is_waiting() { blacklist.note_opening(); }
         if !ban_list_was_there && has_accounts {
             tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
         }
@@ -828,6 +830,7 @@ impl AppState {
             config.port,
             std::path::Path::new(config.data_dir.as_str()),
         );
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, invite_door.clone(), node_registry.clone(), bot_registry.clone(), tailcat.clone()));
         // Owner's answer 13: only registered members' device keys reach the
         // private-access listener, including keys registered before the rule.
         // Owner's answer P1 (a): a member banned from the server or switched
@@ -859,6 +862,18 @@ impl AppState {
                 Box::pin(async move { *owner.read().await == Some(user_id) })
             }));
         }
+        let invite_notes = Arc::new(crate::invite_notes::InviteNotes::open(&config.data_dir));
+        let guest_places = Arc::new(crate::guest_places::GuestPlaces::open(&config.data_dir));
+        {
+            let (door, owner) = (invite_door.clone(), owner_user_id.clone());
+            tailcat.set_invited_keys(Arc::new(move || {
+                let (door, owner) = (door.clone(), owner.clone());
+                Box::pin(async move {
+                    let owner = *owner.read().await;
+                    door.open_keys(owner)
+                })
+            }));
+        }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
         // missing.
         let lore_roles = LoreRoleStore::open(&config.data_dir);
@@ -880,11 +895,9 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            sent_ids: Default::default(),
             latest_bytes: Default::default(),
-            channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::RwLock::new(()),
-            fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
-            channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
             owner_user_id,
@@ -954,8 +967,8 @@ impl AppState {
             live_accounts: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
-            channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
-            channel_message_gates: std::array::from_fn(|_| Mutex::new(())),
+            channel_publication_gates: std::array::from_fn(|_| Default::default()),
+            channel_message_gates: std::array::from_fn(|_| Default::default()),
             call_session_locks: Default::default(),
             call_session_push: {
                 let (tx, _) = broadcast::channel(1024);
@@ -973,6 +986,9 @@ impl AppState {
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,
+            invite_door,
+            invite_notes,
+            guest_places,
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
@@ -1018,6 +1034,10 @@ impl AppState {
     /// Set the Lore service (called during startup)
     #[cfg(feature = "wabi-lore")]
     pub async fn set_lore_service(&self, lore: Arc<crate::lore::LoreService>) {
+        // What comes from a Git server is as large as it is, so Lore asks while it comes.
+        lore.set_room_check(std::sync::Arc::new(|folder, coming| Box::pin(async move {
+            crate::upload_limits::require_room(&folder, coming).await
+        })));
         let mut guard = self.lore_service.write().await;
         *guard = Some(lore);
     }
@@ -1163,6 +1183,23 @@ impl AppState {
             _ => 0,
         };
         rank(&current) >= rank(role)
+    }
+
+    /// Keep a message of a Live room. It is kept nowhere else, and when there are too many
+    /// of a room, the oldest go.
+    pub(crate) async fn keep_live_message(&self, room: &str, view: serde_json::Value) {
+        // A delete that is closing a file must see that this message shows it.
+        let _names_upload = self.wdb.upload_writes.begin("live_message", view.to_string().as_bytes()).await;
+        let most = self.live_channel_cap.read().await.get(room).copied().unwrap_or(1000) as usize;
+        let mut session = self.session_messages.write().await;
+        let messages = session.entry(room.to_owned()).or_default();
+        self.live_sent.make_room(messages, most);
+        if let (Some(id), Some(at)) = (view["id"].as_str(), view["timestamp"].as_i64()) {
+            self.live_sent.remember(id, at);
+        }
+        let bytes = crate::event_budget::Weight::bytes(&view);
+        messages.push(view);
+        self.latest_bytes.added(&mut session, room, bytes);
     }
 
     /// Returns true if the user is the server owner, is listed in the

@@ -258,8 +258,8 @@ The second walk through the app left 18 more choices, about how things look and 
   - Today: Not answered. Built on 23 December, in `main` since 24 December: the files stop loading; a rule only the owner can switch on erases them from the disk and is off at the start; a file in an open report is kept until the report is closed.
   - Recommended: Recommended: keep it, unopenable, until the report is closed. The alternative: erase it at once.
   - Tasks that belong to it: `u1-stopped-message-files-erased`, `u1-held-report-files-erased-on-release`, `u1-delete-wording-says-what-is-erased`, `u1-storage-says-not-on-disk`, `u1-docs-message-delete-stops-files`, `u1-docs-upload-links`
-- **H2.** Should deleting a room also erase its stored messages?
-  - Today: Not answered. Today deleting a room only takes it off the list. Its messages stay in the server's files and in every backup.
+- **H2.** Should deleting a room also erase its stored messages? *Answered by the owner on 30 December: yes ("Absolutely"). Built on 31 December for rooms that are deleted from then on: [what goes and what stays](../architecture/overview.md#deleting-a-room).*
+  - Before: Deleting a room only took it off the list. Its messages stayed in the server's files and in every backup.
   - Recommended: Recommended: not now; say truthfully what delete does and plan real erasure as its own storage project. The alternative: erase the stored messages when a room is deleted.
 - **H5.** When a room is deleted, should the files uploaded in it stop opening by their link? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
   - Today: Not answered. Built on 23 December, in `main` since 24 December: they stop opening unless something outside the room still uses them. In the live version they still open by link.
@@ -501,7 +501,7 @@ Recorded so they are not lost. None is being built.
 - Bundling the 3D viewer code into Wabi instead of loading it from outside. It stays for later; no task is named.
 - A note inside the app when no call relay is set. The agent's choice, open to correction, is not to add one.
 - Refusing to start the server when an operator secret is short or is the example from the docs. Not built; the owner chose to start normally and warn loudly (T2 a).
-- Real erasure of a deleted room's stored messages, as a storage project of its own. Not planned. Asked of the owner as H2, with the recommendation "not now".
+- Real erasure of a deleted room's stored messages. Asked of the owner as H2; answered with yes on 30 December 2026 and built the day after.
 - The relay and the server refuse the known placeholder secret from .env.example. Offered as a small follow-up under H4. The file says: not planned yet.
 - Walkthrough steps for the file-link settings, AI placement, the owner's wake switches and the two AI-space settings. They have no step yet; a follow-up plan is to add them. Not written, no tasks.
 - Deleting rooms when breakouts close. Dropped, because it would have given moderators a new way to delete rooms.

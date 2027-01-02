@@ -1,4 +1,4 @@
-//! What the server keeps in memory of the latest messages, and what the room is told of a message.
+//! What the server keeps in memory of the messages of a Live room, and what a room is told of a message.
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
@@ -17,6 +17,13 @@ async fn hall(s: &Server) -> String {
     hall
 }
 
+/// Only a Live room keeps its messages in memory.
+async fn live_hall(s: &Server) -> String {
+    let hall = hall(s).await;
+    s.state.wdb.set_keep_time(&hall, "live", &[], s.owner).await.unwrap();
+    hall
+}
+
 async fn send(client: &mut Socket, room: &str, more: Value) -> (String, Value) {
     let mut message = json!({"channelId": room, "clientMessageId": uuid::Uuid::new_v4(), "text": "hello"});
     message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -30,7 +37,7 @@ async fn kept(s: &Server, room: &str) -> Vec<Value> {
 #[tokio::test]
 async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     let storage = json!({"scheme": "wabi-storage-v1", "compressed": false, "codec": "identity", "originalSize": 5, "storedSize": 5, "atRestEncrypted": false});
     let mut with_more = storage.clone();
@@ -67,9 +74,9 @@ async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
 }
 
 #[tokio::test]
-async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_whole() {
+async fn the_messages_of_a_live_room_take_so_many_bytes_and_the_oldest_go() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     // Sent as the bots send them, one after the other: 60 kB each, 12 MB together.
     let text = "ภ".repeat(20_000);
@@ -83,9 +90,6 @@ async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_
     let bytes: usize = kept.iter().map(|message| message["text"].as_str().unwrap().len()).sum();
     assert!((5_000_000..8_400_000).contains(&bytes), "{} messages, {bytes} bytes", kept.len());
     assert_eq!(kept.last().unwrap()["id"], json!(last));
-    // The rest comes from the database.
-    let (status, page) = s.get(&format!("/messages/{hall}?limit=50"), s.ben).await;
-    assert_eq!(status, StatusCode::OK, "{page}");
 }
 
 #[tokio::test]
@@ -162,8 +166,7 @@ async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
 #[tokio::test]
 async fn a_live_room_opens_with_its_newest_messages() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
-    s.state.channel_auto_delete_label.write().await.insert(hall.clone(), "live".into());
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     let mut last = Value::Null;
     for _ in 0..30 {

@@ -13,9 +13,11 @@
 //!
 //! Without the list (an older version, a new server, a restore of an older
 //! backup) everything is as if there were none of this. Whoever removes one of
-//! the files on purpose removes this list too.
+//! the files on purpose removes this list too. `e2ee_state.json` and
+//! `conversation_hidden.json` have rules of their own (`moved_files`).
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -25,7 +27,14 @@ use std::{
 pub const FILE: &str = "seen_files.json";
 const BANS: &str = "blacklist.txt";
 const PUT_BACK: &[&str] = &["admin_policies.json", "ai_spaces.json", "upload_links.json", "voice_policies.json", "voice_listen_only_speakers.json"];
-const WAITED_FOR: &[&str] = &["server_center.json", "channel_retention.json"];
+const WAITED_FOR: &[&str] = &["server_center.json"];
+/// Files of older versions that move into the database. Such a one is waited for
+/// too, until that is done (`taken_over`).
+const MOVES: &[&str] = &["channel_retention.json", "conversation_hidden.json", "e2ee_state.json"];
+/// Of `MOVES`: the versions before did not wait for these. With such a name in `seen` or
+/// `waiting` they let nobody in but the owner, and nobody could end that there. So in the
+/// file these names are only in `also_waiting`, which they pass over.
+const NEW_TO_WAIT_FOR: &[&str] = &["conversation_hidden.json", "e2ee_state.json"];
 pub const NOBODY_JOINS: &str = "Nobody can join right now: the server misses a settings file, and its owner has to see to that first";
 const PLACEHOLDER: &str = "This file was missing when the server started. Put it back from a backup and restart the server. See docs/deployment/BACKUP_AND_RECOVERY.md.\n";
 
@@ -35,8 +44,51 @@ struct List {
     seen: BTreeSet<String>,
     /// Gone at a start, and the owner has not said yet how to go on. True once
     /// this server wrote a new one meanwhile, which is not the old one put back.
-    #[serde(default)]
+    #[serde(flatten, with = "waiting")]
     waiting: BTreeMap<String, bool>,
+    /// Of `MOVES`: what was in it is in the database now, so nobody misses it here.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    moved: BTreeSet<String>,
+    /// Of `MOVES`: the file that was read for that, by its hash. Nothing of any other one
+    /// with this name is in the database.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    read: BTreeMap<String, String>,
+    /// This version made the list, and no start has got to its end since. So it does not
+    /// say that another version ran here before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    just_made: bool,
+}
+
+mod waiting {
+    use super::{BTreeMap, Deserialize, Serialize, NEW_TO_WAIT_FOR};
+
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct InTheFile {
+        waiting: BTreeMap<String, bool>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        also_waiting: BTreeMap<String, bool>,
+    }
+
+    pub fn serialize<S: serde::Serializer>(all: &BTreeMap<String, bool>, file: S) -> Result<S::Ok, S::Error> {
+        let (also_waiting, waiting) = all.clone().into_iter().partition(|(name, _)| NEW_TO_WAIT_FOR.contains(&name.as_str()));
+        InTheFile { waiting, also_waiting }.serialize(file)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(file: D) -> Result<BTreeMap<String, bool>, D::Error> {
+        let InTheFile { mut waiting, also_waiting } = InTheFile::deserialize(file)?;
+        waiting.extend(also_waiting);
+        Ok(waiting)
+    }
+}
+
+impl List {
+    /// This file is there, so it is missed when it is gone.
+    fn note(&mut self, name: &str) {
+        if !NEW_TO_WAIT_FOR.contains(&name) {
+            self.seen.insert(name.into());
+        }
+    }
 }
 
 pub struct SeenFiles {
@@ -45,10 +97,16 @@ pub struct SeenFiles {
     list: Mutex<List>,
     /// The start before this one waited for a file, and this one does not.
     pub(crate) wait_is_over: bool,
+    /// A version that made this list, since 23 December 2026, ran here before this one.
+    pub(crate) is_from_before: bool,
 }
 
 pub fn can_be_missed(name: &str) -> bool {
-    name == BANS || PUT_BACK.contains(&name) || WAITED_FOR.contains(&name)
+    name == BANS || PUT_BACK.contains(&name) || is_waited_for(name)
+}
+
+fn is_waited_for(name: &str) -> bool {
+    WAITED_FOR.contains(&name) || MOVES.contains(&name)
 }
 
 /// The list of each data directory that is open in this process, for
@@ -74,6 +132,12 @@ pub fn before_a_save(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// In the log and on the screen of whoever runs the server.
+pub(crate) fn tell(what: &str) {
+    tracing::error!("{what}");
+    eprintln!("Wabi: {what}.");
+}
+
 impl SeenFiles {
     /// Before any of the files is read.
     pub fn open(data_dir: &Path, blacklist: &Path) -> Arc<Self> {
@@ -82,12 +146,17 @@ impl SeenFiles {
             List::default()
         });
         let waited = !list.waiting.is_empty();
-        let mut this = Self { data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list), wait_is_over: false };
+        let just_made = list.just_made || !data_dir.join(FILE).exists();
+        let mut this = Self {
+            data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list),
+            wait_is_over: false, is_from_before: !just_made,
+        };
         this.change(|list| {
+            list.just_made = just_made;
             // Put back while the server was stopped. Of the others nobody can say
             // that: the server makes an empty one itself when there is none.
-            list.waiting.retain(|name, ours| *ours || !WAITED_FOR.contains(&name.as_str()) || !this.is_there(name));
-            for name in list.seen.iter().filter(|name| !this.is_there(name)) {
+            list.waiting.retain(|name, ours| *ours || !is_waited_for(name) || !this.is_there(name));
+            for name in list.seen.iter().filter(|name| !this.is_there(name) && !list.moved.contains(*name)) {
                 let text = if name == BANS { "" } else { PLACEHOLDER };
                 let put_back = (PUT_BACK.contains(&name.as_str()) || name == BANS)
                     && crate::sidecar_store::write_whole(&this.path(name), text.as_bytes()).is_ok();
@@ -98,11 +167,7 @@ impl SeenFiles {
                     list.waiting.insert(name.clone(), false);
                 }
             }
-            for name in list.waiting.keys() {
-                let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", this.path(name).display());
-                tracing::error!("{told}");
-                eprintln!("{told}");
-            }
+            list.waiting.keys().for_each(|name| this.tell_the_operator(name));
         });
         this.wait_is_over = waited && !this.is_waiting();
         let this = Arc::new(this);
@@ -119,11 +184,91 @@ impl SeenFiles {
         std::fs::symlink_metadata(self.path(name)).is_ok()
     }
 
+    fn tell_the_operator(&self, name: &str) {
+        tell(&format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", self.path(name).display()));
+    }
+
     /// Remember the files that are there now. Now and then while the server runs.
     pub fn note(&self) {
         self.change(|list| for name in PUT_BACK.iter().chain(WAITED_FOR).chain(&[BANS]).filter(|name| self.is_there(name)) {
             list.seen.insert(name.to_string());
         });
+    }
+
+    /// The database shows that this file was there, and it is not. It is waited for.
+    pub(crate) fn misses(&self, name: &str) {
+        self.change(|list| list.waiting.insert(name.to_owned(), false));
+        self.tell_the_operator(name);
+    }
+
+    /// What is in this file, when it is there, comes into the database now. Before it does:
+    /// when the start ends in between, the next one reads the file again.
+    pub(crate) fn reads(&self, name: &str) {
+        let hash = self.hash_of(name);
+        self.change(|list| match hash {
+            Some(hash) => list.read.insert(name.into(), hash),
+            None => list.read.remove(name),
+        });
+    }
+
+    fn hash_of(&self, name: &str) -> Option<String> {
+        std::fs::read(self.path(name)).ok().map(|bytes| hex::encode(Sha256::digest(&bytes)))
+    }
+
+    /// Whether the file that is there is the one whose content came into the database.
+    pub fn was_read(&self, name: &str) -> bool {
+        let hash = self.hash_of(name);
+        hash.is_some() && self.list.lock().unwrap_or_else(PoisonError::into_inner).read.get(name) == hash.as_ref()
+    }
+
+    /// What was in this file is in the database now, so this version does not miss it. At
+    /// every start: somebody can have put another one there since.
+    pub fn taken_over(&self, name: &str) {
+        self.change(|list| {
+            list.waiting.remove(name);
+            let there = self.is_there(name);
+            if there {
+                // It stays in the list: an older version still needs it, and would take
+                // a missing one for "nothing was ever set".
+                list.note(name);
+            }
+            if there || list.seen.contains(name) {
+                list.moved.insert(name.into());
+            }
+        });
+        if self.is_there(name) && !self.was_read(name) {
+            tell(&format!("{} is there, and Wabi does not read it any more: since the update this is in the database, and nothing of this file is. If it was lost and is back now, stop the server and put back the whole data folder from before the update, with this file in it. If not, delete it", self.path(name).display()));
+        }
+    }
+
+    /// The database does not have it: an older version ran in between, or an older copy
+    /// of the database was put back. When the file is gone by now, it is missed after all.
+    pub fn not_taken_over(&self, name: &str) {
+        self.change(|list| if list.moved.remove(name) && !self.is_there(name) {
+            list.waiting.insert(name.into(), false);
+            self.tell_the_operator(name);
+        });
+    }
+
+    /// The owner's word is saved, and what comes with it is not: they have to say it again.
+    pub(crate) fn wait_again(&self, name: &str) {
+        self.change(|list| {
+            list.note(name);
+            list.waiting.insert(name.into(), self.is_there(name));
+        });
+    }
+
+    /// The files whose content came into the database, by name and hash, and those of them
+    /// that are still there.
+    pub(crate) fn what_was_read(&self) -> (String, Vec<PathBuf>) {
+        let read = self.list.lock().unwrap_or_else(PoisonError::into_inner).read.clone();
+        let there = read.keys().filter(|name| self.was_read(name)).map(|name| self.path(name)).collect();
+        (read.iter().map(|(name, hash)| format!("{name} {hash}")).collect::<Vec<_>>().join(", "), there)
+    }
+
+    /// This start has looked at all files of older versions.
+    pub(crate) fn first_start_is_done(&self) {
+        self.change(|list| list.just_made = false);
     }
 
     pub fn waits_for(&self, name: &str) -> bool {
@@ -132,7 +277,7 @@ impl SeenFiles {
 
     /// Waited for, and there again: it was not read yet.
     pub(crate) fn is_put_back(&self, name: &str) -> bool {
-        self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.get(name) == Some(&false) && WAITED_FOR.contains(&name) && self.is_there(name)
+        self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.get(name) == Some(&false) && is_waited_for(name) && self.is_there(name)
     }
 
     /// Only the owner is let in, and nobody joins.
@@ -145,7 +290,7 @@ impl SeenFiles {
     pub fn go_on_without(&self, name: &str) -> anyhow::Result<()> {
         let (put_back, saved) = self.change(|list| {
             let there = self.is_there(name);
-            if there && WAITED_FOR.contains(&name) && list.waiting.get(name) == Some(&false) {
+            if there && is_waited_for(name) && list.waiting.get(name) == Some(&false) {
                 return true;
             }
             list.waiting.remove(name);

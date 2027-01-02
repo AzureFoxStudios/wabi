@@ -24,8 +24,8 @@ const locales = {
 for (const [code, words] of Object.entries(locales)) addMessages(code, words);
 init({ fallbackLocale: 'en', initialLocale: 'en' });
 
-/** What the server answers with (message_content.rs, writing_limits.rs, upload_limits.rs and socketio/messages.rs). */
-const CODES = ['room_keeps_now', 'message_too_long', 'encrypted_message_too_long', 'send_too_large', 'title_too_long', 'too_many_tags', 'body_too_long', 'caption_too_long', 'link_too_long', 'settings_too_long', 'too_much_written', 'too_many_reviews', 'notes_full', 'file_name_too_long', 'too_many_uploads', 'server_full'];
+/** What the server answers with (message_content.rs, writing_limits.rs, upload_limits.rs, upload_share.rs and socketio/messages.rs). */
+const CODES = ['room_keeps_now', 'message_too_long', 'encrypted_message_too_long', 'send_too_large', 'title_too_long', 'too_many_tags', 'body_too_long', 'caption_too_long', 'link_too_long', 'settings_too_long', 'too_much_written', 'too_many_reviews', 'notes_full', 'file_name_too_long', 'too_many_uploads', 'server_full', 'own_files_full', 'own_files_full_kept'];
 
 test('each limit, and a room that keeps its messages by now, has words of its own in every language', () => {
 	const said = new Set<string>();

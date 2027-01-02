@@ -198,12 +198,21 @@ fn write_down(kept: &mut Backup, went: std::result::Result<BackupMade, BackupPro
 }
 
 /// Every few minutes: the projects that changed and are backed up by themselves.
-pub(crate) async fn make_what_is_due(state: &AppState) {
+pub async fn make_what_is_due(state: &AppState) {
     let backups = &state.lore_backups;
     let Ok(all) = backups.saved.get() else { return };
     let now = chrono::Utc::now().timestamp();
     for (project, backup) in &all.projects {
         let Ok(channel_id) = project.parse::<i64>() else { continue };
+        match state.wdb.get_channel(&format!("ch_{channel_id:x}")).await {
+            Ok(Some(_)) => {}
+            // The room was deleted: nobody could switch this off any more.
+            Ok(None) => {
+                backups.forget(channel_id);
+                continue;
+            }
+            Err(_) => continue,
+        }
         let changes = backups.changes.load(Ordering::Relaxed);
         let seen = backups.seen.lock().unwrap_or_else(|held| held.into_inner()).get(&channel_id).copied();
         let waits = backup.problem_at.is_some_and(|at| now < at + TRY_AGAIN);

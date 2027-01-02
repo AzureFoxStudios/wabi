@@ -2216,7 +2216,7 @@ async fn persisted_channel_ban_denies_queued_ordinary_joins_and_idle_message_rec
     removed.events.clear();
     let mut waiting = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     removed.emit("join-channel", json!(channel)).await;
     waiting.emit("join-channel", json!(channel)).await;
     removed.barrier().await;
@@ -2396,7 +2396,7 @@ async fn persisted_channel_ban_denies_queued_relay_joins_header_replay_and_idle_
     removed.events.clear();
     waiting.events.clear();
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     for client in [&mut removed, &mut waiting] {
         client
             .emit(
@@ -2705,6 +2705,56 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
     publish(&sender, &session, 4, "durable-deafen-repair-recovers").await;
     received(&mut healthy, "durable-deafen-repair-recovers").await;
     received(&mut restricted, "durable-deafen-repair-recovers").await;
+}
+
+/// In Safari's engine older apps let sound out before the header of a voice. Players go by the
+/// number of a page alone, so these two have to come out with the numbers of a header.
+#[tokio::test(flavor = "current_thread")]
+async fn a_header_behind_the_sound_still_lets_who_is_there_and_who_comes_later_hear_the_voice() {
+    const SOUND: &str = "T2dnUwAAgAcAAAAAAAAHAAAAAAAAAAAAAAABA2FiYw==";
+    const HEAD: &str = "T2dnUwACAAAAAAAAAAAHAAAAAAAAAOYuMYABE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const TAGS: &str = "T2dnUwAAAAAAAAAAAAAHAAAAAQAAAN0NFAkBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+    const LATE_HEAD: &str = "T2dnUwACwBIAAAAAAAAHAAAAAgAAALeB4Y8BE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const LATE_TAGS: &str = "T2dnUwAA//////////8HAAAAAwAAAJ/fHtcBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+    async fn comes(client: &mut SocketClient, channel: &str) {
+        client.emit("voice-channel-join", json!({"channelId": channel})).await;
+        client.event("voice-channel-admitted").await;
+        client
+            .emit("join-wabidb-call", json!({"channelId": channel, "sessionId": format!("channel:{channel}"), "requestId": "late-header"}))
+            .await;
+        client.event("wabidb-call-joined").await;
+    }
+    async fn hears(client: &mut SocketClient, pieces: &[(u64, &str)]) {
+        client.barrier().await;
+        let came: Vec<Value> = client.events.iter().filter(|event| event[0] == "wabidb-media")
+            .map(|event| json!([event[1]["seq"], event[1]["payload"]])).collect();
+        assert_eq!(came, pieces.iter().map(|piece| json!(piece)).collect::<Vec<_>>());
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (speaker, owner, _) = accounts(&state).await;
+    let later = state.wdb.create_user("comes later", None, "registered-test-hash").await.unwrap();
+    let channel = unique_relay_channel(&state, "a late header", owner).await;
+    for uid in [owner, speaker, later] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut speaks = SocketClient::connect(&app, &jwt(&state, &claims(speaker, false))).await;
+    let mut there = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    comes(&mut speaks, &channel).await;
+    comes(&mut there, &channel).await;
+    let say = |seq: u64, source: Option<&str>, payload: &str| {
+        json!({"sessionId": format!("channel:{channel}"), "kind": "audio", "source": source, "seq": seq, "payload": payload})
+    };
+    for (seq, payload) in [(0, SOUND), (1, SOUND), (2, LATE_HEAD), (3, LATE_TAGS), (4, SOUND)] {
+        speaks.emit("wabidb-media", say(seq, None, payload)).await;
+    }
+    speaks.barrier().await;
+    hears(&mut there, &[(0, SOUND), (1, SOUND), (2, HEAD), (3, TAGS), (4, SOUND)]).await;
+
+    let mut late = SocketClient::connect(&app, &jwt(&state, &claims(later, false))).await;
+    comes(&mut late, &channel).await;
+    hears(&mut late, &[(0, HEAD), (1, TAGS)]).await;
 }
 
 // Each fixture owns a real Authority, namespace/socket layer, advertised helper
@@ -3373,9 +3423,9 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
 }
 
 /// Starts the same recording again and again until the server says no, because the line of somebody in
-/// the call is full.
+/// the call is full. A line has room for 256 events.
 async fn start_until_no(recorder: &mut SocketClient, record: Value) {
-    for _ in 0..200 {
+    for _ in 0..500 {
         let answer = recorder.asked("call-recording-set-active", record.clone()).await;
         if answer["ok"] != true { return assert_eq!(answer["error"], "not everybody could be told", "{answer}"); }
         recorder.events.clear();
@@ -5553,7 +5603,7 @@ async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
     mover.barrier().await;
     mover.events.clear();
 
-    let gate = publication_gate(&state, &dest).lock().await;
+    let gate = publication_gate(&state, &dest).write().await;
     mover
         .emit(
             "move-user-to-voice-channel",
@@ -6087,7 +6137,7 @@ async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
     let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
     let mut insider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     stranger.emit("whiteboard:join", json!({"boardId": board})).await;
     let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
         .await
@@ -6129,7 +6179,7 @@ async fn non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_chan
     let app = app(&state);
     let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     stranger
         .emit("whiteboard:snapshot", json!({"boardId": board, "document": {"elements": []}}))
         .await;

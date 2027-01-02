@@ -325,7 +325,7 @@ async fn find_once(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, 
     let mut open = vec![];
     let mut talks = vec![];
     for room in rooms {
-        if opens(state, auth, member, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
+        if opens(state, auth, member, &room.channel_id).await.is_err() || room_blocks_server_content(state, &room.channel_id)? {
             continue;
         }
         open.push(room);

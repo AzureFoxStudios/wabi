@@ -1,9 +1,9 @@
 //! `projections/read-model.sqlite3` of older versions: messages, channels and
-//! channel members. The new database has the same tables, so SQLite copies the
-//! rows itself. The old file is opened for reading only.
+//! channel members. Layout 1 of the database has the same tables, so SQLite copies
+//! the rows itself. The old file is opened for reading only.
 
+use super::layout_one::rows::{self, Table};
 use crate::error::Result;
-use crate::store::rows::{self, Table};
 use crate::store::{at_rest, prepare_sqlite, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -16,8 +16,9 @@ pub(super) const LAYOUT: i64 = 3;
 /// another number holds something else, and its rows come from the log.
 pub(super) const GENERATIONS: std::ops::RangeInclusive<i64> = 4..=6;
 
-/// The tables, with all their columns.
-pub(super) const TABLES: [(&str, &[&str]); 5] = [
+/// A table, with all its columns.
+pub(super) type Columns = (&'static str, &'static [&'static str]);
+pub(super) const TABLES: &[Columns] = &[
     ("messages", &["key", "channel_id", "message_id", "author_user_id", "record"]),
     ("message_versions", &["key", "channel_id", "message_id", "record"]),
     ("channels", &["key", "record"]),
@@ -108,7 +109,7 @@ fn newest(sql: &Connection) -> rusqlite::Result<u64> {
 }
 
 /// Runs `work` with the old file at hand as `old`.
-fn with_old<T>(new: &Connection, data_dir: &Path, work: impl FnOnce() -> rusqlite::Result<T>) -> Result<T> {
+pub(super) fn with_old<T>(new: &Connection, data_dir: &Path, work: impl FnOnce() -> rusqlite::Result<T>) -> Result<T> {
     new.execute("ATTACH DATABASE ?1 AS old", [at_rest(&path(data_dir))?]).map_err(sql_error)?;
     let result = work().map_err(sql_error);
     new.execute_batch("DETACH DATABASE old").map_err(sql_error)?;
@@ -131,30 +132,33 @@ pub(super) fn copy(new: &Connection, data_dir: &Path) -> Result<()> {
 /// How the new tables differ from the old ones. `None`: every row is there, and
 /// is the same to the last byte.
 pub(super) fn difference(new: &Connection, data_dir: &Path) -> Result<Option<String>> {
-    with_old(new, data_dir, || {
-        for (table, columns) in TABLES {
-            let count = |place: &str| {
-                new.query_row(&format!("SELECT count(*) FROM {place}.{table}"), [], |row| row.get::<_, i64>(0))
-            };
-            let (before, now) = (count("old")?, count("main")?);
-            if before != now {
-                return Ok(Some(format!("{table} had {before} rows and has {now}")));
-            }
-            let other: Vec<String> =
-                columns.iter().map(|column| format!("new.{column} IS NOT old_row.{column}")).collect();
-            let wrong: i64 = new.query_row(
-                &format!(
-                    "SELECT count(*) FROM old.{table} AS old_row LEFT JOIN main.{table} AS new \
-                     ON new.key = old_row.key WHERE {}",
-                    other.join(" OR ")
-                ),
-                [],
-                |row| row.get(0),
-            )?;
-            if wrong != 0 {
-                return Ok(Some(format!("{wrong} rows of {table} are not the same")));
-            }
+    with_old(new, data_dir, || tables_differ(new, TABLES))
+}
+
+/// The same for these tables, with the old file at hand as `old`.
+pub(super) fn tables_differ(new: &Connection, tables: &[Columns]) -> rusqlite::Result<Option<String>> {
+    for (table, columns) in tables {
+        let count = |place: &str| {
+            new.query_row(&format!("SELECT count(*) FROM {place}.{table}"), [], |row| row.get::<_, i64>(0))
+        };
+        let (before, now) = (count("old")?, count("main")?);
+        if before != now {
+            return Ok(Some(format!("{table} had {before} rows and has {now}")));
         }
-        Ok(None)
-    })
+        let other: Vec<String> =
+            columns.iter().map(|column| format!("new.{column} IS NOT old_row.{column}")).collect();
+        let wrong: i64 = new.query_row(
+            &format!(
+                "SELECT count(*) FROM old.{table} AS old_row LEFT JOIN main.{table} AS new \
+                 ON new.key = old_row.key WHERE {}",
+                other.join(" OR ")
+            ),
+            [],
+            |row| row.get(0),
+        )?;
+        if wrong != 0 {
+            return Ok(Some(format!("{wrong} rows of {table} are not the same")));
+        }
+    }
+    Ok(None)
 }

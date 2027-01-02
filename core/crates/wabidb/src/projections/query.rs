@@ -2,9 +2,9 @@
 //!
 //! Extends the `Projection` trait with a uniform, filterable `query()` entry
 //! point. Each projection declares a `Record` and a `Filter` type and
-//! implements the lookup logic. Where a secondary index exists (e.g. messages
-//! by channel / by author), `query()` uses the `O(log n)` prefix path rather
-//! than a full `for_each` scan over the primary index.
+//! implements the lookup logic. Where the key begins with what the filter asks
+//! for, `query()` reads that part of the table and not all of it. Messages have
+//! lists of their own instead (`MessagesProjection`).
 //!
 //! The default trait methods operate on the primary index and decode only the
 //! rows that match, so implementations that only need filtering by a single
@@ -34,20 +34,6 @@ pub trait QueryableProjection: Projection {
 // ---------------------------------------------------------------------------
 // Shared filter types
 // ---------------------------------------------------------------------------
-
-/// Filter for the messages projection.
-///
-/// `channel_id` and `author_id` are served by the `messages_by_channel` and
-/// `messages_by_author` secondary indexes (prefix scans). `limit` truncates the
-/// result set; `include_deleted` controls whether soft-deleted rows appear.
-#[derive(Debug, Clone, Default)]
-pub struct MessagesFilter {
-    pub channel_id: Option<String>,
-    pub author_id: Option<u64>,
-    pub since_seq: Option<u64>,
-    pub limit: Option<usize>,
-    pub include_deleted: bool,
-}
 
 /// Filter for the reactions projection (keyed by `message_id`).
 #[derive(Debug, Clone, Default)]

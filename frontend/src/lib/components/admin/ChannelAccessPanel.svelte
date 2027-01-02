@@ -8,7 +8,7 @@
 	import { accessWords, hasChannelGate, isChatLikeKind, OPEN_TO_ALL, roomAccess } from '../sidebar/channelSettingsModel';
 	import { listedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import RoleAccessPicker from '../sidebar/RoleAccessPicker.svelte';
-	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
+	import { channelNoun, deleteConfirmCopy, deletedRoomWords, holdsProject, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
 	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
@@ -31,7 +31,7 @@
 	let editingAccess = $state(false);
 	let confirmDelete = $state<Channel | null>(null);
 	let deleting = $state(false);
-	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_));
+	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_, holdsProject($channels, confirmDelete.id)));
 
 	// New channel
 	let newName = $state('');
@@ -113,7 +113,12 @@
 	async function confirmRemoval() {
 		if (!confirmDelete || deleting) return;
 		deleting = true; error = '';
-		try { const name = confirmDelete.name; await deleteChannel(confirmDelete.id); saved = $_('channel_access.deleted', { values: { name } }); confirmDelete = null; }
+		try {
+			const name = confirmDelete.name;
+			const words = deletedRoomWords(await deleteChannel(confirmDelete.id), $_);
+			saved = [$_('channel_access.deleted', { values: { name } }), words].filter(Boolean).join(' ');
+			confirmDelete = null;
+		}
 		catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.delete_failed'); }
 		finally { deleting = false; }
 	}

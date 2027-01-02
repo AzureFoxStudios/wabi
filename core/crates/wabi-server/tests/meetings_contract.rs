@@ -247,7 +247,7 @@ async fn whoever_makes_it_says_how_long_it_is_kept_and_can_throw_it_away() {
 
     // Nobody said: exactly as the room does it.
     for (label, millis) in [("5s", json!(5000)), ("24h", json!(DAY)), ("30d", json!(30 * DAY)), ("forever", Value::Null)] {
-        w.state.channel_auto_delete_label.write().await.insert(room.clone(), label.into());
+        w.state.wdb.set_keep_time(&room, label, &[], 1).await.unwrap();
         let row = asked(&w, &room, &hana, json!({})).await;
         assert_eq!(row["keepMillis"], millis, "{label}");
         let (_, row) = change(&w, &hana, &row, json!({"title": "Fields"})).await;
@@ -420,7 +420,7 @@ async fn times_lengths_and_places_that_make_no_sense_are_refused() {
 
     // A room that keeps nothing has none.
     let live = w.room("Now", ChannelKind::Text, &[w.hana]).await;
-    w.state.channel_auto_delete_label.write().await.insert(live.clone(), "live".into());
+    w.state.wdb.set_keep_time(&live, "live", &[], 1).await.unwrap();
     assert_eq!(ask(&w, &live, &hana, json!({})).await.0, 400);
 }
 

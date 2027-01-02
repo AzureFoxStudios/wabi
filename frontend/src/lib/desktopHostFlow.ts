@@ -34,6 +34,8 @@ export async function createHostedCommunity(
  * network may hand this computer another number by then: the friends' links would lead nowhere.
  */
 const SHARED = 'wabi.host.shared.v1';
+/** In place of an address: friends were let in, but only from other houses. */
+export const AWAY = 'away';
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function rememberSharedAddress(store: Store, host: HostStatus, address: string): void {
@@ -46,6 +48,18 @@ export function sharedAddress(store: Store, host: HostStatus | null): string | n
 		const kept = JSON.parse(store.getItem(SHARED) ?? 'null') as { serverId?: unknown; address?: unknown } | null;
 		return host?.serverId && kept?.serverId === host.serverId && typeof kept.address === 'string' ? kept.address : null;
 	} catch { return null; }
+}
+
+/**
+ * Letting friends in from other houses came later than the Wi-Fi. Whoever said yes only to the Wi-Fi
+ * is asked once more, with the words for both.
+ */
+const ANYWHERE = 'wabi.host.anywhere.v1';
+export function rememberAnywhere(store: Store, host: HostStatus): void {
+	try { store.setItem(ANYWHERE, host.serverId ?? ''); } catch { /* it will only be asked again */ }
+}
+export function saidAnywhere(store: Store, host: HostStatus): boolean {
+	try { return !!host.serverId && store.getItem(ANYWHERE) === host.serverId; } catch { return false; }
 }
 
 /**

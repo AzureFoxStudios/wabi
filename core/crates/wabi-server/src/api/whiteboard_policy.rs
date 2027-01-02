@@ -5,7 +5,6 @@ use crate::{
     state::AppState,
 };
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
 use wabidb::engine::wabi_store::WabiStore;
 
 pub(crate) const CLOSED_BY_DELETE: &str = "This board is from before you deleted the chat";
@@ -14,7 +13,7 @@ pub(crate) const CLOSED_BY_DELETE: &str = "This board is from before you deleted
 /// version check, durable write and publication. Hash collisions only serialize
 /// independent boards; untrusted board IDs cannot grow a lock registry.
 /// Acquire after membership and credential admission and retain until completion.
-pub fn write_gate<'a>(state: &'a AppState, board_id: &str) -> &'a Mutex<()> {
+pub fn write_gate<'a>(state: &'a AppState, board_id: &str) -> &'a tokio::sync::RwLock<()> {
     crate::channel_access::publication_gate(state, &channel_id(board_id))
 }
 

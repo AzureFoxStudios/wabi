@@ -3,11 +3,11 @@
 //! back. The disk of these tests keeps only what was fsynced (`fake_disk`).
 
 use super::fake_disk::FakeDisk;
-use super::{command, config, event, files_with, open};
+use super::{command, config, files_with, open};
 use crate::engine::WabiDbEngine;
 use crate::error::Result;
 use crate::projections::message_lookup::tests::record;
-use crate::projections::messages::{encode_record, MessageRecord, MessagesProjection};
+use crate::projections::messages::{created, deleted, MessageRecord, MessagesProjection};
 use std::sync::Arc;
 
 /// Every message goes to both rooms in one change.
@@ -23,15 +23,12 @@ fn row(room: &str, n: usize, text: String) -> MessageRecord {
 
 /// Returns when the message is confirmed.
 async fn send(engine: &WabiDbEngine, n: usize, text: String) -> Result<()> {
-    let events = ROOMS.map(|room| event("message_created", room, encode_record(&row(room, n, text.clone()))));
+    let events = ROOMS.map(|room| created(&row(room, n, text.clone())));
     engine.run_command(command(events.into())).await.map(drop)
 }
 
 async fn delete(engine: &WabiDbEngine, n: usize) -> Result<()> {
-    let events = ROOMS.map(|room| {
-        let row = MessageRecord { is_deleted: true, ..row(room, n, text(n)) };
-        event("message_deleted", room, encode_record(&row))
-    });
+    let events = ROOMS.map(|room| deleted(room, &[format!("{room}-{n}")], n as i64, 1));
     engine.run_command(command(events.into())).await.map(drop)
 }
 

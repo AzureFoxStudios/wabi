@@ -1,6 +1,6 @@
 # Documents, Sheets, and Present operations
 
-How Documents, Sheets and Present work for whoever runs a server. All three are live and count as a preview: what was tried is in the [project status](../PROJECT_STATUS.md). Documents stays a Markdown editor on purpose, without fonts, sizes or underline; that and the other choices are in the [plan of 16 November 2026](../plans/2026-11-16-office-ux-parity-plan.md).
+How Documents, Sheets and Present work for whoever runs a server. All three are live and count as a preview. Sheets was compared with LibreOffice, never with Excel itself; what each update brought is in the [change notes](../../changes/README.md). Documents stays a Markdown editor on purpose, without fonts, sizes or underline; that and the other choices are in the [plan of 16 November 2026](../plans/2026-11-16-office-ux-parity-plan.md).
 
 ## Independent installation and data ownership
 

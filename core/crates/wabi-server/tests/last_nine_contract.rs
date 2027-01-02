@@ -65,6 +65,28 @@ async fn open_breakout_rooms_follow_both_ways_also_after_a_restart() {
     }
 }
 
+/// The voice room gets another time while a message is on its way, and in that moment
+/// somebody opens breakout rooms. They have the same time as the voice room afterwards.
+#[tokio::test]
+async fn breakout_rooms_that_open_during_a_change_get_the_new_time() {
+    let w = world().await;
+    let above = voice(&w, "stage", None).await;
+    keep(&w, &above, "7d").await;
+    let app = with_sockets(&w);
+    let mut admin = socket(&w, &app, w.admin).await;
+    let on_its_way = w.state.retention_policy_lock.read().await;
+    let mut change = std::pin::pin!(keep(&w, &above, "live"));
+    // It waits for the message.
+    assert!(tokio::time::timeout(Duration::from_millis(300), &mut change).await.is_err());
+    admin.emit("create-breakout-rooms", json!({"parentChannelId": above, "roomCount": 2})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(on_its_way);
+    let (_, made) = tokio::join!(change, admin.event("breakout-rooms-created"));
+    for room in made["rooms"].as_array().unwrap() {
+        assert_eq!(keeps(&w, room["id"].as_str().unwrap()).await, "live");
+    }
+}
+
 /// The owner's rule of 27 December 2026: a room that somebody gave its own time always
 /// keeps that time, whatever is chosen for the voice room around it.
 #[tokio::test]
@@ -167,7 +189,8 @@ async fn nobody_loses_their_sign_in_while_the_server_misses_a_file() {
     }
     // Later a guest who does not come back goes, as always.
     let gone = w.guest("gone", &hall).await;
-    assert!(sweep(&w, 600).await >= 1);
+    assert_eq!(sweep(&w, 10).await, 0);
+    assert!(sweep(&w, 10 + 24 * 60).await >= 1);
     assert!(!wabidb::engine::wabi_store::WabiStore::get_user(&*w.state.wdb, gone).await.unwrap().is_some_and(|user| user.is_active));
     // Somebody who is banned hears that, as always.
     assert_eq!(w.call(Method::GET, "/channels", &w.person(w.milo), Value::Null).await.0, 401);
@@ -187,7 +210,8 @@ async fn a_guest_has_the_time_to_come_back_after_the_file_was_put_back() {
     assert_eq!(w.call(Method::GET, "/channels", &w.as_guest(guest), Value::Null).await.0, 200);
     assert_eq!(sweep(&w, 4).await, 0);
     // The account is older than the time a new one has: after that it goes, as always.
-    assert_eq!(sweep(&w, 600).await, 1);
+    assert_eq!(sweep(&w, 10).await, 0);
+    assert_eq!(sweep(&w, 10 + 24 * 60).await, 1);
 }
 
 // ── A setting that waited over a handover ───────────────────────────────────

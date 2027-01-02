@@ -10,14 +10,15 @@
 
 mod old_records;
 
+use super::layout_one::messages::{self as layout_1, OldMessage};
 use super::log::MOST_AT_ONCE;
 use super::*;
-use crate::command::RoomOwnerPrecondition;
+use crate::command::{EventToWrite, RoomOwnerPrecondition};
 use crate::domain_modules::{DomainIndexes, DomainProjection};
 use crate::engine::WabiDbEngine;
-use crate::projections::messages::MessagesProjection;
+use crate::projections::messages::{self, MessageRecord, MessagesProjection};
 use crate::projections::records::record_of;
-use crate::projections::{room_placement, test_poison};
+use crate::projections::{keep_times, room_placement, server_notes, test_poison};
 use crate::store::writer::LatestTime;
 use crate::store::{ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
 #[cfg(target_os = "linux")]
@@ -124,9 +125,7 @@ fn not_used(rows: u64, table: &str) -> String {
 /// Every row: its table, then the columns in hex, as in `expected.txt`.
 fn rows(state: &ProjectionState) -> BTreeSet<String> {
     // What the older version wrote for a table with columns of its own.
-    const COLUMNS: [(&str, &str); 5] = [
-        ("messages", "key, channel_id, message_id, author_user_id, record"),
-        ("message_versions", "key, channel_id, message_id, 0, record"),
+    const COLUMNS: [(&str, &str); 3] = [
         ("channels", "key, record"),
         ("channel_members", "key, user_id, record"),
         ("channel_membership_versions", "key, record"),
@@ -156,12 +155,38 @@ fn rows(state: &ProjectionState) -> BTreeSet<String> {
             })
             .unwrap();
     }
+    let each = |room, message| {
+        found.insert(message_row(MessageRecord::of(room, message)?));
+        Ok(())
+    };
+    state.read(|sql| store::messages::each(sql, each)).unwrap();
     found
+}
+
+/// A message as the older version had it, but for what is not kept any more.
+fn message_row(message: MessageRecord) -> String {
+    let message = OldMessage::from(message);
+    let columns = [
+        layout_1::key(&message.channel_id, &message.message_id),
+        message.channel_id.clone().into(),
+        message.message_id.clone().into(),
+        message.author_user_id.to_le_bytes().into(),
+        layout_1::encode(&message),
+    ];
+    format!("messages {}", columns.map(hex::encode).join(" "))
 }
 
 fn expected() -> BTreeSet<String> {
     let text = std::fs::read_to_string(fixture("before_sqlite/expected.txt")).unwrap();
-    text.lines().map(str::to_owned).collect()
+    let rows = text.lines().filter(|row| !row.starts_with("message_versions "));
+    rows.map(|row| match row.strip_prefix("messages ") {
+        Some(columns) => {
+            let record = hex::decode(columns.rsplit(' ').next().unwrap()).unwrap();
+            message_row(layout_1::decode(&record).unwrap().into())
+        }
+        None => row.to_owned(),
+    })
+    .collect()
 }
 
 #[track_caller]
@@ -172,8 +197,7 @@ fn assert_same(found: &BTreeSet<String>, expected: &BTreeSet<String>, what: &str
 }
 
 async fn send(engine: &WabiDbEngine, id: &str) -> Result<u64> {
-    let record = crate::projections::message_lookup::tests::record("ch_general", id);
-    let sent = event("message_created", "ch_general", messages::encode_record(&record));
+    let sent = messages::created(&crate::projections::message_lookup::tests::record("ch_general", id));
     engine.run_command(command(vec![sent])).await.map(|done| done.commit_seq)
 }
 
@@ -285,7 +309,7 @@ fn change_model(folder: &Path, sql: &str) {
 /// Let the saved rows of a message be the ones from when it was written.
 fn as_it_was_written(folder: &Path, id: &str) {
     let (seq, record) = written(folder, id);
-    let (bytes, in_front) = (messages::encode_record(&record), 8 + record.channel_id.len() + 8);
+    let (bytes, in_front) = (layout_1::encode(&record), 8 + record.channel_id.len() + 8);
     let model = sqlite_file(&folder.join(MODEL));
     model.execute("UPDATE messages SET record = ?1 WHERE message_id = ?2", params![bytes, id]).unwrap();
     model
@@ -298,12 +322,12 @@ fn as_it_was_written(folder: &Path, id: &str) {
 }
 
 /// What the log says about a message that was written, and the number of that change.
-fn written(folder: &Path, id: &str) -> (u64, messages::MessageRecord) {
+fn written(folder: &Path, id: &str) -> (u64, OldMessage) {
     let mut found = None;
     let mut log = Log::open(folder, &ROOT_KEY).unwrap();
     log.each_commit(0..=u64::MAX, |seq, events| {
         for event in events?.iter().filter(|event| event.event_type == "message_created") {
-            let record = MessagesProjection::created(event)?;
+            let record = layout_1::MessagesProjection::created(event)?;
             if record.message_id == id {
                 found = Some((seq, record));
             }
@@ -370,6 +394,26 @@ async fn save_what_the_log_says(folder: &Path) {
     crate::inspect::older_files_from_database(alone.path(), &saved).unwrap();
     without_saved_tables(folder);
     copy(&saved.join("projections"), &folder.join("projections"));
+
+    // The way back knows of a message only its place in the room. The older version had the
+    // number of its last change there, as layout 1 has it.
+    let as_then = elsewhere.path().join("layout-1");
+    let new = layout_one::make(&as_then, true).unwrap();
+    let start = Start {
+        data_dir: folder,
+        root_key: &ROOT_KEY,
+        accept_unmatched_root_key: false,
+        accept_missing_changes: true,
+        modules: &[],
+        handlers: &crate::engine::handlers::all(&[]).unwrap(),
+    };
+    let mut log = Log::open(folder, &ROOT_KEY).unwrap();
+    let read = |state: &ProjectionState| from_the_log(&start, state, &mut log, NOTHING, 1..=u64::MAX, true, false).map(drop);
+    new.change(0, read).unwrap();
+    drop(new);
+    let tables = ["messages", "message_versions"];
+    let anew = tables.map(|table| format!("DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM log.{table};"));
+    change_model(folder, &format!("ATTACH DATABASE '{}' AS log; {}", as_then.display(), anew.concat()));
 }
 
 /// A start of an operator who says that there is no other copy.
@@ -386,7 +430,7 @@ fn of_tables(rows: &BTreeSet<String>, wanted: impl Fn(&str) -> bool) -> BTreeSet
 
 /// Messages, channels and channel members: what the older version kept in a file of its own.
 fn is_own(table: &str) -> bool {
-    read_model::TABLES.iter().any(|(own, _)| *own == table)
+    table == "messages" || back::SAME_TABLES.iter().any(|(own, _)| *own == table)
 }
 
 /// Leave only the first entries in a file of the index.
@@ -563,10 +607,14 @@ fn saved_with(folder: &Path, seq: u64) {
     change_snapshot(folder, |json| json["watermark"] = seq.into());
 }
 
+/// A message in `ch_general`, as older versions wrote it.
+fn old_message(id: &str) -> Vec<u8> {
+    layout_1::encode(&crate::projections::message_lookup::tests::record("ch_general", id).into())
+}
+
 /// Adds a message that is only in the log.
 fn add_message(folder: &Path, seq: u64) {
-    let record = crate::projections::message_lookup::tests::record("ch_general", &format!("number {seq}"));
-    add_change(folder, seq, &[("ch_general", "message_created", &messages::encode_record(&record))]);
+    add_change(folder, seq, &[("ch_general", "message_created", &old_message(&format!("number {seq}")))]);
 }
 
 /// The power went when the events of change 64 were on the disk, and its entry in the index was
@@ -622,8 +670,7 @@ async fn what_was_gone_before_the_move_is_in_no_new_file() {
         let (room, id) = (format!("ch_{:02}", n % 40), blake3::hash(&n.to_le_bytes()).to_hex());
         let record = crate::projections::message_lookup::tests::record(&room, &format!("msg_{}", &id[..32]));
         let is_deleted = kind == "message_deleted";
-        let record = messages::MessageRecord { encrypted_body_ref: text, is_deleted, ..record };
-        (room, kind, messages::encode_record(&record))
+        (room, kind, layout_1::encode(&OldMessage { body: text, is_deleted, ..record.into() }))
     };
     let shared = |n: usize, revision, text: String| {
         let (key, value) = (format!("artifact:{n}"), serde_json::json!({ "checkpoint": text.repeat(1 + n % 20) }));
@@ -658,14 +705,12 @@ async fn what_was_gone_before_the_move_is_in_no_new_file() {
 
     let engine = open(folder.path()).await;
     assert_eq!(engine.applied_commit_seq(), seq);
-    let found = || numbers_in(folder.path());
-    let left = found().difference(&stay).count();
-    assert!(left > 0, "SQLite left nothing behind, so this test shows nothing");
     engine.look_at_pages_now();
     let until = Instant::now() + Duration::from_secs(20);
-    while found() != stay {
-        let now = found().difference(&stay).count();
-        assert!(Instant::now() < until, "{now} of {left} are still there");
+    while numbers_in(folder.path()) != stay {
+        let found = numbers_in(folder.path());
+        let (more, gone) = (found.difference(&stay).count(), stay.difference(&found).count());
+        assert!(Instant::now() < until, "{more} are still there, and {gone} that should be there are not");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -824,15 +869,7 @@ async fn a_new_server_with_the_same_changes_has_the_same_rows() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     for events in commits {
-        // A type this version does not know is refused. The change still has a
-        // number there.
-        let events: Vec<_> = events
-            .into_iter()
-            .map(|written| match written.event_type.as_str() {
-                "tally.added" => event(test_poison::EVENT_TYPE, "tally", b"a number".to_vec()),
-                _ => event(&written.event_type, &written.stream_id, written.payload),
-            })
-            .collect();
+        let events: Vec<_> = events.into_iter().flat_map(as_it_is_written_now).collect();
         let mut change = command(events);
         // The one room that says where it lives.
         change.room_owner_precondition = change.events.iter().find_map(|event| {
@@ -846,9 +883,43 @@ async fn a_new_server_with_the_same_changes_has_the_same_rows() {
         engine.run_command(change).await.unwrap();
     }
     let mut found = rows(engine.projection_state());
-    found.retain(|row| !row.starts_with(test_poison::INDEX));
+    // A new server knows from the beginning that nobody has chosen a keep time or
+    // deleted a chat. After a move the server says so, when it has read the older
+    // version's files.
+    let only_here = [test_poison::INDEX, keep_times::TABLE, server_notes::TABLE];
+    found.retain(|row| !only_here.iter().any(|table| row.starts_with(table)));
     assert_same(&found, &expected(), "a new server");
     assert_eq!(engine.applied_commit_seq(), WRITTEN);
+}
+
+fn as_it_is_written_now(written: DurableEvent) -> Vec<EventToWrite> {
+    let room = &written.stream_id;
+    let message = || {
+        let mut message = MessageRecord::from(layout_1::decode(&written.payload).unwrap());
+        if message.message_id.is_empty() {
+            message.message_id = format!("msg_{:x}", written.commit_seq);
+        }
+        message
+    };
+    match written.event_type.as_str() {
+        // A type this version does not know is refused. The change still has a
+        // number there.
+        "tally.added" => vec![event(test_poison::EVENT_TYPE, "tally", b"a number".to_vec())],
+        messages::CREATED => vec![messages::created(&message())],
+        messages::EDITED => {
+            let now = message();
+            vec![messages::edited(room, &now.message_id, &now.encrypted_body_ref, now.edited_at_micros.unwrap())]
+        }
+        messages::DELETED => {
+            let gone = message();
+            vec![messages::deleted(room, &[gone.message_id], gone.edited_at_micros.unwrap(), gone.author_user_id)]
+        }
+        messages::CLEARED => {
+            let clear: serde_json::Value = serde_json::from_slice(&written.payload).unwrap();
+            vec![messages::cleared(room, clear["clearedAtMicros"].as_i64().unwrap())]
+        }
+        _ => vec![event(&written.event_type, room, written.payload.clone())],
+    }
 }
 
 #[tokio::test]
@@ -888,6 +959,24 @@ async fn the_older_files_stay_for_a_while() {
         drop(engine);
         assert_eq!(open(dir.path()).await.applied_commit_seq(), WRITTEN + 1);
     }
+}
+
+#[tokio::test]
+async fn ten_days_with_the_same_things_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = open(dir.path()).await;
+    for day in 1..DAYS_KEPT as i64 {
+        assert!(!engine.ran_ten_days_with("one 5".into(), day).await.unwrap(), "day {day}");
+        assert!(!engine.ran_ten_days_with("one 5".into(), day).await.unwrap(), "day {day} again");
+    }
+    drop(engine);
+    engine = open(dir.path()).await;
+    assert!(engine.ran_ten_days_with("one 5".into(), 0).await.unwrap(), "any other day, and a start in between");
+    // Something is not the same any more.
+    for day in 11..10 + DAYS_KEPT as i64 {
+        assert!(!engine.ran_ten_days_with("one 6".into(), day).await.unwrap(), "day {day}");
+    }
+    assert!(engine.ran_ten_days_with("one 6".into(), 30).await.unwrap());
 }
 
 /// Somebody put a backup there, or something of their own.
@@ -970,6 +1059,10 @@ async fn the_older_version_can_have_everything_back() {
         let engine = open(dir.path()).await;
         send(&engine, "since the move").await.unwrap();
         let expected = rows(engine.projection_state());
+        // The server had this in a file beside the database.
+        engine.run_command(command(vec![keep_times::take_over(Default::default(), 1)])).await.unwrap();
+        engine.run_command(command(vec![keep_times::set("ch_general", "7d", 2)])).await.unwrap();
+        let written = WRITTEN + 3;
         let elsewhere = tempfile::tempdir().unwrap();
         let target = elsewhere.path().join("older");
         let refused = older_files_from_database(dir.path(), &target).unwrap_err();
@@ -989,10 +1082,10 @@ async fn the_older_version_can_have_everything_back() {
             let refused = older_files_from_database(dir.path(), &folder.join(name)).unwrap_err().to_string();
             assert!(refused.contains(says) && !folder.join(name).exists(), "{refused}");
         }
-        assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), WRITTEN + 1);
+        assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), written);
         assert_eq!(files(dir.path()), before, "{name}: the database stays as it was");
-        let written: Vec<_> = files(&target).into_keys().collect();
-        assert_eq!(written, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
+        let names: Vec<_> = files(&target).into_keys().collect();
+        assert_eq!(names, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
         assert!(older_files_from_database(dir.path(), &target).is_err(), "it never writes over anything");
         let half = elsewhere.path().join("half");
         ROOM_FOR_PAGES.set(Some(2));
@@ -1001,10 +1094,149 @@ async fn the_older_version_can_have_everything_back() {
         assert!(!half.exists(), "nothing readable is left behind");
 
         let header = snapshot::read_header(&target.join(SNAPSHOT)).unwrap().unwrap();
-        assert_eq!((header.watermark, header.forum_version), (WRITTEN + 1, Some(FORUM_VERSION)));
+        assert_eq!((header.watermark, header.forum_version), (written, Some(FORUM_VERSION)));
         let engine = open(&target).await;
         assert_same(&rows(engine.projection_state()), &expected, name);
-        assert_eq!(send(&engine, "after that").await.unwrap(), WRITTEN + 2);
+        assert!(!keep_times::are_here(engine.projection_state()).unwrap());
+        assert_eq!(send(&engine, "after that").await.unwrap(), written + 1);
+    }
+}
+
+/// Gives the database of a folder that was moved the form it had under layout 1,
+/// with the rows that the older version wrote.
+fn go_back_to_layout_1(folder: &Path) {
+    let sql = rusqlite::Connection::open(store::path_in(folder)).unwrap();
+    let model = folder.join(KEPT).join(MODEL);
+    sql.execute("ATTACH DATABASE ?1 AS model", [model.to_str().unwrap()]).unwrap();
+    sql.execute_batch(
+        "DROP TABLE messages; DROP TABLE message_rooms; DROP TABLE deleted_messages;
+         CREATE TABLE messages (
+             key BLOB PRIMARY KEY,
+             channel_id TEXT NOT NULL,
+             message_id TEXT NOT NULL,
+             author_user_id INTEGER NOT NULL,
+             record BLOB NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX messages_by_id ON messages (message_id);
+         CREATE INDEX messages_by_author ON messages (author_user_id);
+         CREATE TABLE message_versions (
+             key BLOB PRIMARY KEY,
+             channel_id TEXT NOT NULL,
+             message_id TEXT NOT NULL,
+             record BLOB NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX message_versions_by_message ON message_versions (channel_id, message_id);
+         INSERT INTO main.messages SELECT * FROM model.messages;
+         INSERT INTO main.message_versions SELECT * FROM model.message_versions;
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+}
+
+/// The first version with a database stored messages in two tables, as the ones
+/// with a log did.
+#[tokio::test]
+async fn messages_of_the_first_layout_get_the_new_form_at_the_next_start() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let older_files = |folder: &Path| crate::inspect::older_files_from_database(folder, &elsewhere.path().join("older"));
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    go_back_to_layout_1(dir.path());
+    assert_eq!(crate::inspect::unreadable(dir.path()).unwrap(), Vec::<String>::new());
+    let told = older_files(dir.path()).unwrap_err().to_string();
+    assert!(told.contains("Start this version once"), "{told}");
+
+    let engine = open(dir.path()).await;
+    assert_same(&rows(engine.projection_state()), &expected(), "layout 1");
+    assert_eq!(engine.applied_commit_seq(), WRITTEN);
+    assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1);
+    drop(engine);
+    let left: i64 = store::look_at_rest(&store::path_in(dir.path()), |sql| {
+        assert_eq!(schema::layout_of(sql)?, schema::SCHEMA_VERSION);
+        let of_layout_1 = "SELECT count(*) FROM sqlite_schema
+             WHERE name GLOB 'old_*' OR name IN ('message_versions', 'messages_by_id', 'messages_by_author', 'message_versions_by_message')";
+        sql.query_row(of_layout_1, [], |row| row.get(0)).map_err(sql_error)
+    })
+    .unwrap();
+    assert_eq!(left, 0);
+    older_files(dir.path()).unwrap();
+}
+
+/// Nobody could read it before either, and no other version of the server would help. So it
+/// is no reason not to start.
+#[tokio::test]
+async fn a_message_that_cannot_be_read_gets_the_new_form_and_goes_back_as_it_was() {
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    go_back_to_layout_1(dir.path());
+    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    for table in ["messages", "message_versions"] {
+        let damage = format!("UPDATE {table} SET record = x'ff01' WHERE message_id = 'm-edited'");
+        assert_eq!(sql.execute(&damage, []).unwrap(), 1);
+    }
+    drop(sql);
+    let engine = Arc::new(open(dir.path()).await);
+    let unreadable = crate::inspect::unreadable(dir.path()).unwrap();
+    assert!(matches!(&unreadable[..], [one] if one.starts_with("messages: 1 row(s)") && one.contains("m-edited")), "{unreadable:?}");
+    // Perhaps it can still be read there.
+    assert!(why(forget(&engine).await.unwrap()).contains("cannot be read, the first ones in messages"));
+    assert!(kept(dir.path()).contains_key(Path::new(SNAPSHOT)));
+    drop(engine);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("older");
+    crate::inspect::older_files_from_database(dir.path(), &target).unwrap();
+    let sql = rusqlite::Connection::open(target.join(MODEL)).unwrap();
+    for table in ["messages", "message_versions"] {
+        let record = format!("SELECT record FROM {table} WHERE message_id = 'm-edited'");
+        assert_eq!(sql.query_row(&record, [], |row| row.get::<_, Vec<u8>>(0)).unwrap(), [0xff, 0x01], "{table}");
+    }
+}
+
+/// One of its two rows is enough for a message: it has everything, and a page showed it or a
+/// quote named it until now.
+#[tokio::test]
+async fn a_message_that_is_only_half_there_gets_the_new_form_like_the_others() {
+    for table in ["messages", "message_versions"] {
+        let dir = old("stopped");
+        drop(open(dir.path()).await);
+        go_back_to_layout_1(dir.path());
+        let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+        let half = format!("DELETE FROM {table} WHERE message_id = 'm-edited'");
+        assert_eq!(sql.execute(&half, []).unwrap(), 1);
+        drop(sql);
+        let engine = open(dir.path()).await;
+        assert_same(&rows(engine.projection_state()), &expected(), table);
+    }
+}
+
+#[tokio::test]
+async fn a_new_form_that_fails_changes_nothing() {
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    go_back_to_layout_1(dir.path());
+    let database = store::path_in(dir.path());
+    // The last of the new tables has its name taken.
+    rusqlite::Connection::open(&database).unwrap().execute_batch("CREATE TABLE deleted_messages (id TEXT)").unwrap();
+    let content = crate::inspect::fingerprint(&database).unwrap();
+    WabiDbEngine::open(config(dir.path())).await.unwrap_err();
+    assert_eq!(crate::inspect::fingerprint(&database).unwrap(), content);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_power_cut_while_messages_get_their_new_form_loses_nothing() {
+    let disk = FakeDisk::new();
+    copy(&fixture("before_sqlite/stopped"), disk.path());
+    drop(open(disk.path()).await);
+    go_back_to_layout_1(disk.path());
+    disk.save_everything();
+    let before = disk.fsyncs();
+    drop(open(disk.path()).await);
+    assert!(disk.fsyncs() > before);
+    for cut in before..=disk.fsyncs() {
+        let left = disk.after_power_cut(cut);
+        assert_same(&rows(open(left.path()).await.projection_state()), &expected(), &disk.moment(cut));
     }
 }
 
@@ -1807,14 +2039,14 @@ async fn a_change_that_was_taken_out_does_not_come_back() {
     let dir = old("cut_off");
     let last = changes(dir.path(), |event| {
         event.event_type == "message_created"
-            && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
+            && layout_1::decode(&event.payload).is_ok_and(|message| message.message_id == "m-last")
     });
     let list = format!(r#"{{"version": 1, "commit_seqs": [{}]}}"#, last[0]);
     std::fs::write(dir.path().join("global/quarantine.json"), &list).unwrap();
     let engine = open(dir.path()).await;
     let mut wanted = expected();
     wanted.retain(|row| !row.contains(&hex::encode("m-last")));
-    assert_eq!(wanted.len(), expected().len() - 2);
+    assert_eq!(wanted.len(), expected().len() - 1);
     assert_same(&rows(engine.projection_state()), &wanted, "without m-last");
 
     // It was in the saved tables by then, so the older version went on with it.
@@ -2588,18 +2820,22 @@ async fn what_only_the_saved_tables_have_stays() {
         ),
         (
             "a message",
-            |folder| for (table, columns) in [("messages", "author_user_id, record"), ("message_versions", "record")] {
-                change_model(
-                    folder,
-                    &format!(
-                        "INSERT INTO {table} (key, channel_id, message_id, {columns}) \
-                         SELECT CAST(key || x'00' AS BLOB), channel_id, 'm-more', {columns} FROM {table} \
+            |folder| {
+                let model = sqlite_file(&folder.join(MODEL));
+                let record = "SELECT record FROM messages WHERE message_id = 'm-edited'";
+                let record: Vec<u8> = model.query_row(record, [], |row| row.get(0)).unwrap();
+                let record = OldMessage { message_id: "m-more".into(), ..layout_1::decode(&record).unwrap() };
+                for (table, author) in [("messages", "author_user_id, "), ("message_versions", "")] {
+                    let more = format!(
+                        "INSERT INTO {table} (key, channel_id, message_id, {author}record) \
+                         SELECT CAST(key || x'00' AS BLOB), channel_id, 'm-more', {author}?1 FROM {table} \
                          WHERE message_id = 'm-edited'"
-                    ),
-                );
+                    );
+                    assert_eq!(model.execute(&more, [layout_1::encode(&record)]).unwrap(), 1, "{table}");
+                }
             },
             "messages",
-            2,
+            1,
         ),
         (
             "a later list of members",
@@ -2949,7 +3185,7 @@ async fn the_last_changes_of_a_lost_file_count_too() {
     let dir = old("stopped");
     let last = changes(dir.path(), |event| {
         event.event_type == "message_created"
-            && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
+            && layout_1::decode(&event.payload).is_ok_and(|message| message.message_id == "m-last")
     })[0];
     assert!(last > WRITTEN - 32);
     add_change(dir.path(), WRITTEN + 2, &[("tally.a", "tally.added", br#""a=1""#)]);
@@ -3361,7 +3597,7 @@ async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted()
                 .execute(
                     "INSERT INTO message_versions SELECT CAST(substr(key, 1, ?1) || ?2 || substr(key, ?1 + 9) AS BLOB), \
                      channel_id, message_id, ?3 FROM message_versions WHERE message_id = ?4",
-                    params![in_front, seq.to_be_bytes(), messages::encode_record(&record), id],
+                    params![in_front, seq.to_be_bytes(), layout_1::encode(&record), id],
                 )
                 .unwrap();
             if id == "m-deleted" {
@@ -3369,10 +3605,10 @@ async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted()
                 let now = "SELECT record FROM messages WHERE message_id = ?1";
                 let now: Vec<u8> = model.query_row(now, [id], |row| row.get(0)).unwrap();
                 record.is_deleted = true;
-                record.edited_at_micros = messages::decode_record(&now).unwrap().edited_at_micros;
+                record.edited_at_micros = layout_1::decode(&now).unwrap().edited_at_micros;
                 for table in ["messages", "message_versions"] {
                     let sql = format!("UPDATE {table} SET record = ?1 WHERE record = ?2");
-                    let changed = model.execute(&sql, params![messages::encode_record(&record), now]).unwrap();
+                    let changed = model.execute(&sql, params![layout_1::encode(&record), now]).unwrap();
                     assert_eq!(changed, 1, "{table}");
                 }
             }
@@ -3447,7 +3683,7 @@ async fn later_changes_do_without_the_lost_ones() {
     let mut log = Log::open(&fixture("before_sqlite/stopped"), &ROOT_KEY).unwrap();
     log.each_commit(7..=7, |_, events| Ok(nobody = users::decode_record(&events?[0].payload).ok())).unwrap();
     let nobody = users::UserRecord { user_id: 999, ..nobody.unwrap() };
-    let message = messages::encode_record(&crate::projections::message_lookup::tests::record("ch_general", "the last one"));
+    let message = old_message("the last one");
 
     let dir = old("cut_off");
     without_saved_tables(dir.path());

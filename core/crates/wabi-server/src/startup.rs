@@ -77,14 +77,54 @@ struct Args {
     lan_reachable_at: Option<String>,
 }
 
-fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
+/// What the version before SQLite had in small files is in the database now: write it into
+/// `target` as those files. Returns what to do with them.
+fn small_files_for_older(data: &Path, database: &Path, target: &Path) -> anyhow::Result<String> {
+    use api::retention_policy::{write_old_file, OLD_FILE};
+    let times = write_old_file(database, target).map_err(|error| error.context(format!("{OLD_FILE} cannot be written")))?;
+    let others = crate::moved_files::write_old_files(database, target)?;
+    let (mut names, mut lost) = (Vec::new(), String::new());
+    for (name, written) in [(OLD_FILE, times)].into_iter().chain(others) {
+        if written {
+            names.push(name);
+        } else if name == OLD_FILE {
+            lost += &format!(
+                " This server still waits for the lost file {name}, and the version before goes on waiting for it. \
+                 The times that rooms got from this version are lost."
+            );
+        } else {
+            lost += &format!(
+                " This server still waits for the lost file {name}. The version before does not: it starts as if \
+                 nothing had been in it. If a backup has it, put it there first."
+            );
+        }
+    }
+    Ok(format!(
+        "Move these files out of the folder {} into {}: {}. They replace those that are there.{lost}",
+        target.file_name().unwrap_or(target.as_os_str()).display(),
+        data.display(),
+        names.join(", "),
+    ))
+}
+
+fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
     use wabidb::error::WabiError;
-    let newest = wabidb::inspect::older_files_from_database(database, target).map_err(|error| match error {
+    let database = data.join("wabidb");
+    let newest = wabidb::inspect::older_files_from_database(&database, target).map_err(|error| match error {
         WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
         // Most often nothing is damaged, and the place is only not a good one.
         WabiError::Corrupt { location, detail } => anyhow::anyhow!("{location}: {detail}"),
         other => other.into(),
     })?;
+    let name = target.file_name().unwrap_or(target.as_os_str()).display();
+    let small = match small_files_for_older(data, &database.join("wabi.sqlite3"), target) {
+        Ok(small) => small,
+        Err(error) => {
+            // Half of it is of no use, and everybody who gets at it can read it.
+            std::fs::remove_dir_all(target)?;
+            return Err(error);
+        }
+    };
     println!(
         "Written and compared, up to change {newest}: {target}\n\
          To start the version before SQLite (Git tag before-sqlite) with it, do this in this order. Then no version \
@@ -92,14 +132,14 @@ fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
          1. Move the folder {target} into {database}.\n\
          2. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
          there, the folder before-sqlite to another place.\n\
-         3. In {database}, move the folder projections out of the folder {name} to where the file of that name was, \
+         3. {small}\n\
+         4. In {database}, move the folder projections out of the folder {name} to where the file of that name was, \
          and last the file storage-manifest.json. The folder {name} is empty then; delete it.\n\
-         The file root_key stays where it is, and so does everything beside {database}.\n\
+         The file root_key stays where it is, and so does everything else beside {database}.\n\
          {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \
          delete it: a backup takes it along when it is in the data folder.",
         target = target.display(),
         database = database.display(),
-        name = target.file_name().unwrap_or(target.as_os_str()).display(),
     );
     Ok(())
 }
@@ -173,7 +213,7 @@ pub async fn run_with_modules(
         return Ok(());
     }
     if let Some(target) = &args.write_older_files {
-        return write_older_files(&Path::new(&args.data_dir).join("wabidb"), target);
+        return write_older_files(Path::new(&args.data_dir), target);
     }
     // Earlier versions deleted messages without an author with it, and ended. A
     // script that still asks for that must not get a running server.
@@ -493,6 +533,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                     .instance_operations
                     .run(crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, true))
                     .await;
+                crate::lost_uploads::look_again(&state).await;
             }
         });
     }
@@ -589,15 +630,20 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                             return;
                         };
 
-                        // Snapshot the live channel set under the label lock.
-                        let live_channels: Vec<String> = {
-                            let labels = state.channel_auto_delete_label.read().await;
-                            labels
-                                .iter()
-                                .filter(|(_, v)| v.as_str() == "live")
-                                .map(|(k, _)| k.clone())
-                                .collect()
-                        };
+                        let mut live_channels: Vec<String> =
+                            state.session_messages.read().await.keys().cloned().collect();
+                        let mut stored = Vec::new();
+                        live_channels.retain(|room| match state.wdb.room_is_live(room) {
+                            Ok(true) => true,
+                            Ok(false) => { stored.push(room.clone()); false }
+                            Err(_) => false,
+                        });
+                        // It keeps its messages now. What was said before is not shown any more.
+                        for room in &stored {
+                            let mut sessions = state.session_messages.write().await;
+                            // Somebody can have made it Live again since the question.
+                            if matches!(state.wdb.room_is_live(room), Ok(false)) { sessions.remove(room); }
+                        }
 
                         for channel in &live_channels {
                             // Resolve per-channel TTL and cap.
@@ -654,71 +700,47 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         });
     }
 
-    // Durable retention sweep. Short policies need second-level precision;
-    // the full channel scan still runs once a minute. Every pass uses the
-    // persisted message timestamp so restart cannot extend a short timer.
+    // Messages whose time is over. Each has the moment written down, so a restart
+    // makes no time longer.
     {
         let state = state.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut last_full_sweep: Option<std::time::Instant> = None;
+            let mut last_round: Option<std::time::Instant> = None;
+            // What could not be deleted is tried again in the next round.
+            let mut failed = std::collections::HashSet::new();
             loop {
                 interval.tick().await;
                 state.instance_operations.run(async {
-                    let full_sweep_due = last_full_sweep
-                        .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(60));
-                    let channel_ids: Vec<String> = if full_sweep_due {
-                        let channels = match state.wdb.list_channels(None).await {
-                            Ok(channels) => channels,
-                            Err(error) => {
-                                tracing::warn!("[retention-reaper] failed to list channels: {error}");
-                                return;
-                            }
-                        };
-                        last_full_sweep = Some(std::time::Instant::now());
+                    if last_round.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(60)) {
+                        last_round = Some(std::time::Instant::now());
+                        failed.clear();
                         // Chats everyone deleted whose erase was cut short.
                         crate::conversation_erase::finish_pending(&state).await;
                         crate::upload_uses::sweep_waiting(&state).await;
-                        let listed = channels
-                            .into_iter()
-                            .map(|channel| channel.channel_id)
-                            .collect();
-                        // Deleted DMs and groups drop out of the channel list;
-                        // an exact retention entry still reaches them.
-                        let sidecar_keys: Vec<String> = match api::retention_policy::all(&state.config.data_dir) {
-                            Ok(entries) => entries.into_keys().collect(),
-                            Err(error) => {
-                                tracing::warn!("[retention-reaper] failed to read retention entries: {error}");
-                                Vec::new()
-                            }
-                        };
-                        api::retention_policy::sweep_ids(listed, sidecar_keys)
-                    } else {
-                        state
-                            .fast_retention_channels
-                            .read()
-                            .await
-                            .iter()
-                            .cloned()
-                            .collect()
-                    };
-                    // Said at the start; not again for every room.
-                    if state.seen_files.waits_for("channel_retention.json") {
-                        return;
                     }
                     let now_micros = chrono::Utc::now().timestamp_micros();
-                    for channel_id in channel_ids {
-                        if let Err(error) = api::retention_policy::sweep_expired_channel(
-                            &state, &channel_id, now_micros, api::retention_policy::TOGETHER,
-                        ).await {
-                            tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
-                        }
+                    if let Err(error) = api::retention_policy::sweep(&state, None, now_micros, &mut failed).await {
+                        tracing::warn!("[retention] {error:#}");
                     }
                 }).await;
             }
         });
     }
+
+    // What deleted rooms held, as far as the delete itself did not erase it.
+    let erasing = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut labels_looked_through = false;
+        loop {
+            interval.tick().await;
+            crate::room_erase::finish_pending(&erasing).await;
+            labels_looked_through = labels_looked_through || crate::forum_extras::forget_deleted_rooms(&erasing);
+        }
+    });
 
     // Initialize the Tailcat private-access transport: load persisted
     // settings and auto-respawn the listener if it was enabled before a
@@ -932,41 +954,52 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     Ok(())
 }
 
-/// The files of the version before `wabi.sqlite3` stay until the server has run on ten
-/// different days since the data moved, in case somebody wants to go back. They hold text
-/// that people delete in that time, so not longer.
+/// The files of the version before `wabi.sqlite3`, and the small ones whose content is in
+/// the database now, stay until the server has run on ten different days since, in case
+/// somebody wants to go back. They hold text that people delete in that time, so not longer.
 fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
-    use wabidb::engine::OlderFiles;
     let state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            match state.instance_operations.run(state.wdb.engine().forget_older_files()).await {
-                Ok(OlderFiles::Later) => {}
-                Ok(OlderFiles::None) => return,
-                Ok(OlderFiles::Deleted) => {
-                    info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
-                    return;
-                }
-                Ok(OlderFiles::Stay(why)) => {
-                    let told = format!(
-                        "The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}"
-                    );
-                    tracing::warn!("{told}");
-                    eprintln!("Wabi: {told}");
-                    return;
-                }
+            match state.instance_operations.run(delete_older_files(&state)).await {
+                Ok(true) => return,
+                Ok(false) => {}
                 // A file of another user, for example. Each try looks at the whole database
                 // first, so not every hour.
                 Err(error) => {
-                    tracing::warn!("The files of the older version (wabidb/before-sqlite) are not deleted yet: {error}");
+                    tracing::warn!("Files of the older version are not deleted yet: {error:#}");
                     interval.reset_after(std::time::Duration::from_secs(24 * 60 * 60));
                 }
             }
         }
     });
+}
+
+/// Whether there is nothing to do any more.
+async fn delete_older_files(state: &AppState) -> anyhow::Result<bool> {
+    use wabidb::engine::OlderFiles;
+    let older = state.wdb.engine().forget_older_files().await.map_err(|error| anyhow::anyhow!("wabidb/before-sqlite: {error}"))?;
+    let may_go = match older {
+        OlderFiles::None => true,
+        OlderFiles::Later => false,
+        OlderFiles::Deleted => {
+            info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
+            true
+        }
+        OlderFiles::Stay(why) => {
+            let (_, small) = state.seen_files.what_was_read();
+            let small: String = small.iter().filter_map(|file| file.file_name()).map(|name| format!(", {}", name.to_string_lossy())).collect();
+            crate::seen_files::tell(&format!("The files of the older version (wabidb/before-sqlite{small}) stay until you delete them: {why}"));
+            return Ok(true);
+        }
+    };
+    // Whoever goes back by hand needs the small ones as well.
+    let today = chrono::Utc::now().timestamp() / 86_400;
+    let none_is_left = crate::moved_files::forget(&state.wdb, &state.seen_files, today, may_go).await?;
+    Ok(may_go && none_is_left)
 }
 
 /// How long a stop waits for requests under way.
@@ -1054,20 +1087,17 @@ pub fn operator_door_plan(
     }
 }
 
-/// What reaches the log file. The storage engine's warnings always do: a first
-/// start that rebuilds, a full disk and a skipped commit are only said there.
-/// A level the operator set for everything, or for `wabidb`, is left alone.
+/// What reaches the log file: what the server says of itself, and the storage engine's
+/// warnings. A first start that rebuilds, a full disk and a skipped commit are only said
+/// there. A level the operator set for everything, or for one of the two, is left alone.
 fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
-    let covers_engine = rust_log
-        .split(',')
-        .map(str::trim)
-        .any(|part| !part.is_empty() && (!part.contains('=') || part.starts_with("wabidb")));
-    let mut filter = tracing_subscriber::EnvFilter::builder().parse_lossy(rust_log);
-    for directive in ["wabi_server=info", "tower_http=debug"] {
-        filter = filter.add_directive(directive.parse().expect("a fixed log directive"));
-    }
-    if !covers_engine {
-        filter = filter.add_directive("wabidb=warn".parse().expect("a fixed log directive"));
+    let parts: Vec<&str> = rust_log.split(',').map(str::trim).filter(|part| !part.is_empty()).collect();
+    let is_for_everything = |part: &str| part.parse::<tracing::level_filters::LevelFilter>().is_ok();
+    let mut filter = tracing_subscriber::EnvFilter::builder().parse_lossy(parts.join(","));
+    for (name, level) in [("wabi_server", "info"), ("wabidb", "warn")] {
+        if !parts.iter().any(|part| is_for_everything(part) || part.split('=').next() == Some(name)) {
+            filter = filter.add_directive(format!("{name}={level}").parse().expect("a fixed log directive"));
+        }
     }
     filter
 }
@@ -1163,14 +1193,23 @@ mod operator_door_tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn engine_warnings_reach_the_log_unless_the_operator_chose_a_level() {
-        for (rust_log, expected) in
-            [("", "wabidb=warn"), ("wabi_server=debug", "wabidb=warn"), ("wabidb=debug", "wabidb=debug")]
-        {
+    fn the_log_holds_the_usual_unless_the_operator_chose_a_level() {
+        for (rust_log, server, engine) in [
+            ("", "wabi_server=info", "wabidb=warn"),
+            ("wabi_server=debug", "wabi_server=debug", "wabidb=warn"),
+            ("hyper=warn, wabidb=debug", "wabi_server=info", "wabidb=debug"),
+            // One part of it is not all of it.
+            ("wabidb::store=trace,wabi_server::socketio=warn", "wabi_server=info", "wabidb=warn"),
+        ] {
             let filter = super::log_filter(rust_log).to_string();
-            assert!(filter.split(',').any(|part| part == expected), "{rust_log:?}: {filter}");
+            for expected in [server, engine] {
+                assert_eq!(filter.split(',').filter(|part| *part == expected).count(), 1, "{rust_log:?}: {filter}");
+            }
         }
-        assert!(!super::log_filter("debug").to_string().contains("wabidb"));
+        for everything in ["warn", "DEBUG", "off"] {
+            let filter = super::log_filter(everything).to_string();
+            assert!(!filter.contains("wabi"), "{everything}: {filter}");
+        }
     }
 
     #[test]

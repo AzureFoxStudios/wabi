@@ -38,11 +38,15 @@ is not `a`+`bc`: `[room][page]`, `[room][thread][post]`. All rows of a room are 
 order *between* rooms means nothing. Numbers that have to be in order are big-endian.
 
 Messages, channels and channel members have tables with columns of their own, because they are
-asked for in several ways: by room and time, by id, by author, by account. Their SQL is in
-`store/rows.rs`, the layout in `store/schema.rs`.
+asked for in several ways: by room, by id, by author, by account. The tables are in
+`store/schema.rs`, the SQL for messages in `store/messages.rs`, the rest in `store/rows.rs`.
 
-- `messages` has the latest version of each message, `message_versions` the same in the order
-  they were written. An edit or a delete replaces the row in both.
+- A message is one row of `messages`. Its row number is the number of its room and a running number
+  in the room, so a new one goes to the end and a page is a few rows next to each other. An edit
+  replaces the text, a delete removes the row and leaves a line in `deleted_messages` that says who
+  wrote it, when it went and why.
+- `expires` says when a message goes by itself. The writer fills it in from the room's row in
+  `keep_times` when it stores the message, and a later change of the room's time does not touch it.
 - Very old rooms can share a message id. By room and id both are found; by id alone it is an
   error, not one of the two (test:
   `projections::message_lookup::tests::legacy_duplicate_ids_preserve_both_rooms_but_fail_id_only_resolution`).
@@ -72,6 +76,7 @@ writes over a row that it cannot read. `wabidb-cli check` names all such rows.
 | `room_writes` | The same for messages and reactions. A message id that belongs to another room. A reaction on a message that is not there. |
 | `call_sessions::preflight_room_writes` | A call that moves to another room, or a call event for a session nobody began. |
 | `room_placement::preflight_command` | An owner change that does not follow the one before (`epoch`). |
+| `deleted_rooms::preflight` | A change in a room that was deleted, or in what is noted about its Lore project, whatever let it in before. Only a call that was still on there may end. |
 | `auth_revocations`, `recovery_codes` | A sign-out that would become weaker, a recovery code that was used before. |
 | `users::preflight_command` | A name that another account has, or one that looks like it. |
 
@@ -90,7 +95,10 @@ server.
    to it: some streams are the room, some are not.
 4. Rows of more than a few hundred bytes: the name into `LONG_ROWS` in `store/schema.rs`, before
    the table exists anywhere.
-5. What happens to the rows when their room, or their author, is deleted? And when somebody
+5. Does a row belong to a room? Then its table goes into `IN_A_ROOM` in
+   `projections/deleted_rooms.rs`, with the way to find the rows of one room, and otherwise into
+   `NOT_IN_A_ROOM`. The server's test `room_erase_contract` fails for a table that is in neither.
+   What happens to the rows when their author is deleted? And when somebody
    deletes one by hand (`erase_row`)?
 6. Does it name uploads? `projections/upload_uses.rs` has to find them, or the files are deleted
    while somebody still uses them.

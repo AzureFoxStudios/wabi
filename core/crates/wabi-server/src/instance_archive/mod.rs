@@ -530,6 +530,11 @@ fn export(
         output.display(),
         entries.len()
     );
+    match crate::upload_registry::UploadRegistry::lost_in(&data) {
+        Ok(0) => {}
+        Ok(lost) => println!("{lost} uploaded file(s) were missing when the server last looked. They are not in it either; Admin › Storage names them"),
+        Err(error) => println!("upload_registry.json cannot be read, and a server does not start with it: {error}"),
+    }
     Ok(())
 }
 
@@ -1213,7 +1218,11 @@ fn copy_file_checked<W: Write>(entry: &Entry, writer: &mut W) -> Result<()> {
             entry.source_path.display()
         );
     }
-    let mut source = File::open(&entry.source_path)?;
+    // One bad spot on the disk is enough, and then the host has to know which file it is.
+    let unreadable = |error: std::io::Error| {
+        std::io::Error::new(error.kind(), format!("{} cannot be read: {error}", entry.source_path.display()))
+    };
+    let mut source = NamedReader { file: File::open(&entry.source_path).map_err(unreadable)?, unreadable };
     let mut hash = Sha256::new();
     copy_exact_hashed(&mut source, writer, entry.size, &mut hash)?;
     writer.write_all(&hash.finalize())?;
@@ -1225,6 +1234,18 @@ fn copy_file_checked<W: Write>(entry: &Entry, writer: &mut W) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// A file whose errors say which one it is.
+struct NamedReader<F> {
+    file: File,
+    unreadable: F,
+}
+
+impl<F: Fn(std::io::Error) -> std::io::Error> Read for NamedReader<F> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(buffer).map_err(&self.unreadable)
+    }
 }
 
 fn copy_exact_hashed<R: Read, W: Write>(
@@ -1397,6 +1418,21 @@ mod tests {
             identity.to_public().to_string(),
             identity_file,
         )
+    }
+
+    /// One bad spot on the disk is enough, and then the host has to know which file it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, data, uploads, recipient, _) = fixture();
+        let file = uploads.join("file.txt");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(&file).is_ok() {
+            return; // root may read everything
+        }
+        let refused = format!("{:#}", export(&data, &uploads, &recipient, &temp.path().join("backup.age")).unwrap_err());
+        assert!(refused.contains(&format!("{} cannot be read", file.display())), "{refused}");
     }
 
     #[test]

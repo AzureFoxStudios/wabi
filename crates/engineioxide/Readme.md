@@ -21,6 +21,8 @@ and change how a connection is set up, so taking them is a step of its own. When
 | A long message goes out in frames of 64 KiB, because the websocket library keeps the room of the longest | only here |
 | A polling request at the end of an upgrade can't stop the websocket's writer | 0.17.9 |
 | A packet that begins with a letter of several bytes is refused, without a panic | 0.17.9 |
+| `must_arrive`: when there is no place left in the queue of a session for something that matters, the session ends, so that the client comes back and loads what it missed. Upstream drops it, and nobody learns of it | only here |
+| `may_be_left_out`: what a client can do without gets half of the queue at most | only here |
 
 `git diff --no-index <the published crate>/src crates/engineioxide/src` shows every change.
 

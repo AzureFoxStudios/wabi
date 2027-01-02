@@ -77,16 +77,16 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     if exists(state, member.id, chat).await? {
         return Ok(());
     }
-    if e2ee::room_was_known(&state.config.data_dir, chat)? {
+    if e2ee::room_was_known(state, chat)? {
         return Err(AppError::BadRequest(CLOSED.into()));
     }
     // A chat from before modes were kept may have been deleted and left messages.
-    crate::api::retention_policy::sweep_expired_channel(state, chat, chrono::Utc::now().timestamp_micros(), crate::api::retention_policy::TOGETHER).await
+    crate::api::retention_policy::sweep(state, Some(chat), chrono::Utc::now().timestamp_micros(), &mut Default::default()).await
         .map_err(|error| AppError::Internal(format!("private chat retention: {error}")))?;
     // Asked after every wait, so that a call refused later leaves no empty chat.
     member.require_allowed(state).await?;
     drop(bot.admit_current(state).await?);
-    let marked = e2ee::mark_new_room_readable(&state.config.data_dir, chat, member.id)?;
+    let marked = e2ee::mark_new_room_readable(state, chat, member.id).await?;
     let mut people = vec![format!("user-{}", member.id), format!("user-{}", bot.user_id)];
     people.sort();
     let name = format!("DM with {}", bot.username);
@@ -97,7 +97,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
         }
         // Otherwise the next try would take it for a chat the member deleted.
         if marked {
-            e2ee::forget_new_room(&state.config.data_dir, chat)?;
+            e2ee::forget_new_room(state, chat).await?;
         }
         return Err(error.into());
     }
@@ -120,8 +120,15 @@ pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, a
     // What takes long about large files, before the lock below. What is wrong with one is told
     // after the questions about the chat.
     let sealed = upload::seal_prepared(&state, &bot, member.id, &ai_files::named(args)).await;
-    open(&state, &bot, member, &chat).await?;
-    if e2ee::room_blocks_server_content(&state.config.data_dir, &chat)? {
+    // As a task of its own, like the post: a request that runs out of time in between must
+    // not leave a mode without its chat. That looks as if the member had deleted the chat.
+    let opening = {
+        let (state, bot, chat) = (state.clone(), bot.clone(), chat.clone());
+        async move { open(&state, &bot, member, &chat).await }
+    };
+    state.instance_operations.spawn(opening).await
+        .map_err(|error| AppError::Internal(format!("opening the private chat failed: {error}")))??;
+    if e2ee::room_blocks_server_content(&state, &chat)? {
         return Err(AppError::BadRequest(ENCRYPTED.into()));
     }
     sealed?;

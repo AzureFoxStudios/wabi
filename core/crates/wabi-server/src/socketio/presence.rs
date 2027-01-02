@@ -96,6 +96,10 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     };
     if let Some(sees) = &guest_sees {
         server_members.retain(|view| view["dbUserId"].as_i64().is_some_and(|id| sees.contains(&id)));
+        // Invisible to the others, not to itself.
+        for view in server_members.iter_mut().filter(|view| view["dbUserId"].as_i64() == Some(user_id_num)) {
+            view["nameOnly"] = json!(false);
+        }
     }
 
     // Read once, before the lock, and only when a guest is there to be shown.
@@ -162,7 +166,6 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
                     view["joined"] = json!(joined);
                 }
             }
-            crate::api::channels::tell_retention(&state.app, &mut view).await;
             channels.push(view);
         }
     }
@@ -202,6 +205,11 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "voiceState": voice_state,
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },
+        // What a guest is told about their place. Members get none.
+        "guestPlace": if guest { json!({
+            "waitsHours": crate::guest_places::WAITS_HOURS,
+            "joining": crate::guest_departure::registration_now(&state.app),
+        }) } else { Value::Null },
     });
     crate::message_repeats::announce(&mut init);
 
@@ -252,6 +260,18 @@ async fn server_members_snapshot(state: &SioState) -> Vec<Value> {
         if member["dbUserId"].as_u64().is_some_and(|id| off.contains(&id)) {
             member["nameOnly"] = json!(true);
             member["status"] = json!("offline");
+        }
+    }
+    // A guest whose place only waits is nobody to see either. Not connected and
+    // Invisible look the same here, as everywhere.
+    if members.iter().any(|member| member["isRegistered"] == json!(false)) {
+        let shown: HashSet<i64> = state.connected_users.read().await.values()
+            .filter(|user| user.presence != UserPresence::Invisible).filter_map(|user| user.db_user_id).collect();
+        for member in &mut members {
+            if member["isRegistered"] == json!(false) && !member["dbUserId"].as_i64().is_some_and(|id| shown.contains(&id)) {
+                member["nameOnly"] = json!(true);
+                member["status"] = json!("offline");
+            }
         }
     }
     members
@@ -735,7 +755,7 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
 }
 
 #[allow(dead_code)]
-async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
+async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) -> Option<Departed> {
     let socket_id = socket.id.to_string();
     info!("[sio] disconnected: {}", socket_id);
 
@@ -778,8 +798,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         connected.remove(&socket_id)
     };
 
-    // Worked out while a departing guest still has its rooms: the reaping
-    // below takes them away with the account.
+    // Worked out while a departing guest still has its rooms: `end_visit` may
+    // take them away with the account.
     let audience = match departed.as_ref().and_then(|user| user.db_user_id) {
         Some(user_id) if !account_still_connected => Some(GuestAudience::about(&state.app, &io, user_id).await),
         _ => None,
@@ -803,45 +823,6 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
             _ if back => {}
             Some(audience) => audience.emit(&io, None, "user-left", &left).await,
             None => { let _ = io.except(GUEST_SOCKETS).emit("user-left", &left).await; }
-        }
-    }
-
-    // Guest reaping (hard-temporary guests): when the LAST socket of a
-    // guest account disconnects, tombstone-delete the user from WabiDB so
-    // no `Guest_*` row lingers in the roster. Registered users are never
-    // touched — the password-hash check below is the guard. While guests are
-    // given notice they are kept; the sweep takes those who stayed away.
-    if let Some(db_user_id) = departed.as_ref().and_then(|u| u.db_user_id) {
-        let username = departed.as_ref().map(|u| u.username.clone()).unwrap_or_default();
-        let still_connected = state
-            .connected_users
-            .read()
-            .await
-            .values()
-            .any(|u| u.db_user_id == Some(db_user_id));
-        if !still_connected && !crate::guest_departure::keeps_absent_guests(&state.app, now_micros()).await {
-            match state.app.wdb.get_user(db_user_id as u64).await {
-                Ok(Some(row)) if row.password_hash.is_empty() => {
-                    match delete_user_announcing_groups(&state, &io, db_user_id as u64).await {
-                        Ok(()) => {
-                            state.app.livekit_removals().guest_deleted(db_user_id);
-                            info!(
-                                "[sio] reaped guest {} ({}) on final disconnect",
-                                db_user_id, username
-                            );
-                            if let Some(audience) = &audience {
-                                audience.emit(&io, None, "user-deleted", &json!({ "dbUserId": db_user_id })).await;
-                            }
-                        }
-                        Err(e) => {
-                            warn!("[sio] guest reap failed for {}: {}", db_user_id, e)
-                        }
-                    }
-                }
-                Ok(Some(_)) => {} // registered account — keep forever
-                Ok(None) => {}    // already gone (boot sweep or earlier reap)
-                Err(e) => warn!("[sio] guest reap lookup failed for {}: {}", db_user_id, e),
-            }
         }
     }
 
@@ -933,6 +914,35 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         empty_dm_media_room(&io, &departed_stable, &peer);
         let _ = io.to(peer).emit("call-ended", &json!({ "userId": departed_stable })).await;
     }
+    Some(Departed { user_id: departed?.db_user_id?, audience: audience? })
+}
+
+/// An account whose last connection closed, and who hears about it.
+struct Departed { user_id: i64, audience: GuestAudience }
+
+/// A guest who lost the line finds the same place again (`guest_places`). Only
+/// when nobody can come back does the account end with its last connection.
+/// Members are never touched: `end_guest` looks once more.
+///
+/// Call it without the membership gate: `end_guest` takes GRANTS, which comes
+/// before the gate everywhere else.
+async fn end_visit(left: Departed, state: &SioState, io: &SocketIo) {
+    let Departed { user_id, audience } = left;
+    if crate::guest_departure::keeps_absent_guests(&state.app, now_micros()).await { return; }
+    let guest = match state.app.wdb.get_user(user_id as u64).await {
+        Ok(Some(row)) if crate::guest_departure::is_guest_row(&row) => row,
+        Ok(_) => return, // a member, a bot, or already gone
+        Err(error) => {
+            warn!("[sio] guest lookup failed for {user_id}: {error}");
+            return;
+        }
+    };
+    let back = state.connected_users.read().await.values().any(|user| user.db_user_id == Some(user_id));
+    if back || !crate::guest_places::nobody_comes_back(&state.app, &guest).await { return; }
+    if end_guest(state, user_id).await {
+        info!("[sio] guest {user_id} ended on final disconnect");
+        audience.emit(io, None, "user-deleted", &json!({ "dbUserId": user_id })).await;
+    }
 }
 
 #[allow(dead_code)]
@@ -946,7 +956,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
 
     // A completed automatic ban must fence even a join already waiting here.
     // Retain ordering through history publication as well as room insertion.
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
 
     // DM channel access → can_access_dm; regular channel → can_access_channel.
     // Point lookups (t_6bbbc52a): no full channel-table scans per join.
@@ -986,8 +996,9 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     }
 
     // Read before the room is joined, so that a refusal leaves no open ear.
-    let cutoff = match dm_cutoff(&state, user_id, &channel_id).await {
-        Ok(cutoff) => cutoff,
+    let read = async { Ok::<_, crate::error::AppError>((dm_cutoff(&state, user_id, &channel_id).await?, state.app.wdb.room_is_live(&channel_id)?)) };
+    let (cutoff, is_live) = match read.await {
+        Ok(read) => read,
         Err(error) => {
             warn!("[sio] join of {} refused: {}", channel_id, error);
             let _ = socket.emit("join-error", &json!({ "channelId": &channel_id, "error": "Messages could not be loaded" }));
@@ -997,18 +1008,11 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
 
     socket.join(channel_id.clone());
 
-    // First whether it is live: should that change now, the messages of before are not taken for live ones.
-    let is_live = state.app.channel_auto_delete_label.read().await
-        .get(&channel_id).is_some_and(|label| label == "live");
-    let session = state.app.session_messages.read().await;
-    let session_msgs = session.get(&channel_id).cloned().unwrap_or_default();
-    drop(session);
-
     // How many messages a room opens with; the rest comes with `load-history`.
     const SNAPSHOT: usize = 50;
     let mut has_more = false;
     let mut all: Vec<Value> = if is_live {
-        let mut msgs = session_msgs;
+        let mut msgs = state.app.session_messages.read().await.get(&channel_id).cloned().unwrap_or_default();
         msgs.sort_by_key(|m| m.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0));
         // Collapse duplicate message ids — duplicate keys crash Svelte keyed each.
         // Keep the LAST occurrence so the most recent merged row wins, and
@@ -1033,9 +1037,6 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .rev()
             .collect()
     } else {
-        // Retained rooms always use the durable tail, even while session
-        // memory has recent socket sends. A stale cache must not hide REST
-        // sends, older messages, or recovery after reconnect.
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
@@ -1057,7 +1058,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
                 return;
             }
         };
-        stored_views(&state, typed_msgs, session_msgs).await
+        stored_views(&state, typed_msgs).await
     };
 
     let shown = if is_live {

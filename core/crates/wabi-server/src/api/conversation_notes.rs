@@ -216,8 +216,8 @@ async fn delete_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Called only after the WDB channel deletion commits. A failed cleanup leaves
-/// inaccessible orphan data for operator repair instead of restoring access.
+/// Called only after the WDB channel deletion commits. Both callers try again
+/// until it is done; until then nobody can open what is left.
 pub(crate) fn remove_channel_notes(data_dir: &str, channel_id: &str) -> Result<()> {
     mutate_store(data_dir, |data| {
         data.notes.retain(|note| note.channel_id != channel_id);

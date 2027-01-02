@@ -59,7 +59,7 @@ The database knows which key it belongs to. With another one Wabi does not start
 
 ### A setting for one start
 
-Two settings are for one start only, when the server itself asks for them and there is no other copy: `WABIDB_ACCEPT_LOST_ROOT_KEY=yes` (above) and `WABIDB_ACCEPT_MISSING_CHANGES=yes` ([the move into one database](#the-move-into-one-database)).
+Three settings are for one start only, when the server itself asks for them and there is no other copy: `WABIDB_ACCEPT_LOST_ROOT_KEY=yes` (above), `WABIDB_ACCEPT_MISSING_CHANGES=yes` ([the move into one database](#the-move-into-one-database)) and `WABI_ACCEPT_LOST_UPLOADS=<how many>` ([lost files](#upload-registry-and-revocations)).
 
 - **Docker:** a line in `.env`, then `docker compose up -d wabi-server`. Take the line out when the server has started.
 - **The program:** in front of the command, `WABIDB_ACCEPT_MISSING_CHANGES=yes ./wabi-server …`. In PowerShell on Windows it is a line of its own, `$env:WABIDB_ACCEPT_MISSING_CHANGES='yes'`, and then the command in the same window.
@@ -77,13 +77,13 @@ Two settings are for one start only, when the server itself asks for them and th
 
 Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
-**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` (when it is empty or shorter than 32 characters) and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
+**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `e2ee_state.json` and `conversation_hidden.json` (these three only at the first start of a version since 31 December 2026, which brings them into the database), `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` (when it is empty or shorter than 32 characters) and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
 1. Copy the damaged file to a safe place.
 2. Put the one from the newest backup in its place, best together with the rest of that backup.
 3. Start again.
 
-If there is no backup: removing `ai_connections.json` ends every AI connection and costs nothing else. Do not remove the others to get the server going. Without `server_center.json` closed rooms are open, without `channel_retention.json` messages are kept longer or shorter than was promised, without `bots.json` no bot is known as one, and without `upload_registry.json` nobody knows whose a file is.
+If there is no backup: removing `ai_connections.json` ends every AI connection and costs nothing else. Do not remove the others to get the server going. Without `server_center.json` closed rooms are open, without `channel_retention.json` at that first start messages are kept longer or shorter than was promised, without `e2ee_state.json` the devices and wrapped keys of the experimental encryption are gone, every private chat waits for encryption again and one that was encrypted can stop working, without `conversation_hidden.json` people see private chats that they had deleted, without `bots.json` no bot is known as one, and without `upload_registry.json` nobody knows whose a file is.
 
 **A `jwt_secret` that lost only a part** and still has 32 characters or more cannot be told from another key: the server starts, everybody is signed out once and signs in again, and nothing opens (seen in the [update rehearsal](../plans/2026-12-24-update-rehearsal.md)). Put the whole one back from a backup, or keep the new one.
 
@@ -95,12 +95,12 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
 
-**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `upload_links.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
+**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `upload_links.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and, until its content is in the database, `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened ([`e2ee_state.json` and `conversation_hidden.json`](#encryption-and-deleted-private-chats-in-the-database) have rules of their own):
 
 - The first six are put back as a file that cannot be read (an empty one for `blacklist.txt`), and what is said about a damaged one holds: `upload_links.json`, for example, then opens no plain link. If even that cannot be written, on a full disk for example, only the owner is let in, as below.
 - Without `server_center.json` or `channel_retention.json` **only the owner is let in** and nobody can join. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
 - Meanwhile everybody else is told "come again later" (503), not that their sign-in is over. Members, their connected AI apps and guests go on with the same sign-in as soon as the wait ends. A sign-in whose own time runs out meanwhile, as a guest's does, is over all the same.
-- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than 24 hours, and that cannot be undone. Set the rooms that keep their messages first.
+- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than a day, and that cannot be undone. **Set the rooms that keep their messages first**: a time that a room gets while the server waits counts for all its messages, also the old ones. If the server waited already before an update to this version, it goes on waiting and shows a day for every room; what the owner set before the update holds once they go on without the file (tests: `times_given_before_the_update_hold_when_the_server_goes_on` and, for the rest, `core/crates/wabi-server/tests/bad_moments_contract.rs::no_message_is_deleted_while_the_list_of_times_is_missing`).
 
 | What happened | What Wabi does |
 |---|---|
@@ -110,10 +110,11 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 | A backup from before this version is restored | There is no list: starts as ever, and makes one |
 | `seen_files.json` is gone or damaged too | Starts as ever. Damage is said in the log |
 | Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
-| `server_center.json` or `channel_retention.json` is put back while the server runs | It is neither read nor written over, and settings in it cannot be saved. Restart the server |
+| `server_center.json` or `channel_retention.json` is put back while the server runs | It is not read before the next start, and not written over. Restart the server |
 | The owner already saved settings in a new one, and then the old file is put back | Wabi cannot tell the two apart and still lets in only the owner, who chooses "Go on without it"; the file that was put back holds |
+| `channel_retention.json` is put back after its times came into the database, or after the server went on without it | It is not read any more, and the server says so at every start. Stop the server and put back the whole data folder from before that, with the file in it |
 | Back to an older version while one of the first six was put back as unreadable | It is a damaged file for that version too. Put the backup back first |
-| You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
+| You remove one of these files on purpose | Stop the server and remove `seen_files.json` as well. This is not for `e2ee_state.json` and `conversation_hidden.json` ([why](#encryption-and-deleted-private-chats-in-the-database)) |
 
 Other files are not watched. Without `file_offer_policy.json`, for example, everybody's choice who may offer them files is back to accepted friends.
 
@@ -121,9 +122,9 @@ A file is remembered within a minute after it is first saved. Wabi replaces its 
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
-## Exact retention policy
+## How long rooms keep their messages
 
-Include `channel_retention.json` in the stopped data-directory backup. It distinguishes Live mode and sub-day durations from WabiDB's whole-day compatibility policy, and records when each policy began so older messages keep their original lifetime. Startup validates and loads it before serving requests; damaged or unreadable state stops startup while preserving the file. Restore a matching backup rather than deleting the file or replacing it with an empty object. Removing it can change the storage mode or expiry of existing messages after restart. An older server binary does not understand the policy timeline: it can apply the latest setting to older messages and expire them early. Roll back the binary only with a matching stopped backup of both WabiDB and this sidecar, or migrate the timeline explicitly. See [message retention](../features/MESSAGE_RETENTION.md).
+That is in the database since January 2027, so every backup of the database has it. In a backup from before it is in `channel_retention.json`: put that back together with the database of the same day. The first start brings it over. See [message retention](../features/MESSAGE_RETENTION.md#the-file-of-older-versions).
 
 ## Server Center arrival and moderation state
 
@@ -200,6 +201,7 @@ In `main` since 24 December 2026. The same `admin_policies.json` can hold two mo
 In `main` since 24 December 2026.
 
 - `admin_policies.json` can hold `bot_surface_limits`: how many forum posts AIs may write in a row, and how many forum, wiki and card writes one AI may make in a minute in one room. Nothing saved means 10 and 20. When it cannot be read each is 1. An older version of Wabi ignores the key and keeps it in the file; there AIs are not limited outside chat.
+- `admin_policies.json` can hold `upload_share` (`percent`, 1 to 100): how much of the disk's free room the files of one person can fill. Nothing saved, or a number that cannot be read, means 50. An older version of Wabi ignores the key and keeps it in the file.
 - `bot_ai_sponsors.json` in the data directory holds which member pays for which bot, and the Projects they shared it with. It holds account and room numbers, no names, keys or amounts.
   - **Missing:** no bot is marked, so everybody in a bot's Projects can use it. Removing the file therefore opens members' own bots: do not remove it to "repair" it.
   - **Cannot be read:** the server starts, and no Project Assistant request starts, resumes or goes on with any bot, and the server's bots answer nobody in chat. People's chat, cards and wiki work, and so do members' own AIs. Wabi never writes over the file. Damaged while the server runs, what was known holds and changes are refused.
@@ -278,15 +280,17 @@ Mutes and deafens that staff put on somebody are stored as before, and still per
 
 ## Experimental encryption registry
 
-Include `e2ee_state.json`, when present, in the full stopped data-directory backup. It stores device public keys and wrapped room-key metadata; it has nothing to do with the server's root key. Keep client-owned private keys and local browser data under their own recovery procedures—an Authority backup does not recreate them.
+The public keys of the devices, the wrapped room keys and which rooms are encrypted are in the database since 31 December 2026 (not in `main` yet), so every backup of the database has them. They have nothing to do with the server's root key. Keep client-owned private keys and local browser data under their own recovery procedures: an Authority backup does not recreate them.
 
-If Wabi reports that encryption state cannot be read, preserve the damaged file and restore the registry from the matching backup. Do not remove it or replace it with `{}` to make sending resume. Malformed or unreadable state pauses registry updates and sends in private chats (ordinary rooms do not need the file); a missing file is still treated as an unused registry. That means a data directory restored or moved without `e2ee_state.json` puts every room that had experimental encryption back on the earlier server-readable policy: new plaintext messages are accepted there and stored as server-readable, even though the room's history is ciphertext. Always copy the registry with the database. Restoring an older valid registry can roll back device revocations and room epochs, so this is not a standalone safe rollback procedure. Coordinate recovery of the complete instance and affected devices.
+Versions before had all of that in `e2ee_state.json`. Keep that file together with a backup from such a version: the first start of a newer one brings it into the database, and after that it is not read any more. A damaged one stops that start. When it is missing although the server has encrypted messages, only the owner is let in ([a file that is gone](#a-damaged-small-file)). A conversation that the file should name and does not waits for encryption again, as a new one does ([more](#encryption-and-deleted-private-chats-in-the-database)).
+
+Restoring an older backup can roll back device revocations and room epochs, so it is not a safe rollback by itself. Coordinate recovery of the complete instance and affected devices.
 
 ## Shared conversation notes
 
 The follow-up Shared notes feature writes `conversation_notes.json` beside the database. Preserve it with the **stopped** Authority data-directory backup, including when restoring to another machine. A WabiDB-only export cannot recover these notes. Personal browser Notes are separate and require their own client-side backup.
 
-The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup with the corresponding WabiDB and `e2ee_state.json` state. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
+The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup, together with the database of the same day. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
 
 ## An unfinished community set-up
 
@@ -294,17 +298,20 @@ In `main` since 28 December 2026. `community_setup.json` holds the plan of a set
 
 ## Choices about private chats
 
-In `main` since 24 December 2026. Three small files in the data directory hold what people chose about their DMs and groups. None of them holds message text, but `conversation_hidden.json` shows who had a DM with whom, so treat it and its backups as private. Keep all three with the matching database.
+In `main` since 24 December 2026. Who deleted which DM is in the database since 31 December 2026 (not in `main` yet). Two small files in the data directory hold what else people chose about their DMs and groups. Neither holds message text. Keep them with the matching database.
 
 | File | What it holds | Missing | Cannot be read |
 |---|---|---|---|
-| `conversation_hidden.json` | who deleted which DM, and since when its history is hidden from them | nobody deleted anything | every DM is closed for everyone and leaves the lists; groups and channels work |
 | `conversation_bot_workspace.json` | the DMs and groups that let bots change notes, whiteboards, albums, forum posts and wiki pages | off in every chat | off in every chat; people are not affected |
 | `file_offer_policy.json` | who may offer each person a file directly | accepted friends only | no direct file offer passes; other uploads work |
 
-A damaged file does not stop the start, and Wabi never writes over it. Stop the server, keep the damaged file for diagnosis, put back the copy from the matching backup, and start again: the files are read only when the server starts. Removing `conversation_hidden.json` opens the DMs again, but **people then see the DMs they had deleted, with everything in them that was not erased yet**. The same happens when an older copy, or only the database, is restored. A DM that both people deleted is erased from the live server only, not from earlier backups. A database that does not know a DM, an older one for example, erases the DM's files and notes only when both people have it deleted, not when one of them does.
+A damaged file does not stop the start, and Wabi never writes over it. Stop the server, keep the damaged file for diagnosis, put back the copy from the matching backup, and start again: the files are read only when the server starts.
 
-**Going back to an older version.** An older server ignores the three files and leaves them in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before (rehearsed with `f66c6aa`, 23 December 2026).
+When it cannot be read who deleted a DM, that DM is closed for both and leaves their lists; other rooms work. After an **older** backup is put back, **people see the DMs again that they deleted since, with everything in them**. A DM that both people deleted is erased from the live server only, not from earlier backups.
+
+Versions before kept this in `conversation_hidden.json`. It shows who had a DM with whom, so treat it and its backups as private. The first start of a newer version brings it into the database. After that it is not read any more, and the server deletes it when it has run on ten different days since. When it names a DM that the database does not know, because an older database was put back, the files and notes of that DM are erased only when both people have it deleted, not when one of them does.
+
+**Going back to a version before 24 December 2026.** It knows none of this and leaves the files in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before (rehearsed with `f66c6aa`, 23 December 2026).
 
 ## Field pilot sessions
 
@@ -314,7 +321,19 @@ Include this sidecar in the **stopped** full data-directory backup. A WabiDB-onl
 
 ## Upload registry and revocations
 
-At a start every uploaded file must be there with the size the database says. The server reads a file from end to end, and compares it with its fingerprint, only when the file is new to the registry or was written to since: the registry notes that moment for each file (`unchangedSince`). Without the notes every file is read once more, which takes a second for every gigabyte or two, and far longer on a hard disk. That is so at the first start with this version, and after a restore that gave the files another date. A file that went bad on the disk by itself, with the same size and date, is not noticed at a start; checking a restored backup with [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) reads everything.
+At a start the server looks for every uploaded file. **One that is missing, cannot be read or has other bytes than the uploaded ones does not stop it** (not in `main` yet, built 2 January 2027; before, the server refused to start). Nobody can open such a file, and everything else works. The server prints the first few names, Admin › Overview says how many there are, and Admin › Storage lists them and says why. An antivirus may have taken one, which happens to game mods and small programs, or somebody who made room on the disk. While the server runs it looks again every hour, whenever somebody opens Admin › Storage, and when somebody opens a file that was written to.
+
+**To get one back,** put it into the uploads folder under its long name, the second line in Admin › Storage. It opens again with the next look. If its message was deleted in the meantime, it stays closed; where the files of deleted messages are erased from the disk, it is erased too, and `erased_message_files.jsonl` says so (`cameBack`). A file that is there and cannot be read needs something else: the server must be allowed to read it, or the disk is failing. A browser that has a copy of a photo keeps it, so some people still see it.
+
+**When most of them are missing at once, the server does not start:** more than 20 files and more than half of all, or all of them when there are more than two. Then it is another folder, or half of a backup. It names the folder, some of the files and their number, and deletes nothing. If they are gone for good, start once with that number: `WABI_ACCEPT_LOST_UPLOADS=22`. If it is another number by then, it refuses again. When a disk goes away while the server runs, the server goes on and says it once, and the files open again when the disk is back. It reads all of them once more then, because such a disk can have damaged them.
+
+**After a move to another computer, look at Admin › Overview before you delete the old folder.** A few files that were not copied do not stop the start.
+
+**Backups:** a live backup is made without the files that are missing, and there is none when most of them are ([`checkpoint_uploads_missing`](OPERATOR_CHECKPOINT_CONTROL.md)). For a file that is there and cannot be read it holds zeros. What it is without stands on the screen of the server and in its log, and [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) counts it. With the server stopped, `wabi-instance-snapshot export` says how many were missing when the server last looked. The desktop app's own backup does not say it: look at Admin › Overview. In both of these, one file that cannot be read ends the backup, which names it.
+
+All this is about files with a record in the database. One from before those records is not looked for: Admin › Storage shows it as missing, and Admin › Overview does not count it. [`wabi-upload-backfill`](LEGACY_UPLOAD_BACKFILL.md) gives such files their record.
+
+The server reads a file from end to end, and compares it with its fingerprint, only when the file is new to the registry or was written to since: the registry notes that moment for each file (`unchangedSince`). Without the notes every file is read once more, which takes a second for every gigabyte or two, and far longer on a hard disk. That is so at the first start with this version, and after a restore that gave the files another date. A file that went bad on the disk by itself, with the same size and date, is not noticed at a start; checking a restored backup with [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) reads everything.
 
 Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocations are also in the database and are merged into the registry at a start; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (in `main` since 24 December 2026; before, it refused).
 
@@ -335,14 +354,14 @@ If the server had the file before and it is gone at a start, that counts as "can
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 
-`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. In `main` since 24 December 2026 (built 23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased, for example until a report is closed. Without it, or after an older version saved it, those stay on the disk, closed.
+`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. In `main` since 24 December 2026 (built 23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased: until a report is closed, for example, or for the minute after a room was deleted. Without it, or after an older version saved it, those stay on the disk, closed.
 
 ### Erased files and backups
 
-In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing.
+In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing. The files of a deleted room are erased whatever it says.
 
 - **A backup keeps what is erased later.** To be rid of a file altogether, also remove the backups that hold it. How long those are kept is up to you.
-- **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since, and the server then refuses to start ("published upload bytes are missing or changed"). That already held for "Delete bytes" in Admin › Storage.
+- **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since: messages show them, and nobody can open them ([below](#upload-registry-and-revocations)). That holds for "Delete bytes" in Admin › Storage too.
 - **A backup from before a delete brings the message and its file back**, open as they were.
 - A live backup waits until an erase that has begun is done, and new ones wait for the backup, so it never holds half of one. When you copy the folders yourself, stop the server first.
 - `erased_message_files.jsonl` in the data directory says who caused each erase. It names accounts and files; keep it with the rest, or remove it when you no longer need it.
@@ -469,7 +488,7 @@ The receipt is a workflow guard bound to the encrypted archive and its persisted
 
 ### Look into a backup without starting a server from it
 
-`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup, restore it again without `--inactive`.
+`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup of a stopped server, restore it again without `--inactive`. A live backup can't be started as a server, no command does that yet.
 
 A retired machine that comes back does not catch up. Its data tree stays fenced, and every change after the move is only on the new Authority. Restore a new backup of the new Authority there, or remove the old tree.
 
@@ -502,7 +521,7 @@ cd /srv/wabi-restored
 curl -f http://127.0.0.1:3000/livez && curl -f http://127.0.0.1:3000/readyz
 ```
 
-If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files the server does not start and says "published upload bytes are missing" (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
+If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files nobody can open them, and when most of them are missing, the server does not start and names the folder it looked in (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
 
 Then sign in and check representative content (step 10). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, `rotate-signing-key` on the copy, start, check that an access token from before the copy is refused, sign in with a password, read the channel and DM messages back.
 
@@ -592,6 +611,32 @@ docker compose run --rm wabi-server --data-dir /data --write-older-files /data/o
 ### Going back after somebody made a meeting
 
 From the version with [meetings](../features/MEETINGS.md) (January 2027) to the one before it, which has the one database too: nothing has to be changed. Stop the server in the ordinary way and start the older one. It shows no meetings and knocks for none. It leaves their tables in the database alone (`meetings` and `meeting_answers`), so the next newer version has every meeting again. Tried on 2 January 2027 on a copy of a real server, back and forward again.
+
+### Every message once
+
+*Not in `main` yet (built 31 December 2026).*
+
+The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message whose record is damaged, so that no version can read it, comes over as it is: no list shows it, as before, and `wabidb-cli check` names it. The files of the older version then stay. A server that still has a log gets both moves in one start.
+
+It needs about as much room on the disk again as the messages take. The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`). With them starts every version from before the database, and also the first one with it, which moves them in once more.
+
+### Encryption and deleted private chats in the database
+
+*Not in `main` yet (built 31 December 2026).*
+
+The version after that brings two more files into the database at its first start: `e2ee_state.json` (devices, keys and rooms of the experimental encryption) and `conversation_hidden.json` (who deleted which private chat). A damaged one stops that start and is not touched.
+
+**Before this update, look whether `e2ee_state.json` is there** when somebody uses the experimental encryption. An older version that lost it said nothing and wrote a new one when the next app came. So what the file does not say is not taken for "readable":
+
+- **The database has encrypted messages, and the file is gone:** only the owner is let in, as [above](#a-damaged-small-file). Put the file back from a backup and start again, or go on without it.
+- **The file does not name a conversation that it should name**, because an encrypted message is stored there, or because it was made since 26 September 2026 (every new one has been in the file since then): it waits for encryption again, as a new conversation does. The server's screen says how many there are. Where everybody's devices can encrypt, the app turns it on by itself, and that cannot be undone. Elsewhere people choose server-readable messages once, on their own devices. AIs and bots are silent there until everybody in the conversation has chosen. Nobody's messages are touched, but a conversation that really was encrypted can stop working on the devices that know it: they keep their old key, and the server does not take what they send. So look for a backup with the file first.
+- **The file is gone and nothing shows that there was one**, or the owner goes on without it: every DM and group waits for encryption again. That also happens where nothing was lost: a server on plain http whose private conversations are all from before 26 September 2026 may never have had the file. When `seen_files.json` is not there either, nothing tells whether a version with the file ever ran here. Then only the conversations made since that day wait, and older ones without an encrypted message stay as they are.
+- **`conversation_hidden.json` is gone:** people see the private chats again that they had deleted. Nothing in the database shows that, so the server's screen says it at this start: "That is right when nobody ever deleted a private chat for themselves." It says the same of a missing `e2ee_state.json`.
+- **A file that is put back after this start is not read any more.** The server says so at every start, and does not delete it. To use it, stop the server, put the whole data folder back as it was before the update, with that file in it, and start again.
+
+The old files, `channel_retention.json` among them, stay where they are until the server has run on ten different days since, and as long as `wabidb/before-sqlite` is there: an older version needs them. Then the server deletes them. Who had a private chat with whom, and what people deleted in that time, is still in them. If you do not need them, delete them yourself, together with `wabidb/before-sqlite` and not before.
+
+The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`): these two are among them, and what it prints says where they belong. One that the server still waits for is not among them, and the version before does not wait for it: it starts as if nothing had been in it. So put it there from a backup first.
 
 ### What changes by itself with the update of December 2026
 

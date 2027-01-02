@@ -7,6 +7,8 @@
 
 #[path = "fixtures/fake_program.rs"]
 mod fake_program;
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
 
 use std::{path::{Path, PathBuf}, sync::Arc};
 
@@ -658,6 +660,33 @@ async fn owner_can_relink_the_repo_of_a_deleted_channel() {
         call(&f, "owner", Method::POST, &uri, Some(json!({ "repoName": "old-art" }))).await;
     assert_eq!(status, StatusCode::OK, "owner could not relink a deleted channel's repo: {body}");
     assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "old-art");
+}
+
+/// Nobody is a member of a deleted room any more. Its project can still be deleted, by the
+/// owner, with every byte of it.
+#[tokio::test]
+async fn the_owner_can_delete_the_project_of_a_deleted_room() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let lore = f.state.lore_service.read().await.as_ref().unwrap().clone();
+    let tree = f.commit_log.parent().unwrap().join("lore").join(f.repo.to_string());
+    assert!(tree.is_dir());
+    f.state.wdb.delete_channel(&format!("ch_{:x}", f.repo), owner).await.unwrap();
+
+    let uri = format!("/addons/lore/repos/{}", f.repo);
+    for who in ["committer", "almost-admin"] {
+        let (status, body) = call(&f, who, Method::DELETE, &uri, None).await;
+        assert!(status.is_client_error(), "{who} deleted it: {body}");
+        assert!(tree.is_dir(), "{who}");
+    }
+    let (status, body) = call(&f, "owner", Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!tree.exists());
+    assert!(lore.get_repo(f.repo).await.is_none());
+    assert!(f.state.wdb.lore_get_repo(f.repo).await.unwrap().is_none());
+
+    let (status, body) = call(&f, "owner", Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
 /// A detached repo keeps its history on the Lore server, and nothing records
@@ -1766,8 +1795,7 @@ async fn a_private_chat_that_waits_for_encryption_takes_no_lore_files() {
         ]
     };
     let (open, waits) = (make(f.state.clone()).await, make(f.state.clone()).await);
-    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {(waits.clone()): {"mode": "pending_encryption", "createdAt": "2026-12-22T00:00:00Z", "chosenByUserId": null}}});
-    std::fs::write(f._dir.path().join("e2ee_state.json"), pending.to_string()).unwrap();
+    saved_notes::waits_for_encryption(&f.state, &waits).await;
     for (method, uri, body) in writes(&open) {
         let (status, answer) = ask(format!("Bot {key}"), method.clone(), uri.clone(), body.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "a bot, {method} {uri}: {answer}");

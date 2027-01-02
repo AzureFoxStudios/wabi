@@ -100,6 +100,66 @@ try {
 	assert.match(visit.guest, /:guest:[a-f0-9]{64}$/);
 	assert.notEqual(visit.guest, visit.member);
 	assert.equal(visit.current, true);
+	// The place is kept: what the guest wrote down here is the member's, in every shelf, and nothing of it stays behind.
+	const moved = await a.evaluate(async () => {
+		const { LocalNotebook, moveNotebook, openNotebookDatabase } = await import('/src/lib/notes/db.ts');
+		const { accountNotebook, guestNotebook } = await import('/src/lib/notes/scope.ts');
+		const { getUserNote, setUserNote } = await import('/src/lib/userNotes.ts');
+		const server = 'https://visit.test';
+		const guest = await window.scope.captureNotebookOwner();
+		const book = new LocalNotebook(guest);
+		const second = await book.create('Second', 'words');
+		const first = await book.create('First', 'see [[Second]]');
+		const pad = await book.getScratchpad();
+		await book.keepDraft({ id: 'one', noteId: first.id, baseRevision: first.revision, title: 'First', text: 'half' });
+		await setUserNote(guest, '5', 'met on Monday', 0);
+		const from = await guestNotebook(server, 41), to = accountNotebook(server, 41);
+		await moveNotebook(from, to);
+		await moveNotebook(from, to);
+		window.account(server, 41);
+		window.auth.setTemporaryGuestSession(false, server);
+		const owner = await window.scope.captureNotebookOwner();
+		const mine = new LocalNotebook(owner);
+		const db = await openNotebookDatabase();
+		const left = [];
+		for (const name of db.objectStoreNames) {
+			const rows = await new Promise((resolve) => { const all = db.transaction(name).objectStore(name).getAll(); all.onsuccess = () => resolve(all.result); });
+			if (JSON.stringify(rows).includes(from)) left.push(name);
+		}
+		return {
+			same: guest.scopeId === from && owner.scopeId === to, left,
+			titles: (await mine.list()).map((note) => note.title).sort(),
+			link: (await mine.outgoing(first.id))[0]?.targetId === second.id,
+			pad: (await mine.getScratchpad()).id === pad.id,
+			drafts: (await mine.listRecoveredDrafts()).map((draft) => draft.text),
+			about: (await getUserNote(owner, '5')).text
+		};
+	});
+	assert.deepEqual(moved, { same: true, left: [], titles: ['First', 'Scratchpad', 'Second'], link: true, pad: true, drafts: ['half'], about: 'met on Monday' });
+	// The same when the page went away before it could move them: the next one that opens the member's notebook
+	// does it. A title that is taken gets a number, and the links go along.
+	const earlier = await a.evaluate(async () => {
+		const { LocalNotebook } = await import('/src/lib/notes/db.ts');
+		const server = 'https://halfway.test';
+		window.account(server, 42);
+		await new LocalNotebook(await window.scope.captureNotebookOwner()).create('Second', 'the member’s own');
+		window.auth.clearAuthSession(server);
+		window.auth.setAuthToken('guest-token-fixture', server);
+		window.auth.setTemporaryGuestSession(true, server);
+		window.presence.currentUser.set({ id: 'halfway', dbUserId: 42, isRegistered: false });
+		const book = new LocalNotebook(await window.scope.captureNotebookOwner());
+		const second = await book.create('Second', 'words');
+		const first = await book.create('First', 'see [[Second]] and [[second|that]]');
+		return { first: first.id, second: second.id };
+	});
+	const found = await b.evaluate(async ({ first, second }) => {
+		const { LocalNotebook } = await import('/src/lib/notes/db.ts');
+		window.account('https://halfway.test', 42);
+		const mine = new LocalNotebook(await window.scope.captureNotebookOwner());
+		const notes = await mine.list();
+		return { titles: notes.map((note) => note.title).sort(), text: notes.find((note) => note.id === first)?.text, links: (await mine.outgoing(first)).map((link) => link.targetId === second) };
+	}, earlier);
+	assert.deepEqual(found, { titles: ['First', 'Second', 'Second (2)'], text: 'see [[Second (2)]] and [[Second (2)|that]]', links: [true] });
 	const offline = await a.evaluate(async () => {
 		window.server.activeServerUrl.set('https://offline.test');
 		window.presence.currentUser.set(null);

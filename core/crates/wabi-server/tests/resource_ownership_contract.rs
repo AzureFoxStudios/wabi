@@ -1,4 +1,7 @@
 //! Authored content must retain its owner across REST mutations and revocation.
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
+
 use std::{path::Path, sync::Arc};
 
 use axum::{
@@ -858,6 +861,7 @@ async fn revoked_credential_during_body_cannot_publish_even_while_member() {
         .create_album("channel", &ch, "album", author)
         .await
         .unwrap();
+    let nothing_known = saved_notes::encryption_state(&state);
     let app = create_api_router(state.clone()).with_state(state.clone());
     for (method, path, body) in [
         (
@@ -977,7 +981,7 @@ async fn revoked_credential_during_body_cannot_publish_even_while_member() {
         .await
         .unwrap()
         .is_none());
-    assert!(!dir.path().join("e2ee_state.json").exists());
+    assert_eq!(saved_notes::encryption_state(&state), nothing_known);
 }
 
 #[tokio::test]
@@ -986,20 +990,7 @@ async fn removed_member_waiting_for_encryption_policy_cannot_select_plaintext() 
     let state = server(dir.path()).await;
     let (author, member, _) = users(&state).await;
     let ch = channel(&state, &[author, member], ChannelKind::GroupDm).await;
-    // Seed the documented JSON policy sidecar; production's initializer is
-    // crate-private and must stay out of the public API just for this fixture.
-    std::fs::write(
-        std::path::Path::new(&state.config.data_dir).join("e2ee_state.json"),
-        serde_json::to_vec(&json!({
-            "devices": [], "rooms": {},
-            "newRoomPolicies": { (ch.clone()): {
-                "mode": "pending_encryption", "createdAt": "2026-10-01T00:00:00Z",
-                "chosenByUserId": null, "consentingUserIds": []
-            }}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    saved_notes::waits_for_encryption(&state, &ch).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
     let membership = state.membership_gate.write().await;
     let policy = state.retention_policy_lock.write().await;

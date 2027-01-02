@@ -120,7 +120,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 | Android app | Test build |
 | Add-ons | A few come with Wabi and can be switched on. Installing ones made by others isn't possible yet |
 
-The long list, with what was tested and how: [Project status](docs/PROJECT_STATUS.md).
+What works, where it ends and where to read on: [Project status](docs/PROJECT_STATUS.md).
 
 Much of the code is written by AI agents and checked by other AI agents. No human security expert has gone over it yet. Keep that in mind before you put a server on the open internet.
 

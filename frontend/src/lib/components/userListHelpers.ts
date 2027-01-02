@@ -291,7 +291,11 @@ export function buildUserMenuItems(ctx: BuildMenuContext): UserMenuItem[] {
 		}
 	}
 
-	if (canManageContextUserRoles() && contextMenuUser) {
+	// The server bans accounts that can sign in again. A guest's ends with their visit, and a guest has no role to change.
+	if (!isSelf && canManageRoles && contextMenuUser.dbUserId && isGuestAccount(contextMenuUser)) {
+		items.push({ id: 'role-divider', type: 'separator' });
+		items.push({ id: 'send-away', label: 'send_away.do', icon: 'settings', danger: true, onSelect: () => {} });
+	} else if (canManageContextUserRoles() && contextMenuUser) {
 		const targetRoles = getTargetRoleNames(contextMenuUser);
 		// Live role list: lore roles from the catalog plus mod for moderation.
 		// `make-role:<id>` grants, `remove-role:<id>` reverts to member — the

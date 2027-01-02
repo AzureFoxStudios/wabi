@@ -221,20 +221,21 @@ async fn whoever_does_not_see_a_room_hears_nothing_about_its_time() {
 /// the owner says that the server goes on without it, the ordinary day does hold again.
 #[tokio::test]
 async fn while_the_file_with_the_times_is_missing_no_time_is_claimed() {
-    const FILE: &str = "channel_retention.json";
+    use wabi_server::api::retention_policy::{go_on_without_old_file, OLD_FILE};
     let s = Server::start().await;
     let room = community_room(&s, ChannelKind::Text).await;
     keep(&s, s.owner, &room, "forever").await;
-    std::fs::write(s.file("seen_files.json"), json!({"seen": [FILE]}).to_string()).unwrap();
-    std::fs::remove_file(s.file(FILE)).unwrap();
+    // As an older version leaves it: the times were in a file, and the database has none.
+    s.state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
+    std::fs::write(s.file("seen_files.json"), json!({"seen": [OLD_FILE]}).to_string()).unwrap();
 
     let s = s.after_a_crash().await;
-    assert!(s.state.seen_files.waits_for(FILE));
+    assert!(s.state.seen_files.waits_for(OLD_FILE));
     let rooms = [Room { name: "kept everything", id: room, time: json!("24h") }];
     let nothing = BTreeMap::from([("kept everything", None)]);
     assert_eq!(told(&sign_in(&s, s.owner).await, &rooms), nothing);
     assert_eq!(told(&s.get("/channels", s.owner).await.1, &rooms), nothing);
 
-    s.state.seen_files.go_on_without(FILE).unwrap();
+    go_on_without_old_file(&s.state.wdb, s.dir.path().to_str().unwrap(), &s.state.seen_files).await.unwrap();
     assert_eq!(told(&sign_in(&s, s.owner).await, &rooms), wanted(&rooms));
 }

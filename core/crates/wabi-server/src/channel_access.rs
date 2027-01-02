@@ -13,6 +13,7 @@ use axum::{
     response::Response,
 };
 use serde::Deserialize;
+use tokio::sync::{oneshot, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use wabidb::{
     domain::{Channel, ChannelKind},
     engine::wabi_store::WabiStore,
@@ -28,11 +29,15 @@ use crate::{
 /// and completed eviction, including automatic bans that hold only a membership
 /// reader. Acquire after membership/credentials (and any message retention
 /// lock), before voice/group roster locks. Do not acquire recursively.
-pub fn publication_gate<'a>(state: &'a AppState, channel_id: &str) -> &'a tokio::sync::Mutex<()> {
+///
+/// Everybody takes it with `write`. Only messages that are being saved share it
+/// (`message_turn_beside_others`), so whoever has it finds every message either
+/// not begun or saved and told.
+pub fn publication_gate<'a>(state: &'a AppState, channel_id: &str) -> &'a RwLock<()> {
     gate_of(&state.channel_publication_gates, channel_id)
 }
 
-pub(crate) fn gate_of<'a>(gates: &'a [tokio::sync::Mutex<()>], channel_id: &str) -> &'a tokio::sync::Mutex<()> {
+pub(crate) fn gate_of<'a, T>(gates: &'a [T], channel_id: &str) -> &'a T {
     let mut hash = DefaultHasher::new();
     channel_id.hash(&mut hash);
     &gates[(hash.finish() % gates.len() as u64) as usize]
@@ -40,8 +45,14 @@ pub(crate) fn gate_of<'a>(gates: &'a [tokio::sync::Mutex<()>], channel_id: &str)
 
 /// Held by whoever writes text in a room, until the room was told.
 pub struct MessageTurn<'a> {
-    _publication: tokio::sync::MutexGuard<'a, ()>,
-    _message: tokio::sync::MutexGuard<'a, ()>,
+    publication: Publication<'a>,
+    /// The last message that was handed over to the database (`handed_over`).
+    last: MutexGuard<'a, Option<Before>>,
+}
+
+enum Publication<'a> {
+    Alone(#[allow(dead_code)] RwLockWriteGuard<'a, ()>),
+    Shared(#[allow(dead_code)] RwLockReadGuard<'a, ()>),
 }
 
 /// The turn of one message, edit or pin in its room: they are saved and told one after
@@ -49,13 +60,71 @@ pub struct MessageTurn<'a> {
 ///
 /// They wait among themselves, and only the first of them waits at the publication gate.
 /// The sound of a call, joining it and a mute need that gate too, and so they wait for
-/// one message at most, however many are on their way.
+/// one of them at most, however many are on their way.
 ///
 /// Whoever waited here asks again whether they may still write: a ban or a timeout can
 /// have come in between.
 pub async fn message_turn<'a>(state: &'a AppState, channel_id: &str) -> MessageTurn<'a> {
-    let _message = gate_of(&state.channel_message_gates, channel_id).lock().await;
-    MessageTurn { _publication: publication_gate(state, channel_id).lock().await, _message }
+    let last = gate_of(&state.channel_message_gates, channel_id).lock().await;
+    MessageTurn { publication: Publication::Alone(publication_gate(state, channel_id).write().await), last }
+}
+
+/// The turn of a new message that is stored. The next one of the room does not have to
+/// wait for the disk: `handed_over` lets it go on, and then both share one save. A call
+/// waits here for the messages that are being saved, not for those that wait.
+pub async fn message_turn_beside_others<'a>(state: &'a AppState, channel_id: &str) -> MessageTurn<'a> {
+    let last = gate_of(&state.channel_message_gates, channel_id).lock().await;
+    MessageTurn { publication: Publication::Shared(publication_gate(state, channel_id).read().await), last }
+}
+
+impl<'a> MessageTurn<'a> {
+    /// Call when the message has its place in the line to the database, so that
+    /// messages are saved in the order of their turns, and told in the same order.
+    pub fn handed_over(mut self) -> Place<'a> {
+        let (told, after) = oneshot::channel();
+        let before = self.last.replace(Before(after));
+        let alone = matches!(self.publication, Publication::Alone(_));
+        Place { before, told: Some(told), _publication: self.publication, _turn: alone.then_some(self.last) }
+    }
+}
+
+/// Answers when a message was told, or never will be. One that left without waiting
+/// for its turn says for whom it should have waited.
+pub(crate) struct Before(oneshot::Receiver<Option<Before>>);
+
+/// The place of a message among those of its room, from the hand-over until it is told.
+pub struct Place<'a> {
+    before: Option<Before>,
+    told: Option<oneshot::Sender<Option<Before>>>,
+    _publication: Publication<'a>,
+    _turn: Option<MutexGuard<'a, Option<Before>>>,
+}
+
+impl Place<'_> {
+    /// Wait until every message before this one was told.
+    pub async fn comes(&mut self) {
+        while let Some(Before(told)) = &mut self.before {
+            let earlier = told.await.ok().flatten();
+            self.before = earlier;
+        }
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        // Those that were told by now are left out, or a room in which nothing can be
+        // saved would keep all its failed messages in one long row.
+        while let Some(Before(told)) = &mut self.before {
+            match told.try_recv() {
+                Ok(earlier) => self.before = earlier,
+                Err(oneshot::error::TryRecvError::Closed) => self.before = None,
+                Err(oneshot::error::TryRecvError::Empty) => break,
+            }
+        }
+        if let Some(told) = self.told.take() {
+            let _ = told.send(self.before.take());
+        }
+    }
 }
 
 pub fn is_conversation(kind: ChannelKind) -> bool {
@@ -123,8 +192,8 @@ pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id
     }
 }
 
-/// True while `user_id` has this DM deleted (`conversation_hidden`). It reads
-/// memory only. When the marks cannot be read, no DM is open to anyone.
+/// True while `user_id` has this DM deleted (`conversation_hidden`). When the
+/// marks cannot be read, no DM is open to anyone.
 pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
     if channel.channel_kind != ChannelKind::Dm {
         return Ok(false);
@@ -132,7 +201,7 @@ pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Resul
     state.conversation_hidden.is_deleted(&channel.channel_id, user_id).map_err(marks_unreadable)
 }
 
-pub(crate) fn marks_unreadable(error: crate::sidecar_store::SidecarError) -> AppError {
+pub(crate) fn marks_unreadable(error: wabidb::error::WabiError) -> AppError {
     AppError::Internal(format!("Deleted chats could not be checked: {error}"))
 }
 
@@ -991,6 +1060,41 @@ pub async fn require_channel_with_read_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message that could not be saved leaves without having waited for those before it.
+    #[tokio::test]
+    async fn nobody_is_told_of_a_message_before_the_earlier_ones() {
+        let (gate, line) = (RwLock::new(()), tokio::sync::Mutex::new(None));
+        let hand_over = || async {
+            let last = line.lock().await;
+            MessageTurn { publication: Publication::Shared(gate.read().await), last }.handed_over()
+        };
+        let mut first = hand_over().await;
+        let failed = [hand_over().await, hand_over().await];
+        let mut last = hand_over().await;
+        drop(failed);
+        assert!(futures::poll!(Box::pin(last.comes())).is_pending());
+        // Whoever takes the gate alone waits for all of them.
+        assert!(gate.try_write().is_err());
+        first.comes().await;
+        drop(first);
+        last.comes().await;
+        drop(last);
+        assert!(gate.try_write().is_ok());
+
+        let slow = hand_over().await;
+        for _ in 0..1000 {
+            drop(hand_over().await);
+        }
+        let mut waits = 0;
+        let mut before = line.lock().await.take();
+        while let Some(Before(mut told)) = before.take() {
+            waits += 1;
+            before = told.try_recv().ok().flatten();
+        }
+        assert_eq!(waits, 2, "the last failed one and the slow one, not a thousand");
+        drop(slow);
+    }
 
     #[test]
     fn group_ownership_prefers_explicit_owner_then_persisted_join_order() {

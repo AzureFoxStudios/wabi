@@ -40,7 +40,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 ## 2. The database file
 
-- `application_id` is `0x57414249` ("WABI"), `user_version` is the layout, now **1**.
+- `application_id` is `0x57414249` ("WABI"), `user_version` is the layout, now **3**.
   A file of another program or of a newer layout is refused, and not one byte of it
   changed (test: `tests::store_flow::a_file_this_build_cannot_use_is_refused_and_not_touched`).
 - Write-ahead log, `synchronous = FULL`: an answered change is on the disk.
@@ -55,20 +55,50 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 | Table | Key | What it holds |
 |---|---|---|
 | `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_with_doubt` (what may have been missing then), `older_files_put_away`, `older_files_days` (the days on which the server ran since), and after a full disk `tried`. |
-| `messages` | room and message id | The latest version of each message. |
-| `message_versions` | room, time, number of the change, message id | The same messages in the order they were written. An edit or a delete replaces the row, so no old text stays. |
+| `messages` | row number | Every message, once: its id, who wrote it, when, the text, when it is over (`expires`; empty for one that stays), and in `rest`, as JSON, what only some messages have (files, what it answers, a GIF). An edit replaces the text. |
+| `message_rooms` | number | The rooms that ever had a message, each with its number. |
+| `deleted_messages` | message id | A line for each message that is gone: which, whose, when it was written, when it went and why. Nothing that anybody wrote. Lines of messages whose time was over go after 30 days. |
 | `channels` | room id | The room, as JSON. |
 | `channel_members` | room id and account | Who is in a room. |
 | `channel_membership_versions` | room id | The number of the last change of its members. |
 | `module_events` | – | Events of domain modules ([DOMAIN_MODULES.md](DOMAIN_MODULES.md)). Only when a server has some. |
+| `server_notes` | list and name | Small documents that only the server understands, as JSON: the devices, keys and rooms of the experimental encryption, and who deleted which direct chat (`projections/server_notes.rs` names the lists). |
+| `deleted_rooms` | room id | A line for each room that somebody deleted: when, by whom, in which change, and how many messages it held. No name and no text. It stays, so that nothing is written into such a room again. |
+| `rooms_to_erase` | room id | Deleted rooms of which something may still be stored. No value. |
 | every other one | `k` | A projection's table: keys and values as bytes, `k` and `v`. It is made when something is stored in it for the first time. |
+
+The row number of a message is the number of its room and, below that, a running number in
+the room, in the order in which messages were saved. So a page of a room is a few rows next
+to each other. No such number is given twice (test:
+`store::messages::tests::a_room_counts_its_messages_and_never_gives_a_number_twice`). A
+message id of the usual form (`msg_` and 32 hex digits) is stored as its 16 bytes.
+Messages from layout 1 come in the order of their time. Of those with the same microsecond the
+one that was saved last comes last, where layout 1 went by their random ids.
 
 The tables with long rows (`LONG_ROWS` in `schema.rs`) have row numbers and a separate
 tree of keys; the others are `WITHOUT ROWID`.
 
 A change of the layout: raise `SCHEMA_VERSION`, bring files of the layout before up to
 it in one transaction at the start, and keep a file of that layout as a fixture. A
-folder that has been brought up cannot go back to the older build.
+folder that has been brought up cannot go back to the older build, except over the files
+of §5.
+
+**Layout 1** had every message twice, as a record in postcard: by its id, and by room and
+time. The first start of a newer build writes the messages anew, compares each one, and
+only then drops the old tables, all in one transaction (`import/old_messages.rs`; tests:
+`import::tests::messages_of_the_first_layout_get_the_new_form_at_the_next_start`,
+`import::tests::a_message_that_cannot_be_read_gets_the_new_form_and_goes_back_as_it_was`,
+`import::tests::a_power_cut_while_messages_get_their_new_form_loses_nothing`). How long each
+room keeps its messages was in a file beside the database until then
+([MESSAGE_RETENTION.md](../features/MESSAGE_RETENTION.md#the-file-of-older-versions)).
+
+**Layout 2** had no `server_notes`. What is in it was in `e2ee_state.json` and
+`conversation_hidden.json`, beside the database. The first start of a newer build brings
+them in, once, each file in one change (`moved_files.rs` in the server). Until then every
+question about such a list gets an error, never "there is none" (tests:
+`projections::server_notes::tests`, `moved_files_contract` in the server). To move another
+file the same way: name its lists there, raise `SCHEMA_VERSION`, so that no older build
+opens a database it would read without them, and add the file to `moved_files.rs`.
 
 ## 3. Numbers
 
@@ -82,8 +112,8 @@ those (`WabiDbConfig::numbers_in_use`).
 
 ## 4. Records
 
-What a row holds is a record in [postcard](https://docs.rs/postcard) (some are JSON).
-The older ones have no version; every type has had one since November 2026.
+What a row with a key and a value holds is a record in [postcard](https://docs.rs/postcard)
+(some are JSON). The older ones have no version; every type has had one since November 2026.
 
 ### 4.1 The version of a record
 
@@ -121,7 +151,7 @@ so most rows stay as they were:
 
 | Type | Version | What it adds |
 |---|---|---|
-| message (`MESG`) | 2 | the pin, the message it answers, the addresses of GIFs and emoji, marked references |
+| message (`MESG`), only in layout 1 and in folders with a log | 2 | the pin, the message it answers, the addresses of GIFs and emoji, marked references |
 | album item (`ALIT`) | 2 | the account that added it |
 | album item | 3 | that the picture is a spoiler |
 
@@ -143,6 +173,10 @@ what they were (tests in `import::tests`:
 
 That version had three things: the log, messages, channels and members in
 `projections/read-model.sqlite3`, and all other tables in `projections/snapshot.json`.
+
+The new file gets the tables of layout 1 first, which were the ones of that version
+(`import/layout_one`). The last step turns them into the ones of §2, in the same way as in every
+database of that layout. So a later layout changes neither what is told here nor its tests.
 
 **When the log has every change, everything comes from it.** That is so when its index names
 all of them, from the first to the last one that any of the files knows, when none was left out

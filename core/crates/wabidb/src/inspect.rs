@@ -6,8 +6,9 @@
 
 use crate::error::{Result, WabiError};
 use crate::import;
+use crate::projections::messages;
 use crate::projections::records::record_of;
-use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
+use crate::store::{self, messages as rows_of_messages, rows, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -57,6 +58,30 @@ pub fn contents(data_dir: &Path) -> Result<Contents> {
     })
 }
 
+/// What rooms that were deleted by an older version left behind, because it took only the
+/// room off the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftBehind {
+    pub rooms: u64,
+    pub messages: u64,
+}
+
+/// Counts the messages that nobody can reach any more. Those of a room that is being
+/// erased right now are among them.
+pub fn left_behind(data_dir: &Path) -> Result<LeftBehind> {
+    look(data_dir, |sql| {
+        let mut left = LeftBehind::default();
+        for (room, span) in rows_of_messages::rooms(sql)? {
+            if rows::get(sql, rows::Table::Channels, room.as_bytes())?.is_none() {
+                let messages = rows_of_messages::count(sql, span)?;
+                left.rooms += u64::from(messages > 0);
+                left.messages += messages;
+            }
+        }
+        Ok(left)
+    })
+}
+
 /// What is wrong with the database: every page and every index is looked at, and
 /// what a start needs to know. Nothing in the list: it is sound.
 pub fn problems(data_dir: &Path) -> Result<Vec<String>> {
@@ -91,13 +116,21 @@ pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
 /// How many of each table, and the first of them.
 pub(crate) fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
     let mut found = BTreeMap::new();
+    let mut note = |table: &str, which: String, error: WabiError| {
+        found.entry(table.to_owned()).or_insert_with(|| (0, format!("{which}: {error}"))).0 += 1;
+    };
     store::each_row(sql, |table, key, value| {
         if let Some(Err(error)) = record_of(table, key, value) {
-            let first = || (0, format!("{}: {error}", key.escape_ascii()));
-            found.entry(table.to_owned()).or_insert_with(first).0 += 1;
+            note(table, key.escape_ascii().to_string(), error);
         }
         Ok(())
     })?;
+    let cannot = |id, error| note("messages", id, error);
+    if schema::layout_of(sql)? == 1 {
+        import::old_messages::unreadable(sql, cannot)?;
+    } else {
+        messages::unreadable(sql, cannot)?;
+    }
     Ok(found)
 }
 
@@ -143,10 +176,23 @@ pub fn root_key_fits(data_dir: &Path, root_key: &[u8; 32]) -> Result<Option<bool
     Ok(known.map(|known| known == crate::fingerprint::root_key_name(root_key)))
 }
 
-/// Whether the next start brings the data of an older version into the database.
-/// That takes a while when there is much of it.
-pub fn moves_at_the_next_start(data_dir: &Path) -> bool {
-    !has_database(data_dir) && import::has_older_files(data_dir)
+/// What the next start does with the data of an older version, once, before anybody gets
+/// an answer. It takes a while when there is much of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComesFirst {
+    /// Its files move into one database.
+    TheMove,
+    /// The messages in the database get another form.
+    NewMessages,
+}
+
+/// `None` also when something is wrong with the database: the start says what.
+pub fn comes_first(data_dir: &Path) -> Option<ComesFirst> {
+    if !has_database(data_dir) {
+        return import::has_older_files(data_dir).then_some(ComesFirst::TheMove);
+    }
+    let layout = store::look_at_rest(&store::path_in(data_dir), schema::layout_of).ok()?;
+    (layout == 1).then_some(ComesFirst::NewMessages)
 }
 
 /// Why a start on this folder is refused before anything else is looked at: it
@@ -224,16 +270,15 @@ fn there(data_dir: &Path) -> Result<std::path::PathBuf> {
 mod tests {
     use super::*;
     use crate::projections::message_lookup::tests::record;
-    use crate::projections::messages::{encode_record, MessagesProjection};
-    use crate::tests::{command, event, open};
+    use crate::projections::messages::{created, MessagesProjection};
+    use crate::tests::{command, open};
 
     #[tokio::test]
     async fn a_running_server_can_be_looked_at_and_copied() {
         let dir = tempfile::tempdir().unwrap();
         let engine = open(dir.path()).await;
         for id in ["m-1", "m-2"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         assert_eq!(problems(dir.path()).unwrap(), Vec::<String>::new());
         let found = contents(dir.path()).unwrap();
@@ -268,8 +313,7 @@ mod tests {
         let engine = open(dir.path()).await;
         let began = now();
         for id in ["m-1", "m-2", "m-3"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         let content = engine.projection_state().content_fingerprint().unwrap();
         drop(engine);
@@ -292,8 +336,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = std::sync::Arc::new(open(dir.path()).await);
         for id in ["m-1", "m-2"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         let copy = engine.temporary_copy().await.unwrap();
         let path = copy.path().to_owned();
@@ -328,7 +371,7 @@ mod tests {
         let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let engine = open(dir.path()).await;
         for id in ["m-1", "m-2"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
+            let sent = created(&record("ch_a", id));
             engine.run_command(command(vec![sent])).await.unwrap();
         }
         let look = |copy: &str| {
@@ -384,7 +427,7 @@ mod tests {
             if looks.get() == 1 {
                 let run = || {
                     tokio::runtime::Runtime::new().unwrap().block_on(async {
-                        let sent = event("message_created", "ch_a", encode_record(&record("ch_a", "m-1")));
+                        let sent = created(&record("ch_a", "m-1"));
                         open(dir.path()).await.run_command(command(vec![sent])).await.unwrap();
                     })
                 };
@@ -425,8 +468,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = open(dir.path()).await;
         for id in 0..200 {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", &format!("m-{id}"))));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", &format!("m-{id}")))])).await.unwrap();
         }
         drop(engine);
         let path = store::path_in(dir.path());

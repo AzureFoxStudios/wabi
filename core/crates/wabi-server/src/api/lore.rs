@@ -12,6 +12,7 @@ use tracing::{info, warn};
 use super::lore_auth::{
     LoreProbeUser, LoreReadUser, LoreWriteUser, OptionalLoreReadUser, TokenScope,
 };
+use super::lore_room::LoreRoom;
 use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -120,10 +121,13 @@ struct TemporaryFileStream {
 /// Stream an upload body into a private temporary file, hashing as it goes.
 /// Returns `None` the moment more than `max_bytes` arrive; dropping the
 /// temporary removes the partial file. Otherwise returns the file and the
-/// content etag (same value as `wabi_lore::etag_for_bytes`).
+/// content etag (same value as `wabi_lore::etag_for_bytes`). `room` is asked while it
+/// arrives. An archive does not go into the project itself, what is in it does.
 async fn private_upload_source(
     body: axum::body::Body,
     max_bytes: u64,
+    room: &mut LoreRoom,
+    goes_in_as_it_is: bool,
 ) -> Result<Option<(tempfile::NamedTempFile, String)>> {
     use futures::StreamExt;
     use sha2::{Digest, Sha256};
@@ -149,11 +153,21 @@ async fn private_upload_source(
         if written > max_bytes {
             return Ok(None);
         }
+        if goes_in_as_it_is { room.count(chunk.len() as u64); }
+        room.arrives(chunk.len() as u64).await?;
         hasher.update(&chunk);
         writer.write_all(&chunk).await?;
     }
     writer.flush().await?;
     Ok(Some((temporary, hex::encode(hasher.finalize()))))
+}
+
+/// How many bytes the sender says will come, 0 when nobody said. Asked of the header, because the
+/// body was wrapped on its way here and does not know it any more.
+fn announced(headers: &axum::http::HeaderMap) -> u64 {
+    headers.get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|said| said.to_str().ok()?.parse().ok())
+        .unwrap_or(0)
 }
 
 fn blob_too_large_response(max_bytes: u64) -> axum::response::Response {
@@ -291,6 +305,13 @@ async fn record_lore_commit_and_change(
     out
 }
 
+/// Whether the project's room was deleted. What changes in the project then is written down
+/// nowhere: the delete erased that list, and nobody could read it.
+fn its_room_was_deleted(state: &AppState, channel_id: i64) -> bool {
+    use wabidb::projections::deleted_rooms;
+    deleted_rooms::get(state.wdb.engine().projection_state(), &format!("ch_{channel_id:x}")).is_ok_and(|room| room.is_some())
+}
+
 /// Up to this many files each stand in the feed by name. More are one line, as a snapshot is:
 /// each line is a write of its own.
 const NAMED_IN_FEED: usize = 500;
@@ -299,6 +320,10 @@ const NAMED_IN_FEED: usize = 500;
 /// left out: the server may have been ended in the middle of this. A line that cannot be read
 /// counts as missing: nobody learns of the change from it, and a line too many does no harm.
 async fn record_set(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64, repo_name: &str, set: wabi_lore::RecordedSet) -> u64 {
+    if its_room_was_deleted(state, channel_id) {
+        if let Err(error) = lore.end_set(channel_id) { warn!(channel_id, %error, "a finished Lore change could not be struck off"); }
+        return 0;
+    }
     let mut lines: Vec<(&str, &str, Option<&str>)> = set.files.iter().map(|(path, etag)| (path.as_str(), "upload", Some(etag.as_str())))
         .chain(set.removals.iter().map(|path| (path.as_str(), "delete", None))).collect();
     if lines.len() > NAMED_IN_FEED { lines = vec![("*snapshot", "snapshot", None)]; }
@@ -352,7 +377,7 @@ pub(crate) async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::L
         let known = recorded.iter().rev()
             .find(|known| known.path == change.path)
             .is_some_and(|known| known.action == action && known.etag == change.sha256 && (revision.is_empty() || known.revision == revision));
-        if known {
+        if known || its_room_was_deleted(state, channel_id) {
             lore.end_change(channel_id, &change.id).await;
             continue;
         }
@@ -1145,6 +1170,8 @@ async fn get_repo(
 /// - `delete` (default): remove the working tree AND every byte — permanent.
 /// - `detach`: unlink the channel binding only; files/history stay on disk
 ///   under the lore data dir so the space can be re-linked later.
+///
+/// The project of a room that was deleted is the owner's and the admins' to delete.
 #[derive(Deserialize)]
 struct DeleteRepoQuery {
     mode: Option<String>,
@@ -1163,7 +1190,14 @@ async fn delete_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            let without_room = state.wdb.get_channel(&format!("ch_{channel_id:x}")).await?.is_none();
+            if without_room && (state.is_owner(auth.user_id).await || state.is_admin(auth.user_id).await) {
+                // The room was deleted and its project left behind. Nobody is a member there any
+                // more, so whoever may link it again may also clear it away.
+                crate::auth_extractor::ensure_active_principal(&state, auth.user_id).await?;
+            } else {
+                ensure_channel_contributor(&state, channel_id, &auth).await?;
+            }
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
@@ -1176,6 +1210,9 @@ async fn delete_repo(
                 Some(record) => Some(record.created_by),
                 None => lore.get_repo(channel_id).await.map(|repo| repo.created_by),
             };
+            if without_room && created_by.is_none() {
+                return Err(AppError::NotFound("No Lore repo for this channel".into()));
+            }
             if let Some(created_by) = created_by {
                 if lore_rank_refuses(&state, auth.user_id, created_by).await {
                     return Err(AppError::Forbidden(
@@ -1524,13 +1561,7 @@ async fn promote_from_message(
         // Lore. Reject up front so a Live room never reports a failed request
         // after the external promotion has already succeeded.
         let _retention_guard = state.retention_policy_lock.read().await;
-        if state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&message.channel_id)
-            .is_some_and(|label| label == "live")
-        {
+        if state.wdb.room_is_live(&message.channel_id)? {
             return Err(AppError::BadRequest(
                 "Lore promotion is unavailable in Live rooms because it stores a chat announcement"
                     .into(),
@@ -1655,6 +1686,7 @@ async fn promote_from_message(
     if filename.contains('/')
         || filename.contains('\\')
         || state.upload_registry.is_revoked(&filename).await
+        || state.upload_registry.is_lost(&filename).await
     {
         return Err(AppError::NotFound(format!(
             "Attachment {} is no longer available",
@@ -1691,6 +1723,9 @@ async fn promote_from_message(
         )
     });
     rights.let_go();
+    let mut room = LoreRoom::new(&lore);
+    room.count(tokio::fs::metadata(&local_path).await?.len());
+    room.still_fits().await?;
     finish_earlier_changes(&state, &lore, repo_channel_id).await;
     let sha256 = {
         let path = local_path.clone();
@@ -1764,14 +1799,10 @@ async fn promote_from_message(
         && crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
             .await
             .is_ok();
-    let announcement_posted = may_post && !state
-        .channel_auto_delete_label
-        .read()
-        .await
-        .get(&message.channel_id)
-        .is_some_and(|label| label == "live")
+    let announcement_posted = may_post
+        && !state.wdb.room_is_live(&message.channel_id)?
         && !crate::api::e2ee::room_blocks_server_content(
-            &state.config.data_dir,
+            &state,
             &message.channel_id,
         )?;
     if announcement_posted {
@@ -2111,6 +2142,10 @@ async fn snapshot(
             check_commit_message(&payload.message)?;
             rights.let_go();
             finish_earlier_changes(&state, &lore, channel_id).await;
+            // The files lie in the project already. Their version is what comes.
+            let mut room = LoreRoom::new(&lore);
+            room.count_staged(lore.staged_bytes(channel_id).await?);
+            room.still_fits().await?;
             let revision = lore
                 .commit_staged(channel_id, &payload.message, auth.user_id)
                 .await?;
@@ -2177,9 +2212,10 @@ const SET_FILES_AT_MOST: usize = 20_000;
 const SET_SIZES_AT_MOST: u64 = 4;
 
 /// Unpacks the files into a private folder. `None`: a file, or all of them, are too large.
-fn unpack_set(archive: std::fs::File, max_bytes: u64) -> Result<Option<(ChangeSetHead, tempfile::TempDir, Vec<wabi_lore::SetFile>)>> {
+fn unpack_set(archive: std::fs::File, max_bytes: u64, room: &mut LoreRoom) -> Result<Option<(ChangeSetHead, tempfile::TempDir, Vec<wabi_lore::SetFile>)>> {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
+    room.look_afresh();
     let bad = |what: String| AppError::BadRequest(format!("The change cannot be read: {what}"));
     let mut archive = zip::ZipArchive::new(archive).map_err(|error| bad(error.to_string()))?;
     if archive.len() > SET_FILES_AT_MOST { return Err(bad(format!("more than {SET_FILES_AT_MOST} files"))); }
@@ -2206,6 +2242,9 @@ fn unpack_set(archive: std::fs::File, max_bytes: u64) -> Result<Option<(ChangeSe
             size += read as u64;
             together += read as u64;
             if size > max_bytes || together > max_bytes.saturating_mul(SET_SIZES_AT_MOST) { return Ok(None); }
+            // This runs on a thread of its own, where waiting holds up nobody.
+            room.count(read as u64);
+            tokio::runtime::Handle::current().block_on(room.arrives(read as u64))?;
             hasher.update(&buffer[..read]);
             out.write_all(&buffer[..read])?;
         }
@@ -2238,6 +2277,7 @@ async fn change_set(
     LoreWriteUser(auth): LoreWriteUser,
     time: Waiting,
     Path(channel_id): Path<i64>,
+    headers: axum::http::HeaderMap,
     body: axum::body::Body,
 ) -> Result<axum::response::Response> {
     let place = place(&state, &UPLOADS, auth.user_id, &time).await;
@@ -2250,11 +2290,15 @@ async fn change_set(
     };
     let Some(lore) = precheck else { return Ok(mirror_read_only_response()) };
     let max_bytes = lore.blob_max_size_bytes();
-    let Some((packed, _)) = private_upload_source(body, max_bytes).await? else { return Ok(blob_too_large_response(max_bytes)) };
+    let said = announced(&headers);
+    if said > max_bytes { return Ok(blob_too_large_response(max_bytes)); }
+    let mut room = LoreRoom::for_archive(&lore, said).await?;
+    let Some((packed, _)) = private_upload_source(body, max_bytes, &mut room, false).await? else { return Ok(blob_too_large_response(max_bytes)) };
     // From here the sender only waits for this server and its disk.
     time.0.give(time.0.step * 20);
     let archive = packed.reopen()?;
-    let unpacked = tokio::task::spawn_blocking(move || unpack_set(archive, max_bytes)).await.map_err(|_| AppError::Internal("Unpacking stopped".into()))??;
+    let (unpacked, room) = tokio::task::spawn_blocking(move || unpack_set(archive, max_bytes, &mut room).map(|unpacked| (unpacked, room)))
+        .await.map_err(|_| AppError::Internal("Unpacking stopped".into()))??;
     drop(packed);
     let Some((head, folder, files)) = unpacked else { return Ok(blob_too_large_response(max_bytes)) };
     check_commit_message(&head.message)?;
@@ -2275,8 +2319,9 @@ async fn change_set(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
-            let (_place, _folder) = (place, folder);
+            let (_place, _folder, room) = (place, folder, room);
             let Some(lore) = admit_change_set(&state, &auth, channel_id, Some(&head)).await? else { return Ok(mirror_read_only_response()) };
+            room.still_fits().await?;
             rights.let_go();
             finish_earlier_changes(&state, &lore, channel_id).await;
             let expected = head.expect.into_iter().map(|(path, etag)| (path, normalize_etag_header(&etag))).collect();
@@ -2345,6 +2390,7 @@ async fn build_repo_zip(
         if file.status == "deleted" {
             continue;
         }
+        if file.size > 0 { crate::upload_limits::require_room(temporary.path(), file.size).await?; }
         let mut source = match lore.open_content_file(channel_id, &file.path, None).await {
             Ok(source) => source,
             Err(error) => {
@@ -2801,7 +2847,10 @@ async fn upload_file(
     // Enforce the configured per-file size cap (WABI_LORE_MAX_BLOB_MB) while
     // streaming into the private temporary file.
     let max_bytes = lore.blob_max_size_bytes();
-    let Some((temporary, etag)) = private_upload_source(body, max_bytes).await? else {
+    let said = announced(&headers);
+    if said > max_bytes { return Ok(blob_too_large_response(max_bytes)); }
+    let mut room = LoreRoom::for_file(&lore, said).await?;
+    let Some((temporary, etag)) = private_upload_source(body, max_bytes, &mut room, true).await? else {
         return Ok(blob_too_large_response(max_bytes));
     };
 
@@ -2809,11 +2858,12 @@ async fn upload_file(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
-            let _place = place;
+            let (_place, room) = (place, room);
             let Some(lore) = admit_file_upload(&state, &auth, channel_id, &repo_path).await?
             else {
                 return Ok(mirror_read_only_response());
             };
+            room.still_fits().await?;
 
             rights.let_go();
             finish_earlier_changes(&state, &lore, channel_id).await;
@@ -3086,6 +3136,7 @@ async fn upload_recording(
     auth: AuthUser,
     time: Waiting,
     Query(query): Query<UploadRecordingQuery>,
+    headers: axum::http::HeaderMap,
     body: axum::body::Body,
 ) -> Result<axum::response::Response> {
     let operation_state = state.clone();
@@ -3113,19 +3164,23 @@ async fn upload_recording(
     };
 
     let max_bytes = lore.blob_max_size_bytes();
-    let Some((temporary, etag)) = private_upload_source(body, max_bytes).await? else {
+    let said = announced(&headers);
+    if said > max_bytes { return Ok(blob_too_large_response(max_bytes)); }
+    let mut room = LoreRoom::for_file(&lore, said).await?;
+    let Some((temporary, etag)) = private_upload_source(body, max_bytes, &mut room, true).await? else {
         return Ok(blob_too_large_response(max_bytes));
     };
 
     let admission = admit_change(&state, &auth, &time).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
-            let _place = place;
+            let (_place, room) = (place, room);
             let Some((lore, lore_channel_id)) =
                 admit_recording_upload(&state, &auth, &filename).await?
             else {
                 return Ok(mirror_read_only_response());
             };
+            room.still_fits().await?;
 
             recordings_room_is_as_seen(&state, &lore, lore_channel_id, query.as_seen.as_deref()).await?;
             let repo_path = format!("recordings/{filename}");
@@ -3365,7 +3420,12 @@ async fn download_file(
         Snapshot(tempfile::NamedTempFile, tokio::fs::File),
         Handle(wabi_lore::DownloadContent),
     }
-    let (source, file_size, etag) = if headers.contains_key(axum::http::header::RANGE) {
+    // Without room for that copy the file is read as for a range. A full disk stays readable.
+    let from_handle = headers.contains_key(axum::http::header::RANGE) || {
+        let file = lore.open_content_file(channel_id, &path, query.revision.as_deref()).await.map_err(content_read_error)?;
+        crate::upload_limits::require_room(&std::env::temp_dir(), file.metadata()?.len()).await.is_err()
+    };
+    let (source, file_size, etag) = if from_handle {
         let content = lore
             .open_content_for_download(channel_id, &path, query.revision.as_deref())
             .await

@@ -21,10 +21,7 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    projections::{
-        handler::{DurableEvent, Projection},
-        messages::{encode_record, MessagesProjection},
-    },
+    projections::messages::{self, MessagesProjection},
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -449,16 +446,148 @@ fn database_files(data: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The messages of a busy room share a save. Nobody may notice: every open app gets each
+/// of them once and in the stored order, also one that opens the room in the middle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_room_shows_everybody_the_stored_order() {
+    use wabi_server::channel_access::{message_turn_beside_others, publication_gate};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut reader = Client::connect(&app, &token(&state, recipient_id)).await;
+    reader.join_channel(&channel).await;
+    let mut late = Client::connect(&app, &token(&state, recipient_id)).await;
+    let mut senders = Vec::new();
+    for _ in 0..4 {
+        senders.push(Client::connect(&app, &token(&state, sender_id)).await);
+    }
+    let send = |numbers: std::ops::Range<usize>| {
+        futures::future::join_all(numbers.map(|n| {
+            let text = format!("message {n}");
+            senders[n % 4].emit("message", json!({"channelId": channel, "text": text, "clientMessageId": text}))
+        }))
+    };
+
+    let slow_disk = state.wdb.engine().hold_changes().await;
+    send(0..20).await;
+    let gate = publication_gate(&state, &channel);
+    socket_connect::within_connect_deadline(async {
+        while gate.try_write().is_ok() {
+            tokio::task::yield_now().await;
+        }
+        // One of them is waiting for the disk, and the next one does not wait for it.
+        drop(message_turn_beside_others(&state, &channel).await);
+    })
+    .await;
+    late.emit("join-channel", json!(channel)).await;
+    send(20..40).await;
+    assert!(state.wdb.list_messages_typed(&channel, 100).await.unwrap().is_empty());
+    drop(slow_disk);
+
+    let mut seen = Vec::new();
+    while seen.len() < 40 {
+        seen.push(reader.event("message").await["message"]["id"].clone());
+    }
+    let mut seen_late: Vec<Value> = late.event("channel-messages").await["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect();
+    while seen_late.len() < 40 {
+        seen_late.push(late.event("message").await["message"]["id"].clone());
+    }
+    let stored = state.wdb.list_messages_typed(&channel, 100).await.unwrap();
+    let ids: Vec<Value> = stored.iter().map(|message| json!(message.message_id)).collect();
+    assert_eq!(ids.len(), 40);
+    assert_eq!(seen, ids, "who had the room open");
+    assert_eq!(seen_late, ids, "who opened it in the middle");
+    assert!(stored.is_sorted_by_key(|message| message.created_at_micros));
+    reader.assert_no_delivery().await;
+    late.assert_no_delivery().await;
+}
+
+/// A message is stored a moment before the room is told of it. Who reacts to it in that
+/// moment is told of after it: an app drops a reaction to a message it does not have.
+#[tokio::test]
+async fn a_reaction_is_told_after_its_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    recipient.join_channel(&channel).await;
+
+    // One before it is still on its way to the room.
+    let earlier = wabi_server::channel_access::message_turn_beside_others(&state, &channel).await.handed_over();
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"1","text":"hello"})).await;
+    let id = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_owned();
+    let reaction = json!({"channelId":channel,"messageId":id,"emojiId":"1F44D"});
+    sender.emit("add-emoji-reaction", reaction.clone()).await;
+    socket_connect::within_connect_deadline(async {
+        while state.wdb.list_reactions(&id).await.unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    recipient.assert_no_delivery().await;
+    drop(earlier);
+    let news = ["message", "emoji-reaction-added", "emoji-reaction-removed"];
+    assert_eq!(recipient.event_one_of(&news).await.0, "message");
+    assert_eq!(recipient.event_one_of(&news).await.0, "emoji-reaction-added");
+    sender.emit("remove-emoji-reaction", reaction).await;
+    assert_eq!(recipient.event_one_of(&news).await.0, "emoji-reaction-removed");
+}
+
+/// The list of reports cannot be saved just now. The message is stored, so the room gets it,
+/// and nobody hears that they should send it again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_marked_message_reaches_the_room_when_its_report_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            {"id":"flagged","enabled":true,"name":"flagged","pattern":"flagword","match":"contains",
+             "caseSensitive":false,"action":"flag","timeoutMinutes":null,"reason":null}
+        ]}})
+        .to_string(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+
+    let nothing_new_in_it = |yes: bool| {
+        let mode = if yes { 0o555 } else { 0o755 };
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    nothing_new_in_it(true);
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"1","text":"a flagword"})).await;
+    let (said, sent) = sender.event_one_of(&["message-accepted", "message-error"]).await;
+    assert_eq!(said, "message-accepted", "{sent}");
+    assert_eq!(recipient.event("message").await["message"]["id"], sent["messageId"]);
+    let edit = json!({"channelId":channel,"messageId":sent["messageId"],"newText":"another flagword"});
+    sender.emit("edit-message", edit).await;
+    let (said, answer) = sender.event_one_of(&["message-edited", "edit-error"]).await;
+    assert_eq!(said, "message-edited", "{answer}");
+    assert_eq!(recipient.event("message-edited").await["newText"], "another flagword");
+    nothing_new_in_it(false);
+}
+
 #[tokio::test]
 async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (sender_id, recipient_id, channel) = seed(&state).await;
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(channel.clone(), "live".into());
+    state.wdb.set_keep_time(&channel, "live", &[], 1).await.unwrap();
     let app = router(&state);
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
@@ -649,13 +778,7 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
     let mut twin = MessagesProjection::get_message(&state.wdb.engine().projection_state(), &room, &id).unwrap().unwrap();
     twin.channel_id = other.clone();
     twin.encrypted_body_ref = "its twin".into();
-    let created = DurableEvent {
-        commit_seq: state.wdb.engine().applied_commit_seq(),
-        stream_id: other.clone(),
-        event_type: "message_created".into(),
-        payload: encode_record(&twin),
-    };
-    state.wdb.engine().change_tables(move |tables| MessagesProjection.apply(&created, tables)).await.unwrap();
+    state.wdb.engine().change_tables(move |tables| messages::insert_twin_for_tests(tables, twin)).await.unwrap();
     assert!(state.wdb.get_message_typed(&id).await.is_err());
 
     for (message, code, error) in [
@@ -761,11 +884,7 @@ async fn http_send_refuses_a_channel_muted_member_without_writing() {
         .is_empty());
 
     // The live-session buffer is refused too, without a durable write.
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(channel.clone(), "live".into());
+    state.wdb.set_keep_time(&channel, "live", &[], 1).await.unwrap();
     assert_eq!(
         post(&app, &token(&state, recipient_id), &channel, "live leak").await,
         StatusCode::FORBIDDEN
@@ -781,7 +900,7 @@ async fn http_send_refuses_a_channel_muted_member_without_writing() {
         state.session_messages.read().await[&channel][0]["text"],
         "live control"
     );
-    state.channel_auto_delete_label.write().await.remove(&channel);
+    state.wdb.set_keep_time(&channel, "24h", &[], 1).await.unwrap();
     assert_eq!(
         post(&app, &token(&state, sender_id), &channel, "durable control").await,
         StatusCode::OK
@@ -2382,7 +2501,7 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (sender_id, _, room) = seed(&state).await;
-    state.channel_auto_delete_label.write().await.insert(room.clone(), "live".into());
+    state.wdb.set_keep_time(&room, "live", &[], sender_id).await.unwrap();
     let app = router(&state);
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     sender.join_channel(&room).await;
@@ -2414,7 +2533,7 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
         if id == "c1" { assert_eq!(answer, first); }
     }
     // The room keeps its messages from now on. This one is still the same.
-    state.channel_auto_delete_label.write().await.remove(&room);
+    state.wdb.set_keep_time(&room, "forever", &[], sender_id).await.unwrap();
     sender.emit("message", message).await;
     assert_eq!(sender.event("message-accepted").await, first);
     assert!(state.wdb.list_messages_typed(&room, 100).await.unwrap().is_empty());

@@ -275,7 +275,7 @@ async fn a_safety_rule_never_waits_for_a_board_that_is_being_saved() {
         filter(&w, action).await;
         let mut member = w.client(w.s.member).await;
         let mut other = w.client(w.s.moderator).await;
-        let held = publication_gate(&w.s.state, &w.text).lock().await;
+        let held = publication_gate(&w.s.state, &w.text).write().await;
         member.emit("message", json!({"channelId": w.text, "clientMessageId": "m", "text": "turnip"})).await;
         let answer = tokio::time::timeout(Duration::from_secs(3), member.event("message-error")).await;
         assert_eq!(answer.expect("the rule waited for the gate")["code"], code);

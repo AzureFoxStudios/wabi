@@ -252,11 +252,11 @@ async fn a_screen_sound_that_began_meanwhile_can_be_played_once_it_is_wanted() {
     assert_eq!(arrived(&mut viewer).await, ["screen 0", "screen 1"], "no longer deafened");
 }
 
-/// This is for a line that is full. Then nothing more fits in the queue of the connection
-/// (128 packets), and the answer gets lost. The pictures stop all the same, and asking again
-/// brings what was lost.
+/// This is for a line that is full. The pictures take no more than half of the queue of a
+/// connection (128 packets), so the answer finds a place, and so does the sound that was
+/// asked for with it.
 #[tokio::test]
-async fn on_a_full_line_the_pictures_stop_and_asking_again_brings_what_was_lost() {
+async fn on_a_full_line_the_pictures_stop_and_what_was_asked_for_arrives() {
     let s = start().await;
     let room = voice_room(&s).await;
     let call = format!("channel:{room}");
@@ -272,23 +272,19 @@ async fn on_a_full_line_the_pictures_stop_and_asking_again_brings_what_was_lost(
     }
     // More than fits, and the viewer does not collect any of it.
     let pictures = vec![("wabidb-media", packet("video", "camera", 5, "picture")); 50];
-    for _ in 0..3 {
+    for _ in 0..4 {
         sender.burst(&pictures).await;
         for _ in &pictures {
             other.event("wabidb-media").await;
         }
     }
 
-    viewer.emit_for_answer("wabidb-pictures", json!({"sessionId": call, "leaveOut": ["camera"]})).await;
-    leave_out(&mut other, &call, json!([])).await;
-    drop(s.state.membership_gate.write().await); // the server has done it
-    viewer.event("wabidb-media").await; // collects what waits, so there is room again
-    assert!(viewer.events.iter().all(|event| event[0] != "ack"), "the line was not full");
+    assert_eq!(leave_out(&mut viewer, &call, json!(["camera"])).await, json!({"ok": true, "leaveOut": ["camera"]}));
     sender.emit("wabidb-media", packet("video", "camera", 5, "one more picture")).await;
     other.event("wabidb-media").await;
-
-    assert_eq!(leave_out(&mut viewer, &call, json!(["camera"])).await, json!({"ok": true, "leaveOut": ["camera"]}));
     let mut names = arrived(&mut viewer).await;
+    let all = names.len();
     names.retain(|name| name != "picture");
     assert_eq!(names, ["screen 0", "screen 1"]);
+    assert!(all - names.len() < 4 * pictures.len(), "the line was not full");
 }

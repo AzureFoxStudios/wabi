@@ -2,8 +2,8 @@
 //!
 //! On a weak signal the answer to a message can get lost, and the app can't tell whether the message
 //! arrived. So it sends it again, with the same `clientMessageId`, and the server has to know it.
-//! No list is kept for that: the id of a stored message is made from who wrote what, where and under
-//! which `clientMessageId`. The same message gets the same id again, also after a restart and over
+//! No list is kept for that: the id of a stored message is made from who wrote what, where, when and
+//! under which `clientMessageId`. The same message gets the same id again, also after a restart and over
 //! the other way in (live connection or `POST /api/messages`). What it says, which files and pictures it
 //! carries and what it answers are part of it, because an app may use one `clientMessageId` for two different messages.
 //!
@@ -102,8 +102,22 @@ impl Sent<'_> {
 
     /// The id it gets, or has. A message without a `clientMessageId` is new each time.
     pub fn message_id(&self, live: bool) -> String {
-        let number = self.number().unwrap_or_else(uuid::Uuid::new_v4);
-        if live { format!("live_{number}") } else { format!("msg_{}", number.simple()) }
+        match self.number() {
+            number if live => format!("live_{}", number.unwrap_or_else(uuid::Uuid::new_v4)),
+            Some(number) => stored_id(self.in_order(number)),
+            None => crate::adapter::new_message_id(),
+        }
+    }
+
+    /// The `clientMessageId` of the app says when the message was written, in milliseconds
+    /// (`createClientMessageId`). With that in front the ids come in an order, like those of
+    /// `new_message_id`.
+    fn in_order(&self, number: uuid::Uuid) -> uuid::Uuid {
+        let written = self.client_message_id.and_then(|id| id.rsplit(':').nth(1)?.parse::<u64>().ok());
+        let Some(written) = written.filter(|millis| millis >> 48 == 0) else { return number };
+        let mut bytes = number.into_bytes();
+        bytes[..6].copy_from_slice(&written.to_be_bytes()[2..]);
+        uuid::Uuid::from_bytes(bytes)
     }
 
     /// Held from the look at `known` until the message is written. Taken after
@@ -115,16 +129,26 @@ impl Sent<'_> {
 
     /// The same message from before, also one that was deleted since.
     pub async fn known(&self, state: &AppState) -> wabidb::error::Result<Option<Known>> {
-        if self.number().is_none() { return Ok(None); }
+        let Some(number) = self.number() else { return Ok(None) };
         // Both, because the room may have changed what it keeps in between.
         let live = self.message_id(true);
         let shown = state.session_messages.read().await.get(self.channel_id)
             .and_then(|rows| rows.iter().rev().find(|row| row["id"] == live.as_str()).and_then(|row| row["timestamp"].as_i64()));
         if let Some(timestamp) = shown { return Ok(Some(Known { message_id: live, timestamp, deleted: false })); }
         if let Some((timestamp, made_room)) = state.live_sent.time_of(&live) { return Ok(Some(Known { message_id: live, timestamp, deleted: !made_room })); }
-        let stored = state.wdb.get_message_typed(&self.message_id(false)).await?;
-        Ok(stored.map(|message| Known { message_id: message.message_id, timestamp: message.created_at_micros / 1000, deleted: message.is_deleted }))
+        let id = self.in_order(number);
+        // Until January 2027 the time was not in front. What an app sent before the update may come again after it.
+        for id in [Some(id), (id != number).then_some(number)].into_iter().flatten() {
+            if let Some(message) = state.wdb.get_message_typed(&stored_id(id)).await? {
+                return Ok(Some(Known { message_id: message.message_id, timestamp: message.created_at_micros / 1000, deleted: message.is_deleted }));
+            }
+        }
+        Ok(None)
     }
+}
+
+fn stored_id(number: uuid::Uuid) -> String {
+    format!("msg_{}", number.simple())
 }
 
 /// Said in `init`: an app sends a message again by itself only to a server that says this. The value
@@ -154,6 +178,22 @@ mod tests {
         for other in [sent(2, "general", "c1", "hello"), sent(1, "other", "c1", "hello"), sent(1, "general", "c2", "hello"),
             sent(1, "general", "c1", "hello!"), sent(1, "general", "c1h", "ello"), sent(1, "generalc", "1", "hello")] {
             assert_ne!(id, other.message_id(false));
+        }
+    }
+
+    #[test]
+    fn the_ids_come_in_the_order_in_which_the_messages_were_written() {
+        let id = |client: &str| sent(1, "general", client, "hello").message_id(false);
+        let ids: Vec<_> = (0..300).map(|n| id(&format!("optimistic:general:{}:{}", 1_767_000_000_000_u64 + n, n * 7_919 % 1_000))).collect();
+        assert!(ids.is_sorted(), "{ids:?}");
+        // Among those without a number of their own, which say when they were made.
+        assert!(ids[299] < crate::adapter::new_message_id());
+        assert!(id(&format!("optimistic:general:{}:x", chrono::Utc::now().timestamp_millis() + 60_000)) > crate::adapter::new_message_id());
+        // Two in the same millisecond, and any other number of a message.
+        assert_ne!(id("optimistic:general:1767000000000:a"), id("optimistic:general:1767000000000:b"));
+        for client in ["c1", ":", "a:b", "a:-5:b", "a:281474976710656:b", "a:99999999999999999999:b"] {
+            let number = sent(1, "general", client, "hello").number().unwrap();
+            assert_eq!(id(client), stored_id(number), "{client}");
         }
     }
 

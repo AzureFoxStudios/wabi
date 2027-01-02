@@ -65,8 +65,8 @@
 		withoutEmptyFolders,
 		channelNoun,
 		communityUnreadIds,
-		deleteConfirmCopy,
-		roomsBelow,
+		deleteConfirmCopy, deletedRoomWords,
+		holdsProject, roomsBelow,
 		dmRowLabel,
 		formatBadge,
 		formatGlimpseTime,
@@ -82,7 +82,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { canCreateInvites } from '$lib/inviteLink';
+	import { canCreateInvites } from '$lib/invitationAsk';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';
@@ -154,6 +154,7 @@
 	let channelToDeleteName = '';
 	let channelToDeleteNoun: ChannelNoun = 'channel';
 	let channelToDeleteChildCount = 0;
+	let channelToDeleteHasProject = false;
 	let deletingChannel = false;
 	let deleteChannelError = '';
 	let showPinnedModal = false;
@@ -1024,13 +1025,14 @@
 		createNewFolderName = '';
 	}
 	/** The confirm names what is deleted: "Delete this voice room?", never "channel" for a room. */
-	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount, $_);
+	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount, $_, channelToDeleteHasProject);
 	function handleDeleteChannel(id: string) {
 		const channel = $channels.find((item) => item.id === id);
 		channelToDelete = id;
 		channelToDeleteName = channel?.name || id;
 		channelToDeleteNoun = channelNoun(channel?.type as string | undefined);
 		channelToDeleteChildCount = roomsBelow($channels, id);
+		channelToDeleteHasProject = holdsProject($channels, id);
 		showDeleteConfirm = true;
 	}
 	async function confirmDeleteChannel() {
@@ -1038,8 +1040,9 @@
 		deletingChannel = true;
 		deleteChannelError = '';
 		try {
-			await deleteChannel(channelToDelete);
+			const words = deletedRoomWords(await deleteChannel(channelToDelete), $_);
 			showDeleteConfirm = false;
+			if (words) showToast(words);
 		} catch (error) {
 			deleteChannelError = error instanceof Error ? error.message : $_('chan_sidebar.err_delete_channel');
 		} finally {

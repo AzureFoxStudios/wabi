@@ -126,13 +126,14 @@ try {
 		assert.ok(await moves(page, flag), 'it waves');
 		await picture(page, 'flag');
 	});
+	/** How often something is drawn in 0.7 s. */
+	const ticks = () => page.evaluate(() => new Promise((done) => {
+		let drawn = 0;
+		const real = WebGL2RenderingContext.prototype.drawArrays;
+		WebGL2RenderingContext.prototype.drawArrays = function (...all) { drawn += 1; return real.apply(this, all); };
+		setTimeout(() => { WebGL2RenderingContext.prototype.drawArrays = real; done(drawn); }, 700);
+	}));
 	await step('out of sight it rests, and goes on when it comes back', async () => {
-		const ticks = () => page.evaluate(() => new Promise((done) => {
-			let drawn = 0;
-			const real = WebGL2RenderingContext.prototype.drawArrays;
-			WebGL2RenderingContext.prototype.drawArrays = function (...all) { drawn += 1; return real.apply(this, all); };
-			setTimeout(() => { WebGL2RenderingContext.prototype.drawArrays = real; done(drawn); }, 700);
-		}));
 		// On a busy machine without a graphics card one frame can take longer than that.
 		const draws = async () => { const seen = []; for (let tries = 0; tries < 40; tries++) { seen.push(await ticks()); if (seen.at(-1) > 0) return seen.join(', '); } return ''; };
 		const first = await draws();
@@ -190,6 +191,31 @@ try {
 		for (let tries = 0; tries < 60 && (await grown()) <= 300; tries++) await page.waitForTimeout(1000);
 		assert.ok((await grown()) > 300, `it grows: ${await grown()}`);
 		await frames(page, null);
+	});
+	await step('a graphics card that went away is asked once more by itself, and then it says so', async () => {
+		const card = await post(page, [made('glow.frag', 'precision mediump float; uniform vec2 u_resolution; uniform float u_time; uniform float glow;\nvoid main() { gl_FragColor = vec4(gl_FragCoord.xy / u_resolution, glow * (0.5 + 0.5 * sin(u_time)), 1.0); }')]);
+		await play(card);
+		await slider(card, 'Glow').fill('0.3');
+		const canvas = card.locator('canvas').first(), take = () => canvas.evaluate((one) => one.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+		const before = await canvas.elementHandle();
+		await card.evaluate((node) => { node.closest('.chat-container').style.display = 'none'; });
+		for (let tries = 0; tries < 20 && await ticks(); tries++);
+		assert.equal(await ticks(), 0, 'it rests');
+		await take();
+		await stage(card, 'off').waitFor({ state: 'attached' });
+		await page.waitForTimeout(1000);
+		assert.equal(await stage(card, 'off').count(), 1, 'it waits until somebody sees it');
+		await card.evaluate((node) => { node.closest('.chat-container').style.display = ''; });
+		await page.waitForFunction((one) => !one.isConnected, before);
+		await stage(card, 'on').waitFor();
+		assert.ok(await moves(page, card), 'it moves again');
+		assert.equal(await slider(card, 'Glow').inputValue(), '0.3', 'with what was turned');
+		await take();
+		await stage(card, 'failed').waitFor();
+		assert.match(await card.getByRole('alert').innerText(), /Your graphics card dropped this one/);
+		await picture(page, 'dropped');
+		await button(card, 'Retry').click();
+		await stage(card, 'on').waitFor();
 	});
 	await step('under a spoiler its name is covered too, and nothing is fetched', async () => {
 		await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles([await file('sky.frag')]);

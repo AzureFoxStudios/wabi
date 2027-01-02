@@ -805,6 +805,7 @@ fn policy_default(key: &str) -> Value {
         "member_ai_placement" => json!({ "membersMayPlace": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
+        crate::upload_share::KEY => json!(crate::upload_share::Share::DEFAULT),
         "safety_rules_for_admins" => json!({ "mode": "skip" }),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
@@ -891,6 +892,7 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         ("member_ai_placement", json!({ "membersMayPlace": false })),
         ("ai_conversation_limits", json!(crate::bot_conversation::Limits::STRICT)),
         ("bot_surface_limits", json!(crate::bot_surface_limits::Limits::STRICT)),
+        (crate::upload_share::KEY, json!(crate::upload_share::Share::DEFAULT)),
         ("safety_rules_for_admins", json!({ "mode": "block" })),
         ("guest_profile_images", json!({ "guestImagesAllowed": false })),
         ("call_helper_machines", json!({ "adminsMayAdd": false })),
@@ -972,10 +974,21 @@ async fn start_file_again(
         if !waits {
             return Ok(());
         }
-        state.seen_files.go_on_without(&input.file).map_err(|error| {
-            // Put back while the server runs: the owner is told, not only the log.
+        use crate::api::retention_policy::{go_on_without_old_file, look_at_old_file, OLD_FILE};
+        use crate::moved_files;
+        let (data_dir, seen) = (&state.config.data_dir, &state.seen_files);
+        let gone_on = if input.file == OLD_FILE {
+            go_on_without_old_file(&state.wdb, data_dir, seen).await
+        } else {
+            moved_files::go_on_without(&state.wdb, data_dir, seen, &input.file).await
+        };
+        gone_on.map_err(|error| {
+            // The owner is told what to do, not only the log.
             if state.seen_files.is_put_back(&input.file) {
                 return json_error(StatusCode::SERVICE_UNAVAILABLE, "This file was put back while the server runs. Restart the server so that it is read");
+            }
+            if input.file == OLD_FILE && look_at_old_file(data_dir).is_err() || !moved_files::can_be_read(data_dir, &input.file) {
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "There is a file with this name, but it cannot be read. Put a good one in its place, or take it away, and try again");
             }
             policy_unavailable(&error)
         })?;
@@ -1069,6 +1082,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "member_ai_placement"
             | "ai_conversation_limits"
             | "bot_surface_limits"
+            | "upload_share"
             | "safety_rules_for_admins"
             | "guest_profile_images"
             | "guest_default_media"
@@ -1245,6 +1259,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/payments/blocks/{user_id}", delete(clear_payment_block))
         .route("/stats", get(get_dashboard_stats))
         .route("/revoke/user", post(revoke_user))
+        .route("/guests/{user_id}/end", post(end_guest_visit))
         .route("/revoke/all", post(revoke_all))
         .route("/revoke/token", post(revoke_token))
         .route("/transfer-ownership", post(transfer_ownership))
@@ -1367,6 +1382,10 @@ pub async fn list_users(
         let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
         users.retain(|user| visible.contains(&(user.user_id as i64)));
     }
+    // A guest who is not here is nobody to pick; their place only waits for them.
+    let mut here = crate::socketio::people_here(&state).await;
+    here.insert(auth.user_id);
+    users.retain(|user| !crate::guest_departure::is_guest_row(user) || here.contains(&(user.user_id as i64)));
     let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users
@@ -1765,7 +1784,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | crate::upload_share::KEY | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -2083,6 +2102,21 @@ async fn save_policy(
             return policy_unavailable(&error);
         }
         tracing::info!(actor, %value, "limits for what AIs write outside chat saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == crate::upload_share::KEY {
+        // One field and no other.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 1);
+        let Some(share) = crate::upload_share::Share::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send percent from 1 to 100");
+        };
+        let mut value = json!(share);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %value, "how much of the free disk one person can fill saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "safety_rules_for_admins" {
@@ -2850,9 +2884,34 @@ mod dashboard_tests {
         assert!(!row.to_string().contains("SECRET-CANARY"));
         assert!(!row.to_string().contains("PRIVATE-STREAM"));
     }
+
+    #[test]
+    fn a_line_about_deleted_channels_says_who_when_and_how_much() {
+        let users = std::collections::HashMap::from([(7, "kim")]);
+        let row = |folders: u64, channels: u64, messages: u64| {
+            let entry = wabidb::projections::audit::AuditEntry {
+                commit_seq: 12,
+                event_type: "channels_deleted".into(),
+                stream_id: "channels".into(),
+                payload: serde_json::json!({
+                    "assigned_by": 7, "at_micros": 1_767_225_600_000_000i64,
+                    "folders": folders, "channels": channels, "messages": messages,
+                }),
+            };
+            dashboard_audit_entry(entry, &users, &Default::default())
+        };
+        let all = row(1, 3, 24);
+        assert_eq!((&all["performedBy"], &all["details"]), (&"kim".into(), &"1 folder, 3 channels, 24 messages".into()));
+        assert_eq!(all["createdAt"], "2026-01-01T00:00:00+00:00");
+        assert_eq!(all["deleted"], serde_json::json!({ "folders": 1, "channels": 3, "messages": 24 }));
+        assert_eq!(row(0, 1, 1)["details"], "1 channel, 1 message");
+        // A folder whose channels were kept.
+        assert_eq!(row(1, 0, 0)["details"], "1 folder");
+    }
 }
 
-fn dashboard_health(state: &AppState) -> Value {
+/// `lost_uploads`: uploaded files that are not there any more.
+fn dashboard_health(state: &AppState, lost_uploads: usize) -> Value {
     let engine = state.wdb.engine();
     let projection = engine.projection_state();
     let writer_running = engine.is_writer_running();
@@ -2862,6 +2921,7 @@ fn dashboard_health(state: &AppState) -> Value {
         "writerRunning": writer_running,
         "projectionHealthy": projection_healthy,
         "diskFull": engine.disk_is_full(),
+        "lostUploads": lost_uploads,
         "olderFilesStay": engine.older_files_stay(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
@@ -2890,6 +2950,7 @@ fn dashboard_audit_entry(
             .filter(|id| *id > 0)
             .and_then(|id| users.get(&id).copied())
     };
+    let number = |key: &str| entry.payload.get(key).and_then(Value::as_u64).unwrap_or(0);
     let role = match entry
         .payload
         .get("role")
@@ -2909,6 +2970,7 @@ fn dashboard_audit_entry(
         "role_assigned" => format!("Assigned {role} role"),
         "role_removed" => "Removed a server role".into(),
         "channel_settings_updated" => "Updated channel settings".into(),
+        "channels_deleted" => so_much([(number("folders"), "folder"), (number("channels"), "channel"), (number("messages"), "message")]),
         _ => "Recorded an administration change".into(),
     };
     let channel = entry
@@ -2916,16 +2978,28 @@ fn dashboard_audit_entry(
         .get("channel_id")
         .and_then(Value::as_str)
         .and_then(|id| public_channels.get(id).copied());
-    json!({
+    let mut row = json!({
         "id": entry.commit_seq.to_string(),
         "action": entry.event_type,
         "performedBy": user_name("assigned_by"),
         "targetUser": user_name("user_id"),
         "targetChannel": channel,
         "details": details,
-        // AuditEntry has no time.
-        "createdAt": null,
-    })
+        // Only a line about deleted channels says when.
+        "createdAt": entry.payload.get("at_micros").and_then(Value::as_i64)
+            .and_then(chrono::DateTime::from_timestamp_micros).map(|at| at.to_rfc3339()),
+    });
+    if entry.event_type == "channels_deleted" {
+        // For an app that says it in the reader's language.
+        row["deleted"] = json!({ "folders": number("folders"), "channels": number("channels"), "messages": number("messages") });
+    }
+    row
+}
+
+/// "1 folder, 3 channels, 24 messages", without what there was none of.
+fn so_much(what: [(u64, &str); 3]) -> String {
+    let parts = what.iter().filter(|(count, _)| *count > 0);
+    parts.map(|(count, one)| format!("{count} {one}{}", if *count == 1 { "" } else { "s" })).collect::<Vec<_>>().join(", ")
 }
 
 async fn get_dashboard_stats(
@@ -3070,8 +3144,8 @@ async fn get_dashboard_stats(
             "activeUsers": active_users,
             "usersSeenLast24h": seen_24h,
             "channelsByKind": kind_counts,
-            "health": dashboard_health(&state),
-            "auditCoverage": ["server_roles", "channel_settings"],
+            "health": dashboard_health(&state, state.upload_registry.how_many_lost().await),
+            "auditCoverage": ["server_roles", "channel_settings", "deleted_channels"],
             // Additive read-model metadata: zero/empty placeholders below do
             // not claim real counts or an absence of activity. Old clients
             // keep their response shape; new clients can label these honestly.
@@ -3135,6 +3209,31 @@ async fn revoke_user(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
     Json(json!({ "success": true, "userId": input.user_id })).into_response()
+}
+
+/// Send a guest away: every sign-in of the visit ends, and with it the place that
+/// would wait for a day. A guest cannot be banned, because nobody is behind the
+/// account once it is gone. As for a ban, no password is asked for again.
+async fn end_guest_visit(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(guest): Path<i64>,
+) -> Response {
+    let actor_id = match admin_auth(&headers, &state).await {
+        Ok(actor_id) => actor_id,
+        Err(resp) => return resp,
+    };
+    match crate::guest_places::send_away(&state, guest).await {
+        Ok(true) => {
+            tracing::info!(actor_id, guest, "a guest was sent away");
+            Json(json!({ "success": true, "userId": guest })).into_response()
+        }
+        Ok(false) => json_error(StatusCode::CONFLICT, "This is not a guest any more"),
+        Err(error) => {
+            tracing::warn!(%error, guest, "a guest could not be sent away");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "The visit could not be ended")
+        }
+    }
 }
 
 /// Revoke ALL outstanding tokens at once (e.g. after a suspected breach).

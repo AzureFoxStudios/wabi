@@ -67,7 +67,7 @@ function askMain(server: string, refused: string | null): Promise<string | null>
 				endSession(server);
 				return finish(null);
 			}
-			if (message.guest) setTemporaryGuestSession(true, server);
+			if (message.token || message.guest) setTemporaryGuestSession(message.guest === true, server);
 			if (message.ended) endSession(server);
 			finish(message.token);
 		});

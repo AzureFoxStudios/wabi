@@ -56,9 +56,10 @@ async fn deleted_canary_stays_hidden_after_restart_but_record_attachment_and_bac
         .unwrap()
         .unwrap()
         .created_at_micros;
-    assert!(MessagesProjection::list_messages_expired(
-        &store.engine().projection_state(),
+    assert!(MessagesProjection::list_messages_made(
+        store.engine().projection_state(),
         &channel,
+        0,
         cutoff,
         1000
     )
@@ -83,9 +84,10 @@ async fn deleted_canary_stays_hidden_after_restart_but_record_attachment_and_bac
         .unwrap()
         .iter()
         .any(|m| m.message_id == message));
-    assert!(!MessagesProjection::list_messages_expired(
-        &store.engine().projection_state(),
+    assert!(!MessagesProjection::list_messages_made(
+        store.engine().projection_state(),
         &channel,
+        0,
         cutoff,
         1000
     )

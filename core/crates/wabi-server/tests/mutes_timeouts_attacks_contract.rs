@@ -166,7 +166,7 @@ async fn a_dropped_staff_request_still_takes_them_out_of_voice() {
     let mut owner = w.client(w.s.owner).await;
     enter(&mut member, &w.main).await;
     enter(&mut owner, &w.main).await;
-    let held = publication_gate(&w.s.state, &w.text).lock().await;
+    let held = publication_gate(&w.s.state, &w.text).write().await;
     let dropped = tokio::time::timeout(Duration::from_millis(500), w.act(w.s.owner, &report, "channel_timeout", 60)).await.is_err();
     drop(held);
     tokio::time::sleep(Duration::from_millis(500)).await;

@@ -14,7 +14,7 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
 
     if resolve_identity(&socket, &state).await.is_none() { return; }
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
 
@@ -170,7 +170,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
     }
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
     // This room and the voice rooms above it, read once for the whole packet: a
@@ -221,12 +221,12 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
     // would otherwise drop each other's audio/video as "self-echo".
     payload["senderSocket"] = json!(socket.id.to_string());
 
-    // Round 6: cache header envelopes (audio, seq <= 1) for late-joiner
-    // replay — see wabidb_header_cache_remember for the convention. The key
-    // is STREAM-qualified: screen-share audio is a second opus stream from
+    // Round 6: cache header envelopes for late-joiner replay — see
+    // wabidb_header_cache_remember for the convention. The key is
+    // STREAM-qualified: screen-share audio is a second opus stream from
     // the same user and must not evict the mic stream's headers.
     if data.get("kind").and_then(|v| v.as_str()) != Some("video") {
-        if let Some(seq) = data.get("seq").and_then(|v| v.as_u64()) {
+        if let Some(seq) = header_place(&mut payload) {
             let stream = if data.get("source").and_then(|v| v.as_str()) == Some("screen") {
                 "screen"
             } else {
@@ -266,7 +266,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             recipients.push(receiver.id.to_string());
         }
         if !recipients.is_empty() {
-            let _ = io.to(recipients).emit("wabidb-media", &payload).await;
+            let _ = may_be_left_out(io.to(recipients).emit("wabidb-media", &payload)).await;
         }
         return;
     }
@@ -278,11 +278,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             .filter(|receiver| is_media_left_out(receiver, &session_id, part))
             .map(|receiver| receiver.id.to_string()));
     }
-    let _ = io
-        .to(room_id)
-        .except(except)
-        .emit("wabidb-media", &payload)
-        .await;
+    let _ = may_be_left_out(io.to(room_id).except(except).emit("wabidb-media", &payload)).await;
 }
 
 /// `wabidb-pictures`: "no pictures for me right now". Everything for one listener goes
@@ -294,8 +290,8 @@ async fn on_wabidb_pictures(socket: SocketRef, data: Value, state: SioState, ack
         Ok(words) => json!({ "ok": true, "leaveOut": words }),
         Err(error) => json!({ "ok": false, "error": error }),
     };
-    // On a line that is full the answer gets lost. What was left out stays away all the
-    // same, and the app asks again.
+    // It may find no place on a line that is full. What was left out stays away all the same,
+    // and the app asks again.
     let _ = ack.send(&answer);
 }
 
@@ -313,7 +309,7 @@ async fn leave_media_out(socket: &SocketRef, data: &Value, state: &SioState) -> 
     // In a room the relay holds this for each packet, so nothing that was left out comes
     // after the answer. In a direct call one more packet can.
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
     let before = set_media_left_out(socket, session_id, parts.clone()).ok_or("not in this call")?;
@@ -360,6 +356,15 @@ pub fn valid_reaction_emoji_id(id: &str) -> bool {
         return true;
     }
     id.chars().count() <= 12 && id.chars().all(|c| !c.is_ascii() && !c.is_whitespace() && !c.is_control())
+}
+
+/// Somebody can react to a message that is stored and that the room was not told of yet, and
+/// an app drops a reaction to a message it does not have. What is told with this in hand
+/// comes after every message that is stored by now.
+async fn after_the_messages<'a>(state: &'a SioState, channel_id: &str) -> crate::channel_access::Place<'a> {
+    let mut place = crate::channel_access::message_turn_beside_others(&state.app, channel_id).await.handed_over();
+    place.comes().await;
+    place
 }
 
 #[allow(dead_code)]
@@ -429,6 +434,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     }
 
     name_author_in_room(&state.app, &io, &channel_id, user_id_num).await;
+    let _place = after_the_messages(&state, &channel_id).await;
     // Broadcast reaction to channel
     emit_about_message(
         &io, &state, &channel_id, &message_id, "emoji-reaction-added",
@@ -475,6 +481,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
         return None;
     }
 
+    let _place = after_the_messages(&state, &channel_id).await;
     // Broadcast reaction removal to channel
     emit_about_message(
         &io, &state, &channel_id, &message_id, "emoji-reaction-removed",

@@ -176,6 +176,15 @@ impl Server {
         id
     }
 
+    /// Somebody leaves a group in their app.
+    pub async fn leave_group(&self, group: &str, user: u64) {
+        let state = self.state.wdb.engine().projection_state();
+        let revision = wabidb::projections::channel_members::ChannelMembersProjection::revision(state, group).unwrap();
+        let change = json!({"requestId": uuid::Uuid::new_v4(), "channelId": group, "expectedRevision": revision.to_string()});
+        let (_, answer) = self.socket(user).await.ask("leave-group", change, &["group-operation-result"]).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+
     pub async fn say(&self, room: &str, user: u64, text: &str) -> String {
         self.state.wdb.send_message(room, user, text, false, &[]).await.unwrap()
     }

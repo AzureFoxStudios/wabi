@@ -37,9 +37,11 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         // Who opens a connection and does not sign in is cut off after this.
         .connect_timeout(std::time::Duration::from_secs(20))
         // Who may send how much is decided in `live_requests`. The library also uses
-        // it for what it sends at once, but never more than the 128 events it keeps for
+        // it for what it sends at once, but never more than the events it keeps for
         // somebody; most are well under a kilobyte.
         .max_payload(MEMBER_REQUEST_BYTES)
+        // Half of them at most are sound and pictures of a call.
+        .max_buffer_size(256)
         .build_layer();
 
     // Layers run outermost first: authorize_socket_connect, then the
@@ -408,7 +410,10 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "leave-group", &data), s.app.instance_operations.clone(), socket.clone(), async move { on_leave_group(socket, data, s, io).await })
+                    let app = s.app.clone();
+                    scoped_socket_event_then(Event::new(Kind::Ordinary, "leave-group", &data), app.instance_operations.clone(), socket.clone(),
+                        async move { on_leave_group(socket, data, s, io).await },
+                        move |ended| async move { crate::room_erase::finish_noted(&app, &ended).await })
                 }
             });
 
@@ -863,7 +868,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                         let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await;
                         let _membership = s.app.membership_gate.clone().write_owned().await;
                         on_close_breakout_rooms(socket, data, s, io, seen).await
-                    }, move |closing| async move { crate::upload_uses::close_files_of_noted_rooms(&app, &closing).await; })
+                    }, move |closing| async move { crate::room_erase::finish_noted(&app, &closing).await })
                 }
             });
 
@@ -989,7 +994,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     // Held bodies of a socket that never finished connecting
                     // are discarded; cleanup itself runs ungated.
                     close_connect_gate(&socket);
-                    crate::instance_operations::scoped(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_disconnect(socket, s, io).await })
+                    crate::instance_operations::scoped(s.app.instance_operations.clone(), async move {
+                        let left = {
+                            let _membership = s.app.membership_gate.clone().read_owned().await;
+                            on_disconnect(socket, s.clone(), io.clone()).await
+                        };
+                        if let Some(left) = left { end_visit(left, &s, &io).await; }
+                    })
                 }
             });
             // A connect that fails after this point leaves the socket in the

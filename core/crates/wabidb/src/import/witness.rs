@@ -15,11 +15,12 @@
 //! ([`Witness::not_saved`]). When the log has every change, that is nobody's loss. When it may
 //! lack one, that one can have removed the row.
 
+use super::layout_one::messages;
+use super::layout_one::rows::{self, Table};
 use super::{comes_over, read_model, snapshot, FORUM_VERSION};
 use crate::error::Result;
 use crate::projections::channel_members::ChannelMembersProjection;
-use crate::projections::{albums, forum, messages, records, voice_restrictions};
-use crate::store::rows::{self, Table};
+use crate::projections::{albums, forum, records, voice_restrictions};
 use crate::store::ProjectionState;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -133,7 +134,7 @@ impl Witness {
                     if table != Table::Messages {
                         return Some(format!("{:?}", records::record_of(name, key, row)?.ok()?));
                     }
-                    let mut message = messages::decode_record(row).ok()?;
+                    let mut message = messages::decode(row).ok()?;
                     if message.is_deleted {
                         // Versions before 28 December 2026 kept what it had said.
                         message.erase_content();

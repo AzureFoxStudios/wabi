@@ -5,12 +5,14 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use wabi_server::{api::retention_policy, conversation_erase, state::AppState};
-use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore, projections::friends::{FriendRelationship, FriendState}};
+use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore, projections::{friends::{FriendRelationship, FriendState}, server_notes::DELETED_CHATS}};
 
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
 #[path = "fixtures/private_chat_server.rs"]
 mod private_chat_server;
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
 use private_chat_server::{Server, Socket};
 
 fn ids(list: &Value) -> Vec<String> {
@@ -242,7 +244,8 @@ async fn a_reopened_dm_holds_nothing_from_before_the_delete_on_any_way_in() {
         json!({"id": "no-time", "userId": user(s.ben), "text": "canary-old"}),
     ]);
     let (_, sync) = anna.ask("sync-newer", json!({"channelId": dm}), &["sync-newer-result", "sync-error"]).await;
-    assert_eq!(sync["messages"], json!([]), "{sync}");
+    assert_eq!(ids(&sync["messages"]), fresh, "{sync}");
+    clean("sync-newer", &sync);
     s.state.session_messages.write().await.clear();
 
     // REST lists.
@@ -369,11 +372,10 @@ async fn assert_erased(s: &Server, dm: &str, messages: &[String]) {
     for message in messages {
         assert!(s.state.wdb.get_message_typed(message).await.unwrap().is_none_or(|stored| stored.is_deleted), "{message} is still there");
     }
-    let data_dir = s.dir.path().to_str().unwrap();
-    assert_eq!(retention_policy::label(data_dir, dm).unwrap(), None);
+    assert!(!wabidb::projections::keep_times::all(s.state.wdb.engine().projection_state()).unwrap().contains_key(dm));
     assert!(s.state.conversation_hidden.marks(dm).unwrap().is_empty());
     assert!(s.state.session_messages.read().await.get(dm).is_none());
-    for file in ["conversation_notes.json", "conversation_hidden.json", "conversation_bot_workspace.json"] {
+    for file in ["conversation_notes.json", "conversation_bot_workspace.json"] {
         let text = std::fs::read_to_string(s.file(file)).unwrap_or_default();
         assert!(!text.contains(dm), "{file}: {text}");
     }
@@ -455,7 +457,7 @@ async fn deleting_reopening_and_deleting_in_turns_never_erases_what_somebody_kee
 
 /// One pass of the retention sweep.
 async fn sweep(state: &AppState, dm: &str, now: i64) {
-    retention_policy::sweep_expired_channel(state, dm, now, 1000).await.unwrap();
+    retention_policy::sweep(state, Some(dm), now, &mut Default::default()).await.unwrap();
 }
 
 #[tokio::test]
@@ -516,7 +518,7 @@ async fn a_crash_between_the_steps_leaves_nothing_half_there() {
     let both = [s.anna, s.ben];
     let before = chrono::Utc::now().timestamp_micros() + 1;
     // 1: the mark of the second person is saved and nothing else happened.
-    s.state.conversation_hidden.delete_for(&dm, &both, before, &BTreeSet::new()).unwrap();
+    s.state.conversation_hidden.delete_for(&dm, &both, before, &BTreeSet::new()).await.unwrap();
     let marked = s.after_a_crash().await;
     for person in both {
         assert!(!listed(&marked, person, &dm).await);
@@ -561,11 +563,13 @@ async fn a_database_that_does_not_know_a_dm_erases_only_what_both_deleted() {
         assert_eq!(s.call("POST", &format!("/conversation-notes/{dm}"), s.anna, note).await.0, StatusCode::OK);
     }
     let now = chrono::Utc::now().timestamp_micros();
-    s.state.conversation_hidden.delete_for(&kept, &[s.anna], now, &BTreeSet::new()).unwrap();
-    s.state.conversation_hidden.delete_for(&gone, &[s.anna, s.outsider], now, &BTreeSet::new()).unwrap();
+    s.state.conversation_hidden.delete_for(&kept, &[s.anna], now, &BTreeSet::new()).await.unwrap();
+    s.state.conversation_hidden.delete_for(&gone, &[s.anna, s.outsider], now, &BTreeSet::new()).await.unwrap();
 
-    let database = older.file("wabidb");
-    let wrong = s.with_database(&database).await;
+    // A version before had this in a file, and its database did not know of these two.
+    wabi_server::moved_files::write_old_files(&s.file("wabidb/wabi.sqlite3"), s.dir.path()).unwrap();
+    older.state.wdb.engine().change_tables(|tables| tables.clear_table("server_notes")).await.unwrap();
+    let wrong = s.with_database(&older.file("wabidb")).await;
     assert!(wrong.state.wdb.get_channel(&kept).await.unwrap().is_none());
     conversation_erase::finish_pending(&wrong.state).await;
     let on_disk = |file: &str| std::path::Path::new(&wrong.state.config.uploads_dir).join(file).exists();
@@ -604,17 +608,11 @@ async fn an_erase_that_fails_is_told_as_deleted_and_finished_later() {
 }
 
 #[tokio::test]
-async fn a_damaged_file_closes_every_dm_and_is_never_written_over() {
+async fn a_mark_that_cannot_be_read_closes_the_dm_and_is_never_written_over() {
     let s = Server::start().await;
     let dm = s.dm(s.anna, s.ben).await;
     s.say(&dm, s.ben, "canary").await;
-    // While the server runs it still knows; only a new delete is refused.
-    std::fs::write(s.file("conversation_hidden.json"), "{ damaged").unwrap();
-    let mut anna = s.socket(s.anna).await;
-    let (event, answer) = anna.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
-    assert_eq!((event.as_str(), answer["error"].as_str().unwrap()), ("dm-error", "Failed to delete DM"));
-    assert_eq!(history(&mut anna, &dm, json!({})).await.len(), 1);
-
+    saved_notes::write_note(&s.state, DELETED_CHATS, &dm, "{ damaged").await;
     let s2 = s.after_a_crash().await;
     let room = s2.state.wdb.create_channel("open", ChannelKind::Text, s.owner, false).await.unwrap();
     assert!(!listed(&s2, s.anna, &dm).await, "the DM is left out");
@@ -628,7 +626,7 @@ async fn a_damaged_file_closes_every_dm_and_is_never_written_over() {
     let (status, answer) = s2.get(&format!("/messages/{dm}"), s.anna).await;
     assert!(status.is_server_error() && !answer.to_string().contains("canary"), "{status} {answer}");
     conversation_erase::finish_pending(&s2.state).await;
-    assert_eq!(std::fs::read_to_string(s2.file("conversation_hidden.json")).unwrap(), "{ damaged");
+    assert_eq!(saved_notes::read_note(&s2.state, DELETED_CHATS, &dm).unwrap(), "{ damaged");
 }
 
 #[tokio::test]
@@ -1011,7 +1009,7 @@ async fn a_board_save_and_a_message_in_one_dm_do_not_wait_for_each_other() {
     let s = Server::start().await;
     let dm = s.dm(s.anna, s.ben).await;
     let ben = s.socket(s.ben).await;
-    let gate = wabi_server::channel_access::publication_gate(&s.state, &dm).lock().await;
+    let gate = wabi_server::channel_access::publication_gate(&s.state, &dm).write().await;
     let path = format!("/whiteboard/boards/channel:{dm}/document");
     let both = async {
         let save = s.call("PUT", &path, s.anna, json!({"version": 0, "elements": []}));

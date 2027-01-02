@@ -66,6 +66,8 @@ async fn a_guest_learns_from_no_answer_who_exists() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_gets_the_list_of_all_accounts_and_one_answer_for_all_that_are_gone() {
     let s = Server::start().await;
+    // A guest is in the list while they are here.
+    let _guest = s.socket(s.guest).await;
     let (status, list) = s.get("/users", s.anna).await;
     assert_eq!(status, StatusCode::OK);
     let listed = list.to_string();

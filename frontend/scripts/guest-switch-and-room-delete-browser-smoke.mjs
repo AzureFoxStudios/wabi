@@ -120,12 +120,12 @@ try {
 	assert.equal((await api('/admin/policies/bot_blob_downloads', { token: owner.token })).body.config.botsMayDownload, true);
 
 	// ---- Deleting a voice room: from the sidebar and from Admin › Channels ------------------------------
-	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.';
+	const stays = 'Files uploaded in what you delete are erased too, except any that something elsewhere still uses. Backups made before still have everything.';
 	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.setCenterPanelView('chat'));
 	await page.getByRole('button', { name: /studio(?!-)/ }).first().click({ button: 'right' });
 	await page.getByRole('menuitem', { name: /delete/i }).click();
 	const question = page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({ hasText: 'Delete this voice room?' });
-	await question.getByText('“studio” and the 2 rooms inside it are removed for everyone', { exact: false }).waitFor();
+	await question.getByText('“studio” and the 2 rooms inside it are erased for everyone', { exact: false }).waitFor();
 	await question.getByText(stays, { exact: false }).waitFor();
 	assert.equal(await question.getByRole('button', { name: /keep/i }).count(), 0);
 	await picture(page, 'delete-from-the-sidebar');

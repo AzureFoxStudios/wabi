@@ -58,7 +58,7 @@ export interface Solid { see: boolean; writes: boolean; mix: 'mix' | 'add' | 'su
 
 /** Why a file can't be played. The words for each are in the language files. */
 export interface Trouble {
-	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'no_drawing' | 'not_loaded' | 'too_long' | 'model_unreadable' | 'model_big' | 'no_shader' | 'shader_away' | 'box';
+	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'taken' | 'no_drawing' | 'not_loaded' | 'too_long' | 'model_unreadable' | 'model_big' | 'no_shader' | 'shader_away' | 'box';
 	line?: number;
 	word?: string;
 	/** The box of a graph that it is about. */

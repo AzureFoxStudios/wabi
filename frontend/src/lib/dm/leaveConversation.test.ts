@@ -16,6 +16,7 @@ mock.module('$lib/pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) =
 mock.module('$lib/layoutStore', () => ({ layoutStore: { closeRightDm: () => selectedDmChannelId.set(null), closeCenterDm: () => centerDmChannelId.set(null) } }));
 mock.module('$lib/socket', () => ({
 	users: writable([{ id: 'x', dbUserId: 9, username: 'soup-bot', isBot: true }]), serverMembers: writable([]),
+	currentUser: writable({ id: 'me', dbUserId: 1, username: 'mia' }),
 	deleteDM: async (id: string) => { sent.push(`delete ${id}`); if (answer instanceof Error) throw answer; return answer; },
 	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer instanceof Error) throw answer; }
 }));
@@ -47,6 +48,13 @@ test('nothing goes without a yes, and a chat with a bot says that no copy stays 
 	expect(asked[0].message).toContain('The other person keeps it');
 	expect(asked[1].message).toContain('a bot keeps no copy');
 	expect(asked[2].message).toContain('Garden club');
+});
+
+test('whoever is the last one in a group reads that it ends, and a bot does not count', async () => {
+	const asked = say(false);
+	for (const members of [['user-1'], ['user-1', 'user-9'], ['user-1', 'user-9', 'user-2'], undefined]) await leaveConversation({ ...club, members } as Channel);
+	expect(asked.map(({ message }) => message!.includes('deleted for good'))).toEqual([true, true, false, false]);
+	expect(asked.every(({ message }) => message!.includes('Garden club'))).toBe(true);
 });
 
 test('a refused one stays where it is and says why', async () => {

@@ -203,13 +203,15 @@ async fn create_group_admitted(
         }
         Some(_) => return Err(("CONFLICT", "This creation request has already been used")),
         None => {
-            if group_revision(state, &id)? != 0 {
+            let ended = wabidb::projections::deleted_rooms::get(state.app.wdb.engine().projection_state(), &id).map_err(group_internal)?;
+            if ended.is_some() || group_revision(state, &id)? != 0 {
                 return Err(("CONFLICT", "This group was already retired"));
             }
             crate::writing_limits::admit_group(&state.app, actor as i64, members.len())
                 .await
                 .map_err(group_refusal)?;
-            crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &id)
+            crate::api::e2ee::mark_new_room_pending(&state.app, &id, actor as i64)
+                .await
                 .map_err(|_| ("UNAVAILABLE", "Could not prepare private group encryption"))?;
             state
                 .app
@@ -240,16 +242,20 @@ async fn create_group_admitted(
     )
 }
 
+/// The group, when its last member left: what was in it goes as soon as the
+/// membership gate is free (`room_erase::finish_noted`).
 async fn on_group_membership(
     socket: SocketRef,
     data: Value,
     state: SioState,
     io: SocketIo,
     operation: &str,
-) {
+) -> Option<crate::upload_uses::RoomsClosing> {
     let _membership = state.app.membership_gate.write().await;
-    let result = change_group_admitted(&socket, &data, &state, &io, operation).await;
+    let mut ended = None;
+    let result = change_group_admitted(&socket, &data, &state, &io, operation, &mut ended).await;
     group_ack(&socket, &data, operation, result);
+    ended
 }
 
 fn group_refusal(error: crate::error::AppError) -> (&'static str, &'static str) {
@@ -265,6 +271,7 @@ async fn change_group_admitted(
     state: &SioState,
     io: &SocketIo,
     operation: &str,
+    ended: &mut Option<crate::upload_uses::RoomsClosing>,
 ) -> GroupResult<Value> {
     group_request_id(data)?;
     let actor = group_actor(socket, state).await?;
@@ -337,8 +344,24 @@ async fn change_group_admitted(
     };
     if remove.is_some() {
         members.retain(|m| m.user_id != target);
+        let mut bots = Vec::new();
+        for member in &members {
+            if state.app.is_bot_user(member.user_id).await {
+                bots.push(member.user_id);
+            }
+        }
+        // The last person leaves, and a bot keeps no copy: the bots go first, then the group ends.
+        if bots.len() == members.len() {
+            for bot in bots {
+                let revision = state.app.wdb.change_group_membership(actor, id, None, Some(bot), actor).await.map_err(group_internal)?;
+                announce_group_membership(state, io, id, None, Some(bot), revision, "kick").await?;
+            }
+            members.clear();
+        }
     }
-    let next_owner = if remove == Some(owner) {
+    let next_owner = if members.is_empty() {
+        0
+    } else if remove == Some(owner) {
         // A person if one is left: an AI that owned a group could let nobody in or out.
         let mut order = Vec::with_capacity(members.len());
         for m in &members {
@@ -348,6 +371,12 @@ async fn change_group_admitted(
     } else {
         owner
     };
+    if members.is_empty() {
+        // Noted first, so that a stop from here on leaves no file open.
+        let closing = crate::upload_uses::RoomsClosing { rooms: vec![id.to_owned()], deleter: actor as i64 };
+        state.app.pending_closings.note_rooms(&closing);
+        *ended = Some(closing);
+    }
     let revision = state
         .app
         .wdb
@@ -355,9 +384,8 @@ async fn change_group_admitted(
         .await
         .map_err(group_internal)?;
     if members.is_empty() {
-        if let Err(error) = crate::api::conversation_notes::remove_channel_notes(&state.app.config.data_dir, id) {
-            tracing::warn!("[sio] group deletion: shared note cleanup failed for {}: {}", id, error);
-        }
+        state.app.session_messages.write().await.remove(id);
+        remove_board_version(&format!("channel:{id}"));
         // Group ids are never used again, so what stays behind opens nothing.
         if let Err(error) = state.app.conversation_bots.forget(id) {
             tracing::warn!("[sio] group deletion: bot switch cleanup failed for {}: {}", id, error);

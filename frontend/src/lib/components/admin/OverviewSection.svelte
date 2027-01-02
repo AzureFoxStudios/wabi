@@ -65,6 +65,7 @@
 		role_assigned: $_('overview.action_role_assigned'),
 		role_removed: $_('overview.action_role_removed'),
 		channel_settings_updated: $_('overview.action_channel_settings'),
+		channels_deleted: $_('overview.action_channels_deleted'),
 	};
 	const destinations: Array<{ section: AdminSection; label: string; description: string }> = [
 		{ section: 'rules', label: $_('admin_nav.rules'), description: $_('admin_nav.rules_desc') },
@@ -121,7 +122,7 @@
 			</div>
 		</section>
 
-		<ServerHealthSection health={stats.extra?.health} {stale} />
+		<ServerHealthSection health={stats.extra?.health} {stale} onOpenStorage={() => onNavigate('storage')} />
 
 		<section class="admin-home-card" aria-labelledby="admin-live-heading">
 			<header class="admin-home-card-header"><div><span class="card-kicker">{$_('overview.right_now')}</span><h2 id="admin-live-heading">{$_('overview.connection_activity')}</h2></div></header>
@@ -146,7 +147,7 @@
 			<section class="admin-home-card" aria-labelledby="admin-latest-heading">
 				<header class="admin-home-card-header"><h2 id="admin-latest-heading">{$_('overview.recent_changes')}</h2></header>
 				<p class="admin-home-description">{$_('overview.audit_feed_desc')}</p>
-				{#if stats.extra?.auditCoverage?.length}<p class="admin-home-description">{$_('overview.tracked_types')} {stats.extra.auditCoverage.join(', ')}</p>{/if}
+				{#if stats.extra?.auditCoverage?.length}<p class="admin-home-description">{$_('overview.tracked_types')} {stats.extra.auditCoverage.join(', ').replaceAll('_', ' ')}</p>{/if}
 				{#if unavailable.has('recentAudit')}
 					<p class="admin-home-empty">{$_('overview.no_activity')}</p>
 				{:else if !stats.recentAudit.length}
@@ -154,7 +155,7 @@
 				{:else}
 					<ol class="admin-recorded-activity">
 						{#each stats.recentAudit as entry (entry.id)}
-							<li><strong>{actionLabels[entry.action] ?? $_('overview.admin_change')}</strong>{#if entry.details}<p>{entry.details}</p>{/if}<div class="admin-recorded-meta"><span>{entry.performedBy ? $_('overview.by', { values: { name: entry.performedBy } }) : $_('overview.actor_not_recorded')}</span>{#if entry.targetUser}<span>{$_('overview.account', { values: { name: entry.targetUser } })}</span>{/if}{#if entry.targetChannel}<span>{$_('overview.channel', { values: { name: entry.targetChannel } })}</span>{/if}<span>{formatAuditWhen(entry.createdAt) ?? $_('overview.time_not_recorded')}</span></div></li>
+							<li><strong>{actionLabels[entry.action] ?? $_('overview.admin_change')}</strong>{#if entry.deleted}<p>{$_('overview.deleted_so_much', { values: entry.deleted })}</p>{:else if entry.details}<p>{entry.details}</p>{/if}<div class="admin-recorded-meta"><span>{entry.performedBy ? $_('overview.by', { values: { name: entry.performedBy } }) : $_('overview.actor_not_recorded')}</span>{#if entry.targetUser}<span>{$_('overview.account', { values: { name: entry.targetUser } })}</span>{/if}{#if entry.targetChannel}<span>{$_('overview.channel', { values: { name: entry.targetChannel } })}</span>{/if}<span>{formatAuditWhen(entry.createdAt) ?? $_('overview.time_not_recorded')}</span></div></li>
 						{/each}
 					</ol>
 				{/if}

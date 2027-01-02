@@ -26,11 +26,15 @@ pub(crate) mod friends;
 pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
+pub(crate) mod deleted_rooms;
 mod group_commands;
+mod keep_times;
 pub(crate) use group_commands::is_group_name;
 pub(crate) mod meetings;
 mod message_writes;
+pub(crate) use message_writes::new_message_id;
 mod messages_page;
+mod server_notes;
 pub(crate) use messages_page::PAGE_BYTES;
 pub(crate) mod project_decisions;
 pub(crate) mod project_handovers;
@@ -62,36 +66,20 @@ pub struct WdbAdapter {
     wiki_write: tokio::sync::Mutex<()>,
     /// A change of an incident reads its record and writes it back whole.
     incident_write: tokio::sync::Mutex<()>,
-    /// Edit, delete and pin each read a message record and write it back
-    /// whole; without this one of two at the same moment would undo the other.
-    /// A room has its turn at one of these (`message_writes`), so rooms do not
-    /// wait for each other.
-    message_rewrite: [tokio::sync::Mutex<()>; 64],
-    /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
-    pin_lists: std::sync::Mutex<std::collections::HashMap<String, messages_page::PinList>>,
     payment_write: tokio::sync::Mutex<()>,
     /// Adding, removing and arranging album items, each of which stores whole
     /// records. Held only around one write; nothing else is asked for under it
     /// but `upload_writes`.
     album_item_write: tokio::sync::Mutex<()>,
-    /// Per room, the earliest date something new may get (`now_in`).
-    clock_floor: std::sync::OnceLock<ClockFloor>,
     pub(crate) upload_writes: crate::upload_uses::UploadWrites,
     room_changes: std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<room_changes::RoomChange>>>,
 }
 
-type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
-
 impl WdbAdapter {
-    /// Set once, when the server starts (`ConversationHidden::first_free_micros`).
-    pub fn set_clock_floor(&self, floor: ClockFloor) {
-        let _ = self.clock_floor.set(floor);
-    }
-
     /// The date for something new in this room: the clock, and later than that
     /// only in a DM that was deleted while the clock was ahead.
     pub fn now_in(&self, channel_id: &str) -> i64 {
-        now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
+        now_micros().max(crate::conversation_hidden::first_free_micros(self.engine.projection_state(), channel_id))
     }
 
     /// One change of an incident. Only what it names is written over, and it counts from the
@@ -127,6 +115,44 @@ impl WdbAdapter {
         record.updated_at_micros = now;
         self.run(actor_user_id, command, channel_id.to_string(), event, encode_record(&record), true).await?;
         Ok(())
+    }
+}
+
+/// A change on its way into the database. Its place there is certain; that it is
+/// saved is what `saved` says.
+#[must_use]
+pub(crate) struct Saving<'a> {
+    waiting: wabidb::engine::Saving,
+    known: Known<'a>,
+    event_type: String,
+    room_id: Option<String>,
+}
+
+impl Saving<'_> {
+    /// The number of the change, as soon as it is on the disk.
+    pub(crate) async fn saved(self) -> Result<u64> {
+        let outcome = self.waiting.saved().await;
+        let wdb = self.known.wdb;
+        drop(self.known);
+        let outcome = outcome?;
+        wdb.note_room_change(&self.event_type, self.room_id.as_deref());
+        Ok(outcome.commit_seq)
+    }
+}
+
+/// What others can see of a change while it is being saved.
+struct Known<'a> {
+    wdb: &'a WdbAdapter,
+    changes_roster: bool,
+    _storing: Option<crate::room_news::Storing>,
+    _names_upload: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
+}
+
+impl Drop for Known<'_> {
+    fn drop(&mut self) {
+        if self.changes_roster {
+            self.wdb.roster_revision.fetch_add(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -255,11 +281,8 @@ impl WdbAdapter {
             meetings_now: Default::default(),
             wiki_write: tokio::sync::Mutex::new(()),
             incident_write: tokio::sync::Mutex::new(()),
-            message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
-            pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
-            clock_floor: std::sync::OnceLock::new(),
             upload_writes: Default::default(),
             room_changes: std::sync::RwLock::new(None),
         })
@@ -513,11 +536,30 @@ impl WdbAdapter {
         essential: bool,
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
+        let handed_over = self.hand_over(
+            caller_user_id, command_name, stream_id, event_type, payload, essential, room_owner_precondition,
+        );
+        handed_over.await?.saved().await
+    }
+
+    /// Give a change its place in the line to the database, and come back before
+    /// it is saved. Changes are saved in the order they were handed over.
+    #[allow(clippy::too_many_arguments)]
+    async fn hand_over(
+        &self,
+        caller_user_id: u64,
+        command_name: &str,
+        stream_id: String,
+        event_type: &str,
+        payload: Vec<u8>,
+        essential: bool,
+        room_owner_precondition: Option<RoomOwnerPrecondition>,
+    ) -> Result<Saving<'_>> {
         // The room, not the stream: an album's stream is not its room's id.
         let room_id = room_owner_precondition.as_ref().map(|room| room.channel_id.clone());
         // Held until the write is saved, so a delete that is closing one of the
         // files named here sees this use.
-        let _names_upload = self.upload_writes.begin(event_type, &payload).await;
+        let names_upload = self.upload_writes.begin(event_type, &payload).await;
         let cmd = CommandCommit {
             room_owner_precondition,
             caller_user_id,
@@ -528,19 +570,17 @@ impl WdbAdapter {
         };
         // Mark both sides of the commit. A roster build racing a write must
         // never cache a pre-commit view under the post-commit revision.
-        let roster_change = changes_roster(event_type);
-        if roster_change {
+        let changes_roster = changes_roster(event_type);
+        if changes_roster {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
-        let storing = crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin);
-        let outcome = self.engine.run_command(cmd).await;
-        drop(storing);
-        if roster_change {
-            self.roster_revision.fetch_add(1, Ordering::AcqRel);
-        }
-        let outcome = outcome?;
-        self.note_room_change(event_type, room_id.as_deref());
-        Ok(outcome.commit_seq)
+        let known = Known {
+            wdb: self,
+            changes_roster,
+            _storing: crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin),
+            _names_upload: names_upload,
+        };
+        Ok(Saving { waiting: self.engine.hand_over(cmd).await?, known, event_type: event_type.into(), room_id })
     }
 
     /// Serialize a JSON-serializable value into bytes for use as the
@@ -618,8 +658,7 @@ impl WabiStore for WdbAdapter {
         is_spoiler: bool,
         files: &[wabidb::projections::messages::FileAttachmentRecord],
     ) -> Result<String> {
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default(), message_id)
+        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default(), new_message_id())
             .await
             .map(|(message_id, _)| message_id)
     }
@@ -852,18 +891,8 @@ impl WabiStore for WdbAdapter {
 
     async fn list_messages_typed(&self, channel_id: &str, limit: u64) -> Result<Vec<Message>> {
         use wabidb::projections::messages::MessagesProjection;
-        // t_ee2420fe: bounded tail query — visits ~O(limit) index records
-        // instead of decode-all + double sort. Timestamp re-sort kept: UUID-
-        // generation ids carry no ordering, and the tail query may include a
-        // mixed-generation boundary.
-        let state = self.engine.projection_state();
-        let mut out: Vec<Message> =
-            MessagesProjection::list_messages_tail(&state, channel_id, limit as usize, false)?
-                .into_iter()
-                .map(Message::from)
-                .collect();
-        out.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros));
-        Ok(out)
+        let found = MessagesProjection::list_messages_tail(self.engine.projection_state(), channel_id, limit as usize)?;
+        Ok(found.into_iter().map(Message::from).collect())
     }
 
     async fn get_message(&self, message_id: &str) -> Result<Option<String>> {
@@ -1045,11 +1074,16 @@ impl WabiStore for WdbAdapter {
         // The durable event removes the projection row before run_room
         // returns. An eager projection tombstone here would leave the room
         // hidden if admission rejects a concurrent ownership change.
-        let Some(_ch) = self.get_channel(channel_id).await? else {
+        let Some(channel) = self.get_channel(channel_id).await? else {
             // Unknown or already deleted — nothing to do (idempotent).
             return Ok(());
         };
-        let payload = serde_json::json!({ "channel_id": channel_id });
+        let mut payload = serde_json::json!({ "channel_id": channel_id });
+        // What was in the room goes too (`crate::room_erase`). A private chat was erased
+        // before this (`crate::conversation_erase`), and its id comes back with a new one.
+        if channel.channel_kind != wabidb::domain::ChannelKind::Dm {
+            payload["erase"] = serde_json::json!(wabidb::projections::deleted_rooms::Erase { at_micros: now_micros(), by_user: actor_user_id });
+        }
         self.run_room(
             channel_id,
             actor_user_id,
@@ -1189,24 +1223,7 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn clear_channel_messages(&self, channel_id: &str, actor_user_id: u64) -> Result<()> {
-        self.require_local_room_owner(channel_id, "clear_channel_messages")?;
-        let payload = serde_json::json!({
-            "channelId": channel_id,
-            "clearedAtMicros": now_micros(),
-        })
-        .to_string()
-        .into_bytes();
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "clear_channel_messages",
-            channel_id.to_string(),
-            "channel_messages_cleared",
-            payload,
-            true,
-        )
-        .await?;
-        Ok(())
+        self.erase_all_messages(channel_id, actor_user_id).await
     }
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
@@ -1696,6 +1713,20 @@ impl WabiStore for WdbAdapter {
                     false,
                 )
                 .await?;
+            }
+            // Who deleted how much at once. What it was called went with it.
+            ("channel", "delete") => {
+                let deleted_by = payload["deletedBy"].as_u64().unwrap_or(0);
+                let pl = serde_json::json!({
+                    "assigned_by": deleted_by,
+                    "at_micros": now_micros(),
+                    "channels": payload["channels"],
+                    "folders": payload["folders"],
+                    "messages": payload["messages"],
+                });
+                // No room is the stream: into one that is gone nothing is written any more.
+                self.run(deleted_by, "ingest_channel_delete", "channels".into(), "channels_deleted", Self::payload_json(&pl)?, false)
+                    .await?;
             }
             _ => {
                 return Err(WabiError::Validation {
@@ -3693,27 +3724,6 @@ impl WdbAdapter {
             ChannelKind::Planning => "planning",
             ChannelKind::Reception => "reception",
         }
-    }
-
-    /// Dump every message record in the `messages` projection, regardless of
-    /// channel id. Used by maintenance diagnostics to detect channel-id
-    /// mismatches that hide messages from `list_messages_typed`.
-    pub async fn list_all_messages_typed(&self) -> anyhow::Result<Vec<Message>> {
-        use wabidb::projections::messages::MessagesProjection;
-        use wabidb::projections::query::MessagesFilter;
-        let state = self.engine.projection_state();
-        let out: Vec<Message> = MessagesProjection
-            .query(
-                &state,
-                &MessagesFilter {
-                    include_deleted: true,
-                    ..Default::default()
-                },
-            )?
-            .into_iter()
-            .map(Message::from)
-            .collect();
-        Ok(out)
     }
 }
 
