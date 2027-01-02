@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { connected, socket } from './socketConnectionState';
-import { ROOM_CHANGED, watchRoom, type RoomWatch, type RoomWatchOptions } from './roomChanges';
+import { ROOM_CHANGED, watchRoom, watchServer, type RoomWatch, type RoomWatchOptions } from './roomChanges';
 
 type Handler = (payload?: unknown) => void;
 function fakeSocket() {
@@ -118,6 +118,28 @@ test('an older server without the event: the slow look and a reconnect still bri
 	expect(again.looks.count).toBe(1);
 });
 
+test('after something happened a page looks once more, in case the answer got lost, and then rarely', async () => {
+	const real = setTimeout, slow: number[] = [];
+	globalThis.setTimeout = ((run: () => void, ms = 0) => { if (ms < 1000) return real(run, ms); slow.push(ms); return real(run, GATHER * 3); }) as typeof setTimeout;
+	try {
+		const { looks } = open({ fallbackMs: 600_000 });
+		await wait(GATHER * 5);
+		expect(looks.count).toBeGreaterThan(0);
+		expect(slow.slice(0, 2)).toEqual([60_000, 600_000]);
+	} finally { watch?.stop(); globalThis.setTimeout = real; }
+});
+
+test('a look that waited for somebody\'s own work comes by itself when nobody says that it is done', async () => {
+	let busy = true;
+	const { wire, looks } = open({ busy: () => busy, fallbackMs: GATHER * 6 });
+	wire.say('here', 'forum');
+	await settledTime();
+	expect(looks.count).toBe(0);
+	busy = false;
+	await wait(GATHER * 12);
+	expect(looks.count).toBeGreaterThan(0);
+});
+
 test('a new connection is listened to, the old one is let go, and a closed page stops', async () => {
 	const { wire, looks } = open();
 	const next = fakeSocket();
@@ -146,4 +168,24 @@ test('a hidden window does not ask; it looks when it is shown again', async () =
 	} finally {
 		(globalThis as { document?: unknown }).document = before;
 	}
+});
+
+test('a page that listens for a word of the server asks when it comes and after a lost connection, and never by the clock', async () => {
+	const heard = new Map<string, Handler>();
+	socket.set({ on: (event: string, fn: Handler) => { heard.set(event, fn); }, off: (event: string) => { heard.delete(event); } });
+	connected.set(true);
+	let looks = 0;
+	watch = watchServer({ event: 'addons-updated', look: async () => { looks += 1; }, gatherMs: GATHER });
+	expect([...heard.keys()]).toEqual(['addons-updated']);
+	await settledTime();
+	expect(looks).toBe(0);
+	heard.get('addons-updated')!({});
+	await settledTime();
+	expect(looks).toBe(1);
+	connected.set(false);
+	connected.set(true);
+	await settledTime();
+	expect(looks).toBe(2);
+	watch.stop();
+	expect(heard.size).toBe(0);
 });

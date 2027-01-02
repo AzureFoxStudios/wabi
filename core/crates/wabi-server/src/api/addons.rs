@@ -417,6 +417,13 @@ struct SwitchRequest {
     enabled: bool,
 }
 
+/// Open apps look at the list of add-ons again. It carries no value.
+pub(super) async fn tell_apps(state: &AppState) {
+    if let Some(io) = state.socket_io() {
+        let _ = io.broadcast().emit("addons-updated", &serde_json::json!({})).await;
+    }
+}
+
 /// POST /api/addons/{id}/switch — owner/admin toggles a compiled-in add-on.
 ///
 /// Applies immediately for steam (routes consult the switch per request) and
@@ -456,6 +463,7 @@ async fn switch_addon(
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
     }
+    tell_apps(&state).await;
 
     Ok(Json(serde_json::json!({
         "id": id,

@@ -278,6 +278,7 @@ async fn enable(
         .set_enabled(true, actor)
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+    super::addons::tell_apps(&state).await;
     Ok(Json(
         json!({ "enabled": snap.enabled, "running": snap.running, "address": snap.address, "lastError": snap.last_error }),
     ))
@@ -294,6 +295,7 @@ async fn disable(
         .set_enabled(false, actor)
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+    super::addons::tell_apps(&state).await;
     Ok(Json(
         json!({ "enabled": snap.enabled, "running": snap.running }),
     ))
