@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
-	import { copyToClipboard } from '$lib/shareToChannel';
+	import { copyToClipboard } from '$lib/clipboard';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { currentUser, getSocket } from '$lib/socket';
 	import { isGuestAccount } from '$lib/guestAccount';
@@ -351,7 +351,7 @@
 	/** What can be done to a file or folder: the same rows from the preview's menu and a right-click in the tree. */
 	function fileItems(path: string, folder = false): MenuEntry[] {
 		const upload: MenuEntry = { id: 'upload', label: $_('lore_project.upload_here'), icon: 'upload', onSelect: () => { destination = path; uploadInput.click(); } };
-		const copyPath: MenuEntry = { id: 'path', label: $_('lore_project.copy_path'), icon: 'copy', onSelect: () => void navigator.clipboard.writeText(path).catch(() => { error = $_('lore_project.copy_path_failed'); }) };
+		const copyPath: MenuEntry = { id: 'path', label: $_('lore_project.copy_path'), icon: 'copy', onSelect: () => void copyToClipboard(path).catch(() => { error = $_('lore_project.copy_path_failed'); }) };
 		if (folder) return may.canStage ? [upload, copyPath] : [copyPath];
 		const locked = !!files.find(file => file.path === path)?.lockedBy;
 		return [

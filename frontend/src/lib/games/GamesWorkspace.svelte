@@ -12,7 +12,7 @@
   import Select from '$lib/components/ui/Select.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import { manualGame } from './manualGame';
-  import { ownGameClient } from './client';
+  import { NoGamesAnswer, ownGameClient } from './client';
   import { COVER_INK } from './cover';
   import GameCover from './GameCover.svelte';
   import GameFind from './GameFind.svelte';
@@ -46,7 +46,7 @@
   const filtered = $derived(library.filter(g=>g.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0,100));
   const taken = $derived(new Set(draft.map(game=>game.key)));
   const sharedCount = $derived(draft.filter(g=>g.visibility==='server').length);
-  function fail(e: unknown) { if(alive && client.active()) error=e instanceof Error?e.message:$_('games_ws.could_not_complete'); }
+  function fail(e: unknown) { if(alive && client.active()) error=e instanceof NoGamesAnswer?$_(e.key):e instanceof Error?e.message:$_('games_ws.could_not_complete'); }
   function apply(next: GameBoard) {saved=next;draft=structuredClone($state.snapshot(next.entries));showLink=next.showSteamLink;}
   async function reload() {
     if(busy || (dirty && !(await confirmAction({ ...splitQuestion($_('games_ws.confirm_discard_reload')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true })))) return;

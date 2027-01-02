@@ -6,7 +6,7 @@ import { clearAuthSession, onAuthSessionCleared } from './authSession';
 import type { ComposerDraft } from './composerDraftState';
 
 const draft = (text: string): ComposerDraft => ({ text, gifCaption: '', entities: [], files: [], spoiler: false,
-  createAlbum: false, albumName: '', reply: null, editing: null });
+  createAlbum: false, albumName: '', album: null, reply: null, editing: null });
 
 describe('composer handoff settlement', () => {
   test('a partial split send keeps only the unsent remainder after failure', async () => {

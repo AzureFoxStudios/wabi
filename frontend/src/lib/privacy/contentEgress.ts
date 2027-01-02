@@ -141,9 +141,6 @@ export function forwardHint(reason: KeepReason): string {
 export function loreHint(reason: KeepReason): string {
 	return `Lore is server-readable. ${offBecause(reason)}`;
 }
-export function blendImportHint(reason: KeepReason): string {
-	return `Blender import runs on the server. ${offBecause(reason)}`;
-}
 
 /** The Albums surface for a DM or group whose content stays on the device. */
 export function albumsUnavailable(reason: KeepReason): { title: string; text: string } {

@@ -15,6 +15,8 @@
  * Design: docs/plans/2026-12-23-desktop-tunnel-gate.md
  */
 
+import { CLOSED, copiedText, UNSAID } from './copiedText';
+
 export type TunnelDoor = {
 	/** `http://127.0.0.1:<port>`, as the rest of the app knows it. */
 	origin: string;
@@ -302,7 +304,13 @@ function hookCopies(view: Window & typeof globalThis): void {
 		if (!door || !selection?.rangeCount || selection.isCollapsed) return null;
 		const box = doc.implementation.createHTMLDocument('').createElement('div');
 		box.append(selection.getRangeAt(0).cloneContents());
-		return holdsKey(box) ? { html: drawn.get!.call(box), text: withoutKey(selection.toString()) } : null;
+		if (!holdsKey(box)) return null;
+		// The browser keeps words that nobody opened out of its own copies. This one is made here.
+		const covers = box.querySelectorAll(CLOSED);
+		for (const cover of covers) cover.remove();
+		for (const unsaid of box.querySelectorAll(UNSAID)) unsaid.remove();
+		// Not every browser leaves those words out of the text of a selection, so it is read from this copy.
+		return { html: drawn.get!.call(box), text: withoutKey(covers.length ? copiedText(box) : selection.toString()) };
 	};
 	const onCopy = (event: ClipboardEvent) => {
 		const copy = event.defaultPrevented || isField(event.target) ? null : selected();

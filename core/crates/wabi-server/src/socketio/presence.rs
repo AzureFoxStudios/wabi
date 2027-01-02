@@ -166,6 +166,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
                     view["joined"] = json!(joined);
                 }
             }
+            crate::api::channels::tell_retention(&state.app, &mut view).await;
             channels.push(view);
         }
     }
@@ -195,7 +196,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         Value::Object(map)
     };
 
-    let init = json!({
+    let mut init = json!({
         "channels": channels,
         "users": online_users,
         "serverMembers": server_members,
@@ -211,6 +212,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
             "joining": crate::guest_departure::registration_now(&state.app),
         }) } else { Value::Null },
     });
+    crate::message_repeats::announce(&mut init);
 
     // Broadcast arrival to all other connected sockets, unless the account is
     // Invisible: a new tab must not reveal it is online. The presence is read
@@ -1006,11 +1008,12 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
 
     socket.join(channel_id.clone());
 
+    // First whether it is live: should that change now, the messages of before are not taken for live ones.
+    let is_live = state.app.channel_auto_delete_label.read().await
+        .get(&channel_id).is_some_and(|label| label == "live");
     let session = state.app.session_messages.read().await;
     let session_msgs = session.get(&channel_id).cloned().unwrap_or_default();
     drop(session);
-    let is_live = state.app.channel_auto_delete_label.read().await
-        .get(&channel_id).is_some_and(|label| label == "live");
 
     // How many messages a room opens with; the rest comes with `load-history`.
     const SNAPSHOT: usize = 50;

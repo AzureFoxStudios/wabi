@@ -1,5 +1,8 @@
 import { describe, expect, mock, test } from 'bun:test';
 import type { User } from '$lib/socket';
+import en from '../i18n/locales/en.json';
+import es from '../i18n/locales/es.json';
+import th from '../i18n/locales/th.json';
 import { SURFACED_SOCKET_ERRORS } from '../surfacedSocketErrors';
 
 // The menu builder is pure; its helpers' imports pull in the app shell.
@@ -166,5 +169,44 @@ describe('member menu for a bot', () => {
 		const ids = menuWithDefs(user(1, 'owner'), bot(7), defs);
 		expect(ids).toContain('make-role:developer');
 		expect(ids).not.toContain('make-role:mod');
+	});
+});
+
+describe('the member menu speaks the language of the app', () => {
+	const rows = (viewer: User, target: User, over: Partial<Parameters<typeof buildUserMenuItems>[0]> = {}) =>
+		buildUserMenuItems({
+			contextMenuUser: target, currentUser: viewer, rolePriority: buildRolePriority([]), localNicknamesEnabled: true,
+			hasLocalNickname: true, socket: null, friendsAvailable: true, friendsReady: true, paymentsWork: true, ...over
+		});
+	const owner = user(1, 'owner'), member = user(4, 'member');
+	const menus = {
+		'oneself': rows(owner, owner),
+		'a member': rows(owner, member),
+		'a friend': rows(owner, member, { friendRelation: { kind: 'friend' } as never }),
+		'somebody who asked': rows(owner, member, { friendRelation: { kind: 'incoming' } as never }),
+		'somebody I asked': rows(owner, member, { friendRelation: { kind: 'outgoing' } as never }),
+		'friends still loading': rows(owner, member, { friendsReady: false }),
+		'a banned member': rows(owner, member, { bannedUserIds: new Set([4]) }),
+		'a moderator': rows(owner, user(3, 'mod'))
+	};
+	const words = (locale: object, key = '') => key.split('.').reduce((node: any, part) => node?.[part], locale);
+
+	for (const [who, items] of Object.entries(menus)) {
+		test(`every row for ${who} exists in all three languages`, () => {
+			const labels = items.filter((item) => item.type !== 'separator').map((item) => item.label);
+			expect(labels.length).toBeGreaterThan(3);
+			for (const [name, locale] of Object.entries({ en, es, th })) {
+				const missing = labels.filter((label) => typeof words(locale, label) !== 'string');
+				expect({ name, missing }).toEqual({ name, missing: [] });
+			}
+		});
+	}
+
+	test('a role keeps the name the community gave it', () => {
+		const gardener = { roleName: 'gardener', displayName: 'Gardener', priority: 30, capabilities: ['lore.write'] };
+		const make = rows(owner, member, { roleDefinitions: [gardener] }).find((item) => item.id === 'make-role:gardener');
+		expect(make).toMatchObject({ label: 'ulist.menu_make_role', labelValues: { name: 'Gardener' } });
+		const remove = rows(owner, { ...member, roles: ['member', 'gardener'] } as User, { roleDefinitions: [gardener] }).find((item) => item.id === 'remove-role:gardener');
+		expect(remove).toMatchObject({ label: 'common.remove_named', labelValues: { name: 'Gardener' } });
 	});
 });
