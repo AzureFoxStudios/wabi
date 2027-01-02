@@ -103,9 +103,9 @@ function cameIntoTheDatabase(home, name) {
 	database.close();
 	return !!here;
 }
-/** The files that the server remembers to have had, without those whose content came into the database. */
+/** The files that the server remembers to have had, without those whose content came into the database, and without what it notes about that. */
 export async function rememberedFiles(home) {
-	const { seen, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
+	const { seen, moved: _moved, read: _read, just_made: _justMade, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
 	return JSON.stringify([(seen ?? []).filter(name => !MOVED_FILES.includes(name)).sort(), others]);
 }
 /** The ids of the messages in a STOPPED copy whose end is not the one that the times of their room give them. */

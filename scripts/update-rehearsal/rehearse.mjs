@@ -130,6 +130,9 @@ async function usedToo() {
 	return more;
 }
 const used = await usedToo();
+// What is about the log of an older OLD. One file has none: there is nothing to read again, and no older files stand beside it.
+const oneFile = inOneFile(base('full')), ofALog = oneFile ? wanted.filter(part => ['snapshot', 'index'].includes(part)) : [];
+if (ofALog.length) { for (const part of ofALog) wanted.splice(wanted.indexOf(part), 1); say(`left out, because the old version has no log: ${ofALog.join(', ')}`); }
 const LARGE_VIEWERS = ['owner', 'member_01', 'guest'];
 for (const [name, value] of Object.entries(world.ids)) if (/refused/i.test(name) && value) say(`the old version refused while filling: ${name}: ${short(value)}`);
 say(`doors not tried, for want of a made-up thing: ${doorsNotTried(world).join(', ')}`);
@@ -285,7 +288,7 @@ if (wanted.includes('snapshot')) {
 if (wanted.includes('back')) {
 	const before = await oldPicture('full');
 	// `--ways clean,chat` takes only those, so that several processes can share them.
-	const WAYS = ['kept', 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
+	const WAYS = [...(oneFile ? [] : ['kept']), 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
 	for (const way of ways) assert.ok(WAYS.includes(way), `--ways knows ${WAYS.join(', ')}; not ${way}`);
 	const goes = (...names) => names.some(name => ways.includes(name));
 	const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
@@ -328,6 +331,7 @@ done
 			},
 			'what --write-older-files prints': async (home, most) => await goBackToTheLog(newer, home, most) <= most
 		};
+		if (oneFile) delete steps['the commands of the runbook'];
 		for (const [title, go] of Object.entries(steps)) {
 			for (let most = 0, done = false; !done; most++) {
 				const left = await copyHome(since, join(root, 'halfway-left'));

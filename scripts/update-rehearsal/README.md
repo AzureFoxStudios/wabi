@@ -116,15 +116,17 @@ is only counted; everything else that differs is named.
 
 ## Before every update
 
-What is here now belongs to one pair of versions: OLD is the last one with a log (Git tag
-`before-sqlite`), NEW the first one with a single SQLite file. Both can do the same, so
-nothing may look different.
+What is here now belongs to one pair of versions: OLD has every message in the form that the
+log had, NEW has each one once. OLD may also be the last version with a log (Git tag
+`before-sqlite`). Nothing may look different but the line staff get about deleted channels.
 
 For the next update: put the use of new things and settings into `use-new.mjs` (and when OLD
 cannot do them, take `used` out of the part `update`), empty the rules `update` and `back` in
-`announced.mjs`, run, and write a rule only for what a document announces. Between two
-versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and the ways
-`kept` and `halfway` out of the part `back`, and the parts `snapshot` and `index` as well.
+`announced.mjs`, run, and write a rule only for what a document announces. When OLD has the
+one file already, everything about its log is left out by itself: the parts `snapshot` and
+`index`, the way `kept`, and the damage that only a log can put right. When both have the same
+form of the database, OLD opens what NEW left: then take `goBackToTheLog` and the way
+`halfway` out of the part `back`.
 
 ## What it cannot tell
 
