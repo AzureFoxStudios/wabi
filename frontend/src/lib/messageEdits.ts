@@ -384,7 +384,6 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		if (sock && notLater) return no(encryptionFailureText(new E2eeUnansweredError(null), 'edit'));
 		if (notLater || !groupMembership.realm()) return no(editRefusalText({ code: notLater ?? 'needs_account' }));
 	}
-	const refusedBefore = get(refused)[messageId]?.answer;
 	const now = begin(edit, group);
 	const goes = !stays;
 	/** On its way it is written down only where that is known to be right, as in `sendMessage`. */
@@ -411,8 +410,8 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			if (isCurrent(now)) void db?.keepEdit(payloadOf(now), now.was, true, group, held).catch(warn);
 		}
 	}
-	// In the queue the new one has taken its place. Unless that one was refused already, while it was being written down.
-	if (get(refused)[messageId]?.answer === refusedBefore) drop(messageId);
+	// In the queue the new one has taken its place.
+	drop(messageId);
 	return true;
 }
 
