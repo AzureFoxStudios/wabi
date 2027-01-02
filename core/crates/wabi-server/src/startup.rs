@@ -729,6 +729,23 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         });
     }
 
+    // Meetings whose time is up.
+    let ending = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            // While nothing can be saved none is tried.
+            if api::retention_policy::can_save(&ending) {
+                let now = chrono::Utc::now().timestamp_millis();
+                if let Err(error) = ending.instance_operations.run(ending.wdb.erase_ended_meetings(now)).await {
+                    tracing::warn!(%error, "[meetings] some whose time is up are not erased yet; it is tried again in a minute");
+                }
+            }
+        }
+    });
+
     // What deleted rooms held, as far as the delete itself did not erase it.
     let erasing = state.clone();
     tokio::spawn(async move {

@@ -3,8 +3,9 @@ use std::sync::{atomic::Ordering, Arc};
 
 use wabidb::{
     error::WabiError,
+    projections::deleted_rooms,
     projections::meetings::{
-        encode_answer, encode_event, Coming, Meeting, MeetingAnswer, MeetingProjection, MeetingRecord, MeetingState, SavedAnswer, SavedMeeting, ANSWER_EVENT, EVENT,
+        encode_answer, encode_ended, encode_event, Coming, EndedMeetings, Meeting, MeetingAnswer, MeetingProjection, MeetingRecord, MeetingState, SavedAnswer, SavedMeeting, ANSWER_EVENT, ENDED_EVENT, EVENT,
     },
 };
 
@@ -16,6 +17,16 @@ pub const KNOCK_BEFORE_MILLIS: i64 = 10 * 60_000;
 /// count, and so does everything from the last hour: making short ones or making and
 /// cancelling in turn would otherwise have no end.
 const MOST_OF_NOW: usize = 20;
+/// So many meetings of a room are ended in one change.
+const ENDED_TOGETHER: usize = 50;
+
+/// What was read of all meetings when `meetings_saved` had this value.
+pub(super) struct Read {
+    as_of: u64,
+    now: Arc<Vec<MeetingRecord>>,
+    /// When the first of all meetings has something to erase.
+    next_to_erase: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingFields {
@@ -79,17 +90,53 @@ impl WdbAdapter {
     /// room, also of rooms the asker may not see: check each one. Kept in memory, because
     /// it is asked for twice a minute and whenever somebody opens Wabi; an answer leaves it alone.
     pub fn meetings_now(&self, now_millis: i64) -> wabidb::error::Result<Arc<Vec<MeetingRecord>>> {
+        self.read_meetings(now_millis, |read| read.now.clone())
+    }
+
+    fn read_meetings<T>(&self, now_millis: i64, take: impl FnOnce(&Read) -> T) -> wabidb::error::Result<T> {
         // Read before the meetings are: one that is saved in between is then looked up again.
         let as_of = self.meetings_saved.load(Ordering::Acquire);
         let mut kept = self.meetings_now.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((_, rows)) = kept.as_ref().filter(|(read, _)| *read == as_of) {
-            return Ok(rows.clone());
+        if let Some(read) = kept.as_ref().filter(|read| read.as_of == as_of) {
+            return Ok(take(read));
         }
-        let mut rows = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis)?;
+        let (mut rows, next_to_erase) = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis)?;
         rows.sort_by_key(|row| row.starts_at_millis);
-        let rows = Arc::new(rows);
-        *kept = Some((as_of, rows.clone()));
-        Ok(rows)
+        Ok(take(kept.insert(Read { as_of, now: Arc::new(rows), next_to_erase })))
+    }
+
+    /// Erases what meetings said whose time is up, and who came. A month later their number
+    /// goes too. Nobody is told: a page hides them by itself when their time is up. `false`:
+    /// none was due, and for that the database was not read.
+    pub async fn erase_ended_meetings(&self, now_millis: i64) -> wabidb::error::Result<bool> {
+        if self.read_meetings(now_millis, |read| read.next_to_erase)?.is_none_or(|next| next > now_millis) {
+            return Ok(false);
+        }
+        let mut first_error = None;
+        for (channel_id, ids) in MeetingProjection::to_erase(&self.engine.projection_state(), now_millis)? {
+            // A deleted room is erased with everything in it, and takes no change any more.
+            if deleted_rooms::get(&self.engine.projection_state(), &channel_id)?.is_some() {
+                continue;
+            }
+            for ids in ids.chunks(ENDED_TOGETHER) {
+                let ended = EndedMeetings { channel_id: channel_id.clone(), meeting_ids: ids.to_vec(), at_millis: now_millis };
+                // What stands in the way of this room is nothing of the others'.
+                if let Err(error) = self.end_meetings(&ended).await {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        self.meetings_saved.fetch_add(1, Ordering::AcqRel);
+        first_error.map_or(Ok(true), Err)
+    }
+
+    async fn end_meetings(&self, ended: &EndedMeetings) -> wabidb::error::Result<()> {
+        while MeetingProjection::is_any_left(&self.engine.projection_state(), ended)? {
+            // Taken anew for every step, so that whoever answers or moves one comes in between.
+            let _guard = self.meeting_write.lock().await;
+            self.run(0, "end_meetings", ended.channel_id.clone(), ENDED_EVENT, encode_ended(ended), true).await?;
+        }
+        Ok(())
     }
 
     /// Whoever makes it comes. The same `meeting_id` with the same words gives the stored
@@ -201,19 +248,11 @@ impl WdbAdapter {
     pub async fn throw_away_meeting(&self, channel_id: &str, meeting_id: &str, actor: u64) -> Result<(), MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let (micros, now) = clock();
-        let mut record = self.get_meeting(channel_id, meeting_id)?.ok_or(MeetingWriteError::NotFound)?.record;
+        let record = self.get_meeting(channel_id, meeting_id)?.ok_or(MeetingWriteError::NotFound)?.record;
         if !record.is_over(now) {
             return Err(MeetingWriteError::Invalid("This meeting is not over yet"));
         }
-        record.state = MeetingState::Gone;
-        record.title.clear();
-        record.note.clear();
-        record.asked_user_ids.clear();
-        record.voice_channel_id = None;
-        record.updated_by_user_id = actor;
-        record.updated_at_micros = micros;
-        record.revision += 1;
-        self.save_meeting("throw_away_meeting", actor, record, None).await?;
+        self.save_meeting("throw_away_meeting", actor, record.emptied(micros), None).await?;
         Ok(())
     }
 

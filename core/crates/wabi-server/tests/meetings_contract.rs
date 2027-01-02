@@ -7,7 +7,11 @@ use axum::http::Method;
 use guardrail_world::{world, World};
 use serde_json::{json, Value};
 use wabi_server::{adapter::MeetingFields, meeting_knocks, state::AppState};
-use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
+use wabidb::{
+    domain::ChannelKind,
+    engine::wabi_store::WabiStore,
+    projections::meetings::{Coming, MeetingAnswer},
+};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -333,6 +337,73 @@ async fn thrown_away_it_is_in_no_file_of_the_server() {
         assert_eq!(found(text), Vec::<std::path::PathBuf>::new(), "{text}");
     }
     assert!(!found("Plan the field").is_empty(), "the other one stays");
+}
+
+/// Nobody has to press anything: what ran out leaves the disk by itself.
+#[tokio::test]
+async fn when_its_time_is_up_it_is_in_no_file_of_the_server() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let other = w.room("Shed", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let found = |text: &str| files_with(w.dir.path(), text).len();
+    let make = async |room: &str, title: &str, keep: Option<i64>| {
+        let id = format!("meeting_{}", uuid::Uuid::new_v4().simple());
+        let fields = MeetingFields { title: title.into(), note: format!("{title}, the note"), starts_at_millis: now() - 2 * HOUR, length_minutes: 60, voice_channel_id: None, asked_user_ids: vec![w.milo], keep_millis: keep };
+        w.state.wdb.create_meeting(room, &id, fields, w.hana).await.unwrap();
+        id
+    };
+    // It ended an hour ago.
+    let up = make(&room, "Turnip harvest", Some(HOUR / 2)).await;
+    make(&other, "Milk run", Some(HOUR / 2)).await;
+    make(&room, "Rye harvest", Some(2 * HOUR)).await;
+    make(&room, "Barn dance", None).await;
+    let longer = make(&room, "Cheese tasting", Some(2 * HOUR)).await;
+    let titles = ["Turnip harvest", "Milk run", "Rye harvest", "Barn dance", "Cheese tasting"];
+    assert!(titles.iter().all(|title| found(title) > 0), "the test can find them");
+    let left = || titles.iter().filter(|title| found(title) > 0).copied().collect::<Vec<_>>();
+
+    assert!(w.state.wdb.erase_ended_meetings(now()).await.unwrap());
+    assert_eq!(left(), ["Rye harvest", "Barn dance", "Cheese tasting"]);
+    assert!(!w.state.wdb.erase_ended_meetings(now()).await.unwrap(), "nothing is due, so it does not look");
+    let hana = w.person(w.hana);
+    assert_eq!(w.call(Method::POST, &format!("/meetings/{room}/{up}/keep"), &hana, json!({"keepFor": "forever"})).await.0, 404);
+
+    // Kept for longer before it ran out, and the next one's moment is not forgotten over that.
+    assert_eq!(w.call(Method::POST, &format!("/meetings/{room}/{longer}/keep"), &hana, json!({"keepFor": "30d"})).await.0, 200);
+    assert!(!w.state.wdb.erase_ended_meetings(now() + HOUR - MINUTE).await.unwrap());
+    assert_eq!(left(), ["Rye harvest", "Barn dance", "Cheese tasting"]);
+    assert!(w.state.wdb.erase_ended_meetings(now() + HOUR + MINUTE).await.unwrap());
+    assert_eq!(left(), ["Barn dance", "Cheese tasting"]);
+
+    // A device that was away sends the request that made it once more.
+    let operation = up.strip_prefix("meeting_").unwrap().to_string();
+    let w = w.restart().await;
+    let hana = w.person(w.hana);
+    assert_eq!(ask(&w, &room, &hana, json!({"operationId": operation})).await.0, 404);
+    assert_eq!(with_past(&w, &room, &hana).await.len(), 2);
+}
+
+/// More answers than one change takes, and a month later its number.
+#[tokio::test]
+async fn a_big_meeting_goes_whole_and_later_its_number() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana]).await;
+    let row = asked(&w, &room, &w.person(w.hana), json!({"keepFor": "1h"})).await;
+    let id = row["meetingId"].as_str().unwrap();
+    for user_id in 1000..1150 {
+        let answer = MeetingAnswer { user_id, coming: Coming::Yes, late_minutes: 0, at_millis: 0, first_at_millis: 0, for_move: 0 };
+        w.state.wdb.answer_meeting(&room, id, answer).await.unwrap();
+    }
+    let rows = || ["meetings", "meeting_answers"].map(|table| w.state.wdb.engine().projection_state().index_len(table).unwrap());
+    assert_eq!(rows(), [1, 151]);
+    let up = now() + 5 * HOUR;
+    assert!(w.state.wdb.erase_ended_meetings(up).await.unwrap());
+    assert_eq!(rows(), [1, 0]);
+    assert!(!w.state.wdb.erase_ended_meetings(up + 30 * DAY - 1).await.unwrap());
+    assert_eq!(rows(), [1, 0]);
+    assert!(w.state.wdb.erase_ended_meetings(up + 30 * DAY).await.unwrap());
+    assert_eq!(rows(), [0, 0]);
+    assert!(!w.state.wdb.erase_ended_meetings(up + 60 * DAY).await.unwrap());
 }
 
 #[tokio::test]

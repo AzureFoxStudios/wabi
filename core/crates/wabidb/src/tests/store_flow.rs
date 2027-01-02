@@ -246,10 +246,19 @@ async fn deleted_text_is_in_no_file() {
     assert_eq!(files(dir.path())[3..], ["wabi.sqlite3-shm", "wabi.sqlite3-wal"], "and nothing else was made");
 }
 
-/// The same for a meeting that is thrown away: what it said, and who came.
+/// The same for a meeting that is thrown away, and for one whose time is up: what it said,
+/// and who came.
 #[tokio::test]
-async fn a_meeting_that_is_thrown_away_is_in_no_file() {
-    use crate::projections::meetings::{encode_answer, encode_event, tests, MeetingState, ANSWER_EVENT, EVENT};
+async fn a_meeting_that_is_gone_is_in_no_file() {
+    for its_time_is_up in [false, true] {
+        a_meeting_goes(its_time_is_up).await;
+    }
+}
+
+async fn a_meeting_goes(its_time_is_up: bool) {
+    use crate::projections::meetings::{
+        encode_answer, encode_ended, encode_event, tests, EndedMeetings, MeetingState, ANSWER_EVENT, ENDED_EVENT, EVENT,
+    };
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     let gone = |text: &str| files_with(dir.path(), text).is_empty();
@@ -257,7 +266,7 @@ async fn a_meeting_that_is_thrown_away_is_in_no_file() {
     let (mut stays, mut goes, mut comes) = (tests::saved("ch_a"), tests::saved("ch_a"), tests::answered("ch_a"));
     (stays.meeting.meeting_id, stays.meeting.title) = ("meeting_b".into(), "turnip fair".into());
     (goes.meeting.title, goes.meeting.note) = ("turnip harvest".into(), "bring the wheelbarrow".into());
-    comes.answer.at_millis = 7_777_123_456;
+    (goes.meeting.keep_millis, comes.answer.at_millis) = (Some(5), 7_777_123_456);
     for (kind, payload) in
         [(EVENT, encode_event(&stays)), (EVENT, encode_event(&goes)), (ANSWER_EVENT, encode_answer(&comes))]
     {
@@ -265,9 +274,15 @@ async fn a_meeting_that_is_thrown_away_is_in_no_file() {
     }
     let said = ["turnip harvest", "bring the wheelbarrow", "7777123456"];
     assert!(said.iter().all(|text| !gone(text)), "the test can find it");
-    (goes.meeting.state, goes.answer) = (MeetingState::Gone, None);
-    (goes.meeting.title, goes.meeting.note) = Default::default();
-    save(EVENT, encode_event(&goes)).await.unwrap();
+    if its_time_is_up {
+        let at_millis = goes.meeting.ends_at_millis() + 5;
+        let meeting_ids = vec![goes.meeting.meeting_id, stays.meeting.meeting_id];
+        save(ENDED_EVENT, encode_ended(&EndedMeetings { channel_id: "ch_a".into(), meeting_ids, at_millis })).await.unwrap();
+    } else {
+        (goes.meeting.state, goes.answer) = (MeetingState::Gone, None);
+        (goes.meeting.title, goes.meeting.note) = Default::default();
+        save(EVENT, encode_event(&goes)).await.unwrap();
+    }
     assert!(said.iter().all(|text| gone(text)));
     assert!(!gone("turnip fair"), "the other one stays");
 }

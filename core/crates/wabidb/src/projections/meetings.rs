@@ -7,19 +7,27 @@ use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::ProjectionState;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const INDEX_NAME: &str = "meetings";
 pub const EVENT: &str = "meeting_saved";
 pub const ANSWER_INDEX: &str = "meeting_answers";
 pub const ANSWER_EVENT: &str = "meeting_answered";
+pub const ENDED_EVENT: &str = "meetings_ended";
 pub const DAY_MILLIS: i64 = 24 * 60 * 60_000;
+/// So long the number of a meeting that is gone is known, for a device that asks for it once
+/// more after weeks without a connection. As long as that of a message.
+const KNOWN_MILLIS: i64 = 30 * DAY_MILLIS;
+/// One change erases no more rows than these, so that whoever writes does not wait for it.
+const ROWS_AT_ONCE: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeetingState {
     On,
     Cancelled,
-    /// Thrown away: only its number is left, so that a repeated request makes no new one.
+    /// Thrown away, or its time was up: only its number is left, so that a repeated request
+    /// makes no new one.
     Gone,
 }
 
@@ -97,15 +105,53 @@ impl MeetingRecord {
         self.ends_at_millis() <= now_millis
     }
 
-    /// Whether anybody may still read it. One that was cancelled goes a day after its time,
-    /// sooner if it is kept for less, and after a week at most, or one for next year would
-    /// stand there till then.
-    pub fn is_kept(&self, now_millis: i64) -> bool {
+    /// When nobody can read it any more. `None`: when somebody throws it away. One that was
+    /// cancelled goes a day after its time, sooner if it is kept for less, and after a week at
+    /// most, or one for next year would stand there till then.
+    fn kept_until_millis(&self) -> Option<i64> {
         let end = self.ends_at_millis();
         match self.state {
-            MeetingState::On => self.keep_millis.is_none_or(|keep| now_millis < end.saturating_add(keep)),
-            MeetingState::Cancelled => now_millis < end.min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS).saturating_add(self.keep_millis.map_or(DAY_MILLIS, |keep| keep.min(DAY_MILLIS))),
-            MeetingState::Gone => false,
+            MeetingState::On => self.keep_millis.map(|keep| end.saturating_add(keep)),
+            MeetingState::Cancelled => Some(end.min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS).saturating_add(self.keep_millis.map_or(DAY_MILLIS, |keep| keep.min(DAY_MILLIS)))),
+            MeetingState::Gone => Some(i64::MIN),
+        }
+    }
+
+    /// Whether anybody may still read it.
+    pub fn is_kept(&self, now_millis: i64) -> bool {
+        self.kept_until_millis().is_none_or(|until| now_millis < until)
+    }
+
+    /// When there is something to erase: what it says, or later its number.
+    fn erase_at_millis(&self) -> Option<i64> {
+        match self.state {
+            MeetingState::Gone => Some((self.updated_at_micros / 1000).saturating_add(KNOWN_MILLIS)),
+            _ => self.kept_until_millis(),
+        }
+    }
+
+    fn is_to_erase(&self, now_millis: i64) -> bool {
+        self.erase_at_millis().is_some_and(|at| at <= now_millis)
+    }
+
+    /// What is left of one that is gone: its number, its room, who made it and when.
+    pub fn emptied(self, at_micros: i64) -> Self {
+        Self {
+            title: String::new(),
+            note: String::new(),
+            state: MeetingState::Gone,
+            starts_at_millis: 0,
+            length_minutes: 0,
+            voice_channel_id: None,
+            asked_user_ids: Vec::new(),
+            moves: 0,
+            moved_from_millis: None,
+            knocked_for_millis: None,
+            keep_millis: None,
+            updated_by_user_id: 0,
+            updated_at_micros: at_micros,
+            revision: self.revision + 1,
+            ..self
         }
     }
 
@@ -148,6 +194,15 @@ pub struct SavedAnswer {
     pub answer: MeetingAnswer,
 }
 
+/// Meetings of one room whose time is up at this moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndedMeetings {
+    pub channel_id: String,
+    pub meeting_ids: Vec<String>,
+    pub at_millis: i64,
+}
+
 const V1: &[u8] = b"WMT1\0";
 
 fn encode<T: Serialize>(value: &T) -> Vec<u8> {
@@ -180,6 +235,14 @@ pub fn encode_answer(saved: &SavedAnswer) -> Vec<u8> {
 }
 
 pub fn decode_answer(bytes: &[u8]) -> Result<SavedAnswer> {
+    decode(bytes)
+}
+
+pub fn encode_ended(ended: &EndedMeetings) -> Vec<u8> {
+    encode(ended)
+}
+
+pub fn decode_ended(bytes: &[u8]) -> Result<EndedMeetings> {
     decode(bytes)
 }
 
@@ -243,15 +306,45 @@ impl MeetingProjection {
         Ok(Meeting { record, answers })
     }
 
-    /// Those of now of every room, see `is_of_now`. One that cannot be read is left out,
-    /// so that it does not stop the others, and the log says so.
-    pub fn all_of_now(state: &ProjectionState, now_millis: i64) -> Result<Vec<MeetingRecord>> {
-        let mut rows = Vec::new();
-        state.for_each(INDEX_NAME, |key, value| match decode_record(value) {
-            Ok(row) => rows.extend(Some(row).filter(|row| row.is_of_now(now_millis))),
-            Err(error) => tracing::warn!(%error, key = %String::from_utf8_lossy(key), "[meetings] one cannot be read; nobody hears of it"),
+    /// Those of now of every room, see `is_of_now`, and when the first of all meetings has
+    /// something to erase.
+    pub fn all_of_now(state: &ProjectionState, now_millis: i64) -> Result<(Vec<MeetingRecord>, Option<i64>)> {
+        let (mut rows, mut next) = (Vec::new(), None::<i64>);
+        Self::for_each(state, |row| {
+            next = next.into_iter().chain(row.erase_at_millis()).min();
+            rows.extend(Some(row).filter(|row| row.is_of_now(now_millis)));
         })?;
-        Ok(rows)
+        Ok((rows, next))
+    }
+
+    /// Those that have something to erase, by their room.
+    pub fn to_erase(state: &ProjectionState, now_millis: i64) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut rooms: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        Self::for_each(state, |row| {
+            if row.is_to_erase(now_millis) {
+                rooms.entry(row.channel_id).or_default().push(row.meeting_id);
+            }
+        })?;
+        Ok(rooms)
+    }
+
+    /// Whether one of these still has something to erase.
+    pub fn is_any_left(state: &ProjectionState, ended: &EndedMeetings) -> Result<bool> {
+        for id in &ended.meeting_ids {
+            if Self::get(state, &ended.channel_id, id)?.is_some_and(|row| row.is_to_erase(ended.at_millis)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// One that cannot be read is left out, so that it does not stop the others, and the log
+    /// says so. It is never taken for one whose time is up.
+    fn for_each(state: &ProjectionState, mut each: impl FnMut(MeetingRecord)) -> Result<()> {
+        state.for_each(INDEX_NAME, |key, value| match decode_record(value) {
+            Ok(row) => each(row),
+            Err(error) => tracing::warn!(%error, key = %String::from_utf8_lossy(key), "[meetings] one cannot be read; nobody hears of it"),
+        })
     }
 }
 
@@ -287,6 +380,41 @@ impl Projection for MeetingAnswerProjection {
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         insert_answer(state, &decode_answer(&event.payload)?)
+    }
+}
+
+/// Erases what the meetings said whose time is up, and who came. The number of each stays for
+/// a while. More rows than go into one change are left for the next: nobody can read them.
+pub struct MeetingsEndedProjection;
+
+impl Projection for MeetingsEndedProjection {
+    fn event_type(&self) -> &str {
+        ENDED_EVENT
+    }
+
+    fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let ended = decode_ended(&event.payload)?;
+        let mut most = ROWS_AT_ONCE;
+        for id in &ended.meeting_ids {
+            // Looked at here once more: somebody may have kept it for longer just before.
+            let Some(row) = MeetingProjection::get(state, &ended.channel_id, id)?.filter(|row| row.is_to_erase(ended.at_millis)) else { continue };
+            let key = encode_key(&ended.channel_id, id);
+            let answers = state.remove_first(ANSWER_INDEX, &key, most)?;
+            state.erase(|_| Ok(answers))?;
+            most -= answers;
+            if most == 0 {
+                break;
+            }
+            state.erase_row(INDEX_NAME, &key)?;
+            if row.state != MeetingState::Gone {
+                state.insert(INDEX_NAME, key, encode(&row.emptied(ended.at_millis.saturating_mul(1000))))?;
+            }
+            most -= 1;
+            if most == 0 {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -377,6 +505,76 @@ pub(crate) mod tests {
         row.answer = None;
         apply(EVENT, encode_event(&row));
         assert_eq!(state.index_len(ANSWER_INDEX).unwrap(), 2, "only those of the other two are left");
+    }
+
+    pub(crate) fn ended(room: &str) -> EndedMeetings {
+        EndedMeetings { channel_id: room.into(), meeting_ids: vec!["meeting_a".into()], at_millis: 1 }
+    }
+
+    /// One change of `meetings_ended`, at a moment.
+    fn end(state: &ProjectionState, ids: &[&str], at_millis: i64) -> bool {
+        let ended = EndedMeetings { meeting_ids: ids.iter().map(|id| id.to_string()).collect(), at_millis, ..ended("c") };
+        let event = DurableEvent { commit_seq: 1, stream_id: "c".into(), event_type: ENDED_EVENT.into(), payload: encode_ended(&ended) };
+        MeetingsEndedProjection.apply(&event, state).unwrap();
+        MeetingProjection::is_any_left(state, &ended).unwrap()
+    }
+
+    fn put(state: &ProjectionState, id: &str, change: impl FnOnce(&mut MeetingRecord)) -> MeetingRecord {
+        let mut row = saved("c").meeting;
+        row.meeting_id = id.into();
+        change(&mut row);
+        state.insert(INDEX_NAME, encode_key("c", id), encode(&row)).unwrap();
+        row
+    }
+
+    #[test]
+    fn only_what_is_up_at_that_moment_is_emptied_and_its_number_goes_a_month_later() {
+        let state = ProjectionState::new();
+        let up = put(&state, "up", |row| row.keep_millis = Some(5));
+        let now = up.ends_at_millis() + 5;
+        put(&state, "longer", |row| row.keep_millis = Some(6));
+        put(&state, "stays", |_| {});
+        state.insert(INDEX_NAME, encode_key("c", "unread"), b"new").unwrap();
+        insert_answer(&state, &SavedAnswer { meeting_id: "up".into(), ..answered("c") }).unwrap();
+        insert_answer(&state, &SavedAnswer { meeting_id: "longer".into(), ..answered("c") }).unwrap();
+        let next = |now| MeetingProjection::all_of_now(&state, now).unwrap().1;
+        assert_eq!(next(now), Some(now));
+        assert_eq!(MeetingProjection::to_erase(&state, now - 1).unwrap(), BTreeMap::new());
+        assert_eq!(MeetingProjection::to_erase(&state, now).unwrap(), BTreeMap::from([("c".into(), vec!["up".into()])]));
+
+        // Also when it is asked for the others: the change looks for itself.
+        assert!(!end(&state, &["up", "longer", "stays", "not there"], now));
+        let empty = MeetingProjection::get(&state, "c", "up").unwrap().unwrap();
+        assert_eq!(empty, up.emptied(now * 1000));
+        assert_eq!((empty.title.as_str(), empty.asked_user_ids.len(), empty.starts_at_millis), ("", 0, 0));
+        assert!(!empty.is_kept(0) && !empty.is_kept(now));
+        assert_eq!(MeetingProjection::get(&state, "c", "longer").unwrap().unwrap().title, "Plan the next field");
+        assert_eq!(state.index_len(ANSWER_INDEX).unwrap(), 1);
+        assert_eq!(next(now), Some(now + 1));
+
+        assert!(!end(&state, &["longer"], now + 1));
+        assert_eq!(next(now + 1), Some(now + KNOWN_MILLIS));
+        assert!(!end(&state, &["up", "longer"], now + KNOWN_MILLIS));
+        assert_eq!(MeetingProjection::get(&state, "c", "up").unwrap(), None);
+        assert!(MeetingProjection::get(&state, "c", "longer").unwrap().is_some());
+        assert_eq!(state.index_len(INDEX_NAME).unwrap(), 3, "and nobody touched the one that cannot be read");
+    }
+
+    #[test]
+    fn a_meeting_with_many_answers_goes_in_steps() {
+        let state = ProjectionState::new();
+        let now = put(&state, "big", |row| row.keep_millis = Some(5)).ends_at_millis() + 5;
+        put(&state, "small", |row| row.keep_millis = Some(5));
+        for person in 0..2 * ROWS_AT_ONCE as u64 {
+            insert_answer(&state, &SavedAnswer { meeting_id: "big".into(), answer: yes(person, 0), ..answered("c") }).unwrap();
+        }
+        let left = || state.index_len(ANSWER_INDEX).unwrap();
+        assert!(end(&state, &["big", "small"], now));
+        assert_eq!(left(), ROWS_AT_ONCE);
+        assert!(end(&state, &["big", "small"], now));
+        assert_eq!(left(), 0);
+        assert!(!end(&state, &["big", "small"], now));
+        assert_eq!(MeetingProjection::to_erase(&state, now).unwrap(), BTreeMap::new());
     }
 
     #[test]
