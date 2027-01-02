@@ -1,16 +1,16 @@
-import type { Form, LabelSide, Shape, Wire } from './layout';
-import type { FlowNet } from './engine';
+import { corners, type Form, type LabelSide, type Shape, type Turn, type Wire } from './layout';
 import type { FlowDoc, Part } from './types';
 import { deriveRoles, hueGap } from '$lib/theme/roles';
 import type { Theme } from '$lib/theme/themeTypes';
 
 // ---------------------------------------------------------------------------
-// What the parts look like. One rule for all of them: the edge fills up, and
-// when it is full something happens. A drop falls, a store is full, a step is
-// done, a price is saved up, a rule kicks in.
+// What the parts look like: one sign for each thing a part can do, drawn with a
+// thin line and filled with the paper behind it. A triangle that points up gives,
+// one that points down takes away, one with a line across it turns something into
+// something else, a diamond decides, and a circle collects.
 // ---------------------------------------------------------------------------
 
-export const FORM_OF: Record<Part['kind'], Form> = { source: 'drop', store: 'round', step: 'hex', chance: 'diamond', choice: 'diamond', rule: 'box', exit: 'drain', goal: 'badge' };
+export const FORM_OF: Record<Part['kind'], Form> = { source: 'source', store: 'store', step: 'step', chance: 'diamond', choice: 'diamond', rule: 'box', exit: 'exit', goal: 'goal' };
 
 /** The colour of the second thing that travels: green, or amber where the first one, the accent, is green itself. */
 export function secondColor(theme: Theme | null): 'online' | 'warn' {
@@ -22,37 +22,34 @@ export function secondColor(theme: Theme | null): 'online' | 'warn' {
 
 const n = (value: number) => Math.round(value * 10) / 10;
 
-/** The edge of a shape around 0,0, starting at the top and going clockwise. */
-export function outline(form: Form, w: number, h: number): string {
-	switch (form) {
-		case 'drop':
-			return `M0 ${n(-h)}C${n(w * 0.42)} ${n(-h * 0.5)} ${n(w)} ${n(-h * 0.12)} ${n(w)} ${n(h * 0.28)}A${n(w)} ${n(h * 0.72)} 0 0 1 ${n(-w)} ${n(h * 0.28)}C${n(-w)} ${n(-h * 0.12)} ${n(-w * 0.42)} ${n(-h * 0.5)} 0 ${n(-h)}Z`;
-		case 'hex':
-			return `M0 ${n(-h)}L${n(w * 0.52)} ${n(-h)}L${n(w)} 0L${n(w * 0.52)} ${n(h)}L${n(-w * 0.52)} ${n(h)}L${n(-w)} 0L${n(-w * 0.52)} ${n(-h)}Z`;
-		case 'diamond': {
-			const r = 0.13;
-			return `M0 ${n(-h)}Q${n(w * r * 0.5)} ${n(-h)} ${n(w * r)} ${n(-h * (1 - r))}L${n(w * (1 - r))} ${n(-h * r)}Q${n(w * 1.02)} 0 ${n(w * (1 - r))} ${n(h * r)}L${n(w * r)} ${n(h * (1 - r))}Q0 ${n(h * 1.02)} ${n(-w * r)} ${n(h * (1 - r))}L${n(-w * (1 - r))} ${n(h * r)}Q${n(-w * 1.02)} 0 ${n(-w * (1 - r))} ${n(-h * r)}L${n(-w * r)} ${n(-h * (1 - r))}Q${n(-w * r * 0.5)} ${n(-h)} 0 ${n(-h)}Z`;
-		}
-		case 'badge':
-		case 'box': {
-			const r = Math.min(form === 'box' ? 9 : Infinity, Math.min(w, h) * 0.38);
-			return `M0 ${n(-h)}L${n(w - r)} ${n(-h)}Q${n(w)} ${n(-h)} ${n(w)} ${n(r - h)}L${n(w)} ${n(h - r)}Q${n(w)} ${n(h)} ${n(w - r)} ${n(h)}L${n(r - w)} ${n(h)}Q${n(-w)} ${n(h)} ${n(-w)} ${n(h - r)}L${n(-w)} ${n(r - h)}Q${n(-w)} ${n(-h)} ${n(r - w)} ${n(-h)}Z`;
-		}
-		default:
-			return `M0 ${n(-h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(-h)}Z`;
+/** The edge of a sign around 0,0. */
+export function outline(form: Form, w: number, h: number, turn?: Turn): string {
+	if (form === 'box') {
+		const r = Math.min(6, h / 2);
+		return `M${n(r - w)} ${n(-h)}H${n(w - r)}A${r} ${r} 0 0 1 ${n(w)} ${n(r - h)}V${n(h - r)}A${r} ${r} 0 0 1 ${n(w - r)} ${n(h)}H${n(r - w)}A${r} ${r} 0 0 1 ${n(-w)} ${n(h - r)}V${n(r - h)}A${r} ${r} 0 0 1 ${n(r - w)} ${n(-h)}Z`;
 	}
+	const points = corners(form, w, h, turn);
+	return points ? `M${points.map(([x, y]) => `${n(x)} ${n(y)}`).join('L')}Z` : `M0 ${n(-h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(-h)}Z`;
+}
+
+/** The line across a step. */
+export function bar(w: number, h: number, turn: Turn = 'down'): string {
+	if (turn === 'right' || turn === 'left') return `M0 ${n(-h)}V${n(h)}`;
+	const y = n(turn === 'down' ? -h * 0.1 : h * 0.1);
+	return `M${n(-w)} ${y}H${n(w)}`;
 }
 
 /** What moves: each thing has its own colour and its own form, so it can be told apart without colour. */
 export const TOKENS = ['dot', 'square', 'triangle', 'kite'] as const;
 export type Token = (typeof TOKENS)[number] | 'plain';
 
-export function tokenPath(token: Token, r = 5): string {
-	if (token === 'square') return `M${-r * 0.92} ${-r * 0.92}H${r * 0.92}V${r * 0.92}H${-r * 0.92}Z`;
-	if (token === 'triangle') return `M0 ${-r * 1.15}L${r * 1.1} ${r * 0.85}H${-r * 1.1}Z`;
-	if (token === 'kite') return `M0 ${-r * 1.3}L${r * 1.05} 0L0 ${r * 1.3}L${-r * 1.05} 0Z`;
-	const s = token === 'plain' ? r * 0.72 : r;
-	return `M0 ${-s}A${s} ${s} 0 0 1 0 ${s}A${s} ${s} 0 0 1 0 ${-s}Z`;
+export function tokenPath(token: Token, r = 6): string {
+	const s = Math.round(r * 100) / 120;
+	if (token === 'square') return `M${n(-s)} ${n(-s)}H${n(s)}V${n(s)}H${n(-s)}Z`;
+	if (token === 'triangle') return `M0 ${n(-r)}L${n(r)} ${n(r * 0.75)}H${n(-r)}Z`;
+	if (token === 'kite') return `M0 ${n(-r * 1.15)}L${n(r)} 0L0 ${n(r * 1.15)}L${n(-r)} 0Z`;
+	const o = token === 'plain' ? r * 0.72 : r;
+	return `M0 ${n(-o)}A${n(o)} ${n(o)} 0 0 1 0 ${n(o)}A${n(o)} ${n(o)} 0 0 1 0 ${n(-o)}Z`;
 }
 
 export interface Thing {
@@ -74,10 +71,21 @@ export function mainPart(doc: Pick<FlowDoc, 'parts' | 'links'>): string | null {
 	return stores.length && (lines.get(stores[0].id) ?? 0) >= 3 ? stores[0].id : null;
 }
 
+const makesOneGoal = (doc: FlowDoc, id: string): boolean => {
+	const made = doc.links.filter((link) => link.from === id && !link.remark);
+	return made.length === 1 && doc.parts.some((part) => part.id === made[0].to && part.kind === 'goal');
+};
+
 /** The map as shapes and lines. Words come from outside, because they depend on the language. */
 export function drawingOf(doc: FlowDoc, words: { note: (part: Part) => string; wire: (index: number) => string }): { shapes: Shape[]; wires: Wire[] } {
 	const main = mainPart(doc);
-	const shapes: Shape[] = doc.parts.map((part) => ({ id: part.id, form: FORM_OF[part.kind], name: part.name, note: words.note(part) || undefined, ...(part.at ? { at: part.at } : {}), ...(part.id === main ? { big: true } : {}) }));
+	const shapes: Shape[] = doc.parts.map((part) => {
+		const form = FORM_OF[part.kind];
+		const note = words.note(part);
+		// Beside a chance or a choice stand its odds, not its name. A step says what it costs, and the goal under it what comes of it.
+		const silent = form === 'diamond' ? !!note : form === 'step' && !!note && makesOneGoal(doc, part.id);
+		return { id: part.id, form, name: silent ? '' : part.name, ...(form === 'diamond' || form === 'step' ? { quiet: true } : {}), note: note || undefined, ...(part.at ? { at: part.at } : {}), ...(part.id === main ? { big: true } : {}) };
+	});
 	const wires: Wire[] = doc.links.map((link, i) => ({ id: link.id, from: link.from, to: link.to, kind: link.remark ? 'hint' : 'flow', label: words.wire(i) || undefined }));
 	for (const part of doc.parts) {
 		if (!part.rule) continue;
@@ -88,19 +96,4 @@ export function drawingOf(doc: FlowDoc, words: { note: (part: Part) => string; w
 	return { shapes, wires };
 }
 
-/** Where along the outline a pie for "4 in 10" is cut. */
-export function pie(shares: readonly number[], r: number): { d: string; slot: number }[] {
-	let from = 0;
-	const slices: { d: string; slot: number }[] = [];
-	shares.forEach((share, slot) => {
-		const part = Math.min(1 - from, share / 100);
-		if (part <= 0.001) return;
-		const point = (at: number) => `${n(Math.sin(at * 2 * Math.PI) * r)} ${n(-Math.cos(at * 2 * Math.PI) * r)}`;
-		slices.push({ slot, d: part > 0.999 ? `M0 ${-r}A${r} ${r} 0 1 1 0 ${r}A${r} ${r} 0 1 1 0 ${-r}Z` : `M0 0L${point(from)}A${r} ${r} 0 ${part > 0.5 ? 1 : 0} 1 ${point(from + part)}Z` });
-		from += part;
-	});
-	return slices;
-}
-
-export const shareOf = (net: FlowNet, link: string): number => net.share[net.linkIndex.get(link) ?? -1] ?? 0;
 export type { Form, LabelSide };
