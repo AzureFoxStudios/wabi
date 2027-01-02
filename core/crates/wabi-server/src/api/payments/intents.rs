@@ -1,11 +1,9 @@
 //! Non-custodial payment intents (PromptPay-first, multi-rail since Phases 2-4).
 //! Phase 1 (roadmap 2026-08-18): intents moved out of JSONL into the WabiDB
 //! `payments` stream as `payment_intent_created` / `payment_intent_confirmed`
-//! / `payment_intent_rejected` events, replayed into the payment projection
-//! on restart. The request creator or an administrator records receipt
-//! manually; these records are not provider-verified settlement. A one-shot
-//! migration replays any legacy `intents.jsonl`
-//! file from the pre-Phase-1 overnight pass.
+//! / `payment_intent_rejected` events. The request creator or an administrator
+//! records receipt manually; these records are not provider-verified settlement.
+//! An `intents.jsonl` from before that is taken in once.
 //!
 //! Phases 2-4: `provider` selects a compile-time-optional rail addon
 //! (payments-crypto / payments-eu / payments-us, cargo feature
@@ -106,10 +104,10 @@ fn legacy_intents_path(data_dir: &str) -> PathBuf {
         .join("intents.jsonl")
 }
 
-/// One-shot migration of the pre-Phase-1 `intents.jsonl` file. Replays each
-/// row as a `payment_intent_created` event (skipping ids the projection
-/// already knows) and renames the file to `intents.jsonl.migrated` so the
-/// replay cannot double-import. Fire-and-forget from the routes constructor.
+/// Takes in the older file `intents.jsonl` once: each line becomes a
+/// `payment_intent_created` event (ids the database already knows are left out),
+/// then the file is called `intents.jsonl.migrated`, so that nothing comes in
+/// twice. Fire-and-forget from the routes constructor.
 pub async fn migrate_legacy_intents(state: &Arc<AppState>) {
     let path = legacy_intents_path(&state.config.data_dir);
     if !path.exists() {

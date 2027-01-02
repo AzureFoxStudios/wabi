@@ -4,15 +4,15 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import type { ProjectCard } from '$lib/business/sharedCards';
+	import type { ListedCard } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 
 	let { taskId = null, cards, waits = $bindable(), stateName }: {
-		taskId?: string | null; cards: ProjectCard[]; waits: string[]; stateName: (status: string) => string;
+		taskId?: string | null; cards: ListedCard[]; waits: string[]; stateName: (status: string) => string;
 	} = $props();
 
-	const closed = (card: ProjectCard) => card.isArchived || ['done', 'scrapped', 'archived'].includes(card.status);
+	const closed = (card: ListedCard) => card.isArchived || ['done', 'scrapped', 'archived'].includes(card.status);
 	const find = (id: string) => cards.find((card) => card.taskId === id);
 	/** Cards that already wait for this one, near or far: choosing one would close a circle. */
 	const after = $derived.by(() => {

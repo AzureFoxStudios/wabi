@@ -1,5 +1,7 @@
 # Live-message delivery triage — "text isn't registering"
 
+> **Old engine.** Written before the database became one SQLite file (`docs/architecture/STORAGE_FORMAT.md`). There is no `snapshot.json`, no `.wseg` file and no replay any more; what this page says about them no longer applies.
+
 Symptom class (2026-08-23): user types in a text channel, message never appears
 live. Everything looks healthy: container Up/healthy, site 200, no errors in
 logs. The trap is assuming a deploy broke ingestion — often it didn't.

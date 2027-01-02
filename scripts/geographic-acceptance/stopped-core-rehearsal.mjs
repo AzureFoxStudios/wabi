@@ -20,7 +20,7 @@ const children = new Set();
 const deadline = AbortSignal.timeout(180_000);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const receipt = { schemaVersion: 1, result: 'FAIL', workload: 'disposable stopped V1 core restore',
-  engineReplayTested: false, externalStateVerified: false, fullInstanceReady: false,
+  databaseOpenedAfterRestore: false, externalStateVerified: false, fullInstanceReady: false,
   authorityRecoveryTested: false, automaticFailoverTested: false, cleanup: null };
 let stage = 'artifact-provenance';
 
@@ -186,7 +186,7 @@ try {
     assert.equal(await readFile(join(instance.directory, 'data/unknown/state'), 'utf8'), 'private synthetic state');
   }
   await verify(restored);
-  receipt.engineReplayTested = true;
+  receipt.databaseOpenedAfterRestore = true;
   receipt.accountAndOwnerReadsPreserved = true;
   receipt.retainedMessageIdentityPreserved = true;
   receipt.retentionPolicyPreserved = true;

@@ -450,7 +450,8 @@ async fn a_check_that_fails_ends_in_a_bare_refresh() {
     let s = Server::start().await;
     let (voice, breakout) = voice_with_breakout(&s).await;
     let mut all = s.listen().await;
-    insert_raw_for_tests(&s.state.wdb.engine().projection_state(), &encode_key(&voice, s.member), b"damaged");
+    let key = encode_key(&voice, s.member);
+    s.state.wdb.engine().change_tables(move |state| insert_raw_for_tests(state, &key, b"damaged")).await.unwrap();
 
     s.gate(&voice, json!("member")).await;
     all.heard_exactly("gate", &[

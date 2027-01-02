@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -51,20 +51,20 @@ impl LoreRepoProjection {
     /// Look up a Lore repo by channel_id.
     pub fn get_repo(state: &ProjectionState, channel_id: i64) -> Result<Option<LoreRepoRecord>> {
         let key = encode_repo_key(channel_id);
-        match state.get("lore_repos", &key) {
+        match state.get("lore_repos", &key)? {
             None => Ok(None),
             Some(bytes) => decode_repo_record(&bytes).map(Some),
         }
     }
 
-    /// List all registered Lore repos.
+    /// Which room has which project on the Lore server. A row that cannot be read
+    /// is an error: the project of a room must not look free to another one.
     pub fn list_repos(state: &ProjectionState) -> Result<Vec<LoreRepoRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_repos", |_key, value| {
-            if let Ok(record) = decode_repo_record(value) {
-                results.push(record);
-            }
-        });
+        state.try_prefix_scan("lore_repos", &[], |_key, value| {
+            results.push(decode_repo_record(value)?);
+            Ok(())
+        })?;
         Ok(results)
     }
 }
@@ -94,7 +94,7 @@ impl LoreRepoProjection {
         let record: LoreRepoRecord = decode_repo_record(&event.payload)?;
         let key = encode_repo_key(record.channel_id);
         let value = encode_repo_record(&record);
-        state.insert("lore_repos", key, value, event.commit_seq);
+        state.insert("lore_repos", key, value)?;
         Ok(())
     }
 
@@ -107,7 +107,7 @@ impl LoreRepoProjection {
         })?;
         let channel_id = i64::from_le_bytes(channel_id_bytes);
         let key = encode_repo_key(channel_id);
-        state.remove("lore_repos", &key);
+        state.remove("lore_repos", &key)?;
         Ok(())
     }
 }
@@ -163,7 +163,7 @@ pub fn encode_key(channel_id: i64, commit_hash: &str) -> Vec<u8> {
 impl LoreCommitProjection {
     pub fn get_commit(state: &ProjectionState, channel_id: i64, commit_hash: &str) -> Result<Option<LoreCommitRecord>> {
         let key = encode_key(channel_id, commit_hash);
-        match state.get("lore_commits", &key) {
+        match state.get("lore_commits", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -173,11 +173,9 @@ impl LoreCommitProjection {
         let mut prefix = Vec::new();
         prefix.extend_from_slice(&channel_id.to_le_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("lore_commits", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("lore_commits", &prefix, |key, value| {
+            results.extend(readable("lore_commits", key, decode_record(value)));
+        })?;
         Ok(results)
     }
 }
@@ -206,7 +204,7 @@ impl LoreCommitProjection {
         let record: LoreCommitRecord = decode_record(&event.payload)?;
         let key = encode_key(record.channel_id, &record.commit_hash);
         let value = encode_record(&record);
-        state.insert("lore_commits", key, value, event.commit_seq);
+        state.insert("lore_commits", key, value)?;
         Ok(())
     }
 }
@@ -284,7 +282,7 @@ impl Projection for LoreFileChangeProjection {
         record.seq = event.commit_seq;
         let key = encode_change_key(record.channel_id, record.seq);
         let value = encode_change_record(&record);
-        state.insert("lore_file_changes", key, value, event.commit_seq);
+        state.insert("lore_file_changes", key, value)?;
         Ok(())
     }
 }
@@ -305,11 +303,9 @@ impl LoreFileChangeProjection {
             let seq_bytes: [u8; 8] = key[8..].try_into().unwrap_or([0xff; 8]);
             let seq = u64::from_be_bytes(seq_bytes);
             if seq > since {
-                if let Ok(record) = decode_change_record(value) {
-                    results.push(record);
-                }
+                results.extend(readable("lore_file_changes", key, decode_change_record(value)));
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -378,13 +374,13 @@ impl Projection for LoreTokenProjection {
                 let record: LoreTokenRecord = decode_token_record(&event.payload)?;
                 let key = encode_token_key(&record.token_hash);
                 let value = encode_token_record(&record);
-                state.insert("lore_tokens", key, value, event.commit_seq);
+                state.insert("lore_tokens", key, value)?;
                 Ok(())
             }
             "lore_token_revoked" => {
                 let token_hash = String::from_utf8_lossy(&event.payload).to_string();
                 let key = encode_token_key(&token_hash);
-                state.remove("lore_tokens", &key);
+                state.remove("lore_tokens", &key)?;
                 Ok(())
             }
             _ => Ok(()),
@@ -395,7 +391,7 @@ impl Projection for LoreTokenProjection {
 impl LoreTokenProjection {
     pub fn get_token(state: &ProjectionState, token_hash: &str) -> Result<Option<LoreTokenRecord>> {
         let key = encode_token_key(token_hash);
-        match state.get("lore_tokens", &key) {
+        match state.get("lore_tokens", &key)? {
             None => Ok(None),
             Some(bytes) => decode_token_record(&bytes).map(Some),
         }
@@ -404,13 +400,13 @@ impl LoreTokenProjection {
     /// Non-revoked tokens for a channel (for the management list UI).
     pub fn list_tokens(state: &ProjectionState, channel_id: i64) -> Result<Vec<LoreTokenRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_tokens", |_key, value| {
-            if let Ok(record) = decode_token_record(value) {
+        state.for_each("lore_tokens", |key, value| {
+            if let Some(record) = readable("lore_tokens", key, decode_token_record(value)) {
                 if record.channel_id == channel_id && !record.revoked {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -419,8 +415,8 @@ impl LoreTokenProjection {
 // LoreBindingRecord — chat-channel → repo path binding ("pipe")
 //
 // One binding per channel. Mode is stored as a string ("none"|"direct"|"stage"|"hybrid")
-// rather than an enum so adding modes later never breaks postcard replay of older
-// events (golden rule 5).
+// rather than an enum so that a mode that is added later never makes older rows
+// unreadable (golden rule 5).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -465,7 +461,7 @@ impl LoreBindingProjection {
     /// Look up a channel's Lore binding.
     pub fn get_binding(state: &ProjectionState, channel_id: i64) -> Result<Option<LoreBindingRecord>> {
         let key = channel_id.to_le_bytes().to_vec();
-        match state.get("lore_bindings", &key) {
+        match state.get("lore_bindings", &key)? {
             None => Ok(None),
             Some(bytes) => decode_binding_record(&bytes).map(Some),
         }
@@ -474,11 +470,9 @@ impl LoreBindingProjection {
     /// All bindings (for startup wiring and admin surfaces).
     pub fn list_bindings(state: &ProjectionState) -> Result<Vec<LoreBindingRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_bindings", |_key, value| {
-            if let Ok(record) = decode_binding_record(value) {
-                results.push(record);
-            }
-        });
+        state.for_each("lore_bindings", |key, value| {
+            results.extend(readable("lore_bindings", key, decode_binding_record(value)));
+        })?;
         Ok(results)
     }
 }
@@ -503,8 +497,7 @@ impl Projection for LoreBindingProjection {
                     "lore_bindings",
                     key,
                     encode_binding_record(&record),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "lore_binding_removed" => {
@@ -515,7 +508,7 @@ impl Projection for LoreBindingProjection {
                     }
                 })?;
                 let key = i64::from_le_bytes(channel_id_bytes).to_le_bytes().to_vec();
-                state.remove("lore_bindings", &key);
+                state.remove("lore_bindings", &key)?;
                 Ok(())
             }
             _ => Ok(()),
@@ -590,13 +583,13 @@ impl LorePromoteProjection {
     /// All promotes originating from a message (one per attachment promoted).
     pub fn promotes_for_message(state: &ProjectionState, message_id: &str) -> Result<Vec<LorePromoteRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_promotes", |_key, value| {
-            if let Ok(record) = decode_promote_record(value) {
+        state.for_each("lore_promotes", |key, value| {
+            if let Some(record) = readable("lore_promotes", key, decode_promote_record(value)) {
                 if record.message_id == message_id {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -604,11 +597,9 @@ impl LorePromoteProjection {
     pub fn promotes_for_channel(state: &ProjectionState, channel_id: i64) -> Result<Vec<LorePromoteRecord>> {
         let prefix = channel_id.to_le_bytes().to_vec();
         let mut results = Vec::new();
-        state.prefix_scan("lore_promotes", &prefix, |_key, value| {
-            if let Ok(record) = decode_promote_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("lore_promotes", &prefix, |key, value| {
+            results.extend(readable("lore_promotes", key, decode_promote_record(value)));
+        })?;
         Ok(results)
     }
 }
@@ -627,7 +618,7 @@ impl Projection for LorePromoteProjection {
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: LorePromoteRecord = decode_promote_record(&event.payload)?;
         let key = encode_promote_key(record.channel_id, &record.message_id, &record.file_url);
-        state.insert("lore_promotes", key, encode_promote_record(&record), event.commit_seq);
+        state.insert("lore_promotes", key, encode_promote_record(&record))?;
         Ok(())
     }
 }
@@ -667,7 +658,7 @@ mod tests {
         let event = make_event(1, "lore_commit", &r);
         proj.apply(&event, &state).unwrap();
         let key = encode_key(r.channel_id, &r.commit_hash);
-        let stored = state.get("lore_commits", &key).unwrap();
+        let stored = state.get("lore_commits", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.commit_hash, r.commit_hash);
         assert_eq!(decoded.file_path, r.file_path);
@@ -682,7 +673,7 @@ mod tests {
         let handler = table.get("lore_commit").unwrap();
         handler.apply(&event, &state).unwrap();
         let key = encode_key(r.channel_id, &r.commit_hash);
-        assert!(state.get("lore_commits", &key).is_some());
+        assert!(state.get("lore_commits", &key).unwrap().is_some());
     }
 
     #[test]

@@ -508,7 +508,7 @@ async fn cancelled_payment_writes_hold_admission_until_durable_application_and_r
             ),
         };
         let paused = state.instance_operations.quiesce().await.unwrap();
-        let keys = state.wdb.engine().key_registry().clone().lock_owned().await;
+        let held = state.wdb.engine().hold_changes().await;
         let request_app = app.clone();
         let pending =
             tokio::spawn(async move { request(request_app, method, &path, &bearer, body).await });
@@ -565,9 +565,9 @@ async fn cancelled_payment_writes_hold_admission_until_durable_application_and_r
                 "{mutation:?} access change overtook the write"
             );
         }
-        // Resume the real encrypted segment/index/projection path. Waiting
-        // denial writers can finish only after the admitted HTTP write does.
-        drop(keys);
+        // Let the database go on. Waiting denial writers can finish only after
+        // the admitted HTTP write does.
+        drop(held);
         tokio::time::timeout(Duration::from_secs(5), revoke)
             .await
             .unwrap()

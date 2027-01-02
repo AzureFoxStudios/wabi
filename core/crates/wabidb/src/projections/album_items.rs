@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +115,7 @@ const FORMAT: RecordFormat = RecordFormat::new(*b"ALIT", "album_item projection"
 
 /// The oldest version that holds everything the item says: 3 for a spoiler, else
 /// 2 when it says who added it, else 1. An item stored before a version keeps
-/// its bytes when a replay writes its row again, or when it is removed, and
+/// its bytes when its row is written again, and
 /// builds from before version 3 read every item that is not a spoiler.
 pub fn encode_record(r: &AlbumItemRecord) -> Vec<u8> {
     if r.is_spoiler {
@@ -154,7 +154,7 @@ impl AlbumItemsProjection {
     /// Look up a single album item by its ID.
     pub fn get_item(state: &ProjectionState, album_id: &str, item_id: &str) -> Result<Option<AlbumItemRecord>> {
         let key = encode_key(album_id, item_id);
-        match state.get("album_items", &key) {
+        match state.get("album_items", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -167,24 +167,15 @@ impl AlbumItemsProjection {
         prefix.extend_from_slice(&(album_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(album_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("album_items", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("album_items", &prefix, |key, value| {
+            if let Some(record) = readable("album_items", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         results.sort_by_key(|r| r.sort_order);
         Ok(results)
-    }
-
-    /// Remove all soft-deleted records from the `album_items` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("album_items", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })
     }
 }
 
@@ -215,7 +206,7 @@ impl AlbumItemsProjection {
         record.item_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 
@@ -223,7 +214,7 @@ impl AlbumItemsProjection {
         let record: AlbumItemRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 
@@ -231,7 +222,7 @@ impl AlbumItemsProjection {
         let record: AlbumItemRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 }
@@ -284,7 +275,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.item_id, expected_id);
         assert_eq!(decoded.name, "Sunset");
@@ -300,7 +291,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        assert!(state.get("album_items", &key).is_some());
+        assert!(state.get("album_items", &key).unwrap().is_some());
     }
 
     #[test]
@@ -312,7 +303,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.caption = Some("Updated caption".into());
         let update_event = DurableEvent {
@@ -322,7 +313,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("album_items", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("album_items", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.caption, Some("Updated caption".into()));
     }
 
@@ -335,7 +326,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let remove_event = DurableEvent {
@@ -345,7 +336,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&remove_event, &state).unwrap();
-        let decoded = decode_record(&state.get("album_items", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("album_items", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -371,7 +362,7 @@ mod tests {
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
         let key = encode_key("alb_01", &format!("item_{:x}", 2));
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "album_item_removed", &deleted), &state).unwrap();
@@ -383,39 +374,6 @@ mod tests {
         let with_deleted = AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|i| i.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_items() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        for seq in 1..=3 {
-            let r = AlbumItemRecord {
-                item_id: String::new(),
-                album_id: "alb_01".into(),
-                url: format!("https://cdn.example.com/photo_{seq}.jpg"),
-                name: format!("Photo {seq}"),
-                size: Some(seq * 1000),
-                mime: Some("image/jpeg".into()),
-                caption: None,
-                sort_order: seq as i64,
-                created_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-                added_by_user_id: None,
-                is_spoiler: false,
-            };
-            proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
-        }
-        let key = encode_key("alb_01", &format!("item_{:x}", 2));
-        let stored = state.get("album_items", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "album_item_removed", &deleted), &state).unwrap();
-
-        assert_eq!(AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap().len(), 3);
-        let removed = AlbumItemsProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap().len(), 2);
     }
 
     #[test]
@@ -484,7 +442,7 @@ mod tests {
     #[test]
     fn the_spoiler_mark_comes_and_goes_without_touching_the_rest() {
         let state = ProjectionState::new();
-        let row = || state.get("album_items", &encode_key("alb_01", "item_1")).unwrap();
+        let row = || state.get("album_items", &encode_key("alb_01", "item_1")).unwrap().unwrap();
         for (adder, version) in [(None, 1), (Some(7), 2)] {
             let plain = AlbumItemRecord { added_by_user_id: adder, ..sample_item() };
             AlbumItemsProjection.apply(&make_event(1, "album_item_added", &plain), &state).unwrap();

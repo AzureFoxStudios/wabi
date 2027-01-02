@@ -8,7 +8,7 @@
 //! subscription query.
 
 use crate::domain::CallParticipant;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 
@@ -37,25 +37,27 @@ pub fn secondary_key(session_id: &str) -> Vec<u8> {
     format!("{}{}", SECONDARY_INDEX_PREFIX, session_id).into_bytes()
 }
 
+/// The participant keys of one call, as the secondary index has them.
+pub fn decode_keys(bytes: &[u8]) -> Result<Vec<String>> {
+    serde_json::from_slice(bytes).map_err(|e| WabiError::Corrupt {
+        location: INDEX_NAME.into(),
+        detail: format!("the participants of a call: {e}"),
+    })
+}
+
 /// Update the secondary index when a participant is added or updated.
 /// Stores a JSON array of participant_keys for the session.
-fn secondary_add(
-    state: &ProjectionState,
-    session_id: &str,
-    participant_key: &str,
-    commit_seq: u64,
-) {
+fn secondary_add(state: &ProjectionState, session_id: &str, participant_key: &str) -> Result<()> {
     let key = secondary_key(session_id);
-    let mut keys: Vec<String> = state
-        .get(INDEX_NAME, &key)
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    if !keys.contains(&participant_key.to_string()) {
-        keys.push(participant_key.to_string());
+    let mut keys = match state.get(INDEX_NAME, &key)? {
+        Some(bytes) => decode_keys(&bytes)?,
+        None => Vec::new(),
+    };
+    if keys.iter().any(|known| known == participant_key) {
+        return Ok(());
     }
-    if let Ok(bytes) = serde_json::to_vec(&keys) {
-        state.insert(INDEX_NAME, key, bytes, commit_seq);
-    }
+    keys.push(participant_key.to_string());
+    state.insert(INDEX_NAME, key, serde_json::json!(keys).to_string())
 }
 
 pub struct CallParticipantsProjection;
@@ -91,13 +93,13 @@ impl Projection for CallParticipantsProjection {
                         .get("left_at_micros")
                         .and_then(|v| v.as_i64())
                         .is_some()
-                    && state.get(INDEX_NAME, &key).is_none()
+                    && state.get(INDEX_NAME, &key)?.is_none()
                 {
                     return Ok(());
                 }
                 let existing_bytes =
                     state
-                        .get(INDEX_NAME, &key)
+                        .get(INDEX_NAME, &key)?
                         .ok_or_else(|| WabiError::NotFound {
                             what: format!("call_participant:{}", participant_key),
                         })?;
@@ -114,17 +116,10 @@ impl Projection for CallParticipantsProjection {
 
         let key = encode_key(&participant.participant_key);
         let value = encode_value(&participant)?;
-        state.insert(INDEX_NAME, key.clone(), value, event.commit_seq);
+        state.insert(INDEX_NAME, key.clone(), value)?;
 
         // Maintain secondary index.
-        secondary_add(
-            state,
-            &participant.session_id,
-            &participant.participant_key,
-            event.commit_seq,
-        );
-
-        Ok(())
+        secondary_add(state, &participant.session_id, &participant.participant_key)
     }
 }
 
@@ -144,8 +139,8 @@ mod tests {
         for _ in 0..2 {
             CallParticipantsProjection.apply(&event, &state).unwrap();
         }
-        assert!(state.get(INDEX_NAME, b"absent:1").is_none());
-        assert!(state.get(INDEX_NAME, &secondary_key("absent")).is_none());
+        assert!(state.get(INDEX_NAME, b"absent:1").unwrap().is_none());
+        assert!(state.get(INDEX_NAME, &secondary_key("absent")).unwrap().is_none());
         for invalid in [b"not json".to_vec(), b"{}".to_vec()] {
             event.payload = invalid;
             assert!(CallParticipantsProjection.apply(&event, &state).is_err());

@@ -22,7 +22,7 @@
 	// Here on every page, so that a sign-out always erases what somebody had not sent yet.
 	import '$lib/draftShelf';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
-	import { initI18n, addDoorWords, _ } from '$lib/i18n';
+	import { initI18n, addDoorWords, screenOnItsWay, _ } from '$lib/i18n';
 	import enDoor from '$lib/i18n/door/en';
 	import { isNeutralBrandingEnabled, injectNeutralBranding } from '$lib/components/loginHelpers';
 	import { openWabiDB, getWabiDB } from '$lib/wabidb';
@@ -406,6 +406,7 @@ function isLocalPreviewHost(): boolean {
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 
 <DesktopTitlebar />
+{#if $screenOnItsWay}<span class="w-loadline screen-on-its-way" role="progressbar" aria-label={$_('common.loading')}></span>{/if}
 <div class="app-content-layer">
 	<ConnectionBadge />
 	<DowntimeNotice />
@@ -445,6 +446,13 @@ function isLocalPreviewHost(): boolean {
 	.app-content-layer {
 		position: relative;
 		z-index: 1;
+	}
+	/* Most screens that are fetched have no place of their own to say so, a dialog least of all. */
+	.screen-on-its-way {
+		position: fixed;
+		z-index: var(--z-toast, 2000);
+		top: env(safe-area-inset-top, 0px);
+		left: 0;
 	}
 	.pwa-update {
 		position: fixed;

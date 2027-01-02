@@ -239,7 +239,7 @@ same values shown in the example gallery. A focused run of these profile and
 stub suites passes 44 top-level tests. Isolated viewer tests cover master/granular choices,
 legacy migration, app/OS reduced motion, device persistence and storage changes.
 Rust protocol tests cover the bounded wire design; five profile integration cases
-cover durable replay, clears, failure/rejection, owner receipt/observer broadcast
+cover a restart, clears, failure/rejection, owner receipt/observer broadcast
 and renamed display names after reconnect. Three emoji API contract tests pass.
 The final static frontend build passes, and Svelte check reports **0 errors and
 90 existing warnings**. Scoped whitespace checks pass. No production release

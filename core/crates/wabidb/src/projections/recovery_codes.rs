@@ -1,15 +1,15 @@
-//! Ordered one-use code state and atomic owner/session recovery. Only SHA-256
-//! digests enter this log. Consumed digests remain as reuse-prevention records.
+//! One-time recovery codes, and the recovery of the owner with one of them, in one
+//! step. Only SHA-256 digests are stored. A spent one stays, so that it is never
+//! accepted again.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::{
         auth_revocations,
         handler::{DurableEvent, Projection},
         owner, users,
     },
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -130,13 +130,13 @@ fn current(
         return Ok(Some(value.clone()));
     }
     state
-        .get(INDEX, key)
+        .get(INDEX, key)?
         .map(|bytes| decode_value(key, &bytes))
         .transpose()
 }
 fn require_user(state: &ProjectionState, user_id: i64) -> Result<()> {
     let bytes = state
-        .get("users", &users::encode_key(user_id as u64))
+        .get("users", &users::encode_key(user_id as u64))?
         .ok_or_else(|| bad("recovery account does not exist"))?;
     if users::decode_record(&bytes)?.user_id != user_id as u64 {
         return Err(bad("recovery account does not match its key"));
@@ -145,7 +145,7 @@ fn require_user(state: &ProjectionState, user_id: i64) -> Result<()> {
 }
 fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
     let initialized = state
-        .get(INDEX, READY)
+        .get(INDEX, READY)?
         .map(|b| decode_value(READY, &b))
         .transpose()?
         .is_some();
@@ -190,7 +190,7 @@ fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
                 }
                 if !delta.migration {
                     require_user(state, user_id)?;
-                    if owner::OwnerProjection::get_owner(state) != Some(user_id as u64) {
+                    if owner::OwnerProjection::get_owner(state)? != Some(user_id as u64) {
                         return Err(bad("only the current owner may issue recovery codes"));
                     }
                 }
@@ -255,6 +255,16 @@ fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
     }
     Ok(writes)
 }
+/// Let the next change in although the one that marked this list as ready is lost: without
+/// the mark every later change is refused (`import`).
+pub(crate) fn mark_as_ready(state: &ProjectionState) -> Result<()> {
+    if state.get(INDEX, READY)?.is_some() {
+        return Ok(());
+    }
+    let mark = serde_json::to_vec(&Value::Initialized).map_err(|_| bad("recovery mark encoding failed"))?;
+    state.insert(INDEX, READY, mark)
+}
+
 pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Result<()> {
     let relevant: Vec<_> = events.iter().filter(|e| e.event_type == EVENT).collect();
     if relevant.is_empty() {
@@ -264,11 +274,10 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Res
         return Err(bad("recovery delta must be a separate command"));
     }
     let event = relevant[0];
-    if event.stream_id != STREAM || event.stream_kind != 6 || event.record_kind != RecordKind::Event
-    {
-        return Err(bad("invalid recovery stream or record kind"));
+    if event.stream_id != STREAM {
+        return Err(bad("invalid recovery stream"));
     }
-    let delta = decode(&event.plaintext)?;
+    let delta = decode(&event.payload)?;
     if events.len() != 1 {
         validate_new_password(events, &delta, state)?;
     }
@@ -290,8 +299,6 @@ fn validate_new_password(
     };
     if last.event_type != EVENT
         || password.event_type != "user_updated"
-        || password.stream_kind != 6
-        || password.record_kind != RecordKind::Event
         || *user_id <= 0
     {
         return Err(bad("only a new password may join an account recovery"));
@@ -305,11 +312,11 @@ impl Projection for RecoveryCodesProjection {
     }
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         if event.stream_id != STREAM {
-            return Err(bad("invalid recovery replay stream"));
+            return Err(bad("not the stream of recovery codes"));
         }
         let writes = plan(&decode(&event.payload)?, state)?;
         for (index, key, value) in writes {
-            state.insert(index, key, value, event.commit_seq);
+            state.insert(index, key, value)?;
         }
         Ok(())
     }
@@ -318,7 +325,7 @@ impl Projection for RecoveryCodesProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sequencer::types::CommandCommit;
+    use crate::command::CommandCommit;
 
     fn digest(n: u64) -> String {
         format!("{n:064x}")
@@ -359,8 +366,7 @@ mod tests {
             "users",
             users::encode_key(1),
             users::encode_record(&user_record()),
-            1,
-        );
+        ).unwrap();
         auth_revocations::AuthRevocationsProjection
             .apply(
                 &DurableEvent {
@@ -384,8 +390,7 @@ mod tests {
             "server_meta",
             owner::OWNER_KEY.to_vec(),
             serde_json::to_vec(&owner::OwnerRecord { owner_user_id: 1 }).unwrap(),
-            3,
-        );
+        ).unwrap();
         state
     }
     fn issued(state: &ProjectionState, n: u64) {
@@ -434,7 +439,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {
@@ -484,7 +489,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {
@@ -503,8 +508,7 @@ mod tests {
             "server_meta",
             owner::OWNER_KEY.to_vec(),
             serde_json::to_vec(&owner::OwnerRecord { owner_user_id: 2 }).unwrap(),
-            3,
-        );
+        ).unwrap();
         state.insert(
             auth_revocations::INDEX,
             b"user:1".to_vec(),
@@ -514,8 +518,7 @@ mod tests {
                 exempt_jtis: vec!["old-exemption".into()],
             })
             .unwrap(),
-            3,
-        );
+        ).unwrap();
         for epoch in [0, 199, 200] {
             assert!(RecoveryCodesProjection
                 .apply(
@@ -530,12 +533,12 @@ mod tests {
                     &state
                 )
                 .is_err());
-            assert_eq!(owner::OwnerProjection::get_owner(&state), Some(2));
-            assert!(state.get(auth_revocations::INDEX, b"global").is_none());
+            assert_eq!(owner::OwnerProjection::get_owner(&state).unwrap(), Some(2));
+            assert!(state.get(auth_revocations::INDEX, b"global").unwrap().is_none());
             assert_eq!(
                 decode_value(
                     &code_key(&digest(1)),
-                    &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                    &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
                 )
                 .unwrap(),
                 Value::Code {
@@ -545,7 +548,7 @@ mod tests {
                 }
             );
         }
-        state.remove("users", &users::encode_key(1));
+        state.remove("users", &users::encode_key(1)).unwrap();
         assert!(RecoveryCodesProjection
             .apply(
                 &event(
@@ -563,8 +566,7 @@ mod tests {
             "users",
             users::encode_key(1),
             users::encode_record(&user_record()),
-            1,
-        );
+        ).unwrap();
         RecoveryCodesProjection
             .apply(
                 &event(
@@ -578,11 +580,11 @@ mod tests {
                 &state,
             )
             .unwrap();
-        assert_eq!(owner::OwnerProjection::get_owner(&state), Some(1));
+        assert_eq!(owner::OwnerProjection::get_owner(&state).unwrap(), Some(1));
         assert_eq!(
             auth_revocations::decode_value(
                 b"global",
-                &state.get(auth_revocations::INDEX, b"global").unwrap()
+                &state.get(auth_revocations::INDEX, b"global").unwrap().unwrap()
             )
             .unwrap(),
             auth_revocations::Value::Global { epoch: 201 }
@@ -590,7 +592,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {
@@ -613,7 +615,7 @@ mod tests {
                 .apply(&event(true, vec![issue.clone()]), &state)
                 .unwrap();
         }
-        assert!(state.get(INDEX, READY).is_none());
+        assert!(state.get(INDEX, READY).unwrap().is_none());
         assert!(RecoveryCodesProjection
             .apply(
                 &event(
@@ -668,18 +670,10 @@ mod tests {
         cmd.events[0].stream_id = "wrong".into();
         assert!(preflight(&cmd.events, &state).is_err());
         cmd.events[0].stream_id = STREAM.into();
-        cmd.events[0].stream_kind = 1;
-        assert!(preflight(&cmd.events, &state).is_err());
-        cmd.events[0].stream_kind = 6;
-        cmd.events[0].record_kind = RecordKind::Snapshot;
-        assert!(preflight(&cmd.events, &state).is_err());
-        cmd.events[0].record_kind = RecordKind::Event;
         cmd.events.push(EventToWrite {
             stream_id: "probe".into(),
             event_type: "probe".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: vec![],
+            payload: vec![],
         });
         assert!(preflight(&cmd.events, &state).is_err());
         assert!(RecoveryCodesProjection
@@ -703,7 +697,7 @@ mod tests {
     fn config(path: &std::path::Path) -> crate::engine::WabiDbConfig {
         let mut config = crate::engine::WabiDbConfig::new(
             path.into(),
-            crate::crypto::bootstrap::BootstrapSource::Provided([0xC9; 32]),
+            [0xC9; 32],
         );
         config.allow_init = true;
         config
@@ -711,18 +705,14 @@ mod tests {
     fn raw_command(stream: &str, event_type: &str, payload: Vec<u8>) -> CommandCommit {
         CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "recovery-fixture".into(),
             command_name: "recovery-fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: stream.into(),
                 event_type: event_type.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload,
+                payload,
             }],
         }
     }
@@ -733,9 +723,6 @@ mod tests {
         let engine = crate::engine::WabiDbEngine::open(config(path))
             .await
             .unwrap();
-        for stream in [STREAM, auth_revocations::STREAM, "users", "server_meta"] {
-            engine.get_or_create_stream_key(stream).await.unwrap();
-        }
         engine
             .run_command(raw_command(
                 auth_revocations::STREAM,
@@ -777,7 +764,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_code_reuse_is_refused_before_commit_and_replay_keeps_the_whole_recovery() {
+    async fn a_waiting_second_use_of_a_code_is_refused_and_the_recovery_outlives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let (engine, user_id) = engine(dir.path()).await;
         engine
@@ -790,46 +777,22 @@ mod tests {
             ))
             .await
             .unwrap();
-        let before =
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len();
-        let mut responses = vec![];
-        for epoch in [100, 101, 102] {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let mut cmd = command(
-                false,
-                vec![Operation::Recover {
-                    digest: digest(1),
-                    user_id,
-                    epoch,
-                }],
-            );
-            cmd.response_tx = tx;
-            engine.sequencer().unwrap().sender().try_send(cmd).unwrap();
-            responses.push(rx);
-        }
-        let accepted = responses.remove(0).await.unwrap().unwrap();
-        for response in responses {
-            assert!(response.await.unwrap().is_err());
-        }
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len(),
-            before + 1
-        );
+        let before = engine.applied_commit_seq();
+        let recover = |epoch| {
+            let operation = Operation::Recover { digest: digest(1), user_id, epoch };
+            engine.run_command(command(false, vec![operation]))
+        };
+        let (first, second, third) = tokio::join!(recover(100), recover(101), recover(102));
+        assert_eq!(first.unwrap().commit_seq, before + 1);
+        assert!(second.is_err() && third.is_err());
+        assert_eq!(engine.applied_commit_seq(), before + 1);
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-        std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(dir.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(dir.path()))
             .await
             .unwrap();
-        assert_eq!(reopened.barrier().current(), accepted.commit_seq);
+        assert_eq!(reopened.applied_commit_seq(), before + 1);
         assert_eq!(
-            owner::OwnerProjection::get_owner(&reopened.projection_state()),
+            owner::OwnerProjection::get_owner(reopened.projection_state()).unwrap(),
             Some(user_id as u64)
         );
         assert_eq!(
@@ -837,7 +800,7 @@ mod tests {
                 b"global",
                 &reopened
                     .projection_state()
-                    .get(auth_revocations::INDEX, b"global")
+                    .get(auth_revocations::INDEX, b"global").unwrap()
                     .unwrap()
             )
             .unwrap(),
@@ -848,7 +811,7 @@ mod tests {
                 &code_key(&digest(1)),
                 &reopened
                     .projection_state()
-                    .get(INDEX, &code_key(&digest(1)))
+                    .get(INDEX, &code_key(&digest(1))).unwrap()
                     .unwrap()
             )
             .unwrap(),
@@ -886,12 +849,8 @@ mod tests {
             .await
             .unwrap()
             .commit_seq;
-        let before =
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len();
-        let (owner_tx, owner_rx) = tokio::sync::oneshot::channel();
-        let mut change = raw_command(
+        let before = engine.applied_commit_seq();
+        let change = raw_command(
             "server_meta",
             "owner_claimed",
             serde_json::to_vec(&owner::OwnerRecord {
@@ -899,41 +858,21 @@ mod tests {
             })
             .unwrap(),
         );
-        change.response_tx = owner_tx;
-        engine
-            .sequencer()
-            .unwrap()
-            .sender()
-            .try_send(change)
-            .unwrap();
-        let (issue_tx, issue_rx) = tokio::sync::oneshot::channel();
-        let mut issue = command(
+        let issue = command(
             false,
             vec![Operation::Issue {
                 digest: digest(9),
                 user_id: original,
             }],
         );
-        issue.response_tx = issue_tx;
-        engine
-            .sequencer()
-            .unwrap()
-            .sender()
-            .try_send(issue)
-            .unwrap();
-        let accepted = owner_rx.await.unwrap().unwrap();
-        assert!(issue_rx.await.unwrap().is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
+        let (changed, issued) = tokio::join!(engine.run_command(change), engine.run_command(issue));
+        assert_eq!(changed.unwrap().commit_seq, before + 1);
+        assert!(issued.is_err());
+        assert_eq!(engine.applied_commit_seq(), before + 1);
         assert!(engine
             .projection_state()
-            .get(INDEX, &code_key(&digest(9)))
+            .get(INDEX, &code_key(&digest(9))).unwrap()
             .is_none());
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len(),
-            before + 1
-        );
         engine
             .run_command(command(
                 false,
@@ -975,13 +914,7 @@ mod tests {
     #[cfg(feature = "test-harness")]
     #[tokio::test]
     async fn process_crashes_keep_code_owner_and_session_recovery_together() {
-        for (boundary, committed) in [
-            ("crash_before_any_write", false),
-            ("crash_mid_stream_write", false),
-            ("crash_before_index_fsync", false),
-            ("crash_after_index_fsync", true),
-            ("crash_after_projection_update", true),
-        ] {
+        for (boundary, committed) in [("before_save", false), ("after_save", true)] {
             let dir = tempfile::tempdir().unwrap();
             let (source, original) = engine(dir.path()).await;
             source
@@ -1017,18 +950,8 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            let before = source.barrier().current();
-            let before_entries = crate::commit_index::batcher::read_all_entries(
-                &dir.path().join("global/commit-index"),
-            )
-            .unwrap()
-            .len();
-            source.close_for_tests().await.unwrap();
-            // Prove all parent disk writers released ownership before the
-            // synchronous child wait stops this current-thread runtime.
-            assert!(crate::engine::locks::try_acquire_process_lock(&dir.path().join(".lock"))
-                .unwrap()
-                .is_some());
+            let before = source.applied_commit_seq();
+            drop(source);
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -1047,16 +970,14 @@ mod tests {
                 "{boundary}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            // Force actual log replay and require automatic reclamation of the
-            // dead child's engine lock; no manual lock deletion is allowed.
-            std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
+            // The dead child's lock is free by itself; nothing is deleted.
             let recovered = crate::engine::WabiDbEngine::open(config(dir.path()))
                 .await
                 .unwrap();
             let state = recovered.projection_state();
             let key = code_key(&digest(1));
             assert_eq!(
-                decode_value(&key, &state.get(INDEX, &key).unwrap()).unwrap(),
+                decode_value(&key, &state.get(INDEX, &key).unwrap().unwrap()).unwrap(),
                 Value::Code {
                     digest: digest(1),
                     user_id: original,
@@ -1065,29 +986,20 @@ mod tests {
                 "{boundary}"
             );
             assert_eq!(
-                owner::OwnerProjection::get_owner(&state),
+                owner::OwnerProjection::get_owner(state).unwrap(),
                 Some(if committed { original as u64 } else { other }),
                 "{boundary}"
             );
             assert_eq!(
                 state
-                    .get(auth_revocations::INDEX, b"global")
+                    .get(auth_revocations::INDEX, b"global").unwrap()
                     .map(|bytes| auth_revocations::decode_value(b"global", &bytes).unwrap()),
                 committed.then_some(auth_revocations::Value::Global { epoch: 100 }),
                 "{boundary}"
             );
             assert_eq!(
-                recovered.barrier().current(),
+                recovered.applied_commit_seq(),
                 before + u64::from(committed),
-                "{boundary}"
-            );
-            assert_eq!(
-                crate::commit_index::batcher::read_all_entries(
-                    &dir.path().join("global/commit-index")
-                )
-                .unwrap()
-                .len(),
-                before_entries + usize::from(committed),
                 "{boundary}"
             );
             let current_owner = if committed { original } else { other as i64 };

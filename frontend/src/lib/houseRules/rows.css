@@ -1,0 +1,32 @@
+/* Lists whose rows can be moved: the rooms of a new server (firstSteps/RoomRows.svelte) and house rules (RuleRows.svelte). */
+.rows { display: grid; gap: 2px; margin: 0; padding: 6px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); list-style: none; }
+.rows .row { position: relative; display: grid; grid-template-columns: 28px 30px minmax(0, 1fr) 32px; align-items: center; min-height: 38px; border-radius: var(--radius-sm); }
+.rows .row:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
+.rows .row.going { opacity: 0.4; }
+.rows .row.line::before, .rows .row.end::after { content: ''; position: absolute; top: -2px; right: 0; left: 0; height: 2px; border-radius: 2px; background: var(--w-accent); }
+.rows .row.end::after { top: auto; bottom: -2px; }
+/* The line stands where the row would: in the folder, or beside it. */
+.rows .row.inside.line:not(.line-in)::before, .rows .row.inside.end:not(.end-in)::after { left: -24px; }
+.rows .row:not(.inside).line-in::before, .rows .row:not(.inside).end.end-in::after { left: 24px; }
+.rows :is(.grip, .out) { display: grid; place-items: center; width: 100%; height: 100%; min-height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--w-faint); cursor: pointer; }
+.rows .grip { cursor: grab; touch-action: none; }
+.rows :is(.grip, .out):hover { color: var(--w-text); }
+.rows .out:hover { color: var(--w-danger); }
+.rows .kind { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); color: var(--w-mute); }
+.rows .kind.can:hover { background: var(--w-raise); color: var(--w-text); }
+.rows .kind select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.rows .kind:has(:focus-visible) { outline: 2px solid var(--w-accent); }
+.rows :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 5px 7px; border: 1px solid transparent; border-radius: var(--radius-sm); outline: 0; background: none; color: var(--w-text); font: 400 calc(15px * var(--w-fs, 1)) / 1.35 var(--w-sans); }
+.rows :is(input, textarea):hover { border-color: var(--w-line); }
+.rows :is(input, textarea):focus { border-color: var(--w-accent); background: var(--w-bg); }
+.rows :is(input, textarea)::placeholder { color: var(--w-faint); }
+.rows [aria-invalid='true'] { border-color: var(--w-danger); }
+.rows :is(.grip, .out):focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+.rows + .add, .rows ~ .add, .none + .add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+@media (pointer: coarse) {
+	.rows .row { grid-template-columns: 36px 36px minmax(0, 1fr) 44px; min-height: 44px; }
+	.rows :is(.grip, .out) { min-height: 44px; }
+	.rows .kind { width: 36px; height: 44px; }
+	/* Smaller than this and an iPhone zooms in. */
+	.rows :is(input, textarea) { font-size: 16px; }
+}
