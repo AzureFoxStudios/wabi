@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { requestGroupOperation } from './groupOperation';
 
 class FakeSocket {
@@ -58,6 +58,35 @@ describe('confirmed group commands', () => {
     const controller = new AbortController(); controller.abort();
     await expect(requestGroupOperation(socket as any, 'add', data, () => true, controller.signal)).rejects.toThrow();
     expect(socket.sent).toEqual([]); expect(socket.listenerCount).toBe(0);
+  });
+  test('offline: nothing was changed, unless an earlier try for the same group got no answer', async () => {
+    const socket = new FakeSocket();
+    mock.module('./socketConnection', () => ({ getSocket: () => socket }));
+    mock.module('./groupAccess', () => ({ groupMembership: { realm: () => 'home', ready: () => socket.connected, revision: () => '1' } }));
+    const { groupsAreKnown, performGroupOperation } = await import('./groupOperations');
+    const leave = async (channelId = 'group-test') => (await performGroupOperation('leave', { channelId }).catch(error => error)).code;
+    const drop = () => { socket.connected = false; socket.receive('disconnect'); };
+    drop(); expect(await leave()).toBe('OFFLINE');
+    socket.connected = true;
+    const first = leave(); drop(); expect(await first).toBe('OUTCOME_UNKNOWN');
+    expect([await leave(), await leave('group-other')]).toEqual(['OUTCOME_UNKNOWN', 'OFFLINE']);
+    socket.connected = true;
+    const second = leave();
+    socket.receive('group-operation-result', { ...socket.sent.at(-1)![1], operation: 'leave', ok: false, code: 'CONFLICT' });
+    expect(await second).toBe('CONFLICT');
+    drop(); expect(await leave()).toBe('OFFLINE');
+    expect(socket.sent.map(([event]) => event)).toEqual(['leave-group', 'leave-group']);
+    // A try without an answer, and then a new list that still has the group: nobody has to wonder any more.
+    const create = async () => (await performGroupOperation('create', { name: 'Project' }).catch(error => error)).code;
+    socket.connected = true;
+    const third = [leave(), create()]; drop(); expect(await Promise.all(third)).toEqual(['OUTCOME_UNKNOWN', 'OUTCOME_UNKNOWN']);
+    groupsAreKnown();
+    // Which group came from a creation is in no list.
+    expect([await leave(), await create()]).toEqual(['OFFLINE', 'OUTCOME_UNKNOWN']);
+    socket.connected = true;
+    const again = create(); drop(); await again;
+    const made = socket.sent.filter(([event]) => event === 'create-group').map(([, data]) => data.requestId);
+    expect(made).toEqual([made[0], made[0]]);
   });
   test('own removal before a leave receipt is valid, including retirement', async () => {
     const socket = new FakeSocket();

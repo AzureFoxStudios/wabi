@@ -4,7 +4,6 @@
 	import type { Message, FileAttachment } from '$lib/socket';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { _ } from '$lib/i18n';
-	import { parseMessage } from '$lib/markdown';
 	import MessageModelViewer from './MessageModelViewer.svelte';
 	import ZipPreviewPanel from '../ZipPreviewPanel.svelte';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -12,10 +11,10 @@
 	import { deletedAlbumNames, isAlbumDeletedByNameSet } from '$lib/albumLifecycle';
 	import { promoteCacheStore } from '$lib/lorePromoteCache';
 	import {
+		albumCardWords,
 		formatFileSize,
 		fileExtLabel,
 		isAudio,
-		isBlendFile,
 		getMediaMimeType,
 		isEncryptedAttachment,
 		isEncryptedImageAttachment,
@@ -29,7 +28,8 @@
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
-	import { isOpenedSpoiler } from './spoilerClick';
+	import { isCovered } from '$lib/spoilers';
+	import { pressCover } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -49,13 +49,20 @@
 	$: effectiveSpoiler = $activeServerUnspoilAll
 		? false
 		: (message.isSpoiler || forceSpoiler || $activeServerSpoilAll || $displayEnhancementSettingsStore.spoilerAllMessagesEnabled);
-	let spoilerRevealed = false;
 	/** "+3" was pressed: a message says what it holds, whatever kind the files are. */
 	let allFilesShown = false;
 	$: moreFiles = (message.files?.length ?? 0) > 4 && !allFilesShown;
-	$: mediaIsSpoiled = effectiveSpoiler && !spoilerRevealed;
-	$: if (!effectiveSpoiler) spoilerRevealed = false;
+	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
+	const coverOf = (file: { fileUrl?: string }): string => `${message.id}/${file.fileUrl}`;
+	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file), effectiveSpoiler);
+	/** What a picture says to somebody who does not see it. A name may tell what is on it. */
+	$: pictureName = (file: { fileUrl?: string; fileName?: string }): string => (closed(file) ? $_('gallery.spoiler') : file.fileName ?? '');
+	$: pictureTitle = (file: { fileUrl?: string }, open: string): string => (closed(file) ? $_('gallery.show_spoiler') : open);
+	/** The class and the attributes of a cover. */
+	$: coverClass = (file: { fileUrl?: string }): string => (!effectiveSpoiler ? '' : closed(file) ? 'spoiler' : 'spoiler revealed');
 	export let albumAnnouncement: AlbumAnnouncement | null;
+	/** Its name as it is drawn, with its covers. */
+	export let albumTitle = '';
 	export let albumAnnouncementUploadName: string | null;
 	export let onHandleAlbumActivate: (meta: any, hasFiles: boolean, message?: Message) => void;
 	export let onHandleAlbumAnnouncementKeydown: (event: KeyboardEvent, meta: any, hasFiles: boolean, message?: Message) => void;
@@ -64,7 +71,6 @@
 	export let onOpenAlbumPreview: (message: Message, fileAttachment: FileAttachment) => void;
 	export let onEnlargeImage: (url: string, gallery?: string[]) => void;
 	export let onEnlargeVideo: (url: string) => void;
-	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	/**
@@ -102,23 +108,11 @@
 		return parts.join(' · ');
 	}
 
-	function getAlbumAnnouncementStatusLabel(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name)) return 'Deleted';
-		if (albumAnnouncementUploadName === meta.name) return 'Uploading';
-		return itemCount > 0 ? `${itemCount} items` : 'Click to upload';
-	}
-
-	function getAlbumAnnouncementSupportText(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name))
-			return 'This album was deleted. The chat message remains for history.';
-		if (albumAnnouncementUploadName === meta.name) return 'Uploading files into this shared album now.';
-		if (itemCount > 0) return 'Open Albums to browse this shared album or add more files.';
-		return 'Click anywhere on this row to add the first image, or open Albums to manage it.';
-	}
-
 	$: albumAnnouncementDeleted = albumAnnouncement
 		? isAlbumDeletedByNameSet($deletedAlbumNames, albumAnnouncement.name)
 		: false;
+	$: albumUploading = albumAnnouncement !== null && albumAnnouncementUploadName === albumAnnouncement.name;
+	$: albumWords = albumCardWords($_, { deleted: albumAnnouncementDeleted, uploading: albumUploading, count: message.files?.length ?? 0 });
 </script>
 
 {#if message.type === 'file' && (message.fileUrl || message.files)}
@@ -147,10 +141,11 @@
 							<div class="album-message-main">
 								<div class="album-message-head">
 									<div class="album-message-copy">
-										<div class="album-message-kicker">Shared album</div>
-										<div class="album-message-title">{albumAnnouncement.name}</div>
+										<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
+										<!-- svelte-ignore a11y-no-static-element-interactions -->
+										<div class="album-message-title" on:keydown={pressCover}>{@html albumTitle}</div>
 									</div>
-									<span class="album-message-count">{getAlbumAnnouncementStatusLabel(albumAnnouncement, message.files.length)}</span>
+									<span class="album-message-count">{albumWords.state}</span>
 								</div>
 								{#if albumPreviewFiles.length > 0}
 									<div class="album-message-grid">
@@ -181,26 +176,26 @@
 									</div>
 								{:else}
 									<div class="album-message-empty">
-										{getAlbumAnnouncementSupportText(albumAnnouncement, message.files.length)}
+										{albumWords.help}
 									</div>
 								{/if}
 							</div>
 							<div class="album-message-actions">
 								{#if albumAnnouncementDeleted}
-									<span class="album-message-deleted-note">Album deleted</span>
+									<span class="album-message-deleted-note">{$_('message_content.album_deleted_note')}</span>
 								{:else if keepReason}
 									<span class="album-message-deleted-note">{albumsHint(keepReason)}</span>
 								{:else}
 									<button
 										type="button"
 										class="album-message-btn"
-										disabled={albumAnnouncementUploadName === albumAnnouncement.name}
+										disabled={albumUploading}
 										on:click|stopPropagation={() => onTriggerAlbumUpload(albumAnnouncement, message)}
 									>
-										{albumAnnouncementUploadName === albumAnnouncement.name ? 'Uploading...' : 'Add Media'}
+										{albumUploading ? $_('message_content.uploading_ellipsis') : $_('message_content.album_add_media')}
 									</button>
 									<button type="button" class="album-message-btn primary" on:click|stopPropagation={onOpenAlbumPanel}>
-										Open Album
+										{$_('message_content.open_albums')}
 									</button>
 								{/if}
 								{#if albumPreviewFiles.length > 0}
@@ -209,7 +204,7 @@
 										class="album-message-btn"
 										on:click|stopPropagation={() => onOpenAlbumPreview(message, albumPreviewFiles[0])}
 									>
-										Preview
+										{$_('messages.zip_preview.preview.show')}
 									</button>
 								{/if}
 							</div>
@@ -227,18 +222,19 @@
 											decoding="async"
 											use:loadWhenNear
 											src={listedUrl(fileAttachment)}
-											alt={fileAttachment.fileName}
-											class="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
-											data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
+											alt={pictureName(fileAttachment)}
+											class="gallery-file-image {coverClass(fileAttachment)}"
+											data-spoiler={effectiveSpoiler ? 'true' : 'false'}
+											data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
 											on:click={(e) => {
-												if (e.button === 0) {
+												if (e.button === 0 && !closed(fileAttachment)) {
 													const imageGallery = message.files
-														.filter(f => isImage(f.fileName))
+														.filter(f => isImage(f.fileName) && !closed(f))
 														.map(f => plainFileUrl(f.fileUrl));
 													onEnlargeImage(plainFileUrl(fileAttachment.fileUrl), imageGallery);
 												}
 											}}
-											title={$_('messages.media.click_enlarge')}
+											title={pictureTitle(fileAttachment, $_('messages.media.click_enlarge'))}
 										/>
 										{#if index === 3 && moreFiles}
 											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
@@ -253,12 +249,11 @@
 											url={plainFileUrl(fileAttachment.fileUrl)}
 											encryption={fileAttachment.attachmentEncryption}
 											small={fileAttachment.smallCopy}
-											alt={fileAttachment.fileName}
-											label={fileAttachment.fileName}
-											imgClass="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
-											spoiled={mediaIsSpoiled}
-											title={$_('messages.media.click_enlarge')}
-											onActivate={(photo) => void enlargeSealed(photo)}
+											alt={pictureName(fileAttachment)}
+											imgClass="gallery-file-image {coverClass(fileAttachment)}"
+											covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+											title={pictureTitle(fileAttachment, $_('messages.media.click_enlarge'))}
+											onActivate={(photo) => { if (!closed(fileAttachment)) void enlargeSealed(photo); }}
 										/>
 										{#if index === 3 && moreFiles}
 											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
@@ -272,14 +267,14 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<video
-											class="gallery-file-video {mediaIsSpoiled ? 'spoiler' : ''}"
-											data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
+											class="gallery-file-video {coverClass(fileAttachment)}"
+											data-spoiler={effectiveSpoiler ? 'true' : 'false'}
+											data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
 											on:click={(e) => {
-												if (e.button !== 0) return;
-												if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
+												if (e.button !== 0 || closed(fileAttachment)) return;
 												onEnlargeVideo(plainFileUrl(fileAttachment.fileUrl));
 											}}
-											title={$_('messages.media.click_enlarge')}
+											title={pictureTitle(fileAttachment, $_('messages.media.click_enlarge'))}
 											preload="metadata"
 										>
 											<source
@@ -316,24 +311,6 @@
 										<a href={getFileUrl(fileAttachment.fileUrl)} target="_blank" rel="noopener noreferrer" download={fileAttachment.fileName} class="media-meta">
 											<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(fileAttachment.fileName, fileAttachment.fileSize, true)}
 										</a>
-										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
-											</button>
-										{/if}
-									</div>
-								{:else if isBlendFile(fileAttachment.fileName)}
-									<div class="gallery-file-item blend-item" class:last-item={index === 3 && moreFiles}>
-										<div class="gallery-file-icon-large file-ext">{fileExtLabel(fileAttachment.fileName)}</div>
-										<div class="gallery-file-overlay">
-											<span class="file-name-truncate">{fileAttachment.fileName}</span>
-											<span class="file-size-small">{fileMeta(fileAttachment.fileName, fileAttachment.fileSize)}</span>
-										</div>
-										<div class="blend-actions">
-											<button class="blend-import-btn" hidden={Boolean(keepReason)} on:click={() => onOpenBlendImportSettings(fileAttachment.fileUrl, fileAttachment.fileName, message)}>
-												{$_('messages.blend.import_settings')}
-											</button>
-										</div>
 										{#if index === 3 && moreFiles}
 											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
@@ -408,20 +385,24 @@
 								use:loadWhenNear
 								use:holdPhotoSpace={withPhotoSize(plainFileUrl(message.fileUrl), message.smallCopy)}
 								src={listedUrl(message)}
-								alt={message.fileName}
-								class="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
-								data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
+								alt={pictureName(message)}
+								class="inline-image {coverClass(message)}"
+								data-spoiler={effectiveSpoiler ? 'true' : 'false'}
+								data-covers={effectiveSpoiler ? coverOf(message) : undefined}
 								on:click={(e) => {
-									if (e.button !== 0 || !message.fileUrl) return;
-									if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
+									if (e.button !== 0 || !message.fileUrl || closed(message)) return;
 									onEnlargeImage(plainFileUrl(message.fileUrl));
 								}}
 								on:contextmenu={(e) => onImageContextMenu(e, message)}
-								title={$_('messages.media.click_enlarge_with_options')}
+								title={pictureTitle(message, $_('messages.media.click_enlarge_with_options'))}
 							/>
-							<a href={getFileUrl(message.fileUrl)} target="_blank" rel="noopener noreferrer" download={message.fileName} class="media-meta">
-								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
-							</a>
+							{#if closed(message)}
+								<div class="media-meta" aria-hidden="true">&nbsp;</div>
+							{:else}
+								<a href={getFileUrl(message.fileUrl)} target="_blank" rel="noopener noreferrer" download={message.fileName} class="media-meta">
+									<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
+								</a>
+							{/if}
 						</div>
 					{:else if isEncryptedImageAttachment(message)}
 						<!-- Encrypted (E2EE) image: decrypted in the browser for display;
@@ -432,28 +413,28 @@
 								url={plainFileUrl(message.fileUrl)}
 								encryption={message.attachmentEncryption}
 								small={message.smallCopy}
-								alt={message.fileName}
-								label={message.fileName}
-								imgClass="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
-								spoiled={mediaIsSpoiled}
-								title={$_('messages.media.click_enlarge_with_options')}
-								onActivate={(photo, opened) => {
-									if (mediaIsSpoiled && !opened) { spoilerRevealed = true; return; }
-									void enlargeSealed(photo);
-								}}
+								alt={pictureName(message)}
+								imgClass="inline-image {coverClass(message)}"
+								covers={effectiveSpoiler ? coverOf(message) : undefined}
+								title={pictureTitle(message, $_('messages.media.click_enlarge_with_options'))}
+								onActivate={(photo) => { if (!closed(message)) void enlargeSealed(photo); }}
 								onContextMenu={(e) => onImageContextMenu(e, message)}
 							/>
-							<a
-								href={getFileUrl(message.fileUrl)}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="media-meta"
-								on:click|preventDefault={() =>
-									message.fileUrl && message.fileName &&
-									onDownloadAttachment(message.fileUrl, message.fileName, message.attachmentEncryption)}
-							>
-								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)} <span class="file-sealed">{$_('messages.encrypted')}</span>
-							</a>
+							{#if closed(message)}
+								<div class="media-meta" aria-hidden="true">&nbsp;</div>
+							{:else}
+								<a
+									href={getFileUrl(message.fileUrl)}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="media-meta"
+									on:click|preventDefault={() =>
+										message.fileUrl && message.fileName &&
+										onDownloadAttachment(message.fileUrl, message.fileName, message.attachmentEncryption)}
+								>
+									<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)} <span class="file-sealed">{$_('messages.encrypted')}</span>
+								</a>
+							{/if}
 						</div>
 					{:else if isVideo(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						<!-- Display video with player -->
@@ -463,23 +444,25 @@
 							<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 							<video
 								controls
-								class="inline-video {mediaIsSpoiled ? 'spoiler' : ''}"
-								data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
+								class="inline-video {coverClass(message)}"
+								data-spoiler={effectiveSpoiler ? 'true' : 'false'}
+								data-covers={effectiveSpoiler ? coverOf(message) : undefined}
 								on:click={(e) => {
-									if (e.button === 0 && message.fileUrl) {
-										if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
-										onEnlargeVideo(plainFileUrl(message.fileUrl));
-									}
+									if (e.button === 0 && message.fileUrl && !closed(message)) onEnlargeVideo(plainFileUrl(message.fileUrl));
 								}}
 								on:contextmenu={(e) => onImageContextMenu(e, message)}
-								title={$_('messages.media.click_enlarge_with_options')}
+								title={pictureTitle(message, $_('messages.media.click_enlarge_with_options'))}
 							>
 								<source src={getFileUrl(message.fileUrl)} type={getMediaMimeType(message.fileName) || undefined} />
 								{$_('messages.viewer.video_not_supported')}
 							</video>
-							<a href={getFileUrl(message.fileUrl)} target="_blank" rel="noopener noreferrer" download={message.fileName} class="media-meta">
-								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
-							</a>
+							{#if closed(message)}
+								<div class="media-meta" aria-hidden="true">&nbsp;</div>
+							{:else}
+								<a href={getFileUrl(message.fileUrl)} target="_blank" rel="noopener noreferrer" download={message.fileName} class="media-meta">
+									<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
+								</a>
+							{/if}
 						</div>
 					{:else if isAudio(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						<!-- Display audio with player -->
@@ -493,27 +476,6 @@
 								{$_('messages.media.audio_not_supported')}
 							</audio>
 							<div class="media-meta">{fileMeta(message.fileName, message.fileSize, true)}</div>
-						</div>
-					{:else if isBlendFile(message.fileName) && !isEncryptedAttachment(message)}
-						<div class="blend-file-card">
-							<div class="blend-file-head">
-								<span class="file-glyph" aria-hidden="true">
-									<Icon name="file" size={30} stroke={1.5} />
-									<span class="file-glyph__ext">{fileExtLabel(message.fileName)}</span>
-								</span>
-								<div class="file-info">
-									<span class="file-name">{message.fileName}</span>
-									<span class="file-size">{fileMeta(message.fileName, message.fileSize)}</span>
-								</div>
-							</div>
-							<div class="blend-file-actions">
-								<button class="blend-import-btn" hidden={Boolean(keepReason)} on:click={() => message.fileUrl && message.fileName && onOpenBlendImportSettings(message.fileUrl, message.fileName, message)}>
-									{$_('messages.blend.import_settings')}
-								</button>
-								<button class="blend-download-btn" on:click={() => message.fileUrl && message.fileName && onDownloadAttachment(message.fileUrl, message.fileName, message.attachmentEncryption)}>
-									{$_('messages.blend.download')}
-								</button>
-							</div>
 						</div>
 					{:else}
 						<!-- A file is its name, type and size; the card downloads it (§7.19), and a book also opens in the Reader. -->

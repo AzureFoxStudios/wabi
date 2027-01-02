@@ -45,7 +45,7 @@ const owner = await api('/api/auth/register', null, { username: 'gardener', hand
 const friend = await api('/api/auth/register', null, { username: 'beekeeper', handle: 'beekeeper', password });
 const idOf = (made) => made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
 const make = async (name, channel_type) => idOf(await api('/api/channels', owner.accessToken, { name, channel_type }));
-const rooms = { chat: await make('garden', 'text'), news: await make('news', 'announcement'), forum: await make('almanac', 'forum'), wiki: await make('handbook', 'wiki') };
+const rooms = { chat: await make('garden', 'text'), news: await make('news', 'announcement'), forum: await make('almanac', 'forum'), wiki: await make('handbook', 'wiki'), riddles: await make('riddles', 'text') };
 const say = (channel_id, content) => api('/api/messages', owner.accessToken, { channel_id, content });
 
 // The people of a private chat, over the wire.
@@ -90,6 +90,9 @@ await say(rooms.chat, 'The last line of the evening.');
 await say(rooms.news, `**The cash box has a map**\nSee where the money goes, and try it with other fees.\n\n${block(textOf('club'))}`);
 const thread = await api(`/api/forum/${rooms.forum}/threads`, owner.accessToken, { title: 'Is the bar too slow?', body: `I think it fills too slowly.\n\n${block(textOf('fight'))}\n\nWhat do you say?` });
 const wikiPage = await api(`/api/wiki/${rooms.wiki}/pages`, owner.accessToken, { title: 'The noodle stall', slug: '', body: `# The noodle stall\n\nWhat brings coins, and what they are for.\n\n${block(textOf('stall'))}\n\n## Where to go on\n\nThe rest of the page.` });
+const hidden = `Who waters the garden? ||${block(textOf('small'))}||`;
+await say(rooms.riddles, hidden);
+const riddlePage = await api(`/api/wiki/${rooms.wiki}/pages`, owner.accessToken, { title: 'A riddle', slug: '', body: hidden });
 
 const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 const errors = [];
@@ -267,6 +270,26 @@ try {
 		assert.match(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /^Cop/);
 		await page.evaluate(() => delete navigator.clipboard);
 		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), block(textOf('small')), 'and it is copied all the same');
+	});
+
+	for (const [where, visit, inside] of [
+		['a room', () => go(rooms.riddles), '.chat-container'],
+		['a page', () => goTo({ kind: 'wiki_page', pageId: riddlePage.pageId ?? riddlePage.page?.pageId, channelId: rooms.wiki }), '.wiki-prose']
+	]) await part(`${where}: a map under hidden words is drawn once they are open, and what is pressed in it stays with it`, async () => {
+		await visit();
+		const cover = page.locator(`${inside} .spoiler`).last(), map = page.locator(`${inside} .flow-place`);
+		await cover.waitFor();
+		await page.waitForTimeout(1200);
+		assert.equal(await map.count(), 0, 'nothing of it is drawn');
+		await picture(`hidden-${where.replace(' ', '-')}`);
+		await cover.click();
+		await map.locator('.flow').waitFor();
+		await fits(map, where);
+		await map.locator('.slider').click();
+		await map.locator('.playbar').click({ position: { x: 2, y: 2 } });
+		await page.waitForTimeout(400);
+		assert.ok(await map.locator('.flow').isVisible(), 'it is still there');
+		await picture(`opened-${where.replace(' ', '-')}`, map);
 	});
 
 	/** Every place, one after the other. */

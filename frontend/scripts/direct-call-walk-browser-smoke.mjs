@@ -5,6 +5,8 @@
 //   node scripts/direct-call-walk-browser-smoke.mjs
 // WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
@@ -43,6 +45,49 @@ try {
 		await state(eve, { notice: /already in another call/, outgoing: null }, 'calling somebody who is in a call');
 		await ann.sees(bob, { sound: true }, 'after the busy call'); await bob.sees(ann, { sound: true }, 'after the busy call');
 		await lab.ended(eve);
+	});
+	await step('on a phone: the room keeps its message box while the call is small, and none of the two lies on the other', async () => {
+		const { page } = ann, wide = page.viewportSize(), phone = { width: 390, height: 664 };
+		const box = page.locator('.chat-container textarea.composer__input'), bar = page.locator('.docked-bar'), said = page.locator('.chat-container .message');
+		const picture = async (name) => { if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: join(process.env.WABI_SMOKE_SCREENSHOTS, `${name}.png`) }); };
+		const inOrder = async (when) => {
+			await bar.waitFor(); await box.waitFor();
+			await until(`from top to bottom the newest message, the message box and the call, ${when}`, async () => {
+				const [newest, field, call] = await Promise.all([said.last(), page.locator('.chat-container .composer'), bar].map((one) => one.boundingBox()));
+				return (newest.y + newest.height <= field.y + 1 && field.y + field.height <= call.y + 1 && call.y + call.height <= phone.height + 1) || { newest, field, call };
+			});
+		};
+		await page.setViewportSize(phone);
+		await page.evaluate(async () => {
+			let rooms; (await import('/src/lib/channelStore.ts')).channels.subscribe((all) => { rooms = all; })();
+			await (await import('/src/lib/channelNavigation.ts')).openChannel(rooms.find(({ type }) => type === 'text').id);
+		});
+		await bar.waitFor();
+		await box.fill(`and this goes to the room${'\nline by line'.repeat(30)}`); await box.press('Enter');
+		await said.filter({ hasText: 'and this goes to the room' }).waitFor();
+		await inOrder('with the call small');
+		await picture('phone-small-call');
+		// Then the call comes up over the room, as it does for a shared screen, while a picture goes up and ann writes.
+		let goOn; const held = new Promise((resolve) => { goOn = resolve; });
+		await page.route(/\/upload\/resumable\/chunk/, async (route) => { await held; await route.continue(); });
+		await page.locator('.chat-container [data-media-input]').setInputFiles(fileURLToPath(new URL('../test/fixtures/place/photo.png', import.meta.url)));
+		await page.locator('.chat-container .composer__send--ready').click();
+		await box.fill('half a wor');
+		const field = await box.elementHandle();
+		await ann.press('openChannelCallPanel');
+		await box.waitFor({ state: 'hidden' });
+		assert.ok(await field.evaluate((one) => document.activeElement !== one), 'the field under the call lets go of the cursor');
+		await picture('phone-open-call');
+		goOn();
+		await said.filter({ has: page.locator('img[alt="photo.png"]') }).waitFor({ state: 'attached' });
+		await ann.press('dismissChannelCallPanel');
+		await inOrder('after the call was open');
+		assert.ok(await box.evaluate((now, before) => now === before && now.value === 'half a wor', field), 'the same field with the same words');
+		await bar.getByRole('button', { name: 'Open' }).click();
+		await box.waitFor({ state: 'hidden' });
+		await ann.press('dismissChannelCallPanel');
+		await page.setViewportSize(wide);
+		await ann.sees(bob, { sound: true }, 'after all that');
 	});
 	await step('mute: no sound arrives, and it comes back', async () => {
 		await ann.press('toggleMute');

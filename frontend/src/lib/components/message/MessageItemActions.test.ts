@@ -241,7 +241,6 @@ describe('reactions (spec §7.9)', () => {
 		renderComponent('MessageReactions.svelte', {
 			message: { id: 'm1', reactions },
 			currentUser: users[0],
-			users,
 			emojis: emojiList,
 			onToggleReaction: noop
 		});

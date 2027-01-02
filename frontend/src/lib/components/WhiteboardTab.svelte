@@ -4,6 +4,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { channels, currentUser, users, serverMembers } from '$lib/socket';
+	import { enterForBoard } from '$lib/channelStore';
 	import { layoutStore } from '$lib/layoutStore';
 	import {
 		getChannelBoardId,
@@ -241,6 +242,8 @@
 
 		activeChannelId = nextChannelId;
 		player = newFlowPlayer(getChannelBoardId(nextChannelId));
+		// The board waits for a join that is under way (boardSocket.ts).
+		void enterForBoard(nextChannelId);
 		syncSession = createSyncSession(nextChannelId, {
 			onRemotePatch(payload) {
 				player.receive(payload.patch);
@@ -558,7 +561,7 @@
 					{#if $boardSyncReady}
 						<div class="wb-notice"><Notice title={why($boardSyncError)} ondismiss={() => boardSyncError.set(null)} dismissLabel={$_('common.dismiss')} /></div>
 					{:else}
-						<div class="wb-notice"><Notice title={$_('wb.not_opened')} text={why($boardSyncError)} onretry={() => tryBoardAgain(boardId)} retryLabel={$_('common.retry')} /></div>
+						<div class="wb-notice"><Notice title={$_('wb.not_opened')} text={why($boardSyncError)} onretry={async () => { await enterForBoard(channelId); tryBoardAgain(boardId); }} retryLabel={$_('common.retry')} /></div>
 					{/if}
 				{:else if readOnly}
 					<div class="wb-notice"><Notice tone="info" icon="lock" title={desktopToDraw ? $_('wb.view_only') : $_('wb.why_look_only')} /></div>

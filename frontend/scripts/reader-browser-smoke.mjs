@@ -27,12 +27,13 @@ try {
 	// fixture inherits Kit's generated tsconfig, which needs a full app sync.
 	for (const relative of [
 		'src/lib/components/ReaderTabImpl.svelte', 'src/lib/components/ReaderImportSheet.svelte',
+		'src/lib/loadLater.ts', 'src/lib/failedScreenLoad.ts',
 		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
-		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
-		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
-		'src/lib/readerKept.ts', 'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/flow/fences.ts',
+		'src/lib/readerWorkspace.ts', 'src/lib/historyRuns.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
+		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/codeColors.ts', 'src/lib/putIntoHtml.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
+		'src/lib/readerKept.ts', 'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/components/message/spoilerClick.ts', 'src/lib/copiedText.ts', 'src/lib/messageTables.ts', 'src/lib/messageQuote.ts', 'src/lib/hiddenWords.ts', 'src/lib/e2eeEnvelope.ts', 'src/lib/flow/fences.ts',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
 		'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
 	]) {
@@ -92,12 +93,12 @@ try {
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },
 			{ find: '$lib/loreWorkspace', replacement: path.join(fixture, 'loreWorkspace.js') },
 			{ find: '$lib/messageLinks', replacement: path.join(fixture, 'messageLinks.js') },
+			{ find: '$lib/context-menu/thing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/pictureThing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib/flow/show', replacement: path.join(fixture, 'flowShow.js') },
 			{ find: '$lib/readerDocuments', replacement: path.join(fixture, 'readerDocuments.js') },
 			{ find: '$lib/privacy/contentEgress', replacement: path.join(fixture, 'contentEgress.js') },
 			{ find: '$lib/dm/dmE2eeState', replacement: path.join(fixture, 'dmE2eeState.js') },
-			{ find: '$lib/context-menu/thing', replacement: path.join(fixture, 'thing.js') },
-			{ find: '$lib/context-menu/pictureThing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib/context-menu/openThing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib/context-menu/ThingDots.svelte', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
@@ -169,7 +170,7 @@ try {
 	assert.equal(await page.locator('.reader-code-block').count(), 2);
 	assert.equal(await page.locator('.reader-code-block').nth(0).getAttribute('data-reader-code'), 'plain');
 	assert.equal(await page.locator('.reader-code-block').nth(1).getAttribute('data-reader-code'), 'javascript');
-	assert.ok(await page.locator('.reader-code-block').nth(1).locator('.token.keyword').count() > 0, 'fenced JavaScript should be syntax highlighted');
+	await page.locator('.reader-code-block').nth(1).locator('.token.keyword').first().waitFor(); // fenced JavaScript gets its colors
 	await page.getByRole('button', { name: 'Code', exact: true }).click();
 	assert.equal(await page.locator('.reader-code-nav-item').count(), 2);
 	assert.match(await page.locator('.reader-code-nav-item').nth(1).innerText(), /JavaScript/);
@@ -253,7 +254,7 @@ try {
 	await page.locator('.reader-code-document').waitFor();
 	await page.waitForTimeout(300);
 	assert.equal(await page.locator('.reader-code-block').getAttribute('data-reader-code'), 'typescript');
-	assert.ok(await page.locator('.reader-code-block .token.keyword').count() > 0, 'source file should be syntax highlighted');
+	await page.locator('.reader-code-block .token.keyword').first().waitFor(); // so does a source file
 	assert.equal(await page.getByRole('button', { name: 'Switch to paged reading', exact: true }).count(), 0, 'source files must stay in continuous scroll');
 	assert.equal(await page.locator('.reader-code-nav-item').count(), 1);
 	assert.equal(await page.getByRole('button', { name: 'Open project workspace', exact: true }).count(), 0, 'project handoff must not appear without project context');
