@@ -186,8 +186,8 @@ try {
 	});
 	for (const name of (await readdir(here('./fixtures/shaders'))).filter((one) => !one.endsWith('.mjs'))) {
 		const text = await readFile(here(`./fixtures/shaders/${name}`), 'utf8');
-		// Those for things are drawn by shader-things-browser-smoke.mjs.
-		if (text.includes('shader_type spatial')) continue;
+		// Those for things are drawn by shader-things-browser-smoke.mjs and shader-graph-browser-smoke.mjs. A graph without a mode is one.
+		if (text.includes('shader_type spatial') || (name.endsWith('.tres') && !/^mode = 1$/m.test(text))) continue;
 		await check(`our own ${name}`, async () => {
 			const is = await run(text, name);
 			assert.equal(is.trouble, undefined, JSON.stringify(is.trouble));
