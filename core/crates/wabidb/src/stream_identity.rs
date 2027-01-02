@@ -1,17 +1,17 @@
 //! Canonical stream identity helpers.
 //!
-//! The commit-index format stores the first 16 bytes of BLAKE3(stream_id).
-//! Keep external transports on that exact contract instead of approximating
-//! stream identity from directory ordering or segment numbers.
+//! The log of versions before 30 December 2026 had a folder per stream and wrote
+//! the first 16 bytes of BLAKE3(stream_id) beside each record. The import reads it.
 
-/// Maximum UTF-8 byte length for a stream directory component.
+/// Maximum UTF-8 byte length: the name of a stream was the name of a folder.
 pub const MAX_STREAM_ID_BYTES: usize = 255;
 
-/// Whether an ID can be used as one stream directory component.
+/// Whether an ID can be the name of a stream.
 ///
-/// Preserve existing Unicode identities, including emoji reaction-removal
-/// streams. An ASCII-only allow-list would reject valid durable history.
-/// Never normalize or truncate: the exact bytes also identify the stream key.
+/// The rule comes from the older log, where each stream had a folder of that name;
+/// an older version that gets the data back makes such folders again. Unicode is
+/// allowed, emoji too (streams of removed reactions). Never normalize or truncate a
+/// name.
 pub fn is_safe_stream_id(stream_id: &str) -> bool {
     !stream_id.is_empty()
         && stream_id.len() <= MAX_STREAM_ID_BYTES

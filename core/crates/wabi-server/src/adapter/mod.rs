@@ -1,37 +1,26 @@
-//! wdbAdapter: implements `WabiStore` against the embedded WabiDB engine.
+//! `WdbAdapter`: what the server asks of the database, in the server's words.
 //!
-//! Replaces the `WdbClient` (HTTP-to-wabiDB) path in wabi-server with a
-//! direct call into the embedded `WabiDbEngine`.
-//!
-//! Each write method builds a `CommandCommit` and submits it via
-//! `engine.run_command()`. Each read method queries the projection state and
-//! deserializes the typed value (serde_json for now — the format the
-//! projection handlers use).
-//!
-//! Status (2026-06-21): all 23 WabiStore methods implemented. Writes go
-//! through the engine. Reads use `ProjectionState::get` and `for_each` with
-//! serde_json value decoding. The on-disk projection handler key/value
-//! formats are still being verified end-to-end; deserialization may need
-//! to switch to bincode once the projection handlers' format is confirmed.
+//! A write builds the events of a change and hands them to the engine
+//! (`run`, `run_room`, `run_with_owner_precondition`); it is saved when the
+//! call returns. A read goes to the tables (`ProjectionState`) or to the
+//! query functions of a projection.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use wabidb::domain::{
-    Ban, Channel, ChannelMember, EmojiRoleRule, Emote, Message, Reaction,
-    RetentionPolicy, RoleDefinition, User, UserLayout, Webhook,
+    Channel, ChannelMember, EmojiRoleRule, Emote, Message, Reaction, User, UserLayout, Webhook,
 };
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::engine::{WabiDbConfig, WabiDbEngine};
 use wabidb::error::{Result, WabiError};
-use wabidb::format::record::RecordKind;
 use wabidb::projections::lore::LoreRepoRecord;
 use wabidb::projections::payments::{
     PaymentAccountLinkRecord, PaymentIntentRecord, PaymentUserBlockRecord,
 };
 use wabidb::projections::query::QueryableProjection;
-use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
+use wabidb::command::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
 pub mod album_items;
@@ -66,7 +55,9 @@ pub struct WdbAdapter {
     wiki_write: tokio::sync::Mutex<()>,
     /// Edit, delete and pin each read a message record and write it back
     /// whole; without this one of two at the same moment would undo the other.
-    message_rewrite: tokio::sync::Mutex<()>,
+    /// A room has its turn at one of these (`message_writes`), so rooms do not
+    /// wait for each other.
+    message_rewrite: [tokio::sync::Mutex<()>; 64],
     /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
     pin_lists: std::sync::Mutex<std::collections::HashMap<String, messages_page::PinList>>,
     payment_write: tokio::sync::Mutex<()>,
@@ -134,25 +125,20 @@ impl WdbAdapter {
         // A legacy Owner role cannot create a second server owner or keep a
         // former owner privileged after the durable singleton changes.
         if workspace_id == "default-workspace" && role.as_deref() == Some("Owner")
-            && wabidb::projections::owner::OwnerProjection::get_owner(state) != Some(user_id) {
+            && wabidb::projections::owner::OwnerProjection::get_owner(state)? != Some(user_id) {
             return Ok(Some("Member".into()));
         }
         Ok(role)
     }
 
-    /// Engine config with the bootstrap key resolved the server way:
-    /// `WABIDB_ROOT_KEY` env > persisted `<data_dir>/root_key` >
-    /// generated + persisted (see `crate::secrets::resolve_root_key`).
+    /// What the engine needs to open this folder, with the server's root key
+    /// (`crate::secrets::resolve_root_key`).
     pub fn resolved_config(data_dir: &Path) -> Result<WabiDbConfig> {
-        let key = crate::secrets::resolve_root_key(data_dir).map_err(|e| WabiError::Corrupt {
-            location: "wabidb root key resolution".into(),
-            detail: format!("failed to resolve bootstrap root key: {e}"),
-        })?;
-        let mut config = WabiDbConfig::new(
-            data_dir.to_path_buf(),
-            wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
-        );
+        let key = crate::secrets::resolve_root_key(data_dir)?;
+        let mut config = WabiDbConfig::new(data_dir.to_path_buf(), key);
         config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
+        config.accept_missing_changes =
+            std::env::var(wabidb::engine::ACCEPT_MISSING_CHANGES).is_ok_and(|value| value.trim() == "yes");
         Ok(config)
     }
 
@@ -163,7 +149,7 @@ impl WdbAdapter {
     }
 
     /// Open with the Authority's identity selected before root-key resolution
-    /// or engine startup. The adapter and sequencer share the engine identity.
+    /// or engine startup. The adapter and the writer share the engine identity.
     pub async fn open_with_node_id(data_dir: &Path, node_id: String) -> Result<Self> {
         if !crate::config::valid_node_id(&node_id) {
             return Err(WabiError::Validation {
@@ -207,7 +193,7 @@ impl WdbAdapter {
         let data_dir = config.data_dir.clone();
         let engine = match WabiDbEngine::open_with_modules(config, node_id, modules).await {
             Err(WabiError::WrongRootKey { .. }) => {
-                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir).await });
+                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir) });
             }
             opened => opened?,
         };
@@ -218,7 +204,7 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
-            message_rewrite: tokio::sync::Mutex::new(()),
+            message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
@@ -226,16 +212,6 @@ impl WdbAdapter {
             upload_writes: Default::default(),
             room_changes: std::sync::RwLock::new(None),
         })
-    }
-
-    /// Open the engine with a passphrase-derived bootstrap key (production).
-    pub async fn open_with_passphrase(
-        data_dir: PathBuf,
-        passphrase: String,
-        salt: [u8; 16],
-    ) -> Result<Self> {
-        let config = WabiDbConfig::from_passphrase(data_dir, passphrase, salt);
-        Self::open_with_config(config).await
     }
 
     pub fn roster_revision(&self) -> u64 {
@@ -271,7 +247,7 @@ impl WdbAdapter {
         command: &str,
     ) -> Result<RoomOwnerPrecondition> {
         use wabidb::projections::room_placement::{decode, INDEX};
-        let Some(bytes) = self.engine.projection_state().get(INDEX, channel_id.as_bytes()) else {
+        let Some(bytes) = self.engine.projection_state().get(INDEX, channel_id.as_bytes())? else {
             return Ok(RoomOwnerPrecondition {
                 channel_id: channel_id.into(),
                 owner_node_id: self.engine.local_node_id().to_owned(),
@@ -347,7 +323,7 @@ impl WdbAdapter {
     /// deleted DM advances the old epoch instead of replaying epoch one.
     fn placement_event_for_created_id(&self, channel_id: &str) -> Result<EventToWrite> {
         use wabidb::projections::room_placement::{decode, stream_id, RoomPlacementRecord, EVENT, INDEX};
-        let epoch = match self.engine.projection_state().get(INDEX, channel_id.as_bytes()) {
+        let epoch = match self.engine.projection_state().get(INDEX, channel_id.as_bytes())? {
             Some(bytes) => {
                 let previous = decode(&bytes)?;
                 if previous.channel_id != channel_id || previous.owner_node_id != self.engine.local_node_id() {
@@ -366,9 +342,7 @@ impl WdbAdapter {
         Ok(EventToWrite {
             stream_id: stream_id(channel_id),
             event_type: EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: Self::payload_json(&RoomPlacementRecord {
+            payload: Self::payload_json(&RoomPlacementRecord {
                 schema_version: 1,
                 channel_id: channel_id.into(),
                 epoch,
@@ -379,8 +353,8 @@ impl WdbAdapter {
     }
 
     /// Reference to the underlying engine (for advanced callers).
-    pub fn engine(&self) -> &WabiDbEngine {
-        &*self.engine
+    pub fn engine(&self) -> &Arc<WabiDbEngine> {
+        &self.engine
     }
 
     /// Whether new account names that only look like another account's
@@ -390,8 +364,8 @@ impl WdbAdapter {
     }
 
     /// The rule a new account name meets, for a check before the write.
-    pub fn name_rule(&self) -> wabidb::projections::users::NameRule {
-        wabidb::projections::users::NameRule::current(&self.engine.projection_state())
+    pub fn name_rule(&self) -> Result<wabidb::projections::users::NameRule> {
+        wabidb::projections::users::NameRule::current(self.engine.projection_state())
     }
 
     /// Choose whether look-alike account names are refused; exact copies are
@@ -421,7 +395,7 @@ impl WdbAdapter {
                     true
                 }
             },
-        );
+        )?;
         result
     }
 
@@ -437,10 +411,8 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
     ) -> Result<u64> {
         let room_owner_precondition = wabidb::projections::workspace_writes::is_room_event(event_type)
             .then(|| self.room_owner_precondition(&stream_id, command_name))
@@ -450,10 +422,8 @@ impl WdbAdapter {
             command_name,
             stream_id,
             event_type,
-            stream_kind,
-            plaintext,
+            payload,
             essential,
-            idempotency_key,
             room_owner_precondition,
         )
         .await
@@ -466,10 +436,8 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
     ) -> Result<u64> {
         let precondition = self.room_owner_precondition(channel_id, command_name)?;
         self.run_with_owner_precondition(
@@ -477,10 +445,8 @@ impl WdbAdapter {
             command_name,
             stream_id,
             event_type,
-            stream_kind,
-            plaintext,
+            payload,
             essential,
-            idempotency_key,
             Some(precondition),
         )
         .await
@@ -492,39 +458,22 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
-        let event_type_owned = event_type.to_string();
         // The room, not the stream: an album's stream is not its room's id.
         let room_id = room_owner_precondition.as_ref().map(|room| room.channel_id.clone());
-        let stream_id_for_cmd = stream_id.clone();
-        let plaintext_for_cmd = plaintext;
         // Held until the write is saved, so a delete that is closing one of the
         // files named here sees this use.
-        let _names_upload = self.upload_writes.begin(event_type, &plaintext_for_cmd).await;
-        // Ensure the stream has an encryption key (derived from bootstrap key).
-        self.engine
-            .get_or_create_stream_key(&stream_id_for_cmd)
-            .await?;
+        let _names_upload = self.upload_writes.begin(event_type, &payload).await;
         let cmd = CommandCommit {
             room_owner_precondition,
             caller_user_id,
-            caller_device_id: "primary".into(),
             command_name: command_name.into(),
-            idempotency_key,
-            events: vec![EventToWrite {
-                stream_id: stream_id_for_cmd,
-                event_type: event_type_owned.clone(),
-                stream_kind,
-                record_kind: RecordKind::Event,
-                plaintext: plaintext_for_cmd,
-            }],
+            idempotency_key: None,
+            events: vec![EventToWrite { stream_id, event_type: event_type.into(), payload }],
             essential,
-            response_tx: tokio::sync::oneshot::channel().0,
         };
         // Mark both sides of the commit. A roster build racing a write must
         // never cache a pre-commit view under the post-commit revision.
@@ -544,7 +493,7 @@ impl WdbAdapter {
     }
 
     /// Serialize a JSON-serializable value into bytes for use as the
-    /// `plaintext` payload of an `EventToWrite`.
+    /// payload of an `EventToWrite`.
     fn payload_json<T: serde::Serialize>(value: &T) -> Result<Vec<u8>> {
         serde_json::to_vec(value).map_err(|e| WabiError::Validation {
             command: "serialize".into(),
@@ -563,9 +512,8 @@ impl WdbAdapter {
         })
     }
 
-    /// True for nameless ghost channel rows left behind by older replays
-    /// (an update event applied before any create event materialized a
-    /// placeholder row with an empty name). Every real create path sets a
+    /// True for nameless ghost channel rows that older versions left behind
+    /// (an update before any create made a row with an empty name). Every real create path sets a
     /// non-empty name, an owner (or at least a created-at timestamp), so
     /// a row matching ALL of these can only be a ghost — filtering it
     /// cleans up legacy data without touching real channels.
@@ -658,10 +606,8 @@ impl WabiStore for WdbAdapter {
                 "create_user",
                 "users".into(),
                 "user_registered",
-                6, // 6 = other
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(seq)
@@ -719,10 +665,8 @@ impl WabiStore for WdbAdapter {
             "update_channel",
             format!("channels:{}", channel_id),
             "channel_updated",
-            1,
             Self::payload_json(&payload)?,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -748,10 +692,8 @@ impl WabiStore for WdbAdapter {
             "add_reaction",
             format!("reactions:{}", message_id),
             "reaction_added",
-            6,
             payload,
             false,
-            None,
             room_owner_precondition,
         )
         .await?;
@@ -779,10 +721,8 @@ impl WabiStore for WdbAdapter {
             "add_channel_member",
             format!("channel_members:{}", channel_id),
             "channel_member_added",
-            1,
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -804,122 +744,28 @@ impl WabiStore for WdbAdapter {
             "remove_channel_member",
             format!("channel_members:{}", channel_id),
             "channel_member_removed",
-            1,
             payload,
             false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn ban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-        reason: &str,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "actor_user_id": actor_user_id,
-            "target_user_id": target_user_id,
-            "reason": reason,
-        });
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "ban_user",
-            format!("bans:{}", channel_id),
-            "ban_added",
-            1,
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn unban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "actor_user_id": actor_user_id,
-            "target_user_id": target_user_id,
-        });
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "unban_user",
-            format!("bans:{}", channel_id),
-            "ban_removed",
-            1,
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn touch_user(&self, user_id: u64) -> Result<()> {
-        let payload = serde_json::json!({ "user_id": user_id });
-        self.run(
-            user_id,
-            "touch_user",
-            format!("user:{}", user_id),
-            "user_touched",
-            6,
-            Self::payload_json(&payload)?,
-            false,
-            None,
         )
         .await?;
         Ok(())
     }
 
     async fn update_user(&self, user_id: u64, updates: wabidb::domain::UserUpdate) -> Result<()> {
-        use wabidb::projections::users::{encode_record, UserRecord};
-
         let current = self
             .get_user(user_id)
             .await?
             .ok_or_else(|| WabiError::NotFound {
                 what: format!("User {} not found", user_id),
             })?;
-
-        let record = UserRecord {
-            user_id,
-            username: updates.username.unwrap_or_default(),
-            handle: current.handle,
-            color: updates.color.unwrap_or(current.color),
-            // Empty is an established no-password-change patch. Carrying the
-            // snapshot hash would let a delayed profile edit undo a reset.
-            password_hash: updates.password_hash.unwrap_or_default(),
-            is_registered: current.is_registered,
-            is_active: current.is_active,
-            created_at_micros: current.created_at_micros,
-            last_seen_micros: current.last_seen_micros,
-            profile_picture: updates.profile_picture.or(current.profile_picture),
-            username_font: updates.username_font.or(current.username_font),
-            bio: updates.bio.or(current.bio),
-            status_message: updates.status_message.or(current.status_message),
-        };
-        let payload = encode_record(&record);
+        let payload = wabidb::projections::users::encode_record(&changed_account(current, updates));
         self.run(
             user_id,
             "update_user",
             format!("user:{}", user_id),
             "user_updated",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -937,10 +783,8 @@ impl WabiStore for WdbAdapter {
             "delete_user",
             "users".into(),
             "user_deleted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -949,18 +793,6 @@ impl WabiStore for WdbAdapter {
     // ============================================================
     // Reads
     // ============================================================
-
-    async fn list_streams(&self) -> Result<Vec<String>> {
-        let state = self.engine.projection_state();
-        let mut out = Vec::new();
-        state.for_each("streams", |_key, _value| {
-            // The actual stream id isn't easily recoverable from raw bytes here;
-            // this is a placeholder. The wabi-server's adapter can build its
-            // own stream-id list from typed reads instead.
-            out.push(String::new());
-        });
-        Ok(out.into_iter().filter(|s| !s.is_empty()).collect())
-    }
 
     async fn get_message_typed(&self, message_id: &str) -> Result<Option<Message>> {
         wabidb::projections::message_lookup::get(&self.engine.projection_state(), message_id)
@@ -997,7 +829,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::users::decode_record;
         let state = self.engine.projection_state();
         let key = user_id.to_be_bytes().to_vec();
-        match state.get("users", &key) {
+        match state.get("users", &key)? {
             Some(bytes) => {
                 let record = decode_record(&bytes)?;
                 Ok(Some(User::from(record)))
@@ -1037,7 +869,7 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn claim_owner(&self, user_id: u64) -> Result<()> {
-        use wabidb::projections::owner::{OwnerProjection, OwnerRecord};
+        use wabidb::projections::owner::OwnerRecord;
         let payload = serde_json::to_vec(&OwnerRecord {
             owner_user_id: user_id,
         })
@@ -1050,10 +882,8 @@ impl WabiStore for WdbAdapter {
             "set_owner",
             "server_meta".into(),
             "owner_claimed",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1061,8 +891,7 @@ impl WabiStore for WdbAdapter {
 
     async fn get_owner_user_id(&self) -> Result<Option<u64>> {
         use wabidb::projections::owner::OwnerProjection;
-        let state = self.engine.projection_state();
-        Ok(OwnerProjection::get_owner(&state))
+        OwnerProjection::get_owner(self.engine.projection_state())
     }
 
     async fn get_channel(&self, channel_id: &str) -> Result<Option<Channel>> {
@@ -1091,7 +920,7 @@ impl WabiStore for WdbAdapter {
         // deletions left tombstones in the index with no durable event,
         // and without this filter every page load re-served them to all
         // clients ("zombie channels"). Also drop legacy nameless ghost
-        // rows (created by old replays applying an update before any
+        // rows (older versions made them for an update before any
         // create) — they rendered as bare "#" / raw-id channels.
         let all: Vec<Channel> = ChannelProjection
             .query(&state, &ChannelsFilter::default())?
@@ -1143,32 +972,6 @@ impl WabiStore for WdbAdapter {
         Ok(out)
     }
 
-    async fn list_bans(&self, channel_id: &str) -> Result<Vec<Ban>> {
-        let state = self.engine.projection_state();
-        let mut out: Vec<Ban> = Vec::new();
-        state.for_each("bans", |_key, value| {
-            if let Ok(b) = Self::decode::<Ban>(value) {
-                if b.channel_id == channel_id {
-                    out.push(b);
-                }
-            }
-        });
-        Ok(out)
-    }
-
-    async fn list_role_definitions(&self, channel_id: &str) -> Result<Vec<RoleDefinition>> {
-        let state = self.engine.projection_state();
-        let mut out: Vec<RoleDefinition> = Vec::new();
-        state.for_each("role_definitions", |_key, value| {
-            if let Ok(r) = Self::decode::<RoleDefinition>(value) {
-                if r.channel_id == channel_id {
-                    out.push(r);
-                }
-            }
-        });
-        Ok(out)
-    }
-
     async fn get_user_role(&self, workspace_id: &str, user_id: u64) -> Result<Option<String>> {
         // An undecodable row reads as no role here, as it always has.
         Ok(self.get_user_role_checked(workspace_id, user_id).unwrap_or(None))
@@ -1202,10 +1005,8 @@ impl WabiStore for WdbAdapter {
             "delete_channel",
             format!("channels:{}", channel_id),
             "channel_deleted",
-            1, // 1 = channel
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1350,45 +1151,16 @@ impl WabiStore for WdbAdapter {
             "clear_channel_messages",
             channel_id.to_string(),
             "channel_messages_cleared",
-            1,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
     }
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        let _rewrite = self.message_rewrite.lock().await;
-        if let Some(mut m) = self.get_message_typed(message_id).await? {
-            self.require_local_room_owner(&m.channel_id, "delete_message")?;
-            m.is_deleted = true;
-            m.edited_at_micros = Some(now_micros());
-            let mut record = MessageRecord::from(m);
-            // The event must not write the deleted text once more.
-            record.erase_content();
-            let payload = encode_record(&record);
-            let commit_seq = self
-                .run_room(
-                    &record.channel_id,
-                    actor_user_id,
-                    "delete_message",
-                    record.channel_id.clone(),
-                    "message_deleted",
-                    1,
-                    payload,
-                    true,
-                    None,
-                )
-                .await?;
-            // The `message_deleted` event empties the message in the read
-            // model. The original record stays in the encrypted segment. The trait returns (), so the commit seq is
-            // deliberately unused here.
-            let _ = commit_seq;
-        }
-        Ok(())
+        let Some(message) = self.get_message_typed(message_id).await? else { return Ok(()) };
+        self.erase_messages(&message.channel_id, &[message.message_id], actor_user_id).await
     }
 
     async fn edit_message(
@@ -1397,34 +1169,7 @@ impl WabiStore for WdbAdapter {
         actor_user_id: u64,
         new_content: &str,
     ) -> Result<()> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        let _rewrite = self.message_rewrite.lock().await;
-        if let Some(mut m) = self.get_message_typed(message_id).await? {
-            if m.is_deleted {
-                // Rewriting the record would bring a deleted message back.
-                return Err(WabiError::NotFound { what: format!("message {message_id}") });
-            }
-            self.require_local_room_owner(&m.channel_id, "edit_message")?;
-            m.content = new_content.to_string();
-            // Marked places and pages are positions in the old text.
-            m.extras.entities_json = None;
-            m.edited_at_micros = Some(now_micros());
-            let record = MessageRecord::from(m);
-            let payload = encode_record(&record);
-            self.run_room(
-                &record.channel_id,
-                actor_user_id,
-                "edit_message",
-                record.channel_id.clone(),
-                "message_edited",
-                1,
-                payload,
-                true,
-                None,
-            )
-            .await?;
-        }
-        Ok(())
+        self.rewrite_text(message_id, actor_user_id, new_content).await
     }
 
     async fn remove_reaction(&self, message_id: &str, user_id: u64, emote: &str) -> Result<()> {
@@ -1447,10 +1192,8 @@ impl WabiStore for WdbAdapter {
             "remove_reaction",
             format!("reactions:{}:{}:removed", message_id, emote),
             "reaction_removed",
-            6,
             payload,
             false,
-            None,
             room_owner_precondition,
         )
         .await?;
@@ -1481,10 +1224,8 @@ impl WabiStore for WdbAdapter {
             "mute_user",
             format!("mutes:{}:{}", channel_id, target_user_id),
             "user_muted",
-            1,
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1506,10 +1247,8 @@ impl WabiStore for WdbAdapter {
             "unmute_user",
             format!("mutes:{}:{}", channel_id, target_user_id),
             "user_unmuted",
-            1,
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1538,10 +1277,8 @@ impl WabiStore for WdbAdapter {
             "deafen_user",
             format!("deafens:{}:{}", channel_id, target_user_id),
             "user_deafened",
-            1,
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1559,13 +1296,11 @@ impl WabiStore for WdbAdapter {
             "undeafen_user",
             format!("deafens:{}:{}", channel_id, target_user_id),
             "user_undeafened",
-            1,
             Self::payload_json(&serde_json::json!({
                 "channel_id": channel_id,
                 "target_user_id": target_user_id,
             }))?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1588,7 +1323,7 @@ impl WabiStore for WdbAdapter {
             if let Ok(e) = decode_record(value) {
                 out.push(e);
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1630,10 +1365,8 @@ impl WabiStore for WdbAdapter {
             "upsert_emote",
             "emotes".into(),
             "emote_upserted",
-            6,
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1645,10 +1378,8 @@ impl WabiStore for WdbAdapter {
             "delete_emote",
             "emotes".into(),
             "emote_deleted",
-            6,
             format!("emo_{}", name).into_bytes(),
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1663,7 +1394,7 @@ impl WabiStore for WdbAdapter {
                     out.push(r);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1686,10 +1417,8 @@ impl WabiStore for WdbAdapter {
             "upsert_webhook",
             format!("webhooks:{}", channel_id),
             "webhook_upserted",
-            1,
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1705,7 +1434,7 @@ impl WabiStore for WdbAdapter {
                     out.push(w);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1714,7 +1443,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::layouts::encode_key;
         let state = self.engine.projection_state();
         let key = encode_key(user_id);
-        match state.get("user_layouts", &key) {
+        match state.get("user_layouts", &key)? {
             Some(bytes) => match decode_record(&bytes) {
                 Ok(layout) => Ok(Some(layout)),
                 Err(e) => Err(wabidb::error::WabiError::Validation {
@@ -1740,10 +1469,8 @@ impl WabiStore for WdbAdapter {
             "upsert_user_layout",
             format!("user_layouts:{}", user_id),
             "user_layout_upserted",
-            6,
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1753,7 +1480,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::whiteboard_docs::{decode_record, encode_key};
         let state = self.engine.projection_state();
         let key = encode_key(board_id);
-        match state.get("whiteboard_docs", &key) {
+        match state.get("whiteboard_docs", &key)? {
             Some(bytes) => match decode_record(&bytes) {
                 Ok(doc) => Ok(Some(doc.doc_json)),
                 Err(e) => Err(wabidb::error::WabiError::Validation {
@@ -1781,71 +1508,8 @@ impl WabiStore for WdbAdapter {
             "put_whiteboard_doc",
             format!("whiteboard_docs:{}", board_id),
             "whiteboard_doc_upserted",
-            6,
             payload,
             false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn get_channel_retention(&self, channel_id: &str) -> Result<Option<RetentionPolicy>> {
-        let state = self.engine.projection_state();
-        let key = channel_id.as_bytes().to_vec();
-        match state.get("channel_retention", &key) {
-            Some(bytes) => Ok(Some(Self::decode::<RetentionPolicy>(&bytes)?)),
-            None => Ok(None),
-        }
-    }
-
-    async fn upsert_channel_retention(
-        &self,
-        channel_id: &str,
-        days: u32,
-        set_by_user_id: u64,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "days": days,
-            "set_by_user_id": set_by_user_id,
-        });
-        self.run_room(
-            channel_id,
-            set_by_user_id,
-            "upsert_channel_retention",
-            format!("channel_retention:{}", channel_id),
-            "channel_retention_upserted",
-            1,
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn upsert_member_role(
-        &self,
-        channel_id: &str,
-        user_id: u64,
-        role: wabidb::domain::MemberRole,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "user_id": user_id,
-            "role": role as u8,
-        });
-        self.run_room(
-            channel_id,
-            user_id,
-            "upsert_member_role",
-            format!("member_roles:{}", channel_id),
-            "member_role_upserted",
-            6,
-            Self::payload_json(&payload)?,
-            false,
-            None,
         )
         .await?;
         Ok(())
@@ -1854,10 +1518,7 @@ impl WabiStore for WdbAdapter {
     /// Generic event ingest — WDB-compat routing table.
     ///
     /// Maps `(entity, op)` pairs from the old `ingest_wabi_event` funnel to
-    /// typed WDB commands. Writes go through `self.run()` so they enter the
-    /// stream log durably, even if no projection handler exists yet. When a
-    /// future projection is added for the entity, replay from the stream log
-    /// will pick up these events.
+    /// typed commands.
     async fn ingest_event(
         &self,
         entity: &str,
@@ -1890,10 +1551,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_rbac_assign_role",
                     format!("rbac:{}", workspace_id),
                     "role_assigned",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1917,10 +1576,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_rbac_remove_role",
                     format!("rbac:{}", workspace_id),
                     "role_removed",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1944,10 +1601,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_badges_assign_badge",
                     format!("badges:user-{}", user_id),
                     "badge_assigned",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1966,10 +1621,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_badges_remove_badge",
                     format!("badges:user-{}", user_id),
                     "badge_removed",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1985,10 +1638,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_channel_update_settings",
                     format!("channel_settings:{}", channel_id),
                     "channel_settings_updated",
-                    1,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -2011,32 +1662,8 @@ impl WabiStore for WdbAdapter {
                     "ingest_channel_update",
                     format!("channels:{}", channel_id),
                     "channel_updated",
-                    1,
                     Self::payload_json(&pl)?,
                     false,
-                    None,
-                )
-                .await?;
-            }
-            // Payment event types — retained for replay-compat/audit of the
-            // pre-Phase-1 envelope shape (no projection consumes these;
-            // superseded by the typed payment_* projection events written by
-            // the WdbAdapter payment store methods).
-            ("payment", _) => {
-                let pl = serde_json::json!({
-                    "entity": entity,
-                    "op": op,
-                    "payload": payload,
-                });
-                self.run(
-                    0,
-                    "ingest_payment_event",
-                    "payments".into(),
-                    &format!("payment_{}", op),
-                    6,
-                    Self::payload_json(&pl)?,
-                    false,
-                    None,
                 )
                 .await?;
             }
@@ -2048,12 +1675,6 @@ impl WabiStore for WdbAdapter {
             }
         }
         Ok(())
-    }
-
-    async fn is_user_banned(&self, _user_id: u64) -> Result<bool> {
-        // Account bans live in the Authority blacklist sidecar, outside
-        // WabiDB. Never return false here as an apparent authorization check.
-        Err(WabiError::Validation { command: "is_user_banned".into(), reason: "Check AppState blacklist for account bans".into() })
     }
 
     // --- call-session state (replaces WDB call_session_* tables) ---
@@ -2079,11 +1700,6 @@ impl WabiStore for WdbAdapter {
         let room_id =
             wabidb::projections::call_sessions::placement_room_id(&session_id, &channel_id)?;
         let precondition = self.room_owner_precondition(&room_id, "call_session_create")?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_create::create_call_session(
             session_id,
             channel_id,
@@ -2093,7 +1709,6 @@ impl WabiStore for WdbAdapter {
             transport,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2110,11 +1725,6 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_join")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_join::join_call_session(
             session_id,
             user_id,
@@ -2122,7 +1732,6 @@ impl WabiStore for WdbAdapter {
             is_host,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2133,17 +1742,11 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_leave")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_leave::leave_call_session(
             session_id,
             user_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2154,17 +1757,11 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_end")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_end::end_call_session(
             session_id,
             actor_user_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2183,11 +1780,6 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_signal_emit")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_signal_emit::emit_call_signal(
             session_id,
             from_user_id,
@@ -2197,7 +1789,6 @@ impl WabiStore for WdbAdapter {
             signal_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2208,19 +1799,16 @@ impl WabiStore for WdbAdapter {
         channel_id: &str,
     ) -> Result<Vec<wabidb::domain::CallSession>> {
         use wabidb::projections::call_sessions;
-        let rows =
-            self.engine
-                .projection_state()
-                .with_index(call_sessions::INDEX_NAME, |index| {
-                    index
-                        .iter()
-                        .map(|entry| call_sessions::decode_value(entry.value()))
-                        .collect::<Result<Vec<_>>>()
-                })?;
-        Ok(rows
-            .into_iter()
-            .filter(|s| s.channel_id == channel_id)
-            .collect())
+        let mut found = Ok(Vec::new());
+        self.engine.projection_state().for_each(call_sessions::INDEX_NAME, |_, value| {
+            let Ok(sessions) = &mut found else { return };
+            match call_sessions::decode_value(value) {
+                Ok(session) if session.channel_id == channel_id => sessions.push(session),
+                Ok(_) => {}
+                Err(damaged) => found = Err(damaged),
+            }
+        })?;
+        found
     }
 
     async fn get_call_session(
@@ -2232,7 +1820,7 @@ impl WabiStore for WdbAdapter {
         match self
             .engine
             .projection_state()
-            .get(call_sessions::INDEX_NAME, &key)
+            .get(call_sessions::INDEX_NAME, &key)?
         {
             Some(bytes) => Ok(Some(call_sessions::decode_value(&bytes)?)),
             None => Ok(None),
@@ -2249,22 +1837,16 @@ impl WabiStore for WdbAdapter {
         let Some(keys_bytes) = self
             .engine
             .projection_state()
-            .get(call_participants::INDEX_NAME, &secondary_key)
+            .get(call_participants::INDEX_NAME, &secondary_key)?
         else {
             return Ok(participants);
         };
-        let keys: Vec<String> = serde_json::from_slice(&keys_bytes).map_err(|e| {
-            wabidb::error::WabiError::Validation {
-                command: "get_call_participants".into(),
-                reason: format!("decode secondary index: {e}"),
-            }
-        })?;
-        for k in keys {
+        for k in call_participants::decode_keys(&keys_bytes)? {
             let pk = call_participants::encode_key(&k);
             if let Some(bytes) = self
                 .engine
                 .projection_state()
-                .get(call_participants::INDEX_NAME, &pk)
+                .get(call_participants::INDEX_NAME, &pk)?
             {
                 participants.push(call_participants::decode_value(&bytes)?);
             }
@@ -2279,35 +1861,23 @@ impl WabiStore for WdbAdapter {
     ) -> Result<Vec<wabidb::domain::CallSignal>> {
         use wabidb::projections::call_signals;
         let mut signals = Vec::new();
-        let mut decode_error = None;
-        self.engine.projection_state().prefix_scan(
+        self.engine.projection_state().try_prefix_scan(
             call_signals::INDEX_NAME,
             format!("{session_id}:").as_bytes(),
             |k, v| {
                 // Key format: "<session_id>:<20-digit-zero-padded-signal_id>"
                 let key = String::from_utf8_lossy(k);
-                let Some((stored_session, id_str)) = key.rsplit_once(':') else {
-                    return;
-                };
-                if stored_session != session_id {
-                    return;
+                let id = key
+                    .rsplit_once(':')
+                    .filter(|(stored_session, _)| *stored_session == session_id)
+                    .and_then(|(_, id)| id.parse::<u64>().ok());
+                if id.is_some_and(|id| id > since_signal_id) {
+                    signals.push(call_signals::decode_value(v)?);
                 }
-                let Ok(id) = id_str.parse::<u64>() else {
-                    return;
-                };
-                if id <= since_signal_id {
-                    return;
-                }
-                match call_signals::decode_value(v) {
-                    Ok(sig) => signals.push(sig),
-                    Err(e) => decode_error = Some(e),
-                }
+                Ok(())
             },
-        );
+        )?;
         signals.sort_by_key(|s| s.signal_id);
-        if let Some(error) = decode_error {
-            return Err(error);
-        }
         Ok(signals)
     }
 
@@ -2379,10 +1949,8 @@ impl WabiStore for WdbAdapter {
                 "create_album",
                 format!("albums:{}", scope_id),
                 "album_created",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("alb_{:x}", seq))
@@ -2415,10 +1983,8 @@ impl WabiStore for WdbAdapter {
                 "delete_album",
                 format!("albums:{}", scope_id),
                 "album_deleted",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2464,10 +2030,8 @@ impl WabiStore for WdbAdapter {
                 "delete_item",
                 format!("album_items:{}", album_id),
                 "album_item_removed",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2540,10 +2104,8 @@ impl WabiStore for WdbAdapter {
                 "create_wiki_page",
                 channel_id.to_string(),
                 "wiki_page_created",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("page_{:x}", seq))
@@ -2587,10 +2149,8 @@ impl WabiStore for WdbAdapter {
                         "create_wiki_revision",
                         channel_id.to_string(),
                         "wiki_revision_created",
-                        6,
                         rev_payload,
                         true,
-                        None,
                     )
                     .await?;
                 let _ = rev_seq;
@@ -2641,10 +2201,8 @@ impl WabiStore for WdbAdapter {
             "update_wiki_page",
             channel_id.to_string(),
             "wiki_page_edited",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2668,10 +2226,8 @@ impl WabiStore for WdbAdapter {
                 "delete_wiki_page",
                 channel_id.to_string(),
                 "wiki_page_deleted",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2787,10 +2343,8 @@ impl WabiStore for WdbAdapter {
                 "create_forum_thread",
                 channel_id.to_string(),
                 "forum_thread_created",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("post_{:x}", seq))
@@ -2831,10 +2385,8 @@ impl WabiStore for WdbAdapter {
                 "create_forum_post",
                 channel_id.to_string(),
                 "forum_post_created",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("post_{:x}", seq))
@@ -2894,10 +2446,8 @@ impl WabiStore for WdbAdapter {
             "update_forum_post",
             channel_id.to_string(),
             "forum_post_edited",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2923,10 +2473,8 @@ impl WabiStore for WdbAdapter {
                 "delete_forum_post",
                 channel_id.to_string(),
                 "forum_post_deleted",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2954,10 +2502,8 @@ impl WabiStore for WdbAdapter {
             "vote_forum_post",
             channel_id.to_string(),
             "forum_post_voted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2982,10 +2528,8 @@ impl WabiStore for WdbAdapter {
             "mark_forum_solution",
             channel_id.to_string(),
             "forum_post_solution_set",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3015,10 +2559,8 @@ impl WabiStore for WdbAdapter {
                 "update_forum_thread_meta",
                 channel_id.to_string(),
                 "forum_thread_meta_updated",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -3085,10 +2627,8 @@ impl WabiStore for WdbAdapter {
                 "create_incident",
                 channel_id.to_string(),
                 "incident_created",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("inc_{:x}", seq))
@@ -3143,10 +2683,8 @@ impl WabiStore for WdbAdapter {
             "update_incident",
             channel_id.to_string(),
             "incident_updated",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3173,10 +2711,8 @@ impl WabiStore for WdbAdapter {
                 "resolve_incident",
                 channel_id.to_string(),
                 "incident_resolved",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -3184,7 +2720,7 @@ impl WabiStore for WdbAdapter {
     }
 
     // ================================================================
-    // Payments (Phase 1: event-sourced projection)
+    // Payments
     // ================================================================
 
     async fn get_payment_policy(&self, key: &str) -> Result<Option<serde_json::Value>> {
@@ -3202,10 +2738,8 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_policy",
             "payments".to_string(),
             "payment_policy_upserted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3234,10 +2768,8 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_account_link",
             "payments".to_string(),
             "payment_account_link_upserted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3256,10 +2788,8 @@ impl WabiStore for WdbAdapter {
             "delete_payment_account_link",
             "payments".to_string(),
             "payment_account_link_deleted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3273,10 +2803,8 @@ impl WabiStore for WdbAdapter {
             "create_payment_intent",
             "payments".to_string(),
             "payment_intent_created",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3332,10 +2860,8 @@ impl WabiStore for WdbAdapter {
             "confirm_payment_intent",
             "payments".to_string(),
             "payment_intent_confirmed",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(Some(record))
@@ -3367,10 +2893,8 @@ impl WabiStore for WdbAdapter {
             "reject_payment_intent",
             "payments".to_string(),
             "payment_intent_rejected",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(Some(record))
@@ -3393,10 +2917,8 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_user_block",
             "payments".to_string(),
             "payment_user_block_upserted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3415,91 +2937,13 @@ impl WabiStore for WdbAdapter {
             "delete_payment_user_block",
             "payments".to_string(),
             "payment_user_block_deleted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
+        // The block itself named who set it; nothing else says who took it off.
+        tracing::info!(user_id, by = actor_user_id, "[payments] block lifted");
         Ok(())
-    }
-
-    // ================================================================
-    // DM (Direct Messages)
-    // ================================================================
-
-    async fn get_dm_message(
-        &self,
-        dm_id: &str,
-        message_id: &str,
-    ) -> Result<Option<wabidb::domain::DmMessage>> {
-        use wabidb::projections::dm_messages;
-        let state = self.engine.projection_state();
-        match dm_messages::DmMessagesProjection::get_message(&state, dm_id, message_id)? {
-            Some(r) => Ok(Some(wabidb::domain::DmMessage::from(r))),
-            None => Ok(None),
-        }
-    }
-
-    async fn list_dm_messages(&self, dm_id: &str) -> Result<Vec<wabidb::domain::DmMessage>> {
-        use wabidb::projections::dm_messages;
-        let state = self.engine.projection_state();
-        let records = dm_messages::DmMessagesProjection::list_messages(&state, dm_id)?;
-        Ok(records
-            .into_iter()
-            .map(wabidb::domain::DmMessage::from)
-            .collect())
-    }
-
-    async fn list_dm_recipients(
-        &self,
-        dm_id: &str,
-        message_id: &str,
-    ) -> Result<Vec<wabidb::domain::DmRecipient>> {
-        use wabidb::projections::dm_message_recipients;
-        let state = self.engine.projection_state();
-        let records = dm_message_recipients::DmMessageRecipientsProjection::list_recipients(
-            &state, dm_id, message_id,
-        )?;
-        Ok(records
-            .into_iter()
-            .map(wabidb::domain::DmRecipient::from)
-            .collect())
-    }
-
-    async fn send_dm_message(
-        &self,
-        dm_id: &str,
-        author_user_id: u64,
-        content: &str,
-    ) -> Result<String> {
-        use wabidb::projections::dm_message_recipients::encode_record as encode_recipient;
-        use wabidb::projections::dm_messages::{encode_record, DmMessageRecord};
-        let now = now_micros();
-        let record = DmMessageRecord {
-            dm_id: dm_id.to_string(),
-            message_id: String::new(),
-            author_user_id,
-            author_device_id: "primary".into(),
-            created_at_micros: now,
-            encrypted_body_ref: content.to_string(),
-            idempotency_key: None,
-            edit_history: vec![],
-        };
-        let payload = encode_record(&record);
-        let seq = self
-            .run(
-                author_user_id,
-                "send_dm_message",
-                dm_id.to_string(),
-                "dm_message_created",
-                2,
-                payload,
-                true,
-                None,
-            )
-            .await?;
-        Ok(format!("dm_msg_{:x}", seq))
     }
 
     async fn lore_create_repo(
@@ -3524,10 +2968,8 @@ impl WabiStore for WdbAdapter {
             "lore_create_repo",
             channel_id.to_string(),
             "lore_repo_registered",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3540,10 +2982,8 @@ impl WabiStore for WdbAdapter {
             "lore_delete_repo",
             channel_id.to_string(),
             "lore_repo_deleted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3572,10 +3012,8 @@ impl WabiStore for WdbAdapter {
             "lore_set_binding",
             binding.channel_id.to_string(),
             "lore_binding_set",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3588,10 +3026,8 @@ impl WabiStore for WdbAdapter {
             "lore_remove_binding",
             channel_id.to_string(),
             "lore_binding_removed",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3625,10 +3061,8 @@ impl WabiStore for WdbAdapter {
             "lore_record_promote",
             record.channel_id.to_string(),
             "lore_promoted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3678,10 +3112,8 @@ impl WabiStore for WdbAdapter {
             "lore_commit",
             channel_id.to_string(),
             "lore_commit",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3724,10 +3156,8 @@ impl WabiStore for WdbAdapter {
                 "lore_file_change",
                 channel_id.to_string(),
                 "lore_file_change",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(seq)
@@ -3766,10 +3196,8 @@ impl WabiStore for WdbAdapter {
             "lore_mint_token",
             channel_id.to_string(),
             "lore_token_minted",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3782,10 +3210,8 @@ impl WabiStore for WdbAdapter {
             "lore_revoke_token",
             "lore-tokens".to_string(),
             "lore_token_revoked",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3875,10 +3301,8 @@ impl WabiStore for WdbAdapter {
                 "upload_gallery_work",
                 channel_id.to_string(),
                 "gallery_work_uploaded",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("work_{:x}", seq))
@@ -3932,10 +3356,8 @@ impl WabiStore for WdbAdapter {
             "edit_gallery_work",
             channel_id.to_string(),
             "gallery_work_edited",
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3960,10 +3382,8 @@ impl WabiStore for WdbAdapter {
                 "delete_gallery_work",
                 channel_id.to_string(),
                 "gallery_work_deleted",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -4015,10 +3435,8 @@ impl WabiStore for WdbAdapter {
                 "add_gallery_feedback",
                 channel_id.to_string(),
                 "gallery_feedback_added",
-                6,
                 payload,
                 false,
-                None,
             )
             .await?;
         Ok(format!("feedback_{:x}", seq))
@@ -4045,10 +3463,8 @@ impl WabiStore for WdbAdapter {
                 "delete_gallery_feedback",
                 channel_id.to_string(),
                 "gallery_feedback_deleted",
-                6,
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -4118,8 +3534,8 @@ impl WdbAdapter {
         let (state, now) = (self.engine.projection_state(), now_micros());
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
-            if Self::is_owner_account(state, user_id) {
-                let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
+            if Self::is_owner_account(state, user_id)? {
+                let own = state.get(MUTES, &encode_key(room, user_id))?.and_then(|bytes| decode_mute(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
             }
             is_muted(state, room, user_id, now)
@@ -4130,8 +3546,8 @@ impl WdbAdapter {
         let state = self.engine.projection_state();
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
-            if Self::is_owner_account(state, user_id) {
-                let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
+            if Self::is_owner_account(state, user_id)? {
+                let own = state.get(DEAFENS, &encode_key(room, user_id))?.and_then(|bytes| decode_deafen(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
             }
             is_deafened(state, room, user_id)
@@ -4146,8 +3562,8 @@ impl WdbAdapter {
     /// What somebody else put on the owner before they became the owner holds
     /// nothing. A record without a name, or a damaged one, still counts: the owner
     /// lifts it.
-    fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
-        wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
+    fn is_owner_account(state: &wabidb::store::ProjectionState, user_id: u64) -> Result<bool> {
+        Ok(wabidb::projections::owner::OwnerProjection::get_owner(state)? == Some(user_id))
     }
 
     fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {
@@ -4177,7 +3593,7 @@ impl WdbAdapter {
                 } else {
                     decode_deafen(bytes).map(|_| true)
                 };
-            });
+            })?;
         }
         live
     }
@@ -4228,16 +3644,12 @@ impl WdbAdapter {
                     EventToWrite {
                         stream_id: "channels".into(),
                         event_type: "channel_created".into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: Self::payload_json(&channel)?,
+                        payload: Self::payload_json(&channel)?,
                     },
                     EventToWrite {
                         stream_id: INIT_STREAM.into(),
                         event_type: INIT_EVENT.into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: Self::payload_json(&initial_placement)?,
+                        payload: Self::payload_json(&initial_placement)?,
                     },
                 ],
                 None,
@@ -4349,12 +3761,62 @@ impl WdbAdapter {
     }
 }
 
+/// What is saved when somebody changes their account. An empty name and an
+/// empty password say that these stay: with the ones of `current`, a change of
+/// the profile that was held up would undo a new password.
+fn changed_account(current: User, updates: wabidb::domain::UserUpdate) -> wabidb::projections::users::UserRecord {
+    wabidb::projections::users::UserRecord {
+        user_id: current.user_id,
+        username: updates.username.unwrap_or_default(),
+        handle: current.handle,
+        color: updates.color.unwrap_or(current.color),
+        password_hash: updates.password_hash.unwrap_or_default(),
+        is_registered: current.is_registered,
+        is_active: current.is_active,
+        created_at_micros: current.created_at_micros,
+        last_seen_micros: current.last_seen_micros,
+        profile_picture: updates.profile_picture.or(current.profile_picture),
+        username_font: updates.username_font.or(current.username_font),
+        bio: updates.bio.or(current.bio),
+        status_message: updates.status_message.or(current.status_message),
+    }
+}
+
+#[cfg(test)]
+mod delayed_change_tests {
+    use super::*;
+    use wabidb::domain::UserUpdate;
+
+    #[tokio::test]
+    async fn delayed_profile_event_cannot_restore_a_password_from_before_a_reset() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let uid = store.create_user("profile-race", None, "old-password-hash").await.unwrap();
+        let bio = "profile submitted before password reset";
+        let before = store.get_user(uid).await.unwrap().unwrap();
+        let delayed = changed_account(before, UserUpdate { bio: Some(bio.into()), ..Default::default() });
+        let reset = UserUpdate {
+            password_hash: Some("new-password-hash".into()),
+            username: Some("new-login-name".into()),
+            ..Default::default()
+        };
+        store.update_user(uid, reset).await.unwrap();
+        let payload = wabidb::projections::users::encode_record(&delayed);
+        store.run(uid, "update_user", format!("user:{uid}"), "user_updated", payload, true).await.unwrap();
+
+        let user = store.get_user(uid).await.unwrap().unwrap();
+        assert_eq!(user.password_hash, "new-password-hash", "profile writes must never carry a credential replacement");
+        assert_eq!(user.username, "new-login-name", "a bio-only patch must not restore a stale login name");
+        assert_eq!(user.bio.as_deref(), Some(bio));
+    }
+}
+
 #[cfg(test)]
 mod breakout_channel_security_tests {
     use super::*;
 
     #[tokio::test]
-    async fn breakout_parent_is_in_initial_commit_and_survives_full_event_replay() {
+    async fn breakout_parent_is_in_initial_commit_and_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let adapter = WdbAdapter::open(dir.path()).await.unwrap();
         let owner = adapter.create_user("breakout-owner", None, "test-hash").await.unwrap();
@@ -4365,7 +3827,6 @@ mod breakout_channel_security_tests {
             "parent authority must be in the creation commit, not a later patch");
         assert_eq!(adapter.get_channel(&child).await.unwrap().unwrap().parent_id.as_deref(), Some(parent.as_str()));
         drop(adapter);
-        wabidb::engine::locks::ProjectionState::remove_saved_projections_for_tests(dir.path());
         // Dropping does not wait for the engine to stop: retry only on
         // `AlreadyRunning`, every 10 ms, up to 5 s.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

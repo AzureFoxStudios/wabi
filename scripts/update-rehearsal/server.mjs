@@ -46,13 +46,16 @@ export async function workFolder(prefix) {
 }
 
 /** Below the range that outgoing connections take theirs from, so a server gets its port back after a restart. */
-async function freePort() {
+export async function freePort() {
 	for (;;) {
 		const port = 20_000 + Math.floor(Math.random() * 12_000);
 		if (await isFree(port)) return port;
 	}
 }
 const isFree = port => new Promise(done => { const test = net.createServer(); test.once('error', () => done(false)); test.listen(port, '127.0.0.1', () => test.close(() => done(true))); });
+
+/** The trial itself failed. That says nothing about the server. */
+export class TrialFailed extends Error {}
 
 const running = new Set();
 /** Only the servers this run started. */
@@ -86,7 +89,7 @@ export async function open(program, home, { env, seconds = 300, dataDir = `${hom
 	await mkdir(home, { recursive: true });
 	const port = await portOf(home);
 	// Another server on this port would answer in the place of the one that is meant.
-	assert.ok(await isFree(port), `Port ${port} is taken by another program; ${home} has to have it to itself.`);
+	if (!await isFree(port)) throw new TrialFailed(`Port ${port} is taken by another program; ${home} has to have it to itself.`);
 	const began = performance.now();
 	const child = spawn(program, ['--data-dir', dataDir, '--host', '127.0.0.1', '--port', String(port)], {
 		cwd: home, env: serverSettings(home, env), stdio: ['ignore', 'pipe', 'pipe']
@@ -110,13 +113,20 @@ export async function open(program, home, { env, seconds = 300, dataDir = `${hom
 		await pause(5);
 	}
 	child.kill('SIGKILL');
-	throw new Error(`The server was not ready after ${seconds} seconds; see ${home}/process-${starts}.log`);
+	throw new TrialFailed(`The server was not ready after ${seconds} seconds; see ${home}/process-${starts}.log`);
 }
 
 export async function start(program, home, options) {
 	const server = await open(program, home, options);
 	assert.ok(server.origin, `The server did not start: ${server.refusal}`);
 	return server;
+}
+
+/** What the new version says at every start when something may be missing in the older files. It says so a moment after the start, so this can wait. */
+export async function aboutTheMove(server, tries = 0) {
+	const told = () => server.output().split('\n').find(line => line.startsWith('Wabi: The files of the older version')) ?? '';
+	for (; tries > 0 && !told(); tries--) await pause(100);
+	return told();
 }
 
 /** The good way: SIGTERM, as Ctrl+C and `docker compose stop` do. Returns how long it took. */
@@ -156,6 +166,14 @@ export async function fingerprints(folder) {
 		list[relative(folder, path)] = await sha256(path);
 	}
 	return list;
+}
+
+// The files that are not as they were `before` (from `fingerprints`), or not there any more. Two
+// kinds change when somebody only looks: a lock names the program that has it, and SQLite writes
+// its index of a write-ahead log (`-shm`) again before it reads the log.
+export async function touched(folder, before) {
+	const now = await fingerprints(folder);
+	return Object.keys({ ...before, ...now }).filter(name => before[name] !== now[name] && !/(\.lock|-shm)$/.test(name));
 }
 
 export const throwAway = home => rm(home, { recursive: true, force: true });

@@ -2846,6 +2846,8 @@ fn dashboard_health(state: &AppState) -> Value {
         "status": if writer_running && projection_healthy { "ready" } else { "degraded" },
         "writerRunning": writer_running,
         "projectionHealthy": projection_healthy,
+        "diskFull": engine.disk_is_full(),
+        "olderFilesStay": engine.older_files_stay(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
         "appliedCommitSeq": projection.applied_commit_seq().to_string(),
@@ -2906,8 +2908,7 @@ fn dashboard_audit_entry(
         "targetUser": user_name("user_id"),
         "targetChannel": channel,
         "details": details,
-        // Existing AuditEntry has no event timestamp. No persistent codec or
-        // replay changes are needed to display the history already recorded.
+        // AuditEntry has no time.
         "createdAt": null,
     })
 }
@@ -3000,8 +3001,10 @@ async fn get_dashboard_stats(
 
     use wabidb::projections::audit::AuditProjection;
     let projection = state.wdb.engine().projection_state();
-    let audit = match AuditProjection::recent(projection, 10) {
-        Ok(entries) => entries,
+    let (audit, total_audit_entries) = match AuditProjection::recent(projection, 10)
+        .and_then(|recent| Ok((recent, AuditProjection::count(projection)? as u64)))
+    {
+        Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "admin dashboard activity query failed");
             return json_error(
@@ -3043,7 +3046,7 @@ async fn get_dashboard_stats(
             total_roles: role_distribution.len() as u64,
             total_emojis: 0, // emoji projection not wired to a count yet
             total_messages,
-            total_audit_entries: AuditProjection::count(projection) as u64,
+            total_audit_entries,
             open_reports: super::server_center::open_reports_for(&state, reader).await,
         },
         extra: Some(json!({

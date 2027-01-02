@@ -25,6 +25,8 @@ export interface HostStatus {
 	communityName: string | null;
 	hasCommunity: boolean;
 	serverId: string | null;
+	/** Since the data moved into the database perhaps something is missing: what the server says about it. */
+	olderFiles?: string | null;
 }
 
 export interface HostAccount {
@@ -45,6 +47,19 @@ export function hostState(host: HostStatus | null, starting = false): HostState 
 
 export function shouldOpenHosting(configuredUrl: string | null, host: HostStatus): boolean {
 	return !configuredUrl || (host.hasCommunity && configuredUrl === host.localUrl && (!host.ready || host.setupRequired !== false));
+}
+
+/**
+ * Does the app open with the hosting page? Only a place on this computer can want that. It may be
+ * opening by itself right now, and the first start after an update can take minutes: then the page
+ * says so and has a way out, and the app does not wait. `far`: the address leads to another house.
+ */
+export async function opensWithHosting(configuredUrl: string | null, far: boolean, status: () => Promise<HostStatus>, patience = 20_000): Promise<boolean> {
+	if (!configuredUrl) return true;
+	if (!configuredUrl.startsWith('http://127.0.0.1:')) return false;
+	const late = new Promise<'late'>((resolve) => setTimeout(resolve, patience, 'late'));
+	const host = await Promise.race([status(), late]).catch(() => null);
+	return host === 'late' ? !far : !!host && shouldOpenHosting(configuredUrl, host);
 }
 
 /**

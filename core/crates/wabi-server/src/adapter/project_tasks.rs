@@ -210,10 +210,8 @@ impl WdbAdapter {
             "create_project_task",
             channel_id.to_owned(),
             "project_task_created",
-            6,
             encode_record(&record),
             true,
-            None,
         )
         .await?;
         Ok(record)
@@ -273,10 +271,8 @@ impl WdbAdapter {
             "update_project_task",
             channel_id.to_owned(),
             "project_task_updated",
-            6,
             encode_record(&record),
             true,
-            None,
         )
         .await?;
         Ok(record)

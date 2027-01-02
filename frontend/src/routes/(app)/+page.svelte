@@ -2,10 +2,10 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
-	import { shouldOpenHosting } from '$lib/hosting/status';
+	import { opensWithHosting } from '$lib/hosting/status';
 	import { getConfiguredServerUrl, noServerYet, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
-	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
+	import { doorOf, isTunnelAddress, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
 	import { takeStaffReset } from '$lib/staffPasswordReset';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
@@ -223,12 +223,7 @@
 			}
 			if (await canUseDesktopHosting()) {
 				const configured = getConfiguredServerUrl();
-				try {
-					const host = await hostCommand<HostStatus>('host_status');
-					if (shouldOpenHosting(configured, host)) { await goto('/host', { replaceState: true }); return; }
-				} catch {
-					if (!configured) { await goto('/host', { replaceState: true }); return; }
-				}
+				if (await opensWithHosting(configured, !!configured && isTunnelAddress(configured), () => hostCommand<HostStatus>('host_status'))) { await goto('/host', { replaceState: true }); return; }
 			}
 			startupMark('page:bootstrap:start');
 			isInitialLoad = true;

@@ -1,6 +1,6 @@
 //! Additive JSON v1 aggregate; existing postcard RBAC records stay unchanged.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -75,7 +75,7 @@ impl Projection for ServiceAccessProjection {
     }
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         decode(&event.payload)?;
-        state.insert(INDEX, KEY.to_vec(), event.payload.clone(), event.commit_seq);
+        state.insert(INDEX, KEY.to_vec(), event.payload.clone())?;
         Ok(())
     }
 }

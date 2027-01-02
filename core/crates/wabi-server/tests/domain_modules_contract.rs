@@ -37,10 +37,9 @@ impl DomainProjection for Totals {
             return Ok(());
         };
         let before = indexes
-            .get("totals", name.as_bytes())
+            .get("totals", name.as_bytes())?
             .map_or(0, |bytes| u64::from_be_bytes(bytes.try_into().unwrap()));
-        indexes.put("totals", name.as_bytes().to_vec(), (before + amount).to_be_bytes().to_vec());
-        Ok(())
+        indexes.put("totals", name.as_bytes().to_vec(), (before + amount).to_be_bytes().to_vec())
     }
 }
 
@@ -62,7 +61,7 @@ async fn add(
 async fn totals(State(context): State<DomainContext>, _user: AuthUser) -> Result<Json<Value>, AppError> {
     let rows: serde_json::Map<String, Value> = context
         .reader()?
-        .scan_prefix("totals", b"")
+        .scan_prefix("totals", b"")?
         .into_iter()
         .map(|(k, v)| (String::from_utf8(k).unwrap(), json!(u64::from_be_bytes(v.try_into().unwrap()))))
         .collect();
