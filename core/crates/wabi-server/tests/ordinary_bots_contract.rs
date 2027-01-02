@@ -456,6 +456,13 @@ async fn commands_have_rules_and_the_menu_shows_what_works_here() {
     assert_eq!(listed(&one.key).await.0, 403);
     assert_eq!(rights(&w, two.id, &room, "read").await.0, 200);
     assert_eq!(typed().await, ["/roll"], "one that only reads here answers nobody");
+    // Nor does one in an announcement channel it was not picked for.
+    let news = w.room("Updates", ChannelKind::Announcement, &[w.owner, w.hana]).await;
+    let in_news = async || w.call(Method::GET, &format!("/bot/channel-commands?channelId={news}"), &w.person(w.owner), Value::Null).await.1["commands"].as_array().unwrap().len();
+    for (given, shown) in [("read", 0), ("answer", 1), ("read", 0)] {
+        assert_eq!(rights(&w, one.id, &news, given).await.0, 200);
+        assert_eq!(in_news().await, shown, "{given}");
+    }
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
     assert!(typed().await.is_empty());
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": false})).await;
@@ -724,7 +731,7 @@ async fn links_of_an_address_are_marked_live_and_later() {
     answered(&w, &dice, &room, "https://x.example/c.png", &called).await;
     w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot})).await;
 
-    let w = w.restart().await;
+    let w = w.after_a_crash().await;
     let app = with_sockets(&w);
     let mut hana = socket(&w, &app, w.hana).await;
     hana.emit("join-channel", json!(room)).await;

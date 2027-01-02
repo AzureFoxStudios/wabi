@@ -28,6 +28,7 @@ use wabidb::{
 };
 
 use crate::{
+    api::ai_list,
     auth_extractor::AuthUser,
     bot_policy::{self, mentions},
     channel_access,
@@ -575,7 +576,8 @@ pub async fn room_commands(state: &AppState, auth: &AuthUser, channel_id: &str) 
     }
     let mut rows = Vec::new();
     for (bot, commands) in bots {
-        if !channel_access::is_member(state, bot as i64, channel_id).await? {
+        // One that only reads here, as in an Announcement channel it was not picked for, answers nobody.
+        if matches!(ai_list::rights_in(state, bot, &channel).await?, ai_list::Rights::None | ai_list::Rights::Read) {
             continue;
         }
         match channel_access::require_participation(state, bot as i64, channel_id).await {

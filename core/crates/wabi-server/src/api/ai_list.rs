@@ -52,7 +52,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
 /// three, and `Answer` there means that it posts when its person tells it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Rights {
+pub(crate) enum Rights {
     /// Not in the room.
     None,
     /// Read all of it, write nothing.
@@ -72,7 +72,7 @@ fn list_unread(error: anyhow::Error) -> AppError {
     AppError::Internal(format!("announcement AI list: {error}"))
 }
 
-pub(super) async fn rights_in(state: &AppState, bot: u64, channel: &Channel) -> Result<Rights> {
+pub(crate) async fn rights_in(state: &AppState, bot: u64, channel: &Channel) -> Result<Rights> {
     let room = channel.channel_id.as_str();
     Ok(if !is_member(state, bot as i64, room).await? {
         Rights::None

@@ -214,13 +214,19 @@ async fn existing_lookalikes_stay_and_only_the_owner_lists_them() {
 #[test]
 fn every_name_write_reads_the_setting_first() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for (file, writes) in [
-        ("api/auth.rs", 2), ("api/bots.rs", 1), ("api/ai_connect.rs", 1), ("api/user.rs", 1), ("socketio/presence.rs", 1),
+    // How often the setting is read: by itself, and in `refuse_taken_names_but`, which reads it first.
+    for (file, writes, itself, in_refusal) in [
+        ("api/auth.rs", 2, 2, 0), ("api/ai_connect.rs", 1, 1, 0), ("api/user.rs", 1, 1, 0), ("socketio/presence.rs", 1, 1, 0),
+        // One new account and two renames.
+        ("api/ai_list.rs", 3, 1, 2),
+        // Only the picture of a bot, no name.
+        ("api/bots.rs", 1, 0, 0),
     ] {
         let text = std::fs::read_to_string(src.join(file)).unwrap();
         let text = text.split("#[cfg(test)]").next().unwrap();
         let found = text.matches(".create_user(").count() + text.matches(".update_user(").count();
         assert_eq!(found, writes, "{file}: a name write was added or moved; give it a sync_name_rule and count it here");
-        assert_eq!(text.matches("sync_name_rule()").count(), writes, "{file}");
+        assert_eq!(text.matches("sync_name_rule()").count(), itself, "{file}");
+        assert_eq!(text.matches("super::auth::refuse_taken_names_but(").count(), in_refusal, "{file}");
     }
 }

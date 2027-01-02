@@ -8,7 +8,7 @@ pub mod blobs;
 pub mod ai_connect;
 mod ai_files;
 mod ai_gallery;
-mod ai_list;
+pub(crate) mod ai_list;
 mod ai_chat_post;
 mod ai_notifications;
 pub(crate) mod ai_private_chat;
