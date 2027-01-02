@@ -7,6 +7,7 @@
 // - an address, a wrong address, this very address and the last word of a place here;
 // - somebody who was there before finds the place in the list, and one press leads back in;
 // - an old link to a message and an invitation from before still open the community, which then shows its address;
+// - the list of servers takes that address for the server it belongs to;
 // - the installed app starts with the community, and so does a tab that had it open at "/";
 // - without a signal both open from the copy on the device.
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
@@ -291,6 +292,64 @@ try {
 	await page.goto(`${origin}/c/${encodeURIComponent(room)}?ref=forum_post:none`);
 	await waitForAppShell(page);
 	await atPlace(page);
+
+	// The list of servers in the app: the address that the browser shows here leads to this same server, and saves no second one.
+	await page.getByRole('button', { name: 'Switch server', exact: true }).click();
+	await page.getByRole('button', { name: 'Add server', exact: true }).click();
+	const another = page.getByLabel('Open another server');
+	await another.fill('ftp://files.example.org');
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "That's no address" }).waitFor();
+	const invitation = `https://friends.example.org/join#invite=${'0'.repeat(64)}`;
+	await another.fill(invitation.slice(0, -9));
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "This isn't an invitation from Wabi" }).waitFor();
+	// Cut off before the "#" it still is an invitation, no server of that name.
+	await another.fill('friends.example.org/join');
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "This isn't an invitation from Wabi" }).waitFor();
+	const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('wabi.savedServers.v1')).entries.map(({ url }) => url));
+	// Nobody answers there: it says so, keeps what was typed and saves nothing.
+	await page.route('https://gone.example.org/**', (route) => route.abort());
+	await another.fill('gone.example.org/test');
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "This server doesn't answer" }).waitFor();
+	assert.equal(await another.inputValue(), 'gone.example.org/test');
+	assert.deepEqual(await saved(), [origin]);
+	await page.route('https://friends.example.org/join', (route) => route.fulfill({ contentType: 'text/html', body: 'The page for invitations there' }));
+	// An answer that comes after "Cancel", after more typing or after the list was closed opens nothing any more.
+	const addServer = () => page.getByRole('button', { name: 'Add server', exact: true }).click();
+	const ways = {
+		cancelled: async () => { await page.getByRole('button', { name: 'Cancel', exact: true }).click(); await addServer(); },
+		'typed on': () => another.fill('slow.example.org/tes'),
+		closed: async () => { await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await another.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Switch server', exact: true }).click(); await addServer(); }
+	};
+	const slow = 'https://slow.example.org/api/setup/status';
+	for (const [way, leave] of Object.entries(ways)) {
+		let held;
+		await page.route(slow, (route) => { held = route; });
+		await another.fill('slow.example.org/test');
+		await Promise.all([page.waitForRequest(slow, { timeout: 15_000 }), another.press('Enter')]);
+		for (let i = 0; !held && i < 50; i++) await page.waitForTimeout(100);
+		await leave();
+		const answered = page.waitForResponse(slow, { timeout: 15_000 });
+		await held.fulfill({ json: { setupRequired: false, communityPath: '/test' }, headers: { 'access-control-allow-origin': '*' } });
+		await (await answered).finished();
+		await page.waitForTimeout(500);
+		assert.equal(page.url(), place, way);
+		assert.deepEqual(await saved(), [origin], way);
+		await page.unroute(slow);
+	}
+	await another.fill(invitation.replace('https://', ''));
+	await Promise.all([page.waitForURL(invitation), another.press('Enter')]);
+	await page.goto(place);
+	await waitForAppShell(page);
+	await page.getByRole('button', { name: 'Switch server', exact: true }).click();
+	await page.getByRole('button', { name: 'Add server', exact: true }).click();
+	await another.fill(place);
+	await Promise.all([page.waitForEvent('load'), another.press('Enter')]);
+	await waitForAppShell(page);
+	assert.deepEqual(await saved(), [origin]);
 
 	// The installed app starts at "/". An iPhone says so with this word.
 	const installed = await context.newPage();

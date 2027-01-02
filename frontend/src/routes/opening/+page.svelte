@@ -7,6 +7,7 @@
 	old link into the community, and loading it again would open that instead.
 -->
 <script lang="ts">
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { onMount } from 'svelte';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { readDestination } from '$lib/destination';
@@ -123,7 +124,7 @@
 						{#each $savedServers as server, at (server.url)}
 							<li><a href={addressOf(server)} onclick={(event) => open(event, server)}>
 								{#if server.effectiveIconUrl && !noPicture.includes(server.url)}
-									<img class="face" src={server.effectiveIconUrl} alt="" onerror={() => noPicture.push(server.url)} />
+									<img class="face" src={server.effectiveIconUrl} alt="" use:inkLogo onerror={() => noPicture.push(server.url)} />
 								{:else if many}<span class="face" aria-hidden="true">{Array.from(server.effectiveName)[0]?.toLocaleUpperCase()}</span>
 								{:else}<svg class="face" viewBox={HOUSES[at].view} preserveAspectRatio="xMidYMax slice" aria-hidden="true"><use href={HOUSES[at].id} /></svg>{/if}
 								<span class="words"><span class="name">{server.effectiveName}</span>

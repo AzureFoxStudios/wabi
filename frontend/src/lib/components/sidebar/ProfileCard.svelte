@@ -20,6 +20,7 @@
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import { currentUser, getSocket } from '$lib/socket';
 	import { isMuted as callMuted, isDeafened as callDeafened, toggleMute, toggleDeafen, isInCall, endCall } from '$lib/calling';
+	import { focusedCallSessionId } from '$lib/callSessionManager';
 	import { clearActiveCustomStatusPreset, customStatusPresetsStore, getActiveCustomStatusPreset } from '$lib/customStatusPresets';
 	import { selectPresence, getStoredPresence, maskedStatus, type PresenceState } from '$lib/presenceControl';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -216,6 +217,7 @@
 					<button
 						type="button"
 						class="w-ibtn sb-foot-end"
+						data-leaves={$focusedCallSessionId}
 						aria-label={$_('profile_card.end_call')}
 						title={$_('profile_card.end_call')}
 						on:click={() => endCall(getSocket())}

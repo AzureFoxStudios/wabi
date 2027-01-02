@@ -6,7 +6,8 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
-	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { cameraFacing } from '$lib/callingStateStores';
+	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
@@ -25,7 +26,7 @@
 		isMuted: boolean;
 		isAway: boolean;
 		trouble: PictureTrouble | null;
-		isDirect: boolean;
+		straight: 'open' | 'down' | null;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -37,7 +38,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, isDirect, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, straight, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -52,10 +53,7 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
-	/** A picture that comes straight from the other computer does not care how the way through the server is, as long as it moves. */
-	const said = $derived(isDirect && !still ? null : trouble);
-	/** One picture now and then looks as if none came: that one stays. */
-	const blank = $derived(nothingToSee(said) || (still && (isDirect || said !== 'still')));
+	const { said, blank } = $derived(cameraShows(trouble, still, straight));
 
 	const menu = $derived(callThing({ title: name, userId: tile.isLocal ? 'local' : tile.participantId, pin: { pinned: isPinned, run: () => onPin(tile.id) } }));
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
@@ -75,7 +73,7 @@
 			hidden={blank}
 			class="tile-video"
 			class:contain={tile.kind === 'screen'}
-			class:mirror={tile.isLocal && tile.kind === 'video'}
+			class:mirror={tile.isLocal && tile.kind === 'video' && $cameraFacing !== 'environment'}
 			autoplay
 			playsinline
 			muted

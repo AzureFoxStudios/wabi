@@ -63,6 +63,8 @@ test('renderer is isolated from chat and permits structural tables but not activ
   for (const tag of ['table','thead','tbody','tr','th','td']) assert.ok(source.includes(`'${tag}'`));
   assert.match(source, /FORBID_TAGS:.*'script'.*'iframe'.*'form'.*'svg'/);
   assert.match(source, /renderer: \{ image/);
+  // The one class a document may bring is the one of a flow map.
+  assert.match(source, /onlyFlowClasses\(body\);\s+return body\.innerHTML/);
 });
 test('writes retain conditional requests and confirmations; metadata reads cannot publish', () => {
   const source = text('components/lore/LoreProjectWorkspace.svelte');

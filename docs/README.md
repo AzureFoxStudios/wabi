@@ -17,7 +17,7 @@ The product is deliberately **not a federated network**: one client may know man
 | Contributing code | [architecture/overview.md](architecture/overview.md), then `../AGENTS.md` |
 | Running it while you work on it | [local-dev.md](local-dev.md) |
 | Working on WabiDB | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
-| Wondering why Wabi exists | [VISION.md](VISION.md) |
+| Wondering why Wabi exists | [VISION.md](VISION.md), then [DESIGN_DIRECTION.md](DESIGN_DIRECTION.md) for ideas, most of them not built yet |
 
 **Status vocabulary:** `Available` means integrated with a real runtime path; `Optional` needs explicit configuration/helper software; `Experimental` is not a production guarantee; `Planned` is design/branch work only. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
@@ -38,6 +38,7 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery |
 | [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | What Authority, helpers and Anchors do, and what several computers cannot do yet |
 | [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps |
+| [architecture/FLOW_MAPS.md](architecture/FLOW_MAPS.md) | Flow maps: how a map runs, its text form, where it plays |
 | [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Built-in add-ons; plugins made by others cannot be loaded today |
 | [architecture/DOMAIN_MODULES.md](architecture/DOMAIN_MODULES.md) | Records and routes supplied by a crate outside this repository (first step) |
 | [architecture/ENGINEERING_STANDARDS.md](architecture/ENGINEERING_STANDARDS.md) | Engineering standards |

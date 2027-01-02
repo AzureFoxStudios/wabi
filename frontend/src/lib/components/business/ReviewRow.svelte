@@ -65,7 +65,7 @@
 </script>
 
 <article class="review" data-state={row.state} aria-labelledby="{id}-title">
-	<p class="state"><span class="w-dot {DOT[row.state]}" aria-hidden="true"></span>{$_(`pflow.rv_state_${row.state}`)}<span>{$_(`pflow.rv_kind_${row.kind}`)}</span>{#if row.round > 1}<span>{$_('pflow.rv_round', { values: { n: row.round } })}</span>{/if}</p>
+	<p class="state"><span class="w-dot {row.wentInWith ? 'w-dot--ok' : DOT[row.state]}" aria-hidden="true"></span>{row.wentInWith ? $_('pflow.rv_went_in', { values: { with: row.wentInWith } }) : $_(`pflow.rv_state_${row.state}`)}<span>{$_(`pflow.rv_kind_${row.kind}`)}</span>{#if row.round > 1}<span>{$_('pflow.rv_round', { values: { n: row.round } })}</span>{/if}</p>
 	<h4 id="{id}-title">{row.title}</h4>
 	<p class="meta">{$_('pflow.rv_asked_by', { values: { name: who(row.askedByUserId, row.askedByAi), date: day(row.createdAtMicros) } })}{#if row.taskId}{' · '}<button type="button" class="link" onclick={() => onOpenCard(row.taskId!)}>{$_('pflow.open_card')}</button>{/if}</p>
 	{#if row.summary}<p class="text">{row.summary}</p>{/if}

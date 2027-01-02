@@ -1,21 +1,24 @@
 import { get } from 'svelte/store';
+import { callSessionManager } from './callSessionManager';
 import { callConnectionDiagnostics, connectionState } from './callingStateStores';
-import {
-	VIDEO_QUALITY_TIER_PARAMS,
-	type ConnectionLifecycleState,
-	type PeerConnectionState,
-	type VideoQualityTier
-} from './callingTypes';
+import type { ConnectionLifecycleState, PeerConnectionState } from './callingTypes';
+import { lookAtLine, wayOf, type CandidatePair, type LineHandlers } from './directLineWatch';
 
 type CallStateProvider = () => PeerConnectionState[];
-type NoticeHandler = (text: string) => void;
 
-let diagnosticsPollInterval: number | null = null;
-let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
-let activeVideoQualityTier: VideoQualityTier = 'high';
-let lastVideoQualityNoticeAt = 0;
+let diagnosticsPollInterval: number | null = null, pollEveryMs = 0;
+/** A straight line that gets weak costs seconds for each second in which nobody notices. */
+const STRAIGHT_EVERY_MS = 1_000, SERVER_EVERY_MS = 2_000;
+let diagnosticsPrevBytesSample: { pc: RTCPeerConnection; bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
 let getCallStates: CallStateProvider = () => [];
-let pushNotice: NoticeHandler = () => {};
+let line: LineHandlers | null = null;
+/** A browser that never answers for one connection is asked again after this. */
+const GIVES_UP_AFTER_MS = 10_000;
+const asking = new WeakMap<RTCPeerConnection, number>(), looking = new WeakMap<RTCPeerConnection, number>();
+/** The numbers that are shown go without an answer that has not come before the next look. */
+const NUMBERS_WITHIN_MS = STRAIGHT_EVERY_MS * 0.9;
+/** The way through the server had numbers when it was last asked. */
+let serverTells = true;
 
 export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState = 'idle'): void {
 	diagnosticsPrevBytesSample = null;
@@ -35,63 +38,14 @@ export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState =
 	});
 }
 
+/** Null when it got less: one of several connections has ended. */
+const kbps = (bytes: number, before: number, seconds: number): number | null => bytes < before ? null : (bytes - before) * 8 / seconds / 1000;
+
 function roundMetric(value: number | null, digits = 1): number | null {
 	if (value == null || !Number.isFinite(value)) return null;
 	const factor = 10 ** digits;
 	return Math.round(value * factor) / factor;
 }
-
-function getVideoQualityTierForNetwork(
-	jitterMs: number | null,
-	outboundPacketLossPct: number | null,
-	inboundPacketLossPct: number | null
-): VideoQualityTier {
-	const jitter = jitterMs ?? 0;
-	const worstLoss = Math.max(outboundPacketLossPct ?? 0, inboundPacketLossPct ?? 0);
-
-	if (jitter >= 80 || worstLoss >= 8) return 'audio-priority';
-	if (jitter >= 45 || worstLoss >= 4) return 'low';
-	if (jitter >= 25 || worstLoss >= 2) return 'medium';
-	return 'high';
-}
-
-async function applyAdaptiveVideoQualityTier(nextTier: VideoQualityTier): Promise<void> {
-	if (nextTier === activeVideoQualityTier) return;
-
-	const params = VIDEO_QUALITY_TIER_PARAMS[nextTier];
-	for (const state of getCallStates()) {
-		for (const sender of state.pc.getSenders()) {
-			if (sender.track?.kind !== 'video') continue;
-			try {
-				const current = sender.getParameters();
-				if (!current.encodings || current.encodings.length === 0) {
-					current.encodings = [{}];
-				}
-				for (const encoding of current.encodings) {
-					encoding.maxBitrate = params.maxBitrate;
-					encoding.maxFramerate = params.maxFramerate;
-					encoding.scaleResolutionDownBy = params.scaleResolutionDownBy;
-				}
-				await sender.setParameters(current);
-			} catch (error) {
-				console.warn('[WebRTC] Failed to apply adaptive video tier:', error);
-			}
-		}
-	}
-
-	activeVideoQualityTier = nextTier;
-	const now = Date.now();
-	if (now - lastVideoQualityNoticeAt > 12_000) {
-		if (nextTier === 'audio-priority') {
-			pushNotice('Network unstable: prioritizing audio over video');
-		} else if (nextTier === 'low') {
-			pushNotice('Network adapting: reducing video quality');
-		}
-		lastVideoQualityNoticeAt = now;
-	}
-}
-
-type CandidatePair = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
 
 /** The pair of addresses this connection uses now. */
 function selectedPairOf(stats: RTCStatsReport): CandidatePair | null {
@@ -115,28 +69,55 @@ function goesThroughHelper(stats: RTCStatsReport): boolean | null {
 	return ends.every(Boolean) ? false : null;
 }
 
-async function sampleCallConnectionDiagnostics(): Promise<void> {
-	try {
-		const callStates = getCallStates();
-		if (!callStates.length) {
-			// No WebRTC peer connections — we may be riding the wabidb relay
-			// transport (2026-08-27: diagnostics must work on BOTH transports).
-			// Relays + a socket RTT echo cover ping/jitter/loss/bitrate.
-			const sampled = await sampleWabidbTransportDiagnostics();
-			if (sampled) {
-				callConnectionDiagnostics.set(sampled);
-			} else {
-				resetCallConnectionDiagnostics(get(connectionState));
-			}
-			return;
-		}
+/** Relays + a socket RTT echo cover ping/jitter/loss/bitrate. `onlyWay`: this call has no straight connection. */
+async function showServerNumbers(onlyWay: boolean): Promise<void> {
+	const numbers = await sampleWabidbTransportDiagnostics();
+	serverTells = numbers !== null;
+	if (numbers) callConnectionDiagnostics.set(numbers);
+	else if (onlyWay) resetCallConnectionDiagnostics(get(connectionState));
+}
 
+/** One at a time for each connection. Null when one is still busy, or when it fails. */
+async function oneAtATime<T>(busySince: WeakMap<RTCPeerConnection, number>, pc: RTCPeerConnection, work: () => Promise<T>): Promise<T | null> {
+	const since = Date.now();
+	if (since - (busySince.get(pc) ?? -Infinity) < GIVES_UP_AFTER_MS) return null;
+	busySince.set(pc, since);
+	try {
+		return await work();
+	} catch (error) {
+		console.warn('[WebRTC] Failed to look at a line:', error);
+		return null;
+	} finally {
+		if (busySince.get(pc) === since) busySince.delete(pc);
+	}
+}
+
+/** What the browser says about one connection. The look at its line begins with that and waits for no other one. */
+async function statsOf(state: PeerConnectionState): Promise<RTCStatsReport | null> {
+	const { pc } = state, connected = pc.connectionState === 'connected';
+	const stats = await oneAtATime(asking, pc, () => pc.getStats()), handlers = line;
+	if (stats && handlers && connected) void oneAtATime(looking, pc, () => lookAtLine(state, wayOf(pc, stats, selectedPairOf(stats), Date.now()), handlers));
+	return stats;
+}
+
+async function sampleCallConnectionDiagnostics(): Promise<void> {
+	const callStates = getCallStates();
+	// The numbers are those of the way the call goes. A group goes through the server, and its straight connections carry
+	// pictures at most; a voice room has none at all (2026-08-27: diagnostics must work on BOTH transports). The look at
+	// the lines does not wait for them.
+	const overServer = callStates.every((state) => callSessionManager.get(state.viewSessionId)?.transport === 'wabidb');
+	if (overServer) showServerNumbers(!callStates.length).catch((error) => console.warn('[Wabidb] Failed to sample connection diagnostics:', error));
+	if (!callStates.length) return;
+	try {
 		const connected = callStates.filter((state) => state.pc.connectionState === 'connected');
-		const reports = await Promise.all((connected.length ? connected : callStates.slice(0, 1)).map((state) => state.pc.getStats()));
+		const asked = connected.length ? connected : callStates.slice(0, 1);
+		const tooLate = new Promise<null>((resolve) => { setTimeout(resolve, NUMBERS_WITHIN_MS, null); });
+		const reports = await Promise.all(asked.map((state) => Promise.race([statsOf(state), tooLate])));
 		// The numbers are those of one connection. Which way it goes is asked of each: in a group one
 		// person can be behind a call helper and the others not.
-		const stats = reports[0];
-		const helped = reports.map(goesThroughHelper);
+		const first = reports.findIndex(Boolean), stats = reports[first];
+		if (!stats || diagnosticsPollInterval === null) return;
+		const helped = reports.map((report) => report && goesThroughHelper(report));
 
 		let pingMs: number | null = null;
 		let jitterMs: number | null = null;
@@ -155,16 +136,16 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 
 		stats.forEach((report) => {
 			if (report.type === 'outbound-rtp') {
-				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean; packetsLost?: number };
+				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean };
 				if (outbound.isRemote) return;
 				bytesSent += outbound.bytesSent || 0;
 				if (typeof outbound.packetsSent === 'number') {
 					packetsSent += outbound.packetsSent;
 				}
-				if (typeof outbound.packetsLost === 'number') {
-					packetsLostOutbound += outbound.packetsLost;
-				}
 			}
+
+			// Only the other side knows what did not arrive there.
+			if (report.type === 'remote-inbound-rtp') packetsLostOutbound += (report as { packetsLost?: number }).packetsLost || 0;
 
 			if (report.type === 'inbound-rtp') {
 				const inbound = report as RTCInboundRtpStreamStats & { isRemote?: boolean };
@@ -182,10 +163,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			}
 		});
 
-		const outboundPacketTotal = packetsSent + packetsLostOutbound;
-		if (outboundPacketTotal > 0) {
-			outboundPacketLossPct = (packetsLostOutbound / outboundPacketTotal) * 100;
-		}
+		if (packetsSent > 0) outboundPacketLossPct = Math.max(0, packetsLostOutbound / packetsSent) * 100;
 
 		const inboundPacketTotal = packetsReceived + packetsLostInbound;
 		if (inboundPacketTotal > 0) {
@@ -195,16 +173,17 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 		const now = Date.now();
 		let outboundKbps: number | null = null;
 		let inboundKbps: number | null = null;
-		if (diagnosticsPrevBytesSample) {
+		const { pc } = asked[first];
+		if (diagnosticsPrevBytesSample?.pc === pc) {
 			const elapsedSec = (now - diagnosticsPrevBytesSample.timestamp) / 1000;
 			if (elapsedSec > 0) {
-				outboundKbps = ((bytesSent - diagnosticsPrevBytesSample.bytesSent) * 8) / elapsedSec / 1000;
-				inboundKbps = ((bytesReceived - diagnosticsPrevBytesSample.bytesReceived) * 8) / elapsedSec / 1000;
+				outboundKbps = kbps(bytesSent, diagnosticsPrevBytesSample.bytesSent, elapsedSec);
+				inboundKbps = kbps(bytesReceived, diagnosticsPrevBytesSample.bytesReceived, elapsedSec);
 			}
 		}
-		diagnosticsPrevBytesSample = { bytesSent, bytesReceived, timestamp: now };
+		diagnosticsPrevBytesSample = { pc, bytesSent, bytesReceived, timestamp: now };
 
-		callConnectionDiagnostics.set({
+		if (!overServer || !serverTells) callConnectionDiagnostics.set({
 			pingMs: roundMetric(pingMs, 0),
 			jitterMs: roundMetric(jitterMs, 1),
 			outboundPacketLossPct: roundMetric(outboundPacketLossPct, 2),
@@ -218,9 +197,6 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			source: 'webrtc',
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
-
-		const nextTier = getVideoQualityTierForNetwork(jitterMs, outboundPacketLossPct, inboundPacketLossPct);
-		await applyAdaptiveVideoQualityTier(nextTier);
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
 	}
@@ -235,7 +211,8 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 // static cycles with callingWabidb/socketConnection.
 // ---------------------------------------------------------------------------
 
-let wabidbPongListenerAttached = false;
+/** The app makes a new connection to the server each time the line was gone. */
+let pingedSocket: unknown = null;
 let wabidbPingInFlightAt = 0;
 let lastWabidbRttMs: number | null = null;
 let wabidbPrevSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
@@ -287,20 +264,24 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 		}
 	}
 
-	// RTT echo — one probe per sampler tick (2s), EMA'd.
+	// RTT echo — one probe every 2s at most, EMA'd.
 	const socket = getSocket();
 	if (socket && socket.connected) {
-		if (!wabidbPongListenerAttached) {
+		if (pingedSocket !== socket) {
+			pingedSocket = socket;
+			wabidbPingInFlightAt = 0;
+			lastWabidbRttMs = null; // that was the line before
 			socket.on('wabidb-pong', (payload: unknown) => {
 				const sentAt = typeof (payload as { t?: number })?.t === 'number' ? (payload as { t: number }).t : 0;
 				if (!sentAt) return;
 				const rtt = Date.now() - sentAt;
 				lastWabidbRttMs = lastWabidbRttMs == null ? rtt : lastWabidbRttMs * 0.7 + rtt * 0.3;
 			});
-			wabidbPongListenerAttached = true;
 		}
-		wabidbPingInFlightAt = Date.now();
-		socket.emit('wabidb-ping', { t: wabidbPingInFlightAt });
+		if (Date.now() - wabidbPingInFlightAt > SERVER_EVERY_MS - STRAIGHT_EVERY_MS / 2) {
+			wabidbPingInFlightAt = Date.now();
+			socket.emit('wabidb-ping', { t: wabidbPingInFlightAt });
+		}
 	}
 
 	const now = Date.now();
@@ -309,8 +290,8 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	if (wabidbPrevSample) {
 		const elapsedSec = (now - wabidbPrevSample.timestamp) / 1000;
 		if (elapsedSec > 0) {
-			outboundKbps = ((bytesSent - wabidbPrevSample.bytesSent) * 8) / elapsedSec / 1000;
-			inboundKbps = ((bytesReceived - wabidbPrevSample.bytesReceived) * 8) / elapsedSec / 1000;
+			outboundKbps = kbps(bytesSent, wabidbPrevSample.bytesSent, elapsedSec);
+			inboundKbps = kbps(bytesReceived, wabidbPrevSample.bytesReceived, elapsedSec);
 		}
 	}
 	wabidbPrevSample = { bytesSent, bytesReceived, timestamp: now };
@@ -343,14 +324,17 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	};
 }
 
-export function startCallDiagnosticsPolling(provider: CallStateProvider, noticeHandler: NoticeHandler): void {
+export function startCallDiagnosticsPolling(provider: CallStateProvider, handlers: LineHandlers | null = null): void {
 	getCallStates = provider;
-	pushNotice = noticeHandler;
-	if (typeof window === 'undefined') return;
-	if (diagnosticsPollInterval !== null) return;
-	diagnosticsPollInterval = window.setInterval(() => {
-		void sampleCallConnectionDiagnostics();
-	}, 2000);
+	line = handlers;
+	poll(STRAIGHT_EVERY_MS);
+}
+
+function poll(everyMs: number): void {
+	if (typeof window === 'undefined' || (diagnosticsPollInterval !== null && pollEveryMs === everyMs)) return;
+	if (diagnosticsPollInterval !== null) clearInterval(diagnosticsPollInterval);
+	pollEveryMs = everyMs;
+	diagnosticsPollInterval = window.setInterval(() => { void sampleCallConnectionDiagnostics(); }, everyMs);
 	void sampleCallConnectionDiagnostics();
 }
 
@@ -364,26 +348,20 @@ let relayCallLive = false;
 export function noteRelayCallLive(live: boolean): void {
 	relayCallLive = live;
 	if (typeof window === 'undefined') return;
-	if (live) {
-		if (diagnosticsPollInterval !== null) return;
-		diagnosticsPollInterval = window.setInterval(() => {
-			void sampleCallConnectionDiagnostics();
-		}, 2000);
-		void sampleCallConnectionDiagnostics();
-	} else if (getCallStates().length === 0) {
+	if (live) poll(getCallStates().length ? STRAIGHT_EVERY_MS : SERVER_EVERY_MS);
+	else if (getCallStates().length === 0) {
 		stopCallDiagnosticsPolling('idle');
 	}
 }
 
 export function stopCallDiagnosticsPolling(state: ConnectionLifecycleState = 'idle'): void {
 	// The last peer connection closing must not blind a relay call that is still running.
-	if (relayCallLive) return;
+	if (relayCallLive) return poll(SERVER_EVERY_MS);
 	if (diagnosticsPollInterval !== null) {
 		clearInterval(diagnosticsPollInterval);
 		diagnosticsPollInterval = null;
 	}
 	resetCallConnectionDiagnostics(state);
-	activeVideoQualityTier = 'high';
 	lastWabidbRttMs = null;
 	wabidbPrevSample = null;
 }

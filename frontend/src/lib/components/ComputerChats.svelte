@@ -1,6 +1,6 @@
 <!--
 	"Your computer" in the DMs: the T3 Code chats of the signed-in person, who needs them on top.
-	Takes the place of the DM list; the chat itself opens beside it (ComputerChatText). Reading only.
+	Takes the place of the DM list; the chat itself opens beside it (ComputerChatText).
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
