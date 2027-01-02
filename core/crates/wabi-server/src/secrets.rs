@@ -190,33 +190,33 @@ fn read_or_create_secret_with_link(
     Ok(value)
 }
 
-/// Resolve the WabiDB root (bootstrap) key: the key all engine stream keys
-/// are derived from.
+/// The setting that brings the root key from outside the data folder.
+pub const ROOT_KEY: &str = "WABIDB_ROOT_KEY";
+
+/// The server's root key: 32 secret bytes from which the keys it signs with are
+/// made, so members' apps and backups recognize the server by it. The database is
+/// not locked with it; the log of versions before `wabi.sqlite3` was.
 ///
-/// Priority: `WABIDB_ROOT_KEY` env (64 hex chars) > persisted
-/// `<data_dir>/root_key` > freshly generated + persisted (mode 0600).
-///
-/// The persisted file lives next to the encrypted data, so it only protects
-/// against the data being copied without it — operators wanting stronger
-/// guarantees set the env var instead. Losing the key loses the data, which
-/// is why generation logs a backup warning.
+/// `WABIDB_ROOT_KEY` (64 hex digits) comes first, then the file
+/// `<data_dir>/root_key`. A new server gets a new key in that file (mode 0600).
 pub fn resolve_root_key(data_dir: &Path) -> wabidb::error::Result<[u8; 32]> {
-    let env_value = std::env::var(wabidb::crypto::bootstrap::ENV_VAR_NAME)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    resolve_root_key_with(env_value.as_deref(), data_dir)
+    resolve_root_key_with(root_key_from_env().as_deref(), accepts_lost_root_key(), data_dir)
+}
+
+fn root_key_from_env() -> Option<String> {
+    std::env::var(ROOT_KEY).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
 fn resolve_root_key_with(
     env_value: Option<&str>,
+    accept_lost: bool,
     data_dir: &Path,
 ) -> wabidb::error::Result<[u8; 32]> {
-    crate::bootstrap_guard::check(data_dir, env_value.is_some())?;
+    crate::bootstrap_guard::check(data_dir, env_value.is_some(), accept_lost)?;
     if let Some(env) = env_value {
         return decode_root_key_hex(env).map_err(|e| wabidb::error::WabiError::Validation {
             command: "resolve_root_key".into(),
-            reason: format!("invalid {}: {e}", wabidb::crypto::bootstrap::ENV_VAR_NAME),
+            reason: format!("invalid {ROOT_KEY}: {e}"),
         });
     }
     let path = data_dir.join("root_key");
@@ -228,34 +228,34 @@ fn resolve_root_key_with(
     })?;
     decode_root_key_hex(persisted.trim()).map_err(|error| wabidb::error::WabiError::Validation {
         command: "resolve_root_key".into(),
-        reason: format!("root key file {path:?} is invalid ({error}); restore it from backup; existing data requires its original key"),
+        reason: format!("root key file {path:?} is invalid ({error}); put it back from a backup"),
     })
 }
 
-/// Set to `yes` by an operator whose original root key is lost for good, to open
-/// the data all the same (`WabiDbConfig::accept_unmatched_root_key`).
+/// Set to `yes` by an operator whose original root key is lost for good: the data
+/// is opened all the same (`WabiDbConfig::accept_unmatched_root_key`), and a
+/// server that has no key any more gets a new one.
 pub const ACCEPT_LOST_ROOT_KEY: &str = "WABIDB_ACCEPT_LOST_ROOT_KEY";
 
 pub fn accepts_lost_root_key() -> bool {
     std::env::var(ACCEPT_LOST_ROOT_KEY).is_ok_and(|value| value.trim() == "yes")
 }
 
-/// What to tell an operator whose root key opens nothing in `data_dir`: that it
-/// is not the key of this data, where it came from and what to do. Never a key.
-pub async fn explain_wrong_root_key(data_dir: &Path) -> String {
-    let from_env = std::env::var(wabidb::crypto::bootstrap::ENV_VAR_NAME).is_ok_and(|value| !value.trim().is_empty());
-    let mut file_fits = false;
-    if from_env {
-        let file = std::fs::read_to_string(data_dir.join("root_key")).ok();
-        if let Some(key) = file.and_then(|text| decode_root_key_hex(text.trim()).ok()) {
-            file_fits = matches!(wabidb::engine::key_check::try_root_key(data_dir, &key).await,
-                Ok(wabidb::engine::key_check::KeyVerdict::Opens { .. }));
-        }
-    }
-    wrong_root_key_text(data_dir, from_env, file_fits)
+/// What to tell an operator whose root key is not the one of the data in
+/// `data_dir`: where it came from and what to do. Never a key.
+pub fn explain_wrong_root_key(data_dir: &Path) -> String {
+    let from_env = root_key_from_env().is_some();
+    let file_fits = from_env
+        && std::fs::read_to_string(data_dir.join("root_key"))
+            .ok()
+            .and_then(|text| decode_root_key_hex(text.trim()).ok())
+            .is_some_and(|key| matches!(wabidb::inspect::root_key_fits(data_dir, &key), Ok(Some(true))));
+    wrong_root_key_text(data_dir, from_env, file_fits, !wabidb::inspect::has_database(data_dir))
 }
 
-fn wrong_root_key_text(data_dir: &Path, from_env: bool, file_fits: bool) -> String {
+/// `locked`: the data is still in the log of an older version, which can only be
+/// read with its key.
+fn wrong_root_key_text(data_dir: &Path, from_env: bool, file_fits: bool, locked: bool) -> String {
     let file = data_dir.join("root_key");
     let (origin, advice) = match (from_env, file_fits) {
         (true, true) => (
@@ -273,11 +273,23 @@ fn wrong_root_key_text(data_dir: &Path, from_env: bool, file_fits: bool) -> Stri
              If this server used to have a line WABIDB_ROOT_KEY in .env, put that line back.".to_string(),
         ),
     };
+    let (found, last_way) = if locked {
+        (
+            ", and it opens none of the stored entries that were tried. Nothing in the database was changed, and nothing is \
+             lost: with the right key everything is there",
+            "make a copy of the whole data folder, then start once with",
+        )
+    } else {
+        (
+            ". Nothing was changed, and nothing is lost: the data can be read without the key. But the apps of the members \
+             and older backups know this server by it, and with another key it would be a different server to them",
+            "start once with",
+        )
+    };
     format!(
-        "Wabi did not start: this is not the key of this data. The key came from {origin}, and it opens none of the stored \
-         entries that were tried. Nothing in the database was changed, and nothing is lost: with the right key everything is there. {advice} \
-         Only if the right key is lost for good: make a copy of the whole data folder, then start once with {ACCEPT_LOST_ROOT_KEY}=yes. \
-         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"The wrong root key\"."
+        "Wabi did not start: this is not the key of this data. The key came from {origin}{found}. {advice} Only if the right \
+         key is lost for good: {last_way} {ACCEPT_LOST_ROOT_KEY}=yes. More: docs/deployment/BACKUP_AND_RECOVERY.md, \
+         \"The wrong root key\"."
     )
 }
 
@@ -300,12 +312,28 @@ mod tests {
     #[test]
     fn the_wrong_key_message_says_where_the_key_came_from_and_what_to_do() {
         let data = Path::new("/data/wabidb");
-        let from_file = wrong_root_key_text(data, false, false);
-        assert!(from_file.contains("came from the file /data/wabidb/root_key"), "{from_file}");
-        let from_env = wrong_root_key_text(data, true, false);
-        assert!(from_env.contains("came from the line WABIDB_ROOT_KEY"), "{from_env}");
-        assert!(!from_env.contains("does fit"));
-        assert!(wrong_root_key_text(data, true, true).contains("Take the line WABIDB_ROOT_KEY out"));
+        for locked in [true, false] {
+            let from_file = wrong_root_key_text(data, false, false, locked);
+            assert!(from_file.contains("came from the file /data/wabidb/root_key"), "{from_file}");
+            let from_env = wrong_root_key_text(data, true, false, locked);
+            assert!(from_env.contains("came from the line WABIDB_ROOT_KEY"), "{from_env}");
+            assert!(!from_env.contains("does fit"));
+            assert!(wrong_root_key_text(data, true, true, locked).contains("Take the line WABIDB_ROOT_KEY out"));
+            assert_eq!(from_file.contains("without the key"), !locked, "{from_file}");
+        }
+    }
+
+    /// The database can be opened without it, so a lost key costs no data.
+    #[test]
+    fn a_server_that_lost_its_key_gets_a_new_one_only_when_told_to() {
+        let temp = tempfile::tempdir().unwrap();
+        let key = temp.path().join("root_key");
+        std::fs::write(temp.path().join("wabi.sqlite3"), b"a database").unwrap();
+        let told = resolve_root_key_with(None, false, temp.path()).unwrap_err().to_string();
+        assert!(told.contains("root_key") && told.contains("WABIDB_ACCEPT_LOST_ROOT_KEY=yes"), "{told}");
+        assert!(!key.exists());
+        let made = resolve_root_key_with(None, true, temp.path()).unwrap();
+        assert_eq!(resolve_root_key_with(None, false, temp.path()).unwrap(), made, "it is kept");
     }
 
     #[test]
@@ -317,9 +345,9 @@ mod tests {
             resolve_jwt_secret_with(None, None, data.to_str().unwrap()).unwrap(),
             first
         );
-        let root = resolve_root_key_with(None, &data.join("wabidb")).unwrap();
+        let root = resolve_root_key_with(None, false, &data.join("wabidb")).unwrap();
         assert_eq!(
-            resolve_root_key_with(None, &data.join("wabidb")).unwrap(),
+            resolve_root_key_with(None, false, &data.join("wabidb")).unwrap(),
             root
         );
         #[cfg(unix)]
@@ -371,11 +399,11 @@ mod tests {
         assert!(resolve_jwt_secret_with(None, None, data.to_str().unwrap()).is_err());
         assert_eq!(std::fs::read(data.join("jwt_secret")).unwrap(), b"");
         std::fs::create_dir(data.join("root_key")).unwrap();
-        assert!(resolve_root_key_with(None, data).is_err());
+        assert!(resolve_root_key_with(None, false, data).is_err());
         assert!(data.join("root_key").is_dir());
         std::fs::remove_dir(data.join("root_key")).unwrap();
         std::fs::write(data.join("root_key"), [0xff, 0xfe]).unwrap();
-        assert!(resolve_root_key_with(None, data).is_err());
+        assert!(resolve_root_key_with(None, false, data).is_err());
         assert_eq!(std::fs::read(data.join("root_key")).unwrap(), [0xff, 0xfe]);
         let file = data.join("not-a-directory");
         std::fs::write(&file, "keep").unwrap();
@@ -528,7 +556,7 @@ mod tests {
         let key = [7u8; 32];
         std::fs::write(dir.path().join("root_key"), hex_key([1u8; 32])).unwrap();
         assert_eq!(
-            resolve_root_key_with(Some(&hex_key(key)), dir.path()).unwrap(),
+            resolve_root_key_with(Some(&hex_key(key)), false, dir.path()).unwrap(),
             key
         );
     }
@@ -536,8 +564,8 @@ mod tests {
     #[test]
     fn root_key_invalid_env_is_a_hard_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(resolve_root_key_with(Some("not-hex"), dir.path()).is_err());
-        assert!(resolve_root_key_with(Some(&hex::encode([1u8; 16])), dir.path()).is_err());
+        assert!(resolve_root_key_with(Some("not-hex"), false, dir.path()).is_err());
+        assert!(resolve_root_key_with(Some(&hex::encode([1u8; 16])), false, dir.path()).is_err());
         // and nothing was persisted as a side effect
         assert!(!dir.path().join("root_key").exists());
     }
@@ -545,7 +573,7 @@ mod tests {
     #[test]
     fn root_key_generates_persists_and_reuses() {
         let dir = tempfile::tempdir().unwrap();
-        let first = resolve_root_key_with(None, dir.path()).unwrap();
+        let first = resolve_root_key_with(None, false, dir.path()).unwrap();
         let persisted = std::fs::read_to_string(dir.path().join("root_key")).unwrap();
         assert_eq!(persisted.trim(), hex_key(first));
         #[cfg(unix)]
@@ -557,7 +585,7 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        let second = resolve_root_key_with(None, dir.path()).unwrap();
+        let second = resolve_root_key_with(None, false, dir.path()).unwrap();
         assert_eq!(first, second, "must be stable across boots");
     }
 
@@ -565,10 +593,10 @@ mod tests {
     fn root_key_corrupt_file_is_a_hard_error() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("root_key"), "zzzz").unwrap();
-        assert!(resolve_root_key_with(None, dir.path()).is_err());
+        assert!(resolve_root_key_with(None, false, dir.path()).is_err());
         // empty file is equally fatal
         std::fs::write(dir.path().join("root_key"), "").unwrap();
-        assert!(resolve_root_key_with(None, dir.path()).is_err());
+        assert!(resolve_root_key_with(None, false, dir.path()).is_err());
     }
 
     #[test]

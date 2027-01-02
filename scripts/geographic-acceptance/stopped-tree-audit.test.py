@@ -1,4 +1,4 @@
-"""Small synthetic fixtures; these do not substitute for WabiDB replay."""
+"""Small synthetic fixtures; nothing here opens a real database."""
 import fcntl
 import importlib.util
 import json
@@ -25,17 +25,15 @@ class AuditTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.left, self.right = self.root / "left", self.root / "right"
-        self.snapshot = {"watermark": 3, "indexes": [["users", [
-            {"key": "02", "value": "ab"}, {"key": "01", "value": "cd"}]] ]}
         for tree in (self.left, self.right):
-            (tree / "wabidb/projections").mkdir(parents=True)
+            (tree / "wabidb").mkdir(parents=True)
             (tree / "uploads/empty").mkdir(parents=True)
             (tree / "unknown/empty").mkdir(parents=True)
             (tree / "wabidb/root_key").write_text("af" * 32)
             (tree / "jwt_secret").write_text("fixture-secret-not-for-output")
             (tree / "unknown/record").write_text("private-fixture-content")
             (tree / "uploads/file").write_bytes(b"fixture-file")
-            (tree / audit.SNAPSHOT).write_text(json.dumps(self.snapshot))
+            (tree / audit.DATABASE).write_bytes(b"every row of the server")
 
     def run_audit(self, **options):
         return audit.compare(self.left, self.left / "uploads", self.right,
@@ -49,8 +47,7 @@ class AuditTest(unittest.TestCase):
         receipt = self.run_audit()
         self.assertEqual(receipt["result"], "PASS")
         self.assertFalse(receipt["fullInstanceReady"])
-        self.assertFalse(receipt["engineReplayTested"])
-        self.assertEqual(receipt["projection"]["entries"], 2)
+        self.assertFalse(receipt["databaseOpened"])
         (self.right / "unknown/record").write_text("different")
         self.assertEqual(self.run_audit()["changedEntries"], 1)
         (self.right / "unknown/empty").rmdir()
@@ -172,32 +169,18 @@ m.compare(*sys.argv[2:])
             self.refuses("DEADLINE")
         self.assertEqual(self.run_audit()["result"], "PASS")
 
-    def test_projection_strict_schema_hex_and_duplicates(self):
-        malformed = [b'{"watermark":1,"watermark":2,"indexes":[]}',
-                     b'{"watermark":true,"indexes":[]}',
-                     b'{"watermark":1,"indexes":[],"unknown":0}']
-        for payload in malformed:
-            with self.assertRaisesRegex(audit.Refused, "INVALID_PROJECTION"):
-                audit.projection(payload)
-        for records in [[{"key": "a", "value": "00"}], [{"key": "01", "value": "zz"}],
-                        [{"key": "ab", "value": "00"}, {"key": "AB", "value": "01"}]]:
-            self.snapshot["indexes"][0][1] = records
-            (self.left / audit.SNAPSHOT).write_text(json.dumps(self.snapshot))
-            self.refuses("INVALID_PROJECTION")
-        (self.left / audit.SNAPSHOT).write_bytes(b" " * (audit.JSON_LIMIT + 1))
-        self.refuses("PROJECTION_LIMIT")
-
-    def test_order_normalization_does_not_hide_raw_file_difference(self):
-        other = {"watermark": 3, "indexes": [["users", list(reversed(self.snapshot["indexes"][0][1]))]]}
-        self.assertEqual(audit.projection(json.dumps(other)),
-                         audit.projection(json.dumps(self.snapshot)))
-        (self.right / audit.SNAPSHOT).write_text(json.dumps(other))
+    def test_one_other_byte_in_the_database_is_a_difference(self):
+        (self.right / audit.DATABASE).write_bytes(b"every row of the servez")
         receipt = self.run_audit()
-        self.assertEqual(receipt["result"], "FAIL")
-        self.assertTrue(receipt["projectionMatch"])
-        self.assertEqual(receipt["changedEntries"], 1)
+        self.assertEqual((receipt["result"], receipt["changedEntries"]), ("FAIL", 1))
 
-    def test_missing_keys_or_snapshot_and_invalid_key_refused(self):
+    def test_a_folder_without_a_database_is_refused(self):
+        (self.right / audit.DATABASE).write_bytes(b"")
+        self.refuses("MISSING_CORE_MATERIAL")
+        (self.right / audit.DATABASE).unlink()
+        self.refuses("MISSING_CORE_MATERIAL")
+
+    def test_missing_and_invalid_keys_refused(self):
         (self.right / "jwt_secret").unlink()
         (self.right / "jwt_secret").mkdir()
         self.refuses("MISSING_CORE_MATERIAL")

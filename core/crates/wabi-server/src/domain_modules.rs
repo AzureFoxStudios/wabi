@@ -23,7 +23,7 @@ use crate::state::AppState;
 use axum::Router;
 use std::sync::Arc;
 use wabidb::domain_modules::{DomainEvent, DomainReader};
-use wabidb::sequencer::types::CommandOutcome;
+use wabidb::command::CommandOutcome;
 
 /// Builds a module's routes. Paths are relative to `/api/domains/<id>`.
 pub type DomainRoutes = Arc<dyn Fn(DomainContext) -> Router<Arc<AppState>> + Send + Sync>;

@@ -561,8 +561,9 @@ async fn visit() -> Visit {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner) = accounts(&state).await;
-    let app = app(&state);
+    // Before the live connections: they begin with a look whether guests may be here at all.
     write_auth_policy(dir.path(), open_policy());
+    let app = app(&state);
     let (_, access, refresh) = new_guest(&app, "visitor").await;
     let guest = SocketClient::connect(&app, &access).await;
     let owner = token(&state, owner, "access");

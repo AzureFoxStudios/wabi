@@ -1,50 +1,37 @@
 use super::*;
 use crate::{
-    format::record::RecordKind,
     projections::{
         message_lookup::{self, tests::record},
-        messages::{encode_record, ChannelMessagesCleared},
+        messages::{encode_record, ChannelMessagesCleared, MessageRecord},
         reactions::{self, Reaction},
         room_placement::{self, RoomPlacementRecord},
     },
-    sequencer::types::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
-use tokio::sync::oneshot;
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0xA9; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0xA9; 32]);
     config.allow_init = true;
     config
 }
 
-fn event(kind: &str, stream: &str, plaintext: Vec<u8>) -> EventToWrite {
+fn event(kind: &str, stream: &str, payload: Vec<u8>) -> EventToWrite {
     EventToWrite {
         event_type: kind.into(),
         stream_id: stream.into(),
-        plaintext,
-        stream_kind: if kind == room_placement::EVENT { 6 } else { 1 },
-        record_kind: RecordKind::Event,
+        payload,
     }
 }
 
-fn command(
-    events: Vec<EventToWrite>,
-    condition: Option<RoomOwnerPrecondition>,
-) -> (CommandCommit, oneshot::Receiver<Result<CommandOutcome>>) {
-    let (response_tx, response_rx) = oneshot::channel();
-    (
-        CommandCommit {
-            caller_user_id: 1,
-            caller_device_id: "message-admission-test".into(),
-            command_name: "message_admission_test".into(),
-            idempotency_key: None,
-            room_owner_precondition: condition,
-            events,
-            essential: true,
-            response_tx,
-        },
-        response_rx,
-    )
+fn command(events: Vec<EventToWrite>, condition: Option<RoomOwnerPrecondition>) -> CommandCommit {
+    CommandCommit {
+        caller_user_id: 1,
+        command_name: "message_admission_test".into(),
+        idempotency_key: None,
+        room_owner_precondition: condition,
+        events,
+        essential: true,
+    }
 }
 
 fn reaction(id: &str) -> Reaction {
@@ -65,186 +52,53 @@ fn guard(room: &str, owner: &str) -> RoomOwnerPrecondition {
     }
 }
 
-/// A directory last written by a build that kept messages in the snapshot:
-/// `snapshot.json` lists their indexes (here with a stale body under the real
-/// key and damaged secondary indexes, which used to fail the open) and there is
-/// no read model. The engine does not load those indexes. It rebuilds messages
-/// from the log, so the body and the lookup by ID are the log's.
+/// Commands that wait together are applied in one step, one after the other:
+/// each sees what the ones before it did, and a refused one leaves nothing.
 #[tokio::test]
-async fn open_ignores_legacy_snapshot_message_indexes_and_rebuilds_from_the_log() {
+async fn a_waiting_command_sees_the_message_of_the_one_before_it() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("ch_a").await.unwrap();
     let row = record("ch_a", "msg_a");
-    let outcome = engine
-        .run_command(
-            command(
-                vec![event("message_created", "ch_a", encode_record(&row))],
-                None,
-            )
-            .0,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        message_lookup::get(&engine.projection_state(), "msg_a").unwrap(),
-        Some(row.clone())
+    let write = |kind, stream, payload| engine.run_command(command(vec![event(kind, stream, payload)], None));
+    let (created, rebound, reacted) = tokio::join!(
+        write("message_created", "ch_a", encode_record(&row)),
+        write("message_created", "ch_b", encode_record(&record("ch_b", "msg_a"))),
+        write("reaction_added", "reactions:msg_a", reactions::encode_reaction(&reaction("msg_a"))),
     );
+    assert_eq!(created.unwrap().commit_seq, 1);
+    assert!(
+        matches!(rebound, Err(WabiError::Validation { command, .. }) if command == "room_owner_precondition")
+    );
+    assert_eq!(reacted.unwrap().commit_seq, 2, "the refused one took no number");
+    let check = |engine: &WabiDbEngine| {
+        let state = engine.projection_state();
+        assert_eq!(engine.applied_commit_seq(), 2);
+        assert_eq!(message_lookup::get(state, "msg_a").unwrap(), Some(row.clone()));
+        assert_eq!(
+            reactions::ReactionsProjection::list_reactions(state, "msg_a").unwrap(),
+            vec![reaction("msg_a")]
+        );
+    };
+    check(&engine);
     drop(engine);
-
-    let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-    let (legacy, watermark) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
-    assert_eq!(watermark, outcome.commit_seq);
-    let mut stale = row.clone();
-    stale.encrypted_body_ref = "stale snapshot body".into();
-    legacy.insert(
-        "messages",
-        crate::projections::messages::encode_key("ch_a", "msg_a"),
-        encode_record(&stale),
-        watermark,
-    );
-    legacy.insert(
-        message_lookup::INDEX,
-        b"msg_a".to_vec(),
-        b"wrong-target".to_vec(),
-        watermark,
-    );
-    legacy.save_snapshot(dir.path()).unwrap();
-    crate::projections::read_model::ReadModel::remove_files(dir.path()).unwrap();
-    drop(stopped);
-    let restarted = crate::tests::reopen_after_drop(config(dir.path()), None)
-        .await
-        .unwrap();
-    let state = restarted.projection_state();
-    assert_eq!(state.applied_commit_seq(), watermark);
-    assert_eq!(message_lookup::get(&state, "msg_a").unwrap(), Some(row));
-    assert_eq!(crate::projections::messages::stored_message_count(&state), 1);
-    assert!(ProjectionState::read_model_path(dir.path()).is_file());
+    check(&WabiDbEngine::open(config(dir.path())).await.unwrap());
 }
 
+/// It was on its way when the message was deleted, and would bring the text back.
 #[tokio::test]
-async fn queued_message_parent_survives_rebind_refusal_and_event_replay() {
+async fn a_deleted_message_cannot_be_edited() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    for stream in ["ch_a", "ch_b", "reactions:msg_a"] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
     let row = record("ch_a", "msg_a");
-    let (create, create_rx) = command(
-        vec![event("message_created", "ch_a", encode_record(&row))],
-        None,
-    );
-    let (rebind, rebind_rx) = command(
-        vec![event(
-            "message_created",
-            "ch_b",
-            encode_record(&record("ch_b", "msg_a")),
-        )],
-        None,
-    );
-    let (react, react_rx) = command(
-        vec![event(
-            "reaction_added",
-            "reactions:msg_a",
-            reactions::encode_reaction(&reaction("msg_a")),
-        )],
-        None,
-    );
-    let sender = engine.sequencer().unwrap().sender().clone();
-    // No yield between enqueues: these share an ordinary group-commit window.
-    sender.try_send(create).unwrap();
-    sender.try_send(rebind).unwrap();
-    sender.try_send(react).unwrap();
-    let first = create_rx.await.unwrap().unwrap();
-    assert!(
-        matches!(rebind_rx.await.unwrap(), Err(WabiError::Validation { command, .. }) if command == "room_owner_precondition")
-    );
-    let last = react_rx.await.unwrap().unwrap();
-    assert!(last.commit_seq > first.commit_seq);
-    assert_eq!(engine.barrier().current(), last.commit_seq);
-    assert_eq!(
-        crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        message_lookup::get(&engine.projection_state(), "msg_a").unwrap(),
-        Some(row.clone())
-    );
-    assert_eq!(
-        reactions::ReactionsProjection::list_reactions(&engine.projection_state(), "msg_a")
-            .unwrap(),
-        vec![reaction("msg_a")]
-    );
-    drop(sender);
-    drop(engine);
-    let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-    ProjectionState::remove_saved_projections_for_tests(dir.path());
-    drop(stopped);
-    let reopened = crate::tests::reopen_after_drop(config(dir.path()), None)
-        .await
-        .unwrap();
-    assert_eq!(reopened.barrier().current(), last.commit_seq);
-    assert_eq!(
-        message_lookup::get(&reopened.projection_state(), "msg_a").unwrap(),
-        Some(row)
-    );
-    assert_eq!(
-        reactions::ReactionsProjection::list_reactions(&reopened.projection_state(), "msg_a")
-            .unwrap(),
-        vec![reaction("msg_a")]
-    );
-}
-
-#[tokio::test]
-async fn failed_preparation_does_not_admit_a_queued_reaction() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    // Deliberately omit the message stream key, causing prepare_command to fail.
-    engine
-        .get_or_create_stream_key("reactions:msg_a")
-        .await
-        .unwrap();
-    let (create, create_rx) = command(
-        vec![event(
-            "message_created",
-            "ch_missing",
-            encode_record(&record("ch_missing", "msg_a")),
-        )],
-        None,
-    );
-    let (react, react_rx) = command(
-        vec![event(
-            "reaction_added",
-            "reactions:msg_a",
-            reactions::encode_reaction(&reaction("msg_a")),
-        )],
-        None,
-    );
-    let sender = engine.sequencer().unwrap().sender().clone();
-    sender.try_send(create).unwrap();
-    sender.try_send(react).unwrap();
-    assert!(matches!(
-        create_rx.await.unwrap(),
-        Err(WabiError::UnknownStreamKey { .. })
-    ));
-    assert!(
-        matches!(react_rx.await.unwrap(), Err(WabiError::Validation { command, .. }) if command == "room_owner_precondition")
-    );
-    assert_eq!(engine.barrier().current(), 0);
-    assert_eq!(
-        crate::projections::messages::stored_message_count(&engine.projection_state()),
-        0
-    );
-    assert_eq!(engine.projection_state().index_len("reactions"), 0);
-    assert_eq!(
-        crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len(),
-        0
-    );
-    assert!(engine.is_healthy());
+    let write = |kind, row: &MessageRecord| engine.run_command(command(vec![event(kind, "ch_a", encode_record(row))], None));
+    write("message_created", &row).await.unwrap();
+    write("message_edited", &row).await.unwrap();
+    write("message_deleted", &MessageRecord { is_deleted: true, ..row.clone() }).await.unwrap();
+    let left = message_lookup::get(engine.projection_state(), "msg_a").unwrap();
+    let refused = write("message_edited", &row).await.unwrap_err();
+    assert!(refused.to_string().contains("a deleted message cannot be edited"), "{refused}");
+    assert_eq!(message_lookup::get(engine.projection_state(), "msg_a").unwrap(), left);
+    assert_eq!(engine.applied_commit_seq(), 3);
 }
 
 #[tokio::test]
@@ -254,20 +108,17 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         .await
         .unwrap();
     let row = record("ch_actual", "msg_a");
-    engine.get_or_create_stream_key("ch_actual").await.unwrap();
     engine
         .run_command(
             command(
                 vec![event("message_created", "ch_actual", encode_record(&row))],
                 None,
-            )
-            .0,
+            ),
         )
         .await
         .unwrap();
     for (room, owner) in [("ch_actual", "site-b"), ("ch_other", "site-a")] {
         let stream = room_placement::stream_id(room);
-        engine.get_or_create_stream_key(&stream).await.unwrap();
         engine
             .run_command(
                 command(
@@ -284,17 +135,12 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
                         .unwrap(),
                     )],
                     None,
-                )
-                .0,
+                ),
             )
             .await
             .unwrap();
     }
-    let before = engine.barrier().current();
-    let entries =
-        crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len();
+    let before = engine.applied_commit_seq();
     let payloads = [
         (
             "message_created",
@@ -324,7 +170,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         ),
     ];
     for (kind, stream, payload) in payloads {
-        engine.get_or_create_stream_key(stream).await.unwrap();
         for condition in [
             None,
             Some(guard("ch_other", "site-a")),
@@ -332,7 +177,7 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             Some(guard("ch_actual", "site-b")),
         ] {
             let error = engine
-                .run_command(command(vec![event(kind, stream, payload.clone())], condition).0)
+                .run_command(command(vec![event(kind, stream, payload.clone())], condition))
                 .await
                 .unwrap_err();
             assert!(
@@ -341,7 +186,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             );
         }
     }
-    engine.get_or_create_stream_key("ch_other").await.unwrap();
     for placement_first in [false, true] {
         let placement = event(
             room_placement::EVENT,
@@ -366,20 +210,14 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             vec![write, placement]
         };
         let error = engine
-            .run_command(command(events, Some(guard("ch_other", "site-a"))).0)
+            .run_command(command(events, Some(guard("ch_other", "site-a"))))
             .await
             .unwrap_err();
         assert!(
             matches!(error, WabiError::Validation { command, .. } if command == "room_owner_precondition")
         );
     }
-    assert_eq!(engine.barrier().current(), before);
-    assert_eq!(
-        crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len(),
-        entries
-    );
+    assert_eq!(engine.applied_commit_seq(), before);
     assert_eq!(
         message_lookup::get(&engine.projection_state(), "msg_a").unwrap(),
         Some(row)
@@ -388,7 +226,7 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         message_lookup::get(&engine.projection_state(), "msg_new").unwrap(),
         None
     );
-    assert_eq!(engine.projection_state().index_len("reactions"), 0);
+    assert_eq!(engine.projection_state().index_len("reactions").unwrap(), 0);
     assert_eq!(
         message_lookup::get(&engine.projection_state(), "msg_other").unwrap(),
         None
@@ -397,20 +235,13 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
 }
 
 #[tokio::test]
-async fn removed_reaction_stays_removed_after_reopen_and_replay() {
+async fn removed_reaction_stays_removed_after_a_restart() {
     let list = |engine: &WabiDbEngine| {
         reactions::ReactionsProjection::list_reactions(&engine.projection_state(), "msg_a")
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    for stream in [
-        "ch_a",
-        "reactions:msg_a",
-        "reactions:msg_a:thumbsup:removed",
-    ] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
     for (kind, stream, payload) in [
         (
             "message_created",
@@ -424,7 +255,7 @@ async fn removed_reaction_stays_removed_after_reopen_and_replay() {
         ),
     ] {
         engine
-            .run_command(command(vec![event(kind, stream, payload)], None).0)
+            .run_command(command(vec![event(kind, stream, payload)], None))
             .await
             .unwrap();
     }
@@ -439,29 +270,13 @@ async fn removed_reaction_stays_removed_after_reopen_and_replay() {
                     reactions::encode_reaction(&reaction("msg_a")),
                 )],
                 None,
-            )
-            .0,
+            ),
         )
         .await
         .unwrap();
     assert!(list(&engine).is_empty(), "live read after removal");
 
-    // Ordinary restart (snapshot present).
     drop(engine);
-    let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-    drop(stopped);
-    let reopened = crate::tests::reopen_after_drop(config(dir.path()), None)
-        .await
-        .unwrap();
-    assert!(list(&reopened).is_empty(), "after reopen with snapshot");
-
-    // Restart that must rebuild projections from the durable log.
-    drop(reopened);
-    let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-    ProjectionState::remove_saved_projections_for_tests(dir.path());
-    drop(stopped);
-    let replayed = crate::tests::reopen_after_drop(config(dir.path()), None)
-        .await
-        .unwrap();
-    assert!(list(&replayed).is_empty(), "after reopen with log replay");
+    let reopened = WabiDbEngine::open(config(dir.path())).await.unwrap();
+    assert!(list(&reopened).is_empty(), "after a restart");
 }

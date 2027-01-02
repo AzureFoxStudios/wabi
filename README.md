@@ -91,7 +91,7 @@ WABI_PORT_OUT=127.0.0.1:3001
 
 Start it, run `ssh -L 3001:localhost:3001 you@your-server` on your own PC, and open http://localhost:3001 there.
 
-There is no database to set up. Everything your server knows is in the `data` folder. For a [backup](docs/deployment/BACKUP_AND_RECOVERY.md), stop the server with `docker compose stop` and copy the whole folder, because the keys are in it too. If you wrote keys into `.env` yourself, copy that as well: without the keys a backup is worthless.
+There is no database to set up. Everything your server knows is in the `data` folder. For a [backup](docs/deployment/BACKUP_AND_RECOVERY.md), stop the server with `docker compose stop` and copy the whole folder, the keys in it too: the apps of your people know your server by its key. If you wrote keys into `.env` yourself, copy that as well.
 
 **A newer Wabi:** make a backup, then run `git pull` and `docker compose up -d --build` in the `wabi` folder. [More about upgrades](docs/deployment/FRESH_INSTALL.md#9-upgrades).
 
@@ -145,7 +145,7 @@ So join places run by people you trust. The details are in [Privacy](docs/PRIVAC
 - **You found a security hole?** Don't write it into a public issue. Use [Report a vulnerability](https://github.com/AzureFoxStudios/wabi/security/advisories/new) instead. Only we see that.
 - **You want to write code?** Start with [how it's built](docs/architecture/overview.md) and [AGENTS.md](AGENTS.md), which holds the rules for people and AIs.
 
-The server is one Rust program with its own database, WabiDB, inside. The app is Svelte, and the desktop app wraps it with Tauri. There's a [terminal client](core/crates/wabi-tui/README.md) too. All documents: [docs](docs/README.md).
+The server is one Rust program with an SQLite database inside. The app is Svelte, and the desktop app wraps it with Tauri. There's a [terminal client](core/crates/wabi-tui/README.md) too. All documents: [docs](docs/README.md).
 
 ## Licence
 

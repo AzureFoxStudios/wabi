@@ -252,7 +252,7 @@ pub(super) async fn refuse_taken_names(state: &AppState, names: &[(&str, &str)])
 /// The same for a new name of an account there is: its own names are free to it.
 pub(super) async fn refuse_taken_names_but(state: &AppState, renamed: Option<u64>, names: &[(&str, &str)]) -> Result<()> {
     state.sync_name_rule().await;
-    let rule = state.wdb.name_rule();
+    let rule = state.wdb.name_rule()?;
     let mut accounts = state.wdb.list_users().await?;
     accounts.retain(|user| Some(user.user_id) != renamed);
     for (name, field) in names {

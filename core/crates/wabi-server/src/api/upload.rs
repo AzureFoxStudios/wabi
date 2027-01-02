@@ -807,7 +807,7 @@ async fn publish_upload(state: &AppState, session: &UploadSession) -> Result<Com
     };
 
     let staged = tokio::fs::try_exists(&session.temp_path).await?;
-    if staged {
+    let written = if staged {
         let file = OpenOptions::new()
             .write(true)
             .open(&session.temp_path)
@@ -852,6 +852,7 @@ async fn publish_upload(state: &AppState, session: &UploadSession) -> Result<Com
                 session.file_size,
             )
             .await?;
+        let written = tokio::fs::metadata(&session.temp_path).await?;
         let sha256 = hash(&session.temp_path).await?;
         state
             .upload_registry
@@ -863,6 +864,7 @@ async fn publish_upload(state: &AppState, session: &UploadSession) -> Result<Com
             )
             .await?;
         tokio::fs::rename(&session.temp_path, &final_path).await?;
+        written
     } else {
         // A previous completion may have renamed the file but failed its
         // directory sync. Keep the session so a retry can finish publication.
@@ -870,7 +872,8 @@ async fn publish_upload(state: &AppState, session: &UploadSession) -> Result<Com
         if !meta.is_some_and(|meta| meta.size == session.file_size) {
             return Err(anyhow::anyhow!("Upload staging file is missing").into());
         }
-        if tokio::fs::metadata(&final_path).await?.len() != session.file_size {
+        let written = tokio::fs::metadata(&final_path).await?;
+        if written.len() != session.file_size {
             return Err(anyhow::anyhow!("Published upload size changed").into());
         }
         let sha256 = hash(&final_path).await?;
@@ -883,9 +886,11 @@ async fn publish_upload(state: &AppState, session: &UploadSession) -> Result<Com
                 room_owner_precondition,
             )
             .await?;
-    }
-    crate::upload_registry::sync_upload_directory(&PathBuf::from(&state.config.uploads_dir))
-        .await?;
+        written
+    };
+    let uploads_dir = PathBuf::from(&state.config.uploads_dir);
+    crate::upload_registry::sync_upload_directory(&uploads_dir).await?;
+    state.upload_registry.note_published(&final_name, &written).await;
     tracing::info!(
         "Completed upload: {} -> {:?} ({} bytes)",
         session.file_name,
