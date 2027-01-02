@@ -104,9 +104,8 @@ async function say(text) {
   await click('.composer__input');
   await type('.composer__input', `${text}\uE007`);
 }
-/** A new owner is taken to the Welcome page once, some moments after the room was there. */
-async function openRoom() { await roomOnce(); await sleep(400); await roomOnce(); }
-const roomOnce = () => waitFor(() => execute('const skip = [...document.querySelectorAll(".owner-setup button")].find((one) => one.textContent.trim() === "Skip set-up"); skip?.click(); const room = [...document.querySelectorAll("button")].find((one) => /general/.test(one.textContent) && one.offsetParent); if (!document.querySelector(".composer__input")?.getBoundingClientRect().height) room?.click(); return document.querySelector(".composer__input")?.getBoundingClientRect().height > 0 && !document.getElementById("wabi-boot-shell")'), 'the message box', 40_000);
+async function openRoom() { await roomOnce(); }
+const roomOnce = () => waitFor(() => execute('const room = [...document.querySelectorAll("button")].find((one) => /general/.test(one.textContent) && one.offsetParent); if (!document.querySelector(".composer__input")?.getBoundingClientRect().height) room?.click(); return document.querySelector(".composer__input")?.getBoundingClientRect().height > 0 && !document.getElementById("wabi-boot-shell")'), 'the message box', 40_000);
 async function openCard() {
   await execute('if (!window.__warned) { window.__warned = []; addEventListener("error", (event) => __warned.push("ERROR " + event.message)); addEventListener("unhandledrejection", (event) => __warned.push("REJECTED " + (event.reason?.stack ?? event.reason))); const wasError = console.error; console.error = (...all) => { __warned.push(all.map((one) => one?.stack ?? String(one)).join(" ").slice(0, 600)); wasError(...all); }; const before = console.warn; console.warn = (...all) => { __warned.push(all.map(String).join(" ")); before(...all); }; }');
   // Settings can go back to its first page once while it loads: the card has to stay.
@@ -167,7 +166,7 @@ async function start() {
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell") && document.body.innerText.length > 20'), 'the app', 60_000);
 }
 async function signIn() {
-  const ready = await waitFor(() => execute('if (document.querySelector(".composer__input, .owner-setup")) return "in"; return document.querySelector("input[type=password]") ? "form" : false'), 'the sign-in page', 40_000);
+  const ready = await waitFor(() => execute('if (document.querySelector(".composer__input")) return "in"; return document.querySelector("input[type=password]") ? "form" : false'), 'the sign-in page', 40_000);
   if (ready === 'in') return false;
   await execute('const boxes = [...document.querySelectorAll("form input")].filter((one) => one.offsetParent); const name = boxes.find((one) => one.type !== "password" && one.type !== "checkbox"); for (const [box, value] of [[name, arguments[0]], [boxes.find((one) => one.type === "password"), arguments[1]]]) { box.value = value; box.dispatchEvent(new Event("input", { bubbles: true })); }', 'tunnel_owner', PASSWORD);
   await execute('document.querySelector("input[type=password]").form.requestSubmit()');

@@ -2,7 +2,7 @@
 //! for one room, and so many for all. The oldest go first, as they do when a room has more of them
 //! than it keeps. They are stored nowhere else.
 
-use std::{collections::HashMap, sync::{Mutex, PoisonError}};
+use std::{collections::{BinaryHeap, HashMap}, sync::{Mutex, PoisonError}};
 
 use serde_json::Value;
 
@@ -40,9 +40,18 @@ impl LatestBytes {
             *bytes = rooms.get(room).map_or(0, |messages| messages.iter().map(Weight::bytes).sum());
             *bytes > 0
         });
-        while held.values().sum::<usize>() > all / 4 * 3 {
-            let Some((room, bytes)) = held.iter_mut().max_by_key(|(_, bytes)| **bytes) else { break };
-            *bytes = rooms.get_mut(room).map_or(0, |messages| keep_newest(messages, *bytes / 2));
+        let mut sum: usize = held.values().sum();
+        let mut fullest: BinaryHeap<(usize, String)> = held.iter().map(|(room, bytes)| (*bytes, room.clone())).collect();
+        while sum > all / 4 * 3 {
+            let Some((bytes, room)) = fullest.pop() else { break };
+            let left = rooms.get_mut(&room).map_or(0, |messages| keep_newest(messages, bytes / 2));
+            sum -= bytes - left;
+            if left > 0 {
+                held.insert(room.clone(), left);
+                fullest.push((left, room));
+            } else {
+                held.remove(&room);
+            }
         }
     }
 }
@@ -63,10 +72,45 @@ fn keep_newest(messages: &mut Vec<Value>, most: usize) -> usize {
     bytes
 }
 
+/// The newest of these that take no more than `most` bytes when they are sent, but at least one.
+pub(crate) fn newest_to_send(mut messages: Vec<Value>, most: usize) -> Vec<Value> {
+    /// Counts what would be written.
+    struct Sent(usize);
+    impl std::io::Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sent = Sent(0);
+    let mut kept = 0;
+    for message in messages.iter().rev() {
+        if serde_json::to_writer(&mut sent, message).is_err() || (sent.0 > most && kept > 0) {
+            break;
+        }
+        kept += 1;
+    }
+    messages.drain(..messages.len() - kept);
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_newest_are_sent_and_counted_as_they_go_out() {
+        let messages: Vec<_> = (0..10).map(|n| json!({ "id": n, "text": "\u{1}".repeat(100) })).collect();
+        let ids = |most| newest_to_send(messages.clone(), most).iter().map(|message| message["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(2_000), [7, 8, 9], "one is written as 600 and a little more");
+        assert_eq!(ids(1), [9]);
+        assert_eq!(ids(1_000_000).len(), 10);
+        assert!(newest_to_send(vec![], 1).is_empty());
+    }
 
     fn add(held: &LatestBytes, rooms: &mut Rooms, room: &str, n: usize) {
         let message = json!({ "id": n, "text": "a".repeat(1_000) });

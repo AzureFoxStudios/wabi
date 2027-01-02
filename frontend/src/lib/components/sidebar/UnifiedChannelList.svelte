@@ -3,6 +3,7 @@
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
 	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
 	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';
+	import { stampInitial } from '$lib/components/userPopoutModel';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { channelGlyph } from '$lib/channelGlyph';
@@ -241,7 +242,7 @@
 				key: `self:${ctx.currentUserId ?? 'me'}`,
 				userId: ctx.currentUserId ?? '',
 				name,
-				initial: (name.charAt(0) || '?').toUpperCase(),
+				initial: stampInitial(name),
 				picture: ctx.self.profilePicture,
 				inkStyle: ctx.ink(ctx.self.color),
 				self: true,
@@ -266,7 +267,7 @@
 				key: member.userId,
 				userId: member.userId,
 				name,
-				initial: (name.charAt(0) || '?').toUpperCase(),
+				initial: stampInitial(name),
 				picture: member.profilePicture || null,
 				inkStyle: ctx.ink(ctx.colors.get(member.userId)),
 				self: false,
@@ -454,6 +455,8 @@
 	{@const followed = followedChannelIds.has(channel.id)}
 	{@const bookmarked = !isVoice && bookmarkedIds.has(channel.id)}
 	{@const whiteboardLive = liveWhiteboardChannelIds.has(channel.id)}
+	<!-- Said of the chat, and a voice room has none here. -->
+	{@const notSaved = !isVoice && isLiveRetention(channel.autoDeleteAfter)}
 	<div class="unified-channel-wrap" animate:flip={rowFlipParams}>
 	<div
 		class="channel-item unified-channel-item"
@@ -498,7 +501,7 @@
 				</span>
 				<span class="row-name">{channel.name}</span>
 				<span class="row-trail">
-					{#if isLiveRetention(channel.autoDeleteAfter)}
+					{#if notSaved}
 						<!-- Retention words (§9.2), shortened: "Live" alone would read as a live voice room. -->
 						<span class="row-tag" title={retentionLabel('live', $_) ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
 					{/if}
@@ -524,7 +527,7 @@
 						<span class="w-count" title={getVoiceOccupancyTitle(channel, occupancy)} aria-hidden="true">{formatVoiceOccupancy(channel, occupancy)}</span>
 					{/if}
 				</span>
-				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
+				{#if notSaved}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
 				{#if bookmarked}<span class="sr-only">, {$_('ucl.bookmarked')}</span>{/if}
 				{#if whiteboardLive}<span class="sr-only">, {$_('ucl.whiteboard_in_use')}</span>{/if}
 				{#if unread > 0}<span class="sr-only">, {unreadLabel(unread)}</span>{/if}

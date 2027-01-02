@@ -167,6 +167,25 @@ export async function rowsOf(home, table) {
 	database.close();
 	return entries;
 }
+/**
+ * Does damage to one message: `id`, or the first one of `room`. Without `author` and `text` it goes. The
+ * versions with a log have a message twice; without `bothRows` only the row that is found by its id is touched.
+ */
+export function changeMessage(home, { id, room, bothRows }, { author, text } = {}) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const today = database.prepare("select 1 from sqlite_master where name = 'message_rooms'").get();
+	database.close();
+	const stored = /^msg_[0-9a-f]{32}$/.test(id) ? Buffer.from(id.slice(4), 'hex') : id;
+	const [which, value] = today
+		? id ? ['id = ?', stored] : ['n = (select min(n) from messages join message_rooms on no = n >> 34 where message_rooms.id = ?)', room]
+		: id ? ['message_id = ?', id] : ['key = (select min(key) from messages where channel_id = ?)', room];
+	for (const table of bothRows && !today ? ['messages', 'message_versions'] : ['messages']) {
+		if (author) changeDatabase(home, `update ${table} set ${today ? 'author' : 'author_user_id'} = ? where ${which}`, author, value);
+		else if (text && today) changeDatabase(home, `update ${table} set body = replace(body, ?, ?) where ${which}`, ...text, value);
+		else if (text) changeDatabase(home, `update ${table} set record = unhex(replace(hex(record), hex(?), hex(?))) where ${which}`, ...text, value);
+		else changeDatabase(home, `delete from ${table} where ${which}`, value);
+	}
+}
 /** Runs one statement on the messages, rooms or members. */
 export function changeDatabase(home, statement, ...values) {
 	const database = new DatabaseSync(databaseOf(home));

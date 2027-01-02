@@ -2,12 +2,13 @@
 # So once a week it brings one for everything small, one for all fonts, and the big jumps one by one.
 # - A big jump is a new first number. For a Rust package below 1.0 a new second number counts as one
 #   too (0.20 to 0.21), because it may break things.
-# - At most two are open for each of the two lists. Two big jumps that are left lying hold up the rest,
+# - At most two are open for each of the three lists. Two big jumps that are left lying hold up the rest,
 #   and a package gets no small updates while a big jump of it is waiting.
 # - It doesn't bring its pull requests up to date by itself when main moves, because that starts all
 #   jobs again. Comment `@dependabot rebase` when one is wanted.
 # - This file orders the ordinary updates. Repairs of security holes have a switch of their own in the
-#   settings of the repository. They come at once and one by one, and the limit does not count them.
+#   settings of the repository. When it is on, they come at once and the limit does not count them. Those of the
+#   desktop app come together, because most of its packages belong to Tauri and move with it.
 version: 2
 updates:
   - package-ecosystem: "cargo"
@@ -22,6 +23,39 @@ updates:
     groups:
       small:
         update-types: ["minor", "patch"]
+
+  # The desktop and Android app has its own list of packages.
+  # Tauri 2.13 comes with glib without its known hole, but its plugins for files and dialogs need
+  # Rust 1.94, and it wants newer GTK packages than 2.12. Take the `ignore` entries out when Wabi
+  # builds with that Rust. They may hold back repairs too.
+  - package-ecosystem: "cargo"
+    directory: "/src-tauri"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "20:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 2
+    rebase-strategy: "disabled"
+    groups:
+      small:
+        update-types: ["minor", "patch"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "tauri"
+        versions: [">=2.13.0"]
+      - dependency-name: "tauri-build"
+        versions: [">=2.8.0"]
+      - dependency-name: "tauri-plugin-dialog"
+        versions: [">=2.9.0"]
+      - dependency-name: "tauri-plugin-fs"
+        versions: [">=2.8.0"]
+      - dependency-name: "gtk"
+        versions: [">=0.19.0"]
+      - dependency-name: "webkit2gtk"
+        versions: [">=3.0.0"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"

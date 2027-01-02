@@ -898,7 +898,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     let Some(identity) = require_socket_channel(&socket, state, &channel_id, "channel-settings-error").await else { return; };
     let caller_id = identity.user_id;
     if matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("group" | "dm")) {
-        let _ = socket.emit("channel-settings-error", &json!({"error":"Use the conversation settings flow"}));
+        let _ = socket.emit("channel-settings-error", &json!({"channelId":channel_id,"error":"Use the conversation settings flow"}));
         return;
     }
     if identity.is_guest || !state.app.is_admin(caller_id).await {
@@ -1012,7 +1012,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
 
     if let Err(e) = state.app.wdb.ingest_event("channel", "update_settings", &json!({ "row": row.clone() })).await {
         warn!("[sio] update-channel-settings failed: {}", e);
-        let _ = socket.emit("channel-settings-error", &json!({ "error": "Failed to update settings" }));
+        let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": "Failed to update settings" }));
         return;
     }
 

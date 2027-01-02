@@ -1,3 +1,4 @@
+import { edge, FORM_OF, gapAt, halfOf, port, type Form, type Point, type Standing, type Turn } from '$lib/flow/signs';
 import type { BoardElement, FlowLinkElement, FlowNodeElement, FlowRole } from './elementTypes';
 
 // ---------------------------------------------------------------------------
@@ -160,43 +161,118 @@ export function flowLinkLabel(el: FlowLinkElement): string {
 	return what ? `${flowAmount(el)} ${what}` : String(flowAmount(el));
 }
 
-export const FLOW_LINK_LABEL_SIZE = 13;
+/** One of nothing in particular needs no words: a line alone means one. */
+export const flowLinkWords = (el: FlowLinkElement): string => {
+	const text = flowLinkLabel(el);
+	return text === '1' ? '' : text;
+};
+export const FLOW_LINK_LABEL_SIZE = 12;
 /** Wide enough for any label without measuring text, which needs a canvas. */
-export const flowLinkLabelHalfWidth = (el: FlowLinkElement): number =>
-	(flowLinkLabel(el).length * FLOW_LINK_LABEL_SIZE * 0.62) / 2 + 9;
+export const flowLinkLabelHalfWidth = (el: FlowLinkElement): number => {
+	const { length } = flowLinkWords(el);
+	return length ? (length * FLOW_LINK_LABEL_SIZE * 0.6) / 2 + 3 : 0;
+};
+
+/** The middle of the words beside a line: over one that runs to the side, right of one that runs down, outside of a bend. */
+export function flowLabelSpot(c: FlowCurve, half: number): { x: number; y: number } {
+	const mid = flowCurvePoint(c, 0.5);
+	const dx = c.x2 - c.x1;
+	const dy = c.y2 - c.y1;
+	const long = Math.hypot(dx, dy) || 1;
+	const nx = dy / long;
+	const ny = -dx / long;
+	const bend = (c.cx - (c.x1 + c.x2) / 2) * nx + (c.cy - (c.y1 + c.y2) / 2) * ny;
+	const other = Math.abs(bend) > 1 ? bend < 0 : Math.abs(ny) > 0.3 ? ny > 0 : nx < 0;
+	const away = (Math.abs(nx) * (half + 6) + Math.abs(ny) * 13) * (other ? -1 : 1);
+	return { x: mid.x + nx * away, y: mid.y + ny * away };
+}
+
+// ---------------------------------------------------------------------------
+// Where the signs stand
+// ---------------------------------------------------------------------------
+
+/** The sign of a part: its middle, its size, and where there is room for its name. */
+export interface FlowSpot extends Standing {
+	form: Form;
+	/** 1 for a part as it is put down. */
+	scale: number;
+	side: 'below' | 'above' | 'right';
+}
+
+const spots = new WeakMap<readonly BoardElement[], ReadonlyMap<string, FlowSpot>>();
+
+/** Every part of the board with the way its lines run. What is stored of a part stays as it is. */
+export function flowSpots(elements: readonly BoardElement[]): ReadonlyMap<string, FlowSpot> {
+	const known = spots.get(elements);
+	if (known) return known;
+	const nodes = new Map<string, FlowNodeElement>();
+	for (const el of elements) if (isFlowNode(el)) nodes.set(el.id, el);
+	const middle = (el: FlowNodeElement) => ({ x: el.x + el.width / 2, y: el.y + el.height / 2 });
+	/** By part, the way to the other end of each of its lines. */
+	const ways = new Map<string, { x: number; y: number; out: boolean }[]>();
+	if (nodes.size) for (const el of elements) {
+		if (!isFlowLink(el)) continue;
+		const from = nodes.get(el.fromId);
+		const to = nodes.get(el.toId);
+		if (!from || !to || from === to) continue;
+		const x = middle(to).x - middle(from).x;
+		const y = middle(to).y - middle(from).y;
+		(ways.get(from.id) ?? ways.set(from.id, []).get(from.id)!).push({ x, y, out: true });
+		(ways.get(to.id) ?? ways.set(to.id, []).get(to.id)!).push({ x: -x, y: -y, out: false });
+	}
+	const result = new Map<string, FlowSpot>();
+	for (const el of nodes.values()) result.set(el.id, spotOf(el, ways.get(el.id) ?? []));
+	spots.set(elements, result);
+	return result;
+}
+
+function spotOf(el: FlowNodeElement, ways: readonly { x: number; y: number; out: boolean }[]): FlowSpot {
+	const form = FORM_OF[FLOW_ROLES.includes(el.role) ? el.role : 'store'];
+	const scale = Math.min(12, Math.max(0.25, Math.min(Math.abs(el.height) / FLOW_NODE_HEIGHT, Math.abs(el.width) / 120)));
+	let turn: Turn | undefined;
+	if (form === 'step') {
+		// The way things run through it: on from where they come and, a little more, to where they go.
+		const sum = (of: (way: { x: number; y: number }) => number) => ways.reduce((all, way) => all + (of(way) / (Math.hypot(way.x, way.y) || 1)) * (way.out ? 1.1 : -1), 0);
+		const x = sum((way) => way.x);
+		const y = sum((way) => way.y);
+		turn = Math.abs(y) > Math.abs(x) ? (y > 0 ? 'down' : 'up') : x < 0 ? 'left' : 'right';
+	}
+	const [w, h] = halfOf(form, turn).map((half) => half * scale);
+	const name = Math.min(Math.abs(el.width) / 2, (typeof el.label === 'string' ? el.label.length : 0) * 3.4) + 5;
+	/** A line runs through the words if they stand over (-1) or under (1) the sign. */
+	const crossed = (dir: 1 | -1) => ways.some(({ x, y }) => y * dir > 0 && (Math.abs(x) / Math.abs(y)) * (h + 14) < name);
+	const side = form === 'source' ? (crossed(-1) ? 'right' : 'above') : turn === 'down' || turn === 'up' ? 'right' : !crossed(1) ? 'below' : crossed(-1) ? 'right' : 'above';
+	return { form, scale, side, x: el.x + el.width / 2, y: el.y + el.height / 2, w, h, ...(turn ? { turn } : {}) };
+}
+
+/** Whether there is a sign at this place. Around it a link may be nearer, but never on it. */
+export function onFlowSign(elements: readonly BoardElement[], px: number, py: number): boolean {
+	for (const { x, y, w, h } of flowSpots(elements).values()) if (Math.abs(px - x) <= w && Math.abs(py - y) <= h) return true;
+	return false;
+}
 
 /** How far apart links between the same two parts bend. */
 const BOW = 96;
 
-interface Box { x: number; y: number; width: number; height: number }
-
-/** Leaves the box on the way from its middle towards (tx,ty). */
-function edgeOf(box: Box, tx: number, ty: number, gap: number): { x: number; y: number } {
-	const mx = box.x + box.width / 2;
-	const my = box.y + box.height / 2;
-	const dx = tx - mx;
-	const dy = ty - my;
-	const len = Math.hypot(dx, dy);
-	if (!len) return { x: mx, y: my };
-	const reach = Math.min(
-		dx ? (Math.abs(box.width) / 2) / Math.abs(dx) : Infinity,
-		dy ? (Math.abs(box.height) / 2) / Math.abs(dy) : Infinity
-	);
-	const t = Math.min(1, reach + gap / len);
-	return { x: mx + dx * t, y: my + dy * t };
-}
-
-function curveBetween(from: Box, to: Box, bow: number): FlowCurve {
-	const ax = from.x + from.width / 2;
-	const ay = from.y + from.height / 2;
-	const bx = to.x + to.width / 2;
-	const by = to.y + to.height / 2;
-	const len = Math.hypot(bx - ax, by - ay) || 1;
-	const cx = (ax + bx) / 2 + (-(by - ay) / len) * bow;
-	const cy = (ay + by) / 2 + ((bx - ax) / len) * bow;
-	const start = edgeOf(from, cx, cy, 3);
-	const end = edgeOf(to, cx, cy, 5);
-	return { x1: start.x, y1: start.y, cx, cy, x2: end.x, y2: end.y };
+function curveBetween(from: FlowSpot, to: FlowSpot, bow: number): FlowCurve {
+	const pa = port(from, to, true);
+	const pb = port(to, from, false);
+	const a: Point = pa ?? [from.x, from.y];
+	const b: Point = pb ?? [to.x, to.y];
+	const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+	const cx = (a[0] + b[0]) / 2 + (-(b[1] - a[1]) / len) * bow;
+	const cy = (a[1] + b[1]) / 2 + ((b[0] - a[0]) / len) * bow;
+	const out = (pa ? 0 : edge(from.form, from.w, from.h, cx - from.x, cy - from.y, from.turn)) + gapAt(from.form);
+	const into = (pb ? 0 : edge(to.form, to.w, to.h, cx - to.x, cy - to.y, to.turn)) + gapAt(to.form);
+	// Two signs on top of each other have no room for a line between them.
+	const fits = bow || out + into < len;
+	const along = ([x, y]: Point, far: number): Point => {
+		const long = Math.hypot(cx - x, cy - y) || 1;
+		return fits ? [x + ((cx - x) / long) * far, y + ((cy - y) / long) * far] : [x, y];
+	};
+	const [x1, y1] = along(a, out);
+	const [x2, y2] = along(b, into);
+	return bow ? { x1, y1, cx, cy, x2, y2 } : { x1, y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, x2, y2 };
 }
 
 const placed = new WeakMap<readonly BoardElement[], BoardElement[]>();
@@ -216,9 +292,7 @@ export function placeFlowLinks<T extends readonly BoardElement[]>(elements: T): 
 function place(elements: readonly BoardElement[]): BoardElement[] {
 	const links = elements.filter(isFlowLink);
 	if (!links.length) return elements as BoardElement[];
-	const boxes = new Map<string, FlowNodeElement>();
-	for (const el of elements) if (isFlowNode(el)) boxes.set(el.id, el);
-
+	const signs = flowSpots(elements);
 	const pairs = new Map<string, FlowLinkElement[]>();
 	for (const link of links) {
 		const key = JSON.stringify([link.fromId, link.toId].sort());
@@ -228,8 +302,8 @@ function place(elements: readonly BoardElement[]): BoardElement[] {
 	for (const group of pairs.values()) {
 		group.sort(byId);
 		group.forEach((link, index) => {
-			const from = boxes.get(link.fromId);
-			const to = boxes.get(link.toId);
+			const from = signs.get(link.fromId);
+			const to = signs.get(link.toId);
 			if (!from || !to || from === to) {
 				// Already laid out, and only its parts are not in this list.
 				done.set(link, flowCurveOf(link) ? (link as PlacedFlowLink) : null);
@@ -238,12 +312,13 @@ function place(elements: readonly BoardElement[]): BoardElement[] {
 			// Measured in one direction for the pair, so opposite links bend to different sides.
 			const side = link.fromId < link.toId ? 1 : -1;
 			const curve = curveBetween(from, to, (index - (group.length - 1) / 2) * BOW * side);
-			const mid = flowCurvePoint(curve, 0.5);
 			const half = flowLinkLabelHalfWidth(link);
-			const left = Math.min(curve.x1, curve.x2, mid.x - half) - 10;
-			const right = Math.max(curve.x1, curve.x2, mid.x + half) + 10;
-			const top = Math.min(curve.y1, curve.y2, mid.y - 12) - 10;
-			const bottom = Math.max(curve.y1, curve.y2, mid.y + 12) + 10;
+			const bend = flowCurvePoint(curve, 0.5);
+			const words = half ? flowLabelSpot(curve, half) : bend;
+			const left = Math.min(curve.x1, curve.x2, bend.x, words.x - half) - 10;
+			const right = Math.max(curve.x1, curve.x2, bend.x, words.x + half) + 10;
+			const top = Math.min(curve.y1, curve.y2, bend.y, words.y - 8) - 10;
+			const bottom = Math.max(curve.y1, curve.y2, bend.y, words.y + 8) + 10;
 			done.set(link, { ...link, x: left, y: top, width: right - left, height: bottom - top, curve });
 		});
 	}

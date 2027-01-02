@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { buildShareLink, buildSharePayload, copyToClipboard } from './shareToChannel';
+import { buildShareLink, buildSharePayload, buildShareRefText, copyToClipboard } from './shareToChannel';
 import { readShareLink } from './forumReferences';
 import { closeShareModal, openShareModal, setShareMount } from './shareStore';
 import type { ObjectRefRecord } from './objectRefRegistry';
@@ -39,6 +39,17 @@ describe('share to channel', () => {
 		}
 		expect(buildSharePayload(record, ' For the shelf ').text.startsWith('For the shelf ^g/')).toBe(true);
 	});
+
+	test('a covered work goes by its number, also from the card of somebody who uncovered it', () => {
+		for (const title of ['Spoiler', 'Blue bowl.jpg']) {
+			const covered = { ...record, title, covered: true, sentAs: 'Spoiler' };
+			expect(buildShareRefText(covered)).toBe('^g/work-1');
+			const sent = buildSharePayload(covered);
+			expect(sent.text).toBe('^g/work-1 ');
+			expect(JSON.stringify(sent)).not.toMatch(/blue/i);
+		}
+		expect(buildShareRefText(record)).toBe('^g/blue-bowl');
+	});
 });
 
 describe('copying', () => {
@@ -53,7 +64,7 @@ describe('copying', () => {
 	/** A page as a server on plain http has it: no clipboard, only the old command, which may refuse. */
 	function plainPage(works: boolean) {
 		const copied: string[] = [];
-		const field = { value: '', readOnly: false, style: { cssText: '' }, chosen: '', select() { this.chosen = this.value; }, setSelectionRange(from: number, to: number) { this.chosen = this.value.slice(from, to); }, remove() {} };
+		const field = { value: '', readOnly: false, style: { cssText: '' }, chosen: '', focus() {}, setSelectionRange(from: number, to: number) { this.chosen = this.value.slice(from, to); }, remove() {} };
 		put('HTMLElement', class {});
 		put('navigator', {});
 		put('document', { activeElement: null, body: { append() {} }, createElement: () => field, execCommand: () => { if (works) copied.push(field.chosen); return works; } });

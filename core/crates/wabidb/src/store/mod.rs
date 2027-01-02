@@ -33,7 +33,7 @@ pub(crate) mod writer;
 mod written;
 
 pub(crate) use connection::{
-    at_rest, files_beside, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
+    at_rest, files_beside, log_of, make_new_private, make_new_private_folder, open_to_fill, prepare_sqlite, sql_error,
 };
 pub(crate) use content::each_row;
 pub(crate) use schema::MAX_COMMIT_SEQ;
@@ -222,14 +222,16 @@ fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<
 }
 
 /// An empty database in a new file, for filling it before anybody else knows
-/// it. Until the caller has synced the file, a power cut leaves nothing of it.
-pub(crate) fn make(path: &Path) -> Result<Opened> {
-    let sql = connection::open_to_fill(path)?;
-    schema::create(&sql)?;
+/// it: with the tables of a layout, which the caller names. Until it has synced the
+/// file, a power cut leaves nothing of it. `with_undo`: [`ProjectionState::undo`]
+/// will be needed.
+pub(crate) fn make(path: &Path, with_undo: bool, tables: &str, layout: i64) -> Result<Opened> {
+    let sql = connection::open_to_fill(path, with_undo)?;
+    schema::create_as(&sql, tables, layout)?;
     let shared = Shared::new(0);
     let writer = ProjectionState::writer(sql, Arc::clone(&shared));
     let readers = ProjectionState::readers(path.to_path_buf(), Arc::clone(&shared));
-    Ok(Opened { path: path.to_path_buf(), layout: schema::SCHEMA_VERSION, writer, readers, shared })
+    Ok(Opened { path: path.to_path_buf(), layout, writer, readers, shared })
 }
 
 /// Look into a database that no server has open. A file that is not one of ours,
@@ -383,13 +385,16 @@ pub(crate) fn copy(path: &Path, target: &Path) -> Result<u64> {
 
 fn fill_copy(path: &Path, target: &Path) -> Result<()> {
     connection::make_new_private(target)?;
-    connection::open_for_reading(path)?
-        .prepare("VACUUM INTO ?1")
-        .and_then(|mut statement| statement.execute([target.to_str().ok_or_else(|| {
-            rusqlite::Error::InvalidPath(target.to_path_buf())
-        })?]))
-        .map(drop)
-        .map_err(sql_error)
+    from_outside(path, |sql| {
+        // Empty again, when this is the second try.
+        File::options().write(true).truncate(true).open(target)?;
+        sql.prepare("VACUUM INTO ?1")
+            .and_then(|mut statement| statement.execute([target.to_str().ok_or_else(|| {
+                rusqlite::Error::InvalidPath(target.to_path_buf())
+            })?]))
+            .map(drop)
+            .map_err(sql_error)
+    })
 }
 
 fn finish_copy(target: &Path) -> Result<u64> {
@@ -412,10 +417,27 @@ pub(crate) fn is_sound(sql: &Connection) -> Result<()> {
 
 /// Runs `work` on a connection of its own that sees one moment of the
 /// database, however long it takes and whatever is written meanwhile.
-pub(crate) fn at_one_moment<T>(path: &Path, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-    let sql = connection::open_for_reading(path)?;
-    sql.execute_batch("BEGIN").map_err(sql_error)?;
-    let result = work(&sql);
-    let _ = sql.execute_batch("ROLLBACK");
-    result
+pub(crate) fn at_one_moment<T>(path: &Path, work: impl Fn(&Connection) -> Result<T>) -> Result<T> {
+    from_outside(path, |sql| {
+        sql.execute_batch("BEGIN").map_err(sql_error)?;
+        let result = work(sql);
+        let _ = sql.execute_batch("ROLLBACK");
+        result
+    })
+}
+
+/// Runs `look` on a connection of its own, whether a server uses the database or
+/// not. One that does always has the write-ahead log beside it. Without that log
+/// the file is read as it lies there, such as a copy on a backup disk: the usual
+/// kind of connection needs a folder it can write into, and leaves two files in it.
+fn from_outside<T>(path: &Path, look: impl Fn(&Connection) -> Result<T>) -> Result<T> {
+    let in_use = || connection::log_of(path).symlink_metadata().is_ok();
+    if !in_use() {
+        let found = connection::open_at_rest(path).and_then(|sql| look(&sql));
+        if !in_use() {
+            return found;
+        }
+        // A server started meanwhile, and can have changed what was being read.
+    }
+    look(&connection::open_for_reading(path)?)
 }

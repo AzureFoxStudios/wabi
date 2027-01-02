@@ -7,7 +7,7 @@
 		setStaffTagEnabled, setTopRoleEverywhereEnabled
 	} from '$lib/displayEnhancements';
 	import { brandName } from '$lib/branding';
-	import { clearAllLocalNicknames, localNicknamesStore } from '$lib/localNicknames';
+	import { clearAllLocalNicknames, localNicknameCount } from '$lib/localNicknames';
 	import {
 		MAX_CUSTOM_STATUS_PRESETS, addCustomStatusPreset, customStatusPresetsStore,
 		removeCustomStatusPreset, resetCustomStatusPresetsToDefaults, setActiveCustomStatusPreset,
@@ -32,7 +32,6 @@
 	let customStatusPresetNoteDraft = '';
 	let customStatusPresetPresenceDraft: CustomStatusPresetPresence = 'active';
 	let customStatusPresetsStatus = '';
-	let localNicknameCount = 0;
 
 	$: customStatusPresetsEnabled = $displayEnhancementSettingsStore.customStatusPresetsEnabled;
 	$: lastMessageDateEnabled = $displayEnhancementSettingsStore.lastMessageDateEnabled;
@@ -42,7 +41,6 @@
 	$: localNicknamesEnabled = $displayEnhancementSettingsStore.localNicknamesEnabled;
 	$: staffTagEnabled = $displayEnhancementSettingsStore.staffTagEnabled;
 	$: topRoleEverywhereEnabled = $displayEnhancementSettingsStore.topRoleEverywhereEnabled;
-	$: localNicknameCount = Object.keys($localNicknamesStore).length;
 
 	function toggleCustomStatusPresetsAddon(): void {
 		setCustomStatusPresetsEnabled(!customStatusPresetsEnabled);
@@ -264,12 +262,12 @@
 		onToggle={toggleLocalNicknamesAddon}
 	>
 		{#snippet preferences()}
-			<div class="addon-note">{localNicknameCount === 1 ? $_('addon_identity.nickname_one') : $_('addon_identity.nickname_many', { values: { count: localNicknameCount } })}</div>
+			<div class="addon-note">{$localNicknameCount === 1 ? $_('addon_identity.nickname_one') : $_('addon_identity.nickname_many', { values: { count: $localNicknameCount } })}</div>
 			<div class="addon-actions">
 				<button
 					class="w-btn w-btn--sm"
 					on:click={clearAllLocalNicknamesAddon}
-					disabled={localNicknameCount === 0}
+					disabled={$localNicknameCount === 0}
 				>
 					{$_('addon_identity.clear_local_nicknames')}
 				</button>

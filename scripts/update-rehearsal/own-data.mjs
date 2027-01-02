@@ -120,8 +120,8 @@ async function whichDoors(owner, rooms, ids) {
 	return [...new Set(list)];
 }
 
-/** Says how a start went, not what is stored. The new version has another number of its last change and a field more. */
-const OF_THIS_START = /^\/api\/(addons\/tailcat\/\w+ \| body\.(pipe|server)Port|admin\/stats \| body\.extra\.health\.(appliedCommitSeq|diskFull))$/;
+/** Says how a start went, not what is stored. The new version has another number of its last change and two fields more. */
+const OF_THIS_START = /^\/api\/(addons\/tailcat\/\w+ \| body\.(pipe|server)Port|admin\/stats \| body\.extra\.health\.(appliedCommitSeq|diskFull|olderFilesStay))$/;
 /** What a value is, without what it says. */
 const kind = value => value === undefined ? 'nothing' : typeof value === 'string' ? `a text of ${value.length}` : typeof value === 'object' && value ? `an object of ${Object.keys(value).length}` : String(value);
 function comparePictures(title, world, before, after, changesAnyway = new Set()) {
@@ -134,19 +134,28 @@ function comparePictures(title, world, before, after, changesAnyway = new Set())
 	for (const group of news) finding(`${title}: ${shape(group)}, ${group.times} times for ${group.who.size} people: ${kind(group.was)} -> ${kind(group.now)}`);
 	return new Set(groups.map(shape));
 }
-/** `home`: the later one of the two. Messages have a time to go, and it does not stop while this runs. */
-async function compareRows(title, before, after, home) {
+/**
+ * `home`: the later one of the two. Messages have a time to go, and it does not stop while this runs.
+ * `inTheLog`: what the old version makes of its log. When that is whole, the new version takes everything
+ * from there. Then a few rows are not as they were saved: earlier versions wrote some with other bytes, and
+ * forgot to remove others. The server compares the fields of every saved row with the log, and says so at
+ * its start when they are not the same.
+ */
+async function compareRows(title, before, after, home, inTheLog) {
 	const tables = storedDifferences(before, after), found = [], ranOut = deletedSince(home, began), wentMeanwhile = row => ranOut.some(id => row.includes(id));
+	const asInTheLog = { gone: 0, changed: 0, added: 0 };
 	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) {
-		const rows = table === 'messages' ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how];
+		const rows = (table === 'messages' ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how])
+			.filter(row => { const same = inTheLog?.get(row) === after.get(row); if (inTheLog && same) asInTheLog[how]++; return !inTheLog || !same; });
 		if (rows.length) found.push(`${rows.length} rows of ${table} ${how}`);
 	}
 	if (inOneFile(home)) {
 		const wrong = await wrongEnds(home);
 		if (wrong.length) found.push(`${wrong.length} messages are not over when the time of their room says so`);
 	}
-	report.rows[title] = { before: before.size, after: after.size, ranOut: ranOut.length, found };
-	say(`${title}: ${before.size} stored rows compared one by one; ${found.length ? `${found.length} kinds of difference` : 'nothing lost, nothing changed'}${ranOut.length ? `; ${ranOut.length} messages ran out while this was going on` : ''}`);
+	report.rows[title] = { before: before.size, after: after.size, ranOut: ranOut.length, asInTheLog, found };
+	const { gone, changed, added } = asInTheLog, fromThere = gone + changed + added ? `; ${changed} are as the old version writes them today, from the same log; ${gone} that its log had removed are gone, and ${added} that only the log had are there` : '';
+	say(`${title}: ${before.size} stored rows compared one by one; ${found.length ? `${found.length} kinds of difference` : 'nothing lost, nothing changed'}${fromThere}${ranOut.length ? `; ${ranOut.length} messages ran out while this was going on` : ''}`);
 	for (const line of found) finding(`${title}: ${line}`);
 }
 /** Everything beside the database, by name only. */
@@ -187,17 +196,29 @@ const anyway = comparePictures('two starts of the old version', world, first, se
 report.findings.length = 0; // What changes by itself is no finding; it is only told.
 await settle(older, oldHome, settings(oldHome));
 const oldRows = await storedRows(oldHome);
+/** The log alone, as after damage to the files beside it. */
+async function logAlone(name) {
+	const alone = await copyOf(`${base}/data`, name);
+	await rm(`${alone}/data/wabidb/projections`, { recursive: true });
+	await mkdir(`${alone}/data/wabidb/projections`);
+	return alone;
+}
+const oldFromLog = await logAlone('old-from-the-log');
+await visit('the old version, from the log alone', older, oldFromLog);
+await settle(older, oldFromLog, settings(oldFromLog));
+const oldLogRows = await storedRows(oldFromLog);
+await throwAway(oldFromLog);
 
 // ---------------------------------------------------------------- the update
 const home = await copyOf(`${base}/data`, 'new');
 const moved = await visit('the new version, first start with the move', newer, home, everybody);
 for (const line of await toldBy(home)) {
 	console.log(`    it said: ${line}`);
-	if (/do not hold everything/.test(line)) finding('the server says that something may be missing in the older files');
+	if (/do not hold everything|stay until you delete them/.test(line)) finding('the server says that something may be missing in the older files');
 }
 comparePictures('after the move', world, second, moved, anyway);
 const rows = await storedRows(home);
-await compareRows('after the move', oldRows, rows, home);
+await compareRows('after the move', oldRows, rows, home, oldLogRows);
 await compareFiles('after the move', oldHome, home);
 if (argument('--check')) {
 	const { status, stdout, stderr } = spawnSync(resolve(argument('--check')), ['check', `${home}/data/wabidb`], { encoding: 'utf8' });
@@ -208,24 +229,10 @@ if (argument('--check')) {
 comparePictures('the new version, started again', world, moved, await visit('the new version, started again', newer, home, everybody), anyway);
 say(`older files beside it: ${Math.round(megabytes(`${home}/data/wabidb/before-sqlite`))} MB; the database file alone: ${Math.round(megabytes(`${home}/data/wabidb/wabi.sqlite3`) * 10) / 10} MB`);
 
-// The log alone, as after a damaged file beside it. The saved tables have rows that
-// an earlier version made in another way, so this is compared with what the old
-// version makes of the same log.
-async function logAlone(name) {
-	const alone = await copyOf(`${base}/data`, name);
-	await rm(`${alone}/data/wabidb/projections`, { recursive: true });
-	await mkdir(`${alone}/data/wabidb/projections`);
-	return alone;
-}
-const oldFromLog = await logAlone('old-from-the-log'), fromLog = await logAlone('from-the-log');
-await visit('the old version, from the log alone', older, oldFromLog);
-await settle(older, oldFromLog, settings(oldFromLog));
+const fromLog = await logAlone('from-the-log');
 await visit('the new version, from the log alone', newer, fromLog);
 for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
-const oldLogRows = await storedRows(oldFromLog);
-say(`what the old version makes of its log differs from its own saved tables in ${Object.keys(storedDifferences(oldRows, oldLogRows)).length} tables`);
 await compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
-await throwAway(oldFromLog);
 await throwAway(fromLog);
 
 // ---------------------------------------------------------------- the old version, and the way back

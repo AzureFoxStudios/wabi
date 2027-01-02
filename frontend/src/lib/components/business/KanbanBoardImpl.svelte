@@ -28,6 +28,7 @@
 		upcomingEvents,
 		type Todo
 	} from '$lib/business';
+	import { changedFields } from '$lib/business/changedFields';
 	import type { TodoStatus, KanbanColumn } from '$lib/business/types';
 	import {
 		NO_FILTERS,
@@ -43,6 +44,8 @@
 		tasksByLane,
 		type BoardFilters,
 		type BoardSummary,
+		plannerOpenRequest,
+		takePlannerOpenRequest,
 		type SummaryFilter
 	} from '$lib/business/plannerBoard';
 	import { confirmAction } from '$lib/confirm';
@@ -53,6 +56,7 @@
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+	import { askDeleteTask } from '$lib/business/plannerThings';
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import KanbanColumnManagement from './KanbanColumnManagement.svelte';
 	import KanbanTaskModal, { type TaskField } from './KanbanTaskModal.svelte';
@@ -123,9 +127,14 @@
 		// Shared one-shot directory fetch (also used by calendar/TaskPanel).
 		ensurePlannerDirectory();
 		void tick().then(updateScrollHints);
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('task');
+			const todo = asked && $todos.find((item) => item.id === asked.id);
+			if (todo) openEditModal(todo);
+		});
 		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => updateScrollHints());
 		if (observer && kanbanBoard) observer.observe(kanbanBoard);
-		return () => observer?.disconnect();
+		return () => { stopOpening(); observer?.disconnect(); };
 	});
 
 	// Mirror the shared directory into the assignee picker's legacy shape.
@@ -202,7 +211,7 @@
 
 	// ── phone shell (§8.12): one tools row, the selects collapsed into "Filter" ──
 	$: compact = $isMobile;
-	$: filterItems = buildFilterItems(projectOptions, assigneeOptions, projectValue, priorityValue, assigneeValue, activeSummary, summary, eventCount, columnItems, appliedCount);
+	$: filterItems = buildFilterItems(projectOptions, assigneeOptions, projectValue, priorityValue, assigneeValue, activeSummary, summary, eventCount, columnItems, appliedCount, priorityOptions, onOpenCalendar);
 	function buildFilterItems(
 		projectChoices: SelectOption[],
 		assigneeChoices: SelectOption[],
@@ -213,14 +222,16 @@
 		counts: BoardSummary,
 		events: number,
 		laneEntries: MenuEntry[],
-		applied: number
+		applied: number,
+		priorities = priorityOptions,
+		openCalendar = onOpenCalendar
 	): MenuEntry[] {
 		const items: MenuEntry[] = [{ id: 'f-project', type: 'kicker', label: $_('places.project') }];
 		for (const option of projectChoices) {
 			items.push({ id: `f-project-${option.value || 'all'}`, label: option.label, role: 'menuitemradio', checked: project === option.value, keepCase: option.value !== '', onSelect: () => setFilter('project', option.value) });
 		}
 		items.push({ id: 'f-priority', type: 'kicker', label: $_('kan.kick_priority') });
-		for (const option of priorityOptions) {
+		for (const option of priorities) {
 			items.push({ id: `f-priority-${option.value || 'any'}`, label: option.label, role: 'menuitemradio', checked: priority === option.value, onSelect: () => setFilter('priority', option.value) });
 		}
 		items.push({ id: 'f-assignee', type: 'kicker', label: $_('kan.kick_assignee') });
@@ -233,7 +244,7 @@
 		);
 		if (counts.dueThisWeek > 0) items.push({ id: 'f-show-week', label: $_('kan.f_due_week'), role: 'menuitemradio', checked: active === 'week', hint: String(counts.dueThisWeek), onSelect: () => setSummary('week') });
 		if (counts.overdue > 0) items.push({ id: 'f-show-overdue', label: $_('kan.f_overdue'), role: 'menuitemradio', checked: active === 'overdue', hint: String(counts.overdue), onSelect: () => setSummary('overdue') });
-		if (events > 0 && onOpenCalendar) items.push({ id: 'f-events', label: $_('kan.f_open_calendar'), icon: 'calendar', hint: plural(events, 'event', 'events'), onSelect: () => onOpenCalendar?.() });
+		if (events > 0 && openCalendar) items.push({ id: 'f-events', label: $_('kan.f_open_calendar'), icon: 'calendar', hint: plural(events, 'event', 'events'), onSelect: () => openCalendar?.() });
 		items.push({ id: 'f-sep-lanes', type: 'separator', label: '' }, ...laneEntries);
 		if (applied > 0) items.push({ id: 'f-sep-clear', type: 'separator', label: '' }, { id: 'f-clear', label: $_('forum.clear_filters'), icon: 'x', onSelect: clearFilters });
 		return items;
@@ -548,15 +559,15 @@
 			status: targetColumn,
 			completedAt,
 			assignedTo: formAssigneeId?.toString(),
-			createdBy: $currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown'),
+			createdBy: editingTodo?.createdBy ?? ($currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown')),
 			signatures: draftSignatures && draftSignatures.length > 0 ? [...draftSignatures] : undefined,
 			loreRefs: draftLoreRefs && draftLoreRefs.length > 0 ? [...draftLoreRefs] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: draftSignatures && draftSignatures.length > 0 ? draftSignatures[0].name : undefined
+			signedBy: draftSignatures && draftSignatures.length > 0 ? draftSignatures[0].name : legacySignedBy
 		};
 
 		if (editingTodo) {
-			updateTodo(editingTodo.id, todoData);
+			updateTodo(editingTodo.id, changedFields(editingTodo, todoData), editingTodo);
 		} else {
 			addTodo(todoData);
 		}
@@ -565,13 +576,7 @@
 	}
 
 	async function handleDelete(todo: Todo) {
-		const confirmed = await confirmAction({
-			title: $_('kan.del_task_title'),
-			body: $_('kan.del_task_body', { values: { title: todo.title } }),
-			confirm: $_('planner.delete_task'),
-			danger: true
-		});
-		if (!confirmed) return;
+		if (!await askDeleteTask(todo)) return;
 		const opener = dialogOpener?.isConnected ? dialogOpener : dialogOpener?.id ? document.getElementById(dialogOpener.id) : null;
 		const next = focusAfterRemoving(opener);
 		deleteTodo(todo.id);
@@ -774,6 +779,7 @@
 			{handleCardClick}
 			{moveTodo}
 			openTaskField={openEditModal}
+			removeCard={(todo) => ({ label: $_('planner.delete_task'), asks: 'itself', run: () => handleDelete(todo) })}
 			onHideColumn={hideColumn}
 			onEditColumns={openColumnEditor}
 		/>

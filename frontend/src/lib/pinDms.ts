@@ -1,7 +1,10 @@
 import { browser } from '$app/environment';
 import { get, writable } from 'svelte/store';
+import { expressionScope } from './stickers/preferences';
 
-const PINNED_DM_IDS_KEY = 'wabi.pinDms.pinnedConversationIds';
+/** One list used to serve every server and account. It is only read now, by an account that has none yet. */
+const OLD_KEY = 'wabi.pinDms.pinnedConversationIds';
+const keyFor = (scope: string) => `${OLD_KEY}.v2.${scope}`;
 
 function sanitizePinnedIds(input: unknown): string[] {
 	if (!Array.isArray(input)) return [];
@@ -11,40 +14,36 @@ function sanitizePinnedIds(input: unknown): string[] {
 	return normalized.filter((value, index) => normalized.indexOf(value) === index);
 }
 
-function safeReadPinnedIds(): string[] {
-	if (!browser) return [];
+function readPinnedIds(scope: string): string[] {
+	if (!scope) return [];
 	try {
-		const raw = localStorage.getItem(PINNED_DM_IDS_KEY);
-		if (!raw) return [];
-		const parsed = JSON.parse(raw);
-		return sanitizePinnedIds(parsed);
+		// `??`: somebody who took every pin away keeps an empty list, not the old one.
+		return sanitizePinnedIds(JSON.parse(localStorage.getItem(keyFor(scope)) ?? localStorage.getItem(OLD_KEY) ?? '[]'));
 	} catch {
 		return [];
 	}
 }
 
-function safeWritePinnedIds(ids: string[]): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(PINNED_DM_IDS_KEY, JSON.stringify(ids));
-	} catch {
-		// best-effort persistence
-	}
-}
+/**
+ * The pinned conversations of the account on screen, on this device. Empty while nobody is known
+ * yet. An id that is not in the list of conversations stays: the list may not have arrived.
+ */
+export const pinnedDmIdsStore = writable<string[]>([]);
 
-function arraysEqual(a: string[], b: string[]): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i += 1) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
-
-export const pinnedDmIdsStore = writable<string[]>(safeReadPinnedIds());
+let scope = '';
+/** The device did not take the last change, so only this window knows the list. */
+let onlyHere = false;
 
 if (browser) {
-	pinnedDmIdsStore.subscribe((ids) => {
-		safeWritePinnedIds(sanitizePinnedIds(ids));
+	expressionScope.subscribe((next) => {
+		if (next === scope) return;
+		scope = next;
+		onlyHere = false;
+		pinnedDmIdsStore.set(readPinnedIds(next));
+	});
+	// The conversations can be open in a window of their own, or in a second tab. Only the other windows hear this.
+	window.addEventListener('storage', ({ key }) => {
+		if (scope && key === keyFor(scope)) pinnedDmIdsStore.set(readPinnedIds(scope));
 	});
 }
 
@@ -53,28 +52,21 @@ export function isPinnedDm(channelId: string, pinnedIds: string[] = get(pinnedDm
 }
 
 export function setPinnedDm(channelId: string, pinned: boolean): void {
-	const normalizedId = channelId.trim();
-	if (!normalizedId) return;
-	pinnedDmIdsStore.update((current) => {
-		const alreadyPinned = current.includes(normalizedId);
-		if (pinned && !alreadyPinned) return [...current, normalizedId];
-		if (!pinned && alreadyPinned) return current.filter((id) => id !== normalizedId);
-		return current;
-	});
+	const id = channelId.trim();
+	if (!id || !scope) return;
+	// Another window may have changed the list since this one read it.
+	const kept = onlyHere ? get(pinnedDmIdsStore) : readPinnedIds(scope);
+	const others = kept.filter((one) => one !== id);
+	const next = !pinned ? others : kept.includes(id) ? kept : [...others, id];
+	try {
+		localStorage.setItem(keyFor(scope), JSON.stringify(next));
+		onlyHere = false;
+	} catch {
+		onlyHere = true;
+	}
+	pinnedDmIdsStore.set(next);
 }
 
 export function togglePinnedDm(channelId: string): void {
 	setPinnedDm(channelId, !isPinnedDm(channelId));
-}
-
-export function clearPinnedDms(): void {
-	pinnedDmIdsStore.set([]);
-}
-
-export function prunePinnedDms(validChannelIds: Iterable<string>): void {
-	const valid = new Set(validChannelIds);
-	pinnedDmIdsStore.update((current) => {
-		const next = current.filter((id) => valid.has(id));
-		return arraysEqual(current, next) ? current : next;
-	});
 }

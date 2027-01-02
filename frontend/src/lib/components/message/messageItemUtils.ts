@@ -1,4 +1,4 @@
-import type { Message } from '$lib/socket';
+import type { FileAttachment, Message } from '$lib/socket';
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { isModelAttachmentFile } from '$lib/modelAttachmentPolicy';
@@ -13,6 +13,17 @@ export function parseAlbumAnnouncement(text?: string): AlbumAnnouncement | null 
 	const sharedMatch = normalized.match(/^Shared \d+ photos in album "(.+?)"/i);
 	if (sharedMatch?.[1]) return { name: sharedMatch[1], kind: 'shared' };
 	return null;
+}
+
+/** What the card of a shared album says: its state in a word, and what can be done with it. */
+export function albumCardWords(
+	t: (key: string, options?: { values: { count: number } }) => string,
+	card: { deleted: boolean; uploading: boolean; count: number }
+): { state: string; help: string } {
+	if (card.deleted) return { state: t('message_content.album_deleted_status'), help: t('message_content.album_deleted_support') };
+	if (card.uploading) return { state: t('message_content.album_uploading_status'), help: t('message_content.album_uploading_support') };
+	if (card.count > 0) return { state: t('message_content.album_items_count', { values: { count: card.count } }), help: t('message_content.album_open_browse') };
+	return { state: t('message_content.album_empty_status'), help: t('message_content.album_empty_support') };
 }
 
 export function isLocalDirectionsMessage(message: Message): boolean {
@@ -86,10 +97,6 @@ export function isModelFile(fileName?: string): boolean {
 	return isModelAttachmentFile(fileName);
 }
 
-export function isBlendFile(fileName?: string): boolean {
-	return Boolean(fileName?.toLowerCase().endsWith('.blend'));
-}
-
 export function isZipFile(fileName?: string): boolean {
 	return Boolean(fileName?.toLowerCase().endsWith('.zip'));
 }
@@ -115,6 +122,36 @@ export function isEncryptedImageAttachment(attachment: {
 	);
 }
 
+/** The name of the cover over one picture or film of a message. */
+export const attachmentCover = (messageId: string, file: { fileUrl?: string }): string => `${messageId}/${file.fileUrl}`;
+
+/** In a covered message each picture and each film has a plate of its own (MediaCover.svelte). Any other file waits with the message. */
+export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
+	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);
+	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
+}
+
+/** Everything a message of files could draw or ask about: its list, and its own file, which may have another name than the same one in the list. */
+export function filesOf<File extends Partial<FileAttachment>>(message: Partial<FileAttachment> & { files?: (File | null | undefined)[] }): Partial<FileAttachment>[] {
+	const files = (message.files ?? []).filter((file): file is File => Boolean(file));
+	return files.length === 0 || (message.fileUrl && (message.fileName || !files.some((file) => file.fileUrl === message.fileUrl))) ? [message, ...files] : files;
+}
+
+/**
+ * The addresses of a message's files that the gate for other servers has to ask about (RemoteMediaGate.svelte),
+ * as `remoteAttachmentUrls` reads them: everything that could be drawn, its own file as well as its list,
+ * whichever of the two is drawn. `waits` says which has a cover of its own that is still closed: the gate would
+ * print its address, and behind its cover it loads nothing. An album draws its files without covers.
+ */
+export function filesToAskFor<File extends Partial<FileAttachment>>(
+	message: Partial<FileAttachment> & { files?: (File | null | undefined)[] },
+	isAlbum: boolean,
+	waits: (file: Partial<FileAttachment>) => boolean
+): { fileUrl?: string; files: (File | null | undefined)[] } {
+	const asks = (file: Partial<FileAttachment> | null | undefined) => isAlbum || !file || !waits(file);
+	return { fileUrl: asks(message) ? message.fileUrl : undefined, files: (message.files ?? []).filter(asks) };
+}
+
 export function getFileIcon(fileName?: string): string {
 	if (!fileName) return '📎';
 	const ext = fileName.toLowerCase().split('.').pop() || '';
@@ -135,7 +172,7 @@ export function getFileIcon(fileName?: string): string {
 /** Short mono label for a file: its extension in capitals ("PDF", "BLEND"), or FILE when it has none. */
 export function fileExtLabel(fileName?: string): string {
 	const ext = fileName?.includes('.') ? fileName.split('.').pop() || '' : '';
-	return /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
+	return /^[a-z0-9]{1,8}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
 }
 
 export function formatFileSize(bytes?: number): string {

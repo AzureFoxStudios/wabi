@@ -19,15 +19,17 @@
 		actions?: Snippet;
 		/** A column beside the thing itself: who made it, what people said about it. */
 		aside?: Snippet;
+		/** On a phone the thing gets most of the height: it has controls of its own under it. */
+		tall?: boolean;
 		children: Snippet;
 	}
-	let { name, facts = [], onclose, actions, aside, children }: Props = $props();
+	let { name, facts = [], onclose, actions, aside, tall = false, children }: Props = $props();
 
 	/** Only a press that starts and ends on the ground closes: a drag that ends there does not. */
 	let pressedGround = false;
 </script>
 
-<div class="viewer" class:viewer--aside={aside} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
+<div class="viewer" class:viewer--aside={aside} class:viewer--tall={aside && tall} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
 	<header class="viewer__bar">
 		<div class="viewer__what">
 			<span class="viewer__name" title={name}>{name}</span>
@@ -124,6 +126,9 @@
 		.viewer--aside {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+		}
+		.viewer--tall {
+			grid-template-rows: auto minmax(0, 1.9fr) minmax(0, 1fr);
 		}
 		.viewer__aside {
 			border-block-start: var(--w-bw) solid var(--w-line);

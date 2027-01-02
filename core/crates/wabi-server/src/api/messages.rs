@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
-use crate::state::AppState;
-use wabidb::engine::wabi_store::WabiStore;
+use crate::{adapter::PAGE_BYTES, state::AppState};
+use wabidb::{engine::wabi_store::WabiStore, projections::messages::MessagePageCursor};
 
 /// Detect every `steam://run/<appid>` deep link in a message's text.
 pub fn find_steam_join_appids(content: &str) -> Vec<u32> {
@@ -142,23 +142,24 @@ pub(super) async fn get_messages(
     // An AI account does not see chat from before the room last opened to it,
     // nor a person what was in a DM before they deleted it.
     let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-    let (mut wdb_messages, more) = match query.after.as_deref() {
-        None => (state.wdb.list_messages_typed(&channel_id, limit).await?, None),
+    let (mut wdb_messages, mut has_more) = match query.after.as_deref() {
+        None => state.wdb.list_messages_within(&channel_id, MessagePageCursor::Latest, limit as usize, PAGE_BYTES).await?,
         Some(after) => {
             let no_such = || AppError::NotFound(NO_SUCH_MESSAGE.into());
             let known = state.wdb.get_message_typed(after).await?;
             if !known.is_some_and(|known| known.channel_id == channel_id && !crate::ai_spaces::is_hidden(cutoff, known.created_at_micros)) {
                 return Err(no_such());
             }
-            let cursor = wabidb::projections::messages::MessagePageCursor::After(after);
-            let page = state.wdb.list_messages_page(&channel_id, cursor, limit as usize).await.map_err(|error| match error {
+            state.wdb.list_messages_within(&channel_id, MessagePageCursor::After(after), limit as usize, PAGE_BYTES).await.map_err(|error| match error {
                 wabidb::error::WabiError::Validation { .. } => no_such(),
                 error => AppError::Wdb(error),
-            })?;
-            (page.0, Some(page.1))
+            })?
         }
     };
+    let found = wdb_messages.len();
     wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+    // What is hidden is older than everything else, so nothing more comes before it.
+    has_more &= query.after.is_some() || wdb_messages.len() == found;
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
         let seen: std::collections::HashSet<u64> =
@@ -183,7 +184,6 @@ pub(super) async fn get_messages(
         }
         messages.push(view);
     }
-    let has_more = more.unwrap_or(messages.len() as u64 >= limit);
     Ok(Json(MessageListResponse { messages, has_more }))
 }
 
@@ -194,6 +194,8 @@ struct SendMessageRequest {
     message_type: Option<String>,
     #[serde(default)]
     is_spoiler: bool,
+    /// The app's own name for this message. Sent again with the same one, it is not posted twice.
+    client_message_id: Option<String>,
 }
 
 async fn send_message(
@@ -218,6 +220,21 @@ async fn send_message(
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.read().await;
+        let carries: Vec<String> = crate::message_content::covered(req.is_spoiler).into_iter().collect();
+        let sent = crate::message_repeats::Sent {
+            user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content, carries: &carries,
+        };
+        let turn = sent.turn(&state).await;
+        // Here already: the first answer once more, and nothing else happens. As in `on_message`.
+        if let Some(known) = sent.known(&state).await? {
+            let encrypted = crate::api::e2ee::is_ciphertext(&req.content);
+            return Ok(Json(MessageResponse {
+                id: known.message_id, channel_id: req.channel_id, user_id: auth.user_id.to_string(), author_is_bot: false,
+                username: auth.username, content: req.content, message_type: req.message_type.unwrap_or_else(|| "text".into()),
+                created_at: known.timestamp, edited_at: None, is_spoiler: req.is_spoiler, encrypted, files: vec![],
+                is_pinned: false, reply_to: None, gif_url: None, emoji_url: None,
+            }));
+        }
         let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
@@ -293,20 +310,23 @@ async fn send_message(
         let _turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
         let sender_id = auth.user_id as u64;
         let sender_username = auth.username;
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
-        let created_at_micros = state.wdb.now_in(&req.channel_id);
+        let mut created_at_micros = state.wdb.now_in(&req.channel_id);
         let is_live = state.wdb.room_is_live(&req.channel_id)?;
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
 
         let message_id = if is_live {
-            format!("live_{}", uuid::Uuid::new_v4())
+            sent.message_id(true)
         } else {
-            state.wdb.send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[]).await?
+            let (message_id, stored_at) = state.wdb.send_message_with_extras(&req.channel_id, sender_id, &req.content, is_spoiler, &[], Default::default(), sent.message_id(false)).await?;
+            created_at_micros = stored_at;
+            message_id
         };
 
         // As the apps get it over the live connection (`on_message`).
@@ -319,6 +339,7 @@ async fn send_message(
         if is_live {
             state.keep_live_message(&req.channel_id, view.clone()).await;
         }
+        drop(turn);
         drop(retention_guard);
 
         // E2EE means no server-side content fan-out. Webhooks, Steam detection,

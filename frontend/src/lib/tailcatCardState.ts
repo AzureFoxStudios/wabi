@@ -4,8 +4,8 @@ export type TailcatCardState =
 
 /**
  * `refusedStatus` is null while nothing failed, the HTTP status when the server refused the
- * question, and 0 when it failed without one. An open tunnel comes first, so a person whose
- * account may no longer use private access keeps the Disconnect button.
+ * question, and 0 when it failed without one. `connected` means that this window goes through the
+ * tunnel, and that comes first: it is true whatever the server answers.
  */
 export function tailcatCardState({ info, desktop, connected, refusedStatus = null }: {
 	info: { enabled: boolean; registered: boolean } | null;

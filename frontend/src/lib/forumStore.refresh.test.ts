@@ -6,7 +6,7 @@ mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://fixture.inva
 mock.module('./api/channelAccess', () => ({ fetchChannel: (_channel: string, url: string, init?: RequestInit) => respond(url, init) }));
 mock.module('./fileLinks/uploadLinkStore', () => ({ signUploadUrl: (url: string) => url }));
 mock.module('./groupAccess', () => ({ groupMembership: { realm: () => {}, onContextChanged: () => () => {}, onRevoked: () => () => {} } }));
-const { createForumWorkspace, withRepliesOf } = await import('./forumStore');
+const { createForumWorkspace, extractForumAttachments, stripForumImageMarkdown, withRepliesOf } = await import('./forumStore');
 
 const row = (id: string, starter = false) => ({ post_id: id, thread_id: 'thread', channel_id: 'forum', author_user_id: 2, title: starter ? 'Title' : '', body: id, is_thread_starter: starter, created_at_micros: 1 });
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -158,4 +158,37 @@ test('the list counts replies: as the server says, and the reader\'s own at once
 	await old.createPost('forum', 'thread', 'mine');
 	expect(get(old.forumThreadsStore)[0].reply_count).toBeUndefined();
 	old.dispose();
+});
+
+test('a picture between hidden marks stays in the text, where it is covered', () => {
+	const body = 'It was ||her ![ring](/uploads/ring.png)||.\n\n![the lake](/uploads/lake.png)\n![||key||](/uploads/key.png)';
+	expect(extractForumAttachments(body).map(({ url, name }) => [url, name])).toEqual([['/uploads/lake.png', 'the lake'], ['/uploads/key.png', '•••']]);
+	expect(stripForumImageMarkdown(body)).toBe('It was ||her ![ring](/uploads/ring.png)||.');
+	const typed = 'See <span class="spoiler">![ring](/uploads/ring.png)</span>';
+	expect(stripForumImageMarkdown(`${typed}\n\n![a](/uploads/a.png)`)).toBe(typed);
+	expect(extractForumAttachments(`${typed}\n\n![a](/uploads/a.png)`).map((a) => a.url)).toEqual(['/uploads/a.png']);
+	expect(stripForumImageMarkdown('![a](/uploads/a.png)\n\nNothing ![b](/uploads/b.png) hidden')).toBe('Nothing  hidden');
+});
+
+test('a picture in the words of a link stays in them', () => {
+	const link = '[![map](https://img.example/a.png)](https://plan.example/)', body = `${link} and [the ![key](/uploads/key.png) room](https://plan.example/b)\n- [ ] ![b](/uploads/b.png)`;
+	expect(extractForumAttachments(body).map(({ url }) => url)).toEqual(['/uploads/b.png']);
+	expect(stripForumImageMarkdown(body)).toBe(`${link} and [the ![key](/uploads/key.png) room](https://plan.example/b)\n- [ ]`);
+});
+
+test('an empty list that failed to load is not a forum without threads', async () => {
+	respond = () => json({}, 503);
+	const w = createForumWorkspace(), loaded = () => get(w.forumThreadsLoadedStore);
+	await w.loadThreads('forum');
+	// Whoever closes the error has not loaded anything by that.
+	w.forumErrorStore.set(null);
+	expect(loaded()).toBe(false);
+	threads = [];
+	respond = serve;
+	await w.refresh('forum');
+	expect(loaded()).toBe(true);
+	await w.loadThreads('other');
+	expect(loaded()).toBe(true);
+	w.dispose();
+	expect(loaded()).toBe(false);
 });

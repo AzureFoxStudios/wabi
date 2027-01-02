@@ -37,10 +37,15 @@ use wabidb::{
 
 pub const MESSAGE_PREFIX: &str = "wabi-e2ee-v1:";
 const MAX_DEVICES_PER_USER: usize = 8;
-const MAX_KEY_FIELD: usize = 4096;
-const MAX_WRAPPED_KEY: usize = 8192;
+/// Every field has the length of its kind of key (`frontend/src/lib/e2ee.ts`): 88 characters the
+/// longest. This leaves room for another kind. What is stored already is never measured.
+const MAX_KEY_FIELD: usize = 256;
+const MAX_SALT: usize = 128;
+/// Everybody who sends a message reads this list, and a removed device stays in it, because its
+/// key still checks old messages.
+const NEW_DEVICES_AN_HOUR: usize = 20;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceBundle {
     pub user_id: i64,
@@ -53,7 +58,7 @@ pub struct DeviceBundle {
     pub revoked_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WrappedRoomKey {
     pub recipient_user_id: i64,
@@ -66,7 +71,7 @@ pub struct WrappedRoomKey {
     pub signature: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomState {
     pub channel_id: String,
@@ -86,7 +91,7 @@ enum NewRoomMode {
     ServerReadable,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewRoomPolicy {
     mode: NewRoomMode,
@@ -484,6 +489,7 @@ async fn register_device(
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
     let now = chrono::Utc::now().to_rfc3339();
+    let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
     let mine = BTreeSet::from([auth.user_id]);
     let device = mutate_data(&state, "register_encryption_device", auth.user_id, None, &mine, |data| {
         if let Some(existing) = data.devices.iter_mut().find(|d| d.user_id == auth.user_id && d.device_id == input.device_id) {
@@ -494,12 +500,20 @@ async fn register_device(
                 return Err(AppError::Conflict("This device identity was revoked and cannot be silently restored. Create a new device identity.".into()));
             }
             existing.label = clean_label(input.label.clone());
-            existing.last_seen_at = now.clone();
+            // To the hour is enough: an app says this at every start, and each change is saved.
+            if chrono::DateTime::parse_from_rfc3339(&existing.last_seen_at).map_or(true, |at| at < hour_ago) {
+                existing.last_seen_at = now.clone();
+            }
             return Ok(existing.clone());
         }
         let active_count = data.devices.iter().filter(|d| d.user_id == auth.user_id && d.revoked_at.is_none()).count();
         if active_count >= MAX_DEVICES_PER_USER {
             return Err(AppError::BadRequest(format!("E2EE devices are limited to {MAX_DEVICES_PER_USER} active devices per account")));
+        }
+        let new = data.devices.iter().filter(|d| d.user_id == auth.user_id
+            && chrono::DateTime::parse_from_rfc3339(&d.created_at).is_ok_and(|at| at > hour_ago)).count();
+        if new >= NEW_DEVICES_AN_HOUR {
+            return Err(AppError::BadRequest(format!("An account can add {NEW_DEVICES_AN_HOUR} E2EE devices in an hour. Wait a while, then try again")));
         }
         let bundle = DeviceBundle {
             user_id: auth.user_id,
@@ -753,10 +767,16 @@ fn validate_wrapped_key(envelope: &WrappedRoomKey, sender_device_id: &str) -> bo
         && valid_device_id(&envelope.recipient_device_id)
         && valid_device_id(&envelope.sender_device_id)
         && valid_key(&envelope.ephemeral_public_key)
-        && !envelope.salt.is_empty() && envelope.salt.len() <= MAX_KEY_FIELD
-        && !envelope.iv.is_empty() && envelope.iv.len() <= MAX_KEY_FIELD
-        && !envelope.ciphertext.is_empty() && envelope.ciphertext.len() <= MAX_WRAPPED_KEY
+        && !envelope.salt.is_empty() && envelope.salt.len() <= MAX_SALT
+        && !envelope.iv.is_empty() && envelope.iv.len() <= MAX_SALT
+        && !envelope.ciphertext.is_empty() && envelope.ciphertext.len() <= MAX_KEY_FIELD
         && !envelope.signature.is_empty() && envelope.signature.len() <= MAX_KEY_FIELD
+}
+
+/// What the keys take in the registry.
+fn stored_bytes(envelopes: &[WrappedRoomKey]) -> usize {
+    envelopes.iter().map(|envelope| 300 + envelope.recipient_device_id.len() + envelope.ephemeral_public_key.len() + envelope.salt.len()
+        + envelope.iv.len() + envelope.ciphertext.len() + envelope.sender_device_id.len() + envelope.signature.len()).sum()
 }
 
 async fn set_room(
@@ -783,6 +803,7 @@ async fn set_room(
     if requested_revision != current_revision {
         return Err(AppError::Conflict("Conversation membership changed. Refresh participants and rekey before sending encrypted messages.".into()));
     }
+    crate::writing_limits::admit_keys(&state, auth.user_id, stored_bytes(&input.envelopes)).await?;
     let now = chrono::Utc::now().to_rfc3339();
     let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
     let room = mutate_data(&state, "set_room_keys", auth.user_id, Some(&channel_id), &people, |data| {
@@ -818,6 +839,8 @@ async fn set_room(
             None if !rekey && input.epoch != 1 => return Err(AppError::BadRequest("The first E2EE epoch must be 1".into())),
             _ => {}
         }
+        let before = data.rooms.get(&channel_id).map_or(0, |room| stored_bytes(&room.envelopes));
+        crate::writing_limits::admit_more_keys(&state, auth.user_id, stored_bytes(&input.envelopes).saturating_sub(before))?;
         let enabled_at = data.rooms.get(&channel_id).map(|r| r.enabled_at.clone()).unwrap_or_else(|| now.clone());
         let next = RoomState {
             channel_id: channel_id.to_string(),
@@ -976,13 +999,9 @@ pub async fn admit_album_write<'a>(
 /// server does not record who added it to a conversation. So in a new room
 /// that a participant switched to server-readable, a bot may post only once
 /// every current human member has made that choice themselves; while the room
-/// is pending or encrypted, never. Call under `retention_policy_lock`, with
-/// the bot's admitted credential, whose registry snapshot classifies members.
-pub(crate) async fn require_bot_post_allowed(
-    state: &AppState,
-    credential: &crate::auth_extractor::CurrentAuthorizationGuard,
-    channel_id: &str,
-) -> Result<()> {
+/// is pending or encrypted, never. That goes for its files too. Call under
+/// `retention_policy_lock`; it waits for no key (`BotRegistry::is_bot`).
+pub(crate) async fn require_bot_post_allowed(state: &AppState, channel_id: &str) -> Result<()> {
     let data = read_room(state, channel_id)?;
     if data.rooms.get(channel_id).is_some_and(|room| room.enabled)
         || data.new_room_policies.get(channel_id).is_some_and(|policy| policy.mode == NewRoomMode::PendingEncryption)
@@ -994,7 +1013,7 @@ pub(crate) async fn require_bot_post_allowed(
     let Some(policy) = data.new_room_policies.get(channel_id) else { return Ok(()) };
     for member in state.wdb.list_channel_members(channel_id).await? {
         let Ok(user_id) = i64::try_from(member.user_id) else { continue };
-        if !credential.is_bot_user(state, member.user_id).await && !policy.consenting_user_ids.contains(&user_id) {
+        if !state.bot_registry.is_bot(member.user_id).await && !policy.consenting_user_ids.contains(&user_id) {
             return Err(AppError::BadRequest(
                 "Bots can post in this conversation only after every member has confirmed server-readable messages on their own device.".into(),
             ));

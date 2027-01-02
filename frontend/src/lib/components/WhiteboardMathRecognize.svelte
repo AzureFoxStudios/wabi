@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { renderToString } from 'katex';
+	import 'katex/dist/katex.min.css';
 	import { formatConfidence } from '$lib/whiteboard/recognitionUi';
 
 	interface Props {

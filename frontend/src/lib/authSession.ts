@@ -68,6 +68,19 @@ export function authSessionGeneration(serverUrl?: string | null): number {
 	return sessionGenerations.get(resolveServerScope(serverUrl)) ?? 0;
 }
 
+/** The servers whose key each access token is that this window has held. A community with several addresses has one for all. */
+const serversOfKey = new Map<string, Set<string>>();
+function noteKey(token: string | null, scope: string): string | null {
+	if (token) (serversOfKey.get(token) ?? serversOfKey.set(token, new Set()).get(token)!).add(scope);
+	return token;
+}
+
+/** This access token came from another server than the one the address belongs to, so it must not go there. */
+export function isKeyOfAnotherServer(token: string, url: string): boolean {
+	const servers = serversOfKey.get(token);
+	return servers !== undefined && ![...servers].some((server) => url === server || url.startsWith(`${server}/`));
+}
+
 /** What this app may read of its own access token. It proves nothing; only the server checks it. */
 function tokenClaims(token: string | null): { jti?: unknown; sub?: unknown; username?: unknown; is_guest?: unknown } | null {
 	try {
@@ -85,6 +98,16 @@ function tokenClaims(token: string | null): { jti?: unknown; sub?: unknown; user
  */
 export function currentSignInId(serverUrl?: string | null): string | null {
 	return signInIdOf(tokenClaims(getAuthToken(serverUrl)));
+}
+
+/** The sign-in of a guest: an account for this visit only. */
+export const isGuestToken = (token: string | null): boolean => tokenClaims(token)?.is_guest === true;
+
+/** Where something is kept that belongs to one account on this window's server. Null for guests and without a sign-in. */
+export function keyOfAccount(name: string, token: string | null | undefined = getAuthToken()): string | null {
+	const claims = tokenClaims(token ?? null);
+	const account = claims?.is_guest === true ? NaN : Number(claims?.sub);
+	return Number.isInteger(account) && account > 0 ? `${name}:${resolveServerScope()}|${account}` : null;
 }
 
 function signInIdOf(claims: { jti?: unknown } | null): string | null {
@@ -118,6 +141,11 @@ export function browserRemembersSignIn(serverUrl?: string | null): boolean {
 	return browser && Boolean(normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl))));
 }
 
+/** This window's sign-in is still there after the browser or the app was closed. */
+export function signInIsRemembered(serverUrl?: string | null): boolean {
+	return nativeRememberedScopes.has(resolveServerScope(serverUrl)) || ownRememberedToken(serverUrl) !== null;
+}
+
 /** Set in a tab that signed out while the browser remembers somebody else: it must not become them. */
 function signedOutHereKey(serverUrl?: string | null): string {
 	return scopedKey(SESSION_SIGNED_OUT_KEY_PREFIX, resolveServerScope(serverUrl));
@@ -143,6 +171,11 @@ export function adoptIdentityFromToken(serverUrl?: string | null): void {
 export function onAuthSessionCleared(listener: (server: string, signIn: string | null | undefined) => void): () => void {
 	sessionClearListeners.add(listener);
 	return () => { sessionClearListeners.delete(listener); };
+}
+
+/** The same, for a sign-out of this window's own server. Another window's server is not its business. */
+export function onSignedOutHere(listener: () => void): () => void {
+	return onAuthSessionCleared((server) => { if (server === resolveServerScope()) listener(); });
 }
 
 function normalizeSecret(value: string | null | undefined): string | null {
@@ -303,7 +336,7 @@ export function getAuthToken(serverUrl?: string | null): string | null {
 	if (!browser) return null;
 	const scope = resolveServerScope(serverUrl);
 	const sessionToken = normalizeSecret(safeSessionGet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, scope)));
-	if (sessionToken) return sessionToken;
+	if (sessionToken) return noteKey(sessionToken, scope);
 
 	// Browser/PWA remember-me remains web storage. Installed Tauri clients are
 	// hydrated from the OS credential store by hooks.client.ts before page
@@ -312,15 +345,16 @@ export function getAuthToken(serverUrl?: string | null): string | null {
 	const persistedToken = ownRememberedToken(scope);
 	if (persistedToken) {
 		safeSessionSet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, scope), persistedToken);
-		return persistedToken;
+		return noteKey(persistedToken, scope);
 	}
 	return null;
 }
 
 export function setAuthToken(token: string | null | undefined, serverUrl?: string | null): void {
 	if (!browser) return;
-	const normalized = normalizeSecret(token);
-	safeSessionSet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, resolveServerScope(serverUrl)), normalized);
+	const scope = resolveServerScope(serverUrl);
+	const normalized = noteKey(normalizeSecret(token), scope);
+	safeSessionSet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, scope), normalized);
 	if (normalized) safeSessionSet(signedOutHereKey(serverUrl), null);
 	safeLocalSet(LEGACY_AUTH_TOKEN_KEY, null);
 }

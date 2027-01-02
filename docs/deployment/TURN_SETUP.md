@@ -490,7 +490,7 @@ docker compose --profile turn up -d coturn
 Normal `docker compose up -d` does not select the profile. Apply server
 environment changes using the normal stopped-writer/backup/recreate procedure,
 including both WabiDB locks; see the
-[update runbook](TIM_IYOKU_UPDATE_RUNBOOK.md). A container restart alone does not
+[update runbook](https://github.com/AzureFoxStudios/wabi/blob/docs-archive/docs/deployment/TIM_IYOKU_UPDATE_RUNBOOK.md). A container restart alone does not
 reload Compose environment values. Preserve live data and custom mounts.
 
 The entrypoint requires an explicit IP and nonempty scalar secret; it does not

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { WabidbMediaRelay } from './wabidbMediaRelay';
 
@@ -63,6 +63,16 @@ describe('relay streaming media integration', () => {
 		f.relay.stop();
 		expect(f.workers[0].terminated).toBe(true);
 	}, 500);
+	test('the sound of the page is woken when it stands still, also after a phone call on an iPhone', async () => {
+		for (const [state, tries] of [['running', 0], ['suspended', 1], ['interrupted', 1]] as const) {
+			const f = await fixture();
+			let woken = 0;
+			Object.assign((f.relay as any).audioContext, { state, resume: async () => { woken++; } });
+			(f.relay as any).maybeResumeAudioContext();
+			expect([state, woken]).toEqual([state, tries]);
+			f.relay.stop();
+		}
+	});
 	test('header-only input is not a timeout; all nine PCM outputs reach playback in order', async () => {
 		const f = await fixture();
 		f.page();
@@ -122,6 +132,49 @@ describe('relay streaming media integration', () => {
 		render();
 		expect(f.readyUsers).toHaveLength(2);
 	});
+	test('says whose voice comes out of here: silence changes nothing, but a room that is gone and pieces that nobody hears do', async () => {
+		const f = await fixture(), hears = (early = false) => f.relay.hears('user-2', early), later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+		const met: string[] = [], here = (userId: string) => f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId, senderSocket: 'remote', kind: 'video', seq: 0, payload: '', ended: true, here: 'yes' });
+		Object.assign(f.relay, { onPersonHeard: (user: string) => met.push(user) }); // as in a group
+		expect([hears(), hears(true), f.relay.has('user-2'), f.relay.silent('user-2')]).toEqual([false, false, false, true]);
+		here('2');
+		expect([hears(), hears(true), f.relay.has('user-2'), f.relay.silent('user-2')]).toEqual([false, true, true, false]);
+		f.page(); f.workers[0].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		const render = () => f.worklets[0].port.onmessage({ data: { type: 'rendered', samples: 24000 } });
+		render();
+		expect([hears(), f.relay.hears('3'), f.relay.has('user-2')]).toEqual([true, false, true]);
+		later(60_000);
+		expect(hears()).toBe(true);
+		await f.relay.setRoomReady(false);
+		expect([hears(), hears(true)]).toEqual([false, false]);
+		await f.relay.setRoomReady(true);
+		expect(hears()).toBe(true);
+		f.page('remote', false, false);
+		later(1_900);
+		expect(hears()).toBe(true);
+		later(200);
+		expect([hears(), hears(true)]).toEqual([false, false]);
+		render();
+		expect(hears()).toBe(true);
+
+		// Gone, and back again.
+		expect(f.relay.silent('user-2')).toBe(false);
+		later(2_500);
+		expect(f.relay.silent('user-2')).toBe(true);
+		f.relay.forget('2');
+		expect([hears(), hears(true), f.relay.has('user-2')]).toEqual([false, false, false]);
+		here('2'); here('2');
+		expect([hears(), hears(true), met]).toEqual([false, true, ['user-2', 'user-2']]);
+		// However soon that was: what came out of here before proves nothing, half a second of the new sound does.
+		f.page('remote-again'); f.workers[1].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		f.worklets[1].port.onmessage({ data: { type: 'rendered', samples: 23999 } });
+		expect([hears(), f.readyUsers, f.unavailable]).toEqual([false, ['user-2', 'user-2'], ['user-2', 'user-2']]);
+		f.worklets[1].port.onmessage({ data: { type: 'rendered', samples: 1 } });
+		expect([hears(), f.readyUsers]).toEqual([true, ['user-2', 'user-2', 'user-2']]);
+		setSystemTime();
+	});
 	test('encoder restart and teardown invalidate late worker output', async () => {
 		const f = await fixture();
 		f.page();
@@ -136,6 +189,33 @@ describe('relay streaming media integration', () => {
 		await tick();
 		expect(f.worklets).toHaveLength(0);
 		expect(f.socket.listenerCount('wabidb-media')).toBe(0);
+	});
+	test('the player of a voice ends with the call, and that of an earlier connection when the same person is back over a new one', async () => {
+		const f = await fixture(), later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+		const plays = async (decoder: any) => { decoder.onmessage({ data: [new Float32Array(960)] }); await tick(); };
+		const speaks = async (socketId: string, screen = false, userId = '2') => { f.page(socketId, screen, true, userId); await plays(f.workers.at(-1)); };
+		const over = () => f.worklets.map(({ messages }) => messages.some(({ type }: any) => type === 'end'));
+		await speaks('first'); await speaks('first', true); await speaks('cat', false, '3');
+		later(59_000);
+		await speaks('second');
+		expect(over()).toEqual([false, false, false, false]);
+		later(2_000);
+		await speaks('third');
+		// Not the sound of a screen, which can rest for longer, and nobody else's: they may only be muted.
+		expect(over()).toEqual([true, false, false, false, false]);
+
+		// It goes on after all, and without a header: this person was deafened all the time, and got nothing of it.
+		const [first] = f.workers, decoded = () => first.messages.filter(({ command }: any) => command === 'decode').length, before = decoded();
+		f.page('first', false, false);
+		await plays(first);
+		expect([decoded() - before, over()]).toEqual([1, [true, false, false, false, false, false]]);
+
+		// Somebody whose connection breaks again and again leaves three decoders behind at most, beside the one that is heard.
+		for (const again of ['4', '5', '6', '7']) { later(61_000); await speaks(again); }
+		expect(f.workers.filter(({ terminated }) => terminated)).toHaveLength(f.workers.length - (1 + 3) - 2);
+		f.relay.stop();
+		expect([over().every(Boolean), f.workers.every(({ terminated }) => terminated)]).toEqual([true, true]);
+		setSystemTime();
 	});
 	test('a voice that goes on in another shape keeps its decoder and what is still to be heard', async () => {
 		const f = await fixture();

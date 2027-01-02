@@ -71,7 +71,7 @@ export function parseState(raw: unknown, identity: string): WorkspaceState {
 	if (!raw || typeof raw !== 'object') throw new Error('Invalid local workspace state. It was not overwritten.');
 	const input = raw as Record<string, unknown>;
 	if (input.version !== 1 || input.identity !== identity) {
-		throw new Error('This folder belongs to a different account, server, or project. Choose another folder.');
+		throw new Error('This folder is linked to another project or account. Wabi left it as it is, with everything you changed in it.');
 	}
 	const result = emptyState(identity);
 	for (const name of ['baselines', 'staged'] as const) {
@@ -88,6 +88,17 @@ export function parseState(raw: unknown, identity: string): WorkspaceState {
 		}
 	}
 	return result;
+}
+
+/**
+ * Is a project at another address the one this folder knows? Its index has the version of every
+ * file it last saw there, and whoever answers now has to have the same ones.
+ */
+export function sameFiles(state: WorkspaceState, remote: RemoteFile[]): { known: number; same: number; verdict: 'same' | 'unknown' | 'other' } {
+	const there = new Map(remote.map((file) => [file.path, file.etag]));
+	const known = Object.entries(state.baselines).filter(([, seen]) => seen.remoteEtag !== null);
+	const same = known.filter(([path, seen]) => there.get(path) === seen.remoteEtag).length;
+	return { known: known.length, same, verdict: !known.length ? 'unknown' : same * 2 >= known.length ? 'same' : 'other' };
 }
 
 function indexFiles<T extends { path: string }>(files: T[], ignore: string): Map<string, T> {

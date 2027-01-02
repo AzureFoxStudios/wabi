@@ -20,11 +20,16 @@
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { brandConfig } from '$lib/branding';
+	import { parseInvitation } from '$lib/hostInvites';
+	import { serverMeantBy } from '$lib/serverAddress';
+	import { normalizeServerUrl, schemeFor } from '$lib/serverUrl';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { layoutStore } from '$lib/layoutStore';
+	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -118,6 +123,11 @@
 	// Shortcuts stay closed until asked for: the switcher's job is choosing a server.
 	let utilityPanelExpanded = false;
 	let addServerExpanded = false;
+	let askingServer = false;
+	/** Grows with each question to a server and whenever the form changes: an answer that comes later belongs to nobody. */
+	let question = 0;
+	/** What is wrong with what was typed, as a line of the word files. */
+	let addressProblem = '';
 	let addServerInput: HTMLInputElement | null = null;
 	let addServerPanel: HTMLElement | null = null;
 	let addServerButton: HTMLButtonElement | null = null;
@@ -226,6 +236,7 @@
 	}
 
 	function editorKeydown(event: KeyboardEvent, save: () => void, cancel: () => void): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			save();
@@ -263,10 +274,58 @@
 		stopEditingFolder();
 	}
 
-	function handleOpenManualServer(): void {
-		const nextUrl = manualServerUrl.trim();
-		if (!nextUrl) return;
-		openUnsavedServer(nextUrl);
+	function refuseAddress(problem: string): void {
+		addressProblem = problem;
+		addServerInput?.focus();
+	}
+
+	/** The link, when it is a whole invitation. Typed without "https://" it has http only where an invitation may: in one's own network. */
+	function wholeInvitation(given: string): string | null {
+		for (const link of /^https?:\/\//i.test(given) ? [given] : [`${schemeFor(given)}://${given}`, `https://${given}`]) {
+			try {
+				parseInvitation(link);
+				return link;
+			} catch {
+				// Not the whole link, or not with this beginning.
+			}
+		}
+		return null;
+	}
+
+	function openInvitation(link: string): void {
+		// In a browser an invitation opens on the page of its own server.
+		const to = new URL(isTauriRuntime() ? `/join#ticket=${encodeURIComponent(link)}` : link, window.location.href).href;
+		const samePage = to.split('#')[0] === window.location.href.split('#')[0];
+		window.location.assign(to);
+		// From one invitation to another only the part behind "#" changes. That loads nothing, and the page reads it when it loads.
+		if (samePage) window.location.reload();
+	}
+
+	async function handleOpenManualServer(): Promise<void> {
+		if (askingServer) return;
+		const given = manualServerUrl.trim();
+		// Every Wabi has its page for invitations there, so this is one, or what is left of one.
+		if (/^[^?#]*\/join\/?(?:[?#]|$)/i.test(given)) {
+			const link = wholeInvitation(given);
+			if (link) openInvitation(link);
+			else refuseAddress('join_page.problem_link');
+			return;
+		}
+		const typed = normalizeServerUrl(given);
+		if (!typed) {
+			refuseAddress('opening_page.problem_address');
+			return;
+		}
+		const mine = ++question;
+		askingServer = true;
+		const server = await serverMeantBy(typed);
+		if (mine !== question) return;
+		askingServer = false;
+		if (!server) {
+			refuseAddress(typed.startsWith('http:') ? 'join_page.problem_unreachable_home' : 'join_page.problem_unreachable');
+			return;
+		}
+		openUnsavedServer(server);
 		manualServerUrl = '';
 		addServerExpanded = false;
 	}
@@ -278,8 +337,16 @@
 		addServerInput?.focus();
 	}
 
+	/** What was typed changed, or the form closes. */
+	function forgetQuestion(): void {
+		question += 1;
+		askingServer = false;
+		addressProblem = '';
+	}
+
 	async function closeAddServerPanel(): Promise<void> {
 		addServerExpanded = false;
+		forgetQuestion();
 		manualServerUrl = '';
 		await tick();
 		addServerButton?.focus();
@@ -331,20 +398,20 @@
 		expandedFolderIds = next;
 	}
 
-	function isFolderExpanded(folderId: string): boolean {
-		return !mobile || expandedFolderIds.has(folderId);
+	function isFolderExpanded(folderId: string, phone = mobile, openIds = expandedFolderIds): boolean {
+		return !phone || openIds.has(folderId);
 	}
 
-	function shouldRenderGroupMembers(item: SavedServerRailItem): boolean {
-		return item.kind !== 'folder' || isFolderExpanded(item.folder.id);
+	function shouldRenderGroupMembers(item: SavedServerRailItem, phone = mobile, openIds = expandedFolderIds): boolean {
+		return item.kind !== 'folder' || isFolderExpanded(item.folder.id, phone, openIds);
 	}
 
 	function avatarText(server: SavedServerView): string {
 		return server.effectiveName.charAt(0).toUpperCase();
 	}
 
-	function getServerFollowUnreadCount(serverUrl: string): number {
-		return $followUnreadCountsByServer[serverUrl] || 0;
+	function getServerFollowUnreadCount(serverUrl: string, counts: Record<string, number> = $followUnreadCountsByServer): number {
+		return counts[serverUrl] || 0;
 	}
 
 	function cancelMobileMove(): void {
@@ -674,36 +741,36 @@
 		cancelMobileMove();
 	}
 
-	function isMovingServer(url: string): boolean {
-		return mobileMove?.kind === 'server' && mobileMove.serverUrl === url;
+	function isMovingServer(url: string, move = mobileMove): boolean {
+		return move?.kind === 'server' && move.serverUrl === url;
 	}
 
-	function isMovingFolder(itemId: string): boolean {
-		return mobileMove?.kind === 'folder' && mobileMove.itemId === itemId;
+	function isMovingFolder(itemId: string, move = mobileMove): boolean {
+		return move?.kind === 'folder' && move.itemId === itemId;
 	}
 
-	function isGroupPreview(itemId: string, position: 'before' | 'after'): boolean {
+	function isGroupPreview(itemId: string, position: 'before' | 'after', preview = mobileDropPreview): boolean {
 		return (
-			mobileDropPreview?.kind === 'group-position' &&
-			mobileDropPreview.itemId === itemId &&
-			mobileDropPreview.position === position
+			preview?.kind === 'group-position' &&
+			preview.itemId === itemId &&
+			preview.position === position
 		);
 	}
 
-	function isJoinFolderPreview(itemId: string): boolean {
-		return mobileDropPreview?.kind === 'join-folder' && mobileDropPreview.itemId === itemId;
+	function isJoinFolderPreview(itemId: string, preview = mobileDropPreview): boolean {
+		return preview?.kind === 'join-folder' && preview.itemId === itemId;
 	}
 
-	function isRowPreview(serverUrl: string, position: 'before' | 'after'): boolean {
+	function isRowPreview(serverUrl: string, position: 'before' | 'after', preview = mobileDropPreview): boolean {
 		return (
-			mobileDropPreview?.kind === 'row-position' &&
-			mobileDropPreview.serverUrl === serverUrl &&
-			mobileDropPreview.position === position
+			preview?.kind === 'row-position' &&
+			preview.serverUrl === serverUrl &&
+			preview.position === position
 		);
 	}
 
-	function isMakeFolderPreview(serverUrl: string): boolean {
-		return mobileDropPreview?.kind === 'make-folder' && mobileDropPreview.serverUrl === serverUrl;
+	function isMakeFolderPreview(serverUrl: string, preview = mobileDropPreview): boolean {
+		return preview?.kind === 'make-folder' && preview.serverUrl === serverUrl;
 	}
 
 	$: if (mobile && !mobileFolderStateInitialized) {
@@ -739,6 +806,7 @@
 	});
 
 	onDestroy(() => {
+		question += 1;
 		if (mobile || typeof document === 'undefined') return;
 		// Back to the "Switch server" button (or whatever opened it), unless focus already moved on.
 		const active = document.activeElement;
@@ -818,10 +886,10 @@
 					<div
 						class="switcher-group"
 						class:in-folder={item.kind === 'folder'}
-						class:move-selected={isMovingFolder(item.id)}
-						class:drop-before={mobile && isGroupPreview(item.id, 'before')}
-						class:drop-after={mobile && isGroupPreview(item.id, 'after')}
-						class:drop-join={mobile && isJoinFolderPreview(item.id)}
+						class:move-selected={isMovingFolder(item.id, mobileMove)}
+						class:drop-before={mobile && isGroupPreview(item.id, 'before', mobileDropPreview)}
+						class:drop-after={mobile && isGroupPreview(item.id, 'after', mobileDropPreview)}
+						class:drop-join={mobile && isJoinFolderPreview(item.id, mobileDropPreview)}
 						data-drop-group-id={mobile ? item.id : undefined}
 						data-drop-group-kind={mobile ? item.kind : undefined}
 						data-drop-group-folder-id={mobile && item.kind === 'folder' ? item.folder.id : undefined}
@@ -833,7 +901,7 @@
 									<button
 										type="button"
 										class="switcher-folder-toggle"
-										aria-expanded={isFolderExpanded(item.folder.id)}
+										aria-expanded={isFolderExpanded(item.folder.id, mobile, expandedFolderIds)}
 										use:longpress={{ duration: 430, cancelOnMove: 18, onLongPress: (event) => startMobileFolderMove(item, event) }}
 										on:click={() => handleFolderHeaderTap(item.folder.id)}
 									>
@@ -893,18 +961,18 @@
 							</div>
 						{/if}
 
-						{#if shouldRenderGroupMembers(item)}
+						{#if shouldRenderGroupMembers(item, mobile, expandedFolderIds)}
 							<div class="switcher-rows">
 								{#each groupMembers(item) as server (server.url)}
-									{@const unread = getServerFollowUnreadCount(server.url)}
+									{@const unread = getServerFollowUnreadCount(server.url, $followUnreadCountsByServer)}
 									<div
 										class="switcher-row"
 										class:active={server.isActive}
 										class:editing={editingUrl === server.url}
-										class:move-selected={isMovingServer(server.url)}
-										class:drop-before={mobile && isRowPreview(server.url, 'before')}
-										class:drop-after={mobile && isRowPreview(server.url, 'after')}
-										class:drop-make-folder={mobile && isMakeFolderPreview(server.url)}
+										class:move-selected={isMovingServer(server.url, mobileMove)}
+										class:drop-before={mobile && isRowPreview(server.url, 'before', mobileDropPreview)}
+										class:drop-after={mobile && isRowPreview(server.url, 'after', mobileDropPreview)}
+										class:drop-make-folder={mobile && isMakeFolderPreview(server.url, mobileDropPreview)}
 										data-drop-row-url={mobile ? server.url : undefined}
 										data-drop-row-item-id={mobile ? item.id : undefined}
 										data-drop-row-item-kind={mobile ? item.kind : undefined}
@@ -925,6 +993,7 @@
 													<img
 														src={server.effectiveIconUrl}
 														alt=""
+														use:inkLogo
 														on:error={() => markImageBroken(server.effectiveIconUrl)}
 													/>
 												{:else if server.useNeutralBranding}
@@ -987,7 +1056,7 @@
 
 										{#if mobile && mobileMove?.kind === 'server' && !mobileDragState}
 											<div class="switcher-move-targets switcher-move-targets--row">
-												{#if isMovingServer(server.url)}
+												{#if isMovingServer(server.url, mobileMove)}
 													<span class="w-tag">{$_('switcher.moving_tag')}</span>
 												{:else}
 													<button type="button" class="w-btn w-btn--sm" on:click={() => moveMobileServerRelativeToServer(server, item, 'before')}>{$_('lore_history.before')}</button>
@@ -1046,6 +1115,9 @@
 						bind:this={addServerInput}
 						bind:value={manualServerUrl}
 						placeholder="{brandConfig.domain} {$_('switcher.or')} https://staging.example.com"
+						aria-invalid={!!addressProblem || undefined}
+						aria-describedby="{addInputId}-foot"
+						on:input={forgetQuestion}
 						on:keydown={(event) => {
 							if (event.key === 'Escape') {
 								event.preventDefault();
@@ -1054,10 +1126,13 @@
 							}
 						}}
 					/>
-					<p class="switcher-add-hint">{$_('switcher.add_hint')}</p>
+					<p class="switcher-add-hint" id="{addInputId}-foot">
+						{#if addressProblem}<span class="w-field-error" role="alert"><Icon name="alert" />{$_(addressProblem, { values: { example: 'wabi.example.org' } })}</span>
+						{:else}{$_('switcher.add_hint')}{/if}
+					</p>
 					<div class="switcher-editor-actions">
 						<button type="button" class="w-btn w-btn--quiet" on:click={() => void closeAddServerPanel()}>{$_('common.cancel')}</button>
-						<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim()}>{$_('switcher.open_server')}</button>
+						<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim() || askingServer}>{$_(askingServer ? 'connection_badge.connecting' : 'switcher.open_server')}</button>
 					</div>
 				</form>
 			{:else}

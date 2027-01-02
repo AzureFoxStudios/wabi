@@ -60,6 +60,24 @@ try {
 	assert.equal(await cell(page, 'F2').innerText().then((text) => text.trim()), '');
 	console.log('- copy, paste and clicks inside a cell stay in its text');
 
+	// ---- A list typed the way everybody types one ----
+	await file('Party', { A9: 'end' });
+	const active = async (page, name) => { await page.waitForTimeout(150); return cell(page, name).evaluate((node) => node.classList.contains('active')); };
+	const typed = async (rows) => { for (const row of rows) { for (const [i, text] of row.entries()) { await page.keyboard.type(text); await page.keyboard.press(i < row.length - 1 ? 'Tab' : 'Enter'); } } };
+	await choose(page, 'B2'); await typed([['Who', 'Chips', 'Cola'], ['Mia', '3', '1'], ['Noi', '2', '4']]);
+	for (const [name, text] of Object.entries({ B2: 'Who', C2: 'Chips', D2: 'Cola', B3: 'Mia', C3: '3', D3: '1', B4: 'Noi', C4: '2', D4: '4' })) await shows(page, name, text);
+	assert(await active(page, 'B5'), 'Enter goes back under the cell where the Tabs began');
+	await app.picture(page, 'typed-list');
+	// A click or an arrow forgets where they began.
+	await page.keyboard.type('Lek'); await page.keyboard.press('Tab'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
+	assert(await active(page, 'D6'), 'after an arrow key, Enter goes straight down');
+	await choose(page, 'B6'); await page.keyboard.press('Tab'); await cell(page, 'C6').click(); await page.keyboard.press('Enter');
+	assert(await active(page, 'C7'), 'after a click, Enter goes straight down');
+	// In the last row there is no next one, so the cursor stays where it is and not on the name just typed.
+	await choose(page, 'B100'); await typed([['Mia', '3']]);
+	assert(await active(page, 'C100'), 'Enter in the last row stays there');
+	console.log('- a list typed with Tab and Enter keeps its columns');
+
 	// ---- Rows somebody sorted for themselves ----
 	const list = { A1: 'Mia', B1: '30', A2: 'Noi', B2: '10', A3: 'Lek', B3: '40', A4: 'Ana', B4: '20' };
 	await file('Points', list);

@@ -17,7 +17,7 @@ on:
       - 'frontend/src/lib/apiRequest.ts'
       - 'frontend/src/lib/presenceIdentity.ts'
       - 'frontend/src/lib/serverUrl.ts'
-      - 'frontend/src/routes/+page.svelte'
+      - 'frontend/src/routes/(app)/\+page.svelte' # a plain + means "one or more of the letter before" here
       - 'frontend/src/styles/components/payment-sheet.css'
       - 'frontend/scripts/payments-*.mjs'
       - 'frontend/test/payment*.ts'

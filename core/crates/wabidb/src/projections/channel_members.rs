@@ -207,8 +207,8 @@ pub(crate) fn remove_user(
     commit_seq: u64,
 ) -> Result<()> {
     let revision = commit_seq.to_le_bytes();
-    state.write(|conn| {
-        let mut rows = Vec::new();
+    let mut rows = Vec::new();
+    state.read(|conn| {
         rows::scan_members_of_user(conn, user_id, |key, value| {
             if let Some(record) = readable("channel_members", key, decode_record(value)) {
                 if record.user_id == user_id {
@@ -216,13 +216,13 @@ pub(crate) fn remove_user(
                 }
             }
             Ok(true)
-        })?;
-        for (key, channel_id) in rows {
-            rows::delete_channel_member(conn, &key)?;
-            rows::put_membership_version(conn, channel_id.as_bytes(), &revision)?;
-        }
-        Ok(())
-    })
+        })
+    })?;
+    for (key, channel_id) in rows {
+        state.remove_row_of(Table::ChannelMembers, &key)?;
+        state.write(|conn| rows::put_membership_version(conn, channel_id.as_bytes(), &revision))?;
+    }
+    Ok(())
 }
 
 /// Test support: store a member row as it is, also one that no event makes any
@@ -260,10 +260,10 @@ impl Projection for ChannelMembersProjection {
                     reason: "membership stream mismatch".into(),
                 });
             }
+            for id in &change.removals {
+                state.remove_row_of(Table::ChannelMembers, &encode_key(&change.channel_id, *id))?;
+            }
             return state.write(|conn| {
-                for id in &change.removals {
-                    rows::delete_channel_member(conn, &encode_key(&change.channel_id, *id))?;
-                }
                 for record in &change.upserts {
                     rows::put_channel_member(
                         conn,
@@ -289,14 +289,12 @@ impl Projection for ChannelMembersProjection {
                 })
             }
         };
-        state.write(|conn| {
-            if added {
-                rows::put_channel_member(conn, &key, record.user_id, &encode_record(&record))?;
-            } else {
-                rows::delete_channel_member(conn, &key)?;
-            }
-            rows::put_membership_version(conn, record.channel_id.as_bytes(), &revision)
-        })
+        if added {
+            state.write(|conn| rows::put_channel_member(conn, &key, record.user_id, &encode_record(&record)))?;
+        } else {
+            state.remove_row_of(Table::ChannelMembers, &key)?;
+        }
+        state.write(|conn| rows::put_membership_version(conn, record.channel_id.as_bytes(), &revision))
     }
 }
 

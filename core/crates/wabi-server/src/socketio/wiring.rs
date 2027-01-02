@@ -129,7 +129,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(channel_id): Data<String>| {
                     let s = s.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "join-channel", &channel_id), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join_channel(socket, channel_id, s).await })
+                    scoped_socket_event(Event::new(Kind::History, "join-channel", &channel_id), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join_channel(socket, channel_id, s).await })
                 }
             });
 
@@ -742,8 +742,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
-            // The client awaits the ack with a 4s timeout (old servers never
-            // ack; recording proceeds locally either way).
+            // The page records only after a yes to this.
             socket.on("call-recording-set-active", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>, ack: AckSender| {
@@ -923,6 +922,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
                     scoped_socket_event(Event::new(Kind::Told, "whiteboard:snapshot", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_snapshot(socket, data, s, io).await })
+                }
+            });
+
+            socket.on("whiteboard:save", {
+                let s = state.clone(); let io = io.clone();
+                move |socket: SocketRef, Data(data): Data<Value>| {
+                    let s = s.clone(); let io = io.clone();
+                    scoped_socket_event(Event::new(Kind::Told, "whiteboard:save", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_save(socket, data, s, io).await })
                 }
             });
 

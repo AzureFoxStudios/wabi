@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { addMessages, init } from 'svelte-i18n';
 import { albumsAgreementView } from '../components/media-albums/albumsAgreementView';
 import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from './aiAccountsInEncryption';
+import en from '../i18n/locales/en.json';
 import { dmSendGate } from './dmConversationCopy';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 const source = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
 /** Two people (1, 2) and an AI account (9), as the server describes them. */

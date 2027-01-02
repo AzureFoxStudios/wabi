@@ -7,7 +7,8 @@ export interface NoteDraft {
 	title: string;
 	text: string;
 	dirty: boolean;
-	status: 'saved' | 'unsaved' | 'saving' | 'conflict' | 'failed';
+	/** `title`: the text is saved, and the new title is one the notebook doesn't take. */
+	status: 'saved' | 'unsaved' | 'saving' | 'conflict' | 'failed' | 'title';
 	error: string | null;
 }
 
@@ -81,12 +82,24 @@ export class NoteEditor {
 		this.state.update(value => ({ ...value, status: 'saving', error: null }));
 		this.saving = (async () => {
 			try {
-				const note = await this.book.save(draft.note.id, draft.note.revision, { title: draft.title, text: draft.text });
+				let wrongTitle = '';
+				const note = await this.book.save(draft.note.id, draft.note.revision, { title: draft.title, text: draft.text }).catch((error) => {
+					// A title it doesn't take is no reason to lose the text: that goes under the old title.
+					if (!(error instanceof NotebookError) || !['invalid', 'title-taken'].includes(error.code) || draft.title === draft.note.title) throw error;
+					wrongTitle = error.message;
+					return draft.text === draft.note.text ? draft.note : this.book.save(draft.note.id, draft.note.revision, { text: draft.text });
+				});
 				const moreEdits = version !== this.editVersion;
 				if (moreEdits && note.text !== draft.text) {
 					this.state.update(value => ({ ...value, dirty: true, status: 'conflict', error: 'Renaming updated links while you were typing. Your draft is preserved; compare the saved version or save a recovery copy.' }));
 					await this.preserveRecovery();
 					announceNotebookChange(note.scopeId);
+					return false;
+				}
+				if (wrongTitle) {
+					this.state.update(value => ({ ...value, note, dirty: true, status: moreEdits ? 'unsaved' : 'title', error: wrongTitle }));
+					retained.set(this.id, this);
+					if (note !== draft.note) announceNotebookChange(note.scopeId);
 					return false;
 				}
 				this.state.update(value => ({ ...value, note, ...(moreEdits ? {} : { title: note.title, text: note.text }), dirty: moreEdits, status: moreEdits ? 'unsaved' : 'saved', error: null }));

@@ -1,17 +1,26 @@
 //! Brings the data of older versions into the database.
 //!
-//! Until the end of 2026 Wabi kept every change in an encrypted log (`log`).
+//! Until January 2027 Wabi kept every change in an encrypted log (`log`).
 //! Messages, channels and channel members were in a SQLite file (`read_model`)
 //! beside it, and all other tables in a file that was written now and then and
 //! at an ordinary end (`snapshot`). The first start on such a folder makes one
 //! database of them.
 //!
-//! What the two files hold is copied, and then compared with what arrived: messages one
-//! by one (`old_messages`, they get a new form), everything else byte by byte. After an
-//! ordinary end that is everything. After any other, such as a power cut, the changes that
-//! came later are read from the log. Each file says which change is the last one in it. The
-//! log shows whether that is true ([`look`]), and when it is not, everything comes from the
-//! log.
+//! **When the log has every change, everything comes from it** ([`from_the_log_alone`]), and
+//! every row of the two files has to be in the result ([`witness`]). They can lack something
+//! without saying so: the older version read its log up to the first file that was missing. It
+//! went on without the rest, and when somebody put that file back, only the log was whole again.
+//!
+//! When a part of the log is missing, or may be, what the two files hold is copied as it is, and
+//! then compared with what arrived, byte by byte ([`fill`]). After an ordinary end that is
+//! everything. After any other, such as a power cut, the changes that came later are read from
+//! the log. Each file says which change is the last one in it. The log shows whether that is
+//! true ([`look`]), and when it is not, everything comes from what there is of the log. When each
+//! of the two sides has something that the other one lacks, an operator has to decide.
+//!
+//! **The database gets layout 1 first** ([`layout_one`]), which is as close to those files as it
+//! ever was, and everything above is about that one. The last step makes it a database of today,
+//! the same way as for every server that had layout 1 already ([`old_messages::bring_up`]).
 //!
 //! **The old files are not changed** until the new one is finished, checked and
 //! on the disk. A start that is cut off, a full disk or something that cannot be
@@ -25,7 +34,7 @@
 //! operator without any other copy can have it go on without them ([`ACCEPT_MISSING_CHANGES`]).
 //! Then everybody has to sign in again: one of them can have been a new password. When some
 //! may be missing, it goes on, and says it at every start as long as the older files are
-//! there ([`look_for_doubt`]).
+//! there ([`Older::doubt`]).
 //!
 //! **And back.** Until then the version before can start on the old files again,
 //! without what was written since. With it: [`back`].
@@ -35,6 +44,7 @@
 pub(crate) mod back;
 mod folder;
 pub(crate) use folder::has_a_meaning;
+pub(crate) mod layout_one;
 mod log;
 mod look;
 pub(crate) mod old_messages;
@@ -42,6 +52,7 @@ mod read_model;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod witness;
 
 use crate::domain_modules::{self, DomainModule};
 use crate::engine::ACCEPT_MISSING_CHANGES;
@@ -50,17 +61,21 @@ use crate::fingerprint::root_key_name;
 use crate::inspect;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
 use crate::projections::{
-    albums, auth_revocations, channel_members, channels, forum, keep_times, owner, recovery_codes, server_notes,
-    user_deletion, users, voice_restrictions,
+    albums, auth_revocations, channel_members, channels, forum, owner, recovery_codes, user_deletion, users,
+    voice_restrictions,
 };
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
-use log::{Gap, KeyFits, Log, Streams, MOST_AT_ONCE};
+use layout_one::messages;
+use layout_one::rows::{self, Table};
+use log::{Gap, KeyFits, Log, Streams};
 use read_model::Found;
 use rusqlite::Connection;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+use witness::Witness;
 
 /// Where the files of the older version go.
 pub(crate) const KEPT: &str = "before-sqlite";
@@ -86,6 +101,9 @@ pub(crate) const DAYS_KEPT: usize = 10;
 
 /// What an operator can do about older files that did not come over.
 const FROM_A_BACKUP: &str = "Put the complete folder back from a backup";
+/// Without an owner, and without all changes that would show that there never was one.
+const ONLY_GUESTS: &str = "If only guests have ever been on it, or the very first sign-up broke off, start the older \
+    version once more, sign up there, and then start this one again";
 /// It only needs the changes since its saved tables.
 const ASK_THE_OLDER_VERSION: &str = "Start the older version once more (Git tag before-sqlite), stop it without \
     force, and then start this one again. If that version does not start either, the data has to come back from a backup";
@@ -157,7 +175,8 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     );
     let made = make(start, &unfinished).and_then(|holds| {
         std::fs::File::options().write(true).open(&unfinished)?.sync_all()?;
-        folder::put_log_away(data_dir)?;
+        let moved_at = store::look_at_rest(&unfinished, |sql| schema::read_about::<i64>(sql, IMPORTED_AT))?;
+        folder::put_log_away(data_dir, moved_at.unwrap_or(0))?;
         std::fs::rename(&unfinished, &database)?;
         Ok(holds)
     });
@@ -360,7 +379,7 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState) -> Result<OlderFi
             "{rows} row(s) of the database cannot be read, the first ones in {table}. Perhaps they still can be there"
         )));
     }
-    folder::delete_kept(data_dir)?;
+    folder::delete_kept(data_dir, moved_at.unwrap_or(0))?;
     Ok(OlderFiles::Deleted)
 }
 
@@ -463,9 +482,10 @@ fn is_full(error: &WabiError) -> bool {
 /// What an operator can do about it.
 fn explain(start: &Start, error: WabiError) -> WabiError {
     if is_full(&error) {
-        // An event takes at least three times its size in the log.
+        // An event takes at least three times its size in the log. For a moment the messages are
+        // there in both layouts.
         let size = |folder: &str| size_of(&start.data_dir.join(folder));
-        let needed = size("projections").max(size("streams") / 3) / 1_000_000 + 10;
+        let needed = size("projections").max(size("streams") / 3) * 3 / 2 / 1_000_000 + 10;
         return WabiError::Database {
             fault: DatabaseFault::Full,
             detail: format!(
@@ -530,7 +550,7 @@ fn say_how_far(what: std::fmt::Arguments) {
     eprintln!("Wabi: {what}");
 }
 
-// ---- Filling the new database -------------------------------------------
+// ---- What the older version left ----------------------------------------
 
 /// What the older version wrote down about its log.
 #[derive(Default)]
@@ -578,19 +598,6 @@ fn noted_as_lost(data_dir: &Path) -> std::result::Result<Option<u64>, String> {
         .map_err(|error| format!("global/incomplete-log.json says what the log has lost, and cannot be read: {error}"))
 }
 
-/// How far the saved tables go.
-struct Saved {
-    /// The last change that any of them has.
-    newest: u64,
-    /// Up to here all of them have everything, also what the log has lost since.
-    whole_up_to: u64,
-    /// The older version knew that its log has lost the changes up to this one. Its tables
-    /// had them, or it would not have gone on.
-    log_lost: u64,
-    /// Why nobody can say how many it was.
-    log_lost_perhaps: Option<String>,
-}
-
 /// Why something may be missing in the older files.
 #[derive(Default)]
 struct Doubt {
@@ -616,8 +623,9 @@ impl Doubt {
         let more = why.len().saturating_sub(MOST);
         let more = if more > 0 { format!(", and {more} more") } else { String::new() };
         let means = if self.lost.is_empty() {
-            "Either a power cut stopped the older version before it was done, or a part of its files was missing. \
-             Look whether messages are missing; a backup may have them"
+            "Either a power cut or a full disk stopped the older version before it was done, or a part of its files \
+             was missing. Look whether messages are missing, or something is there again that was deleted. A backup \
+             may have the rest"
         } else {
             "So changes are missing. What was deleted with one of them is there again, and roles, members of private \
              groups and passwords can be older ones: look at those first. A backup may have the missing changes"
@@ -626,61 +634,193 @@ impl Doubt {
     }
 }
 
-/// What is missing in the log counts only when it is newer than the saved tables.
-fn look_for_doubt(log: &Log, streams: &Streams, gaps: &[Gap], manifest: &Manifest, saved: &Saved) -> Doubt {
-    let mut doubt = Doubt::default();
-    let ends = log.newest();
-    if let Some(why) = &saved.log_lost_perhaps {
-        doubt.note(why.clone(), ends.max(saved.newest) > saved.whole_up_to);
+/// All of it, looked at and not changed.
+struct Older {
+    log: Log,
+    streams: Streams,
+    gaps: Vec<Gap>,
+    manifest: Manifest,
+    snapshot: PathBuf,
+    /// What the snapshot says about itself. `None`: there is none.
+    header: Option<snapshot::Header>,
+    model: Found,
+    /// The last change that any of this has.
+    found: u64,
+    /// The last number that a change has had, whatever became of it: none is given to another one.
+    newest: u64,
+    /// The older version knew that its log has lost the changes up to this one. Its tables
+    /// had them, or it would not have gone on.
+    log_lost: u64,
+    /// The same, but somebody has put the missing part back since: the log names all of them.
+    /// What came after the tables were saved and was in that part is not in them.
+    log_was_lost: u64,
+    /// Why nobody can say how many it was.
+    log_lost_perhaps: Option<String>,
+}
+
+impl Older {
+    fn look(start: &Start) -> Result<Self> {
+        let data_dir = start.data_dir;
+        let snapshot = data_dir.join("projections").join("snapshot.json");
+        let header = snapshot::read_header(&snapshot)?;
+        let mut log = Log::open(data_dir, start.root_key)?;
+        check_root_key(start, &mut log)?;
+        let mut domains = header.iter().flat_map(|header| header.domains.keys());
+        if let Some(unknown) = domains.find(|id| start.modules.iter().all(|module| module.id != **id)) {
+            return Err(cannot(
+                format!("it holds records of the module {unknown:?}, which this build does not have"),
+                "Start a build that has it",
+            ));
+        }
+        let manifest = Manifest::read(data_dir);
+        let model = read_model::look(data_dir)?;
+        let streams = log.look_at_streams(data_dir);
+        let noted = noted_as_lost(data_dir);
+        let in_the_snapshot = header.as_ref().and_then(|header| header.incomplete_log_below);
+        let known_as_lost = [noted.as_ref().ok().copied().flatten(), manifest.incomplete_below, in_the_snapshot];
+        let known_as_lost = known_as_lost.into_iter().flatten().max().unwrap_or(0);
+        let is_back = log.names_all_up_to(known_as_lost);
+        let (log_lost, log_was_lost) = if is_back { (0, known_as_lost) } else { (known_as_lost, 0) };
+        let mut older = Self {
+            gaps: Vec::new(),
+            found: log.newest(),
+            newest: [manifest.highest, streams.highest, log_lost, log.last_left_out()].into_iter().fold(0, u64::max),
+            log,
+            streams,
+            manifest,
+            snapshot,
+            header,
+            model,
+            log_lost,
+            log_was_lost,
+            log_lost_perhaps: noted.err(),
+        };
+        older.found = older.found.max(older.newest_saved());
+        older.newest = older.newest.max(older.found);
+        if older.newest > MAX_COMMIT_SEQ {
+            let why = format!("a file says that the last change has the number {}, which cannot be", older.newest);
+            return Err(cannot(why, FROM_A_BACKUP));
+        }
+        if older.found == 0 {
+            return Err(older.without_a_change(data_dir));
+        }
+        older.gaps = older.log.gaps(&older.streams, older.found);
+        Ok(older)
     }
-    for hole in &log.holes {
-        doubt.note(
-            format!("a part of the index of the log is missing ({})", hole.what),
-            log.lacks_some_after(saved.whole_up_to, hole),
-        );
+
+    /// A server has changes before anybody can sign up. So this is what a copy left that broke
+    /// off, or a first start that did. An empty server would belong to whoever comes first.
+    fn without_a_change(&self, data_dir: &Path) -> WabiError {
+        let nothing = self.newest == 0
+            && !self.manifest.is_damaged
+            && self.log.holes.is_empty()
+            && size_of(&data_dir.join("streams")) == 0;
+        let way = if nothing { format!("{FROM_A_BACKUP}. {}", begin_again(data_dir)) } else { FROM_A_BACKUP.to_owned() };
+        cannot(
+            "a part of the folder is missing: neither the index of the log (global) nor the saved tables \
+             (projections) have a change in them",
+            &way,
+        )
     }
-    if let Some(file) = &log.emptied {
-        doubt.note(format!("there is nothing in {file}, a file of the index of the log"), false);
+
+    /// The last change that the snapshot has; 0 without one.
+    fn in_the_snapshot(&self) -> u64 {
+        self.header.as_ref().map_or(0, |header| header.watermark)
     }
-    if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
-        let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
-        doubt.note(
-            format!("the index of the log does not name {changes} change(s) from {first} to {last}"),
-            gaps.iter().any(|gap| gap.changes > MOST_AT_ONCE && gap.last > saved.whole_up_to),
-        );
+
+    /// The last change that any of the saved tables has.
+    fn newest_saved(&self) -> u64 {
+        let in_the_model = match &self.model {
+            Found::Nothing => 0,
+            Found::Usable { newest, .. } | Found::Unusable { newest, .. } => *newest,
+        };
+        self.in_the_snapshot().max(in_the_model)
     }
-    if let (Some(known), Some(first)) = (manifest.first, log.first()) {
-        if first > known && first > saved.log_lost + 1 {
+
+    /// Whether the log has every change, as far as anybody can see.
+    fn log_is_whole(&self) -> bool {
+        self.log.names_all_up_to(self.found) && self.log.last_left_out() == 0 && self.doubt(0).told().is_none()
+    }
+
+    /// Whether it says anything to compare the log with the saved tables. Not when something is
+    /// missing for certain: then they differ, and nobody has to be told twice.
+    fn can_be_compared(&self) -> bool {
+        self.log.first() == Some(1) && self.log.last_left_out() == 0 && self.doubt(0).lost.is_empty()
+    }
+
+    /// Whether nobody ever owned this server. Whoever signs up first does, so one that only guests
+    /// have been on is like that. With anybody else on it the log has to have every number: the
+    /// change that is not there can have been the one that named the owner.
+    fn nobody_ever_owned_it(&self, new: &ProjectionState, doubt: &Doubt) -> Result<bool> {
+        let has_all = self.log.last_left_out() == 0 && doubt.told().is_none();
+        Ok(has_all && (self.log.names_every_number() || only_had_guests(new)?))
+    }
+
+    /// What is missing in the log counts only when it is newer than the saved tables, which
+    /// have everything up to this change, also what the log has lost since.
+    fn doubt(&self, whole_up_to: u64) -> Doubt {
+        let Self { log, log_lost, .. } = self;
+        let (mut doubt, ends, newest_saved) = (Doubt::default(), log.newest(), self.newest_saved());
+        if let Some(why) = &self.log_lost_perhaps {
+            doubt.note(why.clone(), ends.max(newest_saved) > whole_up_to);
+        }
+        for hole in &log.holes {
             doubt.note(
-                format!("the log began with change {known}, and now begins with change {first}"),
-                first > saved.whole_up_to + 1,
+                format!("a part of the index of the log is missing ({})", hole.what),
+                log.lacks_some_after(whole_up_to, hole),
             );
         }
+        if let Some(file) = log.empty_file_after(whole_up_to) {
+            doubt.note(format!("there is no change in {file}, a file of the index of the log"), false);
+        }
+        if let Some((changes, first, last)) = in_all(self.gaps.iter().filter(|gap| !gap.is_settled(whole_up_to))) {
+            doubt.note(
+                format!("the index of the log does not name {changes} change(s) from {first} to {last}"),
+                self.gaps.iter().any(|gap| gap.is_loss() && gap.last > whole_up_to),
+            );
+        }
+        if let (Some(known), Some(first)) = (self.manifest.first, log.first()) {
+            if first > known && first > log_lost + 1 {
+                doubt.note(
+                    format!("the log began with change {known}, and now begins with change {first}"),
+                    first > whole_up_to + 1,
+                );
+            }
+        }
+        if *log_lost > whole_up_to {
+            doubt.note(format!("the changes up to {log_lost} are missing in the log"), true);
+        } else if ends < newest_saved && *log_lost < newest_saved {
+            // A change is in the log before it is in a table. When the log ends earlier, it is
+            // not the whole one, and nobody knows what came after the tables were saved.
+            let without_any = if ends == 0 {
+                " (which is right for files from --write-older-files that no older version was started on)"
+            } else {
+                ""
+            };
+            doubt.note(
+                format!(
+                    "the log ends with change {ends}, and the tables were saved with change {newest_saved}{without_any}"
+                ),
+                newest_saved > whole_up_to,
+            );
+        }
+        let (found, numbers_given) = (ends.max(newest_saved), self.manifest.highest);
+        if numbers_given > found.max(self.streams.highest) {
+            doubt.note(format!("they end with change {found}, but numbers up to {numbers_given} were given"), false);
+        }
+        if let Some(what) = &self.streams.unreadable {
+            doubt.note(format!("not all of them can be read ({what})"), false);
+        }
+        doubt
     }
-    if saved.log_lost > saved.whole_up_to {
-        doubt.note(format!("the changes up to {} are missing in the log", saved.log_lost), true);
-    } else if ends < saved.newest && saved.log_lost < saved.newest {
-        // A change is in the log before it is in a table. When the log ends earlier, it is
-        // not the whole one, and nobody knows what came after the tables were saved.
-        let without_any = if ends == 0 {
-            " (which is right for files from --write-older-files that no older version was started on)"
-        } else {
-            ""
-        };
-        let tables = saved.newest;
-        doubt.note(
-            format!("the log ends with change {ends}, and the tables were saved with change {tables}{without_any}"),
-            tables > saved.whole_up_to,
-        );
-    }
-    let (found, numbers_given) = (ends.max(saved.newest), manifest.highest);
-    if numbers_given > found.max(streams.highest) {
-        doubt.note(format!("they end with change {found}, but numbers up to {numbers_given} were given"), false);
-    }
-    if let Some(what) = &streams.unreadable {
-        doubt.note(format!("not all of them can be read ({what})"), false);
-    }
-    doubt
+}
+
+/// How many changes are in these gaps, and the first and the last one. `None`: there is no gap.
+fn in_all<'a>(gaps: impl Iterator<Item = &'a Gap>) -> Option<(u64, u64, u64)> {
+    gaps.fold(None, |all, gap| {
+        let (changes, first) = all.map_or((0, gap.first), |(changes, first, _)| (changes, first));
+        Some((changes + gap.changes, first, gap.last))
+    })
 }
 
 /// The last way, for an operator who has no other copy.
@@ -704,12 +844,14 @@ fn incomplete(what: &str) -> WabiError {
     cannot(what, &way)
 }
 
+// ---- Filling the new database -------------------------------------------
+
 /// What became of a new database.
 enum Filled {
     /// It is done, and this is what the operator reads about it.
     Done(String),
     /// Once more, without the saved tables.
-    Again(Mistrust),
+    WithoutThem(Mistrust),
 }
 
 /// The saved tables do not have what they say.
@@ -719,84 +861,133 @@ struct Mistrust {
     is_lost: bool,
 }
 
+/// What the log says about the saved tables.
+#[derive(Default)]
+struct Compared {
+    /// What the operator has to know about it.
+    told: Vec<String>,
+    /// They have something that no change in the log made. So the log is not whole.
+    only_saved: Option<String>,
+}
+
 /// Fill a new database and check it. Returns what is in it, for the operator.
 fn make(start: &Start, unfinished: &Path) -> Result<String> {
+    let mut older = Older::look(start)?;
+    let compared = match from_the_log_alone(start, unfinished, &mut older)? {
+        Ok(holds) => return Ok(holds),
+        Err(compared) => compared,
+    };
     let mut mistrust = None;
     loop {
-        match fill(start, unfinished, mistrust.as_ref())? {
-            Filled::Done(holds) => return Ok(holds),
-            Filled::Again(why) => mistrust = Some(why),
-        }
         remove_database(unfinished)?;
+        match fill(start, unfinished, &mut older, &compared, mistrust.as_ref())? {
+            Filled::Done(holds) => return Ok(holds),
+            Filled::WithoutThem(why) => mistrust = Some(why),
+        }
     }
 }
 
-fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result<Filled> {
+/// Everything from the log, when it has every change, and the saved tables have to agree. They
+/// are asked too when it may lack some. `Err`: they are needed.
+fn from_the_log_alone(
+    start: &Start,
+    unfinished: &Path,
+    older: &mut Older,
+) -> Result<std::result::Result<String, Compared>> {
+    let (is_whole, mut compared) = (older.log_is_whole(), Compared::default());
+    // The two files can be from two different moments, and each is asked when the new tables
+    // are at the same one.
+    let tables = older.header.as_ref().map(|header| header.watermark);
+    let messages = if let Found::Usable { newest: newest @ 1.., .. } = older.model { Some(newest) } else { None };
+    let moments = tables.into_iter().chain(messages);
+    let moments: BTreeSet<u64> = moments.chain(is_whole.then_some(u64::MAX)).collect();
+    if !is_whole && (moments.is_empty() || !older.can_be_compared()) {
+        return Ok(Err(compared));
+    }
+    let new = layout_one::make(unfinished, false)?;
+    new.writer.note_removed()?;
+    let (mut witness, mut next) = (Witness::default(), 1);
+    for until in moments {
+        let read = new.change(older.newest, |state| {
+            from_the_log(start, state, &mut older.log, NOTHING, next..=until, false, false).map(drop)
+        });
+        match read {
+            // The saved tables may have what nobody can read here. Nobody can tell either
+            // whether they lack something, and most have no reason to.
+            Err(WabiError::Corrupt { location, detail }) => {
+                if older.log_was_lost > 0 {
+                    compared.told.push(format!(
+                        "the older version ran for a while without a part of its log, which is back now, but cannot \
+                         be compared with the saved tables (projections): {location}: {detail}"
+                    ));
+                }
+                return Ok(Err(compared));
+            }
+            read => read?,
+        }
+        if let Some(header) = older.header.as_ref().filter(|header| header.watermark == until) {
+            witness.ask_tables(&new.writer, &older.snapshot, header)?;
+        }
+        if messages == Some(until) {
+            witness.ask_messages(&new.writer, start.data_dir)?;
+        }
+        next = until.saturating_add(1);
+    }
+    compared.only_saved = witness.unknown.told("of the saved tables (projections) are not from any change in the log");
+    let other = witness.other.told("of the saved tables (projections) say something else than the log");
+    let not_saved = witness.not_saved.told("from the log are not in the saved tables (projections)");
+    if !is_whole || compared.only_saved.is_some() {
+        compared.told.extend(compared.only_saved.iter().cloned().chain(other).chain(not_saved));
+        return Ok(Err(compared));
+    }
+    let mut doubt = Doubt::default();
+    if let Some(other) = other {
+        doubt.note(format!("{other}, and were not used"), false);
+    }
+    // A change that failed leaves no difference.
+    if let Some(not_saved) = not_saved.filter(|_| older.log.skips_a_number_up_to(older.newest_saved())) {
+        doubt.note(format!("{not_saved}, and the log does not name every change"), false);
+    }
+    tracing::info!("the log has every change, so everything came from it");
+    complete(start, &new, older, &doubt).map(Ok)
+}
+
+/// With the saved tables, as far as they can be believed, and what came after them from the log.
+fn fill(
+    start: &Start,
+    unfinished: &Path,
+    older: &mut Older,
+    compared: &Compared,
+    mistrust: Option<&Mistrust>,
+) -> Result<Filled> {
     let data_dir = start.data_dir;
-    let snapshot = data_dir.join("projections").join("snapshot.json");
-    let header = snapshot::read_header(&snapshot)?;
-    let has_snapshot = header.is_some() && mistrust.is_none();
-    let header = header.unwrap_or_default();
-    let mut log = Log::open(data_dir, start.root_key)?;
-    check_root_key(start, &mut log)?;
-    if let Some(unknown) = header.domains.keys().find(|id| start.modules.iter().all(|module| module.id != **id)) {
-        return Err(cannot(
-            format!("it holds records of the module {unknown:?}, which this build does not have"),
-            "Start a build that has it",
-        ));
-    }
-    let manifest = Manifest::read(data_dir);
-    let model = read_model::look(data_dir)?;
-    let model_newest = match &model {
-        Found::Nothing => 0,
-        Found::Usable { newest } | Found::Unusable { newest, .. } => *newest,
-    };
-    let streams = log.look_at_streams(data_dir);
-    let found = log.newest().max(header.watermark).max(model_newest);
-    let newest = found.max(manifest.highest).max(streams.highest);
-    if newest > MAX_COMMIT_SEQ {
-        let why = format!("a file says that the last change has the number {newest}, which cannot be");
-        return Err(cannot(why, FROM_A_BACKUP));
-    }
-    if found == 0 {
-        // A server has changes before anybody can sign up. So this is what a copy left that
-        // broke off, or a first start that did. An empty server would belong to whoever
-        // comes first.
-        let nothing =
-            newest == 0 && !manifest.is_damaged && log.holes.is_empty() && size_of(&data_dir.join("streams")) == 0;
-        let way = if nothing { format!("{FROM_A_BACKUP}. {}", begin_again(data_dir)) } else { FROM_A_BACKUP.to_owned() };
-        return Err(cannot(
-            "a part of the folder is missing: neither the index of the log (global) nor the saved tables \
-             (projections) have a change in them",
-            &way,
-        ));
-    }
-    let gaps = log.gaps(&streams, found);
+    let header = older.header.clone().filter(|_| mistrust.is_none());
     // The saved messages, channels and members can be newer than the other tables.
-    let there = match (&model, mistrust) {
-        (_, Some(_)) => There { tables: 0, own: 0 },
-        (Found::Usable { newest }, None) => There { tables: header.watermark, own: *newest },
-        (_, None) => There { tables: header.watermark, own: 0 },
+    let there = match (&older.model, mistrust) {
+        (_, Some(_)) => NOTHING,
+        (Found::Usable { newest, .. }, None) => There { tables: older.in_the_snapshot(), own: *newest },
+        (_, None) => There { tables: older.in_the_snapshot(), own: 0 },
     };
-    let noted = noted_as_lost(data_dir);
-    let known_as_lost =
-        [noted.as_ref().ok().copied().flatten(), manifest.incomplete_below, header.incomplete_log_below];
-    let saved = Saved {
-        newest: header.watermark.max(model_newest),
-        // What a module did is in the log alone.
-        whole_up_to: if start.modules.is_empty() { there.tables.min(there.own) } else { 0 },
-        log_lost: known_as_lost.into_iter().flatten().max().unwrap_or(0),
-        log_lost_perhaps: noted.err(),
-    };
-    let mut doubt = look_for_doubt(&log, &streams, &gaps, &manifest, &saved);
+    // What a module did is in the log alone.
+    let whole_up_to = if start.modules.is_empty() { there.tables.min(there.own) } else { 0 };
+    let mut doubt = older.doubt(whole_up_to);
+    for why in &compared.told {
+        doubt.note(why.clone(), false);
+    }
     if let Some(Mistrust { why, is_lost }) = mistrust {
         doubt.note(why.clone(), *is_lost);
     }
-    if let Found::Unusable { why, .. } = &model {
+    if let Found::Unusable { why, .. } = &older.model {
         tracing::warn!("the older file with the messages cannot be used ({why}); they come from the log");
         if let Some(lost) = doubt.lost.first_mut() {
             *lost += &format!(". Some of it may be in projections/read-model.sqlite3, which cannot be used ({why})");
         }
+    }
+    if let Some((changes, first, last)) = in_all(older.gaps.iter().filter(|gap| gap.is_settled(whole_up_to))) {
+        tracing::info!(
+            "the index of the log does not name {changes} change(s) from {first} to {last}. Most likely they failed, or \
+             the power went before they were saved. The older version went on without them, and so does this one"
+        );
     }
     if let Some(why) = doubt.told() {
         tracing::warn!("perhaps the older files do not hold everything: {why}");
@@ -805,24 +996,24 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
         return Err(incomplete(lost));
     }
 
-    let new = store::make(unfinished)?;
+    // Only then a change is taken back.
+    let new = layout_one::make(unfinished, start.accept_missing_changes)?;
     if there.own > 0 {
-        new.writer.read(|sql| read_model::bring_over(sql, data_dir))?;
+        new.writer.read(|sql| read_model::copy(sql, data_dir))?;
         check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
+        if matches!(older.model, Found::Usable { keeps_replaced: true, .. }) {
+            new.change(older.newest, messages::MessagesProjection::erase_what_was_replaced)?;
+        }
     }
-    if has_snapshot {
-        new.change(newest, |state| copy_tables(state, &snapshot))?;
-        check(tables_differ(&new.writer, &snapshot, comes_over)?)?;
+    if header.is_some() {
+        new.change(older.newest, |state| copy_tables(state, &older.snapshot))?;
+        check(tables_differ(&new.writer, &older.snapshot, comes_over)?)?;
     }
-    let rows = |table: &str| -> Result<i64> {
-        let count = format!("SELECT count(*) FROM {table}");
-        new.writer.read(|sql| sql.query_row(&count, [], |row| row.get(0)).map_err(sql_error))
-    };
 
-    let looked = look::look(&new.writer, data_dir, &mut log, there, &streams, &gaps)?;
+    let looked = look::look(&new.writer, &mut older.log, there, &older.streams, &older.gaps)?;
     if let Some((change, event_type)) = looked.perhaps {
         let what = format!("change {change} ({event_type}) is not in the saved tables (projections)");
-        doubt.note(format!("{what}, and one that is missing or cannot be read may have deleted it again"), false);
+        doubt.note(format!("{what}, and one that is missing or cannot be read may have undone it"), false);
     }
     // The older version has gone on without it. It can also be one that nobody ever got an
     // answer to, when the disk was full at several starts. So this refuses nothing.
@@ -832,97 +1023,117 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
     }
     if let Some((change, event_type)) = looked.missed {
         let what = format!("change {change} ({event_type}) is not in the saved tables (projections), although they say so");
-        let without_them = look_for_doubt(&log, &streams, &gaps, &manifest, &Saved { whole_up_to: 0, ..saved });
-        let has_lost = looked.index_lacks_some.then(|| "its index does not name all changes that they have".to_owned());
-        let Some(also) = without_them.lost.into_iter().next().or(looked.unreadable).or(has_lost) else {
+        let lost = older.doubt(0).lost.into_iter().next();
+        let Some(also) = lost.or(looked.unreadable).or(looked.log_lacks).or_else(|| compared.only_saved.clone()) else {
             let why = format!("{what}. Everything came from the log");
-            return Ok(Filled::Again(Mistrust { why, is_lost: false }));
+            return Ok(Filled::WithoutThem(Mistrust { why, is_lost: false }));
         };
         let what = format!("{what}. The log does not have everything either: {also}");
         if !start.accept_missing_changes {
             return Err(incomplete(&what));
         }
-        if looked.messages >= (rows("messages")? + rows("deleted_messages")?) as u64 {
-            let why = format!("{what}. Everything came from the log, which has more messages");
-            return Ok(Filled::Again(Mistrust { why, is_lost: true }));
+        if looked.messages >= new.writer.read(|sql| rows::count(sql, Table::Messages))? {
+            let why = format!("{what}. Everything came from the log, which has at least as many messages");
+            return Ok(Filled::WithoutThem(Mistrust { why, is_lost: true }));
         }
         doubt.note(format!("{what}. They were used as they are, because they have more messages"), true);
     }
 
-    if found > saved.whole_up_to {
-        let mut left_out = None;
-        let read = new.change(newest, |state| {
-            left_out = from_the_log(start, state, &mut log, there, !doubt.lost.is_empty())?;
+    if older.found > whole_up_to {
+        let (mut left_out, leave_out) = (None, start.accept_missing_changes);
+        let read = new.change(older.newest, |state| {
+            let (log, later, some_are_lost) = (&mut older.log, whole_up_to + 1..=u64::MAX, !doubt.lost.is_empty());
+            left_out = from_the_log(start, state, log, there, later, leave_out, some_are_lost)?;
             Ok(())
         });
         read.map_err(|error| match error {
             WabiError::Corrupt { location, detail } => {
                 let mut what = format!("{location}: {detail}");
-                if let Some(unread) = &streams.unreadable {
+                if let Some(unread) = &older.streams.unreadable {
                     what += &format!(". Not all of the older files can be read ({unread})");
                 }
                 // The older version goes by the same files. It would start, and leave changes out.
-                if mistrust.is_some() || !log.holes.is_empty() {
+                if mistrust.is_some() || !older.log.holes.is_empty() {
                     return incomplete(&what);
                 }
                 cannot(what, &format!("{ASK_THE_OLDER_VERSION}. Only when there is none, {}", without_it()))
             }
             other => other,
         })?;
-        if let Some(Gap { first, last, changes }) = left_out {
+        if let Some(LeftOut { first, last, changes }) = left_out {
             let why = "cannot be read, or do not fit without the missing ones, and were left out";
             doubt.lost.insert(0, format!("{changes} change(s) from {first} to {last} {why}"));
         }
     }
 
-    let something_is_lost = !doubt.lost.is_empty();
-    let doubt = doubt.told();
-    if doubt.is_some() {
+    new.change(older.newest, |state| {
+        albums::AlbumProjection::rebuild_id_index(state)?;
+        if header.is_some_and(|header| header.forum_version != Some(FORUM_VERSION)) {
+            count_votes_again(state, &mut older.log, doubt.told().as_deref())?;
+        }
+        Ok(())
+    })?;
+    complete(start, &new, older, &doubt).map(Filled::Done)
+}
+
+/// What the new database says about itself, and a last look at it. Returns what is in it.
+fn complete(start: &Start, new: &Opened, older: &Older, doubt: &Doubt) -> Result<String> {
+    if !older.nobody_ever_owned_it(&new.writer, doubt)? {
         if let Some(why) = without_an_owner(&new.writer)? {
-            return Err(cannot(why, &format!("{FROM_A_BACKUP}. {}", begin_again(data_dir))));
+            let way = format!("{FROM_A_BACKUP}. {ONLY_GUESTS}. {}", begin_again(start.data_dir));
+            return Err(cannot(why, &way));
         }
     }
-    new.change(newest, |state| {
-        albums::AlbumProjection::rebuild_id_index(state)?;
-        if has_snapshot && header.forum_version != Some(FORUM_VERSION) {
-            count_votes_again(state, &mut log, doubt.as_deref())?;
-        }
+    new.change(older.newest, |state| {
         state.write(|sql| {
-            if let Some(time) = log.latest_time() {
+            if let Some(time) = older.log.latest_time() {
                 schema::write_about(sql, schema::LATEST_TIME, time).map_err(sql_error)?;
             }
-            if let Some(doubt) = &doubt {
+            if let Some(doubt) = doubt.told() {
                 schema::write_about(sql, DOUBT, doubt).map_err(sql_error)?;
             }
-            if something_is_lost {
+            if !doubt.lost.is_empty() {
                 schema::write_about(sql, SIGN_OUT, 1).map_err(sql_error)?;
             }
             // With the key here, no start can open this with another one, also when
             // this one is cut off.
             schema::write_about(sql, schema::ROOT_KEY_NAME, root_key_name(start.root_key))
                 .and_then(|()| schema::write_about(sql, IMPORTED_AT, now_micros()))
-                .and_then(|()| schema::write_about(sql, IMPORTED_LOG, log.newest() as i64))
+                .and_then(|()| schema::write_about(sql, IMPORTED_LOG, older.log.newest() as i64))
                 .map_err(sql_error)
         })
     })?;
+    let count = |table| new.writer.read(|sql| rows::count(sql, table));
+    let (messages, rooms) = (count(Table::Messages)?, count(Table::Channels)?);
+    let holds = format!("{messages} messages, {rooms} rooms, {} accounts", new.writer.index_len("users")?);
+    old_messages::bring_up(new)?;
     new.writer.read(store::is_sound)?;
-    let accounts = new.writer.index_len("users")?;
-    Ok(Filled::Done(format!("{} messages, {} rooms, {accounts} accounts", rows("messages")?, rows("channels")?)))
+    Ok(holds)
 }
 
 /// Why nobody could run this server: the next person to sign up would own it, or the owner
 /// cannot sign in.
 fn without_an_owner(state: &ProjectionState) -> Result<Option<&'static str>> {
     Ok(match owner::OwnerProjection::get_owner(state)? {
-        None => Some(
-            "nobody owns this server in what is there, so its first changes are missing. The next person to sign up \
-             would own it",
-        ),
+        None => Some("nobody owns this server in what is there. The next person to sign up would own it"),
         Some(owner) if state.get("users", &users::encode_key(owner))?.is_none() => {
             Some("the account of the owner is not in what is there, so nobody could run this server")
         }
         Some(_) => None,
     })
+}
+
+/// Whether nobody owns this server and nobody in it has a password, which is what guests are
+/// like. Until December 2026 every server also made one account for itself.
+fn only_had_guests(state: &ProjectionState) -> Result<bool> {
+    let mut somebody = owner::OwnerProjection::get_owner(state)?.is_some();
+    state.for_each("users", |_, row| {
+        let is_a_guest = |user: users::UserRecord| {
+            user.password_hash.is_empty() || user.username == users::SERVICE_BOT_NAME
+        };
+        somebody |= !users::decode_record(row).is_ok_and(is_a_guest);
+    })?;
+    Ok(!somebody)
 }
 
 /// Whether changes were lost in the move, and nobody has been signed out for it yet. One of
@@ -962,9 +1173,8 @@ fn check_root_key(start: &Start, log: &mut Log) -> Result<()> {
 
 /// Tables of an older version that do not come over. The first ones come from
 /// `read_model` or from the log; the others were ways to find a message, and the
-/// last event of every type that a version did not know. How long the rooms keep
-/// their messages was in a file of the server, and goes back into it.
-const LEFT_BEHIND: [&str; 12] = [
+/// last event of every type that a version did not know.
+const LEFT_BEHIND: [&str; 10] = [
     "messages",
     "message_versions",
     "channels",
@@ -975,13 +1185,7 @@ const LEFT_BEHIND: [&str; 12] = [
     "messages_by_channel_time",
     "message_by_id_v1",
     "events",
-    keep_times::TABLE,
-    server_notes::TABLE,
 ];
-
-/// Tables that no version with a log had. It kept what is in them in files beside its data,
-/// and the server brings that over.
-const ONLY_HERE: [&str; 2] = [keep_times::TABLE, server_notes::TABLE];
 
 fn comes_over(table: &str) -> bool {
     // Rows of domain modules are made again from their events.
@@ -1015,7 +1219,7 @@ fn tables_differ(state: &ProjectionState, snapshot: &Path, wanted: fn(&str) -> b
     if other.is_some() {
         return Ok(other);
     }
-    for table in state.table_names().into_iter().filter(|table| wanted(table) && !ONLY_HERE.contains(&&**table)) {
+    for table in state.table_names().into_iter().filter(|table| wanted(table)) {
         let (before, now) = (rows.remove(&*table).unwrap_or(0), state.index_len(&table)?);
         if before != now {
             return Ok(Some(format!("{table} had {before} rows and has {now}")));
@@ -1032,25 +1236,34 @@ struct There {
     /// Messages, channels and channel members have everything up to this one.
     own: u64,
 }
+const NOTHING: There = There { tables: 0, own: 0 };
 
-/// Bring the tables to the newest change. Returns what was left out, when the operator said
-/// that a change may be left out which cannot be read, or does not fit without another one.
-/// `some_are_lost`: it is certain that earlier ones are missing.
+/// The changes that did not come over, and how many they are.
+struct LeftOut {
+    first: u64,
+    last: u64,
+    changes: u64,
+}
+
+/// Bring these changes into the tables. Returns what was left out: with `leave_out`, which an
+/// operator has to ask for, every change that cannot be read, or does not fit without another
+/// one. `some_are_lost`: it is certain that earlier ones are missing.
 fn from_the_log(
     start: &Start,
     state: &ProjectionState,
     log: &mut Log,
     there: There,
+    numbers: RangeInclusive<u64>,
+    leave_out: bool,
     some_are_lost: bool,
-) -> Result<Option<Gap>> {
+) -> Result<Option<LeftOut>> {
     domain_modules::prepare(state, start.modules)?;
     let mut unknown = HashMap::<String, u64>::new();
     let (mut told, mut changes) = (std::time::Instant::now(), 0u64);
-    let (newest, mut left_out) = (log.newest(), None::<Gap>);
-    let after = if start.modules.is_empty() { there.tables.min(there.own) } else { 0 };
-    log.each_commit(after + 1..=u64::MAX, |seq, events| {
-        let one = start.accept_missing_changes.then(|| state.begin_one()).transpose()?;
-        let some_are_lost = start.accept_missing_changes && (some_are_lost || left_out.is_some());
+    let (newest, mut left_out) = (log.newest(), None::<LeftOut>);
+    log.each_commit(numbers, |seq, events| {
+        let one = leave_out.then(|| state.begin_one()).transpose()?;
+        let some_are_lost = leave_out && (some_are_lost || left_out.is_some());
         let applied = events.and_then(|events| {
             events.iter().try_for_each(|event| {
                 if !apply(start, state, event, there, some_are_lost).map_err(|error| describe(error, event))? {
@@ -1066,8 +1279,8 @@ fn from_the_log(
             (Err(WabiError::Corrupt { location, detail }), Some(one)) => {
                 state.undo(one)?;
                 tracing::warn!("left out: {location}: {detail}");
-                let (first, changes) = left_out.map_or((seq, 0), |gap| (gap.first, gap.changes));
-                left_out = Some(Gap { first, last: seq, changes: changes + 1 });
+                let all = left_out.get_or_insert(LeftOut { first: seq, last: seq, changes: 0 });
+                (all.last, all.changes) = (seq, all.changes + 1);
             }
             (applied, _) => applied?,
         }
@@ -1078,11 +1291,21 @@ fn from_the_log(
         }
         Ok(())
     })?;
-    tracing::info!("{changes} changes came from the log");
+    if changes > 0 {
+        tracing::info!("{changes} changes came from the log, up to {newest}");
+    }
     if !unknown.is_empty() {
         tracing::warn!("events that no part of this version knows were left out: {unknown:?}");
     }
     Ok(left_out)
+}
+
+/// Whether its events change the messages, the rooms or the lists of members, which the older
+/// version kept in a file of their own.
+fn is_own(event_type: &str) -> bool {
+    const OWN: [&dyn Projection; 3] =
+        [&messages::MessagesProjection, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
+    OWN.iter().any(|projection| projection.event_types().contains(&event_type))
 }
 
 /// `false`: nothing takes events of this type.
@@ -1093,13 +1316,18 @@ fn apply(
     there: There,
     some_are_lost: bool,
 ) -> Result<bool> {
-    const OWN: [&dyn Projection; 3] =
-        [&old_messages::FromTheLog, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
     let (in_tables, in_own) = (event.commit_seq <= there.tables, event.commit_seq <= there.own);
     // The rows of a module are made from its events at every new version of it.
     if let Some(module) = start.modules.iter().find(|module| module.event_types.contains(&&*event.event_type)) {
         return domain_modules::keep_event(state, module.id, event).map(|()| true);
     }
+    // The handler of today knows messages only as layout 2 has them.
+    let of_layout_one: &dyn Projection = &messages::MessagesProjection;
+    let handler = match start.handlers.get(&event.event_type) {
+        _ if of_layout_one.event_types().contains(&&*event.event_type) => of_layout_one,
+        Some(handler) => &**handler,
+        None => return Ok(false),
+    };
     if event.event_type == user_deletion::UserDeletionProjection.event_type() {
         // The one change that is in both.
         let user_id = user_deletion::decode_payload(&event.payload)?.user_id;
@@ -1111,14 +1339,7 @@ fn apply(
         }
         return Ok(true);
     }
-    // The log has messages as older versions wrote them, and no handler of today takes those.
-    let own = OWN.into_iter().find(|projection| projection.event_types().contains(&&*event.event_type));
-    let handler = match (own, start.handlers.get(&event.event_type)) {
-        (Some(own), _) => own,
-        (None, Some(handler)) => &**handler,
-        (None, None) => return Ok(false),
-    };
-    if if own.is_some() { !in_own } else { !in_tables } {
+    if if is_own(&event.event_type) { !in_own } else { !in_tables } {
         if some_are_lost {
             go_on_without(state, event)?;
         }

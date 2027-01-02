@@ -11,6 +11,7 @@ mod store_flow;
 
 use crate::command::{CommandCommit, EventToWrite};
 use crate::engine::{WabiDbConfig, WabiDbEngine};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub(crate) const ROOT_KEY: [u8; 32] = [0x42; 32];
@@ -51,6 +52,24 @@ pub(crate) fn files_with(folder: &Path, text: &str) -> Vec<PathBuf> {
             found.extend(files_with(&path, text));
         } else if contains(&std::fs::read(&path).unwrap(), text.as_bytes()) {
             found.push(path);
+        }
+    }
+    found
+}
+
+/// Text that [`numbers_in`] finds again.
+pub(crate) fn numbered(n: usize) -> String {
+    format!("<{n:05}>").repeat(1 + n % 90)
+}
+
+/// The numbers of all texts that are in the files of a folder, without the folders in it.
+pub(crate) fn numbers_in(folder: &Path) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    for path in std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file()) {
+        for window in std::fs::read(path).unwrap().windows(7) {
+            if let [b'<', digits @ .., b'>'] = window {
+                found.extend(std::str::from_utf8(digits).ok().and_then(|digits| digits.parse::<usize>().ok()));
+            }
         }
     }
     found

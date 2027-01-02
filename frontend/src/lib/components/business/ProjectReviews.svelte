@@ -13,9 +13,11 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ReviewForm from './ReviewForm.svelte';
+	import { begunOn } from '$lib/business/projectDrafts.svelte';
 	import ReviewRow from './ReviewRow.svelte';
 
-	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
+	/** `wanted` is the draft somebody wants to go on with. */
+	let { channelId, wanted = '', onOpenCard }: { channelId: string; wanted?: string; onOpenCard: (taskId: string) => void } = $props();
 	let rows = $state<Review[]>([]);
 	let names = $state<Record<number, string>>({});
 	let loading = $state(true);
@@ -45,7 +47,17 @@
 		} finally { loading = false; }
 	}
 	onMount(() => {
-		void load();
+		// What was begun here before is open again.
+		const begun = begunOn(channelId, wanted);
+		if (begun.includes('review:new')) form = '';
+		void load().then(() => {
+			const commented = rows.find((row) => wanted === `verdict:${row.reviewId}`);
+			if (commented) show = commented.state;
+			const changed = form === null && mayJudge ? rows.find((row) => begun.includes(`review:${row.reviewId}`)) : null;
+			if (!changed) return;
+			form = changed.reviewId;
+			show = changed.state;
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => form !== null || writing.size > 0, look: () => load(true) });
 		return () => live?.stop();
 	});
@@ -66,7 +78,7 @@
 		{#if form === ''}<ReviewForm {channelId} onsaved={saved} oncancel={closeForm} />{/if}
 		{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 		{:else if !loading}
-			<div class="tools"><Segmented mode="pressed" label={$_('pflow.show')} bind:value={show} options={STATES.map((value) => ({ value, label: `${$_(`pflow.rv_state_${value}`)} ${rows.filter((row) => row.state === value).length}` }))} /></div>
+			<div class="tools"><Segmented mode="pressed" label={$_('pflow.show')} bind:value={show} options={STATES.map((value) => ({ value, label: `${$_(value === 'withdrawn' ? 'pflow.rv_closed' : `pflow.rv_state_${value}`)} ${rows.filter((row) => row.state === value).length}` }))} /></div>
 			{#each shown as row (row.reviewId)}
 				{#if form === row.reviewId}<ReviewForm {channelId} again={row} onsaved={saved} oncancel={closeForm} />
 				{:else}<ReviewRow {channelId} {row} {nameOf} {mayJudge} {onOpenCard} onchanged={() => void load(true)} onagain={(old) => (form = old.reviewId)} onbusy={(now) => busy(row.reviewId, now)} />{/if}

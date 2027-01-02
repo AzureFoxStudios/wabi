@@ -6,8 +6,10 @@
 	 * line in the conversation that tells a member someone asked. Each member agrees or withdraws
 	 * for themselves; albums open while every current member has agreed (the server decides).
 	 */
+	import { keyOfAccount } from '$lib/authSession';
 	import { _ } from '$lib/i18n';
 	import { showToast } from '$lib/toast';
+	import Icon from '../ui/Icon.svelte';
 	import { cachedE2eeStatus, e2eeStatusRevision, setRoomAlbumsAgreement } from '$lib/dm/dmE2eeState';
 	import { albumsAgreementView } from './albumsAgreementView';
 
@@ -18,9 +20,9 @@
 
 	let busy = false;
 
-	// "Not now" hides the notice for this conversation on this device. The Albums panel still
+	// "Not now" hides the notice for this account's conversation on this device. The Albums panel still
 	// offers the agreement, so nothing is decided for the person by dismissing it.
-	const dismissKey = (id: string) => `wabi.albumsAgreement.notNow:${id}`;
+	const dismissKey = (id: string) => `${keyOfAccount('wabi.albumsAgreement.notNow')}:${id}`;
 	function readDismissed(id: string): boolean {
 		try { return localStorage.getItem(dismissKey(id)) === '1'; } catch { return false; }
 	}
@@ -52,6 +54,7 @@
 {#if variant === 'notice'}
 	{#if view.askedByOthers && !dismissed}
 		<div class="w-notice w-notice--info albums-agreement-notice" role="status">
+			<Icon name="info" size={16} />
 			<p class="w-notice__title">{$_('albums_agreement.asked_title')}</p>
 			<p class="w-notice__text">{$_('albums_agreement.asked_text')}</p>
 			<div class="w-notice__actions">
@@ -120,7 +123,12 @@
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	.albums-agreement-notice {
-		margin: 0 0 8px;
+	/* Its place decides the margins, like those of its other notices. Three answers do not fit beside the words in the side panel. */
+	.albums-agreement-notice .w-notice__actions {
+		grid-column: 2 / span 2;
+		grid-row: auto;
+		flex-wrap: wrap;
+		justify-self: start;
+		margin-top: 8px;
 	}
 </style>

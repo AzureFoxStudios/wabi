@@ -439,6 +439,16 @@ pub async fn channel_min_role(state: &AppState, channel_id: &str) -> Option<Stri
     state.server_center.read().await.data.channel_min_roles.get(channel_id).cloned()
 }
 
+/// Who can open a room, in the words of its settings: the lowest rank, and the
+/// roles of which one is enough. A hidden role has no name here (`None`). Both
+/// empty: everybody. Third, the ids of all those roles: not for anybody to see.
+pub async fn who_opens_room(state: &AppState, channel_id: &str) -> (Option<String>, Vec<Option<String>>, Vec<String>) {
+    let guard = state.server_center.read().await;
+    let roles = guard.data.room_roles(channel_id)
+        .map(|id| guard.data.community_roles.iter().find(|role| role.id == *id && !role.hidden).map(|role| role.name.clone())).collect();
+    (guard.data.channel_min_roles.get(channel_id).cloned(), roles, guard.data.room_roles(channel_id).cloned().collect())
+}
+
 /// Breakouts are created under the shared membership writer. Save their
 /// parent's role gates before any roster is moved or room is published.
 pub(crate) async fn inherit_channel_gates(state: &AppState, parent: &str, children: &[String]) -> anyhow::Result<()> {
@@ -2593,20 +2603,35 @@ async fn list_reports(
     drop(guard);
     for report in &mut reports { hide_private_chat(&state, user_id, report).await; }
     let may_handle = may_handle_reports(&state, user_id).await;
-    // A staff member sees nothing of a report (or safety flag) about their
-    // own message: not that it exists, nor its room, reason or reporter. The
-    // owner is exempt. Status and comment routes refuse such a case by id.
-    // Nor of one about an AI they keep, or while it cannot be read whose it is.
-    let bots = state.bot_registry.ids();
-    reports.retain(|report| !is_own_case(report, user_id, is_owner)
-        && (is_owner || !bots.contains(&report.author_user_id) || match state.member_ais.of(report.author_user_id) {
-            Ok(ai) => ai.is_none_or(|ai| ai.keeper as i64 != user_id),
-            Err(_) => false,
-        }));
+    let sees = sees_reports_about(&state, user_id, is_owner);
+    reports.retain(|report| sees(report.author_user_id));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     // The app goes by this and not by the caller's role word, which says
     // nothing of an admin named in the server's configuration.
     Json(json!({ "reports": reports, "youMayHandleReports": may_handle })).into_response()
+}
+
+/// Whose messages this member of staff sees reports about. They see nothing of a report (or safety flag) about
+/// their own: not that it exists, nor its room, reason or reporter. The owner is exempt. Status and comment routes
+/// refuse such a case by id. Nor of one about an AI they keep, or while it cannot be read whose it is.
+fn sees_reports_about(state: &AppState, reader: i64, is_owner: bool) -> impl Fn(u64) -> bool + '_ {
+    let bots = state.bot_registry.ids();
+    move |author| is_owner || (author as i64 != reader && (!bots.contains(&author) || match state.member_ais.of(author) {
+        Ok(ai) => ai.is_none_or(|ai| ai.keeper as i64 != reader),
+        Err(_) => false,
+    }))
+}
+
+/// For the overview: how many reports staff have not closed yet, of those this member of staff sees in the list.
+pub(crate) async fn open_reports_for(state: &AppState, reader: i64) -> u64 {
+    let is_owner = state.is_owner(reader).await;
+    // By author, so that many reports about one AI ask once whose it is.
+    let mut about = std::collections::HashMap::<u64, u64>::new();
+    for report in state.server_center.read().await.data.reports.iter().filter(|report| matches!(report.status, ReportStatus::Open | ReportStatus::Reviewing)) {
+        *about.entry(report.author_user_id).or_default() += 1;
+    }
+    let sees = sees_reports_about(state, reader, is_owner);
+    about.into_iter().filter(|(author, _)| sees(*author)).map(|(_, reports)| reports).sum()
 }
 
 /// A flag that a word filter raised in a private chat: the number of a DM names

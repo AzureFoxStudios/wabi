@@ -135,11 +135,11 @@ export function looksLikeCode(text: string): { isCode: boolean; language: string
 	return { isCode: score >= 3, language };
 }
 
-export function planPaste(text: string): { plan: PastePlan | null; error?: string } {
+export function planPaste(text: string): { plan: PastePlan | null; tooLarge?: { size: number; most: number } } {
 	const trimmed = (text || '').replace(/\r\n/g, '\n');
 	if (!trimmed.trim()) return { plan: null };
 	if (trimmed.length > MAX_CODE_PASTE_CHARS) {
-		return { plan: null, error: `Pasted text is too large (${Math.ceil(trimmed.length / 1024)} KB); the limit is ${MAX_CODE_PASTE_CHARS / 1024} KB.` };
+		return { plan: null, tooLarge: { size: Math.ceil(trimmed.length / 1024), most: MAX_CODE_PASTE_CHARS / 1024 } };
 	}
 	const { isCode, language } = looksLikeCode(trimmed);
 	return { plan: isCode ? { kind: 'code', language: language || 'markup' } : { kind: 'text' } };

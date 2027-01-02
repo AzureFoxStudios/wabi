@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-	import { askText } from '$lib/ask';
+	import { inkLogo } from '$lib/actions/inkLogo';
+	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -12,7 +12,6 @@
 	import {
 		channels,
 		currentChannel,
-		createThread,
 		deleteChannel,
 		markMessagesAsRead,
 		markChannelAsRead,
@@ -56,6 +55,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import BreakoutRoomsModal from './BreakoutRoomsModal.svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inFewWords } from '$lib/inFewWords';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import UserPopout from './UserPopout.svelte';
 	import ChannelSettingsModal from './sidebar/ChannelSettingsModal.svelte';
@@ -73,8 +73,7 @@
 		formatGlimpseTime,
 		resolveDropGap,
 		resolveSidebarPlace,
-		sidebarWidthTier,
-		summarizeGlimpseMessage
+		sidebarWidthTier
 	} from './sidebar/channelSidebarHelpers';
 	import type { ChannelNoun } from './sidebar/channelSidebarHelpers';
 	import type { DragAnchor, DropGap } from './sidebar/channelSidebarHelpers';
@@ -84,6 +83,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { canCreateInvites } from '$lib/inviteLink';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';
@@ -100,7 +100,7 @@
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
-	import { isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isTextLikeChannelType } from '$lib/channelTypes';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -310,8 +310,12 @@
 	$: dmUnreadCount = $channels
 		.filter((ch) => ch.type === 'dm' || ch.type === 'group')
 		.reduce((sum, ch) => sum + (Number($channelUnreadCounts[ch.id]) || 0), 0);
+	let InviteFriend: Component<{ onclose: () => void }> | null = null;
+	async function inviteFriend(): Promise<void> {
+		try { InviteFriend = (await import('$lib/components/InviteFriend.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
+	}
 	$: canTogglePersistMessages = $currentUser?.highestRole === 'owner';
-	$: canManageWatchQueue = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canManageVoiceSettings = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canModerateVoiceMembers = ['owner', 'admin', 'mod'].includes($currentUser?.highestRole || '');
 	// Mirrors the backend `is_admin` gate in core/crates/wabi-server/src/api/channels.rs
@@ -401,6 +405,8 @@
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
+	/** What is said in a live room is for those inside: from here there is only its promise. */
+	$: glimpseLive = isLiveRoom(glimpseChannel);
 	// Store-reactive ($channelMessages auto-subscribes; an imperative get()
 	// here would freeze the peek on its first evaluation). Chat order,
 	// oldest→newest — the popout opens auto-scrolled to the bottom.
@@ -419,9 +425,9 @@
 	/** CHANNELS › Mark all read: the community's channels only; DMs and groups keep their own state. */
 	function markCommunityRead() { for (const id of communityUnread) markChannelAsRead(id); }
 	/** Unread entries a channel's menu "Mark as read" clears: the channel, or a folder's channels. */
-	function unreadIdsFor(ch: Channel, counts: Record<string, number>): string[] {
+	function unreadIdsFor(ch: Channel, counts: Record<string, number>, rooms: Channel[] = $channels): string[] {
 		const ids = (ch.type as string | undefined) === 'category'
-			? $channels.filter((item) => item.parentId === ch.id).map((item) => item.id)
+			? rooms.filter((item) => item.parentId === ch.id).map((item) => item.id)
 			: [ch.id];
 		return ids.filter((id) => Number(counts[id]) > 0);
 	}
@@ -447,11 +453,7 @@
 		(e.currentTarget as HTMLElement | null)?.blur?.();
 		handleChannelClick(id);
 	}
-	async function handleCreateThread(ch: Channel) {
-		const name = await askText({ title: $_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), label: $_('ask.name'), value: $_('chan_sidebar.thread_default', { values: { name: ch.name } }), confirm: $_('ask.create'), cancel: $_('common.cancel') });
-		if (name) createThread(ch.id, name);
-	}
-	function getVoiceMembers(id: string) { return $voiceChannelMembers[id] || []; }
+	function getVoiceMembers(id: string, members = $voiceChannelMembers) { return members[id] || []; }
 	function isConnectedToVoice(id: string) { return connectedVoiceChannelIds.has(id); }
 	function isPrimaryVoiceChannel(id: string) { return primaryVoiceChannelId === id; }
 	// Discord model (2026-08-27 join, revised 2026-09-07 view contract):
@@ -990,6 +992,7 @@
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
+			if (createdId) void showNew(createdId, parentId);
 			// Project channels land in the shared Project workspace.
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
@@ -1001,6 +1004,15 @@
 		} finally {
 			creatingChannel = false;
 		}
+	}
+	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
+	async function showNew(id: string, folderId: string | null) {
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
+		isTextSectionExpanded = true;
+		await tick();
+		const row = CSS.escape(id);
+		channelSectionEl?.querySelector(`[data-channel-id="${row}"], [data-folder-id="${row}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
@@ -1056,10 +1068,10 @@
 	function handleChannelLongPress(e: TouchEvent, ch: Channel) { const t = e.touches?.[0] || e.changedTouches?.[0]; if (t) handleChannelRightClick(new MouseEvent('contextmenu', { clientX: t.clientX, clientY: t.clientY, bubbles: true }), ch); }
 	function handleChannelRightClick(e: MouseEvent, ch: Channel) { e.preventDefault(); contextMenuChannel = ch; contextMenuPosition = { x: e.clientX, y: e.clientY }; showContextMenu = true; if (channelsToAlert(ch).length > 0) void loadPushChannelChoice(); }
 	/** The channels whose notifications this row's menu switches: its own, or all of a folder. */
-	function channelsToAlert(ch: Channel): string[] {
+	function channelsToAlert(ch: Channel, user = $currentUser, rooms = $channels): string[] {
 		// Guests have no notifications of their own.
-		if (!$currentUser?.dbUserId || $currentUser.isRegistered === false) return [];
-		return (ch.type as string | undefined) === 'category' ? pushChannelsInFolder($channels, ch.id) : buildPushChannelRows([ch]).map((row) => row.id);
+		if (!user?.dbUserId || user.isRegistered === false) return [];
+		return (ch.type as string | undefined) === 'category' ? pushChannelsInFolder(rooms, ch.id) : buildPushChannelRows([ch]).map((row) => row.id);
 	}
 	let switchingAlerts = false;
 	/** The menu closes at once, so what came of it is said in a toast, in full when nothing would ring here. */
@@ -1087,7 +1099,7 @@
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
 	// while it is open re-renders the rows.
 	$: channelMenuItems = contextMenuChannel
-		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice })
+		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice, canCreate: canCreateChannel, layout: $layoutStore, switching: switchingAlerts, followedChannels: $currentServerFollowedChannels, followPrefs: followedChannelPreferences, categories: allCategories, canReorder: canReorderChannels, canDelete: $canDeleteCommunityChannel, user: $currentUser, rooms: $channels, breakouts: breakoutChannelsByParent })
 		: [];
 	/**
 	 * Channel menu (spec §7.4, §9.6): sentence case at the source, kicker groups (Open, Follow,
@@ -1097,7 +1109,7 @@
 	 */
 	function buildChannelMenuItems(
 		ch: Channel,
-		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice }
+		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice; canCreate: boolean; layout: typeof $layoutStore; switching: boolean; followedChannels: typeof $currentServerFollowedChannels; followPrefs: typeof followedChannelPreferences; categories: Channel[]; canReorder: boolean; canDelete: boolean; user: typeof $currentUser; rooms: Channel[]; breakouts: typeof breakoutChannelsByParent }
 	): MenuEntry[] {
 		const sup = ch.type === 'text' || ch.type === 'public' || ch.type === 'group' || !ch.type;
 		const isCategory = (ch.type as string | undefined) === 'category';
@@ -1107,10 +1119,13 @@
 		const muted = state.muted.has(ch.id);
 		const items: MenuEntry[] = [];
 
+		if (isCategory && state.canCreate) {
+			items.push({ id: 'new-channel-here', label: $_('chan_sidebar.new_channel_here'), icon: 'plus', onSelect: () => openCreateForm('text', ch.id) });
+		}
 		if (!isCategory) {
 			const ways: MenuEntry[] = [];
 			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
-			if (isTextLikeChannelType(ch.type) && !$layoutStore.isMobile) {
+			if (isTextLikeChannelType(ch.type) && !state.layout.isMobile) {
 				ways.push(
 					{ id: 'open-side-panel', label: $_('chan_sidebar.open_side'), icon: 'sidebarRight', onSelect: () => { openChannelInDock(ch); } },
 					{ id: 'open-floating-panel', label: $_('chan_sidebar.open_float'), icon: 'float', onSelect: () => { openChannelFloating(ch); } }
@@ -1124,12 +1139,9 @@
 				ways.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
 			}
 			if (ways.length) items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') }, ...ways);
-			if (ch.type === 'text' || ch.type === 'public' || !ch.type) {
-				items.push({ id: 'create-thread', label: $_('chan_sidebar.new_thread'), icon: 'reply', onSelect: () => handleCreateThread(ch) });
-			}
 		}
 
-		const alertIds = channelsToAlert(ch);
+		const alertIds = channelsToAlert(ch, state.user, state.rooms);
 		if (alertIds.length > 0) {
 			const on = alertIds.filter((id) => state.alerts.on.has(id)).length;
 			const ready = state.alerts.state === 'ready';
@@ -1141,7 +1153,7 @@
 					icon: 'bell',
 					role: 'menuitemcheckbox',
 					checked: ready && on === alertIds.length,
-					disabled: !ready || switchingAlerts,
+					disabled: !ready || state.switching,
 					hint: state.alerts.state === 'loading' ? $_('chan_sidebar.notif_loading')
 						: !ready ? $_('chan_sidebar.notif_unknown')
 						: isCategory ? $_('notif.channels_count', { values: { on, total: alertIds.length } }) : undefined,
@@ -1151,11 +1163,11 @@
 		}
 
 		if (sup) {
-			const followCount = $currentServerFollowedChannels.length;
+			const followCount = state.followedChannels.length;
 			items.push(
 				{ id: 'follow-kicker', type: 'kicker', label: $_('chan_sidebar.kick_follow') },
 				{ id: 'toggle-follow', label: $_('chan_sidebar.follow_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'feed', role: 'menuitemcheckbox', checked: followed, hint: $_('chan_sidebar.follow_what'), onSelect: () => toggleChannelFollowState(ch.id) },
-				{ id: 'follow-alerts', label: followed ? $_('chan_sidebar.change_alerts') : $_('chan_sidebar.follow_noun_alerts', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'flag', hint: $_(FOLLOW_ALERT_LEVEL_KEYS[followedChannelPreferences.get(ch.id)?.alertLevel || 'off']), onSelect: () => cycleFollowAlert(ch.id) },
+				{ id: 'follow-alerts', label: followed ? $_('chan_sidebar.change_alerts') : $_('chan_sidebar.follow_noun_alerts', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'flag', hint: $_(FOLLOW_ALERT_LEVEL_KEYS[state.followPrefs.get(ch.id)?.alertLevel || 'off']), onSelect: () => cycleFollowAlert(ch.id) },
 				{ id: 'follow-feed', label: $_('chan_sidebar.open_follow_feed'), icon: 'list', hint: followCount > 0 ? $_('chan_sidebar.n_followed', { values: { count: followCount } }) : $_('chan_sidebar.none_followed'), disabled: followCount === 0, onSelect: openFollowingView }
 			);
 		}
@@ -1163,14 +1175,14 @@
 		items.push({ id: 'organize-kicker', type: 'kicker', label: $_('chan_sidebar.kick_organize') });
 		if (!isCategory) {
 			items.push(
-				{ id: 'pin-channel', label: isChannelBookmarked(ch) ? $_('chan_sidebar.remove_bookmark') : $_('chan_sidebar.bookmark_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'star', onSelect: () => toggleChannelBookmark(ch) },
+				{ id: 'pin-channel', label: (!!state.user?.id && (ch.pinnedBy?.includes(state.user.id) ?? false)) ? $_('chan_sidebar.remove_bookmark') : $_('chan_sidebar.bookmark_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'star', onSelect: () => toggleChannelBookmark(ch) },
 				{ id: 'pinned-messages', label: $_('chan_sidebar.pinned_messages'), icon: 'pin', onSelect: () => handleShowPinnedMessages(ch.id) }
 			);
 		}
 		items.push({ id: 'toggle-mute-channel', label: $_('chan_sidebar.mute_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'eyeOff', role: 'menuitemcheckbox', checked: muted, onSelect: () => toggleServerMutedChannelId(ch.id) });
 		// This entry only (a folder: its channels). Mark all read lives in the CHANNELS menu.
 		if (!isVoiceRoom) {
-			const unreadHere = unreadIdsFor(ch, state.unreadCounts);
+			const unreadHere = unreadIdsFor(ch, state.unreadCounts, state.rooms);
 			items.push({
 				id: 'mark-read',
 				label: isCategory ? $_('chan_sidebar.mark_folder_read') : $_('chan_sidebar.mark_read'),
@@ -1181,13 +1193,13 @@
 			});
 		}
 		items.push({ id: 'channel-settings', label: $_(noun === 'folder' ? 'chan_sidebar.settings_folder' : noun === 'voice room' ? 'chan_sidebar.settings_voice_room' : noun === 'group' ? 'chan_sidebar.settings_group' : 'chan_sidebar.settings_channel'), icon: 'gear', onSelect: () => handleOpenChannelSettings(ch) });
-		if (!isCategory && canCreateChannel) {
+		if (!isCategory && state.canCreate) {
 			items.push({ id: 'create-category', label: $_('chan_sidebar.new_folder'), icon: 'folder', onSelect: openCreateFormForCategory });
 		}
 
-		if (!isCategory && allCategories.length > 0 && canReorderChannels) {
+		if (!isCategory && state.categories.length > 0 && state.canReorder) {
 			items.push({ id: 'move-kicker', type: 'kicker', label: $_('chan_sidebar.move_to_folder') });
-			for (const cat of allCategories) {
+			for (const cat of state.categories) {
 				items.push({
 					id: `move-to-${cat.id}`,
 					label: cat.name,
@@ -1203,28 +1215,26 @@
 		if (isVoiceRoom && !ch.isBreakout) {
 			items.push({ id: 'voice-kicker', type: 'kicker', label: $_('chan_sidebar.kick_voice_room') });
 			items.push(
-				hasBreakoutRooms(ch.id)
+				(state.breakouts[ch.id] || []).length > 0
 					? { id: 'close-breakout-rooms', label: $_('chan_sidebar.close_breakout'), icon: 'undo', onSelect: () => handleCloseBreakoutRooms(ch) }
 					: { id: 'create-breakout-rooms', label: $_('chan_sidebar.create_breakout'), icon: 'layers', onSelect: () => handleCreateBreakoutRooms(ch) }
 			);
 		}
 
 		// Destructive action always last (§7.4), behind a confirm.
-		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && (noun === 'group' ? canCreateChannel : $canDeleteCommunityChannel)) {
+		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && (noun === 'group' ? state.canCreate : state.canDelete)) {
 			items.push({ id: 'danger-divider', type: 'separator' }, { id: 'delete-channel', label: $_('chan_sidebar.delete_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'trash', danger: true, onSelect: () => handleDeleteChannel(ch.id) });
 		}
 		return items;
 	}
 
-	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons). */
-	function openCreateForm(type: CreateableChannelType) {
+	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons), or in a folder (its own + and menu). */
+	function openCreateForm(type: CreateableChannelType, folderId = 'none') {
 		if (type === 'lore' && !loreAvailable) return;
 		newChannelType = type;
 		createChannelError = '';
-		if (type === 'category') {
-			createFolderChoice = 'none';
-			createNewFolderName = '';
-		}
+		createFolderChoice = type === 'category' ? 'none' : folderId;
+		createNewFolderName = '';
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
@@ -1303,7 +1313,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}
@@ -1346,6 +1356,13 @@
 		</button>
 	{/snippet}
 
+	{#snippet inviteButton()}
+		<button class="channel-btn messages-hub-btn sb-invite" type="button" aria-haspopup="dialog" aria-label={$_('host_page.invite_friend')} on:click={() => void inviteFriend()}>
+			<span class="row-glyph" aria-hidden="true"><Icon name="userPlus" size={18} /></span>
+			<span class="row-name">{$_('host_page.invite_friend')}</span>
+		</button>
+	{/snippet}
+
 	<!-- Masthead: row A (community, Switch server) + row B (search), one hairline at --w-mast. -->
 	<header class="sb-mast">
 		<div class="sb-head">
@@ -1385,6 +1402,13 @@
 				<Tooltip text={$_('places.dms')} placement="right" describe={false}>{@render dmsButton()}</Tooltip>
 			{:else}
 				{@render dmsButton()}
+			{/if}
+			{#if canCreateInvites($currentUser?.highestRole)}
+				{#if isCompactSidebar}
+					<Tooltip text={$_('host_page.invite_friend')} placement="right" describe={false}>{@render inviteButton()}</Tooltip>
+				{:else}
+					{@render inviteButton()}
+				{/if}
 			{/if}
 		</div>
 
@@ -1429,6 +1453,11 @@
 				<Tooltip text={item.channel.name} placement="right" describe={false}>{@render folderToggle()}</Tooltip>
 			{:else}
 				{@render folderToggle()}
+				{#if canCreateChannel}
+					<Tooltip text={$_('sidebar.new_channel')}>
+						<button class="w-ibtn category-add" type="button" aria-label={$_('chan_sidebar.new_channel_in', { values: { name: item.channel.name } })} on:click={() => openCreateForm('text', item.id)}><Icon name="plus" size={14} /></button>
+					</Tooltip>
+				{/if}
 			{/if}
 		</div>
 		{#if !collapsedCategories.has(item.id)}
@@ -1527,7 +1556,7 @@
 					>
 						#{glimpseChannel.name}
 					</button>
-					<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>
+					{#if !glimpseLive}<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>{/if}
 				</div>
 				<button
 					type="button"
@@ -1539,7 +1568,9 @@
 					{followedChannelIds.has(glimpseChannel.id) ? $_('chan_sidebar.following') : $_('chan_sidebar.follow')}
 				</button>
 			</div>
-			{#if glimpseChannelMessages.length > 0}
+			{#if glimpseLive}
+				<p class="channel-glimpse-empty">{$_('live.promise')}</p>
+			{:else if glimpseChannelMessages.length > 0}
 				<div class="channel-glimpse-messages" bind:this={glimpseMessagesEl}>
 					{#each glimpseChannelMessages as message, messageIndex (message.id || message.clientMessageId || `glimpse-${messageIndex}`)}
 						<div class="channel-glimpse-message">
@@ -1547,7 +1578,7 @@
 								<strong>{message.user}</strong>
 								<span>{formatGlimpseTime(message.timestamp)}</span>
 							</div>
-							<p>{summarizeGlimpseMessage(message)}</p>
+							<p>{$inFewWords(message, glimpseChannel.id).words}</p>
 						</div>
 					{/each}
 				</div>
@@ -1561,7 +1592,7 @@
 </nav>
 
 {#if deleteChannelError}<div class="channel-delete-error" role="alert">{deleteChannelError}</div>{/if}
-<BreakoutRoomsModal open={showBreakoutModal} channelName={breakoutTargetChannel?.name || ''} memberCount={breakoutTargetChannel ? getVoiceMembers(breakoutTargetChannel.id).length : 0} onCreate={confirmCreateBreakoutRooms} onClose={() => { showBreakoutModal = false; }} />
+<BreakoutRoomsModal open={showBreakoutModal} channelName={breakoutTargetChannel?.name || ''} memberCount={breakoutTargetChannel ? getVoiceMembers(breakoutTargetChannel.id, $voiceChannelMembers).length : 0} onCreate={confirmCreateBreakoutRooms} onClose={() => { showBreakoutModal = false; }} />
 <ConfirmDialog
 	isOpen={showDeleteConfirm}
 	title={deleteCopy.title}
@@ -1573,8 +1604,9 @@
 	onSecondary={() => void confirmDeleteChannelPreserveChildren()}
 	onCancel={() => { if (!deletingChannel) showDeleteConfirm = false; }}
 />
+{#if InviteFriend}<InviteFriend onclose={() => (InviteFriend = null)} />{/if}
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
 {#if showChannelSettingsModal && selectedChannelForSettings}
-	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageWatchQueue} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
+	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
 {/if}

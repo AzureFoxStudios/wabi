@@ -6,12 +6,18 @@
 //! events. That version starts without one when both files end with the same
 //! change, and writes down that its log begins there.
 
-use super::{domain_modules, old_messages, read_model, tables_differ, FORUM_VERSION, ONLY_HERE};
+use super::{domain_modules, old_messages, read_model, tables_differ, FORUM_VERSION};
 use crate::error::{Result, WabiError};
+use crate::projections::{keep_times, server_notes};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, at_rest, open_to_fill, schema, sql_error, ProjectionState};
+use rusqlite::Connection;
 use std::io::Write;
 use std::path::Path;
+
+/// Tables that no version with a log had. It kept what is in them in files beside its data, and
+/// the server writes those.
+const ONLY_HERE: [&str; 2] = [keep_times::TABLE, server_notes::TABLE];
 
 /// The tables of that version. They stay as they are here when the ones of the
 /// database change.
@@ -104,8 +110,8 @@ fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
     fsync_dir_sync(&projections)?;
     fsync_dir_sync(folder)?;
 
-    let other = match tables_differ(&state, &snapshot, |_| true)? {
-        None => store::look_at_rest(database, |sql| read_model::difference(sql, folder))?,
+    let other = match tables_differ(&state, &snapshot, |table| !ONLY_HERE.contains(&table))? {
+        None => store::look_at_rest(database, |here| difference(here, folder))?,
         some => some,
     };
     match other {
@@ -117,13 +123,29 @@ fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
     }
 }
 
+/// The tables that are the same there and here, with all their columns. Messages have another form.
+pub(super) const SAME_TABLES: &[read_model::Columns] = read_model::TABLES.split_at(2).1;
+
+/// How what was written differs from the database `here`. `None`: every message says the same,
+/// and every other row is the same to the last byte.
+fn difference(here: &Connection, folder: &Path) -> Result<Option<String>> {
+    let (rows, messages) = read_model::with_old(here, folder, || {
+        // In one transaction, or each of the many questions takes and gives back its locks.
+        here.execute_batch("BEGIN")?;
+        let found = (read_model::tables_differ(here, SAME_TABLES)?, old_messages::difference(here, "old."));
+        here.execute_batch("COMMIT")?;
+        Ok(found)
+    })?;
+    Ok(rows.or(messages?))
+}
+
 fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()> {
-    let sql = open_to_fill(target)?;
+    let sql = open_to_fill(target, false)?;
     let run = |text: &str| sql.execute_batch(text).map_err(sql_error);
     sql.execute("ATTACH DATABASE ?1 AS here", [at_rest(database)?]).map_err(sql_error)?;
     run("BEGIN")?;
     run(TABLES)?;
-    for (table, columns) in read_model::SAME_TABLES {
+    for (table, columns) in SAME_TABLES {
         let columns = columns.join(", ");
         run(&format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"))?;
     }

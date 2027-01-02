@@ -1,10 +1,11 @@
-import { writable, type Writable } from 'svelte/store';
+import { get, writable, type Writable } from 'svelte/store';
 import { getAuthToken, authSessionGeneration, onAuthSessionCleared, getStoredDbUserId } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountTokenSubject } from './apiRequest';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import type { LoreRepo, LoreFileInfo } from './api/lore';
 import { showToast } from './toast';
+import { SEARCH_RESULT_LIMIT, searchFiles } from './fileSearch';
 
 /**
  * Local copy of the lore channel-id parse (ch_{hex} → numeric) so bun tests
@@ -82,6 +83,8 @@ export interface FilesWorkspaceSession {
 	filesLoading: Writable<boolean>;
 	filesError: Writable<string | null>;
 	searchResults: Writable<SearchResult[]>;
+	/** Matches in every space that answered; more than the rows when the list is capped. */
+	searchTotal: Writable<number>;
 	searchLoading: Writable<boolean>;
 	searchError: Writable<string | null>;
 	searchWarning: Writable<string | null>;
@@ -101,6 +104,8 @@ export interface FilesWorkspaceSession {
 	openPreview: (channelId: number, path: string, knownFiles?: LoreFileInfo[]) => Promise<void>;
 	closePreview: () => void;
 	download: (channelId: number, path: string) => Promise<boolean>;
+	/** The bytes of a file, for handing them to another app. */
+	read: (channelId: number, path: string) => Promise<Blob>;
 	startUploads: (
 		channelId: number,
 		folder: string,
@@ -250,6 +255,19 @@ interface CapturedScope {
 	channelId: number | null;
 }
 
+/** One try at one upload. Its outcome counts only while it is the one on record for its row. */
+interface UploadTry {
+	job: UploadJob;
+	channelId: number;
+	file: File | Blob;
+	scope: CapturedScope;
+	hasAccess: () => boolean;
+	/** Ends the wait of whoever asked for it, also when it never got to run. */
+	settle: () => void;
+}
+
+const UPLOAD_CUT_OFF = 'Session changed before upload finished — retry to upload again.';
+
 function messageOf(err: unknown, fallback: string): string {
 	return err instanceof Error && err.message ? err.message : fallback;
 }
@@ -282,6 +300,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 	const filesLoading = writable<boolean>(false);
 	const filesError = writable<string | null>(null);
 	const searchResults = writable<SearchResult[]>([]);
+	const searchTotal = writable<number>(0);
 	const searchLoading = writable<boolean>(false);
 	const searchError = writable<string | null>(null);
 	const searchWarning = writable<string | null>(null);
@@ -301,7 +320,6 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 	let filesSeq = 0;
 	let searchSeq = 0;
 	let previewSeq = 0;
-	let uploadBatch = 0;
 	let currentFilesKey: string | null = null;
 	let loadedFilesKey: string | null = null;
 	let currentSearchKey: string | null = null;
@@ -313,6 +331,12 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 	let activePreviewUrl: string | null = null;
 	const retirementListeners = new Set<() => void>();
 	const uploadPayloads = new Map<string, { channelId: number; file: File | Blob }>();
+	/** A row that waits or uploads has exactly one try here; no other row has any. */
+	const uploadTries = new Map<string, UploadTry>();
+	/** All drops share these places. A new session gets a fresh pool: requests of the old one may hang. */
+	let uploadPool = { busy: 0, waiting: [] as UploadTry[] };
+	/** Spaces an upload has changed since their list was asked for. */
+	const changedSpaces = new Set<number>();
 	let lastSpaceRefs: LoreChannelRef[] = [];
 
 	function capture(channelId: number | null): CapturedScope {
@@ -367,18 +391,22 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		previewError.set(null);
 	}
 
-	function cancelUploadsFor(prefix: 'all' | number): void {
-		uploadBatch += 1;
-		uploadJobs.update((all) =>
-			all.map((job) => {
-				const payload = uploadPayloads.get(job.id);
-				const matches =
-					prefix === 'all' || (payload !== undefined && payload.channelId === prefix);
-				if (!matches) return job;
-				if (job.status !== 'pending' && job.status !== 'uploading') return job;
-				return { ...job, status: 'cancelled' as const, error: 'Session changed before upload started — retry to upload again.' };
-			})
-		);
+	function showSearch(results: SearchResult[], total: number): void {
+		searchResults.set(results);
+		searchTotal.set(total);
+	}
+
+	function setUploadRow(jobId: string, change: Partial<UploadJob>): void {
+		uploadJobs.update((all) => all.map((job) => (job.id === jobId ? { ...job, ...change } : job)));
+	}
+
+	/** Waiting uploads never start and the answer to a running one is ignored; both can be tried again. */
+	function cancelUploads(matches: (one: UploadTry) => boolean): void {
+		for (const one of [...uploadTries.values()].filter(matches)) {
+			uploadTries.delete(one.job.id);
+			setUploadRow(one.job.id, { status: 'cancelled', error: UPLOAD_CUT_OFF });
+			one.settle();
+		}
 	}
 
 	function retireAll(reason: string): void {
@@ -402,7 +430,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		files.set([]);
 		filesLoading.set(false);
 		filesError.set(reason || null);
-		searchResults.set([]);
+		showSearch([], 0);
 		searchLoading.set(false);
 		searchError.set(reason || null);
 		searchWarning.set(null);
@@ -411,14 +439,9 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		// Queued uploads stop; already-issued requests are fenced at completion
 		// (no mutation, toast, or download into the new scope). Completed and
 		// failed counts stay until the user explicitly dismisses them.
-		uploadJobs.update((all) =>
-			all.map((job) =>
-				job.status === 'pending' || job.status === 'uploading'
-					? { ...job, status: 'cancelled' as const, error: 'Session changed before upload finished — retry to upload again.' }
-					: job
-			)
-		);
-		uploadBatch += 1;
+		uploadPool = { busy: 0, waiting: [] };
+		changedSpaces.clear();
+		cancelUploads(() => true);
 		for (const listener of retirementListeners) {
 			try { listener(); } catch { /* best effort */ }
 		}
@@ -452,7 +475,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 			previewError.set('Channel access changed. Reload files.');
 			touched = true;
 		}
-		if (numeric !== null) cancelUploadsFor(numeric);
+		if (numeric !== null) cancelUploads((one) => one.channelId === numeric);
 		if (touched) {
 			for (const listener of retirementListeners) {
 				try { listener(); } catch { /* best effort */ }
@@ -600,14 +623,14 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		if (disposed) return;
 		const scope = capture(null);
 		lastServer = scope.server;
-		const q = query.trim().toLowerCase();
+		const q = query.trim();
 		const key = JSON.stringify([scope.server, scope.account, q]);
 		const my = ++searchSeq;
 		currentSearchKey = key;
 		if (!q) {
 			if (disposed || my !== searchSeq) return;
 			loadedSearchKey = null;
-			searchResults.set([]);
+			showSearch([], 0);
 			searchError.set(null);
 			searchWarning.set(null);
 			searchLoading.set(false);
@@ -616,7 +639,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		if (!scope.token) {
 			if (disposed || my !== searchSeq || currentSearchKey !== key) return;
 			loadedSearchKey = null;
-			searchResults.set([]);
+			showSearch([], 0);
 			searchError.set('Sign in to search files.');
 			searchWarning.set(null);
 			searchLoading.set(false);
@@ -625,8 +648,9 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		searchLoading.set(true);
 		searchError.set(null);
 		searchWarning.set(null);
-		if (loadedSearchKey !== key) searchResults.set([]);
+		if (loadedSearchKey !== key) showSearch([], 0);
 		const acc: SearchResult[] = [];
+		let total = 0;
 		const failures: string[] = [];
 		try {
 			for (const space of spaceList) {
@@ -645,30 +669,30 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 						failures.push(`${space.channelName}: access changed during search`);
 						continue;
 					}
-					for (const file of entries ?? []) {
-						if (file.path.toLowerCase().includes(q)) {
-							acc.push({ channelId: space.channelId, channelName: space.channelName, path: file.path, size: file.size });
-						}
+					// Full or not, every space is asked: the count has to be true.
+					const hit = searchFiles(entries ?? [], q, SEARCH_RESULT_LIMIT - acc.length);
+					total += hit.total;
+					for (const file of hit.items) {
+						acc.push({ channelId: space.channelId, channelName: space.channelName, path: file.path, size: file.size });
 					}
 				} catch (err) {
 					if (disposed || my !== searchSeq || currentSearchKey !== key) return;
 					if (!sessionAlive(scope)) return;
 					failures.push(`${space.channelName}: ${messageOf(err, 'Search failed')}`);
 				}
-				if (acc.length >= 100) break;
 			}
 		} catch (err) {
 			if (disposed || my !== searchSeq || currentSearchKey !== key) return;
 			if (!sessionAlive(scope)) return;
 			loadedSearchKey = null;
-			searchResults.set(acc.slice(0, 100));
+			showSearch(acc, total);
 			searchError.set(messageOf(err, 'Search failed'));
 			searchLoading.set(false);
 			return;
 		}
 		if (disposed || my !== searchSeq || currentSearchKey !== key) return;
 		if (!sessionAlive(scope)) return;
-		searchResults.set(acc.slice(0, 100));
+		showSearch(acc, total);
 		loadedSearchKey = key;
 		if (acc.length === 0 && failures.length === 0) {
 			searchError.set(null);
@@ -763,6 +787,15 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		clearPreviewStores();
 	}
 
+	async function read(channelId: number, path: string): Promise<Blob> {
+		const scope = capture(channelId);
+		const hasAccess = deps.captureAccess(toFilesChannelKey(channelId));
+		if (disposed || !scope.token) throw new Error('Not signed in');
+		const blob = await deps.downloadFile(scope.token, channelId, path);
+		if (disposed || !sessionAlive(scope) || !hasAccess()) throw new Error('The session is over');
+		return blob;
+	}
+
 	async function download(channelId: number, path: string): Promise<boolean> {
 		if (disposed) return false;
 		const channelKey = toFilesChannelKey(channelId);
@@ -793,44 +826,79 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		}
 	}
 
-	async function runUploadJob(
-		job: UploadJob,
-		channelId: number,
-		scope: CapturedScope,
-		hasAccess: () => boolean,
-		batch: number | null,
-		payload: File | Blob
-	): Promise<void> {
-		uploadJobs.update((all) => all.map((j) => (j.id === job.id ? { ...j, status: 'uploading' as const } : j)));
+	/** Waits for a free place among all drops and tries again; resolves when this try is over. */
+	function queueUpload(what: Omit<UploadTry, 'settle'>): Promise<void> {
+		return new Promise((settle) => {
+			const one = { ...what, settle };
+			uploadTries.set(one.job.id, one);
+			uploadPool.waiting.push(one);
+			runWaitingUploads();
+		});
+	}
+
+	function runWaitingUploads(): void {
+		const pool = uploadPool;
+		while (pool.busy < UPLOAD_CONCURRENCY && pool.waiting.length) {
+			const one = pool.waiting.shift()!;
+			if (uploadTries.get(one.job.id) !== one) {
+				one.settle();
+				continue;
+			}
+			pool.busy += 1;
+			void runUpload(one).finally(() => {
+				pool.busy -= 1;
+				one.settle();
+				runWaitingUploads();
+			});
+		}
+	}
+
+	async function runUpload(one: UploadTry): Promise<void> {
+		const { job, channelId, scope, hasAccess } = one;
+		// Gone without a word to this session: the row must say so instead of waiting for ever.
+		const cutOff = () => {
+			if (sessionAlive(scope) && hasAccess()) return false;
+			cancelUploads((other) => other === one);
+			return true;
+		};
+		if (cutOff()) return;
+		setUploadRow(job.id, { status: 'uploading' });
 		try {
-			const result = await deps.uploadFile(scope.token as string, channelId, job.dest, payload);
-			if (disposed) return;
-			if (batch !== null && batch !== uploadBatch) return;
-			if (!sessionAlive(scope) || !hasAccess()) return;
-			uploadJobs.update((all) => all.map((j) => (j.id === job.id ? { ...j, status: 'done' as const, error: undefined } : j)));
+			const result = await deps.uploadFile(scope.token as string, channelId, job.dest, one.file);
+			if (uploadTries.get(job.id) !== one || cutOff()) return;
+			uploadTries.delete(job.id);
 			uploadPayloads.delete(job.id);
+			changedSpaces.add(channelId);
+			setUploadRow(job.id, { status: 'done', error: undefined });
 			if (result?.pending_review) deps.notify(`${job.name} saved — waiting for team review`, 'info');
 		} catch (err) {
-			if (disposed) return;
-			if (batch !== null && batch !== uploadBatch) return;
-			if (!sessionAlive(scope) || !hasAccess()) return;
+			if (uploadTries.get(job.id) !== one || cutOff()) return;
+			uploadTries.delete(job.id);
 			if (isConflictError(err)) {
-				uploadJobs.update((all) =>
-					all.map((j) =>
-						j.id === job.id
-							? { ...j, status: 'conflict' as const, error: 'File changed on the server since you loaded it — kept the server copy. Rename and retry.' }
-							: j
-					)
-				);
+				changedSpaces.add(channelId);
+				setUploadRow(job.id, {
+					status: 'conflict',
+					error: 'File changed on the server since you loaded it — kept the server copy. Rename and retry.'
+				});
 				deps.notify(`${job.name}: file changed on server — kept the server copy`, 'error');
 			} else {
 				const message = messageOf(err, 'Upload failed');
-				uploadJobs.update((all) =>
-					all.map((j) => (j.id === job.id ? { ...j, status: 'error' as const, error: message } : j))
-				);
+				setUploadRow(job.id, { status: 'error', error: message });
 				deps.notify(`${job.name}: ${message}`, 'error');
 			}
 		}
+	}
+
+	/**
+	 * The server keeps its contract: the list is asked for after uploads. The last one that ends in a
+	 * space does it, once for all of them, and only when somebody is looking at that space.
+	 */
+	async function reloadAfterUploads(channelId: number): Promise<void> {
+		if (disposed || !changedSpaces.has(channelId)) return;
+		if ([...uploadTries.values()].some((one) => one.channelId === channelId)) return;
+		changedSpaces.delete(channelId);
+		if (filesSeq > 0 && ownedFilesChannel !== channelId) return;
+		await loadFiles(channelId);
 	}
 
 	async function startUploads(
@@ -857,7 +925,6 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 			deps.notify(messageOf(err, 'Channel unavailable.'), 'error');
 			return;
 		}
-		const batch = ++uploadBatch;
 		const jobs: UploadJob[] = fileList.map((file) => {
 			const name = (file as { name?: unknown }).name;
 			const safeName = typeof name === 'string' && name ? name : 'upload';
@@ -872,23 +939,8 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 			uploadPayloads.set(jobs[index].id, { channelId, file });
 		});
 		uploadJobs.update((all) => [...all, ...jobs]);
-		let cursor = 0;
-		async function worker(): Promise<void> {
-			while (true) {
-				if (disposed || batch !== uploadBatch || !sessionAlive(scope) || !hasAccess()) break;
-				const index = cursor++;
-				if (index >= jobs.length) break;
-				const job = jobs[index];
-				const payload = uploadPayloads.get(job.id);
-				if (!payload) continue;
-				await runUploadJob(job, channelId, scope, hasAccess, batch, payload.file);
-			}
-		}
-		await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, jobs.length) }, worker));
-		if (disposed || batch !== uploadBatch || !sessionAlive(scope) || !hasAccess()) return;
-		// Keep the existing server contract: refresh the listing after a batch.
-		// This is a user-initiated reload of the same scope, not background sync.
-		await loadFiles(channelId);
+		await Promise.all(jobs.map((job, index) => queueUpload({ job, channelId, file: fileList[index], scope, hasAccess })));
+		await reloadAfterUploads(channelId);
 		// Errors and conflicts are retained for explicit retry/dismiss — never
 		// auto-pruned. The job list (and its acknowledged counts) survives
 		// until the user dismisses it.
@@ -897,7 +949,8 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 	async function retryUpload(jobId: string): Promise<void> {
 		if (disposed) return;
 		const payload = uploadPayloads.get(jobId);
-		if (!payload) return;
+		const job = get(uploadJobs).find((row) => row.id === jobId);
+		if (!payload || !job || uploadTries.has(jobId)) return;
 		const channelKey = toFilesChannelKey(payload.channelId);
 		const scope = capture(payload.channelId);
 		lastServer = scope.server;
@@ -912,29 +965,15 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 			deps.notify(messageOf(err, 'Channel unavailable.'), 'error');
 			return;
 		}
-		uploadJobs.update((all) =>
-			all.map((j) => (j.id === jobId ? { ...j, status: 'pending' as const, error: undefined } : j))
-		);
-		let current: UploadJob | undefined;
-		uploadJobs.subscribe((all) => {
-			current = all.find((j) => j.id === jobId);
-		})();
-		if (!current) return;
+		setUploadRow(jobId, { status: 'pending', error: undefined });
 		// Explicit retry owns a fresh scope; retirement checks still fence it.
-		await runUploadJob(current, payload.channelId, scope, hasAccess, null, payload.file);
-		// Match the batch contract: refresh the listing when the retried file
-		// actually landed, so it appears without a manual reload.
-		let landed = false;
-		uploadJobs.subscribe((all) => {
-			landed = all.find((j) => j.id === jobId)?.status === 'done';
-		})();
-		if (!disposed && landed && sessionAlive(scope)) {
-			await loadFiles(payload.channelId);
-		}
+		await queueUpload({ job, ...payload, scope, hasAccess });
+		await reloadAfterUploads(payload.channelId);
 	}
 
 	function dismissUpload(jobId: string): void {
 		uploadPayloads.delete(jobId);
+		uploadTries.delete(jobId);
 		uploadJobs.update((all) => all.filter((j) => j.id !== jobId));
 	}
 
@@ -967,6 +1006,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		filesLoading,
 		filesError,
 		searchResults,
+		searchTotal,
 		searchLoading,
 		searchError,
 		searchWarning,
@@ -991,6 +1031,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		openPreview,
 		closePreview,
 		download,
+		read,
 		startUploads,
 		retryUpload,
 		dismissUpload,

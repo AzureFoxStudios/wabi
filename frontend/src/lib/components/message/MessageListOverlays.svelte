@@ -16,7 +16,6 @@
 
 	export let UserPopoutComponent: any = null;
 	export let EmojiPickerComponent: any = null;
-	export let BlendImportSettingsModalComponent: any = null;
 
 	export let showUserPopout = false;
 	export let popoutUser: User | null = null;
@@ -37,14 +36,12 @@
 	export let forwardMessage: Message | null = null;
 	export let showDeleteConfirm = false;
 	export let messageToDelete: Message | null = null;
-	export let showBlendImportSettings = false;
-	export let blendImportSourcePath = '';
-	export let blendImportFileName = '';
-	export let blendImportSubmitting = false;
 	export let enlargedImage: string | null = null;
 	export let enlargedVideo: string | null = null;
 	export let currentImageGallery: string[] = [];
 	export let sharedFileName: (url: string) => string | null | undefined = () => null;
+	export let sharedSmallCopy: (url: string) => string | null = () => null;
+	export let sharedFileSize: (url: string) => number | null = () => null;
 	export let quickMentionEnabled = false;
 	export let personalPinsEnabled = false;
 
@@ -71,6 +68,7 @@
 	export let albumsAgreed = false;
 	export let handlePromoteToLore: (() => void) | undefined = undefined;
 	export let handleRoleReactions: (() => void) | undefined = undefined;
+	export let handleCopyText: () => void;
 	export let handleCopyQuote: () => void;
 	export let handleCopyMessageLink: () => void;
 	export let handleForward: () => void;
@@ -78,7 +76,6 @@
 	export let handleAddReaction: (() => void) | undefined = undefined;
 	export let handleTranslate: () => void;
 	export let confirmDeleteMessage: () => void;
-	export let queueBlendImport: (event: CustomEvent<any>) => void | Promise<void>;
 	export let closeEnlargedImage: () => void;
 	export let closeEnlargedVideo: () => void;
 
@@ -154,6 +151,7 @@
 		{albumsAgreed}
 		onPromoteToLore={handlePromoteToLore}
 		onRoleReactions={handleRoleReactions}
+		onCopyText={handleCopyText}
 		onCopyQuote={handleCopyQuote}
 		onCopyMessageLink={handleCopyMessageLink}
 		onForward={handleForward}
@@ -170,7 +168,7 @@
 {/if}
 
 <ReportMessageDialog visible={showReportDialog} message={reportMessage} channelId={reportChannelId} onClose={closeReport} />
-<ForwardDialog bind:visible={showForwardDialog} bind:message={forwardMessage} />
+<ForwardDialog bind:visible={showForwardDialog} bind:message={forwardMessage} roomId={reportChannelId} />
 
 <ConfirmDialog
 	isOpen={showDeleteConfirm}
@@ -182,19 +180,5 @@
 	onCancel={() => showDeleteConfirm = false}
 />
 
-{#if BlendImportSettingsModalComponent}
-	<svelte:component
-		this={BlendImportSettingsModalComponent}
-		isOpen={showBlendImportSettings}
-		sourcePath={blendImportSourcePath}
-		fileName={blendImportFileName}
-		isSubmitting={blendImportSubmitting}
-		on:close={() => {
-			if (!blendImportSubmitting) showBlendImportSettings = false;
-		}}
-		on:submit={queueBlendImport}
-	/>
-{/if}
-
-<ImageLightbox imageUrl={enlargedImage} gallery={currentImageGallery} nameOf={sharedFileName} onClose={closeEnlargedImage} />
+<ImageLightbox imageUrl={enlargedImage} gallery={currentImageGallery} nameOf={sharedFileName} smallOf={sharedSmallCopy} weightOf={sharedFileSize} onClose={closeEnlargedImage} />
 <VideoLightbox videoUrl={enlargedVideo} nameOf={sharedFileName} onClose={closeEnlargedVideo} />

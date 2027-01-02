@@ -620,7 +620,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/my-access", axum::routing::get(my_access))
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
-        .route("/recordings", axum::routing::post(upload_recording))
+        .route("/recordings", axum::routing::get(recordings_room).post(upload_recording))
         // The Git backup, for the owner of the server
         .merge(super::lore_backup::routes())
         .with_state(state)
@@ -2924,6 +2924,35 @@ struct UploadRecordingQuery {
     message: Option<String>,
     /// Destination file name within the channel's `recordings/` folder.
     filename: Option<String>,
+    /// The `asSeen` of [`recordings_room`] that the person pressed the button
+    /// under. Pages from before 30 December 2026 don't send it.
+    #[serde(rename = "asSeen")]
+    as_seen: Option<String>,
+}
+
+/// The recordings room as the page shows it before somebody sends a recording:
+/// which one it is and who can open it. `asSeen` stands for all of that.
+async fn recordings_room_facts(state: &AppState, lore: &wabi_lore::LoreService, lore_channel_id: i64) -> serde_json::Value {
+    let channel_id = format!("ch_{lore_channel_id:x}");
+    let (min_role, roles, role_ids) = crate::api::server_center::who_opens_room(state, &channel_id).await;
+    let mut facts = serde_json::json!({
+        "channelId": channel_id,
+        "name": lore.recordings_channel_name(),
+        "minRole": min_role,
+        "roles": roles,
+    });
+    // Two hidden roles look the same to the page, and are not.
+    facts["asSeen"] = wabi_lore::etag_for_bytes(format!("{facts}{role_ids:?}").as_bytes()).into();
+    facts
+}
+
+/// Refuses when the room, or who can open it, is not what the person was shown.
+async fn recordings_room_is_as_seen(state: &AppState, lore: &wabi_lore::LoreService, lore_channel_id: i64, as_seen: Option<&str>) -> Result<()> {
+    match as_seen {
+        Some(seen) if recordings_room_facts(state, lore, lore_channel_id).await["asSeen"] != seen =>
+            Err(AppError::Conflict("The recordings room has changed since it was shown".into())),
+        _ => Ok(()),
+    }
 }
 
 /// Channel, membership and repo checks for [`upload_recording`]. Runs before
@@ -3000,6 +3029,22 @@ async fn admit_recording_upload(
     Ok(Some((lore, lore_channel_id)))
 }
 
+/// Where a call recording would go, and who can open it there: asked before the
+/// page offers to send one. Only somebody whose upload would be taken gets an
+/// answer, so a room somebody may not see stays unknown to them.
+async fn recordings_room(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            let Some((lore, lore_channel_id)) = admit_recording_upload(&state, &auth, "recording.webm").await? else {
+                return Err(AppError::NotFound("The recordings room takes no files".into()));
+            };
+            Ok(Json(recordings_room_facts(&state, &lore, lore_channel_id).await))
+        })
+        .await
+}
+
 /// Upload a finished call recording to the configured "Recordings" Asset Storage
 /// channel.
 ///
@@ -3025,10 +3070,12 @@ async fn upload_recording(
     // admission guards are released while the body streams (see upload_file).
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let precheck = {
-        let (state, auth, filename) = (state.clone(), auth.clone(), filename.clone());
+        let (state, auth, filename, as_seen) = (state.clone(), auth.clone(), filename.clone(), query.as_seen.clone());
         admission
             .run(&operation_state, async move {
-                admit_recording_upload(&state, &auth, &filename).await
+                let admitted = admit_recording_upload(&state, &auth, &filename).await?;
+                if let Some((lore, id)) = &admitted { recordings_room_is_as_seen(&state, lore, *id, as_seen.as_deref()).await?; }
+                Ok(admitted)
             })
             .await?
     };
@@ -3051,6 +3098,7 @@ async fn upload_recording(
                 return Ok(mirror_read_only_response());
             };
 
+            recordings_room_is_as_seen(&state, &lore, lore_channel_id, query.as_seen.as_deref()).await?;
             let repo_path = format!("recordings/{filename}");
             let message = query
                 .message
@@ -3577,14 +3625,14 @@ async fn repo_history(
     // expects. The lore CLI's prose history format has neither (it used to
     // serialize as authorId: null / timestamp: "" and broke every consumer).
     if !repo_read_only(&lore, channel_id).await {
-        let records = state.wdb.list_lore_commits(channel_id).await?;
+        let records = newest_first(state.wdb.list_lore_commits(channel_id).await?);
         if auth.is_guest {
             crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
         }
         // Dedupe by commit hash: one lore commit can carry several file-path
         // records; a revision list should show each commit once.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut entries: Vec<serde_json::Value> = records
+        let entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| seen.insert(r.commit_hash.clone()))
             .map(|r| {
@@ -3596,7 +3644,6 @@ async fn repo_history(
                 })
             })
             .collect();
-        entries.reverse(); // newest first
         return Ok(Json(serde_json::json!(entries)));
     }
 
@@ -3604,6 +3651,12 @@ async fn repo_history(
     let history = lore.file_history(channel_id, "").await?;
     may_read(&state, &auth, channel_id).await?;
     Ok(Json(serde_json::json!(history)))
+}
+
+/// The store gives them in the order of their revision ids, which says nothing about time.
+fn newest_first(mut records: Vec<wabidb::projections::lore::LoreCommitRecord>) -> Vec<wabidb::projections::lore::LoreCommitRecord> {
+    records.sort_by_key(|record| std::cmp::Reverse(record.timestamp_micros));
+    records
 }
 
 async fn file_level_history(
@@ -3620,11 +3673,11 @@ async fn file_level_history(
     // `lore history` has no per-path mode, so post-filtering its output would
     // be guesswork. Mirror repos keep the addon path (git filters natively).
     if !repo_read_only(&lore, channel_id).await {
-        let records = state.wdb.list_lore_commits(channel_id).await?;
+        let records = newest_first(state.wdb.list_lore_commits(channel_id).await?);
         if auth.is_guest {
             crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
         }
-        let mut entries: Vec<serde_json::Value> = records
+        let entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| r.file_path == path)
             .map(|r| {
@@ -3632,12 +3685,12 @@ async fn file_level_history(
                     "hash": r.commit_hash,
                     "message": r.message,
                     "authorUserId": r.author_user_id,
+                    "timestamp": r.timestamp_micros / 1000, // what the page reads, as in the project's history
                     "timestampMicros": r.timestamp_micros,
                     "path": r.file_path,
                 })
             })
             .collect();
-        entries.reverse(); // newest first
         return Ok(Json(serde_json::json!(entries)));
     }
 
