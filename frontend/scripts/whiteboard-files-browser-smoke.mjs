@@ -123,6 +123,23 @@ try {
 		assert.deepEqual([size, colors], [[456, 336], ['16,48,80', '255,204,204']]);
 	});
 
+	await check('code is in it in its colors, also when nobody has seen that part of the board yet', async () => {
+		await wipe();
+		let asked = 0;
+		await page.route(/prismGrammars/, async (route) => { asked++; await new Promise((go) => setTimeout(go, 1500)); await route.continue(); });
+		await add({ id: 'code', type: 'code', x: 3000, y: 2000, width: 400, height: 120, code: 'fn main() {}', language: 'rust', fontSize: 40 });
+		const { data } = await saved(/Picture of the board/);
+		const keyword = await page.evaluate(async (data) => {
+			const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0))], { type: 'image/png' }));
+			const context = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height }).getContext('2d');
+			context.drawImage(picture, 0, 0);
+			const all = context.getImageData(0, 0, picture.width, picture.height).data;
+			return all.some((value, n) => n % 4 === 0 && value === 197 && all[n + 1] === 134 && all[n + 2] === 192);
+		}, data.toString('base64'));
+		await page.unroute(/prismGrammars/);
+		assert.deepEqual([asked, keyword], [1, true], 'asked for once, and in the picture');
+	});
+
 	await check('a backup brings back what is gone, with its pictures, here and on another board', async () => {
 		// Behind the proxy of the guide a page may not fetch everything. Here only the live connection may come from another address.
 		const allowed = /connect-src ([^;]*)/.exec(await readFile(new URL('../../Caddyfile.proxy', import.meta.url), 'utf8'))[1];

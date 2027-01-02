@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
-import { onAuthSessionCleared } from '$lib/authSession';
+import { onSignedOutHere } from '$lib/authSession';
 import { showToast, toast, type ToastHandle } from '$lib/toast';
 import type { BoardElement, FlowRole } from '$lib/whiteboard/elementTypes';
 import { flowAt, putFlow } from './fences';
@@ -92,7 +92,7 @@ async function open<View extends { default: unknown }>(load: () => Promise<View>
 		if (gone) take(gone);
 	};
 	// Nothing of one account opens or stays open for the next.
-	const off = onAuthSessionCleared(close);
+	const off = onSignedOutHere(close);
 	try {
 		const [{ mount, unmount }, view] = await fetchQuietly(() => Promise.all([import('svelte'), load()]), true);
 		if (over) return;

@@ -18,11 +18,13 @@ const { buildRolePriority, buildUserMenuItems } = await import('./components/use
 
 const person = (dbUserId: number, highestRole: string) =>
 	({ id: `user-${dbUserId}`, dbUserId, username: `u${dbUserId}`, highestRole, roles: [highestRole], isRegistered: highestRole !== 'guest' }) as unknown as User;
-const menu = (viewer: User, target: User) =>
+const menu = (viewer: User, target: User, paymentsWork = true) =>
 	buildUserMenuItems({
 		contextMenuUser: target, currentUser: viewer, rolePriority: buildRolePriority([]), localNicknamesEnabled: false,
-		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null
+		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null, paymentsWork,
+		friendsAvailable: true, friendsReady: true
 	}).map((item) => item.id);
+
 describe('guests and private conversations', () => {
 	test('a guest is known by the role the server gives', () => {
 		expect(isGuestAccount(person(9, 'guest'))).toBe(true);
@@ -44,6 +46,17 @@ describe('guests and private conversations', () => {
 		for (const id of ['voice', 'video', 'profile']) expect(items).toContain(id);
 	});
 
+	test('friends are for accounts: a guest finds no row about them that never wakes up', () => {
+		expect(menu(person(9, 'guest'), person(4, 'member'))).not.toContain('friend-action');
+		expect(menu(person(5, 'member'), person(9, 'guest'))).not.toContain('friend-action');
+		expect(menu(person(5, 'member'), person(4, 'member'))).toContain('friend-action');
+	});
+
+	test('asking for money is offered only where payments work', () => {
+		expect(menu(person(5, 'member'), person(4, 'member'))).toContain('request-payment');
+		expect(menu(person(5, 'member'), person(4, 'member'), false)).not.toContain('request-payment');
+	});
+
 	test('a refused group call says why, not "check your microphone"', () => {
 		expect(callRefusalKey(new Error('Guests cannot call people'))).toBe('dm_hub.refused_guest_call');
 		expect(callRefusalKey(new Error('Permission denied'))).toBeNull();
@@ -52,6 +65,11 @@ describe('guests and private conversations', () => {
 
 	test('a group call without a microphone on this page says that', () => {
 		expect(callRefusalKey(new NoMediaHereError())).toBe('calls.no_mic_http');
+	});
+
+	test('a call that is already on is named, for one person and for a group', () => {
+		expect(callRefusalKey(new Error('A call is already active or ringing'))).toBe('dmconv.another_call');
+		expect(callRefusalKey(new Error('A group call is already active or ringing'))).toBe('dmconv.another_call');
 	});
 
 	test('a refusal is explained; a failure still says to try again', () => {

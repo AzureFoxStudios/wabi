@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import Prism, { ensurePrismGrammars } from './prism';
+import Prism, { whenGrammarsHere } from './prism';
 
 describe('prism grammar loading', () => {
 	test('pins the Prism core instance to the global', () => {
@@ -9,8 +9,8 @@ describe('prism grammar loading', () => {
 		expect((globalThis as { Prism?: unknown }).Prism).toBe(Prism);
 	});
 
-	test('ensurePrismGrammars registers grammars in dependency-safe order', async () => {
-		await ensurePrismGrammars();
+	test('whoever waits for them gets the grammars registered in dependency-safe order', async () => {
+		await new Promise<void>(whenGrammarsHere);
 		expect(Prism.languages.javascript).toBeDefined();
 		expect(Prism.languages.typescript).toBeDefined();
 		expect(Prism.languages.c).toBeDefined();

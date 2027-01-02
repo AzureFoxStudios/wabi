@@ -17,6 +17,7 @@
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { startMessageLinks } from '$lib/messageLinks';
 	import { startAskedPlaces } from '$lib/pwa/deepLink';
+	import { startUnsentMessages } from '$lib/unsentNotice';
 	import { forgetAskedPlace, noteAskedPlace, placeWasAsked } from '$lib/askedPlace';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
@@ -43,6 +44,7 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
 	import { remoteFriendRequests, startRemoteFriendRequestPoller } from '$lib/crossServerFriendRequests';
+	import { startFollowNotificationPoller } from '$lib/followNotifier';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { NOTIFICATIONS_ADDON_ID } from '$lib/notificationsWorkspace';
 	import { currentSavedServer } from '$lib/savedServers';
@@ -54,7 +56,7 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
-	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, switchChannel, type User } from '$lib/socket';
 	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, isMuted, toggleMute, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -66,7 +68,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
 	import { MODEL_VIEWPORT_ADDON_ID } from '$lib/modelViewportTab';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
-	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
+	import { MEDIA_ALBUMS_ADDON_ID, mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
 	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
@@ -88,6 +90,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		mobileNavDestination,
 		nextMobileBackSurface,
 		reconcileMobileSurfaceStack,
+		roomOnStage,
 		shouldRenderMobileNavigation,
 		sidebarFlowWidth,
 		sumUnreadCommunityCount,
@@ -556,6 +559,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		// The picker owns the center only; keep docked DM conversations intact.
 		layoutStore.closeCenterDm();
+		// Its words belong to the channel they stand under, so Media shows that channel's albums again.
+		mediaAlbumsRoom.set('');
 		selectWorkspaceView(view);
 	}
 
@@ -568,8 +573,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
 		selectWorkspaceView('messages');
-		currentChannel.set(channelId);
-		void joinChannel(channelId);
+		switchChannel(channelId);
 	}
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
@@ -625,10 +629,12 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	});
 	onMount(startDiscord);
 	onMount(startRemoteFriendRequestPoller);
+	onMount(startFollowNotificationPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
 	onMount(startMessageLinks);
 	onMount(startAskedPlaces);
+	onMount(startUnsentMessages);
 	onMount(startOldBotKeysNotice);
 	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.
@@ -703,14 +709,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// ---------------------------------------------------------------- phone root navigation (§8.12)
 	// Each destination puts its place on screen and closes what covered the stage. The nav marks
 	// the destination from what is actually showing (mobileNavDestination), not from the last tap.
-	$: mobileNavActive = mobileNavDestination({
+	$: navPlace = {
 		channelsOpen: $layoutStore.showMobileChannels,
 		youOpen: youPageShown,
 		settingsOpen: showSettings,
 		activeView,
 		workspaceView: $activeWorkspaceView,
 		conversationOpen: Boolean($layoutStore.centerDmChannelId)
-	});
+	};
+	$: mobileNavActive = mobileNavDestination(navPlace);
 	$: mobileNavCounts = {
 		channelsUnread: communityUnread,
 		dmsUnread: totalUnreadDMs,
@@ -853,7 +860,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function handleWabiNavigate(event: Event): void {
 		const detail = (event as CustomEvent).detail || {};
-		if (detail.view !== 'settings') leaveDiscord();
+		if (detail.view === 'settings') {
+			openSettings();
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			requestedSettingsTab = detail.section ?? null;
+			return;
+		}
+		// It would lie over the place somebody goes to.
+		showSettings = false;
+		leaveDiscord();
 		if (detail.view === 'chat') {
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
@@ -862,8 +877,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
 				layoutStore.closeCenterDm();
-				currentChannel.set(detail.channelId);
-				void joinChannel(detail.channelId);
+				switchChannel(detail.channelId);
 			}
 			return;
 		}
@@ -885,7 +899,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			openFriendsHub();
 			return;
 		}
-		if (detail.view === 'settings') { if (detail.section === 'notifications') openNotificationSettings(); else openSettings(); }
 		if (detail.view === 'notifications' || detail.view === 'activity') handleWorkspaceViewSelect('notifications');
 	}
 
@@ -1010,9 +1023,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
 	}
 
-	// The room on screen was closed to this person: without a word it would look like a jump.
-	function announceClosedRoom(event: Event): void {
-		showToast($_('server.room_closed_to_you', { values: { room: (event as CustomEvent<{ name: string }>).detail.name } }), 'info', 12000);
+	// The open room is gone: without a word it would look like a jump. What is in the middle now shows a moment later.
+	async function announceClosedRoom(event: Event): Promise<void> {
+		const { name, deleted, another } = (event as CustomEvent<{ name: string; deleted: boolean; another: boolean }>).detail;
+		await tick();
+		const jumped = another && $centerPanelView !== 'admin' && roomOnStage(navPlace);
+		const words = deleted ? (jumped ? 'server.room_deleted' : 'server.room_gone') : jumped ? 'server.room_closed_to_you' : 'server.room_closed';
+		showToast($_(words, { values: { room: name } }), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.

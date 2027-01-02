@@ -140,7 +140,8 @@ export function getComposerEnhancementSettings(): ComposerEnhancementSettings {
 	return get(composerEnhancementSettingsStore);
 }
 
-export function splitMessageForSending(input: string, chunkSize?: number): string[] {
+/** `wholeIn` says what must not be cut in two (hiddenWords.ts): the text is cut in front of it, and a part that begins with something longer than a part is that long. */
+export function splitMessageForSending(input: string, chunkSize?: number, wholeIn: (text: string) => [from: number, to: number][] = () => []): string[] {
 	const settings = getComposerEnhancementSettings();
 	const maxChunkLength =
 		typeof chunkSize === 'number'
@@ -152,6 +153,7 @@ export function splitMessageForSending(input: string, chunkSize?: number): strin
 	if (normalized.length <= maxChunkLength) return [normalized];
 
 	const chunks: string[] = [];
+	const whole = wholeIn(normalized);
 	let remaining = normalized;
 
 	while (remaining.length > maxChunkLength) {
@@ -162,6 +164,9 @@ export function splitMessageForSending(input: string, chunkSize?: number): strin
 		if (splitAt <= 0) {
 			splitAt = maxChunkLength;
 		}
+		const start = normalized.length - remaining.length;
+		const cut = whole.find(([from, to]) => from < start + splitAt && start + splitAt < to);
+		if (cut) splitAt = (cut[0] > start ? cut[0] : cut[1]) - start;
 
 		const segment = remaining.slice(0, splitAt).trim();
 		if (segment) {
