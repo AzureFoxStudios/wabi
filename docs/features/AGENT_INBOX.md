@@ -1,5 +1,7 @@
 # Wabi agent inbox
 
+> **An early experiment, apart from the real thing.** It runs on one computer and knows no Wabi server. To connect an AI to a server: [AI connections](AI_CONNECTIONS.md).
+
 A local experiment for Wabi at a620ae2c. Node 22.22.2 tested. No database server, browser automation or model subscription required to try the queue. Run from the repository root on Ronin.
 
 ```sh
