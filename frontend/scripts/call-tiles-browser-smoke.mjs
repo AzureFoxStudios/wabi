@@ -62,10 +62,10 @@ async function inSight(page, count, why, { used = 0.55, behind = 0 } = {}) {
 	return seen;
 }
 
-/** From now on every video of the call is watched: whether it leaves its place, even for a moment, and whether it plays on. */
+/** From now on every picture of the call is watched: whether its video leaves its place, even for a moment, and whether it plays on. */
 const watchVideos = (page) => page.evaluate(() => {
 	window.__watch?.seen.disconnect();
-	const room = document.querySelector('.call-tiles'), watch = window.__watch = { videos: [...room.querySelectorAll('video')], gone: [], room };
+	const room = document.querySelector('.call-tiles'), watch = window.__watch = { videos: [...room.querySelectorAll('video')].filter((video) => video.srcObject), gone: [], room };
 	watch.seen = new MutationObserver((changes) => { for (const { removedNodes } of changes) for (const node of removedNodes) if (node instanceof HTMLElement) watch.gone.push(...(node.matches('video') ? [node] : node.querySelectorAll('video'))); });
 	watch.seen.observe(room, { childList: true, subtree: true });
 	return watch.videos.length;
@@ -107,6 +107,13 @@ async function only(page, ...ids) {
 	for (const [i, id] of ids.entries()) { await click(page, id); await picks(page, ids.slice(0, i + 1), 'to begin with'); }
 	return calm(page);
 }
+/** For so long this one is heard and not heard, some seven times a second. Says how often. */
+const talks = (page, id, ms) => page.evaluate(async ({ id, ms }) => {
+	const { speakingUsers } = await import('/src/lib/calling.ts');
+	let times = 0;
+	for (const end = Date.now() + ms; Date.now() < end; times++) { speakingUsers.set(new Set(times % 2 ? [] : [id])); await new Promise((done) => setTimeout(done, 150)); }
+	return times;
+}, { id, ms });
 /** How often where everybody is was calculated since the last time it was asked. */
 async function calculations(page) {
 	const session = await page.context().newCDPSession(page);
@@ -270,8 +277,9 @@ try {
 		await only(page);
 		const made = await calculations(page);
 		await made();
-		const marks = await ann.markChanges(bob);
-		assert.ok(marks > 0, 'bob talked meanwhile');
+		// All four talk without a break here, so their frames stay on. This lets them come and go.
+		const [marks] = await Promise.all([ann.markChanges(bob), talks(page, bob.stable, 4_000)]);
+		assert.ok(marks > 10, `bob's frame came and went: ${marks}`);
 		assert.equal(await made(), 0, `bob's frame changed ${marks} times, and everybody stays where they are`);
 		await click(page, cat.stable); await picks(page, [cat.stable], 'after a click'); await calm(page);
 		assert.equal(await made(), 1, 'one click, one calculation');
@@ -409,15 +417,10 @@ try {
 		await nobody();
 		await ann.enter(id); await ann.camera(); await ann.press('openChannelCallPanel');
 		await guests(id, 3, 2); await pictures(ann, 3);
-		const marks = page.evaluate(async () => {
-			const { speakingUsers } = await import('/src/lib/calling.ts'), end = Date.now() + 12_000;
-			clearInterval(window.__drawing); window.__drawing = undefined; // from now on no new picture comes from the two
-			let times = 0;
-			for (let on = true; Date.now() < end; on = !on, times++) { speakingUsers.set(new Set(on ? ['user-90002'] : [])); await new Promise((done) => setTimeout(done, 150)); }
-			return times;
-		});
+		await page.evaluate(() => { clearInterval(window.__drawing); window.__drawing = undefined; }); // from now on no new picture comes from the two
+		const talked = talks(page, 'user-90002', 12_000);
 		await until('both have a face in place of the last picture', () => page.evaluate(() => [0, 1].every((i) => { const tile = document.querySelector(`[data-tile-id="user-9000${i}"]`); return tile.querySelector('video').hidden && tile.querySelector('.stamp'); })), 10_000);
-		assert.ok(await marks > 40, 'somebody talked all the time');
+		assert.ok(await talked > 40, 'somebody talked all the time');
 		await guests(id, 3, 2); await pictures(ann, 3);
 		await ann.leave(id); await lab.ended(ann);
 	});
