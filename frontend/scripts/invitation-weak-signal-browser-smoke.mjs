@@ -155,8 +155,9 @@ try {
 
 	{ // Some browsers ask again for a lost script by themselves. The page is open then, and nothing loads it anew under somebody's hands.
 		const { page } = await phone(), kept = [];
+		let hold = true;
 		await page.route('**/_app/immutable/**', async (route) => {
-			if (route.request().resourceType() === 'fetch') await new Promise((go) => kept.push(go));
+			if (hold && route.request().resourceType() === 'fetch') await new Promise((go) => kept.push(go));
 			await route.continue();
 		});
 		// What such a browser says about the first try, before the app's own code runs.
@@ -165,7 +166,7 @@ try {
 		await page.locator('#new-name').waitFor();
 		await until('the start had begun to look after its files', () => kept.length > 0);
 		await page.evaluate(() => { window.before = true; });
-		await page.unroute('**/_app/immutable/**');
+		hold = false;
 		for (const go of kept) go();
 		await page.waitForTimeout(3000);
 		assert.equal(await page.evaluate(() => window.before), true, 'the page stays');
