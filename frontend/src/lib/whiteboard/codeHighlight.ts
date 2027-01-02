@@ -1,7 +1,8 @@
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here); this highlights the same
 // language set the chat markdown renderer uses.
-import Prism from '$lib/prism';
+import Prism, { whenGrammarsHere } from '$lib/prism';
+import { pictureLoaded } from './pictureEpoch';
 
 /** A run of same-colored text on one line; type '' means plain text. */
 export interface HighlightRun {
@@ -64,7 +65,8 @@ export const SUPPORTED_CODE_LANGUAGES: ReadonlyArray<string> = [
 	'go', 'rust', 'ruby', 'bash', 'json', 'css', 'markup', 'clike'
 ];
 
-export function normalizeCodeLanguage(language: string): string {
+/** A language with colors under the name that Prism has for it, or nothing. */
+function knownLanguage(language: string): string {
 	const aliasMap: Record<string, string> = {
 		js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
 		ts: 'typescript', tsx: 'typescript',
@@ -78,9 +80,20 @@ export function normalizeCodeLanguage(language: string): string {
 	};
 	const lowered = (language || '').trim().toLowerCase();
 	const aliased = aliasMap[lowered] || lowered;
-	if (SUPPORTED_CODE_LANGUAGES.includes(aliased) && Prism.languages[aliased]) return aliased;
+	return SUPPORTED_CODE_LANGUAGES.includes(aliased) ? aliased : '';
+}
+
+let asked = false;
+/** The same, and nothing while its colors are on their way: the code stands there in one color. When they arrive the board is drawn again, as for a picture that comes late. */
+export function normalizeCodeLanguage(language: string): string {
+	const known = knownLanguage(language);
+	if (!known || Prism.languages[known]) return known;
+	if (!asked) { asked = true; whenGrammarsHere(pictureLoaded); }
 	return '';
 }
+
+/** Whether code in this language still waits for its colors. They are asked for then. */
+export const colorsComing = (language: string): boolean => normalizeCodeLanguage(language) !== knownLanguage(language);
 
 interface CacheEntry {
 	lines: HighlightedLine[];

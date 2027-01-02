@@ -49,8 +49,8 @@
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { parseMessage } from '$lib/markdown';
+	import { opensHidden, readableText } from './message/spoilerClick';
 	import { flowMaps } from '$lib/flow/show';
-	import { writtenText } from '$lib/formulas';
 	import UserPopout from './UserPopout.svelte';
 	import { users as presenceUsers, currentUser as presenceCurrentUser } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
@@ -66,7 +66,7 @@
 	import WikiSourceForm from './WikiSourceForm.svelte';
 	import { afterWikiEdit, indexWikiSources, type WikiSource } from '$lib/wikiEvidence';
 	import { toast } from '$lib/toast';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, placeWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, drawWikiLinks, escapeWikiText, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -865,22 +865,13 @@
 	// [[Page title]] and [[Page title|label]] link wiki pages to each other. Unknown titles stay visible as
 	// "missing" links so a typo or an unwritten page is obvious instead of silently plain text; pressing
 	// one starts that page.
-	// [[Title]] and [[Title|label]] become anchors AFTER markdown parsing: parseMessage treats a
-	// "#wikipage-…" destination as a channel reference and breaks the surrounding link.
-	function escapeWikiText(value: string): string {
-		return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-	}
 	function renderWikiBody(markdown: string, target = linkTarget): string {
-		const links: { html: string; written: string }[] = [];
-		const staged = mapWikiLinks(markdown, (title, label) => {
+		return drawWikiLinks(markdown, (staged) => parseMessage(staged, [], { allowTables: true }), (title, words) => {
 			const page = target(title);
-			const text = escapeWikiText(label || title);
-			links.push({ written: label ? `[[${title}|${label}]]` : `[[${title}]]`, html: page
-				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${text}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>` });
-			return `wabiwikilinkx${links.length - 1}x`;
+			return page
+				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${words}</a>`
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${words}</a>`;
 		});
-		return placeWikiLinks(parseMessage(staged, [], { allowTables: true }), links);
 	}
 	let mentionedUser = null as User | null;
 	let mentionAnchor = null as HTMLElement | null;
@@ -956,12 +947,13 @@
 			}
 		});
 		const nodes = [...proseEl.querySelectorAll<HTMLElement>(':scope > :is(h1, h2, h3, h4)')];
-		const ids = headingAnchorIds(nodes.map(writtenText), `wiki-${draftSurface}`);
+		const titles = nodes.map(readableText);
+		const ids = headingAnchorIds(titles, `wiki-${draftSurface}`);
 		nodes.forEach((node, index) => {
 			node.id = ids[index];
 			node.tabIndex = -1;
 		});
-		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: writtenText(node).trim() }));
+		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: titles[index].trim() }));
 		trackSection();
 	}
 
@@ -1132,7 +1124,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" use:flowMaps={{ html: newPageBody, mode: 'page' }} on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: newPageBody, mode: 'page' }} on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={newPageBody} onchange={(value) => { newPageBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={creatingPage} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1225,7 +1217,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" use:flowMaps={{ html: editBody, mode: 'page' }} on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: editBody, mode: 'page' }} on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={editBody} onchange={(value) => { editBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={saveState === 'saving'} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1287,7 +1279,7 @@
 								<WikiChanges before={viewRevision} after={versionAfter} label={$_('wiki.changed_by', {values: {name}})} />
 							{/if}
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-							<div class="w-prose wiki-prose" bind:this={proseEl} use:flowMaps={{ html: renderedBody, mode: 'page' }} on:click={handleBodyClick}>{@html renderedBody}</div>
+							<div class="w-prose wiki-prose" bind:this={proseEl} use:opensHidden={{ label: $_('gallery.show_spoiler'), changed: collectHeadings }} use:flowMaps={{ html: renderedBody, mode: 'page' }} on:click={handleBodyClick}>{@html renderedBody}</div>
 							{#if mentionOpen}<UserPopout user={mentionedUser} bind:isOpen={mentionOpen} anchorElement={mentionAnchor} isOwnProfile={mentionedUser?.dbUserId === $presenceCurrentUser?.dbUserId} />{/if}
 							<section class="wiki-sources" tabindex="-1" bind:this={sourceList} aria-label={$_('wiki.sources')}>
 								<h2>{$_('wiki.sources')} <span class="w-count">{sources.length}</span></h2>

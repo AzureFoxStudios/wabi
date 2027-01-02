@@ -2,7 +2,7 @@
 	import { onMount, type Component } from 'svelte';
 	// Prism grammar components are loaded by $lib/prism (see that module for
 	// why they must not be statically imported here).
-	import Prism from '$lib/prism';
+	import Prism, { grammarsHere } from '$lib/prism';
 	import '$lib/prism-theme.css';
 
 	// Compile-time constant: true for the desktop Tauri build, false for web.
@@ -95,7 +95,10 @@
 	const previewHtml = $derived.by(() => {
 		const langId = prismLanguage(language);
 		const grammar = Prism.languages[langId];
-		if (!grammar) return escapeHtml(code);
+		if (!grammar) {
+			void $grammarsHere; // in one color until then
+			return escapeHtml(code);
+		}
 		try {
 			return Prism.highlight(code, grammar, langId);
 		} catch (error) {

@@ -167,7 +167,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         }
     }}
 
-    let dm_channel = json!({
+    let mut dm_channel = json!({
         "id": channel_id,
         "name": format!("DM with {}", target_username),
         "type": "dm",
@@ -184,6 +184,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         },
         "minRole": "member",
     });
+    crate::api::channels::tell_retention(&state.app, &mut dm_channel).await;
     let dm_event = json!({
         "channelId": channel_id,
         "channel": dm_channel,

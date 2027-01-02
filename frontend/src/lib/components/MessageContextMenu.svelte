@@ -10,6 +10,7 @@
 	import { privateMediaToGallery } from '$lib/privacy/privateMediaToGallery';
 	import { galleryAttachmentItems } from '$lib/galleryFromMessage';
 	import { getMessageAttachmentActionItems } from './message/messageAttachmentActions';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { _ } from '$lib/i18n';
 
 	export let message: Message;
@@ -27,6 +28,7 @@
 	export let albumsAgreed = false;
 	export let onPromoteToLore: (() => void) | undefined = undefined;
 	export let onRoleReactions: (() => void) | undefined = undefined;
+	export let onCopyText: () => void;
 	export let onCopyMessageLink: (() => void) | undefined = undefined;
 	export let onCopyQuote: (() => void) | undefined = undefined;
 	export let onForward: (() => void) | undefined = undefined;
@@ -62,15 +64,10 @@
 	$: canDeleteResolved = canDeleteMessage ?? canEditMessage;
 	$: hasGalleryMedia = galleryAttachmentItems(getMessageAttachmentActionItems(message)).length > 0;
 	$: hasFile = message.type === 'file' && (Boolean(message.fileUrl) || (message.files?.length ?? 0) > 0);
-	$: canCopyText = !!message.text?.trim();
+	$: sealed = isE2eeEnvelopeText(message.text);
+	$: canCopyText = !sealed && !!message.text?.trim();
 
 	function closeMenu() { visible = false; }
-
-	async function copyText() {
-		if (!message.text) return;
-		try { await navigator.clipboard.writeText(message.text); }
-		catch (error) { console.error('Failed to copy message text:', error); }
-	}
 
 	// `visible` is intentionally an explicit dependency. Translator settings live
 	// in localStorage, so reopening the menu must rebuild actions after an Add-ons
@@ -86,6 +83,7 @@
 			canRespond,
 			hasFile,
 			canCopyText,
+			sealed,
 			isPinned: !!message.isPinned,
 			isPersonalPinned,
 			keepReason: keepReasonFor(message, roomKeepReason),
@@ -98,7 +96,7 @@
 			onTranslate,
 			onForward,
 			onShareOut,
-			onCopyText: copyText,
+			onCopyText,
 			onCopyQuote,
 			onCopyMessageLink,
 			onDownload,

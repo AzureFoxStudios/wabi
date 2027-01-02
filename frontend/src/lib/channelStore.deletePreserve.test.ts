@@ -10,7 +10,7 @@ mock.module('./authSession', () => ({
   getAuthToken: () => 'one', getStoredDbUserId: () => '1', getStoredUsername: () => '1',
   authSessionGeneration: () => 0, onAuthSessionCleared: () => () => {}
 }));
-mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example' }));
+mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example', resolveServerUrl: () => ({ url: 'https://one.example' }) }));
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));

@@ -49,9 +49,10 @@ test('a file that cannot be read goes on as it is', async () => {
 test('no way out forgets it', () => {
 	const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
 		entry.isDirectory() ? files(join(dir, entry.name)) : /\.(svelte|ts)$/.test(entry.name) && !/\.(test|fixture)\.ts$/.test(entry.name) ? [join(dir, entry.name)] : []);
-	const ways = files(LIB).filter((file) => /new FormData\(|\/api\/upload\/resumable\/|\bencryptAttachmentForChannel\(\s*channelId, file\b(?!:)/.test(readFileSync(file, 'utf8')));
+	const ways = files(LIB).filter((file) => /new FormData\(|\/api\/upload\/resumable\/|\bencryptAttachmentForChannel\(\s*channelId, file\b(?!:)|createDataChannel\('file/.test(readFileSync(file, 'utf8')));
 	const forgot = ways.filter((file) => !readFileSync(file, 'utf8').includes('await withoutPlace(')).map((file) => relative(LIB, file));
 	// Fonts have no place, and everything that is sealed in chat goes through the orchestrator.
 	expect(forgot).toEqual(['whiteboard/fontAssets.ts']);
 	expect(ways.length).toBeGreaterThan(9);
+	expect(ways.map((file) => relative(LIB, file))).toContain('p2pFileTransfer.ts');
 });
