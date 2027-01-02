@@ -82,7 +82,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { canCreateInvites } from '$lib/inviteLink';
+	import { canCreateInvites } from '$lib/invitations';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';

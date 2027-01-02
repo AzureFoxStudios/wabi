@@ -12,16 +12,18 @@
 	import { hostCommand, readStoredSignIn } from '$lib/desktopHosting';
 	import { makeInvitation } from '$lib/hostInvites';
 	import { _, currentLocale } from '$lib/i18n';
+	import { rememberWay } from '$lib/invitationWay';
+	import { asked as wished, newNumber, TIMES, type Made, type Time } from '$lib/invitations';
 	import InviteCode from './InviteCode.svelte';
 	import OwnerSignIn from './OwnerSignIn.svelte';
 	import { PlainProblem, type Problem } from './plainProblem';
 	import { hostState, type HostStatus } from './status';
 	import Trouble from './Trouble.svelte';
 
-	let { host = $bindable(), busy, slow, stopStarting, problem, run, enter, invite, openWifi, signIn }: {
+	let { host = $bindable(), busy, slow, stopStarting, problem, run, enter, invite, invitations, openWifi, signIn }: {
 		host: HostStatus; busy: boolean; slow: boolean; stopStarting: () => Promise<boolean>; problem: Problem | null;
 		run: (action: () => Promise<void>) => Promise<void>;
-		enter: () => void; invite: () => void; openWifi: () => void;
+		enter: () => void; invite: () => void; invitations: () => void; openWifi: () => void;
 		signIn: (name: string, password: string) => Promise<void>;
 	} = $props();
 
@@ -35,8 +37,10 @@
 	let asked = $state<'stop' | 'restart' | 'local' | 'away' | 'backup' | 'restore' | null>(null);
 	let snapshot = $state('');
 	let guestAddress = $state('');
-	let hours = $state(24);
-	let made = $state<{ link: string; until: number } | null>(null);
+	let time = $state<Time>('168');
+	let made = $state<{ link: string; until: number | null } | null>(null);
+	/** An answer that got lost brings the same link again, as long as it is the same wish. */
+	let wish = { for: '', once: '' };
 	let tooOld = $state(false);
 	let fold = $state<'' | 'owner' | 'outside' | 'details'>('');
 	let looked = $state(0);
@@ -53,8 +57,10 @@
 	// Once, at the opening: read again after a restore, it would bring back the sign-in the restore has just ended.
 	onMount(() => { if (host.localUrl) void readStoredSignIn(host.localUrl).then(() => looked++); });
 	$effect(() => {
-		if (!made) return;
-		const timer = setTimeout(() => { made = null; tooOld = true; }, made.until - Date.now());
+		// A browser counts to 24 days at most, and would call a longer wait over at once.
+		const left = made?.until ? made.until - Date.now() : Infinity;
+		if (left > 2 ** 31 - 1) return;
+		const timer = setTimeout(() => { made = null; tooOld = true; }, left);
 		return () => clearTimeout(timer);
 	});
 	async function work(what: string, action: () => Promise<void>) {
@@ -75,13 +81,17 @@
 		if (!token) { fold = 'owner'; throw new PlainProblem('host_page.owner_text'); }
 		made = null;
 		tooOld = false;
-		const invitation = await hostCommand<{ token: string; expiresAt: number }>('host_invite', { token, expiresInHours: Number(hours) }).catch((cause: unknown) => {
+		if (wish.for !== time) wish = { for: time, once: newNumber() };
+		const invitation = await hostCommand<Made>('host_invite', { token, invitation: wished({ whom: '', people: '1', time, once: wish.once }) }).catch((cause: unknown) => {
 			if (!String(cause).includes('Owner access required')) throw cause;
 			refused = true;
 			fold = 'owner';
 			throw new PlainProblem('host_page.problem_not_owner');
 		});
-		made = { link: makeInvitation(server, invitation.token), until: invitation.expiresAt * 1000 };
+		wish = { for: '', once: '' };
+		// An address in the Wi-Fi can change, and the list knows the one of today.
+		if (server.startsWith('https:')) rememberWay(localStorage, host, invitation.id, { address: server });
+		made = { link: makeInvitation(server, invitation.token), until: invitation.forever ? null : invitation.expiresAt * 1000 };
 	});
 	async function byItself(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
@@ -140,6 +150,7 @@
 	{:else}
 		<div class="row actions">
 			<button class="w-btn" disabled={busy} onclick={invite}>{$_('host_page.invite_friend')}</button>
+			<button class="w-btn" disabled={busy} onclick={invitations}>{$_('invitations.all')}</button>
 			<button class="w-btn" disabled={busy} onclick={() => host.sharing === 'lan' ? (asked = anywhere ? 'away' : 'local') : openWifi()}>{host.sharing === 'lan' ? $_('host_page.turn_off_lan') : $_('host_page.enable_lan')}</button>
 			{#if anywhere && host.sharing !== 'local'}<button class="w-btn" disabled={busy} onclick={() => (asked = 'local')}>{$_('host_page.only_me')}</button>{/if}
 		</div>
@@ -148,11 +159,11 @@
 		<form onsubmit={(event) => { event.preventDefault(); void makeLink(); }}>
 			<label class="w-label" for="share-address">{$_('host_page.guest_address')}</label><input class="w-field" id="share-address" type="url" bind:value={guestAddress} disabled={busy} required placeholder="https://" autocomplete="off" />
 			<p class="small">{$_('host_page.guest_hint')}</p>
-			<label class="w-label" for="expiry">{$_('host_page.expiry_label')}</label><select class="w-field" id="expiry" bind:value={hours} disabled={busy}><option value={1}>{$_('host_page.expires_1h')}</option><option value={24}>{$_('host_page.expires_24h')}</option><option value={168}>{$_('host_page.expires_7d')}</option></select>
+			<label class="w-label" for="expiry">{$_('invitations.how_long')}</label><select class="w-field" id="expiry" bind:value={time} disabled={busy}>{#each TIMES as one (one)}<option value={one}>{$_(`invitations.time_${one}`)}</option>{/each}</select>
 			<div class="actions"><button class="w-btn" disabled={busy}>{$_('host_page.create_one_use')}</button></div>
 		</form>
 		{#if tooOld}<p role="status">{$_('host_page.code_too_old')}</p>{/if}
-		{#if made}<InviteCode link={made.link} /><p class="small">{$_('host_page.code_until', { values: { time: new Date(made.until).toLocaleString($currentLocale ?? undefined) } })}</p>{/if}
+		{#if made}<InviteCode link={made.link} /><p class="small">{made.until ? $_('host_page.code_until', { values: { time: new Date(made.until).toLocaleString($currentLocale ?? undefined) } }) : $_('invitations.forever')}</p>{/if}
 		{#if !ownerToken || refused}
 			{@render disclosure('owner', $_('host_page.signin_summary'))}
 			{#if fold === 'owner'}<div class="w-disclosure__body" id="fold-owner"><OwnerSignIn disabled={busy} onsubmit={async (name, password) => { await run(async () => { await signIn(name, password); refused = false; }); looked++; }} /></div>{/if}

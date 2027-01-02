@@ -730,8 +730,8 @@ async fn assert_deletion_announced_like_a_removal(state: &AppState, mut f: Delet
     assert_eq!(ws_event(&mut f.guest_call).await["type"], "authentication_error");
 }
 
-/// Path 1: the guest's last Socket.IO device disconnects, and the disconnect
-/// handler deletes the guest account.
+/// Path 1: the guest has signed out, so their place does not wait, and the
+/// disconnect handler deletes the account with its last Socket.IO connection.
 #[tokio::test]
 async fn guest_deleted_on_final_disconnect_is_announced_like_a_group_removal() {
     let dir = tempfile::tempdir().unwrap();
@@ -745,13 +745,30 @@ async fn guest_deleted_on_final_disconnect_is_announced_like_a_group_removal() {
         .emit("call-answer", json!({"channelId":f.id,"requestId":"answer"}))
         .await;
     guest.event("group-call-admitted").await;
-    // Queue the disconnect behind the gate, then wait for its read-side cleanup
-    // (which includes the deletion) to finish.
-    let gate = state.membership_gate.write().await;
+    let now = chrono::Utc::now().timestamp();
+    let signed_out = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: f.guest.to_string(),
+            username: "Guest".into(),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: "7e57.first".into(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let (status, answer) = request(&f.app, Method::POST, "/auth/logout", &signed_out, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     SocketClient::transport(&guest.app, Method::POST, &guest.path(), "41".into()).await;
-    tokio::task::yield_now().await;
-    drop(gate);
-    drop(state.membership_gate.write().await);
+    // The account ends after the cleanup, without the gate: see `end_visit`.
+    for _ in 0..200 {
+        if state.wdb.get_user(f.guest).await.unwrap().is_none() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert_deletion_announced_like_a_removal(&state, f).await;
 }
 
@@ -792,7 +809,9 @@ async fn guest_deleted_by_idle_sweep_is_announced_like_a_group_removal() {
     let later = chrono::Utc::now().timestamp_micros()
         + wabi_server::socketio::GUEST_REAP_GRACE_MICROS
         + 1_000_000;
-    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later).await, 1);
+    // Their place waits a day, and then nobody is left in the call for them.
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later).await, 0);
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later + 24 * 3_600_000_000).await, 1);
     let calls = sio.group_call_sessions.read().await;
     let session = calls.get(f.id).expect("owner is still in the call");
     assert!(!session.connected_participants.contains(&guest));

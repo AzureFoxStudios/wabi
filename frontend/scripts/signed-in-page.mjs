@@ -70,7 +70,6 @@ export async function startApp(chromium, env = {}, args = [], app = root) {
 				const scope = encodeURIComponent(person.origin);
 				sessionStorage.setItem(`wabi_auth_token:${scope}`, person.token);
 				sessionStorage.setItem(`wabi_refresh_token:${scope}`, person.refresh);
-				if (guest) sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 600_000));
 				if (guest) sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
 				if (remember) {
 					localStorage.setItem(`wabi_persisted_auth_token:${scope}`, person.token);

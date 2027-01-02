@@ -56,6 +56,8 @@ const ROUTES: &[Line] = &[
     (Admin, "POST", "/admin/users/reset-password", r#"{"newPassword":"another-password","targetUserId":HANA}"#),
     (Admin, "POST", "/admin/revoke/user", r#"{"userId":HANA}"#),
     (Owner, "POST", "/admin/revoke/token", r#"{"jti":"j"}"#),
+    // Hana is a member, so an admin hears that she is no guest; guest_places_contract has a real one.
+    (Admin, "POST", "/admin/guests/{user_id}/end", "{}"),
     (Owner, "GET", "/admin/recovery-codes", ""),
     (Owner, "POST", "/admin/recovery-codes", "{}"),
     // Payments, seen from the admin page.
@@ -119,6 +121,9 @@ const ROUTES: &[Line] = &[
     (Owner, "GET", "/invites", ""),
     (Owner, "POST", "/invites", r#"{"expiresInHours":1}"#),
     (Owner, "DELETE", "/invites/{id}", ""),
+    (Owner, "PATCH", "/invites/{id}", r#"{"forever":true}"#),
+    (Owner, "POST", "/invites/{id}/link", "{}"),
+    (Owner, "POST", "/invites/{id}/remove", "{}"),
     (Owner, "POST", "/bot/create", r#"{"username":"made-by-somebody"}"#),
     (Owner, "POST", "/bot/rotate", r#"{"botUserId":BOT}"#),
     (Owner, "POST", "/bot/disable", r#"{"botUserId":BOT}"#),
@@ -155,6 +160,7 @@ const ROUTES: &[Line] = &[
 const FENCED: &[&str] = &["/admin/", "/server-center/", "/nodes", "/invites", "/jobs"];
 const NOT_STAFF: &[(&str, &str, &str)] = &[
     ("PUT", "/admin/service-access", "needs a revision read before; tests/service_access_contract.rs"),
+    ("POST", "/invites/look", "whoever holds the link, before they have an account; tests/invitations_contract.rs"),
     ("POST", "/nodes/join", "a helper with a pairing code"),
     ("POST", "/nodes/{node_id}/heartbeat", "a helper with its own secret"),
     ("POST", "/nodes/{node_id}/media-advertisement", "a helper with its own secret; tests/helper_resource_security_contract.rs"),

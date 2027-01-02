@@ -1194,8 +1194,8 @@ async fn report(f: &Fixture, node: &(String, String), job: &str, success: bool) 
     }).await.unwrap();
 }
 
-/// A guest whose app closed its connection to Wabi but stayed in the LiveKit call is
-/// deleted at once, and the device is asked to leave the call as well.
+/// A guest who was signed out and whose app closed its connection to Wabi but stayed in
+/// the LiveKit call is deleted at once, and the device is asked to leave the call as well.
 #[tokio::test]
 async fn a_guest_whose_account_ended_leaves_the_call_too() {
     let f = Fixture::new().await;
@@ -1210,6 +1210,7 @@ async fn a_guest_whose_account_ended_leaves_the_call_too() {
     let sign_in = new_sign_in();
     let client = SocketClient::connect(&f.app, &token(&f.state, guest, &sign_in)).await;
     let device = f.joined(guest, &sign_in, &f.channels[0], 1).await;
+    f.state.revoke_user(guest as i64).await.unwrap();
     SocketClient::transport(&f.app, Method::POST, &client.path(), "41".into()).await;
     let mut deleted = false;
     for _ in 0..100 {

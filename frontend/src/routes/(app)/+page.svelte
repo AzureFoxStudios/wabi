@@ -33,7 +33,7 @@
 		clearStoredIdentity,
 		getAuthToken,
 		getGuestSessionId,
-		guestStays,
+		guestLeavesForGood,
 		isTemporaryGuestSession,
 		setTemporaryGuestSession,
 		getStoredDbUserId,
@@ -259,7 +259,7 @@
 			unsubscribeAuthStore = authStore.subscribe((state) => {
 				const errorType = state.error?.type;
 				if (!state.isAuthError || !errorType) return;
-				if (errorType !== 'session_expired' && errorType !== 'invalid_token' && errorType !== 'guest_ended') return;
+				if (errorType !== 'session_expired' && errorType !== 'invalid_token' && errorType !== 'guest_ended' && errorType !== 'guest_kept') return;
 				if (authResetInFlight) return;
 
 				authResetInFlight = true;
@@ -268,9 +268,9 @@
 				void stopDesktopHelperService(true);
 				clearAuthSession();
 				clearStoredIdentity();
-				if (errorType === 'guest_ended') {
+				if (errorType === 'guest_ended' || errorType === 'guest_kept') {
 					localStorage.removeItem('wabi_has_logged_in');
-					loginNoticeKey = 'login.guest_visit_ended';
+					loginNoticeKey = errorType === 'guest_kept' ? 'login.guest_place_kept' : 'login.guest_visit_ended';
 				}
 
 				pendingPostLoginProfileImportCheck = false;
@@ -282,10 +282,10 @@
 				authResetInFlight = false;
 			});
 
-			// The Authority deletes temporary guest accounts after their final socket disconnects.
-			// A reload therefore needs a fresh guest join, not the previous visit's token, unless the
-			// server is giving guests notice: it keeps them until then and admits no new ones.
-			if (isTemporaryGuestSession() && !guestStays()) {
+			// A guest's place waits for a day, for a reload and for a new tab. The tab keeps in mind that it
+			// is a guest's: when the place has ended, no token is left that would say so.
+			setTemporaryGuestSession(isTemporaryGuestSession());
+			if (isTemporaryGuestSession() && guestLeavesForGood()) {
 				clearAuthSession();
 				clearStoredIdentity();
 				localStorage.removeItem('wabi_has_logged_in');
@@ -340,7 +340,7 @@
 				// this is what rebinds it to whoever is signed in now. Without it,
 				// an account switch followed by a plain reload keeps delivering
 				// the previous account's pushes into this browser.
-				if (savedToken) {
+				if (savedToken && !isTemporaryGuestSession()) {
 					void import('$lib/pwa/pushClient')
 						.then((m) => m.autoSubscribePush())
 						.catch(() => undefined);
@@ -424,7 +424,7 @@
 			// reconnect mode is active.
 			window.dispatchEvent(new CustomEvent('wabi:boot-gate', { detail: { gate: 'session' } }));
 
-			const isRegistered = !!savedToken || !!getStoredDbUserId();
+			const isRegistered = (!!savedToken && !isTemporaryGuestSession()) || !!getStoredDbUserId();
 			// Theme fetch can hit network; don't block startup path.
 			startupMark('page:theme:init:start');
 			void initializeTheme(isRegistered).finally(() => {

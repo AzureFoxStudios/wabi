@@ -175,7 +175,6 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
 			if (guest) sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
-			if (guest) sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 3_600_000));
 			localStorage.setItem(`wabi_username:${scope}`, account.name);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.id));
 			if (!localStorage.getItem('wabi_call_transport_mode')) localStorage.setItem('wabi_call_transport_mode', route);

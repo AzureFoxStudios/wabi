@@ -28,6 +28,12 @@ describe('people a guest starts or stops sharing a room with', () => {
 		expect(onlineSubset({ members: [person(2, 'offline'), person(1, 'busy')] }).map((user) => user.id)).toEqual(['user-1']);
 	});
 
+	test('a guest who is away is only a name, also when they were listed a moment ago', () => {
+		const [away] = mergeVisibleMembers([person(1, 'active')], { members: [person(1, 'offline', { nameOnly: true })] });
+		expect(listedMembers([away])).toEqual([]);
+		expect(listedMembers(mergeVisibleMembers([away], { members: [person(1, 'active')] }))).toHaveLength(1);
+	});
+
 	test('somebody hidden goes offline and off the list, but keeps the name for old messages', () => {
 		const users = [person(1, 'active'), person(3, 'active')];
 		const next = hideMembers(users, [person(1, 'active'), person(3, 'active')], { dbUserIds: [1] });

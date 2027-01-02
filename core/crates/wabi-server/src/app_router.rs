@@ -1257,7 +1257,7 @@ async fn json_body_budget_middleware(
         .unwrap_or("");
     let method = request.method();
     // These routes have a small body contract regardless of Content-Type.
-    let sign_in = method == Method::POST && path.starts_with("/api/auth/");
+    let sign_in = method == Method::POST && (path.starts_with("/api/auth/") || path == "/api/invites/look");
     let small_route = sign_in
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
     let ordinary_json = path.starts_with("/api/")

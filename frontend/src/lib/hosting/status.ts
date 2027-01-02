@@ -66,7 +66,7 @@ export async function opensWithHosting(configuredUrl: string | null, far: boolea
  * The screens of the hosting page, in the order somebody meets them. `start` is also the overview
  * once there is something to show; `closed` is the first one after every start of the computer.
  */
-export type HostStep = 'start' | 'join' | 'servers' | 'make' | 'ready' | 'owner' | 'wifi' | 'code' | 'here' | 'closed' | 'moved' | 'settings';
+export type HostStep = 'start' | 'join' | 'servers' | 'make' | 'ready' | 'owner' | 'wifi' | 'code' | 'invites' | 'here' | 'closed' | 'moved' | 'settings';
 
 /**
  * Is there a place on this computer that somebody owns? A first set-up that broke off leaves files behind,

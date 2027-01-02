@@ -7,6 +7,7 @@
 	import { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
 	import { parseInvitation, type JoinInvitation } from '$lib/hostInvites';
+	import { askAboutInvitation, type Standing } from '$lib/invitations';
 	import { bringApp, bringRoom } from '$lib/hosting/bringApp';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face, type Room } from '$lib/hosting/community';
@@ -42,7 +43,9 @@
 	let gone = false;
 	/** Who is signed in on this device while somebody else fills in the form. */
 	let before = $state('');
-	let view = $state<'form' | 'known' | 'in' | 'lost' | null>(null);
+	let view = $state<'form' | 'known' | 'in' | 'lost' | 'ended' | null>(null);
+	/** What the place says about this link. Only known once it has answered. */
+	let standing = $state.raw<Standing | null>(null);
 	let face = $state<Face | null>(null);
 	let inApp = $state(false);
 
@@ -112,8 +115,31 @@
 			try { name = localStorage.getItem(TYPED) ?? ''; } catch { /* then it starts empty */ }
 			if (matchMedia('(pointer: fine)').matches) void focus('name');
 		} else { window.__wabiFetchAtOnce?.(); void bring(); } // they come to go in
+		if (!far) void wonder();
 		void reach().catch(() => {});
 	}
+
+	let wondering = false;
+	/**
+	 * Does this link still let anybody in? Said before somebody has typed a name and a password for nothing.
+	 * Once: every question counts as an opening in the owner's list.
+	 */
+	async function wonder(): Promise<void> {
+		if (standing || wondering || !invitation || view !== 'form' || !server) return;
+		wondering = true;
+		const said = await askAboutInvitation(server, invitation.token);
+		wondering = false;
+		standing = said;
+		// Whoever has pressed Join already gets that answer instead.
+		if (gone || !said || said.state === 'waiting' || view !== 'form' || busy || made || returning) return;
+		problem = null;
+		view = 'ended';
+		await tick();
+		header?.focus();
+	}
+	const ended = $derived(!standing ? '' : standing.state === 'ran_out' && standing.ranOutAt
+		? $_('join_page.ended_ran_out', { values: { day: new Date(standing.ranOutAt).toLocaleDateString($currentLocale ?? undefined, { dateStyle: 'long' }) } })
+		: $_(standing.state === 'used' ? 'join_page.ended_used' : standing.state === 'taken_back' ? 'join_page.ended_taken_back' : standing.state === 'closed' ? 'join_page.problem_closed' : 'join_page.ended_unknown'));
 
 	/** What the place is called and looks like. Until somebody says so, it is called by its address. */
 	function look() {
@@ -129,7 +155,7 @@
 		reached ??= (async () => {
 			if (far) server = await far.arrive();
 			else await checkCommunityForJoin(server);
-		})().then(() => { away = null; look(); }, (cause) => {
+		})().then(() => { away = null; look(); void wonder(); }, (cause) => {
 			reached = null; away = explain(cause, 'join_page.problem_unreachable');
 			throw cause;
 		});
@@ -285,7 +311,11 @@
 				{#each languages as { code, label } (code)}<option value={code}>{label}</option>{/each}
 			</select>
 		</div>
-		{#if view === 'lost'}
+		{#if view === 'ended'}
+			{#if face?.name}<p>{$_('join_page.invited_to')}</p>{/if}
+			<h1>{face?.name || $_('join_page.invited')}</h1>
+			<div class="w-notice ended" role="alert"><Icon name="alert" /><div><p class="w-notice__title">{$_('join_page.wrong_title')}</p><p class="w-notice__text">{ended}</p></div></div>
+		{:else if view === 'lost'}
 			{#if face?.name}<p>{face.name}</p>{/if}
 			<h1>{$_(problem ? 'join_page.wrong_title' : 'join_page.lost_title')}</h1>
 			<p>{$_(problem?.text ?? 'join_page.lost_text')}</p>
@@ -323,12 +353,15 @@
 		</form>
 		{#if !returning}<GetOnWithIt does={$_('join_page.skips_welcome')} doing={$_('join_page.joining')} busy={busy === 'skip'} disabled={!!busy} onclick={() => void accept(true)} />{/if}
 		{#if !made}<footer>{#if !returning}{$_('join_page.have_account')}{' '}{/if}<button type="button" class="text-link" disabled={!!busy} onclick={() => far ? toReturn() : void run('open', signIn)}>{$_(returning ? 'join_page.new_here' : 'join_page.sign_in')}</button></footer>{/if}
+	{:else if view === 'ended'}
+		{@render trouble()}
+		<div class="actions"><button type="button" class="w-btn w-btn--lg" class:w-btn--primary={standing?.state === 'used'} disabled={!!busy} onclick={() => { if (far) { view = 'form'; toReturn(); } else void run('open', signIn); }}>{$_('join_page.sign_in')}</button></div>
 	{:else if view === 'known'}
 		<p>{$_('join_page.known', { values: { name: me } })}</p>
 		{@render trouble()}
 		<div class="actions">
 			<button class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} onclick={() => void run('open', () => goIn())}>{$_('join_page.go_in')}</button>
-			{#if invitation}<button class="w-btn w-btn--quiet w-btn--lg" disabled={!!busy} onclick={() => { before = me; view = 'form'; void focus('name'); }}>{$_('join_page.somebody_else')}</button>{/if}
+			{#if invitation}<button class="w-btn w-btn--quiet w-btn--lg" disabled={!!busy} onclick={() => { before = me; view = 'form'; void focus('name'); void wonder(); }}>{$_('join_page.somebody_else')}</button>{/if}
 		</div>
 	{:else if view === 'in'}
 		<section class="arriving">

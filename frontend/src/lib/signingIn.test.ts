@@ -33,7 +33,7 @@ test('a first try that never reached the server is made again', async () => {
 });
 
 test('a wait or a busy server is told, and the account is still looked for afterwards', async () => {
-	for (const status of [429, 503]) {
+	for (const status of [408, 429, 503]) {
 		const lost = { name: 'nora' as string | null };
 		const { asked, ask } = server({ login: [Object.assign(new Error('Wait a minute'), { status })] });
 		await expect(accountMaker(ask, lost, 'nora')).rejects.toThrow('Wait a minute');

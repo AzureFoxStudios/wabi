@@ -114,9 +114,13 @@ impl InviteDoor {
             // One that was taken back stays listed until its time is up: it stands in
             // a message, so `knows` has to go on refusing it as a device. It takes no
             // room, and the invitation it belongs to can be made again.
+            // So does one whose invitation is still listed: the owner can give that one more time.
             let List { keys, gone } = list;
             keys.retain(|key| {
-                let stays = key.ends_at > now && (key.public_key != public_key || key.used || counts(key));
+                let stays = (key.ends_at > now || invitations.get(&key.invitation).is_some_and(|one| !one.revoked))
+                    && (key.public_key != public_key || key.used || counts(key))
+                    // The answer with its first key got lost, so nobody has that one.
+                    && (key.invitation != invitation || key.used || key.ended);
                 if !stays {
                     gone.push(short(&key.public_key));
                 }
@@ -135,13 +139,49 @@ impl InviteDoor {
     }
 
     /// Somebody is joining with it. The key goes on for a while, or it would cut
-    /// off the very answer that says they are in.
-    pub(crate) fn used(&self, invitation: &str) {
+    /// off the very answer that says they are in. `spent`: nobody else comes with it.
+    pub(crate) fn used(&self, invitation: &str, spent: bool) {
         let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
         self.change(|key| key.invitation == invitation, |key| {
             key.used = true;
-            key.ends_at = if key.for_one { until } else { key.ends_at.max(until) };
+            key.ends_at = if spent { until } else { key.ends_at.max(until) };
         });
+    }
+
+    /// The invitation has another end or other places. Its key, if it has one, lasts
+    /// as long and is anybody's again who comes with it.
+    /// Caller holds GRANTS.
+    pub(crate) fn renew(&self, invitation: &str, ends_at: i64, for_one: bool, owner: i64) -> Result<()> {
+        // A damaged list opens nothing; the invitation itself goes on working at home.
+        if !self.list.get().is_ok_and(|list| list.keys.iter().any(|key| key.invitation == invitation)) {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().timestamp();
+        let invitations = invites::standing(&self.data_dir)?;
+        self.list.update(|list| {
+            let others = list.keys.iter().filter(|key| key.invitation != invitation && key.counts(now, invitations.get(&key.invitation), Some(owner))).count();
+            if others >= MOST_KEYS {
+                return Err(AppError::Conflict("Too many open invitations. Take one back first".into()));
+            }
+            for key in list.keys.iter_mut().filter(|key| key.invitation == invitation && !key.ended) {
+                *key = Entry { ends_at, for_one, used: false, joined_user_id: None, ..key.clone() };
+            }
+            Ok(())
+        }).map_err(not_saved)?
+    }
+
+    /// The invitation leaves the list. Whoever just joined with it keeps the way in for the
+    /// usual while. Not after it was taken back: its key goes on opening nothing.
+    pub(crate) fn forget(&self, invitation: &str, taken_back: bool) {
+        let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
+        self.change(|key| key.invitation == invitation && (taken_back || key.ends_at > until), |key| {
+            if taken_back { key.ended = true; } else { key.ends_at = until; }
+        });
+    }
+
+    /// Every invitation that brought a key.
+    pub(crate) fn invitations(&self) -> std::collections::HashSet<String> {
+        self.list.get().map(|list| list.keys.iter().map(|key| key.invitation.clone()).collect()).unwrap_or_default()
     }
 
     pub(crate) fn joined(&self, invitation: &str, user_id: i64) {
@@ -261,7 +301,7 @@ mod tests {
         assert!(door.add("two", "nodekey:a", now + 60, true, 1).is_err(), "one key, one invitation");
         let ends = |n: usize| door.list.get().unwrap().keys[n].ends_at - now;
         for invitation in ["one", "group"] {
-            door.used(invitation);
+            door.used(invitation, invitation == "one");
             door.joined(invitation, 7);
         }
         assert!((AFTER_JOINING..AFTER_JOINING + 5).contains(&ends(0)));
@@ -285,7 +325,7 @@ mod tests {
         let soon = chrono::Utc::now().timestamp() + 2;
         door.add("group", "nodekey:a", soon, false, 1).unwrap();
         door.add("other", "nodekey:b", soon, false, 1).unwrap();
-        for id in ["group", "other"] { door.used(id); }
+        for id in ["group", "other"] { door.used(id, false); }
         assert!(door.end(&["group"]).unwrap() && !door.end(&["unknown"]).unwrap());
         invitations(dir.path(), &[], false);
         for door in [&door, &InviteDoor::open(root)] {
@@ -298,6 +338,53 @@ mod tests {
         // It could not be saved: said, and nothing claims that it ended.
         std::fs::write(dir.path().join(FILE), "broken").unwrap();
         assert!(door.end(&["other"]).is_err());
+    }
+
+    #[test]
+    fn a_second_key_for_the_same_invitation_takes_the_place_of_one_nobody_has() {
+        let dir = tempfile::tempdir().unwrap();
+        invitations(dir.path(), &["one"], false);
+        let door = InviteDoor::open(dir.path().to_str().unwrap());
+        let ends = chrono::Utc::now().timestamp() + 60;
+        for key in ["nodekey:lost", "nodekey:sent"] { door.add("one", key, ends, true, 1).unwrap(); }
+        let open: Vec<_> = door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect();
+        assert_eq!(open, ["nodekey:sent"]);
+        assert!(door.knows("nodekey:lost"), "it was in an invitation once, so it never becomes a device");
+    }
+
+    /// Also when nobody had used it: its key stands in a message, so it never becomes a device.
+    #[test]
+    fn a_key_that_was_ended_is_known_and_shut_whatever_comes_after() {
+        let dir = tempfile::tempdir().unwrap();
+        invitations(dir.path(), &["one"], false);
+        let door = InviteDoor::open(dir.path().to_str().unwrap());
+        let ends = chrono::Utc::now().timestamp() + 60;
+        let open = || door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect::<Vec<_>>();
+        door.add("one", "nodekey:old", ends, true, 1).unwrap();
+        assert!(door.end(&["one"]).unwrap());
+        door.add("one", "nodekey:new", ends, true, 1).unwrap();
+        assert!(door.knows("nodekey:old"));
+        assert_eq!(open(), ["nodekey:new"]);
+        door.renew("one", ends + 60, false, 1).unwrap();
+        assert_eq!(open(), ["nodekey:new"], "more time opens only the living one");
+    }
+
+    #[test]
+    fn one_that_was_taken_back_stays_shut_when_it_leaves_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        for (taken_back, open) in [(false, 1), (true, 0)] {
+            invitations(dir.path(), &["group"], false);
+            let door = InviteDoor::open(dir.path().to_str().unwrap());
+            let key = format!("nodekey:{taken_back}");
+            door.add("group", &key, chrono::Utc::now().timestamp() + 9 * AFTER_JOINING, false, 1).unwrap();
+            door.used("group", false);
+            invitations(dir.path(), &["group"], taken_back);
+            door.forget("group", taken_back);
+            invitations(dir.path(), &[], false);
+            assert_eq!(door.open_keys(Some(1)).unwrap().len(), open, "taken back: {taken_back}");
+            assert!(door.knows(&key), "it still stands in a message");
+            std::fs::remove_file(dir.path().join(FILE)).unwrap();
+        }
     }
 
     #[test]
@@ -335,7 +422,7 @@ mod tests {
         std::fs::write(dir.path().join(FILE), "broken").unwrap();
         let door = InviteDoor::open(dir.path().to_str().unwrap());
         assert!(door.file_is_damaged() && door.open_keys(Some(1)).is_err());
-        door.used("one");
+        door.used("one", true);
         assert!(door.file_is_damaged(), "a mere note never writes over it");
         door.add("one", "nodekey:a", chrono::Utc::now().timestamp() + 60, true, 1).unwrap();
         assert!(!door.file_is_damaged() && door.knows("nodekey:a"));

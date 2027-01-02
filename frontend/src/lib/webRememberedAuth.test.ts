@@ -12,8 +12,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), conf
 Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'window', { value: { location: { origin: 'https://wabi.example', hostname: 'wabi.example', protocol: 'https:', port: '' } }, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { clearAuthSession, getAuthToken, setAuthToken, setPersistentAuthToken, getPersistedRefreshToken, adoptIdentityFromToken, browserRemembersSignIn, clearStoredIdentity, getStoredDbUserId, getStoredUsername, onAuthSessionCleared, setStoredDbUserId, setStoredUsername } = await import('./authSession');
-const { getRefreshToken, setRefreshToken, tryRefresh, ensureFreshAccessToken, accessTokenExpiresInMs } = await import('./api/authRefresh');
+const { clearAuthSession, getAuthToken, setAuthToken, setPersistentAuthToken, getPersistedRefreshToken, adoptIdentityFromToken, browserRemembersSignIn, clearStoredIdentity, getStoredDbUserId, getStoredUsername, guestLeavesForGood, onAuthSessionCleared, setGuestLeavesForGood, setStoredDbUserId, setStoredUsername } = await import('./authSession');
+const { getRefreshToken, placeWasKept, setRefreshToken, tryRefresh, ensureFreshAccessToken, accessTokenExpiresInMs } = await import('./api/authRefresh');
 const scope = 'https://wabi.example';
 const key = (prefix: string) => `${prefix}${encodeURIComponent(scope)}`;
 
@@ -218,4 +218,44 @@ test('a reloaded tab takes its name from its own token, not from whoever signed 
 	setStoredUsername('renamed', scope); // the stored name of the same person is newer than the token's
 	adoptIdentityFromToken(scope);
 	expect(getStoredUsername(scope)).toBe('renamed');
+});
+
+const KEPT = () => Response.json({ error: 'This place is kept already. Sign in with your password' }, { status: 401 });
+
+test('another window kept the place of this guest: this one goes on as the member, a moment later', async () => {
+	login(true, jwt(900), 'guest-1');
+	const member = jwt(900);
+	const stub = stubRefresh(() => {
+		// The other window has its answer only after the server has ended the guest's sign-in.
+		setTimeout(() => {
+			localStorage.setItem(key('wabi_persisted_auth_token:'), member);
+			localStorage.setItem(key('wabi_persisted_refresh_token:'), 'member-1');
+		}, 300);
+		return KEPT();
+	});
+	try {
+		expect(await tryRefresh(scope)).toBe(true);
+		expect([getAuthToken(scope), getRefreshToken(scope)]).toEqual([member, 'member-1']);
+		expect(placeWasKept(scope)).toBe(false);
+	} finally { stub.restore(); }
+});
+
+test('the place was kept and this browser does not hold the sign-in: it says so until somebody signs in', async () => {
+	login(false, jwt(900), 'guest-1');
+	const stub = stubRefresh(KEPT);
+	try {
+		expect(await tryRefresh(scope)).toBe(false);
+		expect(placeWasKept(scope)).toBe(true);
+		expect(getAuthToken(scope)).toBeNull();
+		login(false, jwt(900), 'member-1');
+		expect(placeWasKept(scope)).toBe(false);
+	} finally { stub.restore(); }
+}, 15_000);
+
+test('a guest whose server deletes them on leaving is remembered as such, until the sign-in ends', () => {
+	login(true);
+	setGuestLeavesForGood(true, scope);
+	expect([guestLeavesForGood(scope), guestLeavesForGood('https://other.example')]).toEqual([true, false]);
+	clearAuthSession(scope);
+	expect(guestLeavesForGood(scope)).toBe(false);
 });

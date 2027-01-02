@@ -12,12 +12,16 @@
 	import { AWAY, createHostedCommunity, MAX_NAME, MIN_PASSWORD, rememberAnywhere, rememberSharedAddress, saidAnywhere, sharedAddress } from '$lib/desktopHostFlow';
 	import { deviceProofHeader } from '$lib/deviceProof';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
-	import { findInvitation, makeFarInvitation, makeInvitation, parseInvitation, parseJoinAddress, type FarDoor } from '$lib/hostInvites';
+	import { findInvitation, parseInvitation, parseJoinAddress, type FarDoor } from '$lib/hostInvites';
+	import { asked as wished, listInvitations, newNumber, secretAgain, type Made } from '$lib/invitations';
+	import { freshOne, ownPlaceWay, rememberWay, wayOf } from '$lib/invitationWay';
 	import { checkCommunityForJoin, leadToRoom } from '$lib/hosting/community';
+	import Invitations from '$lib/components/invitations/Invitations.svelte';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { hostProblem, wasStopped } from '$lib/hosting/hostProblem';
 	import HostSettings from '$lib/hosting/HostSettings.svelte';
 	import InviteCode from '$lib/hosting/InviteCode.svelte';
+	import { letter } from '$lib/hosting/letter';
 	import OwnerSignIn from '$lib/hosting/OwnerSignIn.svelte';
 	import { arrivals, people } from '$lib/hosting/people';
 	import { PlainProblem, plainProblem, type Problem } from '$lib/hosting/plainProblem';
@@ -35,8 +39,6 @@
 	import '../../../styles/components/desktop-hosting.css';
 
 	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';
-	/** Where a friend gets the app. The same page as in `routes/opening`. */
-	const APP = 'https://github.com/AzureFoxStudios/wabi/releases/tag/dev';
 	const languages = getAvailableLocales();
 	/** Which button is at work: its label says so, and the others wait. */
 	type Button = '' | 'main' | 'away' | 'skip' | 'other';
@@ -150,8 +152,8 @@
 	async function lookOnce() {
 		await refresh();
 		if (busy || gone) return;
-		if (code && Date.now() >= code.until) { code = null; tooOld = true; }
-		if (host && !host.running && step && ['ready', 'wifi', 'code', 'here', 'owner', 'moved'].includes(step)) return show('closed');
+		if (code?.until && Date.now() >= code.until) { code = null; tooOld = true; }
+		if (host && !host.running && step && ['ready', 'wifi', 'code', 'invites', 'here', 'owner', 'moved'].includes(step)) return show('closed');
 		if (step !== 'code' || !code || !known) return;
 		const asked = known;
 		const names = await arrivals(url, asked).catch(() => []);
@@ -238,7 +240,7 @@
 	let addresses = $state<string[]>([]);
 	let address = $state('');
 	/** `door`: it works from another house too. */
-	let code = $state<{ token: string; until: number; door?: FarDoor } | null>(null);
+	let code = $state.raw<{ id: string; token: string; /** Null: it does not run out. */ until: number | null; door?: FarDoor } | null>(null);
 	let tooOld = $state(false);
 	let known = $state.raw<Set<number> | null>(null);
 	let here = $state<string[]>([]);
@@ -246,12 +248,13 @@
 	let shared = $state<string | null>(null);
 	/** The Wi-Fi is shut, and friends in other houses get in. */
 	const onlyAway = $derived(host?.sharing === 'away');
-	const link = $derived(code && address && !onlyAway ? makeInvitation(address, code.token) : '');
-	const message = $derived(code?.door ? $_('host_page.message', { values: {
-		name, app: APP, button: $_('host_page.have_invitation'), code: makeFarInvitation(code.token, code.door),
-		// It may be read in another part of the world.
-		time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
-	} }) : '');
+	const way = $derived(host ? ownPlaceWay({
+		command: hostCommand, host, token: () => getAuthToken(url), store: localStorage, address: onlyAway ? '' : address,
+		letter: (secret, terms) => letter($_, $currentLocale, name, secret, terms)
+	}) : null);
+	const send = $derived(code && way ? way.write({ ...code, expiresAt: 0, uses: 1 }, { until: code.until, places: 1 }) : null);
+	const link = $derived(send?.link ?? '');
+	const message = $derived(send?.message ?? '');
 	const names = $derived(new Intl.ListFormat($currentLocale ?? 'en').format(here));
 
 	async function start(): Promise<void> {
@@ -284,15 +287,30 @@
 		await show('code');
 		await makeCode();
 	}
-	async function makeCode(): Promise<void> {
+	/** The one from the last look, if nobody has been given it. Otherwise the list fills with links nobody ever saw. */
+	async function unusedCode(): Promise<typeof code> {
+		const one = freshOne(localStorage, host!, (await listInvitations(url)).invitations);
+		return one ? { id: one.id, token: await secretAgain(url, one.id), until: one.until, door: wayOf(localStorage, host!, one.id)?.door } : null;
+	}
+	/** An answer that got lost brings the same one again, not a second. */
+	let wish = newNumber();
+	/** Somebody may have it from now on. */
+	function given() { if (code && host) rememberWay(localStorage, host, code.id, { door: code.door }); }
+	async function makeCode(another = false): Promise<void> {
 		code = null;
 		tooOld = false;
 		if (!onlyAway) await openWifi();
 		// Whoever is here already is no news. Without this list the page can't say "Mia is here".
 		known = await people(url).then((list) => new Set(list.map(({ userId }) => userId)), () => null);
 		try {
-			const made = await hostCommand<{ token: string; expiresAt: number; door?: FarDoor }>('host_invite', { token: getAuthToken(url), expiresInHours: 24, anywhere: true });
-			code = { token: made.token, until: made.expiresAt * 1000, door: made.door };
+			const before = another ? null : await unusedCode().catch(() => null);
+			if (before) code = before;
+			else {
+				const made = await hostCommand<Made>('host_invite', { token: getAuthToken(url), invitation: wished({ whom: '', people: '1', time: '168', once: wish }), anywhere: true });
+				wish = newNumber();
+				rememberWay(localStorage, host!, made.id, { door: made.door, fresh: true });
+				code = { id: made.id, token: made.token, until: made.expiresAt * 1000, door: made.door };
+			}
 		} catch (cause) {
 			if (!String(cause).includes('Owner access required')) throw cause;
 			await show('owner');
@@ -305,6 +323,18 @@
 		// An address of the Wi-Fi stays remembered: friends at home may still have its link.
 		if (!onlyAway) rememberSharedAddress(localStorage, host!, address);
 		else if (!sharedAddress(localStorage, host)) rememberSharedAddress(localStorage, host!, AWAY);
+	}
+	/** All of them, for the owner. It works too while nobody gets in: then it says who came before. */
+	async function toInvitations(): Promise<void> {
+		if (!host?.running) return show('closed');
+		await readStoredSignIn(url);
+		if (!await ensureFreshAccessToken(url).catch(() => false) || !getAuthToken(url)) return show('owner');
+		if (host.sharing === 'lan' && !address) {
+			addresses = await hostCommand<string[]>('host_lan_addresses').catch(() => []);
+			const before = sharedAddress(localStorage, host);
+			address = addresses.find((one) => one === before) ?? addresses[0] ?? '';
+		}
+		await show('invites');
 	}
 	async function fromWifi(away = false) {
 		await (away ? openAway() : openWifi());
@@ -397,7 +427,7 @@
 	{/if}
 {/snippet}
 
-<main class="desktop-communities" class:one-thing={step !== 'settings'} bind:this={main}>
+<main class="desktop-communities" class:one-thing={step !== 'settings' && step !== 'invites'} bind:this={main}>
 	<div class="one-thing__top">
 		{#if step && step !== 'start' && step !== 'closed'}<button type="button" class="w-btn w-btn--quiet w-btn--sm host-back" disabled={!!busy} onclick={back}><Icon name="arrowLeft" size={16} />{$_('host_page.go_back')}</button>{/if}
 		<select class="w-field host-language" aria-label={$_('host_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
@@ -526,11 +556,11 @@
 		{#if code && (link || message)}
 			{#if !message}<div class="w-notice w-notice--info" role="status"><Icon name="info" /><div>
 				<p class="w-notice__text">{$_('host_page.only_wifi')}</p>
-				<button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', makeCode)}>{$_('host_page.try_again')}</button>
+				<button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', () => makeCode(true))}>{$_('host_page.try_again')}</button>
 			</div></div>{/if}
-			<InviteCode {link} {message} />
+			<InviteCode {link} {message} ongiven={given} />
 			{#if onlyAway}<p>{$_('host_page.with_you_shut')} <button type="button" class="text-link" disabled={!!busy} onclick={() => show('wifi')}>{$_('host_page.enable_lan')}</button></p>{/if}
-			<p>{$_('host_page.code_until', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }) } })}</p>
+			<p>{code.until ? $_('host_page.code_until', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) } }) : $_('invitations.forever')} <button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', toInvitations)}>{$_('invitations.all')}</button></p>
 			{#if known}<p class="code-waiting" role="status"><span class="w-dot" aria-hidden="true"></span>{$_('host_page.code_waiting')}</p>{/if}
 			<button type="button" class="w-disclosure" aria-expanded={more} aria-controls={more ? 'code-more' : undefined} onclick={() => (more = !more)}><Icon name="chevRight" size={16} />{$_('host_page.help_title')}</button>
 			{#if more}<div class="w-disclosure__body code-help" id="code-more">
@@ -540,16 +570,22 @@
 					{#if system !== 'linux'}<p>{$_('host_page.help_system_asks')}</p>{/if}
 					{@render otherAddress(() => rememberSharedAddress(localStorage, host!, address))}
 				{/if}
-				<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', makeCode)}>{$_('host_page.help_new_link')}</button>
+				<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', () => makeCode(true))}>{$_('host_page.help_new_link')}</button>
 				{@render switchesOn()}
 			</div>{/if}
 		{:else if busy}<p role="status">{$_('host_page.making_invitation')}</p>
 		{:else}
 			{#if tooOld}<p>{$_('host_page.code_too_old')}</p>{/if}
 			{@render switchesOn()}
-			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', makeCode)}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
+			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', () => makeCode(true))}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
 		{/if}
 		<GetOnWithIt does={$_('host_page.code_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', goIn)} />
+
+	{:else if step === 'invites' && way}
+		<header><h1 tabindex="-1">{$_('invitations.title')}</h1></header>
+		<Trouble problem={trouble} />
+		{#if host?.sharing === 'local'}<p>{$_('invitations.own_shut')} <button type="button" class="text-link" disabled={!!busy} onclick={() => show('wifi')}>{$_('invitations.own_open')}</button></p>{/if}
+		<Invitations server={url} {way} scan={$_('host_page.code_scan')} cards={false} own />
 
 	{:else if step === 'here'}
 		<header><h1 tabindex="-1">{$_('host_page.here_title', { values: { names, count: here.length } })}</h1>{@render switchesOn()}</header>
@@ -587,6 +623,7 @@
 			run={(action) => run('other', action)}
 			enter={() => host?.ready ? run('other', () => open(url)) : show('closed')}
 			invite={() => run('other', toInvite)}
+			invitations={() => run('other', toInvitations)}
 			openWifi={() => { fromSettings = true; void show('wifi'); }}
 			{signIn} />
 	{/if}
