@@ -103,13 +103,13 @@
 	// Assignee: "Unassigned" or one person from the directory. A saved assignee the directory
 	// does not know (yet) stays listed by name, so opening the dialog never drops it.
 	let assigneeValue = formAssigneeId ? String(formAssigneeId) : '';
-	$: assigneeOptions = buildAssigneeOptions(registeredUsers, formAssigneeId);
-	function buildAssigneeOptions(users: RegisteredUser[], current: number | null): SelectOption[] {
+	$: assigneeOptions = buildAssigneeOptions(registeredUsers, formAssigneeId, getAssigneeName);
+	function buildAssigneeOptions(users: RegisteredUser[], current: number | null, nameOf = getAssigneeName): SelectOption[] {
 		const people = [...users]
 			.sort((a, b) => a.username.localeCompare(b.username))
 			.map((user) => ({ value: String(user.user_id), label: user.username }));
 		if (current && !users.some((user) => user.user_id === current)) {
-			people.unshift({ value: String(current), label: getAssigneeName(current) || $_('kanban_task.member', { values: { id: current } }) });
+			people.unshift({ value: String(current), label: nameOf(current) || $_('kanban_task.member', { values: { id: current } }) });
 		}
 		return [{ value: '', label: $_('kanban_task.unassigned') }, ...people];
 	}

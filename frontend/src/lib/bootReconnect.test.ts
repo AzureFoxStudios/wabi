@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 /** The start page keeps probing for a returning person's session while the sign-in form is shown. */
 test('the start page stops probing once somebody has signed in, so nothing replaces their connection', async () => {
-	const page = readFileSync(new URL('../routes/+page.svelte', import.meta.url), 'utf8');
+	const page = readFileSync(new URL('../routes/(app)/+page.svelte', import.meta.url), 'utf8');
 	const source = page.slice(page.indexOf('const probeReconnect = () => {'), page.indexOf('let reconnectTimer = setInterval(probeReconnect'));
 	expect(source.length).toBeGreaterThan(200);
 	// Run the real function with stand-ins for what the page gives it.

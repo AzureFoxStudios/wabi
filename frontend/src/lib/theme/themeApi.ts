@@ -10,7 +10,6 @@ import { authStore } from '../authStore';
 import { getAuthToken } from '../authSession';
 import { signInIsOver } from '../api/authRefresh';
 import { fetchWithTimeout } from '../api/utils';
-import { limitRefusalText } from '../limitRefusal';
 
 
 /** Renews the sign-in when that is all that's wrong, like every other request does. */
@@ -149,7 +148,8 @@ export async function saveThemePreferences(
 			errorData = { error: errorText };
 		}
 
-		const limit = limitRefusalText(errorData);
+		// An invitation needs this file too, and never these words: they come when something was refused.
+		const limit = await import('../limitRefusal').then(({ limitRefusalText }) => limitRefusalText(errorData), () => null);
 		if (limit) throw new Error(limit);
 		if (response.status >= 500) {
 			throw new Error('Server error - theme service unavailable');

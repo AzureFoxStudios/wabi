@@ -61,6 +61,13 @@
 	font: 600 calc(38px * var(--w-fs)) / 1 var(--w-serif);
 }
 
+.caller-avatar :is(img, canvas) {
+	width: 88px;
+	height: 88px;
+	border-radius: inherit;
+	object-fit: cover;
+}
+
 .caller-info h2 {
 	margin: 0 0 4px;
 	max-width: 100%;
