@@ -3373,9 +3373,9 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
 }
 
 /// Starts the same recording again and again until the server says no, because the line of somebody in
-/// the call is full.
+/// the call is full. A line has room for 256 events.
 async fn start_until_no(recorder: &mut SocketClient, record: Value) {
-    for _ in 0..200 {
+    for _ in 0..500 {
         let answer = recorder.asked("call-recording-set-active", record.clone()).await;
         if answer["ok"] != true { return assert_eq!(answer["error"], "not everybody could be told", "{answer}"); }
         recorder.events.clear();
