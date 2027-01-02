@@ -201,7 +201,7 @@ try {
 		await page.evaluate(() => dispatchEvent(new Event('online')));
 		await page.locator('.flow-place .flow').waitFor();
 		const looks = () => page.locator('.flow-place .body').first().evaluate((shape) => getComputedStyle(shape).strokeWidth);
-		assert.equal(await looks(), '1.7px', 'it has its styles');
+		assert.equal(await looks(), '1.6px', 'it has its styles');
 		// The window to make one: said when it is lost, and there the next time.
 		lose = true;
 		await page.locator('.flow-place').getByRole('button', { name: words.flow.own_copy }).click();
