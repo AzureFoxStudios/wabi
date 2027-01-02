@@ -28,8 +28,7 @@ test('the page closes before a message could leave: the app sends it, and not wh
 	const line = await arrive();
 	line.receive('channel-messages', { channelId: 'hall', messages: [] });
 	expect(line.all('message')).toEqual([]);
-	sentFromElsewhere.clear(); // as in a page that was opened anew
-	await openPage();
+	sentFromElsewhere.clear(); // the page is opened anew, and remembers nothing of it
 	await load();
 	const next = await arrive();
 	next.receive('channel-messages', { channelId: 'hall', messages: [] });
