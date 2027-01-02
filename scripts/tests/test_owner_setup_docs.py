@@ -58,13 +58,11 @@ class SetupDocs(unittest.TestCase):
 
 
 class RoomDeleteDocs(unittest.TestCase):
-    def test_what_stays_is_said(self):
-        overview = (ROOT / "docs/architecture/overview.md").read_text(encoding="utf-8")
+    def test_what_goes_and_what_stays_is_said(self):
         text = section("docs/architecture/overview.md", "### Deleting a room", "\n## ")
-        for words in ("channel_deleted", "backups", "/uploads", "/api/blobs", "cannot be kept"):
+        for words in ("channel_deleted", "is erased from the database", "What stays:", "backups", "/uploads", "/api/blobs", "cannot be kept"):
             self.assertIn(words, text)
-        for claim in ("erased", "permanently deleted"):
-            self.assertNotIn(claim, text)
+        self.assertNotIn("permanently deleted", text)
 
 
 if __name__ == "__main__":
