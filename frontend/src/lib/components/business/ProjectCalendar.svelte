@@ -18,7 +18,7 @@
 	import { CALENDAR_SPANS, calendarCards, cardMark, cardsByDay, dayField, isLate, noonOf, weekOf, type CalendarSpan } from '$lib/business/projectCalendar';
 	import { changeCard, fetchCards } from '$lib/business/projectCardApi';
 	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
-	import type { ProjectCard, ProjectMember } from '$lib/business/sharedCards';
+	import type { ListedCard, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
@@ -40,7 +40,7 @@
 	const uid = $props.id();
 	const titleId = `project-cal-title-${uid}`;
 
-	let all = $state.raw<ProjectCard[]>([]);
+	let all = $state.raw<ListedCard[]>([]);
 	let members = $state.raw<ProjectMember[]>([]);
 	let loading = $state(true);
 	let read = $state(false);
@@ -54,7 +54,7 @@
 	let dayOpen = $state<Date | null>(null);
 	/** The card that is open: `taskId` null is a new one. */
 	let editing = $state<{ taskId: string | null; dueDate: string } | null>(null);
-	let dragged = $state<ProjectCard | null>(null);
+	let dragged = $state<ListedCard | null>(null);
 	let dragOver = $state('');
 	let saving = $state(false);
 	let gridEl = $state<HTMLElement>();
@@ -132,7 +132,7 @@
 		return id == null ? '' : members.find((member) => member.id === id)?.name ?? $_('project_schedule.member_id', { values: { id } });
 	}
 	/** "Overdue · Ana", "In progress · Kai": what the mark's colour says, in words. */
-	function details(card: ProjectCard): string {
+	function details(card: ListedCard): string {
 		const urgent = card.status !== 'done' && (card.priority === 'urgent' || card.priority === 'high') ? $_(`kan.pri_${card.priority}`) : '';
 		return [isLate(card, now) ? $_('kan.f_overdue') : STATUS[card.status] ?? card.status, urgent, who(card.assigneeUserId)].filter(Boolean).join(' · ');
 	}
@@ -175,7 +175,7 @@
 	});
 
 	// ── cards ──
-	function openCard(card: ProjectCard): void {
+	function openCard(card: ListedCard): void {
 		dayOpen = null;
 		editing = { taskId: card.taskId, dueDate: '' };
 	}
@@ -188,7 +188,7 @@
 		loading = false;
 		all = all.some((card) => card.taskId === saved.taskId) ? all.map((card) => (card.taskId === saved.taskId ? saved : card)) : [...all, saved];
 	}
-	async function setDate(card: ProjectCard, dueDateMillis: number | null): Promise<ProjectCard | null> {
+	async function setDate(card: ListedCard, dueDateMillis: number | null): Promise<ProjectCard | null> {
 		saving = true;
 		try {
 			const saved = await changeCard(card, { dueDateMillis });
@@ -212,13 +212,17 @@
 		const saved = await setDate(card, noonOf(day));
 		if (saved) toast($_('project_calendar.moved', { values: { title: card.title, date: shortDate.format(day) } }), {
 			action: $_('project_detail.undo'),
-			// The card as it is by then: somebody may have changed something else on it meanwhile.
-			onAction: () => void setDate(all.find((item) => item.taskId === card.taskId) ?? saved, before)
+			// The card as it is by then: somebody may have changed something else on it meanwhile. Or its day: that one stays.
+			onAction: () => {
+				const now = all.find((item) => item.taskId === card.taskId) ?? saved;
+				if (now.dueDateMillis === saved.dueDateMillis) void setDate(now, before);
+				else toast($_('project_calendar.move_conflict', { values: { title: card.title } }), { tone: 'error' });
+			}
 		});
 	}
 </script>
 
-{#snippet pill(card: ProjectCard, full: boolean, reachable: boolean)}
+{#snippet pill(card: ListedCard, full: boolean, reachable: boolean)}
 	{@const mark = cardMark(card, now)}
 	<button
 		type="button"

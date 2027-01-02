@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
 use crate::projections::codec::RecordCodec;
@@ -302,11 +302,11 @@ pub struct NameRule {
 }
 
 impl NameRule {
-    pub fn current(state: &ProjectionState) -> Self {
-        Self {
+    pub fn current(state: &ProjectionState) -> Result<Self> {
+        Ok(Self {
             refuse_lookalikes: state.lookalike_names_refused(),
-            owner: crate::projections::owner::OwnerProjection::get_owner(state),
-        }
+            owner: crate::projections::owner::OwnerProjection::get_owner(state)?,
+        })
     }
 
     /// Whether the owner relaxed the rule to exact copies.
@@ -387,19 +387,19 @@ fn service_bot_clash(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Admission only: older duplicate names remain replayable. The sequencer
-/// isolates identity writes, so every check observes preceding applied names.
+/// Only for new names: accounts of older versions may have the same one. Every
+/// check sees the names of all changes before it.
 pub fn preflight_command(
-    events: &[crate::sequencer::types::EventToWrite], state: &ProjectionState,
+    events: &[crate::command::EventToWrite], state: &ProjectionState,
 ) -> Result<()> {
     if !events.iter().any(|event| matches!(event.event_type.as_str(), "user_registered" | "user_updated" | "owner_claimed")) {
         return Ok(());
     }
     let mut users = UsersProjection.query(state, &UsersFilter::default())?;
-    let rule = NameRule::current(state);
+    let rule = NameRule::current(state)?;
     for event in events {
         if event.event_type == "owner_claimed" {
-            let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.plaintext)
+            let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.payload)
                 .map_err(|_| crate::error::WabiError::Validation {
                     command: "user_identity".into(), reason: "invalid ownership target".into(),
                 })?;
@@ -412,7 +412,7 @@ pub fn preflight_command(
             continue;
         }
         if !matches!(event.event_type.as_str(), "user_registered" | "user_updated") { continue; }
-        let record = decode_record(&event.plaintext)?;
+        let record = decode_record(&event.payload)?;
         let registered = event.event_type == "user_registered";
         if !registered {
             let current = users.iter().find(|user| user.user_id == record.user_id)
@@ -479,42 +479,41 @@ impl Projection for UsersProjection {
         } else {
             // user_updated patches an existing record in place.
             let key = encode_key(record.user_id);
-            if let Some(existing_bytes) = state.get("users", &key) {
-                if let Ok(mut existing) = decode_record(&existing_bytes) {
-                    // Credential-only patches do not repeat a stale login name.
-                    if !record.username.is_empty() && record.username != existing.username {
-                        existing.username = record.username;
-                    }
-                    if let Some(color) = record.color.strip_prefix("\0") {
-                        existing.color = color.to_string();
-                    } else if !record.color.is_empty() {
-                        existing.color = record.color.clone();
-                    }
-                    if record.profile_picture.is_some() {
-                        existing.profile_picture = record.profile_picture.clone();
-                    }
-                    if record.username_font.is_some() {
-                        existing.username_font = record.username_font.clone();
-                    }
-                    if record.bio.is_some() {
-                        existing.bio = record.bio.clone();
-                    }
-                    if record.status_message.is_some() {
-                        existing.status_message = record.status_message.clone();
-                    }
-                    // Non-empty password_hash in the event replaces the stored hash.
-                    if !record.password_hash.is_empty()
-                        && record.password_hash != existing.password_hash
-                    {
-                        existing.password_hash = record.password_hash.clone();
-                    }
-                    record = existing;
+            if let Some(existing_bytes) = state.get("users", &key)? {
+                let mut existing = decode_record(&existing_bytes)?;
+                // Credential-only patches do not repeat a stale login name.
+                if !record.username.is_empty() && record.username != existing.username {
+                    existing.username = record.username;
                 }
+                if let Some(color) = record.color.strip_prefix("\0") {
+                    existing.color = color.to_string();
+                } else if !record.color.is_empty() {
+                    existing.color = record.color.clone();
+                }
+                if record.profile_picture.is_some() {
+                    existing.profile_picture = record.profile_picture.clone();
+                }
+                if record.username_font.is_some() {
+                    existing.username_font = record.username_font.clone();
+                }
+                if record.bio.is_some() {
+                    existing.bio = record.bio.clone();
+                }
+                if record.status_message.is_some() {
+                    existing.status_message = record.status_message.clone();
+                }
+                // Non-empty password_hash in the event replaces the stored hash.
+                if !record.password_hash.is_empty()
+                    && record.password_hash != existing.password_hash
+                {
+                    existing.password_hash = record.password_hash.clone();
+                }
+                record = existing;
             }
         }
         let key = encode_key(record.user_id);
         let value = encode_record(&record);
-        state.insert("users", key, value, event.commit_seq);
+        state.insert("users", key, value)?;
         Ok(())
     }
 }
@@ -529,7 +528,7 @@ impl QueryableProjection for UsersProjection {
             // user_id is the full key, so this is a direct lookup.
             Some(user_id) => {
                 let key = encode_key(user_id);
-                if let Some(bytes) = state.get("users", &key) {
+                if let Some(bytes) = state.get("users", &key)? {
                     let record = decode_record(&bytes)?;
                     if let Some(active) = filter.is_active {
                         if record.is_active != active {
@@ -540,20 +539,13 @@ impl QueryableProjection for UsersProjection {
                 }
             }
             None => {
-                let mut failure = None;
-                state.for_each("users", |_key, value| {
-                    if failure.is_some() { return; }
-                    match decode_record(value) {
-                        Ok(record) => {
-                            if let Some(active) = filter.is_active {
-                                if record.is_active != active { return; }
-                            }
-                            results.push(record);
-                        }
-                        Err(error) => failure = Some(error),
+                state.try_prefix_scan("users", &[], |_key, value| {
+                    let record = decode_record(value)?;
+                    if filter.is_active.is_none_or(|active| record.is_active == active) {
+                        results.push(record);
                     }
-                });
-                if let Some(error) = failure { return Err(error); }
+                    Ok(())
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -588,7 +580,7 @@ mod tests {
 
         // Typed list/direct queries must retain the same legacy fallback.
         let state = ProjectionState::new();
-        state.insert("users", encode_key(legacy.user_id), buf, 1);
+        state.insert("users", encode_key(legacy.user_id), buf).unwrap();
         assert_eq!(UsersProjection.query(&state, &UsersFilter::default()).unwrap(), vec![decoded.clone()]);
         assert_eq!(UsersProjection.query(&state, &UsersFilter { user_id: Some(legacy.user_id), ..Default::default() }).unwrap(), vec![decoded]);
     }
@@ -596,7 +588,7 @@ mod tests {
     #[test]
     fn typed_queries_reject_corrupt_users_instead_of_hiding_accounts() {
         let state = ProjectionState::new();
-        state.insert("users", encode_key(42), vec![0xff], 1);
+        state.insert("users", encode_key(42), vec![0xff]).unwrap();
         for filter in [UsersFilter::default(), UsersFilter { user_id: Some(42), ..Default::default() },
             UsersFilter { is_active: Some(true), limit: Some(1), ..Default::default() }] {
             assert!(UsersProjection.query(&state, &filter).is_err());
@@ -634,7 +626,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key(1); // handler overrides user_id with commit_seq
-        let stored = state.get("users", &key).unwrap();
+        let stored = state.get("users", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.user_id, 1);
         assert_eq!(decoded.username, "alice");
@@ -703,8 +695,7 @@ mod tests {
 
     #[test]
     fn preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates() {
-        use crate::format::record::RecordKind;
-        use crate::sequencer::types::EventToWrite;
+        use crate::command::EventToWrite;
         let user = |username: &str, handle: Option<&str>| UserRecord {
             user_id: 0,
             username: username.into(),
@@ -723,9 +714,7 @@ mod tests {
         let write = |event_type: &str, record: &UserRecord| EventToWrite {
             stream_id: "users".into(),
             event_type: event_type.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_record(record),
+            payload: encode_record(record),
         };
         // Two stored accounts already share a handle: replay applies both.
         let state = ProjectionState::new();
@@ -774,9 +763,8 @@ mod tests {
 
     fn identity_fixtures() -> (
         impl Fn(&str, Option<&str>) -> UserRecord,
-        impl Fn(&str, &UserRecord) -> crate::sequencer::types::EventToWrite,
+        impl Fn(&str, &UserRecord) -> crate::command::EventToWrite,
     ) {
-        use crate::format::record::RecordKind;
         let user = |username: &str, handle: Option<&str>| UserRecord {
             user_id: 0,
             username: username.into(),
@@ -792,12 +780,10 @@ mod tests {
             bio: None,
             status_message: None,
         };
-        let write = |event_type: &str, record: &UserRecord| crate::sequencer::types::EventToWrite {
+        let write = |event_type: &str, record: &UserRecord| crate::command::EventToWrite {
             stream_id: "users".into(),
             event_type: event_type.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_record(record),
+            payload: encode_record(record),
         };
         (user, write)
     }
@@ -910,7 +896,7 @@ mod tests {
         stored(&state, 2, &bot);
         stored(&state, 3, &user("alice", None));
         let owner = serde_json::to_vec(&crate::projections::owner::OwnerRecord { owner_user_id: 1 }).unwrap();
-        state.insert("server_meta", crate::projections::owner::OWNER_KEY.to_vec(), owner, 4);
+        state.insert("server_meta", crate::projections::owner::OWNER_KEY.to_vec(), owner).unwrap();
         state.set_lookalike_names_refused(false);
         for name in [
             "r0nin", "R\u{043e}NIN", "c\u{0430}ptain", "hermes-b0t", "RONIN", "RONlN", "RON1N", "Ron1n", "ron|n",

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { boardNext, isQueued } from '$lib/business/boardNext';
 	import { isLate } from '$lib/business/projectCalendar';
-	import type { ProjectCard } from '$lib/business/sharedCards';
+	import type { ListedCard } from '$lib/business/sharedCards';
 	import { _, dateLocale } from '$lib/i18n';
 	/**
 	 * The project at a glance: where the work is (the pipeline), what to pick up next, what needs a person,
@@ -9,7 +9,7 @@
 	 * nothing here is stored separately, so it is always as true as the board.
 	 */
 	type MapTask = {
-		taskId: string; title: string; status: ProjectCard['status']; priority: string;
+		taskId: string; title: string; status: ListedCard['status']; priority: string;
 		dueDateMillis: number | null; assigneeUserId: number | null; createdAtMicros: number; updatedAtMicros: number; isArchived: boolean;
 		revision?: number; blockedReason?: string | null;
 		decision?: { question: string; fallback: string; deadlineMillis: number | null } | null;

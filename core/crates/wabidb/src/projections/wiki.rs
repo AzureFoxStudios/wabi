@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, WikiFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ impl WikiProjection {
     /// Look up a single wiki page.
     pub fn get_page(state: &ProjectionState, channel_id: &str, page_id: &str) -> Result<Option<WikiPageRecord>> {
         let key = encode_key(channel_id, page_id);
-        match state.get("wiki_pages", &key) {
+        match state.get("wiki_pages", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -120,23 +120,14 @@ impl WikiProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("wiki_pages", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("wiki_pages", &prefix, |key, value| {
+            if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
-    }
-
-    /// Remove all soft-deleted records from the `wiki_pages` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("wiki_pages", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })
     }
 }
 
@@ -167,7 +158,7 @@ impl WikiProjection {
         record.page_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 
@@ -175,7 +166,7 @@ impl WikiProjection {
         let record: WikiPageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 
@@ -183,7 +174,7 @@ impl WikiProjection {
         let record: WikiPageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 }
@@ -200,11 +191,9 @@ impl WikiRevisionProjection {
         prefix.extend_from_slice(&(page_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(page_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("wiki_revisions", &prefix, |_key, value| {
-            if let Ok(record) = decode_revision_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("wiki_revisions", &prefix, |key, value| {
+            results.extend(readable("wiki_revisions", key, decode_revision_record(value)));
+        })?;
         results.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros));
         Ok(results)
     }
@@ -216,7 +205,7 @@ impl WikiRevisionProjection {
         revision_id: &str,
     ) -> Result<Option<WikiRevisionRecord>> {
         let key = encode_revision_key(channel_id, page_id, revision_id);
-        match state.get("wiki_revisions", &key) {
+        match state.get("wiki_revisions", &key)? {
             None => Ok(None),
             Some(bytes) => decode_revision_record(&bytes).map(Some),
         }
@@ -248,7 +237,7 @@ impl WikiRevisionProjection {
         record.revision_id = format!("rev_{:x}", event.commit_seq);
         let key = encode_revision_key(&record.channel_id, &record.page_id, &record.revision_id);
         let value = encode_revision_record(&record);
-        state.insert("wiki_revisions", key, value, event.commit_seq);
+        state.insert("wiki_revisions", key, value)?;
         Ok(())
     }
 }
@@ -269,18 +258,18 @@ impl QueryableProjection for WikiProjection {
                     prefix.extend_from_slice(&(page_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(page_id.as_bytes());
                 }
-                state.prefix_scan("wiki_pages", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("wiki_pages", &prefix, |key, value| {
+                    if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                         if !filter.include_deleted && record.is_deleted {
                             return;
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
-                state.for_each("wiki_pages", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("wiki_pages", |key, value| {
+                    if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                         if let Some(page_id) = &filter.page_id {
                             if &record.page_id != page_id {
                                 return;
@@ -291,7 +280,7 @@ impl QueryableProjection for WikiProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -347,7 +336,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.page_id, expected_id);
         assert_eq!(decoded.title, "Getting Started");
@@ -363,7 +352,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        assert!(state.get("wiki_pages", &key).is_some());
+        assert!(state.get("wiki_pages", &key).unwrap().is_some());
     }
 
     #[test]
@@ -375,7 +364,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.title = "Updated Title".into();
         let edit_event = DurableEvent {
@@ -385,7 +374,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.title, "Updated Title");
     }
 
@@ -398,7 +387,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -408,7 +397,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -470,7 +459,7 @@ mod tests {
         }
         // Delete page 2.
         let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "wiki_page_deleted", &deleted), &state).unwrap();
@@ -482,39 +471,6 @@ mod tests {
         let with_deleted = WikiProjection::list_pages(&state, "ch_wiki", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|p| p.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_pages() {
-        let state = ProjectionState::new();
-        let proj = WikiProjection;
-        for seq in 1..=3 {
-            let r = WikiPageRecord {
-                page_id: String::new(),
-                channel_id: "ch_wiki".into(),
-                title: format!("Page {seq}"),
-                body: "content".into(),
-                author_user_id: seq,
-                created_at_micros: (seq * 1_000_000) as i64,
-                updated_at_micros: (seq * 1_000_000) as i64,
-                is_deleted: false,
-                parent_page_id: String::new(),
-                slug: format!("page-{seq}"),
-                order_index: seq as i64,
-            };
-            proj.apply(&make_event(seq, "wiki_page_created", &r), &state).unwrap();
-        }
-        // Delete page 2.
-        let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "wiki_page_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(WikiProjection::list_pages(&state, "ch_wiki", true).unwrap().len(), 3);
-        let removed = WikiProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(WikiProjection::list_pages(&state, "ch_wiki", true).unwrap().len(), 2);
     }
 
     #[test]
@@ -621,7 +577,7 @@ mod tests {
             proj.apply(&make_event(seq, "wiki_page_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "wiki_page_deleted", &deleted), &state).unwrap();

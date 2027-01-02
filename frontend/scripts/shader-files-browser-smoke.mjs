@@ -9,8 +9,13 @@ import { chromium } from 'playwright';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const bundle = await build({
-	stdin: { contents: `export { readShader } from './readShader'; export { ShaderPlayer } from './shaderPlayer';`, resolveDir: here('../src/lib/shaders'), loader: 'ts' },
-	bundle: true, format: 'iife', globalName: 'shaders', write: false, target: 'es2022'
+	stdin: { contents: `export { readWork, ShaderPlayer } from './play';`, resolveDir: here('../src/lib/shaders'), loader: 'ts' },
+	bundle: true, format: 'iife', globalName: 'shaders', write: false, target: 'es2022',
+	// The files are here already: nothing is fetched.
+	plugins: [{ name: 'no-fetching', setup: ({ onResolve, onLoad }) => {
+		onResolve({ filter: /^\$lib\// }, ({ path }) => ({ path, namespace: 'none' }));
+		onLoad({ filter: /.*/, namespace: 'none' }, () => ({ contents: 'module.exports = {}' }));
+	} }]
 });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
@@ -19,7 +24,7 @@ await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
 /** Plays one and says what it painted at a few places, from the top left, or why it did not play. */
 const run = (text, name, turn = {}) => page.evaluate(async ({ text, name, turn }) => {
-	const read = shaders.readShader(text, name);
+	const { reading: read } = await shaders.readWork(text, name);
 	if (read.trouble) return { trouble: read.trouble };
 	const canvas = document.body.appendChild(document.createElement('canvas'));
 	try {
@@ -45,8 +50,26 @@ const near = (is, wanted, words) => assert.ok(is && wanted.every((one, at) => on
 const GREEN = [0, 255, 0, 255];
 const canvasItem = (body) => `shader_type canvas_item;\n${body}`;
 
+/** A graph with a run of colours from green to blue, looked up at a place that is written in the box. */
+const colorsAt = (place) => `[gd_resource type="VisualShader" format=3]
+[sub_resource type="Gradient" id="g"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0, 1, 0, 1, 0, 0, 1, 1)
+[sub_resource type="GradientTexture1D" id="t"]
+gradient = SubResource("g")
+[sub_resource type="VisualShaderNodeTexture" id="n2"]
+texture = SubResource("t")
+default_input_values = [0, Vector2(${place}, 0)]
+[resource]
+mode = 1
+nodes/fragment/2/node = SubResource("n2")
+nodes/fragment/2/position = Vector2(-300, 0)
+nodes/fragment/connections = PackedInt32Array(2, 0, 0, 0)`;
+
 /** [what it is, file name, text, what it paints, its sliders] */
 const PLAYS = [
+	['the colours that a graph brings along', 'g.tres', colorsAt(0.5), { middle: [0, 128, 128, 255] }],
+	['they end at the edge and do not start over', 'g.tres', colorsAt(1.02), { middle: [0, 0, 255, 255] }],
 	['the corner of Godot is at the top left', 'uv.gdshader', canvasItem('void fragment() { COLOR = vec4(UV, 0.0, 1.0); }'), { topLeft: [5, 5, 0, 255], bottomRight: [250, 250, 0], right: [250, 128] }],
 	['its screen begins there too', 's.gdshader', canvasItem('void fragment() { COLOR = vec4(SCREEN_UV, UV.y, 1.0); }'), { topLeft: [5, 5, 5], bottomRight: [250, 250, 250] }],
 	['a picture stands upright', 'p.gdshader', canvasItem('void fragment() { COLOR = texture(TEXTURE, UV); }'), { topLeft: [null, null, null, 0], low: [35, 98, 111], middle: [216, 86, 63] }],
@@ -131,7 +154,6 @@ const STOPS = [
 	['a whole number for one with a point, which Godot refuses as well', 'whole.gdshader', canvasItem('void fragment() {\n\tfloat a = 1;\n\tCOLOR = vec4(a);\n}'), 'wrong_type', 3],
 	['a line without its end', 'e.frag', 'void main() {\n\tfloat a = 1.0\n\tgl_FragColor = vec4(a);\n}', 'unreadable', 3],
 	['a bracket that stays open', 'br.gdshader', canvasItem('void fragment() {\n\tif (UV.x > 0.5) {\n\t\tCOLOR = vec4(1.0);\n}'), 'bracket', 2],
-	['made for 3D', '3d.gdshader', 'shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }', 'three_d', 1],
 	['made for sparks', 'pa.gdshader', '\n\nshader_type particles;\nvoid start() {}', 'other_kind', 3],
 	['needs another file', 'in.gdshader', canvasItem('#include "res://noise.gdshaderinc"\nvoid fragment() { COLOR = vec4(1.0); }'), 'other_file', 2],
 	['draws in rounds', 'pass.fs', '/*{ "ISFVSN": "2", "PASSES": [{ "TARGET": "last", "PERSISTENT": true }, {}] }*/\nvoid main() { gl_FragColor = vec4(1.0); }', 'passes'],
@@ -162,11 +184,16 @@ try {
 		near((await run(text, 'k.gdshader')).at.middle, [0, 0, 0, 255], 'at the start');
 		near((await run(text, 'k.gdshader', { much: [1], tint: [0, 1, 0, 1], on: [1] })).at.middle, GREEN, 'turned');
 	});
-	for (const name of await readdir(here('./fixtures/shaders'))) await check(`our own ${name}`, async () => {
-		const is = await run(await readFile(here(`./fixtures/shaders/${name}`), 'utf8'), name);
-		assert.equal(is.trouble, undefined, JSON.stringify(is.trouble));
-		assert.ok(is.colors > 200, `it paints something: ${is.colors} colours`);
-	});
+	for (const name of (await readdir(here('./fixtures/shaders'))).filter((one) => !one.endsWith('.mjs'))) {
+		const text = await readFile(here(`./fixtures/shaders/${name}`), 'utf8');
+		// Those for things are drawn by shader-things-browser-smoke.mjs and shader-graph-browser-smoke.mjs. A graph without a mode is one.
+		if (text.includes('shader_type spatial') || (name.endsWith('.tres') && !/^mode = 1$/m.test(text))) continue;
+		await check(`our own ${name}`, async () => {
+			const is = await run(text, name);
+			assert.equal(is.trouble, undefined, JSON.stringify(is.trouble));
+			assert.ok(is.colors > 200, `it paints something: ${is.colors} colours`);
+		});
+	}
 } finally {
 	await browser.close();
 }

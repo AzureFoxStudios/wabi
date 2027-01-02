@@ -355,10 +355,6 @@ async fn profile_design_and_clears_survive_restart() {
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
-    let snapshot = dir.path().join("wabidb/projections/snapshot.json");
-    if snapshot.exists() {
-        std::fs::remove_file(snapshot).unwrap();
-    }
     let state = server(dir.path()).await;
     let user = state
         .wdb

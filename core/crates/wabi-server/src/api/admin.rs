@@ -567,6 +567,21 @@ pub(crate) fn save_bootstrap_community_name(data_dir: &str, name: &str) -> anyho
     store.set("frontend_app_metadata".into(), metadata)
 }
 
+/// Who may join a server that is being claimed, saved under the same setup lock
+/// and before its owner's account exists.
+pub(crate) fn save_first_auth_policy(data_dir: &str, policy: &AuthPolicy) -> anyhow::Result<()> {
+    PolicyStore::load(PathBuf::from(data_dir).join("admin_policies.json"))
+        .set("auth_policy".into(), serde_json::to_value(policy)?)
+}
+
+/// What nobody may save: a way to join that this server does not have.
+pub(crate) fn check_auth_policy(policy: &AuthPolicy) -> std::result::Result<(), &'static str> {
+    if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
+        return Err("Email verification is not implemented; choose open, invite, or closed admission");
+    }
+    Ok(())
+}
+
 struct PolicyStore {
     path: PathBuf,
 }
@@ -2316,8 +2331,8 @@ async fn save_policy(
             Ok(policy) => policy,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, "Invalid admission policy"),
         };
-        if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
-            return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
+        if let Err(reason) = check_auth_policy(&policy) {
+            return json_error(StatusCode::BAD_REQUEST, reason);
         }
     }
     // Owner's answer G1. Asked before the settings lock: no lock is taken under it.
@@ -2846,6 +2861,8 @@ fn dashboard_health(state: &AppState) -> Value {
         "status": if writer_running && projection_healthy { "ready" } else { "degraded" },
         "writerRunning": writer_running,
         "projectionHealthy": projection_healthy,
+        "diskFull": engine.disk_is_full(),
+        "olderFilesStay": engine.older_files_stay(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
         "appliedCommitSeq": projection.applied_commit_seq().to_string(),
@@ -2906,8 +2923,7 @@ fn dashboard_audit_entry(
         "targetUser": user_name("user_id"),
         "targetChannel": channel,
         "details": details,
-        // Existing AuditEntry has no event timestamp. No persistent codec or
-        // replay changes are needed to display the history already recorded.
+        // AuditEntry has no time.
         "createdAt": null,
     })
 }
@@ -3000,8 +3016,10 @@ async fn get_dashboard_stats(
 
     use wabidb::projections::audit::AuditProjection;
     let projection = state.wdb.engine().projection_state();
-    let audit = match AuditProjection::recent(projection, 10) {
-        Ok(entries) => entries,
+    let (audit, total_audit_entries) = match AuditProjection::recent(projection, 10)
+        .and_then(|recent| Ok((recent, AuditProjection::count(projection)? as u64)))
+    {
+        Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "admin dashboard activity query failed");
             return json_error(
@@ -3043,7 +3061,7 @@ async fn get_dashboard_stats(
             total_roles: role_distribution.len() as u64,
             total_emojis: 0, // emoji projection not wired to a count yet
             total_messages,
-            total_audit_entries: AuditProjection::count(projection) as u64,
+            total_audit_entries,
             open_reports: super::server_center::open_reports_for(&state, reader).await,
         },
         extra: Some(json!({

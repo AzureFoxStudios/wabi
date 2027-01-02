@@ -13,7 +13,7 @@ import { readCards } from './cardReads';
 import { personalWorkspace } from './personalWorkspace';
 import { myProjectTasks, type ProjectTask } from './projectCalendar';
 import { changeCard } from './projectCardApi';
-import type { ProjectCard } from './sharedCards';
+import type { ListedCard } from './sharedCards';
 import { todos } from './store';
 import type { Todo } from './types';
 
@@ -33,13 +33,13 @@ export function toggleProjectCards(): void {
 }
 
 /** Puts a card that was just saved in place before the server's announcement of it arrives. */
-let place: (card: ProjectCard) => void = () => {};
+let place: (card: ListedCard) => void = () => {};
 
 /** Every project's cards as last read, while anybody listens. One feed for the Calendar and the Tasks panel. */
 const mine: Readable<ProjectTask[]> = readable<ProjectTask[]>([], (set) => {
 	let server = getServerUrl();
 	let account = getStoredDbUserId(server);
-	const read = new Map<string, ProjectCard[]>();
+	const read = new Map<string, ListedCard[]>();
 	const watches = new Map<string, RoomWatch>();
 	let names = new Map<string, string>();
 	let stopped = false;
@@ -51,7 +51,7 @@ const mine: Readable<ProjectTask[]> = readable<ProjectTask[]>([], (set) => {
 		if (!sameSession() || account == null) return;
 		// A plain request, as in projectCards.followCardArrivals: `fetchChannel` joins the room first,
 		// and opening My Planner must never join anybody to a project.
-		const { response, cards } = await readCards<ProjectCard>(server, account, channelId, (query) =>
+		const { response, cards } = await readCards<ListedCard>(server, account, channelId, (query) =>
 			fetch(`${server}/api/projects/${encodeURIComponent(channelId)}/tasks${query}`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` } }));
 		if (!sameSession() || !watches.has(channelId)) return;
 		if ([401, 403, 404].includes(response.status)) { if (read.delete(channelId)) publish(); return; }
@@ -106,7 +106,7 @@ export const projectTasks: Readable<ProjectTask[]> = derived([personalWorkspace,
 /** My Planner's own tasks and the person's project cards, for views that list what is due. */
 export const plannerTasks: Readable<Todo[]> = derived([todos, projectTasks], ([$todos, $cards]) => ($cards.length ? [...$todos, ...$cards] : $todos));
 
-export function cardSaved(card: ProjectCard): void {
+export function cardSaved(card: ListedCard): void {
 	place(card);
 }
 

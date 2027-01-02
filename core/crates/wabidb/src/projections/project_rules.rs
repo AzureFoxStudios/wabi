@@ -1,8 +1,9 @@
 //! Rules of a Project: when something happens, one card is made. The rule, what it
 //! did lately and the card it makes are one event, so nothing is made twice after a
 //! crash and nothing is made without a trace.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
+use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::project_tasks::{self, ProjectTaskRecord};
 use serde::{Deserialize, Serialize};
@@ -175,20 +176,16 @@ pub struct ProjectRuleProjection;
 
 impl ProjectRuleProjection {
     pub fn get(state: &ProjectionState, channel_id: &str, rule_id: &str) -> Result<Option<ProjectRuleRecord>> {
-        state.get(INDEX_NAME, &encode_key(channel_id, rule_id)).map(|bytes| decode_record(&bytes)).transpose()
+        state.get(INDEX_NAME, &encode_key(channel_id, rule_id))?.map(|bytes| decode_record(&bytes)).transpose()
     }
 
     /// The rules of a Project that are not deleted, the oldest first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectRuleRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match decode_record(value) {
-            Ok(row) => rows.push(row),
-            Err(err) => error = Some(err),
-        });
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
+        })?;
         rows.retain(|row: &ProjectRuleRecord| row.state != RuleState::Deleted);
         rows.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros).then_with(|| a.rule_id.cmp(&b.rule_id)));
         Ok(rows)
@@ -196,12 +193,12 @@ impl ProjectRuleProjection {
 
     /// Every rule that is on, in all Projects. One that cannot be read is left out,
     /// so that it does not stop the others.
-    pub fn all_on(state: &ProjectionState) -> Vec<ProjectRuleRecord> {
+    pub fn all_on(state: &ProjectionState) -> Result<Vec<ProjectRuleRecord>> {
         let mut rows = Vec::new();
-        state.for_each(INDEX_NAME, |_key, value| {
-            rows.extend(decode_record(value).ok().filter(|row| row.state == RuleState::On));
-        });
-        rows
+        state.for_each(INDEX_NAME, |key, value| {
+            rows.extend(readable(INDEX_NAME, key, decode_record(value)).filter(|row| row.state == RuleState::On));
+        })?;
+        Ok(rows)
     }
 }
 
@@ -213,9 +210,9 @@ impl Projection for ProjectRuleProjection {
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let saved = decode_event(&event.payload)?;
         let record = &saved.rule;
-        state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.rule_id), encode(record), event.commit_seq);
+        state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.rule_id), encode(record))?;
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }
