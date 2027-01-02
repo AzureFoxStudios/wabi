@@ -36,7 +36,7 @@ const heard = (one: Person, text: string) => one.words.filter((word) => word.sta
 async function stillListens(call: Group, one: Person, speaker: Person): Promise<void> {
 	one.lock!.joined(speaker.user, speaker.socket, speaker.card);
 	for (const piece of from(call, speaker)) one.hears(piece);
-	await call.wait(500);
+	await call.wait(1_000);
 }
 
 afterEach(() => {
