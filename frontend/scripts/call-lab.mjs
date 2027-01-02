@@ -536,6 +536,9 @@ export function callWalk(lab, mode) {
 			} finally { clearTimeout(timer); }
 		},
 		end() {
+			// A part of the page that sets itself off again and again: everything stands still meanwhile, and after a thousand rounds Svelte gives up on it.
+			const round = everybody.filter((one) => one.console.some((line) => line.includes('effect_update_depth_exceeded'))).map((one) => one.name);
+			if (round.length) { failed.push(`the page went round in a circle (${[...new Set(round)].join(', ')})`); console.log(`  FAIL  ${failed.at(-1)}`); }
 			if (failed.length) { console.error(`FAILED: ${failed.join('; ')}`); process.exitCode = 1; }
 			else console.log(`PASS: ${passed.length} steps (${mode})`);
 		}
