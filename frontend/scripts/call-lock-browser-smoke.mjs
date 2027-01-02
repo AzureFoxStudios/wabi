@@ -222,8 +222,10 @@ try {
 		for (const one of [ann, bob]) await shows(one, { state: 'missing' }, /key isn’t coming/, 'their keys got lost', 40_000);
 		await silent('without keys', ann, bob);
 		await picture(ann, 'missing');
-		onTheWay(null, ann, bob);
+		// Pressed while they still get lost: the app goes on asking by itself, and the button is gone as soon as they are there.
 		await press(ann, 'Try again');
+		await until('ann waits for them once more', async () => { const { state } = await lockOf(ann); return state === 'waiting' || state; });
+		onTheWay(null, ann, bob);
 		await locked('after trying again', ann, bob);
 		await hear('after trying again', ann, bob);
 		await overUnread(ann, bob);
