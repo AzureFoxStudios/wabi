@@ -96,6 +96,7 @@ pub mod upload_registry;
 pub mod upload_uses;
 pub mod web_push;
 pub mod websocket;
+pub mod watch_together;
 pub mod writing_limits;
 // Test binaries only: this crate's test child spawns and the flock
 // acquisitions racing them go through it (see that file).

@@ -27,4 +27,5 @@ include!("socketio/breakout_ops.rs");
 include!("socketio/whiteboard_ops.rs");
 include!("socketio/game_ops.rs");
 include!("socketio/live_requests.rs");
+include!("socketio/watch_ops.rs");
 include!("socketio/wiring.rs");

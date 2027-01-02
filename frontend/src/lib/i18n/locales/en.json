@@ -966,6 +966,7 @@
     "files": "Files",
     "whiteboard": "Whiteboard",
     "calls": "Calls",
+    "watch": "Watch",
     "activity": "Activity",
     "project": "Project",
     "my_planner": "My Planner",
@@ -985,6 +986,11 @@
     "models": "Models",
     "settings": "Settings",
     "you": "You"
+  },
+  "watch": {
+    "watch_together": "Watch together",
+    "add_to_queue": "Add to the queue",
+    "live": "Watching together"
   },
   "maturity": {
     "preview": "Preview",

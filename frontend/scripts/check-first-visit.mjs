@@ -84,6 +84,15 @@ if (!words.length || words.some((file) => door.has(file))) problems.push('The si
 if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
 const calls = holding(/\/src\/lib\/calling_impl_core\.ts$/);
 if (!calls.length || calls.some((file) => door.has(file))) problems.push('The sign-in page loads what carries a call (src/lib/calling_impl_core.ts), or that file is gone. What the first page needs too, like src/lib/socket.ts, imports it where it is used.');
+for (const [what, module] of [
+	['the Watch view', /\/src\/lib\/components\/WatchView\.svelte$/],
+	['the Watch player clock', /\/src\/lib\/watchClock\.ts$/],
+	['the Watch room', /\/src\/lib\/watchTogether\.ts$/],
+	['the Watch words', /\/src\/lib\/watchCopy\.ts$/]
+]) {
+	const files = holding(module);
+	if (files.some((file) => app.has(file) || door.has(file))) problems.push(`The app loads ${what} at the start. Open it only with the view, or when something is running.`);
+}
 // An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
 for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
 	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);

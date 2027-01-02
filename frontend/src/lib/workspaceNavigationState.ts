@@ -2,6 +2,7 @@ import { createWorkspaceNavigation, type WorkspaceAddonView } from './workspaceN
 import { currentChannel } from './channelStore';
 import { mobileTabQueue } from './mobileTabQueue';
 import { voiceViewOpen } from './voiceView';
+import { watchViewOpen } from './watchView';
 import { currentChatSurface, setWhiteboardSurface } from './whiteboard/whiteboardSurface';
 import { READER_ADDON_ID } from './readerWorkspace';
 import { MODEL_VIEWPORT_ADDON_ID } from './modelViewportTab';
@@ -33,6 +34,7 @@ const navigation = createWorkspaceNavigation({
 	queue: mobileTabQueue,
 	channel: currentChannel,
 	voice: voiceViewOpen,
+	watch: watchViewOpen,
 	surface: currentChatSurface,
 	setSurface: setWhiteboardSurface
 });

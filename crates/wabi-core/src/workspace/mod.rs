@@ -178,8 +178,6 @@ pub struct ChannelView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watch_queue_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_breakout: Option<bool>,
@@ -243,8 +241,6 @@ pub struct ChannelUpdatedEvent {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watch_queue_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

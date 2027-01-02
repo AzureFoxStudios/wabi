@@ -966,6 +966,7 @@
     "files": "Archivos",
     "whiteboard": "Pizarra",
     "calls": "Llamadas",
+    "watch": "Ver",
     "activity": "Actividad",
     "project": "Proyecto",
     "my_planner": "Mi agenda",
@@ -985,6 +986,11 @@
     "models": "Modelos",
     "settings": "Ajustes",
     "you": "Tú"
+  },
+  "watch": {
+    "watch_together": "Ver juntos",
+    "add_to_queue": "Añadir a la cola",
+    "live": "Viendo juntos"
   },
   "maturity": {
     "preview": "Vista previa",

@@ -15,6 +15,7 @@ interface PanelLoader {
 export const panelLoaders = {
 	profile: { load: () => import('./components/ProfilePanel.svelte') },
 	calls: { load: () => import('./components/CallsPanel.svelte') },
+	watch: { load: () => import('./components/WatchView.svelte'), props: { compact: true } },
 	dms: { load: () => import('./components/DMTab.svelte') },
 	activity: { load: () => import('./components/NotificationsCenter.svelte') },
 	notes: { load: () => import('./components/KeepNotesView.svelte'), props: { compact: true } },

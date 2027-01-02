@@ -31,7 +31,7 @@ export type MentionSuggestion = {
  * `present`. See workspaceNavigationState.ts.
  */
 export type WorkspaceViewKey =
-	| 'messages' | 'notifications' | 'whiteboard' | 'planner' | 'notes' | 'reader' | 'model' | 'map' | 'media' | 'lore' | 'files' | 'voice'
+	| 'messages' | 'notifications' | 'whiteboard' | 'planner' | 'notes' | 'reader' | 'model' | 'map' | 'media' | 'lore' | 'files' | 'voice' | 'watch'
 	| 'documents' | 'sheets' | 'present';
 
 export type ChannelPaneAnimation = {

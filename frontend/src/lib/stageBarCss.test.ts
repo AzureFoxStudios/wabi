@@ -218,7 +218,7 @@ describe('the folio bar logic (module script of WorkspaceViewBar.svelte)', () =>
 
 	test('default bar, in groups: this channel · community · yours · office', () => {
 		expect(folioBarIds(none, { sheets: true, present: true })).toEqual([
-			'messages', 'files', 'whiteboard', 'voice', 'notifications', 'lore', 'planner', 'notes', 'documents', 'sheets', 'present'
+			'messages', 'files', 'whiteboard', 'voice', 'watch', 'notifications', 'lore', 'planner', 'notes', 'documents', 'sheets', 'present'
 		]);
 	});
 

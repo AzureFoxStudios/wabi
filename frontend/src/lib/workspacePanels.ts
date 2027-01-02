@@ -45,6 +45,7 @@ export type WorkspacePanelComponentKey =
 	| 'code'
 	| 'planner-tasks'
 	| 'calls'
+	| 'watch'
 	| 'wiki'
 	| 'forum'
 	| 'game-sync'
@@ -152,6 +153,18 @@ export const BUILTIN_WORKSPACE_PANELS: WorkspacePanelManifest[] = [
 		mobileMode: 'sheet',
 		source: 'core',
 		sortOrder: 5
+	},
+	{
+		id: 'watch',
+		label: 'Watch',
+		icon: 'media',
+		description: 'One video, everybody at the same second',
+		component: 'watch',
+		capabilities: ['watch-together'],
+		defaultDock: 'right',
+		mobileMode: 'sheet',
+		source: 'core',
+		sortOrder: 6
 	},
 	{
 		id: 'activity',
@@ -369,6 +382,8 @@ const KNOWN_COMPONENT_KEYS = new Set<WorkspacePanelComponentKey>([
 	'transfers',
 	'code',
 	'planner-tasks',
+	'calls',
+	'watch',
 	'wiki',
 	'forum',
 	'game-sync',

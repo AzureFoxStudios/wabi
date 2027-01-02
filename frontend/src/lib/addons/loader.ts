@@ -26,7 +26,6 @@ const BUNDLED_ADDON_LOADERS: Record<string, () => Promise<unknown>> = {
 	'present': () => import('@wabi/workspace-present'),
 	'steam': () => import('$lib/games/GamesSettingsEntry.svelte'),
 	'game-sync': () => import('$lib/game-sync/GameSyncPanel.svelte'),
-	'youtube-sync': () => import('$lib/components/plugins/YouTubeWatchEmbed.svelte'),
 	'spotify-sync': () => import('$lib/components/plugins/SpotifyControlsEmbed.svelte'),
 	'translator-assist': () => import('$lib/addons/translatorAssist')
 };
@@ -37,13 +36,6 @@ const LOCAL_MANIFESTS: Record<string, AddonManifest> = {
 	'present': { id: 'present', name: 'Present', version: '0.1.0', frontendEntry: 'bundled:present', dependencies: [] },
 	'steam': { id:'steam',name:'Steam',version:'0.1.0',frontendEntry:'bundled:steam',dependencies:[] },
 	'game-sync': { id:'game-sync',name:'Game Sync',version:'0.1.0',frontendEntry:'bundled:game-sync',dependencies:[] },
-	'youtube-sync': {
-		id: 'youtube-sync',
-		name: 'YouTube Watch Together',
-		version: '1.0.0',
-		frontendEntry: 'bundled:youtube-sync',
-		dependencies: []
-	},
 	'spotify-sync': {
 		id: 'spotify-sync',
 		name: 'Spotify Sync',

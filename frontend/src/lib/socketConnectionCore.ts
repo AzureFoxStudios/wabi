@@ -848,11 +848,14 @@ export class SocketManager {
 			serverMembers?: User[] | Record<string, User>;
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
+			watchTogether?: unknown;
+			watchNotices?: unknown;
 			ringing?: Ring[];
 			downtime?: unknown;
 			knowsRepeats?: string;
 		}) => {
 			noteKnowsRepeats(sock, payload?.knowsRepeats);
+			void import('./watchPresence').then((watch) => { watch.noteWatchInit(payload ?? {}); watch.listenWatchNotices(); });
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();

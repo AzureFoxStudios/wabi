@@ -200,6 +200,8 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "emojis": [],
         "roleDefinitions": role_catalog_for(&state, manages_lore_roles(&state, &socket).await)["roles"],
         "voiceState": voice_state,
+        "watchTogether": true,
+        "watchNotices": watch_notices_for(&visible_ids).await,
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },
     });
@@ -746,6 +748,9 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     crate::api::voice_self_state::remove_socket(&socket_id);
     wabidb_header_cache_forget_socket(&socket_id);
     signs_forget_device(&socket_id);
+    if let Some(user_id) = resolve_sio_identity(&socket).map(|identity| identity.user_id) {
+        watch_leave_socket(&io, &state, user_id, &socket_id).await;
+    }
     let departed_stable = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let account_still_connected = io.sockets().iter().any(|other|
         other.id != socket.id && other.connected()

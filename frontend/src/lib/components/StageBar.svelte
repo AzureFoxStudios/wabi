@@ -61,6 +61,7 @@
 			case 'files': return { title: $_('places.files') };
 			case 'notifications': return { title: $_('places.activity') };
 			case 'voice': return { title: $_('places.calls') };
+			case 'watch': return { title: $_('places.watch') };
 			case 'lore': return { title: $_('places.project') };
 			case 'media': return { title: $_('places.media') };
 			case 'reader':

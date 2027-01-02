@@ -2,7 +2,7 @@ import { derived, get, type Readable, type Writable } from 'svelte/store';
 import type { WorkspaceViewKey } from './components/chat/types';
 import type { mobileTabQueue } from './mobileTabQueue';
 
-export type WorkspaceAddonView = Exclude<WorkspaceViewKey, 'messages' | 'whiteboard' | 'voice'>;
+export type WorkspaceAddonView = Exclude<WorkspaceViewKey, 'messages' | 'whiteboard' | 'voice' | 'watch'>;
 
 function activateWorkspaceChannel(
 	queue: Pick<typeof mobileTabQueue, 'setActiveChannel' | 'activeTabId'>,
@@ -34,6 +34,7 @@ export function createWorkspaceNavigation(deps: {
 	queue: Pick<typeof mobileTabQueue, 'activeTabId' | 'openAddonTab' | 'setActiveChannel' | 'toAddonTabId'>;
 	channel: Readable<string>;
 	voice: Writable<boolean>;
+	watch?: Writable<boolean>;
 	surface: Readable<'messages' | 'whiteboard'>;
 	setSurface: (channelId: string, surface: 'messages' | 'whiteboard') => void;
 }) {
@@ -48,20 +49,27 @@ export function createWorkspaceNavigation(deps: {
 	}
 	const viewForTab = (tab: string | null): WorkspaceAddonView | undefined => (tab ? tabViews.get(tab) : undefined);
 
+	const watch = deps.watch;
 	const activeView = derived(
-		[deps.queue.activeTabId, deps.voice, deps.surface],
-		([tab, voice, surface]): WorkspaceViewKey => {
+		watch ? [deps.queue.activeTabId, deps.voice, deps.surface, watch] : [deps.queue.activeTabId, deps.voice, deps.surface],
+		(values): WorkspaceViewKey => {
+			const tab = values[0] as string | null;
+			const voice = values[1] as boolean;
+			const surface = values[2] as 'messages' | 'whiteboard';
+			const watching = Boolean(values[3]);
 			// Match the shell's ownership: an explicit addon wins over remembered
 			// channel surfaces. A board must never hide Files or Project.
-			return viewForTab(tab) ?? (voice ? 'voice' : surface);
+			return viewForTab(tab) ?? (watching ? 'watch' : voice ? 'voice' : surface);
 		}
 	);
 
 	function select(view: WorkspaceViewKey): void {
 		const channel = get(deps.channel);
 		if (view === 'whiteboard' && !channel) return;
-		if (view === 'messages' || view === 'whiteboard' || view === 'voice') {
+		if (view === 'watch' && !channel) return;
+		if (view === 'messages' || view === 'whiteboard' || view === 'voice' || view === 'watch') {
 			deps.voice.set(view === 'voice');
+			watch?.set(view === 'watch');
 			// Select the actual current channel, not the queue's last fallback.
 			// Keep other open tabs/documents; switching views is not closing them.
 			activateWorkspaceChannel(deps.queue, channel);
@@ -71,6 +79,7 @@ export function createWorkspaceNavigation(deps: {
 		const addonId = deps.addonIds[view];
 		if (!addonId) return;
 		deps.voice.set(false);
+		watch?.set(false);
 		// Already there: selecting the current view keeps its tab, so choosing Present
 		// while in a joined presentation does not drop the room for the deck library.
 		if (viewForTab(get(deps.queue.activeTabId)) === view) return;

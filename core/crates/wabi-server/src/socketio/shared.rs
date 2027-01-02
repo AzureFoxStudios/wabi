@@ -206,6 +206,7 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
         None => None,
     };
     let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| p.stable_id == stable).await;
+    watch_evict_account(io, state, channel_id, user_id).await;
     drop(channel);
     announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
     if let Some((remaining, cancelled)) = departure {
@@ -1219,6 +1220,7 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
                 close_empty_private_media_rooms(&state.app, Instant::now()).await;
+                watch_drop_idle().await;
             }).await;
         }
     })

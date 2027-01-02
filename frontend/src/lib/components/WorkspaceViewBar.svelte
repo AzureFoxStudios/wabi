@@ -54,6 +54,7 @@
 		{ id: 'whiteboard', group: 'channel', tier: 1000, bar: true },
 		{ id: 'media', group: 'channel', tier: 0, bar: false },
 		{ id: 'voice', group: 'community', tier: 0, bar: true },
+		{ id: 'watch', group: 'community', tier: 700, bar: true },
 		{ id: 'notifications', group: 'community', tier: 700, bar: true },
 		{ id: 'lore', group: 'community', tier: 1000, bar: true },
 		{ id: 'map', group: 'community', tier: 0, bar: false },
@@ -126,6 +127,7 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { hydrateWorkspaceAddons, workspaceAddonEnabled } from '$lib/workspaces/addonState';
+	import { watchTogetherKnown } from '$lib/watchPresence';
 	import { businessSyncAvailable } from '$lib/business/sync';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
 	import { activeTransfers, incomingFileOffers, isOpen, showFullList, transferHistory } from '$lib/fileTransfers';
@@ -169,6 +171,7 @@
 			case 'files': return $_('places.files');
 			case 'whiteboard': return $_('places.whiteboard');
 			case 'voice': return $_('places.calls');
+			case 'watch': return $_('places.watch');
 			case 'notifications': return $_('places.activity');
 			case 'lore': return $_('places.project');
 			case 'planner': return $_('places.my_planner');
@@ -189,6 +192,7 @@
 		files: 'browse files & transfers',
 		whiteboard: 'a canvas for this channel',
 		voice: 'voice, video & sharing',
+		watch: 'one video, everybody at the same second',
 		notifications: 'alerts, follows & friends',
 		lore: 'shared plan, wiki & optional files',
 		notes: 'your personal notes',
@@ -244,7 +248,8 @@
 	});
 
 	const addons = $derived($workspaceAddonEnabled);
-	const barIds = $derived(folioBarIds(choices, addons));
+	const watchHere = $derived($watchTogetherKnown && channelKind !== 'dm' && channelKind !== 'group');
+	const barIds = $derived(folioBarIds(choices, addons).filter((id) => id !== 'watch' || watchHere));
 	const barViews = $derived(FOLIO_VIEWS.filter((view) => barIds.includes(view.id)));
 	const barGroups = $derived(
 		FOLIO_GROUPS.map((group) => {
@@ -335,7 +340,7 @@
 	});
 
 	const shownIds = $derived(barIds.filter((id) => !hiddenNow.includes(id)));
-	const inMore = $derived(FOLIO_VIEWS.filter((view) => !shownIds.includes(view.id)));
+	const inMore = $derived(FOLIO_VIEWS.filter((view) => !shownIds.includes(view.id) && (view.id !== 'watch' || watchHere)));
 	const currentInMore = $derived(!shownIds.includes(activeView));
 	// Activity's count stays in sight when a narrow stage moves Activity into More.
 	const activityInMore = $derived(Boolean(activityBadge) && !shownIds.includes('notifications'));
@@ -349,7 +354,7 @@
 
 	// ---------------------------------------------------------------- selection and keyboard
 	function disabled(id: WorkspaceViewKey): boolean {
-		return id === 'whiteboard' && !canOpenWhiteboard;
+		return (id === 'whiteboard' && !canOpenWhiteboard) || (id === 'watch' && !watchHere);
 	}
 
 	function select(id: WorkspaceViewKey): void {
@@ -531,7 +536,7 @@
 	<Sheet bind:open={sheetOpen} title={$_('folio.label')} zIndex="calc(var(--z-toast, 2000) + 1)" onclose={() => trigger?.focus({ preventScroll: true })}>
 		{#each FOLIO_GROUPS as group (group)}
 			<p class="w-kicker w-folio-sheet__kicker">{group === 'office' ? `${groupLabel(group)} · ${$_('maturity.preview')}` : groupLabel(group)}</p>
-			{#each FOLIO_VIEWS.filter((view) => view.group === group) as view (view.id)}
+			{#each FOLIO_VIEWS.filter((view) => view.group === group && (view.id !== 'watch' || watchHere)) as view (view.id)}
 				<button
 					type="button"
 					class="w-sheet__row w-folio-sheet__row"

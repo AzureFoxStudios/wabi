@@ -30,7 +30,6 @@ type Rule = keyof typeof RULES;
 // there is deliberately white (the counterpart of B): they are the room around the slide, not app chrome.
 const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'lib/components/WhiteboardCanvas.css': { hex: 2 },
-	'lib/components/plugins/YouTubeWatchEmbed.css': { named: 2 },
 	'lib/components/readerCode.css': { hex: 20, systemUi: 2 },
 	'lib/workspaces/present/present.css': { named: 2 },
 	'lib/workspaces/slides.css': { named: 1 },

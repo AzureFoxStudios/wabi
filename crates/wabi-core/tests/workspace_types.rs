@@ -121,7 +121,6 @@ fn direct_message_channel_event_serializes_current_dm_payload_shape() {
             created_at: 123,
             channel_type: Some(ChannelType::Dm),
             description: None,
-            watch_queue_enabled: None,
             min_role: None,
             is_breakout: None,
             breakout_index: None,

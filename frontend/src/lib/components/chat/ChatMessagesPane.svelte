@@ -10,6 +10,7 @@
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
 	import MessageList from '../MessageList.svelte';
+	import { currentWatchNotice } from '$lib/watchPresence';
 	import PinnedMessages from '../PinnedMessages.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
@@ -18,6 +19,9 @@
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
 	import AiSeenLine from './AiSeenLine.svelte';
+
+	let WatchNoticeLineCmp: typeof import('../WatchNoticeLine.svelte').default | null = null;
+	$: if ($currentWatchNotice?.running && !WatchNoticeLineCmp) void import('../WatchNoticeLine.svelte').then((m) => (WatchNoticeLineCmp = m.default));
 
 	type PaneTransition = (node: Element, params: ChannelPaneAnimation) => unknown;
 
@@ -215,6 +219,9 @@
 				<h2 class="stream-start__title stream-start__title--quiet">{$_('messages.no_match', { values: { query: searchInput } })}</h2>
 				<p class="stream-start__desc">{$_('stage.search_help')}</p>
 			</div>
+		{/if}
+		{#if WatchNoticeLineCmp && $currentWatchNotice?.running}
+			<svelte:component this={WatchNoticeLineCmp} />
 		{/if}
 		<MessageList
 			messages={filteredMessages}

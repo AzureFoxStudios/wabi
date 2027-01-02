@@ -43,7 +43,7 @@ export function planLinkEmbed(url: string, index: number, context: LinkEmbedCont
 	let wantsPreview = false;
 	if (isYouTubeUrl(url)) {
 		wantsPreview = true;
-		if (context.youtubeQueueChannel && index === 0) direct = 'youtube-queue';
+		void context.youtubeQueueChannel;
 	} else if (context.spotifyControlsEnabled && isSpotifyUrl(url)) {
 		direct = 'spotify';
 	} else {

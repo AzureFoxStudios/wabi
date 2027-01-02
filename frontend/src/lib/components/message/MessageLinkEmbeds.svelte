@@ -2,8 +2,9 @@
 	import type { Channel, Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import MessageModelViewer from './MessageModelViewer.svelte';
-	import YouTubeWatchEmbed from '../plugins/YouTubeWatchEmbed.svelte';
+	import WatchLinkButton from '../WatchLinkButton.svelte';
 	import SpotifyControlsEmbed from '../plugins/SpotifyControlsEmbed.svelte';
+	import { isYouTubeUrl } from './messageItemUtils';
 	import RemoteMediaGate from './RemoteMediaGate.svelte';
 	import { LINK_PREVIEW_OFF_HINT, keepReasonFor } from '$lib/privacy/contentEgress';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
@@ -26,15 +27,10 @@
 			roomContentKeepReason(currentChannel, channels.find((channel) => channel.id === currentChannel)?.type ?? null, $e2eeStatusRevision)
 		) !== null;
 
-	function isYouTubeQueueChannel(channelId: string, list: Channel[]): boolean {
-		const channel = list.find((channelRecord) => channelRecord.id === channelId);
-		return Boolean(channel?.watchQueueEnabled);
-	}
-
 	$: embedContext = {
 		keepOnDevice: contentOnDevice,
 		spotifyControlsEnabled: Boolean(displayEnhancementSettingsStore?.spotifyControlsEnabled),
-		youtubeQueueChannel: isYouTubeQueueChannel(currentChannel, channels)
+		youtubeQueueChannel: false
 	} satisfies LinkEmbedContext;
 	$: plans = planLinkEmbeds(messageText, embedContext);
 	// One note per message, not per link; the links themselves are already in the message text.
@@ -59,12 +55,11 @@
 			<a href={url} target="_blank" rel="noopener noreferrer" class="plain-link-fallback">{url}</a>
 		{/if}
 	{/if}
+	{#if isYouTubeUrl(url)}<WatchLinkButton {url} channelId={currentChannel} />{/if}
 	{#if plan.direct}
 		{#if plan.directNeedsClick}
 			<RemoteMediaGate {url} showLink={false} showHint={false}>
-				{#if plan.direct === 'youtube-queue'}
-					<div class="youtube-queue-section"><YouTubeWatchEmbed url={url} channelId={currentChannel} /></div>
-				{:else if plan.direct === 'spotify'}
+				{#if plan.direct === 'spotify'}
 					<SpotifyControlsEmbed {url} noReferrer />
 				{:else if plan.direct === 'image'}
 					<img
@@ -91,10 +86,6 @@
 					</div>
 				{/if}
 			</RemoteMediaGate>
-		{:else if plan.direct === 'youtube-queue'}
-			<div class="youtube-queue-section">
-				<YouTubeWatchEmbed url={url} channelId={currentChannel} />
-			</div>
 		{:else if plan.direct === 'spotify'}
 			<SpotifyControlsEmbed {url} />
 		{:else if plan.direct === 'image'}

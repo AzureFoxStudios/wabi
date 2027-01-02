@@ -150,7 +150,6 @@ export type VoiceChannelSettings = ProtocolVoiceChannelSettings;
 
 type ChannelOptionalProtocolField =
   | 'description'
-  | 'watchQueueEnabled'
   | 'minRole'
   | 'type'
   | 'isBreakout'
@@ -174,7 +173,6 @@ type ChannelOptionalProtocolField =
 
 export interface Channel extends Omit<ProtocolChannelView, ChannelOptionalProtocolField> {
   description?: Exclude<ProtocolChannelView['description'], null>;
-  watchQueueEnabled?: Exclude<ProtocolChannelView['watchQueueEnabled'], null>;
   minRole?: Exclude<ProtocolChannelView['minRole'], null>;
   createdAt: ProtocolChannelView['createdAt'];
   type?: Exclude<ProtocolChannelView['type'], null>;

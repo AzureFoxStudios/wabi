@@ -14,6 +14,7 @@
 	import { longpress } from '$lib/actions/longpress';
 	import type { Channel } from '$lib/socket';
 	import { currentUser, channelUnreadCounts, currentChannel, voiceChannelMembers, users, serverMembers } from '$lib/socket';
+	import { watchNotices } from '$lib/watchPresence';
 	import { isMuted as callMuted, isDeafened as callDeafened, isLocalSpeaking, speakingUsers, voiceTransmitMode, listeningVoiceChannels } from '$lib/calling';
 	import { voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
@@ -455,6 +456,7 @@
 	{@const followed = followedChannelIds.has(channel.id)}
 	{@const bookmarked = !isVoice && bookmarkedIds.has(channel.id)}
 	{@const whiteboardLive = liveWhiteboardChannelIds.has(channel.id)}
+	{@const watchLive = Boolean($watchNotices[channel.id]?.running)}
 	<!-- Said of the chat, and a voice room has none here. -->
 	{@const notSaved = !isVoice && isLiveRetention(channel.autoDeleteAfter)}
 	<div class="unified-channel-wrap" animate:flip={rowFlipParams}>
@@ -516,6 +518,9 @@
 					{/if}
 					{#if whiteboardLive}
 						<span class="row-mark" title={$_('ucl.whiteboard_live')} aria-hidden="true"><Icon name="whiteboard" size={14} /></span>
+					{/if}
+					{#if watchLive}
+						<span class="row-mark" title={$_('watch.live')} aria-hidden="true"><Icon name="video" size={14} /></span>
 					{/if}
 					{#if isVoice && row && row.recordingCount > 0}
 						<span class="row-tag row-tag--rec" title={$_('ucl.recording_count', { values: { n: row.recordingCount } })}><span class="w-dot w-dot--danger" aria-hidden="true"></span>{$_('ucl.rec')}</span>

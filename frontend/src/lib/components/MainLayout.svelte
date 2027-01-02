@@ -53,6 +53,7 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import RightStubStrip from '$lib/components/RightStubStrip.svelte';
 	import VoiceLiveStrip from '$lib/components/VoiceLiveStrip.svelte';
 	import { voiceViewOpen } from '$lib/voiceView';
+	import { watchViewOpen } from '$lib/watchView';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
@@ -119,6 +120,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let GalleryChannelCmp: typeof import('./GalleryChannel.svelte').default | null = null;
 	let CallModalCmp: typeof import('./CallModal.svelte').default | null = null;
 	let VoiceViewCmp: typeof import('./VoiceView.svelte').default | null = null;
+	let WatchViewCmp: typeof import('./WatchView.svelte').default | null = null;
 	let SettingsCmp: typeof import('./Settings.svelte').default | null = null;
 	let AdminCenterStageCmp: typeof import('./AdminCenterStage.svelte').default | null = null;
 	let KeepNotesViewCmp: typeof import('./KeepNotesView.svelte').default | null = null;
@@ -508,6 +510,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if (isPlannerTabActive && !PlannerWorkspaceCmp) void import('./business/PlannerWorkspace.svelte').then((m) => (PlannerWorkspaceCmp = m.default));
 	$: if (isNotesTabActive && !KeepNotesViewCmp) void import('./KeepNotesView.svelte').then((m) => (KeepNotesViewCmp = m.default));
 	$: if ($voiceViewOpen && !VoiceViewCmp) void import('./VoiceView.svelte').then((m) => (VoiceViewCmp = m.default));
+	$: if ($watchViewOpen && !WatchViewCmp) void import('./WatchView.svelte').then((m) => (WatchViewCmp = m.default));
 	// If the admin screen cannot be loaded, go back to chat: it replaces the whole layout, so a
 	// loading line that never ends would leave no way out. The app-wide notice says what happened.
 	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => { layoutStore.setCenterPanelView('chat'); return Promise.reject(error); });
@@ -1810,6 +1813,12 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				{:else if $activeWorkspaceView === 'voice'}
 					{#if VoiceViewCmp}
 						<svelte:component this={VoiceViewCmp} />
+					{:else}
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
+					{/if}
+				{:else if $activeWorkspaceView === 'watch'}
+					{#if WatchViewCmp}
+						<svelte:component this={WatchViewCmp} />
 					{:else}
 						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 					{/if}
