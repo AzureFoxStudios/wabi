@@ -8802,6 +8802,8 @@
     "settings_voice_room": "Voice room settings",
     "settings_group": "Group settings",
     "new_folder": "New folder",
+    "new_channel_in": "New channel in {name}",
+    "new_channel_here": "New channel in this folder",
     "move_to_folder": "Move to folder",
     "no_folder": "No folder (top level)",
     "kick_voice_room": "Voice room",

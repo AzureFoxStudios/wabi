@@ -8802,6 +8802,8 @@
     "settings_voice_room": "Ajustes de la sala de voz",
     "settings_group": "Ajustes del grupo",
     "new_folder": "Nueva carpeta",
+    "new_channel_in": "Nuevo canal en {name}",
+    "new_channel_here": "Nuevo canal en esta carpeta",
     "move_to_folder": "Mover a carpeta",
     "no_folder": "Sin carpeta (nivel superior)",
     "kick_voice_room": "Sala de voz",
