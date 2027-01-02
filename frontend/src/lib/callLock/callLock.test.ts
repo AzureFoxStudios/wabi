@@ -301,7 +301,9 @@ describe('a server that cheats', () => {
 		a.lock.ready();
 		await settled();
 		expect([state(a), state(b)]).toEqual(['locked', 'waiting']);
-		await call.wait(16_000);
+		await call.wait(10_000);
+		b.wire.on('wabidb-media', () => {}); // one more that listens: the time goes on
+		await call.wait(6_000);
 		expect(state(b)).toBe('missing');
 		b.lock.tryAgain();
 		expect(state(b)).toBe('waiting');
