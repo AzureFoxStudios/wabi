@@ -12910,7 +12910,7 @@
     "this_device": "This device",
     "dates": "Last opened {opened} · added {added}",
     "fingerprint": "Key fingerprint",
-    "removing": "Removing a device stops it receiving new messages' keys. It cannot be undone, and a removed device makes a new key if it opens Wabi again. Your conversations ask for a key update before the next message is sent.",
+    "removing": "Removing a device stops it receiving new messages' keys. It cannot be undone, and a removed device makes a new key if it opens Wabi again. It can still read messages it already has the keys for. Your conversations ask for a key update before the next message is sent.",
     "remove_stale": "{count, plural, one {Remove # not opened in {days} days} other {Remove # not opened in {days} days}}",
     "remove_others": "Remove all {count} other devices",
     "remove_others_ask": "Remove all other devices…",
@@ -12923,7 +12923,17 @@
     "unknown": "unknown",
     "today": "today",
     "yesterday": "yesterday",
-    "days_ago": "{count} days ago"
+    "days_ago": "{count} days ago",
+    "full_title": "This device has no key yet",
+    "full_text": "{count} other devices of your account have one, and that is the most. Remove one you no longer use, then this device gets its own and the chat looks again. Sending waits until the chat's keys are updated. Nothing was sent.",
+    "full_button": "Choose one to remove",
+    "full_send": "This device has no key yet: {count} other devices of your account have one, and that is the most. Remove one you no longer use in Settings › Privacy & security › This device. Nothing was sent.",
+    "full_edit": "This device has no key yet: {count} other devices of your account have one, and that is the most. Remove one you no longer use in Settings › Privacy & security › This device. The message was not changed.",
+    "list_full": "All {count} places are taken. Remove a device you no longer use, and this one gets its own. The ones you haven't opened for the longest are at the top.",
+    "place_near_end": "{place} of {count} places for your device keys are taken now. Once all are, a new device can't use chats with experimental encryption until you remove one.",
+    "place_last": "All {count} places for your device keys are taken now. A new device can't use chats with experimental encryption until you remove one.",
+    "see_devices": "See your devices",
+    "other_window": "Settings opens in the main window: Privacy & security › This device."
   },
   "downtime": {
     "title": "Down for an update at {time}",
