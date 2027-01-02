@@ -24,7 +24,7 @@
 	let all = $state(false);
 	const shown = $derived(all ? offers : offers.slice(0, AT_FIRST));
 	const total = $derived(expected(question));
-	const waitsFor = $derived(question.waitsFor ?? []);
+	const waitsFor = $derived((question.waitsFor ?? []).filter((one) => one !== me));
 	const waits = $derived(!!$meetingBook.given[question.meetingId] && !$connected);
 
 	const whenIs = (half: number) => whenOf({ startsAtMillis: momentOfHalf(question, half), lengthMinutes: question.lengthMinutes }, $now, locale);

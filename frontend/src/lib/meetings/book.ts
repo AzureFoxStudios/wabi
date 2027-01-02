@@ -409,6 +409,9 @@ export function tell(news: News): boolean {
 	return first;
 }
 
+/** What takes the last notice about a meeting or question off the screen: whoever has opened it needs none. */
+export const notices = new Map<string, () => void>();
+
 const waiting = new Map<string, ReturnType<typeof setTimeout>>();
 const seenNow = new Map<string, number>();
 function lookIn(room: string, wait: number[]): void {

@@ -101,14 +101,14 @@
 		</div>
 	{/each}
 {:else}
-	<div class="fields" style:--parts={parts.length}>
+	<div class="fields" style:--parts={parts.length} style:--rows={Math.max(7, Math.min(8, days.length))}>
 		{#if nights}<span></span>{:else}<button type="button" class="top more" aria-label={$_('meet.nights_too')} onclick={onnights}>+ {$_('meet.part_night')}</button>{/if}
 		{#each parts as part (part)}
 			{@const n = PARTS.indexOf(part)}
 			<button type="button" class="top" onclick={() => onchange(pressed(free, days.map((day) => day.parts[part])))}>{$_(`meet.part_${part}`)}<small>{bare(n * 6)}–{bare(n * 6 + 6)}</small></button>
 		{/each}
 		{#each days as day (day.at)}
-			<span class="day">{write(day.at, { weekday: 'short' })}<small>{write(day.at, { day: 'numeric', month: 'short' })}</small></span>
+			<span class="day">{write(day.at, { weekday: 'short' })} <small>{write(day.at, { day: 'numeric' })}</small></span>
 			{#each parts as part (part)}
 				{@const field = day.parts[part]}
 				{@const mark = markedIn(free, field)}
@@ -135,7 +135,8 @@
 	.early { grid-column:1 / -1; min-height:28px; }
 	.hours .top { border-color:transparent; }
 	small { display:block; color:var(--w-mute); font-size:11px; white-space:nowrap; }
-	.day { line-height:1.25; }
+	.day { white-space:nowrap; }
+	.day small { display:inline; }
 	.clock { padding-inline-end:6px; color:var(--w-mute); font-size:11px; text-align:end; white-space:nowrap; }
 	.all, .some { border-color:var(--w-ok); }
 	.all { background:color-mix(in srgb, var(--w-ok) 38%, transparent); font-weight:600; }
@@ -147,6 +148,6 @@
 	.hour .dots { inset:0; place-content:center; align-items:center; }
 	.hour .count { inset:0; display:grid; place-content:center; }
 	@media (pointer: coarse) { .hour { height:34px; } .early { min-height:44px; } }
-	/* As high as seven days leave room for: 400px is everything else on the sheet. */
-	@media (max-width: 768px) { .fields { gap:6px; } .field { min-height:clamp(34px, calc((100dvh - 400px) / 7), 48px); } }
+	/* As high as the days leave room for; asked from another clock a week has eight. 350px is everything else on the sheet. */
+	@media (max-width: 768px) { .fields { gap:4px 6px; } .field { min-height:clamp(32px, calc((100dvh - 350px) / var(--rows) - 4px), 48px); } }
 </style>

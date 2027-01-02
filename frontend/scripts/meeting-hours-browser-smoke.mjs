@@ -101,6 +101,7 @@ try {
 	await line(hand).getByText('When can you?').waitFor();
 	await line(hand).getByRole('button').first().tap();
 	await week(hand).waitFor();
+	await toast(hand, 'Mina asks when you can').waitFor({ state: 'detached', timeout: 2000 });
 	await hand.waitForTimeout(500);
 	const finger = await pocket.newCDPSession(hand);
 	const touch = (type, x, y) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });

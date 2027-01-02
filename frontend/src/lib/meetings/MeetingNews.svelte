@@ -8,7 +8,7 @@
 	import { showNotification } from '$lib/notificationDisplay';
 	import { toast } from '$lib/toast';
 	import { roomName, sayRefusals } from './actions';
-	import { claim, meetingBook, newsKey, questionsIn, serverNow, tell, type News } from './book';
+	import { claim, meetingBook, newsKey, notices, questionsIn, serverNow, tell, type News } from './book';
 	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed } from './meeting';
 	import { nameOfPerson } from './names';
 
@@ -43,14 +43,14 @@
 
 	async function say(news: News): Promise<void> {
 		if (!stillSo(news)) return void tell(news);
-		const { channelId } = aboutOf(news);
+		const { channelId, meetingId } = aboutOf(news);
 		const open = { action: get(_)('meet.open'), onAction: () => openChannel(channelId) };
 		if (document.hidden) {
 			// It stays on the list until somebody looks: a push or a notice of the system can be off or go unseen.
 			if (await pushReaches() || !document.hidden || !claim(`away:${newsKey(news)}`)) return;
 			const body = isNotificationPreviewEnabled() ? wordsOf(news) : get(_)('meet.news_hidden');
 			showNotification({ title: `#${roomName(channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(channelId); } });
-		} else if (tell(news)) toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 });
+		} else if (tell(news)) notices.set(meetingId, toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 }).dismiss);
 	}
 
 	let book = get(meetingBook);
