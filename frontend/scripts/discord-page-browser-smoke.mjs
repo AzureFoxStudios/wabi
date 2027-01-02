@@ -32,6 +32,7 @@ function theApp(engine) {
 	const commands = {
 		discord_there: () => true,
 		discord_engine: () => engine,
+		host_status: () => ({ running: engine === 'chromium-after-restart' }),
 		discord_was_waited_for: () => localStorage.getItem('check-waited') === '1',
 		discord_start_again: ({ throughX11 }) => { surface.again = throughX11; throw new Error('this check can’t start again'); },
 		discord_news: news,
@@ -270,6 +271,7 @@ try {
 		page = await signedIn(true, 'chromium-after-restart');
 		await tile().click();
 		await page.getByText('has to restart').waitFor();
+		await page.getByText('closes when Wabi restarts').waitFor();
 		await page.waitForTimeout(900);
 		assert.equal((await surface()).running, false);
 		await picture('asks');

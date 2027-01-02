@@ -61,7 +61,25 @@ pub fn is_through_x11() -> bool {
 }
 
 pub fn could_go_through_x11() -> bool {
-    draws_on_wayland(&system) && system("DISPLAY").is_some() && system("GDK_BACKEND").is_none()
+    draws_on_wayland(&system) && system("GDK_BACKEND").is_none() && x11_answers()
+}
+
+/// Asked before GTK is told to go there: if it fell back to Wayland by itself,
+/// the window would have two title bars.
+fn x11_answers() -> bool {
+    if system("DISPLAY").is_none_or(|name| name.is_empty()) {
+        return false;
+    }
+    let Ok(xlib) = x11_dl::xlib::Xlib::open() else { return false };
+    // SAFETY: a connection of its own, closed again at once. Null means the one in DISPLAY.
+    unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() {
+            return false;
+        }
+        (xlib.XCloseDisplay)(display);
+    }
+    true
 }
 
 /// Tauri's `app_data_dir`, before there is an app to ask.

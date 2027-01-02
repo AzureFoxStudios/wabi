@@ -13828,6 +13828,7 @@
     "close": "Cerrar Discord",
     "unread": "algo sin leer",
     "better": "Discord va mucho mejor aquí con Chromium: se desplaza con fluidez y puedes pegar imágenes. Para eso, Wabi tiene que reiniciarse y dibujar su ventana con X11. Si tu pantalla está escalada, el texto puede verse un poco menos nítido. Puedes volver cuando quieras con clic derecho en Discord.",
+    "better_host": "La comunidad que tienes en este equipo se cierra al reiniciar Wabi. Ábrela otra vez después.",
     "restart": "Reiniciar Wabi",
     "simple": "Abrirlo así",
     "forbidden": "Tu sistema no deja que Chromium aísle la página de Discord. Discord se abre igual, pero con un motor más simple: es más lento, no puedes pegar imágenes y las llamadas no funcionan.",

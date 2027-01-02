@@ -51,7 +51,7 @@ try {
 	await until(() => run('return Boolean(document.querySelector(".desktop-communities h1"))&&!document.getElementById("wabi-boot-shell")'), 'the first page');
 	await run('document.querySelector(".choice").click()');
 	await until(() => run('return Boolean(document.querySelector("#owner-name"))'), 'the form');
-	await run('for(const [id,value] of Object.entries(arguments[0])){const i=document.getElementById(id);i.value=value;i.dispatchEvent(new Event("input",{bubbles:true}))}', { 'community-name': 'Discord check', 'owner-name': 'check_owner', 'owner-password': 'Disposable-Discord-2027!' });
+	await run('for(const [id,value] of Object.entries(arguments[0])){const i=document.getElementById(id);i.value=value;i.dispatchEvent(new Event("input",{bubbles:true}))}', { 'community-name': 'Check place', 'owner-name': 'check_owner', 'owner-password': 'Disposable-Discord-2027!' });
 	await press('Make it');
 	await press('I know, get on with it');
 	await until(() => run('return Boolean(document.querySelector(".composer__input")&&document.querySelector(".rail-apart button"))'), 'the room and the tile');
@@ -62,7 +62,7 @@ try {
 	await until(async () => (await invoke('discord_news')).ready, 'Discord is up, Chromium fetched', 300_000);
 	assert.ok(helpers().length, 'Chromium is the one that was fetched');
 	const wabi = tool('xdotool', 'search', '--name', 'Wabi').split('\n').at(-1);
-	assert.match(tool('xwininfo', '-id', wabi, '-tree'), /electron|wabi-discord|discord/i, 'its window is inside Wabi’s');
+	assert.match(tool('xwininfo', '-id', wabi, '-tree').split(/child(?:ren)?:\n/)[1] ?? '', /"[^"\n]*Discord/, 'its window is inside Wabi’s');
 	await sleep(6000);
 
 	const place = await run('return document.querySelector(".discord-stage").getBoundingClientRect().toJSON()');

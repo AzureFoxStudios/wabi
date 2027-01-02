@@ -602,6 +602,8 @@ pub fn close() {
     if let Some(surface) = SURFACE.with(|slot| slot.borrow_mut().take()) {
         // Its orders end with it, and with them the helper.
         drop(surface.orders);
+        // GDK lets go of the window here, and so does Rust when `surface` ends. One more hold makes that come out even.
+        std::mem::forget(surface.frame.clone());
         surface.frame.destroy();
     }
 }

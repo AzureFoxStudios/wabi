@@ -13828,6 +13828,7 @@
     "close": "Close Discord",
     "unread": "something unread",
     "better": "Discord runs a lot better here in Chromium: it scrolls smoothly, and you can paste pictures. For that, Wabi has to restart and draw its window through X11. If your screen is scaled, text can look a little less sharp. You can switch back any time with a right click on Discord.",
+    "better_host": "The community you run on this computer closes when Wabi restarts. Open it again afterwards.",
     "restart": "Restart Wabi",
     "simple": "Open it without",
     "forbidden": "Your system doesn't let Chromium lock Discord's page in. Discord still opens, but in a simpler engine: it's slower, you can't paste pictures, and calls don't work.",

@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
+	import { hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { coverPage } from '$lib/effects/presence';
 	import { discordEngine, discordNews, hideDiscord, placeDiscord, rememberEngine, showDiscord, startAgainForDiscord, toldAboutEngine, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
 	import { whatCovers, type Box } from '$lib/discord/whatCovers';
@@ -20,6 +21,8 @@
 	let asks = $state(!toldAboutEngine($discordEngine));
 	let starting = $state(false);
 	let noStart = $state(false);
+	/** A community that runs in this app closes with it. */
+	let hosts = $state(false);
 
 	function openAnyway(): void {
 		rememberEngine($discordEngine);
@@ -142,6 +145,7 @@
 
 	onMount(() => {
 		coverPage(true);
+		if (asks && $discordEngine !== 'forbidden') void hostCommand<HostStatus>('host_status').then((host) => (hosts = host.running), () => {});
 		const changes = new MutationObserver((list) => {
 			const seen = list.filter(mayCover);
 			if (seen.length) look(seen.some((change) => change.type === 'childList' || /^(open|hidden|popover)$/.test(change.attributeName ?? '')));
@@ -174,6 +178,7 @@
 <section class="discord-stage" aria-label="Discord" bind:this={stage}>
 	{#if asks}
 		<p class="why">{$_($discordEngine === 'forbidden' ? 'discord_page.forbidden' : 'discord_page.better')}</p>
+		{#if hosts}<p class="why">{$_('discord_page.better_host')}</p>{/if}
 		{#if noStart}<p role="alert">{$_('discord_page.no_restart')}</p>{/if}
 		<div class="ways">
 			{#if $discordEngine !== 'forbidden'}
