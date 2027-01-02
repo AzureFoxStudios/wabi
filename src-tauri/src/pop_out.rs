@@ -181,7 +181,10 @@ pub async fn open_panel_window(
             .map_err(|e| e.to_string())?;
         if let Some((x, y)) = corner {
             // Wayland lets no program say where its window goes: there it is only as large as it was.
-            if let Err(error) = opened.set_position(tauri::PhysicalPosition::new(x, y)) {
+            let place = tauri::PhysicalPosition::new(x, y);
+            #[cfg(target_os = "linux")]
+            crate::linux_window::hold_place(&opened, place);
+            if let Err(error) = opened.set_position(place) {
                 log::warn!("A panel's window does not stand where it was: {error}");
             }
         }
