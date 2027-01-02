@@ -33,7 +33,9 @@ Without a range in the file a slider goes from 0 to 1, or to twice where it star
 
 A file made for a flat screen is painted into a picture first, and the thing wears that picture. A `spatial` file draws the thing itself, with what Godot has there: the near end of the depth is 1, the screen begins at the top, colours are worked out as light (`godotSolid.ts`).
 
-It comes close to Godot and is not the same. One sun and a plain sky light it. There are no shadows and nothing around it to mirror. Behind it lies nothing, so what a shader does where it meets other things (`hint_depth_texture`) does not show, and the card says so; `hint_screen_texture` shows a little picture of ours. `CLEARCOAT`, `ANISOTROPY`, `SSS_…`, `hint_normal_roughness_texture` and stencils are read and do nothing. A model gives its shape and the colours of its corners; its own pictures stay behind, and it stands still.
+It comes close to Godot and is not the same. One sun and a plain sky light it. There are no shadows and nothing around it to mirror. Behind it lies nothing, so what a shader does where it meets other things (`hint_depth_texture`) does not show, and the card says so; `hint_screen_texture` shows a little picture of ours. `CLEARCOAT`, `ANISOTROPY`, `SSS_…`, `hint_normal_roughness_texture` and stencils are read and do nothing. A model gives its shape and the colours of its corners; its own pictures stay behind, and it stands still. Its second set of places on a picture is there as `UV2`; the ball, the plane and the cube have none, so it is 0 on them, as in Godot. Nothing has bones here (`BONE_INDICES`, `BONE_WEIGHTS` are 0), and there is one eye only (`IS_MULTIVIEW` is false).
+
+The list of models holds only what is on this server and not covered. A model that gets covered while a shader lies on it is taken off again.
 
 ## Not there yet
 

@@ -20,7 +20,9 @@ export function modelHere(fileUrl: string): string | null {
 /** The newest first, without those in `known`. `used`, which a shader lies on now, stays in the list while newer ones come. */
 export const modelsInRoom = derived([channels, channelMessages, isCovered], ([$channels, $messages, covered]) => (room: string, known: readonly Beside[] = [], used = ''): Beside[] => {
 	const all = $channels.find(({ id }) => id === room)?.forceSpoiler === true, out: Beside[] = [], there = new Set(known.map(({ src }) => src));
-	for (const message of [...($messages[room] ?? [])].reverse()) {
+	const messages = $messages[room] ?? [], full = () => out.length >= MOST && (!used || there.has(used));
+	for (let at = messages.length - 1; at >= 0 && !full(); at--) {
+		const message = messages[at];
 		if (message.isDeleted || message.deliveryState || message.attachmentEncryption || covered(message.id, message.isSpoiler === true, all)) continue;
 		for (const file of message.files?.length ? message.files : [message]) {
 			if (!file.fileUrl || !file.fileName || modelFamily(file.fileName) !== 'mesh' || isEncryptedAttachment(file)) continue;
