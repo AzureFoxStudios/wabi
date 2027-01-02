@@ -29,8 +29,8 @@ function allow(what) {
 	allowed.add(what);
 	writeFileSync(kept, JSON.stringify([...allowed]));
 }
-/** Chromium asks for these only after a press, or they show nothing and take nothing. */
-const FREE = ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
+/** Chromium asks for these only after a press, or they take nothing. Sharing a screen has its own question (pickSource). */
+const FREE = ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection', 'display-capture'];
 
 async function mayUse(window, what, details) {
 	if (FREE.includes(what)) return true;
