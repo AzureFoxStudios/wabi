@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { markOwnDrag } from '$lib/fileLinks/takeFile';
 	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
@@ -58,6 +59,8 @@
 	export let workThing: (item: GalleryItem) => Thing;
 	/** Works that are being taken out of the gallery right now. */
 	export let leaving: ReadonlySet<string> = new Set();
+	/** The work that was pressed to get here. */
+	export let pressed: string | null = null;
 
 	// One session per mounted lightbox: its own items/loading/error stores,
 	// request lifetime, and disposal. Nothing is shared across servers,
@@ -85,7 +88,9 @@
 	// A clip plays on its own controls, so there is no spot to press: what people say is about the
 	// whole of it. The server keeps a spot with every comment, so a clip's is always its middle.
 	const isVideo = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video';
-	$: isClip = currentItem !== null && isVideo(currentItem);
+	const isShader = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'shader';
+	$: shaderHere = currentItem !== null && isShader(currentItem);
+	$: isClip = currentItem !== null && (isVideo(currentItem) || isShader(currentItem));
 
 	/** Looking closely at the picture on screen. The next one is whole again. */
 	const zoom = createPictureZoom();
@@ -199,7 +204,7 @@
 		// The arrows move the caret while someone is writing feedback, not the picture. Whatever lies on
 		// top of the viewer (a menu, a question, the share window) has the keys to itself.
 		const at = e.target instanceof HTMLElement && e.target !== document.body ? e.target : null;
-		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video')))) return;
+		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video, [data-own-arrows]')))) return;
 		if (canZoom && zoom.key(e)) { e.preventDefault(); return; }
 		if (e.key === 'ArrowLeft') navigate(-1);
 		if (e.key === 'ArrowRight') navigate(1);
@@ -331,6 +336,8 @@
 {#snippet media(item: GalleryItem)}
 	{#if isVideo(item)}
 		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
+	{:else if isShader(item)}
+		{#await import('./shaders/ShaderView.svelte') then view}{#key item.id}<svelte:component this={view.default} src={plainUploadUrl(mediaUrl(item.attachmentUrl))} name={item.attachmentName} big now={pressed === item.id} />{/key}{/await}
 	{:else}
 		{#key item.id}<PhotoInSteps small={shownUrl(listedPicture(item.attachmentUrl, item))} full={shownUrl(item.attachmentUrl)} alt={item.attachmentName} bind:stage />{/key}
 	{/if}
@@ -381,7 +388,7 @@
 					{/if}
 				</div>
 			{:else if isClip}
-				<div class="picture">{@render media(item)}</div>
+				<div class="picture" class:picture--shader={shaderHere}>{@render media(item)}</div>
 			{:else}
 				<div class="picture" use:zoom.picture={item.id}>{@render media(item)}</div>
 			{/if}
@@ -415,7 +422,7 @@
 						{:else if !countKnown}
 							<!-- Said above. Nobody knows yet whether there are any. -->
 						{:else if feedbackList.length === 0}
-							<p class="quiet">{$_(isClip ? 'gallery.empty_clip' : 'gallery.no_feedback')}</p>
+							<p class="quiet">{$_(shaderHere ? 'shader.say' : isClip ? 'gallery.empty_clip' : 'gallery.no_feedback')}</p>
 						{:else}
 							{#each feedbackList as fb, idx (fb.feedbackId)}
 								{@const author = feedbackAuthors.get(fb.authorUserId) || creators.find((c) => c.dbUserId === fb.authorUserId)}
@@ -467,6 +474,7 @@
 	.stand--leaving { opacity: 0.45; }
 	.picture { position: relative; max-width: 100%; max-height: 100%; }
 	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
+	.picture--shader { width: 100%; height: 100%; user-select: auto; -webkit-user-select: auto; }
 	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 	.picture--hidden:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.picture__press { cursor: crosshair; }

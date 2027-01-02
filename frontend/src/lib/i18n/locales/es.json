@@ -13793,6 +13793,8 @@
       "no_drawing": "Tu navegador no puede reproducir shaders",
       "not_loaded": "No se pudo cargar el archivo",
       "too_long": "Este archivo es demasiado largo para un shader"
-    }
+    },
+    "opens": "Shader, se reproduce al abrirlo",
+    "say": "Di qué te parece este shader."
   }
 }

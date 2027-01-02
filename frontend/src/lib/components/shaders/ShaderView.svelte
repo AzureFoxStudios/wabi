@@ -212,7 +212,7 @@
 		{#if plan?.leftOut.includes('light')}<p class="hint">{$_('shader.without_light')}</p>{/if}
 		{#if textShown && text}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls, so the keyboard has to get there) -->
-			<div class="text" bind:this={lines} tabindex="0" role="region" aria-label={$_('shader.text')}>
+			<div class="text" bind:this={lines} tabindex="0" data-own-arrows role="region" aria-label={$_('shader.text')}>
 				<pre class="text__numbers" aria-hidden="true">{Array.from({ length: split.count }, (_one, at) => at + 1).join('\n')}</pre>
 				<pre class="text__words">{split.before}{#if split.line !== null}{split.before ? '\n' : ''}<mark>{split.line || ' '}</mark>{split.after ? '\n' : ''}{split.after}{/if}</pre>
 			</div>

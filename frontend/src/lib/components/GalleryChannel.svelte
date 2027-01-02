@@ -335,7 +335,7 @@
 		// Very long strips and scrolls are held to a shape that still leaves room for the next one.
 		shapes[id] = Math.min(2.6, Math.max(0.5, width / height));
 	}
-	const shapeOf = (item: GalleryItem, known: Record<string, number>) => known[item.id] ?? (kindOf(item) === 'document' ? 0.8 : kindOf(item) === 'model' ? 1 : 1.4);
+	const shapeOf = (item: GalleryItem, known: Record<string, number>) => known[item.id] ?? (kindOf(item) === 'document' ? 0.8 : kindOf(item) === 'model' || kindOf(item) === 'shader' ? 1 : 1.4);
 	const kindOf = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName);
 	const creatorOf = (item: GalleryItem): GalleryCreator | null => item.creator?.dbUserId ? {
 		dbUserId: item.creator.dbUserId,
@@ -480,14 +480,22 @@
 		{ value: 'image' as const, label: $_('gallery.filter_images') },
 		{ value: 'video' as const, label: $_('gallery.filter_video') },
 		...(allItems.some((item) => kindOf(item) === 'document') ? [{ value: 'document' as const, label: $_('gallery.filter_documents') }] : []),
-		...(allItems.some((item) => kindOf(item) === 'model') ? [{ value: 'model' as const, label: '3D' }] : [])
+		...(allItems.some((item) => kindOf(item) === 'model') ? [{ value: 'model' as const, label: '3D' }] : []),
+		...(allItems.some((item) => kindOf(item) === 'shader') ? [{ value: 'shader' as const, label: 'Shader' }] : [])
 	] satisfies { value: GalleryMediaTypeFilter; label: string }[];
+
+	/** The one that somebody pressed: a shader plays at once then, and never because a link or the arrows led to it. */
+	let pressedWork: string | null = null;
+	$: if (!lightboxVisible) pressedWork = null;
 
 	/** The first press uncovers a spoiler, the next one opens it. */
 	function pressWork(index: number, items: GalleryItem[]) {
 		wanted = null;
 		if (coveredNow(items[index])) uncover(items[index].id);
-		else openLightbox(index, items);
+		else {
+			openLightbox(index, items);
+			pressedWork = items[index]?.id ?? null;
+		}
 	}
 
 	/** The tile is a link: with the wheel, or with Ctrl, Cmd or Shift, the browser opens it in a tab or a window of its own. */
@@ -688,11 +696,11 @@
 			on:mouseleave={() => setVideoHover(item.id, false)}
 		><track kind="captions" /></video>
 		<span class="work__kind"><Icon name="play" size={14} /></span>
-	{:else if kind === 'document' || kind === 'model'}
-		<span class="sheet" class:sheet--model={kind === 'model'}>
-			<span class="sheet__type"><Icon name={kind === 'model' ? 'box' : 'file'} size={16} />{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
+	{:else if kind === 'document' || kind === 'model' || kind === 'shader'}
+		<span class="sheet" class:sheet--model={kind !== 'document'}>
+			<span class="sheet__type"><Icon name={kind === 'model' ? 'box' : kind === 'shader' ? 'play' : 'file'} size={16} />{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
 			<strong>{item.attachmentName.replace(/\.[^.]+$/, '')}</strong>
-			<span class="sheet__opens">{$_(kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
+			<span class="sheet__opens">{$_(kind === 'shader' ? 'shader.opens' : kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
 		</span>
 	{:else}
 		<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt={item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
@@ -756,7 +764,7 @@
 	<input
 		class="sr-only"
 		type="file"
-		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl"
+		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl,.glsl,.frag,.fs,.gdshader"
 		multiple
 		tabindex="-1"
 		aria-hidden="true"
@@ -872,6 +880,7 @@
 		{coveredOutside}
 		{workThing}
 		leaving={$galleryLeavingStore}
+		pressed={pressedWork}
 	/>
 </div>
 
