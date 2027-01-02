@@ -12,6 +12,7 @@ Linux and Windows. The Mac app doesn't have it yet. A browser and a phone show n
 - It starts when somebody presses it, never by itself.
 - A link that leads out of Discord opens in your browser, never without a press. Files go to your downloads folder, never over one that is there, and on Linux Wabi says so when one has arrived. On Windows a file somebody posted comes down in your browser.
 - It asks before it uses the microphone or the camera, and asks each time what to share of the screen. Wabi keeps that yes, and it counts for Discord alone, not for what Discord embeds. A right click on Discord's tile takes it back; Discord loads again for that, and a call ends.
+- "Pop out" in a call opens a window of its own, under the same rules. It goes when Discord closes or loads again.
 - "Close Discord" ends a call too, also when Discord hangs. So does quitting Wabi.
 
 ## Two engines on Linux, one on Windows
@@ -39,6 +40,6 @@ In the app's data folder (`~/.local/share/chat.wabi.app`): `discord-engine` (Chr
 
 ## In the code
 
-`src-tauri/src/discord_page.rs` has the commands and the rules for links, `discord_page_chromium.rs` and `discord_page_linux.rs` the two surfaces on Linux, `discord_page_windows.rs` the one on Windows. `frontend/src/lib/components/DiscordStage.svelte` says where the surface stands, and `whatCovers.ts` finds what Wabi shows over it, so a menu, a dialog or a call is never underneath.
+`src-tauri/src/discord_page.rs` has the commands and the rules for links, `discord_page_chromium.rs` and `discord_page_linux.rs` the two surfaces on Linux, `discord_page_windows.rs` the one on Windows. There the question for the microphone and the camera is Wabi's own (`DiscordAsks.svelte`), because WebView2's would let what Discord embeds have them too; the answers lie in `allowed.json` in Discord's folder. `frontend/src/lib/components/DiscordStage.svelte` says where the surface stands, and `whatCovers.ts` finds what Wabi shows over it, so a menu, a dialog or a call is never underneath.
 
 Checks: `frontend/scripts/discord-page-browser-smoke.mjs` for the page with a made-up app, `scripts/desktop-discord-native-smoke.mjs` for the real one.

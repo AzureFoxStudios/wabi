@@ -4,6 +4,7 @@
 // one does with it is in scripts/desktop-discord-native-smoke.mjs.
 // Run from frontend: node scripts/discord-page-browser-smoke.mjs        WABI_SMOKE_SCREENSHOTS=<folder> keeps pictures.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
@@ -276,7 +277,7 @@ try {
 	});
 
 	await step('a yes for the microphone can be taken back, and without one there is nothing to take', async () => {
-		const back = page.getByRole('menuitem', { name: 'Take back microphone and camera' });
+		const back = page.getByRole('menuitem', { name: 'Forbid mic and camera' });
 		await tile().click({ button: 'right' });
 		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
 		assert.equal(await back.count(), 0);
@@ -284,7 +285,13 @@ try {
 		await page.evaluate(() => { window.surface.allowed = true; window.surface.up(); });
 		await tile().click({ button: 'right' });
 		await back.waitFor();
+		await page.locator('.w-toast').first().waitFor({ state: 'detached' });
 		await picture('take-back');
+		// That it ends a call stands at the end, where a line that is too long is cut.
+		for (const language of ['en', 'es', 'th']) {
+			const { discord_page: { take_back } } = JSON.parse(await readFile(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url), 'utf8'));
+			assert.ok(await back.locator('.w-menu__label').evaluate((label, text) => { const was = label.textContent; label.textContent = text; const fits = label.scrollWidth <= label.clientWidth; label.textContent = was; return fits; }, take_back), `${language} is cut: ${take_back}`);
+		}
 		await back.click();
 		assert.deepEqual(await page.evaluate(() => [window.surface.allowed, window.surface.running]), [false, true]);
 		await tile().click({ button: 'right' });

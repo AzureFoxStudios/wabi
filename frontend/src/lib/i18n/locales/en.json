@@ -13900,7 +13900,7 @@
     "wants_camera": "Discord wants to use your camera",
     "allow": "Allow",
     "not_now": "Not now",
-    "take_back": "Take back microphone and camera (ends a call)",
+    "take_back": "Forbid mic and camera (ends a call)",
     "opening": "Opening Discord…",
     "fetching": "Getting Discord ready, only this once: {part} % of 120 MB",
     "no_answer": "Discord didn't answer.",

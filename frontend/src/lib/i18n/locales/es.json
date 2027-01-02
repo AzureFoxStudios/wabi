@@ -13900,7 +13900,7 @@
     "wants_camera": "Discord quiere usar tu cámara",
     "allow": "Permitir",
     "not_now": "Ahora no",
-    "take_back": "Quitarle el micrófono y la cámara (termina la llamada)",
+    "take_back": "Quitar micro y cámara (corta llamada)",
     "opening": "Abriendo Discord…",
     "fetching": "Preparando Discord, solo esta vez: {part} % de 120 MB",
     "no_answer": "Discord no contestó.",
