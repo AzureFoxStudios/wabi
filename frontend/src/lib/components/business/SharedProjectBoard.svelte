@@ -8,7 +8,7 @@
 	import { showToast } from '$lib/toast';
 	import { ArrivedBefore, whyNot, WorkflowError } from '$lib/business/projectRefusal';
 	import { changeCard, createCard } from '$lib/business/projectCardApi';
-	import { forgetCards, readCards } from '$lib/business/cardReads';
+	import { forgetCards, readCards, readTexts, withTexts } from '$lib/business/cardReads';
 	import { withNewVersions } from '$lib/business/cardHistory';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
@@ -18,7 +18,7 @@
 	import { cardFace } from '$lib/business/cardFace';
 	import { ensurePlannerDirectory, plannerUserById } from '$lib/business/plannerUsers';
 	import type { BurnRevision } from '$lib/business/projectBurndown';
-	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
+	import { isShort, startOf, type cardFields, type ListedCard, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -27,7 +27,7 @@
 	import { toast } from '$lib/toast';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ProjectTable from './ProjectTable.svelte';
-	import { archiving, cardThing, moveTo } from '$lib/business/plannerThings';
+	import { archiving, cardText, cardThing, moveTo } from '$lib/business/plannerThings';
 	import ProjectColors from './ProjectColors.svelte';
 	import ProjectWeekNav from './ProjectWeekNav.svelte';
 	import { tableRows } from '$lib/business/projectTable';
@@ -47,6 +47,7 @@
 	import ProjectBurndown from './ProjectBurndown.svelte';
 	import ProjectCardDialog from './ProjectCardDialog.svelte';
 	import ProjectMap from './ProjectMap.svelte';
+	import WholeCard from './WholeCard.svelte';
 
 	export let channelId: string;
 	/** A card another page of the project asked for: it opens once the board is there. */
@@ -56,13 +57,13 @@
 	export let onOpened: () => void = () => {};
 
 	$: columns = projectColumns($_);
-	let tasks: ProjectCard[] = [];
+	let tasks: ListedCard[] = [];
 	let members: ProjectMember[] = [];
 	let loading = true;
 	let saving = false;
 	let error = '';
 	let modalOpen = false;
-	let editing: ProjectCard | null = null;
+	let editing: ListedCard | null = null;
 	let newStatus: TodoStatus | undefined;
 	let showBurn = false;
 	let history: BurnRevision[] = [];
@@ -112,9 +113,9 @@
 	$: sortedTodosByColumn = Object.fromEntries(columns.map(column => [column.id,
 		throughLens(visibleTasks.filter(task => task.status === column.id), lens).map(toTodo)])) as Record<TodoStatus, Todo[]>;
 
-	function toTodo(task: ProjectCard): Todo {
+	function toTodo(task: ListedCard): Todo {
 		return {
-			id: task.taskId, title: task.title, description: task.description,
+			id: task.taskId, title: task.title, description: startOf(task),
 			status: task.status, priority: task.priority,
 			createdAt: Math.floor(task.createdAtMicros / 1000),
 			updatedAt: Math.floor(task.updatedAtMicros / 1000),
@@ -176,7 +177,7 @@
 		let answered = false, refused = false;
 		if (anew) forgetCards(origin, user, channelId);
 		try {
-			const { response, cards } = await readCards<ProjectCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
+			const { response, cards } = await readCards<ListedCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
 			answered = true;
 			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
@@ -203,6 +204,24 @@
 		} finally {
 			if (epoch === requestEpoch) loading = false;
 		}
+	}
+	/** The words looked for can be in the text of a finished card, and those texts come only now. */
+	let searching = false, searchFailed = false;
+	/** The list that was filled up last. Asked once for each: one that changed meanwhile comes with the next look. */
+	let filled: ListedCard[] | null = null;
+	$: if (view !== 'cards' && query.trim() && !searching && !searchFailed && tasks !== filled && tasks.some(isShort)) void bringTexts();
+	$: if (!query.trim()) searchFailed = false;
+	async function bringTexts(): Promise<void> {
+		const owner = tracker;
+		searching = true; searchFailed = false;
+		try {
+			const whole = await readTexts<ListedCard>(server, currentUserId, channelId, () => fetchChannel(channelId, path(), { headers: headers() }));
+			if (!currentVisit(owner)) return;
+			if (whole) filled = tasks = withTexts(tasks, whole);
+			searchFailed = !whole;
+		} catch {
+			searchFailed = currentVisit(owner);
+		} finally { searching = false; }
 	}
 	/** Only the cards that were in the stack: what still waited behind it comes up now. */
 	function dismissCards(ids: string[]): void {
@@ -276,7 +295,7 @@
 	$: if (openTaskId && shown && !modalOpen) { if (!handleCardClick({ id: openTaskId })) showToast($_('drafts.gone'), 'error'); onOpened(); }
 	$: if (openNew && shown && !modalOpen) { openAddModal(); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
-	async function write(task: ProjectCard | null, send: () => Promise<ProjectCard>): Promise<boolean> {
+	async function write(task: ListedCard | null, send: () => Promise<ProjectCard>): Promise<boolean> {
 		const owner = tracker;
 		// An earlier poll must not announce our own card before the POST receipt.
 		if (!task) requestEpoch++;
@@ -298,7 +317,7 @@
 		} finally { saving = false; }
 	}
 	/** After a conflict the newer card is handed to the dialog, which keeps what was typed. */
-	function reason(cause: unknown, task: ProjectCard | null): string {
+	function reason(cause: unknown, task: ListedCard | null): string {
 		if (cause instanceof ArrivedBefore) return whyNot(cause);
 		const current = task && tasks.find(item => item.taskId === task.taskId);
 		if (modalOpen && current && cause instanceof WorkflowError && cause.status === 409) editing = current;
@@ -310,13 +329,13 @@
 		});
 	}
 	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
-	async function save(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
+	/** `task` is the card as the window shows it. The list may know a newer one whose texts aren't here yet, and what was
+	 * typed over the older one must not be sent as a change of that. */
+	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!fields.title || saving) return;
-		const task = editing;
 		if (await write(task, () => send(({ operationId, correct, onto }) => task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)))) modalOpen = false;
 	}
-	async function archive(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
-		const task = editing;
+	async function archive(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!task || saving) return;
 		if (await write(task, () => send(({ onto }) => changeCard(onto ?? task, fields)))) modalOpen = false;
 	}
@@ -397,7 +416,7 @@
 
 <div class="board-frame">
 <section class="shared-project-board" bind:this={board} tabindex="-1" aria-label={$_('spb.aria_plan')}>
-	<LoadLine active={loading} label={$_('spb.loading_board')} class="board-load" />
+	<LoadLine active={loading || searching} label={$_('spb.loading_board')} class="board-load" />
 	<div class="board-tools">
 		<Segmented mode="pressed" label={$_('spb.aria_plan')} options={views} bind:value={view} />
 		<div class="board-count" title={$_('spb.percent_complete', { values: { p: completionPercent } })}>
@@ -434,6 +453,7 @@
 		</div>
 	{/if}
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
+	{#if searchFailed}<div class="board-notice"><Notice title={$_('spb.load_failed')} onretry={() => void bringTexts()} retryLabel={$_('common.retry')} /></div>{/if}
 	{#if !loading}
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
 		{#if overviewVisible}<ProjectMap {tasks} history={history as any} me={currentUserId} {nameOf} onOpen={(id) => handleCardClick({ id })} />{/if}
@@ -448,7 +468,7 @@
 					move: saving ? undefined : moveTo(columns, card.status, (status) => moveTask(card.taskId, status)),
 					archive: saving ? undefined : () => archiveTask(card.taskId)
 				})}
-				{saving} />
+				{saving} {searching} />
 		{:else}
 		<div class="board-lanes">
 			<KanbanBoardColumns layout="grid" {channelId}
@@ -464,6 +484,7 @@
 				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
+				textOf={(todo) => { const task = tasks.find((item) => item.taskId === todo.id); return task ? cardText(task) : todo.title; }}
 				cardKind="card" removeCard={(todo) => archiving(todo.title, () => archiveTask(todo.id))}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
@@ -481,7 +502,11 @@
 
 {#if modalOpen}
 	{#key editing?.taskId}
-		<ProjectCardDialog {channelId} card={editing} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void archive(fields, send)} onclose={closeCard} />
+		<WholeCard card={editing} onclose={closeCard}>
+			{#snippet children(card)}
+			<ProjectCardDialog {channelId} {card} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(card, fields, send)} onarchive={(fields, send) => void archive(card, fields, send)} onclose={closeCard} />
+			{/snippet}
+		</WholeCard>
 	{/key}
 {/if}
 

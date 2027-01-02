@@ -212,9 +212,14 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
         // list shows.
         if !crate::api::incidents::erased(&incident) {
             if !one_more(left) { return Ok(false); }
-            state.wdb.update_incident(
-                channel_id, &incident.incident_id, "", "", "", crate::api::incidents::ERASED, None, actor,
-            ).await?;
+            let empty = wabidb::domain::IncidentUpdate {
+                title: Some(String::new()),
+                description: Some(String::new()),
+                severity: Some(String::new()),
+                status: Some(crate::api::incidents::ERASED.into()),
+                assigned_user_id: Some(None),
+            };
+            state.wdb.update_incident(channel_id, &incident.incident_id, empty, actor).await?;
         }
     }
     for board in crate::api::whiteboard_policy::boards_in_use(state, channel_id).await? {

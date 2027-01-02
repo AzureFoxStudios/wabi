@@ -4,6 +4,8 @@ import { QueueManager } from './queue/manager';
 import type { MessageSettlement } from '$lib/messageDelivery';
 
 let instance: WabiDBImpl | null = null;
+/** Messages that wait here and that another part of this same page is about to send (firstRoom/outbox.ts): the drain leaves them alone. */
+export const sentFromElsewhere = new Set<string>();
 
 class WabiDBImpl implements WabiDB {
 	private queue: QueueManager;

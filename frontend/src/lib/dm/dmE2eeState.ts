@@ -13,7 +13,7 @@
 import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, forgetReadable, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
 import { canKeepKeys } from '$lib/canKeepKeys';
 import { looksLikePrivateConversationId } from '$lib/e2eeChannelPolicy';
-import { deviceGetsNoKey, E2eeUnansweredError } from '$lib/e2eeSendFailure';
+import { deviceGetsNoKey, E2eeElsewhereError, E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { writable } from 'svelte/store';
@@ -21,6 +21,12 @@ import { writable } from 'svelte/store';
 const statusCache = new Map<string, E2eeRoomStatus>();
 /** Why this device gets no key, by account: it has as many devices as it may, or this browser keeps none. */
 const refusals = new Map<string, unknown>();
+/**
+ * By account whose device was refused a key and has one now: the rooms looked at since. What was known before says nothing
+ * about this key. Null: it asked again and heard nothing yet, so no room counts.
+ */
+const lookedSinceKey = new Map<string, Set<string> | null>();
+const looked = (account = cacheKey('')): Set<string> | null | undefined => lookedSinceKey.get(account ?? '');
 
 /**
  * Bumps whenever the cache above changes, so components that gate on a room's status
@@ -33,10 +39,15 @@ function cacheKey(channelId: string): string | null {
 	catch { return null; }
 }
 
-function remember(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
-	const key = cacheKey(channelId);
-	if (key) {
+/**
+ * `account`: whose answer it is, taken before the question went out (`cacheKey('')`).
+ * `since`: what counted as looked at then. An answer from before the key opens nothing.
+ */
+function remember(account: string | null, channelId: string, status: E2eeRoomStatus, since = looked(account)): E2eeRoomStatus {
+	if (account) {
+		const key = account + channelId;
 		statusCache.set(key, status);
+		since?.add(key);
 		freshStatus.add(key);
 		e2eeStatusRevision.update((value) => value + 1);
 	}
@@ -103,7 +114,7 @@ function bindFocusRetry(): void {
 	focusRetryBound = true;
 	window.addEventListener('focus', () => {
 		for (const [key, state] of statusRequests) {
-			if (!state.exhausted) continue;
+			if (!state.exhausted || cacheKey(state.channelId) !== key) continue;
 			statusRequests.delete(key);
 			ensureE2eeStatus(state.channelId);
 		}
@@ -131,11 +142,14 @@ export function ensureE2eeStatus(channelId: string): void {
 	statusRequests.set(key, state);
 	const run = (): void => {
 		state.timer = null;
+		if (cacheKey(channelId) !== key) { statusRequests.delete(key); return; } // somebody else is signed in by now
 		state.inFlight = true;
+		const since = looked();
 		refreshE2eeStatus(channelId)
 			.then(() => {
-				freshStatus.add(key);
 				statusRequests.delete(key);
+				if (looked() === since) freshStatus.add(key);
+				else { freshStatus.delete(key); ensureE2eeStatus(channelId); } // the key came while this was on its way
 			})
 			.catch(() => {
 				state.inFlight = false;
@@ -155,7 +169,9 @@ export function ensureE2eeStatus(channelId: string): void {
 
 /** Fetch fresh status and update the cache (fail-closed: errors leave the cache as-is). */
 export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStatus> {
-	return remember(channelId, await getE2eeRoomStatus(channelId, false));
+	const account = cacheKey('');
+	const since = looked(account) ?? new Set<string>();
+	return remember(account, channelId, await getE2eeRoomStatus(channelId, false), since);
 }
 
 /** What stands in the way of a key on this device, or null. `_revision` is `$e2eeStatusRevision`. */
@@ -163,8 +179,15 @@ export function whyNoKeyHere(_revision?: number): unknown {
 	return refusals.get(cacheKey('') ?? '') ?? null;
 }
 
+/** This device just got the key it was refused, and nobody has asked since how this room stands: an encrypted one stays shut until then. */
+export function keyIsNewHere(channelId: string, _revision?: number): boolean {
+	const since = looked(), key = cacheKey(channelId);
+	return since === null || Boolean(since && key && !since.has(key));
+}
+
 /** Asks for this device's key. False where it gets none; a line that dropped throws, and what was known stays. */
-async function deviceHasKey(): Promise<boolean> {
+export async function deviceHasKey(): Promise<boolean> {
+	const key = cacheKey('');
 	let refusal: unknown = null;
 	try { await ensureE2eeDeviceRegistered(); }
 	catch (error) {
@@ -172,12 +195,29 @@ async function deviceHasKey(): Promise<boolean> {
 		console.warn('[E2EE] This device gets no key:', error);
 		refusal = error;
 	}
-	const key = cacheKey('');
-	if (key && Boolean(refusal) !== refusals.has(key)) {
-		if (refusal) refusals.set(key, refusal); else refusals.delete(key);
+	const before = key ? refusals.get(key) : undefined;
+	if (key && (refusal ? String(before) !== String(refusal) : before || lookedSinceKey.get(key) === null)) {
+		if (refusal) { refusals.set(key, refusal); lookedSinceKey.delete(key); }
+		else { refusals.delete(key); lookedSinceKey.set(key, new Set()); freshStatus.clear(); }
 		e2eeStatusRevision.update((value) => value + 1);
 	}
 	return !refusal;
+}
+
+/** One of the account's devices was removed: where this one was refused a key, or is `missing` in the list, it asks again. */
+export async function askForKeyAgain(missing = false): Promise<void> {
+	if (!missing && !whyNoKeyHere()) return;
+	const key = cacheKey('');
+	try { await deviceHasKey(); }
+	catch (error) {
+		// There is a place now, so the refusal says nothing any more. The views stay shut and ask again by themselves.
+		if (key && refusals.delete(key)) {
+			lookedSinceKey.set(key, null);
+			freshStatus.clear();
+			e2eeStatusRevision.update((value) => value + 1);
+		}
+		throw error;
+	}
 }
 
 /** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */
@@ -210,12 +250,16 @@ export function timesToLook(first = 4_000, longest = 60_000) {
  * the person can do is said by `dmSendGate` on plain http, and by `whyNoKeyHere` for a device that was refused one.
  */
 export async function prepareNewConversationEncryption(channelId: string): Promise<E2eeRoomStatus> {
-	if (!canKeepKeys() || !(await deviceHasKey())) return refreshE2eeStatus(channelId);
+	const account = cacheKey('');
+	const hasKey = canKeepKeys() && await deviceHasKey();
+	if (cacheKey('') !== account) throw new E2eeElsewhereError();
+	if (!hasKey) return refreshE2eeStatus(channelId);
 	const found = await getE2eeRoomStatus(channelId, false);
-	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
+	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(account, channelId, found);
 	// Nobody hears of a status that ends here: a message field would open for it, server-readable.
 	try { return await turnOnE2ee(channelId, [], { byItself: true }); }
 	catch (error) {
+		if (cacheKey('') !== account) throw new E2eeElsewhereError();
 		// Somebody chose server-readable messages meanwhile. That goes before what this device does by itself.
 		const now = cachedE2eeStatus(channelId);
 		if (now?.serverReadableSelected) return now;
@@ -270,8 +314,10 @@ export async function probeE2eeOnce(): Promise<void> {
  * is known then all the same (`cachedE2eeStatus`), except after an `E2eeUnansweredError`.
  */
 export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = [], how: { byItself?: boolean } = {}): Promise<E2eeRoomStatus> {
-	try { return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts, how)); }
+	const account = cacheKey('');
+	try { return remember(account, channelId, await enableE2eeRoom(channelId, withoutAiAccounts, how)); }
 	catch (error) {
+		if (cacheKey('') !== account) throw new E2eeElsewhereError();
 		// Another participant may have turned it on while this device wrapped the room key, or only the answer got lost.
 		const status = await refreshE2eeStatus(channelId).catch(() => null);
 		if (status?.enabled) return status;
@@ -291,7 +337,8 @@ export function encryptionIsOn(channelId: string): void {
 
 /** Rekey after membership changes (or when the server reports needsRekey). */
 export async function rekeyE2ee(channelId: string): Promise<E2eeRoomStatus> {
-	return remember(channelId, await rekeyE2eeRoom(channelId, true));
+	const account = cacheKey('');
+	return remember(account, channelId, await rekeyE2eeRoom(channelId, true));
 }
 
 /** Clear cached state (e.g. account/session switch). */
@@ -299,6 +346,7 @@ export function clearE2eeCache(): void {
 	statusCache.clear();
 	freshStatus.clear();
 	refusals.clear();
+	lookedSinceKey.clear();
 	for (const state of statusRequests.values()) if (state.timer) clearTimeout(state.timer);
 	statusRequests.clear();
 	e2eeStatusRevision.update((value) => value + 1);

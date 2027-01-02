@@ -4,6 +4,7 @@ import type { E2eeRoomStatus } from '$lib/e2ee';
 
 const readable: E2eeRoomStatus = { enabled: false, pendingDefault: false, serverReadableSelected: false, epoch: 0, membershipRevision: '', currentMembershipRevision: '', needsRekey: false, devices: [], missingUserIds: [], keyEnvelopes: [], downgradeAllowed: false };
 const encrypted: E2eeRoomStatus = { ...readable, enabled: true, epoch: 1 };
+let who = 1;
 let answers: Array<E2eeRoomStatus | Error> = [];
 let turnOn: (how: { byItself?: boolean }) => Promise<E2eeRoomStatus> = async () => encrypted;
 let device: () => Promise<void> = async () => {};
@@ -11,7 +12,7 @@ let device: () => Promise<void> = async () => {};
 let stored: E2eeRoomStatus | null = null;
 
 mock.module('$lib/e2ee', () => ({
-	e2eeClientRealmKey: () => 'https://here.test|1',
+	e2eeClientRealmKey: () => `https://here.test|${who}`,
 	storedE2eeRoomStatus: () => stored,
 	ensureE2eeDeviceRegistered: () => device(),
 	forgetReadable: () => { if (!stored?.enabled) stored = null; },
@@ -25,12 +26,12 @@ mock.module('$lib/e2ee', () => ({
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, ensureE2eeStatus, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 const { dmEncryptionError } = await import('./dmConversationCopy');
 
 let heard: Array<E2eeRoomStatus | null> = [];
 e2eeStatusRevision.subscribe(() => { heard.push(cachedE2eeStatus('dm-1')); });
-beforeEach(() => { stored = null; clearE2eeCache(); heard = []; turnOn = async () => encrypted; device = async () => {}; });
+beforeEach(() => { who = 1; stored = null; clearE2eeCache(); heard = []; turnOn = async () => encrypted; device = async () => {}; });
 
 test('nobody hears that it was readable before it is encrypted', async () => {
 	answers = [readable];
@@ -116,6 +117,106 @@ test('a device that gets no key: what needs none is open, the rest says why, and
 	answers = [encrypted];
 	await prepareNewConversationEncryption('dm-1');
 	expect(whyNoKeyHere()).toBeNull();
+});
+
+test('once another device was removed, one that was refused asks again and every view hears it; one that has a key asks nothing', async () => {
+	let asked = 0;
+	device = async () => { asked += 1; throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	heard = [];
+	await askForKeyAgain();
+	expect([asked, heard.length, Boolean(whyNoKeyHere())]).toEqual([2, 0, true]);
+	device = async () => { asked += 1; };
+	await askForKeyAgain();
+	expect([asked, heard.length, whyNoKeyHere()]).toEqual([3, 1, null]);
+	await askForKeyAgain();
+	expect(asked).toBe(3);
+});
+
+test('after a refusal a room stays shut until its status was asked for with the new key', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	expect(keyIsNewHere('dm-1')).toBe(false); // the refusal itself keeps it shut
+	// This question goes out before the key is there, and its answer comes after.
+	answers = [encrypted];
+	const early = refreshE2eeStatus('dm-1');
+	device = async () => {};
+	await askForKeyAgain();
+	await early;
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1'), keyIsNewHere('dm-2')]).toEqual([null, true, true]);
+	// A look that gets no answer opens nothing.
+	answers = [new TypeError('Failed to fetch')];
+	await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('fetch');
+	expect(keyIsNewHere('dm-1')).toBe(true);
+	const needsNewKeys = { ...encrypted, needsRekey: true };
+	answers = [needsNewKeys];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(needsNewKeys);
+	expect([keyIsNewHere('dm-1'), keyIsNewHere('dm-2')]).toEqual([false, true]);
+	clearE2eeCache();
+	expect(keyIsNewHere('dm-2')).toBe(false);
+});
+
+test('the line drops while it asks for the key again: shut, and the next look asks once more', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	device = async () => { throw new TypeError('Failed to fetch'); };
+	await expect(askForKeyAgain()).rejects.toThrow('fetch');
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1')]).toEqual([null, true]);
+	// A status alone opens nothing: the key is not there yet.
+	answers = [encrypted];
+	await refreshE2eeStatus('dm-1');
+	expect(keyIsNewHere('dm-1')).toBe(true);
+	device = async () => {};
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1')]).toEqual([null, false]);
+});
+
+test('the small chat hears it too: whoever only asks for the status gets a new one once the key is there', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	device = async () => {};
+	await askForKeyAgain();
+	answers = [encrypted];
+	ensureE2eeStatus('dm-1');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	expect(keyIsNewHere('dm-1')).toBe(false);
+});
+
+test('a status asked for while the key was missing does not count as fresh: the small chat asks again once the line is back', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	device = async () => { throw new TypeError('Failed to fetch'); };
+	await expect(askForKeyAgain()).rejects.toThrow('fetch');
+	answers = [{ ...encrypted, epoch: 2 }];
+	ensureE2eeStatus('dm-1');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	expect([cachedE2eeStatus('dm-1')?.epoch, keyIsNewHere('dm-1')]).toEqual([2, true]);
+});
+
+test('somebody else signs in meanwhile: what is found out belongs to neither of them, and nothing is turned on', async () => {
+	for (const step of ['key', 'on'] as const) {
+		who = 1;
+		answers = [readable, encrypted];
+		device = async () => { if (step === 'key') who = 2; };
+		turnOn = async () => { if (step === 'key') throw new Error('must not be turned on'); who = 2; throw new TypeError('Failed to fetch'); };
+		await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('somebody else');
+		stored = null;
+		expect([answers.length, cachedE2eeStatus('dm-1')]).toEqual([step === 'key' ? 2 : 1, null]);
+	}
+});
+
+test('a device that is missing in the list asks also where nobody heard of a refusal', async () => {
+	let asked = 0;
+	device = async () => { asked += 1; };
+	await askForKeyAgain();
+	await askForKeyAgain(true);
+	expect(asked).toBe(1);
 });
 
 test('looked at again by itself: what nobody knows yet, and what still waits for somebody', () => {

@@ -35,7 +35,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	guest_access: JOINING,
 	guest_access_opening: { control: 'settings/GuestAccessOpeningRow.svelte', policyKey: 'guest_access_opening', savedBy: SWITCHES },
 	raid_mode: { control: 'admin/RaidModePanel.svelte', sends: [{ text: '/api/server-center/raid-mode' }] },
-	rules_acknowledgement: { control: 'admin/CommunityRulesPanel.svelte', sends: [{ text: '/api/server-center/rules' }] },
+	rules_acknowledgement: { control: 'admin/CommunityRulesPanel.svelte', sends: [{ text: '/api/server-center/rules', in: 'houseRules/saveRules.ts' }] },
 	desk_before_sign_in: { control: 'admin/DeskVisibilityRow.svelte', policyKey: 'reference_desk_visibility', savedBy: SWITCHES },
 	look_alike_names: { control: 'admin/AccountNamesPanel.svelte', policyKey: 'account_names' },
 	guest_profile_images: { control: 'settings/GuestProfileImages.svelte', policyKey: 'guest_profile_images' },
@@ -85,8 +85,8 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 
 /** The only other places that save one of these settings. */
 export const SECOND_WRITERS: Array<{ file: string; policyKeys: string[]; reason: string }> = [
-	{ file: 'Login.svelte', policyKeys: ['auth_policy'], reason: 'the first sign-in on a new server, once' },
-	{ file: 'admin/OwnerSetupWalkthrough.svelte', policyKeys: Object.values(STEPS).flatMap((step) => step.policyKey ?? []), reason: 'the first-time set-up, for the owner only' }
+	{ file: 'firstSteps/build.ts', policyKeys: ['auth_policy'], reason: 'the set-up of a new server, once' },
+	{ file: 'components/admin/OwnerSetupWalkthrough.svelte', policyKeys: Object.values(STEPS).flatMap((step) => step.policyKey ?? []), reason: 'the first-time set-up, for the owner only' }
 ];
 
 /** The only controls shown in a second place, each with what must be in its tag there. */

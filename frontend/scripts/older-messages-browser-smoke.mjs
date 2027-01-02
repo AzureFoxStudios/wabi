@@ -3,7 +3,9 @@
 // Reading back in a community room, in the real app against an empty server of its own: page by page
 // to the first message and forward again, without a jump, a gap or a message shown twice; what happens
 // to messages meanwhile; a page that fails; jumps to an old message; and changing rooms while a page
-// is on its way; and a room is only called empty when the server has said so. At desktop and phone width.
+// is on its way; and a room is only called empty when the server has said so. Going up right after
+// changing rooms keeps its place, and a picture that is late leaves the newest message in view.
+// At desktop and phone width.
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures; without it none are kept.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -112,9 +114,54 @@ try {
 		await words(said.length === COUNT ? `line ${COUNT - 1}` : 'last for now');
 		assert.equal((await rows()).length >= 50, true);
 
+		// Going up right after changing rooms: the room before still fades above this one, and then it is gone.
+		// Nothing on screen moves, whether the browser holds on to the rows itself or, as on an iPhone, does not.
+		// Only when an older page comes in while the new room still glides into place (22 px), some of that way stays.
+		const change = async (read) => {
+			await go(short);
+			await words('the only one here');
+			await page.waitForFunction(() => document.querySelectorAll('.messages > .messages-pane').length === 1);
+			await runInPage(page, async ({ room, read }) => {
+				const frame = () => new Promise(requestAnimationFrame);
+				const box = document.querySelector('.messages');
+				const panes = () => [...box.querySelectorAll(':scope > .messages-pane')];
+				const rowsHere = () => [...(panes().find((pane) => !pane.inert)?.querySelectorAll('[data-message-id]') ?? [])];
+				const gone = async () => { while (panes().length > 1) await frame(); for (let n = 0; n < 4; n++) await frame(); };
+				(await import('/src/lib/channelNavigation.ts')).openChannel(room);
+				while (panes().length < 2 || rowsHere().length < 50) await frame();
+				if (!read) {
+					await gone();
+					// The list is moved a little, and before the browser tells of it a picture gets its height.
+					box.scrollTop -= 1;
+					rowsHere().at(-1).style.paddingBottom = '600px';
+					for (let n = 0; n < 5; n++) await frame();
+					const left = box.scrollHeight - box.scrollTop - box.clientHeight;
+					rowsHere().at(-1).style.paddingBottom = '';
+					window.__place = { left };
+					return;
+				}
+				box.scrollTop -= 600;
+				// Without the way the new room still glides in.
+				const stands = (row) => row.getBoundingClientRect().top - box.getBoundingClientRect().top - new DOMMatrix(getComputedStyle(row.closest('.messages-pane')).transform).m42;
+				const row = rowsHere().find((row) => stands(row) >= 0), before = stands(row), both = panes().length;
+				await gone();
+				window.__place = { both, moved: stands(row) - before };
+			}, { room: long, read });
+			return page.evaluate(() => window.__place);
+		};
+		for (const itself of [true, false]) {
+			const rule = itself ? null : await page.addStyleTag({ content: '.messages { overflow-anchor: none !important; }' });
+			for (let round = 0; round < (itself ? 6 : 1); round++) {
+				const { both, moved } = await change(true);
+				assert.equal(both, 2, `${name}: the room before was still there`);
+				assert.ok(Math.abs(moved) <= 30, `${name}: the page moved by ${moved} when the room before was gone (${itself ? 'held by the browser' : 'not held by the browser'}, ${round})`);
+			}
+			await rule?.evaluate((style) => style.remove());
+		}
+		const { left } = await change(false);
+		assert.ok(left <= 2, `${name}: a picture that got its height late hides the newest message, ${left} px further down`);
+
 		// 1. A page comes in above while somebody reads, further down or waiting at the very top: nothing under their eyes moves.
-		// The room before has to be gone: the place in this one is lost when it goes.
-		await page.waitForFunction(() => document.querySelectorAll('.messages > .messages-pane').length === 1);
 		for (const [top, edited] of [[460, false], [0, false], [0, true]]) {
 			const what = `${name}, read from ${top}${edited ? ', edited meanwhile' : ''}`;
 			await loaded(long);

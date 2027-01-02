@@ -9,6 +9,7 @@
 // - a script that gets lost: the page starts over by itself, still with the invitation. One that stays away ends
 //   in "Try again", which does the same;
 // - no signal at all after "Join": the page stays and goes on by itself, and Back does not lead to it;
+// - all of this also when the small room (first-room-browser-smoke.mjs) does not make it here;
 // - an invitation to another server counts only there, never under this address;
 // - "I'm somebody else" signs the first person out.
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
@@ -30,6 +31,8 @@ const post = async (path, body, token) => {
  * 'cut' breaks the connection, 'gone' says there is no such file.
  */
 let trouble = () => undefined;
+/** The small room after "Join" has a check of its own. Here it never arrives, and the app itself is waited for. */
+let withoutRoom = [];
 const waiting = new Map();
 const letGo = () => { trouble = () => undefined; for (const go of waiting.values()) go(); waiting.clear(); };
 const line = http.createServer((request, response) => {
@@ -37,7 +40,7 @@ const line = http.createServer((request, response) => {
 	const headers = { ...request.headers };
 	if (headers.accept?.startsWith('text/html')) delete headers['accept-encoding']; // 'end' has to find its place
 	const on = http.request({ hostname, port, path: request.url, method: request.method, headers }, async (answer) => {
-		const kind = trouble(pathname);
+		const kind = withoutRoom.includes(pathname) ? 'gone' : trouble(pathname);
 		if (kind === 'cut') return void response.destroy();
 		if (kind === 'gone') return void response.writeHead(404).end();
 		response.writeHead(answer.statusCode, answer.headers);
@@ -74,6 +77,8 @@ try {
 	const files = JSON.parse(/const files = (\{.*\});/.exec(html)?.[1] ?? 'null');
 	assert.ok(files?.join?.length, 'the page names the files of an invitation; the server needs a static build');
 	const app = [...files.door, ...files.app, ...files.languages.en.app];
+	withoutRoom = files.room.filter((path) => !app.includes(path)); // the app needs the others too
+	assert.ok(withoutRoom.length);
 	const sizes = new Map(await Promise.all(app.map(async (path) => [path, (await (await fetch(server.origin + path)).arrayBuffer()).byteLength])));
 	const [biggest] = [...sizes].sort((a, b) => b[1] - a[1])[0], total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
 
@@ -99,12 +104,17 @@ try {
 		assert.deepEqual([...asked].filter((path) => /\/nodes\//.test(path) && !html.includes(path)), [], 'and none is found out about later');
 		assert.equal(await page.locator('link[data-wabi-look]').evaluateAll((links) => links.every((link) => link.media === 'all')), true, 'the page has its styles');
 		assert.equal(await page.locator('#new-name').evaluate((field) => getComputedStyle(field).borderTopWidth), '1px', 'the field has its edge before anything of the app is here');
-		trouble = (path) => app.includes(path) ? 'half' : undefined;
+		// What the small room shares with the app comes at once and stands in no line.
+		trouble = (path) => app.includes(path) && !files.room.includes(path) ? 'half' : undefined;
 		await page.locator('#new-name').fill('Mia');
-		await until('typing starts the download', () => waiting.size >= 4);
+		await until('typing starts the download', () => waiting.size > 0);
+		await page.waitForTimeout(1000);
+		assert.equal(waiting.size, 1, 'one file at a time while somebody types');
 		await page.locator('#new-password').fill(PASSWORD);
 		await page.getByRole('button', { name: 'Join', exact: true }).click();
 		await page.getByText("You're in, Mia").waitFor();
+		await until('then more at once', () => waiting.size >= 4);
+		await page.waitForTimeout(1000);
 		assert.equal(waiting.size, 4, 'two of the six connections stay free');
 		trouble = (path) => path === biggest ? 'half' : undefined;
 		for (const [path, go] of [...waiting]) if (path !== biggest) { waiting.delete(path); go(); }

@@ -9,14 +9,14 @@ pub(super) const TOOLS: &str = include_str!("../../assets/ai_connect/gallery-too
 
 /// The endings the Gallery page shows as something: the lists of `galleryFilter.ts` and
 /// `shaders/shaderFile.ts`, which a test compares. Anything else would be a card that opens nothing.
-const SHOWN: [&str; 28] = [
+const SHOWN: [&str; 29] = [
     "avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
     "avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm",
     "pdf", "md", "txt",
     "glb", "gltf", "obj", "stl",
-    "glsl", "frag", "fs", "gdshader",
+    "glsl", "frag", "fs", "gdshader", "tres",
 ];
-const NOT_SHOWN: &str = "A Gallery shows pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, glsl, frag, fs), PDF, Markdown and text files. Send this one with a chat message instead, in its files";
+const NOT_SHOWN: &str = "A Gallery shows pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, tres, glsl, frag, fs), PDF, Markdown and text files. Send this one with a chat message instead, in its files";
 
 pub(super) fn handles(name: &str) -> bool {
     matches!(name, "list_gallery" | "publish_gallery_file")
@@ -112,7 +112,7 @@ mod tests {
         ours.sort_unstable();
         assert_eq!(ours, shown);
         // The page believes the media type before the ending.
-        for name in ["a.pdf", "a.md", "a.txt", "a.glb", "a.gltf", "a.obj", "A.STL", "a.gdshader", "a.glsl", "a.frag", "a.fs"] {
+        for name in ["a.pdf", "a.md", "a.txt", "a.glb", "a.gltf", "a.obj", "A.STL", "a.gdshader", "a.tres", "a.glsl", "a.frag", "a.fs"] {
             let mime = ai_files::mime_of(name);
             assert!(is_shown(name) && !mime.starts_with("image/") && !mime.starts_with("video/"), "{name}: {mime}");
         }

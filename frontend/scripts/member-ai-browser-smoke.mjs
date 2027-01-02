@@ -297,12 +297,14 @@ try {
 	await panel.getByRole('button', { name: `Pause ${LONG}` }).click();
 	await panel.getByText('the pause could not be saved').waitFor();
 	await writeFile(file, good);
-	await panel.getByRole('button', { name: 'Check again' }).click();
+	// The table also reads itself again: then the button is gone before it is pressed, and what follows shows all the same.
+	const checkAgain = () => panel.getByRole('button', { name: 'Check again' }).click({ timeout: 3000 }).catch((error) => { if (error.name !== 'TimeoutError') throw error; });
+	await checkAgain();
 	await panel.getByText('No member is waiting for an answer.').waitFor();
 	assert.equal(await row(LONG).count(), 0, 'one that is off came back');
 	const missing = (route) => route.fulfill({ status: 404, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"error":"not_found"}' });
 	await ownerPage.route('**/api/bot/member-ai/requests', missing);
-	await panel.getByRole('button', { name: 'Check again' }).click();
+	await checkAgain();
 	await panel.getByText('older than the app').waitFor();
 	await member.page.route('**/ai-accounts', missing);
 	await member.page.reload();

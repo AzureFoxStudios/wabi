@@ -8,17 +8,17 @@
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { dayKey, dueDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { cardsByDay } from '$lib/business/projectCalendar';
-	import type { ProjectCard } from '$lib/business/sharedCards';
+	import type { ListedCard } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { thing } from '$lib/context-menu/thing';
 	import { cardThing } from '$lib/business/plannerThings';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 
 	let { cards, now, who, onOpen }: {
-		cards: ProjectCard[];
+		cards: ListedCard[];
 		now: number;
 		who: (id: number | null) => string;
-		onOpen: (card: ProjectCard) => void;
+		onOpen: (card: ListedCard) => void;
 	} = $props();
 	import ProjectColors from './ProjectColors.svelte';
 	import { defaultLens, throughLens, groupKey, ink } from '$lib/business/projectColors';

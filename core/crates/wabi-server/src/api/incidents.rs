@@ -121,6 +121,11 @@ struct UpdateIncidentPayload {
     assigned_user_id: Option<u64>,
 }
 
+/// A field sent back as it is now is no change. Somebody else may be changing it right now.
+fn news<T: PartialEq>(sent: Option<T>, now: &T) -> Option<T> {
+    sent.filter(|sent| sent != now)
+}
+
 async fn update_incident(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -137,13 +142,16 @@ async fn update_incident(
             let existing = incident_for(&state, auth.user_id, &channel_id, &incident_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
+            let change = wabidb::domain::IncidentUpdate {
+                title: news(payload.title, &existing.title),
+                description: news(payload.description, &existing.description),
+                severity: news(payload.severity, &existing.severity),
+                status: news(payload.status, &existing.status),
+                assigned_user_id: news(payload.assigned_user_id.map(Some), &existing.assigned_user_id),
+            };
             // The assignee may move an incident along, but only the reporter
             // or a moderator may replace the text shown under the reporter.
-            let changes_text = payload.title.as_deref().is_some_and(|t| t != existing.title)
-                || payload
-                    .description
-                    .as_deref()
-                    .is_some_and(|d| d != existing.description);
+            let changes_text = change.title.is_some() || change.description.is_some();
             if changes_text || existing.assigned_user_id != Some(auth.user_id as u64) {
                 crate::api::gallery::require_author_or_moderator(
                     &state,
@@ -154,26 +162,21 @@ async fn update_incident(
                 )
                 .await?;
             }
+            if change == wabidb::domain::IncidentUpdate::default() {
+                return Ok(Json(json!(existing)));
+            }
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
-            let title = payload.title.as_deref().unwrap_or(&existing.title);
-            let description = payload.description.as_deref().unwrap_or(&existing.description);
-            let severity = payload.severity.as_deref().unwrap_or(&existing.severity);
-            let status = payload.status.as_deref().unwrap_or(&existing.status);
             let before = Words { names: vec![&existing.title, &existing.severity, &existing.status], body: &existing.description };
-            writing_limits::admit_entry(&state, auth.user_id, Words { names: vec![title, severity, status], body: description }, "", Some(before)).await?;
-            state
-                .wdb
-                .update_incident(
-                    &channel_id,
-                    &incident_id,
-                    title,
-                    description,
-                    severity,
-                    status,
-                    payload.assigned_user_id.or(existing.assigned_user_id),
-                    auth.user_id as u64,
-                )
-                .await?;
+            let after = Words {
+                names: vec![
+                    change.title.as_deref().unwrap_or(&existing.title),
+                    change.severity.as_deref().unwrap_or(&existing.severity),
+                    change.status.as_deref().unwrap_or(&existing.status),
+                ],
+                body: change.description.as_deref().unwrap_or(&existing.description),
+            };
+            writing_limits::admit_entry(&state, auth.user_id, after, "", Some(before)).await?;
+            state.wdb.update_incident(&channel_id, &incident_id, change, auth.user_id as u64).await?;
             let incident = state
                 .wdb
                 .get_incident(&channel_id, &incident_id)

@@ -27,7 +27,7 @@ const RAIN = ['```flow', 'title: The rain barrel', 'length: 60 rounds', '', 'sou
 export async function nobodyYet({ page, stop, address }) {
 	await stop('Before signing in', 'First start of a new server', async () => {
 		await page.goto(address);
-		await page.locator('.wizard').waitFor(FIRST);
+		await page.locator('.first-steps').waitFor(FIRST);
 	});
 }
 

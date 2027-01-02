@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
 	import { tick } from 'svelte';
-	import type { ProjectCard } from '$lib/business/sharedCards';
+	import { stepsOf, type ListedCard } from '$lib/business/sharedCards';
 	import type { Lens } from '$lib/business/projectColors';
 	import { ink, groupKey } from '$lib/business/projectColors';
 	import { dayKey, dueDay } from '$lib/business/plannerCalendar';
@@ -10,13 +10,16 @@
 	import { thing } from '$lib/context-menu/thing';
 	import type { Thing } from '$lib/context-menu/openThing';
 	import BaseModal from '../BaseModal.svelte';
+	import WholeCard from './WholeCard.svelte';
 
-	let { rows, query, week, all, lens, timeline, who, open, claim, canClaim, saving, cardMenu }: {
+	let { rows, query, week, all, lens, timeline, who, open, claim, canClaim, saving, searching = false, cardMenu }: {
 		/** What the toolbar's group and filter field leave. */
-		rows: ProjectCard[]; query: string; week: Date; all: ProjectCard[]; lens: Lens; timeline: boolean;
+		rows: ListedCard[]; query: string; week: Date; all: ListedCard[]; lens: Lens; timeline: boolean;
 		who: (id: number) => string; open: (id: string) => void;
-		claim: (card: ProjectCard) => void; canClaim: (card: ProjectCard) => boolean; saving: boolean;
-		cardMenu: (card: ProjectCard) => Thing;
+		claim: (card: ListedCard) => void; canClaim: (card: ListedCard) => boolean; saving: boolean;
+		/** The texts of finished cards are on their way: what was not found yet may still be. */
+		searching?: boolean;
+		cardMenu: (card: ListedCard) => Thing;
 	} = $props();
 
 	let picked = $state('');
@@ -30,15 +33,15 @@
 	const full = $derived(new Intl.DateTimeFormat($dateLocale, { dateStyle: 'medium' }));
 	const weekday = $derived(new Intl.DateTimeFormat($dateLocale, { weekday: 'short' }));
 	const columns = $derived(projectColumns($_));
-	const owner = (card: ProjectCard) => card.assigneeUserId == null ? $_('kan.opt_unassigned') : who(card.assigneeUserId);
-	const status = (card: ProjectCard) => columns.find(c => c.id === card.status)?.label ?? card.status;
+	const owner = (card: ListedCard) => card.assigneeUserId == null ? $_('kan.opt_unassigned') : who(card.assigneeUserId);
+	const status = (card: ListedCard) => columns.find(c => c.id === card.status)?.label ?? card.status;
 	const chosen = $derived(rows.find(card => card.taskId === picked));
 	const current = $derived(chosen ?? rows[0]);
 	$effect(() => {
 		if (!narrow || !chosen) sheet = false;
 	});
 
-	function select(card: ProjectCard) {
+	function select(card: ListedCard) {
 		picked = card.taskId;
 		sheet = narrow;
 	}
@@ -57,14 +60,14 @@
 	}
 </script>
 
-{#snippet count(card: ProjectCard)}
-	{#if card.checklist.length}
-		{@const done = card.checklist.filter(item => item.done).length}
-		<span class="count"><progress max={card.checklist.length} value={done} aria-label={$_('office.editor.block_checklist')}></progress>{done}/{card.checklist.length}</span>
+{#snippet count(card: ListedCard)}
+	{@const steps = stepsOf(card)}
+	{#if steps}
+		<span class="count"><progress max={steps.total} value={steps.done} aria-label={$_('office.editor.block_checklist')}></progress>{steps.done}/{steps.total}</span>
 	{:else}—{/if}
 {/snippet}
 
-{#snippet details(card: ProjectCard)}
+{#snippet details(card: ListedCard)}
 	<div class="inspect">
 		<h3>{card.title}</h3>
 		<div class="actions">
@@ -81,14 +84,18 @@
 			<dt>{$_('kanban_task.assignee')}</dt><dd>{owner(card)}</dd>
 			<dt>{$_('kanban_task.due_date')}</dt><dd class:late={isLate(card)}>{card.dueDateMillis == null ? $_('project_schedule.no_date') : full.format(dueDay(card.dueDateMillis))}</dd>
 		</dl>
-		{#if card.description}<p>{card.description}</p>{/if}
-		{#if card.checklist.length}
-			<h4>{$_('office.editor.block_checklist')} {@render count(card)}</h4>
-			{#each card.checklist as item}
-				<p class="step"><input type="checkbox" disabled checked={item.done} aria-label={item.title} />{item.title}</p>
-			{/each}
-		{/if}
-		{#if card.notes}<h4>{$_('places.notes')}</h4><p>{card.notes}</p>{/if}
+		<WholeCard {card} inline>
+			{#snippet children(whole)}
+				{#if whole?.description}<p>{whole.description}</p>{/if}
+				{#if whole?.checklist.length}
+					<h4>{$_('office.editor.block_checklist')} {@render count(whole)}</h4>
+					{#each whole.checklist as item}
+						<p class="step"><input type="checkbox" disabled checked={item.done} aria-label={item.title} />{item.title}</p>
+					{/each}
+				{/if}
+				{#if whole?.notes}<h4>{$_('places.notes')}</h4><p>{whole.notes}</p>{/if}
+			{/snippet}
+		</WholeCard>
 		{#if card.relatedTaskIds.length}
 			<h4>{$_('spb.linked')}</h4>
 			{#each card.relatedTaskIds as id}
@@ -141,7 +148,7 @@
 					{/each}
 				</tbody>
 			</table>
-			{#if !rows.length}<p class="empty">{query.trim() ? $_('expressions.no_matches', { values: { query } }) : $_('spb.no_rows')}</p>{/if}
+			{#if !rows.length}<p class="empty">{searching ? $_('common.loading') : query.trim() ? $_('expressions.no_matches', { values: { query } }) : $_('spb.no_rows')}</p>{/if}
 		</div>
 		{#if !narrow && current}
 			<aside aria-label={current.title}>{@render details(current)}</aside>

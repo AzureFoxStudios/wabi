@@ -431,7 +431,10 @@ new server is marked as not having been through it (`ownerSetupPending` in `serv
 left out. `POST /api/server-center/owner-setup/done` clears it: 401 without a sign-in, 403 for
 anybody but the owner. It changes no rule. The screen saves each rule through that rule's own
 route, which checks the owner and, where it always did, the password. There is no route that
-saves several rules at once.
+saves several rules at once. Since 2 January 2027 the pages that set up a new server clear the field when they are
+done. Who gets in goes along with the first account (`whoCanJoin`) and is stored before that account exists, so
+nobody slips in between. With an older server the pages save it right after the account. The answers wait in the
+browser without the password.
 
 **What began before a stop does not end after it (built 23 December 2026; in `main` since 24 December).** A
 sign-in is checked before a request's body arrives, and asked again when the body is there
