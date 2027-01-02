@@ -842,6 +842,7 @@
 				try {
 					var loc = localStorage.getItem('wabi_locale');
 					var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
+					window.__wabiLostWords = (calm[loc] || calm.en).lost;
 					// src/routes/join/+page.svelte leaves the mark.
 					var kind = /^\/join\/?$/.test(location.pathname) ? 'invited' : window.__wabiPageAt(location) === '/opening' ? 'opening' : sessionStorage.getItem('wabi.join.joined') ? 'joined' : '';
 					if (kind) {
@@ -958,6 +959,7 @@
 					const shell = getShell();
 					if (!shell || shell.classList.contains('is-hidden')) return;
 					if (shell.dataset.bootState === 'reconnect') return;
+					if (lostFile) return showLoss();
 					const status = getStatus();
 					if (calm) {
 						if (status && shell.dataset.bootState !== 'stalled') status.textContent = calm.slow;
@@ -987,6 +989,7 @@
 					if (calm && event?.detail?.failed) return showLoss();
 					clearStall();
 					sessionStorage.removeItem('wabi.join.joined');
+					sessionStorage.removeItem('wabi.start.again');
 					shell.classList.add('is-hidden');
 					window.setTimeout(() => shell.remove(), 300);
 				};
@@ -1011,7 +1014,7 @@
 					if (!shell || shell.classList.contains('is-hidden')) return;
 					shell.dataset.bootState = 'stalled';
 					const status = getStatus();
-					if (status) status.textContent = calm.lost;
+					if (status) status.textContent = window.__wabiLostWords;
 				};
 				// A minute without another file: then "Try again" may ask for the whole page, and an invitation, whose
 				// address still has the link, gets the button. Sooner that would throw away what is half here.
@@ -1037,6 +1040,47 @@
 					window.addEventListener('error', ({ target }) => { if (target.rel === 'modulepreload') showLoss(); }, true);
 					window.addEventListener('unhandledrejection', ({ reason }) => { if (/import/i.test(reason?.message)) showLoss(); });
 				};
+
+				// Many browsers never ask again for a script they lost, until the page is loaded anew: one lost file
+				// was the end of a start. So its files are asked for until they are on the device, and then the page
+				// loads again by itself. Three times at most, because a mistake in a file looks just the same, and
+				// only where the count outlives the page: with all cookies blocked (the first script) it does not.
+				let lostFile = false;
+				const untilHere = async (href) => {
+					for (;;) {
+						// A phone that changes from Wi-Fi to mobile data leaves requests hanging that neither end nor fail.
+						const hangs = new AbortController();
+						const patience = setTimeout(() => hangs.abort(), 60_000);
+						try {
+							const answer = await fetch(href, { signal: hangs.signal });
+							// An answer like 404: the server has another version by now, and the next page names its files.
+							if (answer.status < 500) return await answer.arrayBuffer();
+						} catch (_) { /* lost once more */ } finally { clearTimeout(patience); }
+						await new Promise((again) => setTimeout(again, 2000));
+					}
+				};
+				const startAgain = async () => {
+					const times = Number(sessionStorage.getItem('wabi.start.again')) + 1;
+					if (times > 3 || !(sessionStorage instanceof Storage)) return showLoss();
+					try { sessionStorage.setItem('wabi.start.again', times); } catch (_) { return showLoss(); }
+					for (const { href } of document.querySelectorAll('link:is([rel$=preload], [rel=stylesheet])')) await untilHere(href);
+					window.location.reload();
+				};
+				// Says whether that was the end of a start. Then the app waits for the next one instead of showing an
+				// error page (src/hooks.client.ts). An invitation has its own words and its own button.
+				window.__wabiLostFile = () => {
+					const shell = getShell();
+					if (calm || !shell || shell.classList.contains('is-hidden')) return false;
+					if (!lostFile) {
+						lostFile = true;
+						startAgain();
+					}
+					return true;
+				};
+				// Until the app's own code runs, nobody else notices. From then on it says itself what it cannot do without.
+				let appRuns = false;
+				window.addEventListener('wabi:boot-gate', () => { appRuns = true; });
+				window.addEventListener('unhandledrejection', ({ reason }) => { if (!appRuns && /import/i.test(reason?.message)) window.__wabiLostFile(); });
 
 				const enterReconnectMode = () => {
 					const shell = getShell();
@@ -1270,7 +1314,10 @@
 				// Try again: let the app re-attempt the connection if it is listening,
 				// and clear the stall so the rail resumes if the socket recovers.
 				document.getElementById('wabi-boot-retry')?.addEventListener('click', () => {
-					if (calm || standsStill) return window.location.reload();
+					if (calm || lostFile || standsStill) {
+						sessionStorage.removeItem('wabi.start.again');
+						return window.location.reload();
+					}
 					const shell = getShell();
 					if (shell && shell.dataset.bootState === 'stalled') shell.dataset.bootState = 'default';
 					armStall();

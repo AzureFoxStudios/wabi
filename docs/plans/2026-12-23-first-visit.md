@@ -122,6 +122,16 @@ It confirmed that an open page goes on when the server is replaced, old to new a
 
 The styles of every element were compared between both versions on 19 screens at two widths: no difference.
 
+## A lost file of the start itself (2 January 2027)
+
+The files of the app are asked for again until they are here, those of the start were not. Each of the 14 was cut off once: with 10 of them Wabi did not open. Either nothing ran and the start screen stayed, or the error page came, and only in two cases did the button on that page help. It was found without a bad line: a made-up phone that loaded Wabi again and again as fast as it could lost such a file three times in some 1,300 rounds. What broke it off there is not known.
+
+- The start screen in `src/app.html` now asks for all files of the start until they are on the device. Then it loads the page again, and that one finds them there.
+- Before the app's code runs, the sign of it is the import that failed. After that SvelteKit reports the loss to `handleError` in `src/hooks.client.ts`, which keeps it from showing its error page.
+- Three times at most, because a mistake in a file looks the same as a lost one. Then the page says that a part of it got lost, and "Try again" loads it. The count is kept in the session storage; where a browser blocks that, the page does not load itself again, it only says so.
+- An invitation keeps its own words and its button. Screens that are opened later are as they were.
+- `first-visit-browser-smoke.mjs` loses one file of each kind, and lets one stay away.
+
 ## Chosen without asking
 
 - **No message field before the rooms have arrived,** and none on a server without rooms. What was typed there was lost.
