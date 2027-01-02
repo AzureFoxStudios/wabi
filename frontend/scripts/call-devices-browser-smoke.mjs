@@ -190,26 +190,27 @@ try {
 		await lab.connect(pia, ben);
 		await turnsAround(pia, ben);
 	});
-	await step('a small picture on a phone stays to see: one key lies on it and none on the name, and a long press opens the menu', async () => {
+	await step('a picture on a phone stays to see: the only key on it is the picture itself, a long press opens the menu, and a tap makes it bigger', async () => {
 		const pia = await person('devices_pia_small', { viewport: { width: 390, height: 780 }, touch: true });
 		await lab.connect(ben, pia, true);
 		await pia.sees(ben, { camera: 'moving' }, 'in a video call');
 		const own = pia.page.locator('.media-tile').filter({ hasText: 'You' });
 		await own.waitFor();
-		const { name, box } = await own.evaluate((tile) => {
+		const { keys, name, box } = await own.evaluate((tile) => {
 			const place = (one) => one.getBoundingClientRect().toJSON();
-			return { name: place(tile.querySelector('.name')), box: place(tile) };
+			return { keys: [...tile.querySelectorAll('button')].map(place).filter(({ width }) => width), name: place(tile.querySelector('.name')), box: place(tile) };
 		});
+		assert.deepEqual(keys, [box], 'nothing else to press lies on the picture');
 		assert.ok(box.width >= 44 && box.height >= 44, `large enough for a finger: ${JSON.stringify(box)}`);
-		assert.ok(name.bottom <= box.bottom + 1, `the name stays on the tile`);
+		assert.ok(name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom, `the name stays on the tile: ${JSON.stringify([name, box])}`);
 		const finger = await pia.page.context().newCDPSession(pia.page);
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + 24 }] });
 		await pia.page.getByRole('menuitem', { name: 'Make biggest' }).waitFor();
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 		await pia.page.keyboard.press('Escape');
-		const before = (await own.boundingBox()).width;
+		const size = async () => { const { width, height } = await own.boundingBox(); return width * height; }, before = await size();
 		await own.tap();
-		await until('the tapped picture is the biggest', async () => (await own.boundingBox()).width > before + 8);
+		await until('the tapped picture is the biggest', async () => (await size()) > before * 1.3);
 		await pia.hangUp(); await lab.ended(ben, pia);
 	});
 	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {

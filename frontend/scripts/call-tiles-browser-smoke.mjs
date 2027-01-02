@@ -56,17 +56,19 @@ const watchVideos = (page) => page.evaluate(() => {
 	const room = document.querySelector('.call-tiles'), watch = window.__watch = { videos: [...room.querySelectorAll('video')], gone: [], room };
 	watch.seen = new MutationObserver((changes) => { for (const { removedNodes } of changes) for (const node of removedNodes) if (node instanceof HTMLElement) watch.gone.push(...(node.matches('video') ? [node] : node.querySelectorAll('video'))); });
 	watch.seen.observe(room, { childList: true, subtree: true });
-	watch.frames = watch.videos.map((video) => video.getVideoPlaybackQuality().totalVideoFrames);
 	return watch.videos.length;
 });
 async function videosStayed(page, count) {
 	await wait(600);
 	const now = await page.evaluate(() => {
-		const { videos, gone, room, frames, seen } = window.__watch;
+		const { videos, gone, room, seen } = window.__watch;
 		for (const { removedNodes } of seen.takeRecords()) gone.push(...[...removedNodes].filter((node) => node.matches?.('video, :has(video)')));
-		return { room: room === document.querySelector('.call-tiles'), gone: gone.length, there: videos.filter((video) => video.isConnected).length, play: videos.filter((video, i) => !video.paused && video.getVideoPlaybackQuality().totalVideoFrames > frames[i]).length };
+		// How many pictures it had by now: on a busy machine the next one takes a while.
+		window.__watch.since ??= videos.map((video) => video.getVideoPlaybackQuality().totalVideoFrames);
+		return { room: room === document.querySelector('.call-tiles'), gone: gone.length, there: videos.filter((video) => video.isConnected).length };
 	});
-	assert.deepEqual(now, { room: true, gone: 0, there: count, play: count }, 'every video is where it was, and plays on');
+	assert.deepEqual(now, { room: true, gone: 0, there: count }, 'every video is where it was');
+	await until(`all ${count} play on`, () => page.evaluate(() => { const { videos, since } = window.__watch, still = videos.filter((video, i) => video.paused || video.getVideoPlaybackQuality().totalVideoFrames <= since[i]).length; return !still || `${still} stand still`; }));
 }
 
 const picks = (page, ids, why) => until(`picked: ${ids.join(', ') || 'nobody'}, ${why}`, async () => {
@@ -80,6 +82,15 @@ const menuOf = async (page, id, act) => {
 	await page.locator(`[data-tile-id="${id}"] .thing-dots`).click();
 	await page.getByRole('menuitem', { name: act, exact: true }).click();
 };
+/** These are big, the last one the biggest, whatever was before. */
+async function only(page, ...ids) {
+	await page.keyboard.press('Escape');
+	const big = (await calm(page)).tiles.find(({ picked }) => picked);
+	if (big) await menuOf(page, big.id, 'All the same size');
+	await picks(page, [], 'to begin with');
+	for (const [i, id] of ids.entries()) { await click(page, id); await picks(page, ids.slice(0, i + 1), 'to begin with'); }
+	return calm(page);
+}
 /** How often where everybody is was calculated since the last time it was asked. */
 async function calculations(page) {
 	const session = await page.context().newCDPSession(page);
@@ -89,8 +100,14 @@ async function calculations(page) {
 }
 
 try {
-	/** Small pictures, so that a busy machine keeps up. What is said about a weak line takes room above the tiles, and comes and goes on such a machine. */
-	const ready = async (one) => { await one.paint('camera', { width: 320, height: 180 }); await one.page.addStyleTag({ content: '.call-weak-line { display: none !important; }' }); return one; };
+	/** Small pictures, so that a busy machine keeps up. What is said about a weak line takes room above the tiles, and comes and goes on such a machine.
+	 *  All made-up microphones tick alike: without this the browser takes the others for an echo, and nobody is heard. */
+	const ready = async (one) => {
+		await one.paint('camera', { width: 320, height: 180 });
+		await one.page.addStyleTag({ content: '.call-weak-line { display: none !important; }' });
+		await one.page.evaluate(async () => (await import('/src/lib/mediaRuntime.ts')).setAudioProcessingMode('studio'));
+		return one;
+	};
 	const ann = await ready(await person('tile_ann')), bob = await ready(await person('tile_bob')), cat = await ready(await person('tile_cat'));
 	// He is on a phone.
 	const dan = await ready(await person('tile_dan', { viewport: { width: 390, height: 844 }, touch: true }));
@@ -103,6 +120,8 @@ try {
 		const playing = [...document.querySelectorAll('.call-tiles video:not([hidden])')].filter((video) => video.videoWidth > 2).length;
 		return playing === count || playing;
 	}, count), 60_000);
+
+	const nobody = async () => { for (const one of [ann, bob, cat, dan]) if ((await one.state()).inCall) await one.hangUp(); await lab.ended(ann, bob, cat, dan); };
 
 	await step('a voice room: alone with the camera, then two, and one without a camera', async () => {
 		const { body: { id } } = await lab.api('/channels', { token: ann.account.token, body: { name: 'Lounge', channel_type: 'voice' } });
@@ -223,8 +242,9 @@ try {
 	}, { fresh: false });
 
 	await step('nothing is calculated while people only talk, and a click takes one go', async () => {
+		await only(page);
 		const made = await calculations(page);
-		await calm(page); await made();
+		await made();
 		const marks = await ann.markChanges(bob);
 		assert.ok(marks > 0, 'bob talked meanwhile');
 		assert.equal(await made(), 0, `bob's frame changed ${marks} times, and everybody stays where they are`);
@@ -233,7 +253,7 @@ try {
 	}, { fresh: false });
 
 	await step('a camera off and on, and somebody who drops out for a moment: the place and the pick stay', async () => {
-		const before = await calm(page);
+		const before = await only(page, cat.stable);
 		await cat.camera();
 		await until('cat has no picture', async () => of(await look(page), cat.stable)?.kind === 'person');
 		const off = await inSight(page, 4, 'cat without a camera', { used: 0.5 });
@@ -254,7 +274,7 @@ try {
 	}, { fresh: false });
 
 	await step('a shared screen comes to the top by itself, whole, but not past somebody who was picked', async () => {
-		await watchVideos(page);
+		await only(page); await watchVideos(page);
 		await bob.paint('screen', { width: 1600, height: 900 });
 		await bob.call('startScreenShare');
 		const screen = `${bob.stable}:screen`;
@@ -273,6 +293,7 @@ try {
 	}, { fresh: false });
 
 	await step('the page is loaded again: back in the call, whoever was big still is', async () => {
+		await only(page, dan.stable);
 		await page.reload(); await ann.ready(); await ready(ann);
 		await four.start(ann);
 		await ann.press('openChannelCallPanel');
@@ -328,12 +349,12 @@ try {
 		await phone.setViewportSize({ width: 740, height: 360 });
 		await inSight(phone, 4, 'a phone on its side', { used: 0.6 });
 		await phone.setViewportSize({ width: 390, height: 844 });
-		for (const one of [ann, bob, cat, dan]) await one.hangUp();
-		await lab.ended(ann, bob, cat, dan);
+		await nobody();
 	}, { fresh: false });
 
 	await step('a hundred who only listen: four cameras stay in sight, "+n" has all the names, and it stays quick', async () => {
 		const { body: { id } } = await lab.api('/channels', { token: ann.account.token, body: { name: 'Hall', channel_type: 'voice' } });
+		await nobody();
 		await ann.enter(id); await ann.camera(); await ann.press('openChannelCallPanel');
 		await pictures(ann, 1);
 		// As many people as this cannot come for real: they are put on the list of the room, some with a painted camera.
@@ -386,6 +407,7 @@ try {
 	});
 
 	await step('nine people, one of them without a camera', async () => {
+		await nobody(); await ready(ann);
 		const more = [];
 		for (const name of ['tile_eve', 'tile_fay', 'tile_gus', 'tile_hal', 'tile_ivy']) more.push(await ready(await person(name, { viewport: { width: 500, height: 400 } })));
 		const all = [bob, cat, dan, ...more], ivy = more.at(-1), nine = await group(...all);
