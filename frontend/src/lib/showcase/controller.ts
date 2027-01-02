@@ -47,6 +47,11 @@ export async function prepareScene(scene: Scene): Promise<void> {
   channels._updatePinnedChannels();
   const chat = await import("../messageStore");
   chat.channelMessages.set(messages(scene, now));
+  // Here that is all of them, so every room may show where it begins.
+  const { channelHasMoreHistory } = await import("../messagePagination");
+  channelHasMoreHistory.set(
+    Object.fromEntries(get(channels.channels).map(({ id }) => [id, false])),
+  );
   chat.channelUnreadCounts.set(
     scene === "evening"
       ? { "small-discoveries": 3, "dm-showcase-theo": 2 }

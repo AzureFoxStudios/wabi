@@ -4,6 +4,7 @@
  * components so the order, the seal on moderation rows and the copy can be tested without a DOM.
  */
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+import type { User } from '$lib/socket-types';
 
 export type Presence = 'online' | 'away' | 'busy' | 'offline';
 
@@ -23,6 +24,10 @@ export function presenceOf(status: string | null | undefined): Presence {
 			return 'offline';
 	}
 }
+
+/** Who is not connected is offline: the list of members keeps the status somebody left with. */
+export const statusNow = (person: User | null, self: User | null, connected: readonly User[]): string =>
+	(person && (person === self || connected.includes(person)) && person.status) || 'offline';
 
 /** Locale key of the presence word ("Online", "Away", "Do not disturb", "Offline"). */
 export function presenceLabelKey(presence: Presence): string {

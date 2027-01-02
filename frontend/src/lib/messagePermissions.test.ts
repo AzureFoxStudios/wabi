@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
-import { canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
+import { canLinkRolesToReactions, canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
 
 registerSvelteServerPlugin();
 (await import('./i18n')).initI18n();
@@ -19,6 +19,20 @@ describe('guests cannot react', () => {
 		expect(canReactToMessages(null)).toBe(true);
 	});
 
+	test('nobody reacts in a live room: the server would keep it after the message is gone', () => {
+		expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter: 'live' })).toBe(false);
+		for (const autoDeleteAfter of [undefined, null, '7d']) expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter })).toBe(true);
+	});
+
+	test('and so nobody ties roles to reactions there, in a private chat or a group', () => {
+		for (const highestRole of ['owner', 'Admin']) {
+			expect(canLinkRolesToReactions({ highestRole }, { type: 'text', autoDeleteAfter: '7d' })).toBe(true);
+			expect(canLinkRolesToReactions({ highestRole }, { type: 'text', autoDeleteAfter: 'live' })).toBe(false);
+			for (const type of ['dm', 'group']) expect(canLinkRolesToReactions({ highestRole }, { type })).toBe(false);
+		}
+		for (const user of [{ highestRole: 'moderator' }, {}, null]) expect(canLinkRolesToReactions(user, { type: 'text' })).toBe(false);
+	});
+
 	const actions = (canReact: boolean) => render(MessageItemActions as any, { props: {
 		message, ownMessage: false, quickReactionEmojis: [{ id: 'heart', name: 'heart', url: '/heart.png' }], mobileActionsMessageId: null,
 		displayEnhancementSettingsStore: {}, canReact, onReply: noop, onQuickMention: noop, onContextMenu: noop,
@@ -34,7 +48,7 @@ describe('guests cannot react', () => {
 	});
 
 	const chips = (canReact: boolean) => render(MessageReactions as any, { props: {
-		message, users: [], emojis: [], currentUser: undefined, canReact, onToggleReaction: noop
+		message, emojis: [], currentUser: undefined, canReact, onToggleReaction: noop
 	} }).body;
 
 	test('reactions already there stay visible with their count, but are not buttons', () => {

@@ -115,7 +115,7 @@ async fn a_file_used_twice_survives_the_removal_of_one_use() {
             // A quote names the message and never the file, so what it answers may go; the answer brings the file along itself.
             "quote" => {
                 let extras = wabidb::domain::MessageExtras { reply_to: Some(message.clone()), gif_url: Some(address), ..Default::default() };
-                wdb.send_message_with_extras(&room, server.ben, "look", false, &[], extras).await.unwrap();
+                wdb.send_message_with_extras(&room, server.ben, "look", false, &[], extras, format!("msg_{}", uuid::Uuid::new_v4().simple())).await.unwrap();
             }
             "words" => { server.say(&other, server.ben, &format!("see https://chat.example{address}?v=1")).await; }
             "album" => {

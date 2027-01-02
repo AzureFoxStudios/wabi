@@ -4,6 +4,9 @@
 	import { openPostInReader } from '$lib/posts/openPost';
 	import type { KeepReason } from '$lib/privacy/contentEgress';
 	import { readPost } from '$lib/posts/postParts';
+	import { quotedWords } from '$lib/messageQuote';
+	import { veiled } from '$lib/hiddenWords';
+	import { coverOfAll, uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
 	export let message: Message;
@@ -13,12 +16,15 @@
 	/** Kept content (privacy/contentEgress.ts): the Reader renders media from other hosts as links. */
 	export let keepReason: KeepReason | null = null;
 
-	$: title = spoiler ? '' : readPost(text).title;
-	// The title is the first line. The rest is shown as plain words, so the signs for bold go.
-	$: excerpt = createLongMessageExcerpt((title ? text.trim().replace(/^.*\n?(?:[=-]+[ \t]*\n)?/, '') : text).replace(/\*\*([^\n]+?)\*\*/g, '$1'));
+	$: title = spoiler ? '' : quotedWords(readPost(text).title);
+	// The title is the first line. The rest is shown as plain words, so the signs for bold go. Hidden
+	// words go before anything is cut: a block of them can begin in the title.
+	$: shown = veiled(text);
+	$: excerpt = createLongMessageExcerpt((title ? shown.trim().replace(/^.*\n?(?:[=-]+[ \t]*\n)?/, '') : shown).replace(/\*\*([^\n]+?)\*\*/g, '$1'));
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {
+		if (spoiler) uncover(coverOfAll(message));
 		openPostInReader(message, text, room, { keepReason });
 	}
 </script>

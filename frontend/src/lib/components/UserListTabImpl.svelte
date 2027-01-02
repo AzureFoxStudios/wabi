@@ -15,7 +15,8 @@
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
-	import { dmRefusalKey } from '$lib/guestAccount';
+	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
+	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { activeRightTab, activeWorkspace, centerDmChannelId, centerPanelView, rightPanelMode, selectedDmChannelId } from '$lib/layoutStoreStates';
@@ -40,7 +41,6 @@
 	import { roleBadgeLabel } from '$lib/badges';
 	import { inkFor } from '$lib/theme/identity';
 	import {
-		PEOPLE_SHOW_LABELS,
 		buildPeopleEntries,
 		buildPeopleGroups,
 		personAriaLabel,
@@ -71,14 +71,15 @@
 		isCurrentUserEntry,
 		matchesSearch,
 		buildUserMenuItems,
+		callMenuPerson,
 		queuePayment,
 		requestLiveRoleChange,
-		startDMCall,
 		type BuildMenuContext
 	} from './userListHelpers';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { getWorkspacePanelManifest, setPanelFrameCount } from '$lib/workspacePanels';
+	import { setPanelFrameCount } from '$lib/workspacePanels';
+	import type { Translate } from '$lib/i18n/translate';
 
 	type PersonRow = {
 		key: string;
@@ -102,31 +103,12 @@
 	type GroupView = Omit<PeopleGroup, 'entries'> & { headingId: string; rows: PersonRow[] };
 
 	const listId = `people-${++peopleListCounter}`;
-	// Row B without the BetterFriendList add-on: the panel's one-line description, so the masthead
-	// rule still runs under it at y = 96 (the frame leaves row B to this panel).
-	const PEOPLE_DESCRIPTION = getWorkspacePanelManifest('users')?.description ?? $_('ulist.people_desc_default');
+	const SHOW_LABELS: Record<PeopleShow, string> = { all: 'panels.everyone', here: 'panels.here_now', away: 'panels.away', offline: 'panels.offline' };
 	const ROLE_TITLES: Record<string, string> = {
 		Owner: 'ulist.role_title_owner',
 		Admin: 'ulist.role_title_admin',
 		Mod: 'ulist.role_title_mod',
 		Bot: 'ulist.role_title_bot'
-	};
-	// Chrome labels in sentence case (spec §9.6); role names keep the caller's casing.
-	const MENU_LABELS: Record<string, string> = {
-		'View My Profile': 'ulist.menu_view_my_profile',
-		'View Profile': 'ulist.menu_view_profile',
-		'Remove Friend': 'ulist.menu_remove_friend',
-		'Accept Friend Request': 'ulist.menu_accept_request',
-		'Cancel Friend Request': 'ulist.menu_cancel_request',
-		'Add Friend': 'ulist.menu_add_friend',
-		'Request Payment': 'ulist.menu_request_payment',
-		'Voice Call': 'ulist.menu_voice_call',
-		'Video Call': 'ulist.menu_video_call',
-		'Stop Status Alerts': 'ulist.menu_stop_alerts',
-		'Track Status Alerts': 'ulist.menu_track_alerts',
-		'Set Local Nickname': 'ulist.menu_set_nickname',
-		'Clear Local Nickname': 'ulist.menu_clear_nickname',
-		'Reset to Member': 'ulist.menu_reset_member'
 	};
 	const MENU_ICONS: Record<string, IconName> = {
 		'track-status': 'bell',
@@ -260,7 +242,7 @@
 		rolePriority,
 		roleLabel: (role) => getRoleLabel(role, roleLabelMap)
 	});
-	$: groupViews = buildGroupViews(peopleGroups, $inkFor, $typingUsers, $channels, $currentChannel, $localNicknamesStore, localNickEnabled);
+	$: groupViews = buildGroupViews(peopleGroups, $inkFor, $typingUsers, $channels, $currentChannel, $_, $localNicknamesStore, localNickEnabled);
 	// A search or the Offline filter shows the offline people whatever the toggle says; the header
 	// is then a plain heading, since there is nothing to fold.
 	$: offlineForced = (isEnhanced && peopleShow === 'offline') || friendSearchQuery.trim() !== '';
@@ -273,6 +255,7 @@
 		typing: Record<string, string[]>,
 		channelList: Channel[],
 		currentChannelId: string | null,
+		t: Translate,
 		_nicknames: unknown,
 		_nicknamesOn: boolean
 	): GroupView[] {
@@ -300,7 +283,7 @@
 						sublineId: `${headingId}-${domSafe(key)}-sub`,
 						description: personDescription(subline),
 						roleWord,
-						roleTitle: roleWord ? (ROLE_TITLES[roleWord] ? $_(ROLE_TITLES[roleWord]) : roleWord) : null,
+						roleTitle: roleWord ? (ROLE_TITLES[roleWord] ? t(ROLE_TITLES[roleWord]) : roleWord) : null,
 						ariaLabel: personAriaLabel(name, entry, subline, roleWord)
 					};
 				})
@@ -312,8 +295,8 @@
 		return value.replace(/[^A-Za-z0-9_-]/g, '_');
 	}
 
-	function countWords(count: number): string {
-		return $_(count === 1 ? 'ulist.count_one' : 'ulist.count_other', { values: { count } });
+	function countWords(count: number, t: Translate): string {
+		return t(count === 1 ? 'ulist.count_one' : 'ulist.count_other', { values: { count } });
 	}
 
 	function rowFor(key: string): HTMLElement | null {
@@ -340,7 +323,7 @@
 		{ id: 'k-show', type: 'kicker', label: $_('panels.show') },
 		...(['all', 'here', 'away', 'offline'] as const).map((value) => ({
 			id: `show:${value}`,
-			label: PEOPLE_SHOW_LABELS[value],
+			label: $_(SHOW_LABELS[value]),
 			role: 'menuitemradio' as const,
 			checked: peopleShow === value
 		})),
@@ -372,8 +355,17 @@
 		showProfile = true;
 	}
 
+	// Whether this account may ask for money is asked for when somebody goes for the list, as at the paper
+	// clip of a message field. An open menu keeps its rows: an answer that comes late counts from the next time.
+	let offersPayment = false;
+	function askAboutPayments(): void {
+		if ($currentUser?.dbUserId && !isGuestAccount($currentUser) && !$paymentAccessStore.canCreate) void askPaymentAccess();
+	}
+
 	function openContextMenu(user: User, anchor: HTMLElement, x: number, y: number) {
 		closeProfile();
+		offersPayment = $paymentAccessStore.canCreate;
+		askAboutPayments();
 		contextMenuUser = user;
 		contextMenuAnchor = anchor;
 		contextMenuPosition = { x, y };
@@ -448,7 +440,8 @@
 				showToast($_('ulist.toast_request_sent', { values: { name: target.username } }), 'info');
 			}
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('ulist.err_friendship'), 'error');
+			console.warn('[People] Changing a friendship failed:', error);
+			showToast($_('ulist.err_friendship'), 'error');
 		} finally {
 			friendActionBusy = false;
 		}
@@ -461,13 +454,14 @@
 			closeContextMenu();
 			return;
 		}
-		openDirectConversationWithUser(contextMenuUser);
+		void openDirectConversationWithUser(contextMenuUser);
 		closeContextMenu();
 	}
 
-	async function openDirectConversationWithUser(user: User): Promise<void> {
+	/** True when the conversation is open. A refusal is said here. */
+	async function openDirectConversationWithUser(user: User): Promise<boolean> {
 		const self = get(currentUser);
-		if (!self || isCurrentUserEntry(user, $currentUser)) return;
+		if (!self || isCurrentUserEntry(user, $currentUser)) return false;
 
 		const result = await resolveDmEntry({
 			channels: get(channels),
@@ -475,34 +469,36 @@
 			createDm: createDM
 		});
 		if (result.ok === false) {
-			const refusal = dmRefusalKey(result.error);
-			showToast(refusal ? $_(refusal) : result.error, 'error');
-			return;
+			// Plain words; the server's own text goes to the log, never the screen.
+			console.warn('[People] Could not start a conversation:', result.error);
+			showToast($_(dmRefusalKey(result.error) ?? 'dm_hub.pending_failed'), 'error');
+			return false;
 		}
 
 		// The shell brings the chat in front of whatever workspace is on the stage.
 		window.dispatchEvent(new CustomEvent('wabi:navigate', {
 			detail: { view: 'dm', channelId: result.channelId, otherUser: user, preserveRightPanel: !$layoutStore.isMobile }
 		}));
+		return true;
 	}
 
-	function handleContextRequestPayment(): void {
-		if (!contextMenuUser || isCurrentUserEntry(contextMenuUser, $currentUser) || !contextMenuUser.dbUserId) return;
-		queuePayment(contextMenuUser);
-		openDirectConversationWithUser(contextMenuUser);
+	async function handleContextRequestPayment(): Promise<void> {
+		const target = contextMenuUser;
 		closeContextMenu();
+		if (!target?.dbUserId) return;
+		// Only once their conversation is open: a request kept from a refused start would come up in another one.
+		if (await openDirectConversationWithUser(target)) queuePayment(target);
 	}
 
-	async function handleContextVoiceCall() {
-		if (!contextMenuUser || !$socket || isCurrentUserEntry(contextMenuUser, $currentUser)) return;
-		closeContextMenu();
-		await startDMCall($socket, contextMenuUser, false);
-	}
-
-	async function handleContextVideoCall() {
-		if (!contextMenuUser || !$socket || isCurrentUserEntry(contextMenuUser, $currentUser)) return;
-		closeContextMenu();
-		await startDMCall($socket, contextMenuUser, true);
+	async function callContextUser(withVideo: boolean): Promise<void> {
+		try {
+			await callMenuPerson(() => contextMenuUser, closeContextMenu, $socket, $currentUser, withVideo);
+		} catch (error) {
+			// Every other failure was already said by startCall itself.
+			console.warn(`[Call] ${withVideo ? 'video' : 'voice'} call from People failed to start:`, error);
+			const refused = callRefusalKey(error);
+			if (refused) showToast($_(refused), 'error');
+		}
 	}
 
 	async function handleAssignContextRole(roleName: string) {
@@ -544,7 +540,8 @@
 			await banUser(target.dbUserId);
 			showToast($_('ulist.toast_banned', { values: { name: target.username } }), 'info');
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('ulist.err_ban'), 'error');
+			console.warn('[People] Banning failed:', error);
+			showToast($_('ulist.err_ban'), 'error');
 		}
 	}
 
@@ -557,7 +554,8 @@
 			await unbanUser(target.dbUserId);
 			showToast($_('ulist.toast_unbanned', { values: { name: target.username } }), 'info');
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('ulist.err_unban'), 'error');
+			console.warn('[People] Unbanning failed:', error);
+			showToast($_('ulist.err_unban'), 'error');
 		}
 	}
 
@@ -575,17 +573,18 @@
 		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser)),
 		socket: $socket,
 		bannedUserIds: $bannedUserIds,
+		paymentsWork: offersPayment,
 		roleDefinitions: $roleDefinitions,
 		adminsOnAdmins: $staffPeerActions.adminsOnAdmins
 	} satisfies BuildMenuContext);
-	$: userMenuItems = rawMenuItems.map((item): MenuEntry => {
+	$: userMenuItems = rawMenuItems.map(({ labelValues, ...item }): MenuEntry => {
 		const handlers: Record<string, () => void> = {
 			profile: handleContextProfile,
 			message: handleContextMessage,
 			'friend-action': handleContextFriendAction,
 			'request-payment': handleContextRequestPayment,
-			voice: handleContextVoiceCall,
-			video: handleContextVideoCall,
+			voice: () => void callContextUser(false),
+			video: () => void callContextUser(true),
 			'nickname-set': promptSetContextLocalNickname,
 			'nickname-clear': clearContextLocalNickname,
 			'reset-member': handleResetContextUserToMember,
@@ -597,7 +596,7 @@
 		const moderation = isRoleRow || item.id === 'reset-member' || item.id === 'ban-user' || item.id === 'unban-user';
 		const entry: MenuEntry = {
 			...item,
-			label: item.label && MENU_LABELS[item.label] ? $_(MENU_LABELS[item.label]) : item.label,
+			label: item.label ? $_(item.label, { values: labelValues }) : undefined,
 			icon: isRoleRow ? 'shield' : MENU_ICONS[item.id] ?? item.icon,
 			seal: moderation || undefined,
 			keepCase: isRoleRow || undefined
@@ -618,7 +617,8 @@
 	$: profileKey = showProfile && profileUser ? personKey(profileUser) : null;
 </script>
 
-<div class="user-list-tab" bind:this={listRoot}>
+<!-- svelte-ignore a11y_no_static_element_interactions (nothing to press: it only asks ahead, for the menu of a person) -->
+<div class="user-list-tab" bind:this={listRoot} on:pointerenter={askAboutPayments} on:focusin={askAboutPayments}>
 	{#if isEnhanced}
 		<div class="people-rowb">
 			<label class="w-field w-field--chrome people-find">
@@ -635,7 +635,7 @@
 			<Menu
 				items={filterMenuItems}
 				label={$_('ulist.show_group')}
-				triggerLabel={filterApplied ? $_('ulist.trigger_showing', { values: { mode: PEOPLE_SHOW_LABELS[peopleShow].toLowerCase() } }) : $_('ulist.trigger_filter')}
+				triggerLabel={filterApplied ? $_('ulist.trigger_showing', { values: { mode: $_(SHOW_LABELS[peopleShow]).toLowerCase() } }) : $_('ulist.trigger_filter')}
 				class={filterApplied ? 'w-ibtn w-ibtn--edge w-ibtn--dot people-filter' : 'w-ibtn w-ibtn--edge people-filter'}
 				align="end"
 				heading={$_('places.people')}
@@ -647,7 +647,7 @@
 		{#if filterApplied}
 			<div class="people-chips">
 				<span class="w-tag people-chip">
-					{$_('ulist.chip_only', { values: { label: PEOPLE_SHOW_LABELS[peopleShow] } })}
+					{$_('ulist.chip_only', { values: { label: $_(SHOW_LABELS[peopleShow]) } })}
 					<button type="button" class="people-chip-clear" aria-label={$_('ulist.show_everyone')} on:click={() => (peopleShow = 'all')}>
 						<Icon name="x" size={12} />
 					</button>
@@ -655,8 +655,10 @@
 			</div>
 		{/if}
 	{:else}
+		<!-- Row B without the BetterFriendList add-on: one line about the panel, so the masthead rule
+		     still runs under it at y = 96 (the frame leaves row B to this panel). -->
 		<div class="people-rowb">
-			<p class="w-panel__desc">{PEOPLE_DESCRIPTION}</p>
+			<p class="w-panel__desc">{$_('ulist.people_desc_default')}</p>
 		</div>
 	{/if}
 
@@ -676,7 +678,7 @@
 							<span class="w-kicker" id={group.headingId}>{group.label}</span>
 							<span class="people-rule" aria-hidden="true"></span>
 							<span class="w-count" aria-hidden="true">{group.rows.length}</span>
-							<span class="sr-only">{countWords(group.rows.length)}</span>
+							<span class="sr-only">{countWords(group.rows.length, $_)}</span>
 							<Icon name={offlineOpen ? 'chevUp' : 'chevDown'} size={14} />
 						</button>
 					</h3>
@@ -685,7 +687,7 @@
 						<span class="w-kicker" id={group.headingId}>{group.label}</span>
 						<span class="people-rule" aria-hidden="true"></span>
 						<span class="w-count" aria-hidden="true">{group.rows.length}</span>
-						<span class="sr-only">{countWords(group.rows.length)}</span>
+						<span class="sr-only">{countWords(group.rows.length, $_)}</span>
 					</h3>
 				{/if}
 				{#if group.kind !== 'offline' || offlineOpen}
@@ -757,7 +759,7 @@
 					as="p"
 					icon="users"
 					title={$_('ulist.empty_no_match')}
-					text={friendSearchQuery.trim() ? $_('ulist.empty_try_other') : $_('ulist.empty_none_filter', { values: { label: PEOPLE_SHOW_LABELS[peopleShow].toLowerCase() } })}
+					text={friendSearchQuery.trim() ? $_('ulist.empty_try_other') : $_('ulist.empty_none_filter', { values: { label: $_(SHOW_LABELS[peopleShow]).toLowerCase() } })}
 					action={friendSearchQuery.trim() ? $_('wiki.clear_search') : $_('ulist.show_everyone')}
 					onaction={() => (friendSearchQuery.trim() ? clearSearch() : (peopleShow = 'all'))}
 				/>

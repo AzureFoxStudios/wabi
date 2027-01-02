@@ -2,7 +2,8 @@
 
 Before the repository was made public, operator-private details were replaced
 in tracked files, including the field-test evidence under `docs/testing/`
-(plain files, single-file `.gz` logs and `glance-2026-10-04/build-logs.tar.gz`).
+(plain files, single-file `.gz` logs and `glance-2026-10-04/build-logs.tar.gz`, which is on the branch
+`docs-archive` since January 2027).
 
 What was replaced, consistently everywhere:
 

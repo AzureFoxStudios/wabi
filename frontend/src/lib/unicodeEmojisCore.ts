@@ -1,3 +1,4 @@
+import { emojiCharacter } from './builtInEmoji';
 import { scanShortcodes } from './emojiShortcodes';
 import type { Emoji } from './socket-types';
 
@@ -18,28 +19,6 @@ export interface UnicodeEmojiConversionPreview {
 // Catalog snapshots are replaced on refresh. A preference change selects
 // a different map, so old custom names cannot carry between servers.
 const maps = new WeakMap<Emoji[], Map<number, ReturnType<typeof buildUnicodeMap>>>();
-
-function parseCodepointSequence(sequence: string): string | null {
-	const parts = sequence
-		.split('-')
-		.map((part) => part.trim())
-		.filter(Boolean);
-	if (parts.length === 0) return null;
-
-	const codepoints: number[] = [];
-	for (const part of parts) {
-		if (!/^[0-9a-fA-F]{1,6}$/.test(part)) return null;
-		const value = Number.parseInt(part, 16);
-		if (!Number.isFinite(value) || value < 0 || value > 0x10ffff) return null;
-		codepoints.push(value);
-	}
-
-	try {
-		return String.fromCodePoint(...codepoints);
-	} catch {
-		return null;
-	}
-}
 
 function extractCodepointSequence(emoji: Emoji): string | null {
 	const urlMatch = emoji.url.match(
@@ -73,8 +52,8 @@ function isSourceEnabled(
 
 function resolveEmojiUnicode(emoji: Emoji): string | null {
 	const codepointSequence = extractCodepointSequence(emoji);
-	if (!codepointSequence) return null;
-	return parseCodepointSequence(codepointSequence);
+	// OpenMoji's own drawings have no character a device can draw: their name stays, and the picture shows.
+	return codepointSequence ? emojiCharacter(codepointSequence) : null;
 }
 
 function buildUnicodeMap(

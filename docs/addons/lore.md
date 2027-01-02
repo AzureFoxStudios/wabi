@@ -942,7 +942,7 @@ recorded in `LoreRepo.imported_from` (test: `core/addons/lore/backend/src/lib.rs
 
 ### 14.4a Git backup
 
-*Built 27 December 2026 on `local/owner-requests`; not in `main`, not live.*
+*Built 27 December 2026; in `main` and live.*
 
 A project keeps a second copy of its files in a Git repository elsewhere, so that a problem with Lore costs nothing. The owner of the server sets it up in the project's Settings: the https address and an access token of that site.
 

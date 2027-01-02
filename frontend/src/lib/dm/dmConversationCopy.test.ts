@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { addMessages, init } from 'svelte-i18n';
+import { addMessages, init, locale } from 'svelte-i18n';
 import type { E2eeRoomStatus } from '../e2ee';
 import en from '../i18n/locales/en.json';
+import es from '../i18n/locales/es.json';
 import { privacyWords } from '../privacy/privacyState';
+import { activeServerUrl } from '../serverUrl';
 import {
 	conversationMatches,
 	dmCallStartError,
@@ -19,6 +21,7 @@ import {
 
 addMessages('en', en as never);
 init({ fallbackLocale: 'en', initialLocale: 'en' });
+activeServerUrl.set('https://one.example');
 
 function status(overrides: Partial<E2eeRoomStatus> = {}): E2eeRoomStatus {
 	return {
@@ -65,6 +68,25 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 		expect(gate?.actions.map((action) => action.id)).toEqual(['check', 'server-readable']);
 		expect(dmSendGate(status({ pendingDefault: true, missingUserIds: [] }))?.detail).toContain('Encryption is starting');
 		expect(dmSendGate(status({ pendingDefault: true, missingUserIds: [9] }))?.detail).toBe('Waiting for participant devices.');
+	});
+
+	test('on a server without https it adds that a browser there never gets a key, and what does', () => {
+		activeServerUrl.set('http://192.168.1.5:3001');
+		try {
+			expect(dmSendGate(status({ pendingDefault: true, missingUserIds: [2] }), 'Mia')?.detail).toBe('Waiting for Mia. A browser whose address starts with http never gets a key: that takes https, or the Wabi app on a computer.');
+			// Nobody is waited for: nothing to add.
+			expect(dmSendGate(status({ pendingDefault: true }))?.detail).not.toContain('http');
+		} finally { activeServerUrl.set('https://one.example'); }
+	});
+
+	test('every paused row speaks the language of the app', () => {
+		addMessages('es', es as never);
+		locale.set('es');
+		try {
+			const rows = [status({ pendingDefault: true, missingUserIds: [2] }), status({ enabled: true, needsRekey: true }), status({ serverReadableSelected: true }), null].map((room) => dmSendGate(room, 'Mia'));
+			expect(rows.map((row) => row?.title)).toEqual(['Cifrado pendiente', 'Hay que actualizar las claves de cifrado', 'Legible por el servidor', 'Comprobando la privacidad…']);
+			expect(JSON.stringify(rows)).not.toMatch(/\b(the|devices?|Waiting|Check|Send|encryption)\b/);
+		} finally { locale.set('en'); }
 	});
 
 	test("another member's server-readable choice needs this member's own confirmation", () => {
@@ -190,12 +212,22 @@ describe('dmEncryptionError: plain words, never the raw message', () => {
 });
 
 describe('message lifetime', () => {
-	test('null and forever read as kept until deleted; a missing value is the DM default', () => {
+	test('null and forever read as kept until deleted; a day has one name', () => {
 		expect(dmRetentionChoice({ autoDeleteAfter: null })).toBe(DM_RETENTION_FOREVER);
 		expect(dmRetentionChoice({ autoDeleteAfter: 'forever' })).toBe(DM_RETENTION_FOREVER);
 		expect(dmRetentionChoice({ autoDeleteAfter: '7d' })).toBe('7d');
-		expect(dmRetentionChoice({})).toBe('24h');
-		expect(dmRetentionChoice(null)).toBe('24h');
+		expect(dmRetentionChoice({ autoDeleteAfter: '1d' })).toBe('24h');
+	});
+
+	test('a server that does not say it gets no time put in its mouth', () => {
+		for (const chat of [{}, null, undefined, { autoDeleteAfter: undefined }, { autoDeleteAfter: '' }, { autoDeleteAfter: 'soon' }]) {
+			const choice = dmRetentionChoice(chat);
+			expect(choice).toBeNull();
+			// The menu opens and says what it is for. No row is ticked, "until someone deletes them" least of all.
+			expect(dmRetentionOptions().filter((option) => option.value === choice)).toEqual([]);
+			expect(dmRetentionPhrase(choice)).toBe('Message lifetime');
+			expect(dmRetentionControlLabel(choice)).toBe('Message lifetime. Change how long new messages are kept');
+		}
 	});
 
 	test('the choices keep every preset and are sentence-case menu rows', () => {
@@ -224,6 +256,7 @@ describe('message lifetime', () => {
 		const says = (id: string, options?: { values?: Record<string, unknown> }) => `${id}(${Object.values(options?.values ?? {}).join()})`;
 		expect(dmRetentionPhrase('24h', says)).toBe('privacy.retention.kept_for(privacy.duration.hour_many(24))');
 		expect(dmRetentionControlLabel(DM_RETENTION_FOREVER, says)).toBe('dmconv.change_kept(privacy.retention.forever())');
+		expect(dmRetentionControlLabel(null, says)).toBe('dmconv.change_kept(chset.lifetime_label())');
 		for (const option of dmRetentionOptions(says)) expect(option.label).toMatch(/^privacy\./);
 	});
 });
