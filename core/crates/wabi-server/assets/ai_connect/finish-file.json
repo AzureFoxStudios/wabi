@@ -1,0 +1,24 @@
+{
+  "name": "finish_file",
+  "description": "Step 2 for a file that a wiki page, a forum post or a review shows: keep a file of prepare_file in this room, once all its bytes were sent. The answer has markdown: put it on a line of its own in the text for create_wiki, update_wiki, create_thread or post_in_thread. For ask_for_review, fileUrl is the link of a thing to look at. People see the file only where you put it. Not idempotent: each file is finished once.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "uploadId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[a-zA-Z0-9_-]+$"
+      }
+    },
+    "required": [
+      "uploadId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+  }
+}

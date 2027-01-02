@@ -303,6 +303,50 @@ try {
 	await card.getByText('No AI app is connected yet').waitFor();
 	ok('the member signs the app out, and it can do nothing any more');
 
+	// ── A small model on a computer at home ─────────────────────────────────
+	await card.getByRole('button', { name: 'Another app', exact: true }).click();
+	await card.getByRole('button', { name: 'Show the address' }).click();
+	const anyApp = card.getByLabel('Address for Another app');
+	await anyApp.waitFor();
+	const usual = await anyApp.inputValue();
+	const small = card.getByRole('checkbox', { name: 'For a small model that runs on a computer at home' });
+	await small.check();
+	assert.equal(await anyApp.inputValue(), `${usual}?short`);
+	await everywhere(page, '7-small-model');
+	const home = new AiAppClient(await anyApp.inputValue());
+	const back = await done(api(`/ai-connections/${usual.split('/').pop()}/allow`, { token: hana.token, headers: { 'X-Stepup-Token': await api.stepup(hana.token) }, body: Object.fromEntries(new URL(await home.start()).searchParams) }), 'the small model signs in');
+	await home.finish(back.returnUrl);
+	assert.deepEqual((await home.rpc('tools/list')).result.tools.map((tool) => tool.name), ['look_up', 'cards', 'decisions', 'wiki', 'chat', 'new_card', 'set_status', 'say']);
+	const read = (await home.rpc('tools/call', { name: 'chat', arguments: { room: 'beans' } })).result;
+	assert.ok(!read.isError && /: @wren_fixture /.test(read.content[0].text), JSON.stringify(read));
+	assert.equal((await home.rpc('tools/call', { name: 'chat', arguments: { room: 'attic' } })).result.content[0].text, 'There is no chat room called "attic". There are: "beans".');
+	await small.uncheck();
+	assert.equal(await anyApp.inputValue(), usual);
+
+	// The list as it reads after the server got another address. (A member connects six times a minute at
+	// most, and this check needs them all; that the old address ends is in member_ai_sign_in_contract.rs.)
+	const list = '**/api/bot/member-ai/connections?*';
+	await page.route(list, async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, body: (await response.text()).replaceAll(server.origin, 'https://old.example') });
+	});
+	await check();
+	await card.getByText(/^Another app: connected since .+ · at old\.example$/).waitFor();
+	await card.getByText(`This address was made at old.example, and you are at ${new URL(server.origin).host}.`).waitFor();
+	assert.equal(await anyApp.isVisible(), false, 'the old address is not the one to copy now');
+	await everywhere(page, '7-old-address');
+	await page.unroute(list);
+	await card.getByRole('button', { name: 'Make a new address here' }).click();
+	await card.getByText('old.example').first().waitFor({ state: 'detached' });
+	assert.equal(await anyApp.inputValue(), usual);
+	ok('an address from before the server moved is said, and the new one is one button away');
+	await check();
+	await card.getByRole('button', { name: /^Sign .+ out$/ }).click();
+	await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await card.getByText('No AI app is connected yet').waitFor();
+	assert.ok((await home.rpc('tools/list')).status >= 400, 'its sign-in is over as well');
+	ok('a small model gets an address of its own kind: eight tools, and rooms by their names');
+
 	// ── Their own computer, without asking again ────────────────────────────
 	await mine.getByRole('button', { name: 'Connect my computer' }).click();
 	const computer = mine.locator('.ai').nth(1);
