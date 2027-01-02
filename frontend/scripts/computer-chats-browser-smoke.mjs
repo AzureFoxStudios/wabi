@@ -264,7 +264,7 @@ try {
 	// The list and the chat don't fit beside each other: one at a time, and there is a way back.
 	const roomy = page.viewportSize(), back = text(page).getByRole('button', { name: 'Back to the chats' });
 	assert.equal(await back.isVisible(), false, 'the list is beside it');
-	await page.setViewportSize({ width: 920, height: roomy.height });
+	await page.setViewportSize({ width: 1030, height: roomy.height });
 	await back.waitFor();
 	assert.equal(await list(page).isVisible(), false);
 	await back.click();
