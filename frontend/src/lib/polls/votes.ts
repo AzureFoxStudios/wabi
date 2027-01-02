@@ -15,10 +15,10 @@ import { connected, getSocket } from '$lib/socketConnection';
 import { showToast } from '$lib/toast';
 import { getCurrentReactionIdentityIds } from '$lib/userLookupStore';
 import { getWabiDB } from '$lib/wabidb';
-import { hasEnded, isPollVote, pollIn, type Poll } from './block';
+import { hasEnded, isPollVote, pollIn, voteIndex, type Poll } from './block';
 import { afterPress, signsOf, voteId, votesOf, type Wanted } from './count';
 
-/** In milliseconds: how long a vote may stay without an answer on a line that stands, and how long the queue has for what waited in it. */
+/** In milliseconds: how long a vote may stay without an answer on a line that stands, and how long the queue has for what waited in it, and a sign to arrive that nobody here sees any more. */
 export const votePatience = { answer: 30_000, queue: 5_000, look: 1_000 };
 
 interface Vote {
@@ -29,6 +29,8 @@ interface Vote {
 	out: Map<string, { add: boolean; line: string; at: number }>;
 	/** Without a line it lies in the queue of this device, and that one sends it: until this moment, once the line is back. */
 	queued: number | null;
+	/** Something went out over a line that is gone. Whether it arrived is seen once the next one has told. */
+	unsure: boolean;
 }
 const votes = new Map<string, Vote>();
 
@@ -61,19 +63,30 @@ function forget({ messageId }: Vote): void {
 	if (!votes.size) stop();
 }
 
+/** The view that held the message has closed, so nobody here sees any more what arrives. A sign on its way that was pressed away again is taken back once it must be there. */
+function leave(vote: Vote): void {
+	forget(vote);
+	const { channelId, messageId, want, out } = vote;
+	const wrong = [...out].filter(([id, { add }]) => want.get(voteIndex(id) ?? -1) !== add);
+	if (wrong.length) setTimeout(() => { for (const [id, { add }] of wrong) void (add ? removeReaction : addReaction)(channelId, messageId, id); }, votePatience.queue);
+}
+
 /** Looks at what the server has by now, and sends what is missing. */
 function goOn(vote: Vote): void {
 	const there = pollAt(vote.channelId, vote.messageId);
-	if (!there) return forget(vote);
+	if (!there) return leave(vote);
 	const line = lineNow();
 	const mine = new Set([...signsOf(there.row.reactions, me()).values()].flat());
 	for (const [id, { add, line: over, at }] of vote.out) {
-		if (mine.has(id) === add || over !== line) vote.out.delete(id);
+		const lost = over !== line;
+		if (mine.has(id) === add || lost) {
+			vote.out.delete(id);
+			vote.unsure ||= lost && mine.has(id) !== add;
 		// Nobody says why: the card shows again what the server has.
-		else if (Date.now() - at > votePatience.answer) return forget(vote);
+		} else if (Date.now() - at > votePatience.answer) return forget(vote);
 	}
 	const todo = missing(vote, there.row);
-	if (!todo.length && !vote.out.size) return forget(vote);
+	if (!todo.length && !vote.out.size && !vote.unsure) return forget(vote);
 	if (hasEnded(there.poll)) {
 		if (todo.length) showToast(get(_)('poll.over'), 'info');
 		return forget(vote);
@@ -84,6 +97,8 @@ function goOn(vote: Vote): void {
 		if (Date.now() < vote.queued) return;
 		vote.queued = null;
 	}
+	vote.unsure = false;
+	if (!todo.length && !vote.out.size) return forget(vote);
 	for (const { id, add } of todo) {
 		if (vote.out.has(id)) continue;
 		vote.out.set(id, { add, line, at: Date.now() });
@@ -144,7 +159,7 @@ export function pressVote(channelId: string, messageId: string, index: number): 
 	const had = votes.get(messageId);
 	const signs = signsOf(there.row.reactions, me());
 	const next = afterPress(there.poll, votesOf(signs, had?.want), index);
-	const vote: Vote = had ?? { channelId, messageId, want: new Map(), out: new Map(), queued: null };
+	const vote: Vote = had ?? { channelId, messageId, want: new Map(), out: new Map(), queued: null, unsure: false };
 	for (const one of new Set([...signs.keys(), ...vote.want.keys(), ...next])) vote.want.set(one, next.includes(one));
 	votes.set(messageId, vote);
 	publish();

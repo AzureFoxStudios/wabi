@@ -133,6 +133,25 @@ test('the line drops while a vote is on its way: it goes out again', async () =>
 	expect(there()).toEqual([3]);
 });
 
+test('taken back while nobody knew whether it had arrived: when it did, it goes', async () => {
+	Object.assign(votePatience, { look: 2, queue: 20 });
+	await openPage([asked()]);
+	press(3);
+	await lose();
+	press(3);
+	expect(marked()).toEqual([]);
+	await until(() => kept().length === 0);
+	const line = await back();
+	// The room comes with the vote that had arrived after all.
+	line.receive('channel-messages', { channelId: 'hall', messages: [asked([3])] });
+	await until(() => went(line).length > 0);
+	settles(line);
+	expect(went(line)).toEqual(['-3']);
+	expect([there(), marked()]).toEqual([[], []]);
+	await until(() => !get(openVotes).m1);
+	expect(get(openVotes)).toEqual({});
+});
+
 test('the server refuses: the card shows again what the server has', async () => {
 	const line = await openPage([asked([2])]);
 	press(3);
@@ -187,6 +206,21 @@ test('a poll far back is only in the view that has read back, and its votes coun
 	const old = get(channelMessages)[key][0];
 	expect([...signsOf(old.reactions, PEOPLE).keys()]).toEqual([2]);
 	closeRun(key);
+});
+
+test('two quick presses far back, and away before the answer: the first one does not stay', async () => {
+	votePatience.queue = 10;
+	const line = await openPage();
+	const key = historyRun('hall');
+	openRun(key);
+	channelMessages.set({ hall: [mine('m9', 'the latest')], [key]: [asked()] });
+	press(1);
+	press(3);
+	closeRun(key);
+	channelMessages.update(({ [key]: _gone, ...rest }) => rest);
+	expect(get(openVotes)).toEqual({});
+	await until(() => went(line).length > 2);
+	expect(went(line)).toEqual(['+1', '+3', '-1']);
 });
 
 test('what is no vote goes nowhere: no such answer, no poll, no message', async () => {
