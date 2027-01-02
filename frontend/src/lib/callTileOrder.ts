@@ -3,7 +3,7 @@
  * where, who traded places, and who stands behind "+3". No browser and no clock in here, and no names: only the ids
  * of tiles (`callTileId` in callRenderModel.ts). callTilePicks.ts keeps it.
  */
-import { arrangeTiles, pickTile, PICKED_AT_MOST, type CallTile, type PlacedTile, type TileArrangement, type TileRoom } from './callTiles';
+import { arrangeTiles, personsAtMost, pickTile, PICKED_AT_MOST, type CallTile, type PlacedTile, type TileArrangement, type TileRoom } from './callTiles';
 
 /** Whoever is back within a minute lost their line and did not leave. */
 export const GONE_MS = 60_000;
@@ -76,15 +76,15 @@ const REST = '\u0000rest';
 
 /**
  * Where everybody is. All cameras and screens go into the arithmetic, but of people without a picture only as many as
- * there can be room for: with a hundred of them it would take seconds. The others stand behind "+n".
+ * can still be recognised. The others stand behind "+n", and a hundred of them cost no time.
  */
 export function arrangeCall(tiles: readonly CallTile[], memory: TileMemory, room: TileRoom, before?: TileArrangement | null): TileArrangement {
 	const seats = seated(tiles, memory.order).map((tile) => (memory.whole.includes(tile.id) ? { ...tile, whole: true } : tile));
-	const gap = room.gap ?? 8, people = seats.filter(isPerson), pictures = seats.length - people.length;
-	let places = Math.max(1, Math.floor((room.width * room.height) / ((72 + gap) * (56 + gap))) - pictures);
-	const over = people.length > places ? new Set(people.filter(({ id }) => !memory.picked.includes(id) && places-- <= 0).map(({ id }) => id)) : new Set<string>();
-	if (over.size < 2) return arrangeTiles(seats, memory.picked, room, before);
+	const small = seats.filter((tile) => isPerson(tile) && !memory.picked.includes(tile.id)), places = personsAtMost(seats, memory.picked, room);
+	if (small.length <= places) return arrangeTiles(seats, memory.picked, room, before);
 
+	// The last place is for "+n".
+	const over = new Set(small.slice(places - 1).map(({ id }) => id));
 	const was = before?.more ? { ...before, tiles: [...before.tiles, { id: REST, rank: 0, ...before.more.rect }] } : before;
 	const made = arrangeTiles([...seats.filter(({ id }) => !over.has(id)), { id: REST, kind: 'person' }], memory.picked, room, was);
 	const rest = made.tiles.find(({ id }) => id === REST);

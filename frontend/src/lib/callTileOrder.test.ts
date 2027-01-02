@@ -70,6 +70,7 @@ describe('where they are then', () => {
 			for (const { id } of [...cameras(4), ...(pick ? [{ id: pick }] : [])]) expect(ids).toContain(id);
 			expect([...ids, ...(made.more?.ids ?? [])].sort()).toEqual(tiles.map(({ id }) => id).sort());
 			expect(new Set(ids).size).toBe(ids.length);
+			for (const { id, width, height } of made.tiles) expect([id, width >= 44 && height >= 36 && width * height >= 72 * 56 * 0.7]).toEqual([id, true]);
 			for (const tile of [...made.tiles, ...(made.more ? [{ ...made.more.rect, id: '+', rank: 0 }] : [])]) expect([tile.x >= 0, tile.y >= 0, tile.x + tile.width <= small.width, tile.y + tile.height <= small.height]).toEqual([true, true, true, true]);
 		}
 		expect(arrangeCall(tiles, emptyMemory(), { width: 280, height: 360, gap: 6 }).more!.ids.length).toBeGreaterThan(50);

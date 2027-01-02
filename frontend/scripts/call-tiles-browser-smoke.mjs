@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
-const lab = await startCallLab(chromium, { mode: 'auto' });
+const lab = await startCallLab(chromium, { mode: 'auto', talk: true });
 const { step, person, ringing, state, end } = callWalk(lab, 'auto');
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -41,7 +41,7 @@ async function inSight(page, count, why, { used = 0.55, behind = 0 } = {}) {
 	assert.ok(room.y + room.height <= bar.y + 1, `the room ends above the bar, ${about}`);
 	assert.equal(seen.scrolls, false, `nothing to scroll, ${about}`);
 	for (const [i, a] of all.entries()) {
-		assert.ok(a.width >= 40 && a.height >= 40, `large enough to see, ${about}`);
+		assert.ok(a.width >= 44 && a.height >= 36, `large enough to see, ${about}`);
 		assert.ok(a.x >= room.x - 1 && a.y >= room.y - 1 && a.x + a.width <= room.x + room.width + 1 && a.y + a.height <= room.y + room.height + 1, `${a.name} is inside, ${about}`);
 		for (const b of all.slice(i + 1)) assert.ok(a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1, `${a.name} and ${b.name} do not overlap, ${about}`);
 	}
@@ -68,7 +68,10 @@ async function videosStayed(page, count) {
 		return { room: room === document.querySelector('.call-tiles'), gone: gone.length, there: videos.filter((video) => video.isConnected).length };
 	});
 	assert.deepEqual(now, { room: true, gone: 0, there: count }, 'every video is where it was');
-	await until(`all ${count} play on`, () => page.evaluate(() => { const { videos, since } = window.__watch, still = videos.filter((video, i) => video.paused || video.getVideoPlaybackQuality().totalVideoFrames <= since[i]).length; return !still || `${still} stand still`; }));
+	await until(`all ${count} play on`, () => page.evaluate(() => {
+		const { videos, since } = window.__watch, still = videos.filter((video, i) => video.paused || video.getVideoPlaybackQuality().totalVideoFrames <= since[i]);
+		return !still.length || still.map((video) => `${video.closest('.call-tile').querySelector('.press').ariaLabel}: ${video.paused ? 'paused' : 'no new picture'}, ${video.srcObject?.getVideoTracks().map(({ readyState, muted }) => `${readyState}${muted ? ', muted' : ''}`)}`);
+	}));
 }
 
 const picks = (page, ids, why) => until(`picked: ${ids.join(', ') || 'nobody'}, ${why}`, async () => {

@@ -328,6 +328,15 @@ function roomFor(tiles: readonly CallTile[], width: number, height: number, gap:
 	return { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h };
 }
 
+const bigShare = (tiles: readonly CallTile[], ranks: Map<string, number>): number =>
+	ranks.size ? (tiles.find(({ id }) => ranks.get(id) === 1)?.kind === 'screen' ? SCREENS_SHARE : PICKED_SHARE)[Math.min(3, ranks.size)] : 0;
+
+/** So many people without a picture who are not big can still be recognised, each on a tile of their own. */
+export function personsAtMost(tiles: readonly CallTile[], picked: readonly string[], { width, height, gap = 8 }: TileRoom): number {
+	const ranks = ranksOf(tiles, picked), share = tiles.some(({ id, kind }) => kind !== 'person' && !ranks.has(id)) ? PERSONS_SHARE : 1;
+	return Math.max(1, Math.floor((width * height * (1 - bigShare(tiles, ranks)) * share) / ((LEAST_WIDTH + gap) * (LEAST_HEIGHT + gap))));
+}
+
 /**
  * `tiles` in the order of their seats: who came first sits first, and whoever has no picture comes after the pictures.
  * `picked`: what this person clicked, the last one first. `before`: what is on the screen now, so that it changes as
@@ -341,7 +350,7 @@ export function arrangeTiles(tiles: readonly CallTile[], picked: readonly string
 	let seated = [...tiles.filter(({ kind }) => kind !== 'person'), ...tiles.filter(({ kind }) => kind === 'person')];
 
 	// Who finds no room any more stands behind one last tile, never somebody who is big.
-	const big = ranks.size ? (seated.find(({ id }) => ranks.get(id) === 1)?.kind === 'screen' ? SCREENS_SHARE : PICKED_SHARE)[Math.min(3, ranks.size)] : 0;
+	const big = bigShare(seated, ranks);
 	const places = Math.max(1, Math.floor(Math.min(
 		(width * height * (1 - big)) / ((LEAST_WIDTH + gap) * (LEAST_HEIGHT + gap)),
 		Math.floor((width + gap) / (LEAST_WIDTH + gap)) * Math.max(1, Math.floor((height + gap) / (LEAST_HEIGHT + gap))) - ranks.size
