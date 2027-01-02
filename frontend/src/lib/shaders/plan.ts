@@ -4,8 +4,12 @@ export interface SwitchKnob { kind: 'switch'; name: string; label?: string; type
 export interface ColorKnob { kind: 'color'; name: string; label?: string; type: string; parts: 3 | 4; start: number[] }
 export interface ChoiceKnob { kind: 'choice'; name: string; label?: string; type: string; options: { value: number; label: string }[]; start: number[] }
 /** What a picture is without one of the post: `noise` and the others are drawn here. */
-export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite';
-export interface PictureKnob { kind: 'picture'; name: string; label?: string; own: OwnPicture; clamp: boolean; sharp: boolean }
+export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite' | 'scene';
+export interface PictureKnob { kind: 'picture'; name: string; label?: string; own: OwnPicture; clamp: boolean; sharp: boolean;
+	/** A picture of the post goes here by itself. */
+	open: boolean;
+	/** It holds colours, and not heights or directions. */
+	colors: boolean }
 export type Knob = NumberKnob | SwitchKnob | ColorKnob | ChoiceKnob | PictureKnob;
 
 /** What the player feeds by itself. */
@@ -33,13 +37,22 @@ export interface ShaderPlan {
 	roomy: boolean;
 	/** The first row of a picture is the top one in Godot and the bottom one elsewhere. */
 	topDown: boolean;
+	/** For things with a front and a back, and how it is laid over them. */
+	solid: Solid | null;
+	/** Names for how far away everything is, which here is nothing but the end of the world. */
+	depth: string[];
+	/** Pictures of a kind that nobody can give: they stay empty, each under its own number. */
+	blanks: { name: string; type: string; length?: number }[];
 	/** What the file does that is not shown here. */
-	leftOut: 'light'[];
+	leftOut: ('light' | 'behind')[];
 }
+
+/** `see`: whether something shows through it. `writes`: whether it hides what comes after it. `cull`: which side is left out. */
+export interface Solid { see: boolean; writes: boolean; mix: 'mix' | 'add' | 'sub' | 'mul' | 'ready'; cull: 'back' | 'front' | 'none'; over: boolean }
 
 /** Why a file can't be played. The words for each are in the language files. */
 export interface Trouble {
-	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'three_d' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'no_drawing' | 'not_loaded' | 'too_long';
+	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'no_drawing' | 'not_loaded' | 'too_long' | 'model_unreadable' | 'model_big';
 	line?: number;
 	word?: string;
 }

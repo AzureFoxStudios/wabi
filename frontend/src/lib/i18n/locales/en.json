@@ -13949,6 +13949,17 @@
     "try_anyway": "Try anyway",
     "picture_over": "Picture",
     "without_light": "Its light() part isn't shown here.",
+    "nothing_behind": "Nothing lies behind it here, so edges where it meets other things don't show.",
+    "on": {
+      "label": "Shown on",
+      "flat": "Flat",
+      "ball": "Ball",
+      "plane": "Plane",
+      "cube": "Cube",
+      "post": "From this message",
+      "room": "From this room"
+    },
+    "turn": "Drag to turn it, or use the arrow keys",
     "picture": {
       "noise": "Noise",
       "sprite": "Little boat",
@@ -13963,7 +13974,6 @@
       "no_start": "This file draws nothing by itself",
       "other_file": "It needs another file that isn't here",
       "passes": "It draws in several rounds. Wabi can't play that yet",
-      "three_d": "It's made for 3D things. Wabi can't play that yet",
       "other_kind": "Wabi can't play this kind of shader yet",
       "corners_only": "It only moves corners and paints nothing",
       "unknown_word": "Wabi doesn't know the word {word}",
@@ -13972,7 +13982,9 @@
       "heavy": "This one is too heavy for your computer",
       "no_drawing": "Your browser can't play shaders",
       "not_loaded": "The file didn't load",
-      "too_long": "This file is too long for a shader"
+      "too_long": "This file is too long for a shader",
+      "model_unreadable": "Wabi can't read this model",
+      "model_big": "This model is too big to play a shader on"
     },
     "opens": "Shader, plays when you open it",
     "say": "Say what you think of this shader."

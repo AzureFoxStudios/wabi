@@ -8,6 +8,9 @@ export function shaderExtension(name: string | null | undefined): string | null 
 
 export const isShaderFile = (name: string | null | undefined): boolean => shaderExtension(name) !== null;
 
+/** A file beside a shader: a picture it can paint with, or a model it can lie on. */
+export interface Beside { src: string; name: string }
+
 /** What a knob stands at: numbers, a switch as 0 or 1. Pictures are kept apart. */
 export type KnobValues = Record<string, number[]>;
 /** A knob may be called `constructor`, which every object has something for. */

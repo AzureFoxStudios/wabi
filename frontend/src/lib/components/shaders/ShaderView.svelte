@@ -1,5 +1,6 @@
 <!--
 	A shader that somebody posted: it plays after one press, with a slider for everything its maker left open.
+	It can lie on a ball, a plane, a cube or a model of the same message or room, and that is turned by hand.
 	What is turned here is only for the one who turns it. Reading and drawing load with the press.
 -->
 <script lang="ts">
@@ -9,17 +10,25 @@
 	import { toast } from '$lib/toast';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import Icon from '../ui/Icon.svelte';
+	import Select from '../ui/Select.svelte';
 	import ShaderKnobs from './ShaderKnobs.svelte';
 	import { knobLabel, valuesAsText } from '$lib/shaders/knobWords';
 	import type { Trouble, ShaderPlan } from '$lib/shaders/plan';
-	import type { KnobValues } from '$lib/shaders/shaderFile';
+	import type { Beside, KnobValues } from '$lib/shaders/shaderFile';
 	import type { ShaderPlayer } from '$lib/shaders/shaderPlayer';
+	import { OWN_THINGS, type Mesh, type OwnThing } from '$lib/shaders/things';
+	import type { Look } from '$lib/shaders/thingStage';
 
 	interface Props {
 		src: string;
 		name: string;
 		/** Pictures of the same post: the first one goes where the shader wants one. */
-		pictures?: { src: string; name: string }[];
+		pictures?: Beside[];
+		/** Models of the same post, and how to find those of the room. Both only to pick from: none is fetched before. */
+		models?: Beside[];
+		roomModels?: (used: string) => Beside[];
+		/** What it lies on: `flat`, one of ours, or the address of a model. */
+		on?: string;
 		/** Fills what it is in, with the sliders beside it. */
 		big?: boolean;
 		/** Plays at once: only after a press that asked for it. */
@@ -27,7 +36,7 @@
 		values?: KnobValues;
 		onbig?: () => void;
 	}
-	let { src, name, pictures = [], big = false, now = false, values = $bindable({}), onbig }: Props = $props();
+	let { src, name, pictures = [], models = [], roomModels = () => [], big = false, now = false, values = $bindable({}), on = $bindable(''), onbig }: Props = $props();
 
 	type Stage = 'off' | 'coming' | 'on' | 'failed';
 	let stage = $state<Stage>('off');
@@ -46,6 +55,13 @@
 	let box = $state<HTMLElement>();
 	let lines = $state<HTMLElement>();
 	let player: ShaderPlayer | null = null;
+	const inRoom = $derived(plan ? roomModels(on) : []);
+	/** What is drawn now lies on this. */
+	let shows = $state('');
+	let mesh: { of: string; is: Mesh } | null = null;
+	/** Where it is looked at from, as long as it lies on the same thing. */
+	let look: Look | null = null, looked = '';
+	let coming: AbortController | null = null;
 	let gone = false;
 	let seen = true;
 
@@ -54,6 +70,13 @@
 	const shown = $derived(big || all ? open : open.slice(0, FEW));
 	const turned = $derived(Object.keys(values).length > 0 || picked.size > 0);
 	const choices = $derived(pictures.map((one, at) => ({ value: `post:${at}`, label: one.name })));
+	const things = $derived(!plan ? [] : [
+		...(plan.solid ? [] : [{ value: 'flat', label: $_('shader.on.flat') }]),
+		...OWN_THINGS.map((value) => ({ value, label: $_(`shader.on.${value}`) })),
+		...models.map(({ src: value, name: label }) => ({ value, label, group: $_('shader.on.post') })),
+		...inRoom.map(({ src: value, name: label }) => ({ value, label, group: $_('shader.on.room') }))
+	]);
+	const thing = $derived(plan !== null && on !== 'flat' && on !== '');
 	const split = $derived.by(() => {
 		const line = trouble?.line;
 		const rows = text.replace(/\n$/, '').split('\n');
@@ -87,6 +110,11 @@
 				plan = reading.plan;
 				shape = plan.wide ? 16 / 9 : 1;
 			}
+			if (!on || (on === 'flat' && plan.solid)) on = home(plan);
+			const place = shows = on, lies = place === 'flat' ? null : await meshOf(play, place);
+			if (late()) return;
+			if (lies) shape = 4 / 3;
+			if (looked !== place) { look = null; looked = place; }
 			await tick();
 			if (late() || !canvas) return;
 			const chosen = plan;
@@ -94,6 +122,7 @@
 				room: () => (box?.clientWidth ?? 480) * Math.min(2, devicePixelRatio || 1),
 				most: big ? 1920 : 960,
 				frames: 60,
+				thing: lies && box ? { mesh: lies, look: look ??= play.firstLook(place === 'plane'), ground: play.colorParts(getComputedStyle(box).backgroundColor) } : undefined,
 				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) fail(what); },
 				onshown: () => { play.tooHeavy.delete(src); if (!late()) { stage = 'on'; still = null; } },
 				onstopped: (last) => { if (!late()) { still = last; stage = 'off'; moving = false; player = null; } }
@@ -109,8 +138,66 @@
 			see();
 		} catch (error) {
 			console.warn('[shader] not loaded', error);
-			if (!late()) fail({ why: 'not_loaded' });
+			if (!late()) fail({ why: (error as { why?: Trouble['why'] } | null)?.why ?? 'not_loaded' });
 		}
+	}
+	/** Files with these in their names are made to lie. */
+	const LYING = /water|ocean|sea(?![a-z])|wave|pond|pool|puddle|lake|river|grass|meadow|terrain|ground|floor|road|sand|snow|carpet|agua|hierba/i;
+	const home = (of: ShaderPlan) => (!of.solid ? 'flat' : LYING.test(name) ? 'plane' : 'ball');
+	const isOwn = (place: string) => (OWN_THINGS as readonly string[]).includes(place);
+	const modelAt = (place: string) => [...models, ...inRoom].find((one) => one.src === place);
+	// A model that got covered or went away is neither named nor shown any longer.
+	$effect(() => {
+		if (!plan || !shows || shows === 'flat' || isOwn(shows) || modelAt(shows)) return;
+		const place = home(plan);
+		untrack(() => {
+			shows = '';
+			if (stage === 'on' || stage === 'coming') return void lay(place);
+			on = place;
+			still = null;
+		});
+	});
+	async function meshOf(play: typeof import('$lib/shaders/play'), place: string): Promise<Mesh> {
+		if (mesh?.of === place) return mesh.is;
+		if (isOwn(place)) return (mesh = { of: place, is: play.ownMesh(place as OwnThing) }).is;
+		const model = modelAt(place), { signal } = coming = new AbortController();
+		if (!model) throw new Error('that model is not here any more');
+		const is = await (await import('$lib/shaders/modelThing')).modelMesh(model.src, model.name, signal);
+		// Somebody picked another one meanwhile.
+		signal.throwIfAborted();
+		mesh = { of: place, is };
+		return is;
+	}
+	/** Another thing needs another start: how it is drawn is settled then. */
+	async function lay(place: string) {
+		const before = on;
+		++run;
+		coming?.abort();
+		player?.stop();
+		player = null;
+		still = null;
+		stage = 'off';
+		on = place;
+		if (place === 'flat' || isOwn(place)) return start();
+		// A model that does not come takes nothing away: it goes on with what was there.
+		stage = 'coming';
+		const mine = run;
+		try {
+			await meshOf(await import('$lib/shaders/play'), place);
+		} catch (error) {
+			if (gone || mine !== run) return;
+			console.warn('[shader] no model', error);
+			toast($_(`shader.trouble.${(error as { why?: string }).why ?? 'not_loaded'}`), { tone: 'error' });
+			on = before;
+		}
+		if (gone || mine !== run) return;
+		stage = 'off';
+		await start();
+	}
+	/** The big one plays instead, so this one stops coming. */
+	function grow() {
+		if (stage === 'coming') { ++run; coming?.abort(); player?.stop(); player = null; stage = 'off'; }
+		onbig?.();
 	}
 	const calm = () => $accessibilityReducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -122,7 +209,7 @@
 		for (const knob of places) {
 			const own = picked.get(knob.name);
 			if (own) out.push([knob.name, own]);
-			else if (next < pictures.length && knob.own === 'noise' && !/noise|ruido|perlin|dissolve|mask|flow/i.test(knob.name)) out.push([knob.name, `post:${next++}`]);
+			else if (next < pictures.length && knob.kind === 'picture' && knob.open && !/noise|ruido|perlin|dissolve|mask|flow/i.test(knob.name)) out.push([knob.name, `post:${next++}`]);
 		}
 		return out;
 	}
@@ -155,8 +242,40 @@
 		if (moving) player?.play(); else player?.pause();
 	}
 	const see = () => player?.rest(!seen || document.hidden);
+	/** Fingers and the mouse button that hold the thing, and where they were. */
+	const held = new Map<number, { x: number; y: number }>();
+	function hold(event: PointerEvent) {
+		if (!thing || stage !== 'on' || event.button !== 0 || (event.target as Element).closest('button')) return;
+		held.set(event.pointerId, { x: event.clientX, y: event.clientY });
+		box?.setPointerCapture(event.pointerId);
+	}
+	function drag(event: PointerEvent) {
+		const from = held.get(event.pointerId);
+		if (!from || !player || !box) return;
+		const to = { x: event.clientX, y: event.clientY }, [other] = [...held].filter(([id]) => id !== event.pointerId).map(([, place]) => place);
+		if (other && big) player.near(Math.hypot(to.x - other.x, to.y - other.y) / Math.max(1, Math.hypot(from.x - other.x, from.y - other.y)));
+		else if (!other) player.turn(((to.x - from.x) / box.clientWidth) * Math.PI, ((to.y - from.y) / box.clientHeight) * Math.PI);
+		held.set(event.pointerId, to);
+		look = player.look;
+	}
+	const TURNS: Record<string, [number, number]> = { ArrowLeft: [0.15, 0], ArrowRight: [-0.15, 0], ArrowUp: [0, 0.15], ArrowDown: [0, -0.15] };
+	function keys(event: KeyboardEvent) {
+		if (!thing || !player || event.target !== box || event.ctrlKey || event.metaKey || event.altKey) return;
+		const turned = TURNS[event.key];
+		if (turned) player.turn(...turned); else if (event.key === '+' || event.key === '=') player.near(1.15); else if (event.key === '-') player.near(1 / 1.15); else return;
+		event.preventDefault();
+		look = player.look;
+	}
+	/** In the chat the wheel moves the chat. */
+	function wheel(event: WheelEvent) {
+		if (!thing || !big || !player) return;
+		event.preventDefault();
+		player.near(Math.exp(-event.deltaY * (event.deltaMode ? 0.05 : 0.0015)));
+		look = player.look;
+	}
 	function point(event: PointerEvent, pressed: boolean) {
-		if (!canvas || !player) return;
+		drag(event);
+		if (!canvas || !player || thing) return;
 		const at = canvas.getBoundingClientRect();
 		player.point((event.clientX - at.left) / at.width, 1 - (event.clientY - at.top) / at.height, pressed);
 	}
@@ -170,14 +289,16 @@
 		return () => { watch.disconnect(); document.removeEventListener('visibilitychange', see); };
 	});
 	$effect(() => { if (now) untrack(() => void start(true)); });
-	onDestroy(() => { gone = true; player?.stop(); });
+	onDestroy(() => { gone = true; coming?.abort(); player?.stop(); });
 	const keep = (node: HTMLElement, picture: HTMLCanvasElement) => { node.replaceChildren(picture); };
 </script>
 
 <div class="shader" class:shader--big={big} class:shader--plain={!open.length} style="--shape: {shape}">
-	<!-- svelte-ignore a11y_no_static_element_interactions (the pointer moves what is drawn; everything that does something is a button below) -->
-	<div class="stage" class:stage--failed={stage === 'failed'} bind:this={box} data-shader-stage={stage}
-		onpointermove={(event) => point(event, event.buttons > 0)} onpointerdown={(event) => point(event, event.button === 0)} onpointerup={(event) => point(event, false)}>
+	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the pointer moves what is drawn, and the arrow keys do the same) -->
+	<div class="stage" class:stage--thing={thing && stage === 'on'} class:stage--failed={stage === 'failed'} bind:this={box} data-shader-stage={stage}
+		role={thing ? 'group' : undefined} aria-label={thing ? $_('shader.turn') : undefined} tabindex={thing && stage === 'on' ? 0 : undefined} data-own-arrows={thing ? '' : undefined} title={thing && stage === 'on' ? $_('shader.turn') : undefined}
+		onkeydown={keys} onwheel={wheel} onpointercancel={(event) => held.delete(event.pointerId)}
+		onpointermove={(event) => point(event, event.buttons > 0)} onpointerdown={(event) => { hold(event); point(event, event.button === 0); }} onpointerup={(event) => { point(event, false); held.delete(event.pointerId); }}>
 		{#key run}<canvas bind:this={canvas} class:waiting={stage !== 'on'}>{name}</canvas>{/key}
 		{#if still}{#key still}<div class="still" use:keep={still}></div>{/key}{/if}
 		{#if stage === 'off'}
@@ -201,16 +322,23 @@
 				<button type="button" class="w-ibtn" disabled={!open.some((knob) => knob.kind !== 'picture')} onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
 			{/if}
 			{#if text}<button type="button" class="w-ibtn" aria-pressed={textShown} onclick={() => (textShown = !textShown)} aria-label={$_('shader.text')} title={$_('shader.text')}><Icon name="code" /></button>{/if}
-			{#if onbig}<button type="button" class="w-ibtn" onclick={onbig} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
+			{#if onbig}<button type="button" class="w-ibtn" onclick={grow} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
 		</div>
+		{#if things.length && (stage !== 'failed' || trouble?.why.startsWith('model'))}
+			<div class="on">
+				<span class="on__name">{$_('shader.on.label')}</span>
+				<Select ariaLabel={$_('shader.on.label')} options={things} value={on} onchange={(place: string) => void lay(place)} />
+			</div>
+		{/if}
 		{#if open.length && stage !== 'failed'}
 			{#if plan?.sprite && pictures.length > 1}
-				<ShaderKnobs knobs={[{ kind: 'picture', name: 'TEXTURE', label: $_('shader.picture_over'), own: 'sprite', clamp: true, sharp: false }]} {values} onturn={turn} picked={new Map([['TEXTURE', picked.get('TEXTURE') ?? 'post:0']])} pictures={choices} onpick={pick} />
+				<ShaderKnobs knobs={[{ kind: 'picture', name: 'TEXTURE', label: $_('shader.picture_over'), own: 'sprite', open: true, colors: false, clamp: true, sharp: false }]} {values} onturn={turn} picked={new Map([['TEXTURE', picked.get('TEXTURE') ?? 'post:0']])} pictures={choices} onpick={pick} />
 			{/if}
 			<ShaderKnobs knobs={shown} {values} onturn={turn} picked={new Map([...(plan ? wantedPictures(plan) : []), ...picked])} pictures={choices} onpick={pick} />
 			{#if shown.length < open.length}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (all = true)}>{$_('shader.all_knobs', { values: { count: open.length } })}</button>{/if}
 		{/if}
 		{#if plan?.leftOut.includes('light')}<p class="hint">{$_('shader.without_light')}</p>{/if}
+		{#if plan?.leftOut.includes('behind')}<p class="hint">{$_('shader.nothing_behind')}</p>{/if}
 		{#if textShown && text}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls, so the keyboard has to get there) -->
 			<div class="text" bind:this={lines} tabindex="0" data-own-arrows role="region" aria-label={$_('shader.text')}>
@@ -224,6 +352,10 @@
 <style>
 	.shader { display: grid; gap: 10px; width: 100%; max-width: 480px; min-width: 0; color: var(--w-text); }
 	.stage { position: relative; display: grid; place-items: center; overflow: hidden; width: 100%; max-height: 420px; aspect-ratio: var(--shape); margin-inline: auto; border-radius: var(--radius-md); background: var(--w-sink); touch-action: pan-y; }
+	.stage--thing { cursor: grab; }
+	.stage--thing:active { cursor: grabbing; }
+	.stage--thing:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.shader--big .stage--thing { touch-action: none; }
 	/* Words need less room than a picture. */
 	.stage--failed { min-height: 130px; aspect-ratio: auto; }
 	.stage--failed canvas { display: none; }
@@ -241,6 +373,8 @@
 	.word--failed span { color: var(--w-mute); }
 	.side { display: grid; align-content: start; gap: 10px; min-width: 0; }
 	.acts { display: flex; gap: 2px; min-height: 32px; }
+	.on { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: end; gap: 12px; }
+	.on__name { font: var(--w-t-small); }
 	.hint { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.text { display: flex; gap: 12px; overflow: auto; max-height: 260px; padding: 10px 12px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-sm); background: var(--w-sink); }
 	.text:focus-visible { outline: 2px solid var(--w-accent); }
