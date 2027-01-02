@@ -1,3 +1,4 @@
+import { CLOSED, readableText } from './components/message/spoilerClick';
 import type { WikiPage, WikiRevision } from './wikiStore';
 
 export type WikiSource = {
@@ -8,7 +9,7 @@ export type WikiSource = {
 	mentions: HTMLAnchorElement[];
 };
 
-/** Index only links people can actually use in the rendered article. No requests,
+/** Index only links people can actually use in the rendered article, so none that is still hidden. No requests,
  * previews or remote favicons. Don't let a misleading label hide the actual host. */
 export function wikiSourceUrl(raw: string): URL | null {
 	if (!/^https?:\/\//i.test(raw) || /[\s\\]/.test(raw)) return null;
@@ -32,15 +33,15 @@ export function indexWikiSources(root: HTMLElement): WikiSource[] {
 	let section = '';
 	for (const node of root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,a[href]')) {
 		if (!(node instanceof HTMLAnchorElement)) {
-			section = node.textContent?.trim() ?? '';
+			section = readableText(node).trim();
 			continue;
 		}
-		if (node.closest('code,pre') || node.querySelector('img')) continue;
+		if (node.closest(`code,pre,${CLOSED}`) || node.querySelector('img')) continue;
 		const url = wikiSourceUrl(node.getAttribute('href') ?? '');
 		if (!url) continue;
 		let entry = sources.get(url.href);
 		if (!entry) {
-			const label = node.textContent?.trim() || url.host;
+			const label = readableText(node).trim() || url.host;
 			entry = { url: url.href, host: url.host, label, section, mentions: [] };
 			sources.set(url.href, entry);
 		}

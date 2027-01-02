@@ -1,7 +1,8 @@
 import { browser } from '$app/environment';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
+import { insideRoom } from '$lib/historyRuns';
 import type { KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
@@ -260,7 +261,8 @@ function pushReaderHistory(entry: ReaderDocumentSelection): void {
 
 function openReaderSelection(next: ReaderDocumentSelection): void {
 	readerSelection.set(next);
-	pushReaderHistory(next);
+	// Said in a live room: closing it here is the end of it.
+	if (!next.post || !insideRoom(next.post.roomId)) pushReaderHistory(next);
 	mobileTabQueue.openAddonTab(READER_ADDON_ID);
 }
 
@@ -270,6 +272,11 @@ export function openReaderSurface(): void {
 
 export function clearReaderSelection(): void {
 	readerSelection.set(null);
+}
+
+/** What was said in a live room is not read on once the visit is over. */
+export function closeReaderPost(roomId: string): void {
+	if (get(readerSelection)?.post?.roomId === roomId) readerSelection.set(null);
 }
 
 export function openReaderDocument(

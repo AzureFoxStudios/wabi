@@ -192,7 +192,12 @@ export interface Channel extends Omit<ProtocolChannelView, ChannelOptionalProtoc
   threadLocked?: Exclude<ProtocolChannelView['threadLocked'], null>;
   threadAutoArchiveMinutes?: Exclude<ProtocolChannelView['threadAutoArchiveMinutes'], null>;
   threadLastActivityAt?: Exclude<ProtocolChannelView['threadLastActivityAt'], null>;
-  autoDeleteAfter?: ProtocolChannelView['autoDeleteAfter'];
+  /**
+   * How long new messages are kept: a label such as '24h', 'live', or null (also the word 'forever')
+   * when nothing is deleted by itself. Missing when the server has not said. Read it with
+   * `roomRetention` (retentionDisplay.ts), which keeps those apart.
+   */
+  autoDeleteAfter?: string | null;
   isTemporary?: Exclude<ProtocolChannelView['isTemporary'], null>;
   persistMessages?: Exclude<ProtocolChannelView['persistMessages'], null>;
   pinnedBy?: Exclude<ProtocolChannelView['pinnedBy'], null>;

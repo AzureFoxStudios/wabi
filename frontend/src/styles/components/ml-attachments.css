@@ -54,16 +54,14 @@
 	gap: 2px;
 	min-width: 0;
 }
-.file-attachment .file-name,
-.blend-file-card .file-name {
+.file-attachment .file-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font: var(--w-t-label);
 	color: var(--w-text);
 }
-.file-attachment .file-size,
-.blend-file-card .file-size {
+.file-attachment .file-size {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
@@ -137,34 +135,7 @@
 	white-space: nowrap;
 }
 
-/* .blend files: the same card with its import and download actions under it */
-.blend-file-card {
-	box-sizing: border-box;
-	max-width: 380px;
-	margin-top: 6px;
-	padding: 10px 12px 12px 14px;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-md);
-	background: var(--w-lift);
-	box-shadow: var(--w-shadow-1);
-}
-.blend-file-head {
-	display: grid;
-	grid-template-columns: 30px minmax(0, 1fr);
-	align-items: center;
-	column-gap: 14px;
-}
-.blend-file-actions,
-.blend-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin-top: 10px;
-}
-
-/* the small text actions around attachments read as kit buttons (.w-btn --sm) */
-.blend-import-btn,
-.blend-download-btn,
+/* the small text actions on a shared album read as kit buttons (.w-btn --sm) */
 .album-message-btn {
 	display: inline-flex;
 	align-items: center;
@@ -184,8 +155,6 @@
 	cursor: pointer;
 	transition: background-color var(--w-dur-1) var(--w-ease);
 }
-.blend-import-btn:hover,
-.blend-download-btn:hover,
 .album-message-btn:hover:not(:disabled) {
 	background: var(--w-raise);
 }
@@ -201,7 +170,7 @@
 	opacity: 0.45;
 	cursor: progress;
 }
-:is(.blend-import-btn, .blend-download-btn, .album-message-btn):focus-visible {
+.album-message-btn:focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 2px;
 }

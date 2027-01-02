@@ -12,6 +12,7 @@ import type { ForumTry } from './forumDraftState';
 import { RequestTimeoutError } from './apiRequest';
 import { _ } from './i18n';
 import { forumAuthors } from './forumIdentity';
+import { holdPieces, veiled } from './hiddenWords';
 import { labelsAsSaved, labelsOf, sameLabel, type ForumLabel } from './forumLabels';
 import { readForumExtras, type ForumExtras } from './forumExtras';
 
@@ -166,14 +167,17 @@ export function createForumWorkspace() {
 	// not in chat messages — the API payloads accept only body/title/tags/category.
 	// Images uploaded via the chat resumable path persist as `![name](url)` markdown
 	// appended to `body`; these helpers build and parse that markdown client-side.
-	const FORUM_IMAGE_MARKDOWN_RE = /!\[([^\]\n]*)\]\(([^)\s]+)\)/g;
+	// A link is matched with all of its words, without a second part: a picture in them stays where it is.
+	const FORUM_IMAGE_MARKDOWN_RE = /\[(?:[^\[\]\n]|!\[[^\]\n]*\]\([^)\s]+\))*\]\([^)\s]+\)|!\[([^\]\n]*)\]\(([^)\s]+)\)/g;
 
+	/** A picture between ||marks|| is not among them: it stays in the text, under its cover. */
 	function extractForumAttachments(body: string): ForumAttachment[] {
 		const out: ForumAttachment[] = [];
 		if (!body) return out;
+		const open = veiled(body);
 		FORUM_IMAGE_MARKDOWN_RE.lastIndex = 0;
 		let match: RegExpExecArray | null;
-		while ((match = FORUM_IMAGE_MARKDOWN_RE.exec(body)) !== null) {
+		while ((match = FORUM_IMAGE_MARKDOWN_RE.exec(open)) !== null) {
 			const name = match[1] || 'image';
 			const url = match[2];
 			if (url && !out.some((a) => a.url === url)) {
@@ -188,10 +192,11 @@ export function createForumWorkspace() {
 		// Global regexes carry lastIndex between calls — reset before use or
 		// alternating calls skip matches (images silently vanish on refresh).
 		FORUM_IMAGE_MARKDOWN_RE.lastIndex = 0;
-		return body
-			.replace(FORUM_IMAGE_MARKDOWN_RE, '')
+		const { held, whole } = holdPieces(body);
+		return whole(held
+			.replace(FORUM_IMAGE_MARKDOWN_RE, (found: string, _name?: string, url?: string) => (url === undefined ? found : ''))
 			.replace(/\n{3,}/g, '\n\n')
-			.trim();
+			.trim());
 	}
 
 	function resolveForumFileUrl(url: string): string {

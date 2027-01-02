@@ -3,14 +3,13 @@
 //
 // A formula is an element of its own, because the text around it reaches the page as a string, in seven places: it
 // draws itself wherever it turns up, and no place has to ask whether KaTeX has arrived meanwhile.
-import { withoutNotice } from './failedScreenLoad';
+import { askUntilThere, once, scriptLater } from './loadLater';
 import { escapeHtml as escape, putIntoHtml } from './putIntoHtml';
 import formulaStyles from 'katex/dist/katex.min.css?url';
 import './formulas.css';
 
 type Katex = Pick<typeof import('katex').default, 'renderToString'>;
 
-const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 60_000];
 const DRAWN_LIMIT = 500;
 
 /** What stands in the text. It goes in after the sanitizer, which takes this element out of anything a person wrote. */
@@ -20,12 +19,12 @@ export const formulaHtml = (tex: string, displayMode: boolean): string =>
 /** `token` holds its place while the text is worked on, `source` is how it was written, with its signs. */
 export type Formula = { token: string; tex: string; displayMode: boolean; source: string };
 
-/** Puts the formulas where their tokens stand. In the address or the title of a link one goes back to what was written. */
-export function placeFormulas(html: string, formulas: Formula[]): string {
+/** Puts the formulas where their tokens stand, which `tokens` finds. In the address or the title of a link one goes back to what was written. */
+export function placeFormulas(html: string, formulas: Formula[], tokens: RegExp): string {
 	if (!formulas.length) return html;
 	const known = new Map(formulas.map((formula) => [formula.token, formula]));
 	const put = (as: (formula: Formula) => string) => (token: string) => { const formula = known.get(token); return formula ? as(formula) : token; };
-	return putIntoHtml(html, /WABIMATH\d+X/g, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
+	return putIntoHtml(html, tokens, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
 }
 
 export function drawFormula(katex: Katex, tex: string, displayMode: boolean): string {
@@ -36,47 +35,11 @@ export function drawFormula(katex: Katex, tex: string, displayMode: boolean): st
 	}
 }
 
-/** The words of an element, each formula as it was written: the same before and after it is drawn. */
-export function writtenText(element: Element): string {
-	const formulas = element.querySelectorAll<HTMLElement & { tex?: string | null }>('wabi-math');
-	if (!formulas.length) return element.textContent ?? '';
-	const copy = element.cloneNode(true) as Element;
-	copy.querySelectorAll('wabi-math').forEach((one, index) => { one.textContent = formulas[index].tex ?? formulas[index].textContent; });
-	return copy.textContent ?? '';
-}
-
-/** Asks until it is there, or until nobody wants it any more: then the answer is null. */
-export async function askUntilThere<T>(ask: () => Promise<T>, wanted: () => boolean, pause: (ms: number) => Promise<void>): Promise<T | null> {
-	for (let tries = 0; wanted(); tries++) {
-		try { return await ask(); } catch { await pause(AGAIN_AFTER_MS[Math.min(tries, AGAIN_AFTER_MS.length - 1)]); }
-	}
-	return null;
-}
-
-/** What is there, or on its way, is not fetched a second time. Only what failed is. */
-export function once<T>(ask: () => Promise<T>): () => Promise<T> {
-	let got: Promise<T> | null = null;
-	return () => (got ??= ask().catch((error) => { got = null; throw error; }));
-}
-
-const askForKatex = () => import('katex');
-/** The address a build gave the file that such a line loads: it stands in the line itself. */
-export function addressIn(line: string, from: string): string | null {
-	const address = /\bimport\(\s*["'`]([^"'`]+)["'`]/.exec(line)?.[1];
-	return address ? new URL(address, from).href : null;
-}
 /** In a file of the build the exports have other names. */
 export const katexIn = (file: Record<string, unknown>): Katex | undefined =>
 	[file, ...Object.values(file)].find((one): one is Katex => typeof (one as Katex | null)?.renderToString === 'function');
 
-let scriptTries = 0;
-const getScript = once(async () => {
-	const address = addressIn(String(askForKatex), import.meta.url);
-	// The app asks for a reload when a part of it is missing (failedScreenLoad.ts). Not for a formula: it can be read,
-	// and it is asked for again. Chrome never asks a second time for the address of a script it could not load.
-	const file = await withoutNotice<Record<string, unknown>>(() =>
-		scriptTries++ && address ? import(/* @vite-ignore */ `${address}${address.includes('?') ? '&' : '?'}again=${scriptTries}`) : askForKatex()
-	);
+const getScript = scriptLater(() => import('katex'), import.meta.url, (file) => {
 	const katex = katexIn(file);
 	if (!katex) throw new Error('The script of the formulas holds no KaTeX');
 	return katex;
@@ -100,15 +63,7 @@ const drawn = new Map<string, string>();
 async function getKatex(): Promise<void> {
 	if (asking) return;
 	asking = true;
-	const arrived = await askUntilThere(
-		async () => (await Promise.all([getScript(), getStyles()]))[0],
-		() => waiting.size > 0,
-		(ms) => new Promise((go) => {
-			const goOn = () => { clearTimeout(timer); removeEventListener('online', goOn); go(); };
-			const timer = setTimeout(goOn, ms);
-			addEventListener('online', goOn);
-		})
-	);
+	const arrived = await askUntilThere(async () => (await Promise.all([getScript(), getStyles()]))[0], () => waiting.size > 0);
 	asking = false;
 	if (!arrived) return waiting.size ? getKatex() : undefined;
 	katex = arrived;

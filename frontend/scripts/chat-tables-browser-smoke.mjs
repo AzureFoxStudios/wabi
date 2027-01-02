@@ -1,6 +1,6 @@
 // A table in a chat message shows as a table, and one copied from a web page or a spreadsheet turns
-// into one when it is pasted, on a computer and on a phone. The app of this folder in a real browser,
-// on an empty server.
+// into one when it is pasted, on a computer and on a phone. A wide picture among the words is no wider
+// than they are. The app of this folder in a real browser, on an empty server.
 //
 //   node scripts/chat-tables-browser-smoke.mjs
 import assert from 'node:assert/strict';
@@ -53,9 +53,11 @@ const SHEET_TEXT = 'Item\tPrice\tLeft\nGreen tea\t40\t12\nMango | sticky rice\t8
 const SHEET_HTML = `<google-sheets-html-origin><style>td{border:1px solid #ccc}</style><table><colgroup><col><col><col></colgroup><tbody>${SHEET_TEXT.split('\n').map((line, row) => `<tr style="height:21px">${line.split('\t').map((cell) => `<td${row ? '' : ' style="font-weight:bold"'}>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 const SHEET = '| Item | Price | Left |\n| --- | --- | --- |\n| Green tea | 40 | 12 |\n| Mango \\| sticky rice | 85 | 3 |';
 
+const LAKE = 'https://pictures.example/lake.svg';
 const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 const open = async (options) => {
 	const context = await browser.newContext(options);
+	await context.route(LAKE, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="600"><rect width="2400" height="600" fill="#a46"/></svg>' }));
 	await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 	const page = await context.newPage();
 	page.setDefaultTimeout(20_000);
@@ -212,8 +214,16 @@ try {
 
 	// The looks, dark and light, on a computer and a phone.
 	await part('tables fit a computer and a phone, and a wide one scrolls sideways', async () => {
+		await say(`Two of the lake: ![wide](${LAKE}) [![wide](${LAKE})](${LAKE})`);
 		const look = async (where) => {
 			await page.locator('.chat-container .md-table').first().waitFor();
+			const lake = page.locator('.chat-container .message', { hasText: 'Two of the lake' }).last().locator('.markdown-content img');
+			await lake.nth(1).waitFor();
+			assert.deepEqual(await lake.evaluateAll((pictures) => Promise.all(pictures.map(async (picture) => {
+				await picture.decode();
+				const { right, width, height } = picture.getBoundingClientRect();
+				return { whole: picture.naturalWidth, fits: right <= picture.closest('.markdown-content').getBoundingClientRect().right + 1, shape: Math.round(width / height) };
+			}))), Array(2).fill({ whole: 2400, fits: true, shape: 4 }), `${where}: a wide picture is as wide as its message`);
 			for (const theme of ['wabi-ink', 'light']) {
 				await page.evaluate(async (id) => {
 					const { applyTheme } = await import('/src/lib/theme/themeManager.ts');
