@@ -14,7 +14,8 @@ import { DOOR_SECTIONS } from '../src/lib/i18n/door/sections.ts';
 const LIMITS = {
 	'sign-in page': { files: 20, kB: 430 },
 	'app after sign-in, on top': { files: 14, kB: 720 },
-	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
+	'a page of its own, on top (the largest)': { files: 12, kB: 90 },
+	'the set-up of a new server, on top': { files: 14, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
 const OWN_PAGES = /\/src\/routes\/(?:join|opening|host|privacy|terms|connect-ai)\//;
@@ -44,6 +45,10 @@ const door = withImports([...named, ...visit.door.map(plain)]);
 const app = new Set([...withImports([...visit.app, ...visit.languages.en.app].map(plain))].filter((file) => !door.has(file)));
 const groups = { 'sign-in page': door, 'app after sign-in, on top': app };
 const frame = withImports(named);
+const setUp = holding(/\/src\/lib\/firstSteps\/(?:(?:FirstSteps|Building|Ready)\.svelte|build\.ts)$/);
+groups['the set-up of a new server, on top'] = new Set([...withImports(setUp)].filter((file) => !door.has(file)));
+if (setUp.length < 4) problems.push('The files of a new server\'s set-up (src/lib/firstSteps) are gone or in one piece: this check no longer finds what it should measure.');
+if (setUp.some((file) => door.has(file))) problems.push('The sign-in page of everybody loads the set-up of a new server.');
 for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
 	const files = withImports([chunk.file]);
 	if (![...files].some((file) => chunks.get(file)?.modules.some((id) => OWN_PAGES.test(id)))) continue;

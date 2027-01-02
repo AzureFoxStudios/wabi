@@ -81,7 +81,7 @@ cd wabi
 docker compose up -d --build
 ```
 
-The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server**, so do it right away. The same screens ask who may join. If you leave that open, anybody who can reach the address can sign up. You can change it later in **Settings › Admin › Who can join**. The rest of the set-up waits in Admin until you want it.
+The first build takes ten minutes or more. Then open **http://localhost:3001** and answer nine short pages. **The first account owns the server**, so do it right away. One page asks who gets in, and it starts with only the people you invite. You can change it later in **Settings › Admin › Who can join**. More choices wait in Admin until you want them.
 
 **On a rented server,** a stranger could get there before you. So before you start it, write this line into a file called `.env` in the `wabi` folder:
 

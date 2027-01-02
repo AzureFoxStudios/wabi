@@ -115,8 +115,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	/** Nobody owns this server yet, and its set-up stands here instead of the sign-in. */
 	let wizardMode = false;
 	let firstSteps: ReturnType<typeof loadFirstSteps> | null = null;
+	let unownedServer = '';
 	function bringFirstSteps(): void {
 		wizardMode = true;
+		unownedServer = getServerUrl();
 		firstSteps = loadFirstSteps(selectedLocale);
 	}
 	let showPassword = false;
@@ -347,9 +349,11 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	{#await firstSteps}
 		<div class="login-container" aria-busy="true"></div>
 	{:then FirstSteps}
-		{#key serverUrl}
+		{#key unownedServer}
 			<!-- Picked in the app: whoever typed somebody else's new server by mistake gets out again. -->
-			<svelte:component this={FirstSteps} server={serverUrl} address={serverAddress} onserver={serverOfPage() !== getServerUrl() ? openServerPrompt : undefined} onbuild={() => {}} />
+			<svelte:component this={FirstSteps} server={unownedServer} address={serverAddress} onserver={serverOfPage() !== unownedServer ? openServerPrompt : undefined}
+				onsignin={() => { wizardMode = false; authMode = 'login'; void askWhoMayJoin(false, ++asking); }}
+				ondone={(owner) => { if (owner) dispatch('login', { ...owner, authMethod: 'registered' }); }} />
 		{/key}
 	{:catch}
 		<div class="login-container"><Notice title={$_('login.setup_lost')} text={$_('login.errors.no_answer')} retryLabel={$_('common.retry')} onretry={bringFirstSteps} /></div>

@@ -1,7 +1,8 @@
 <!--
 	The set-up of a server nobody owns yet: nine small pages, a check at the end, and nothing is made before its
-	button is pressed. The sign-in page loads this only on such a server (Login.svelte), and the words come along
-	(words.ts). What is answered is in answers.ts, how it is made in build.ts.
+	button is pressed. Then it is built, and the last page has an invitation and the spare codes. The sign-in page
+	loads this only on such a server (Login.svelte), and the words come along (words.ts). What is answered is in
+	answers.ts, what is made of it in plan.ts, how it is made in build.ts. `resume` opens it where a building stopped.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
@@ -14,22 +15,30 @@
 	import RoomRows from './RoomRows.svelte';
 	import { firstWords } from './words';
 	import { smallPicture } from './smallPicture';
+	import { withRetries, withStyles } from '$lib/withRetries';
+	import type { Owner, Trouble } from './build';
+	import { keepPlan, workLeft, type Plan, type Work } from './plan';
 	import {
-		DOORS, handleOf, keepAnswers, keptAnswers, KEEPS, missing, noAnswers, PARTS, PASSWORD_LEAST, PURPOSES, roomCount, roomProblem, startRooms, stepAt, STEPS,
+		DOORS, forgetAnswers, handleOf, keepAnswers, keptAnswers, KEEPS, missing, noAnswers, PARTS, PASSWORD_LEAST, PURPOSES, roomCount, roomProblem, startRooms, stepAt, STEPS,
 		type Answers, type Door, type Purpose, type StepId
 	} from './answers';
 
-	let { server, address = '', onserver, onbuild }: {
+	let { server, address = '', onserver, resume, ondone, onsignin }: {
 		server: string;
 		/** Shown with a way to another server, where somebody may have picked this one by mistake. */
 		address?: string;
 		onserver?: () => void;
-		onbuild: (answers: Answers, password: string) => void;
+		/** The owner signed in again and something of what they asked for is missing still. */
+		resume?: Plan;
+		/** They go in. Without an owner they are in already. */
+		ondone: (owner: Owner | null) => void;
+		/** To the sign-in page: somebody else owns this server, or the sign-in ended. */
+		onsignin: () => void;
 	} = $props();
 
 	const uid = $props.id();
 	// svelte-ignore state_referenced_locally
-	let answers = $state<Answers>(keptAnswers(sessionStorage, server) ?? noAnswers());
+	let answers = $state<Answers>(resume ? { ...resume.answers, step: 'check' } : keptAnswers(sessionStorage, server) ?? noAnswers());
 	/** Only here, and gone with a reload. */
 	let password = $state('');
 	let again = $state('');
@@ -42,6 +51,21 @@
 	let page = $state<HTMLElement | null>(null);
 	let picker = $state<HTMLInputElement | null>(null);
 	let houseRules = $state<HouseRules | null>(null);
+
+	let phase = $state<'ask' | 'build' | 'ready'>('ask');
+	let plan = $state<Plan | null>(null);
+	let now = $state<Work | null>(null);
+	let trouble = $state<Trouble | null>(null);
+	let owner = $state.raw<Owner | null>(null);
+	/** What builds and what comes after it. Fetched while they answer, so that nobody waits for it at the end. */
+	type Rest = { build: typeof import('./build'); Building: typeof import('./Building.svelte').default; Ready: typeof import('./Ready.svelte').default };
+	let rest = $state.raw<Rest | null>(null);
+	let fetching: Promise<Rest> | null = null;
+	const fetchRest = (): Promise<Rest> => (fetching ??= withRetries(() => withStyles(async () => {
+		const [build, building, ready] = await Promise.all([import('./build'), import('./Building.svelte'), import('./Ready.svelte')]);
+		return { build, Building: building.default, Ready: ready.default };
+	})).then((found) => (rest = found), (error) => { fetching = null; throw error; }));
+	let notLoaded = $state(false);
 
 	const PURPOSE_ICON: Record<Purpose, IconName> = { friends: 'users', project: 'columns', community: 'home', school: 'book', business: 'layers', empty: 'plus' };
 	const DOOR_ICON: Record<Door, IconName> = { invite: 'key', open: 'lockOpen', closed: 'lock' };
@@ -58,7 +82,8 @@
 	const closedFolders = $derived(rooms.filter((room) => room.closedFor));
 	const past = (id: StepId) => at >= stepAt(id);
 
-	$effect(() => { keepAnswers(sessionStorage, server, $state.snapshot(answers)); });
+	$effect(() => { const kept = $state.snapshot(answers); if (phase === 'ask') keepAnswers(sessionStorage, server, kept); });
+	$effect(() => { if (past('place')) void fetchRest().catch(() => { /* asked for again at the end */ }); });
 	$effect(() => { if (past('purpose') && !answers.rooms[answers.purpose]) answers.rooms[answers.purpose] = startRooms(answers.purpose, word); });
 	// What was wrong is no longer said once something changed.
 	$effect(() => { JSON.stringify([answers, password, again]); problem = ''; });
@@ -71,8 +96,48 @@
 		if (page) page.scrollTop = 0;
 		page?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
 	}
+	async function toHeading(): Promise<void> {
+		await tick();
+		if (page) page.scrollTop = 0;
+		page?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+	}
+	/** Builds what isn't there yet: all of it at first, and after trouble only the rest. */
+	async function construct(): Promise<void> {
+		notLoaded = false;
+		const found = await fetchRest().catch(() => null);
+		if (!found) { notLoaded = true; return; }
+		plan ??= { answers: { ...$state.snapshot(answers), pasted: '' }, done: [] };
+		const work = $state.snapshot(plan) as Plan, first = phase !== 'build';
+		phase = 'build'; trouble = null;
+		if (first) await toHeading();
+		const met = await found.build.build(server, work, async () => { owner = await found.build.makeOwner(server, work, password); }, (made, doing) => {
+			// The answers were for the time before there was an account.
+			if (made.done.includes('account')) forgetAnswers(sessionStorage, server);
+			plan = { ...made }; now = doing;
+		});
+		plan = { ...work }; now = null; trouble = met;
+		if (!met) phase = 'ready';
+		if (met?.why === 'owned') forgetAnswers(sessionStorage, server);
+		await toHeading();
+	}
+	/** What doesn't work can wait: Settings has it too. */
+	function leaveOut(): void {
+		if (!plan || !trouble) return;
+		// Without an answer from its owner a new server lets everybody in, and the last page has to say so.
+		if (trouble.at === 'door') { answers.door = 'open'; answers.guests = false; plan.answers = { ...plan.answers, door: 'open', guests: false }; }
+		plan.done = [...plan.done, trouble.at];
+		keepPlan(localStorage, server, $state.snapshot(plan) as Plan);
+		void construct();
+	}
+	/** There is no account yet, so everything can still be changed. */
+	async function backToCheck(): Promise<void> {
+		phase = 'ask'; plan = null; trouble = null;
+		await toHeading();
+	}
 	async function next(event?: Event): Promise<void> {
 		event?.preventDefault();
+		if (phase === 'build') { if (trouble?.why === 'owned' || trouble?.why === 'signed_out') onsignin(); else if (trouble) void construct(); return; }
+		if (phase === 'ready') return ondone(owner);
 		// A text in the box becomes the list first, so that they see what it turned into.
 		if (step === 'rules' && houseRules?.take()) return;
 		const lacks = missing(step, answers, rooms, password, again);
@@ -86,7 +151,7 @@
 		if (step === 'rules') answers.rules = rules;
 		if (step === 'check') {
 			if (!password) return changeOne('password');
-			return onbuild($state.snapshot(answers), password);
+			return construct();
 		}
 		if (before) { before = null; return go('check'); }
 		await go(STEPS[at + 1].id);
@@ -133,7 +198,8 @@
 		const fit = () => page?.closest<HTMLElement>('.first-steps')?.style.setProperty('--fs-view', view && view.scale < 1.05 ? `${Math.round(view.height)}px` : '100dvh');
 		fit();
 		view?.addEventListener('resize', fit);
-		if (step !== 'hello') page?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+		if (resume) { plan = { ...resume }; void construct(); }
+		else if (step !== 'hello') page?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
 		return () => view?.removeEventListener('resize', fit);
 	});
 </script>
@@ -152,12 +218,12 @@
 	<div class="window">
 		<aside class="art">
 			<House lit={past('name') && answers.name.trim() !== ''} door={past('password') && (password !== '' || past('place'))} sign={past('place') ? answers.place : ''} rooms={past('purpose') ? roomCount(rooms) : 0}
-				gate={past('door') ? answers.door : null} moon={past('keep') ? answers.keep : null} rules={rules.length} busy={false} done={false} />
+				gate={past('door') ? answers.door : null} moon={past('keep') ? answers.keep : null} rules={rules.length} busy={phase === 'build' && !trouble} done={phase === 'ready'} />
 			<ol class="parts" aria-label={$_('first_steps.parts_label')}>
 				{#each PARTS as name, number (name)}
-					{@const mine = STEPS.filter((one) => one.part === name)}{@const over = part !== null && PARTS.indexOf(part) > number}{@const now = part === name}
+					{@const mine = STEPS.filter((one) => one.part === name)}{@const over = phase === 'ready' || (part !== null && PARTS.indexOf(part) > number)}{@const now = phase !== 'ready' && part === name}
 					<li class:over class:now>
-						<button type="button" disabled={!over} aria-current={now ? 'step' : undefined} onclick={() => { before = null; void go(mine[0].id, true); }}>
+						<button type="button" disabled={!over || phase !== 'ask'} aria-current={now ? 'step' : undefined} onclick={() => { before = null; void go(mine[0].id, true); }}>
 							<span class="mark">{#if over}<Icon name="check" size={13} stroke={2.4} />{:else}{number + 1}{/if}</span><span class="label">{$_(`first_steps.part_${name}`)}</span>
 							<span class="dots" aria-hidden="true">{#each mine as one (one.id)}<i class:full={stepAt(one.id) <= at}></i>{/each}</span>
 						</button>
@@ -167,9 +233,12 @@
 		</aside>
 		<form class="stage" novalidate onsubmit={next} autocomplete="on">
 			<div class="page" class:back bind:this={page}>
-				{#key step}
+				{#key `${phase} ${step}`}
 					<div class="leaf" class:hello={step === 'hello'}>
-						{#if step === 'hello'}
+						{#if phase === 'build' && rest && plan}<rest.Building {plan} {now} {trouble} {server} />
+						{:else if phase === 'ready' && rest}<rest.Ready {server} {answers} {password} />
+						{:else if resume}<h1 tabindex="-1">{$_('first_steps.building_title', { values: { name: answers.place } })}</h1>
+						{:else if step === 'hello'}
 							<h1 tabindex="-1">{$_('first_steps.hello_title_1')}<br />{$_('first_steps.hello_title_2')}</h1>
 							<p class="sub">{$_('first_steps.hello_text')}</p>
 							<div class="begin">
@@ -254,12 +323,28 @@
 								</dl></section>
 							</div>
 							<p class="rest">{$_('first_steps.check_rest')}</p>
+							{#if notLoaded}<p class="wrong" role="alert">{$_('first_steps.not_loaded')}</p>{/if}
 						{/if}
 					</div>
 				{/key}
 			</div>
-			{#if step !== 'hello'}
+			{#if phase === 'build'}
 				<div class="bar">
+					{#if !trouble}<span class="count">{$_('first_steps.keep_open')}</span>
+					{:else if trouble.why === 'owned' || trouble.why === 'signed_out'}<span></span><button type="submit" class="w-btn w-btn--primary">{$_('first_steps.to_sign_in')}</button>
+					{:else}
+						{#if trouble.at === 'account'}<button type="button" class="w-btn" onclick={() => void backToCheck()}>{$_('first_steps.back')}</button>
+						{:else if trouble.at === 'door' && trouble.why === 'line'}<span></span>
+						{:else}<button type="button" class="w-btn" onclick={leaveOut}>{$_('first_steps.leave_out')}</button>{/if}
+						<button type="submit" class="w-btn w-btn--primary">{$_('first_steps.again')}</button>
+					{/if}
+				</div>
+			{:else if phase === 'ready'}
+				<div class="bar"><span></span><button type="submit" class="w-btn w-btn--primary">{$_('first_steps.go_in')}</button></div>
+			{:else if resume}
+				{#if notLoaded}<div class="bar"><span class="count">{$_('first_steps.not_loaded')}</span><button type="button" class="w-btn w-btn--primary" onclick={() => void construct()}>{$_('first_steps.again')}</button></div>{/if}
+			{:else if step !== 'hello'}
+				<div class="bar" class:long={step === 'check'}>
 					<button type="button" class="w-btn" onclick={() => void previous()}>{$_(before ? 'first_steps.cancel' : 'first_steps.back')}</button>
 					<span class="count" aria-hidden="true">{$_('first_steps.count', { values: { at, all: STEPS.length - 1 } })}</span>
 					<button type="submit" class="w-btn w-btn--primary">{$_(step === 'check' ? 'first_steps.build' : before ? 'first_steps.done' : step === 'rules' && !rules.length && !answers.pasted.trim() ? 'first_steps.skip' : 'first_steps.next')}</button>
@@ -343,12 +428,13 @@
 	.back .leaf { animation-name: return; }
 	@keyframes come { from { opacity: 0; transform: translateX(16px); } }
 	@keyframes return { from { opacity: 0; transform: translateX(-16px); } }
-	h1 { margin: 0; outline: 0; font: 600 calc(29px * var(--w-fs, 1)) / 1.22 var(--w-serif); text-wrap: balance; }
-	:global(:root[data-script='thai']) h1 { line-height: 1.45; }
-	.sub { max-width: 48ch; margin: 8px 0 24px; color: var(--w-mute); text-wrap: pretty; }
+	/* Building.svelte and Ready.svelte have these too. */
+	.leaf :global(h1) { margin: 0; outline: 0; font: 600 calc(29px * var(--w-fs, 1)) / 1.22 var(--w-serif); text-wrap: balance; }
+	:global(:root[data-script='thai']) .leaf :global(h1) { line-height: 1.45; }
+	.leaf :global(.sub) { max-width: 48ch; margin: 8px 0 24px; color: var(--w-mute); text-wrap: pretty; }
 	.hello { display: grid; align-content: center; }
-	.hello h1 { font-size: calc(38px * var(--w-fs, 1)); }
-	.hello .sub { margin: 14px 0 28px; font-size: calc(16.5px * var(--w-fs, 1)); }
+	.hello :global(h1) { font-size: calc(38px * var(--w-fs, 1)); }
+	.hello :global(.sub) { margin: 14px 0 28px; font-size: calc(16.5px * var(--w-fs, 1)); }
 	.begin { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 	.tongue { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--w-mute); }
 	.tongue select { min-height: 32px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -434,8 +520,8 @@
 		.dots { gap: 3px; }
 		.dots i { flex: 1; height: 4px; border-radius: 4px; }
 		.leaf { padding: 22px 18px 18px; }
-		h1 { font-size: calc(26px * var(--w-fs, 1)); }
-		.hello h1 { font-size: calc(32px * var(--w-fs, 1)); }
+		.leaf :global(h1) { font-size: calc(26px * var(--w-fs, 1)); }
+		.hello :global(h1) { font-size: calc(32px * var(--w-fs, 1)); }
 		.hello { align-content: start; }
 		.two { grid-template-columns: minmax(0, 1fr); }
 		.bar { padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px)); }
@@ -450,6 +536,8 @@
 		.link { padding-block: 8px; }
 	}
 	/* Hardly any height left, because the keyboard is open or the phone lies on its side: the page needs it more than the house. */
-	@container (max-width: 700px) and (max-height: 560px) { .window { grid-template-rows: 62px minmax(0, 1fr); } .art :global(.house) { top: -246px; } .leaf { padding-top: 14px; } .sub { margin-bottom: 14px; } .bar { padding-block: 8px; } }
-	@container (min-width: 700.1px) and (max-height: 470px) { .leaf { padding-top: 18px; } .sub { margin-bottom: 14px; } .bar { padding-block: 8px; } }
+	/* "Build my server" is long in some languages, and the line at the top shows where it is. */
+	@container (max-width: 359.9px) { .bar.long .count { display: none; } }
+	@container (max-width: 700px) and (max-height: 560px) { .window { grid-template-rows: 62px minmax(0, 1fr); } .art :global(.house) { top: -246px; } .leaf { padding-top: 14px; } .leaf :global(.sub) { margin-bottom: 14px; } .bar { padding-block: 8px; } }
+	@container (min-width: 700.1px) and (max-height: 470px) { .leaf { padding-top: 18px; } .leaf :global(.sub) { margin-bottom: 14px; } .bar { padding-block: 8px; } }
 </style>

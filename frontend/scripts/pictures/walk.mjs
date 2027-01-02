@@ -20,7 +20,7 @@ const orGiveUp = (answer) => (route) => answer(route).catch(() => route.abort().
 export async function nobodyYet({ page, stop, address }) {
 	await stop('Before signing in', 'First start of a new server', async () => {
 		await page.goto(address);
-		await page.locator('.wizard').waitFor(FIRST);
+		await page.locator('.first-steps').waitFor(FIRST);
 	});
 }
 

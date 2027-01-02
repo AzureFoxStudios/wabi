@@ -33,7 +33,8 @@ export function doorMessages(): Plugin {
  *
  * A page of its own (the Allow page, the invitation, hosting, a window beside the app) shares a few
  * parts with the door or the app and must not fetch all of them for that, so those parts are taken
- * out first: `small` from the door, `pages` and `window` from the app.
+ * out first: `small` from the door, `pages` and `window` from the app. So does the set-up of a new
+ * server, which opens before there is an app: `first`.
  *
  * Everything that is loaded later on demand keeps its own files.
  */
@@ -41,11 +42,13 @@ interface Group { name: string; roots: RegExp[]; sharedWith?: RegExp[] }
 const DOOR = [/\/src\/routes\/\+page\.svelte$/];
 const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/];
 const OWN_PAGES = [/\/src\/routes\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
+const FIRST = [/\/src\/lib\/firstSteps\/(?:(?:FirstSteps|Building|Ready)\.svelte|build\.ts)$/];
 const GROUPS: Group[] = [
 	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/src\/routes\/\+layout\.(svelte|ts)$/, /\/src\/routes\/\+error\.svelte$/] },
 	{ name: 'small', roots: DOOR, sharedWith: OWN_PAGES },
 	{ name: 'door', roots: DOOR },
 	{ name: 'pages', roots: APP, sharedWith: OWN_PAGES },
+	{ name: 'first', roots: APP, sharedWith: FIRST },
 	{ name: 'window', roots: APP, sharedWith: [/\/src\/routes\/detached\/\+page\.svelte$/] },
 	{ name: 'app', roots: APP }
 ];

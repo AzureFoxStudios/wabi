@@ -1,12 +1,17 @@
 <script lang="ts">
 	/** One line for the owner of a place, at most one at a time: what it is about and when is in ownerReminder.ts. */
 	import type { Component } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { getAuthToken } from '$lib/authSession';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
-	import { openOwnerSetup, setupWaits } from '$lib/adminNavigationState';
+	import { setupWaits } from '$lib/adminNavigationState';
 	import { askForCodesLater, codesAreDue, ownPlaceShut, type OwnPlace } from '$lib/ownerReminder';
+	import { loadFirstSteps } from '$lib/firstSteps/load';
+	import { forgetPlan, keptPlan, workLeft, type Plan } from '$lib/firstSteps/plan';
+	import { portal } from '$lib/actions/portal';
+	import { communityRulesOpen, communityRulesWait } from '$lib/communityRulesUi';
+	import { finishOwnerSetup } from '$lib/api/ownerSetup';
 	import { countRecoveryCodes } from '$lib/recoveryCodes';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
@@ -16,8 +21,6 @@
 	import Notice from './ui/Notice.svelte';
 
 	const NOT_NOW = 'wabi.ownPlace.notNow';
-	/** Set by the sign-in page, with the server's address. */
-	const PLAN_ROOMS = 'wabi.planRooms';
 	const owner = $derived($currentUser?.highestRole === 'owner' ? ($currentUser.dbUserId ?? null) : null);
 
 	let place = $state.raw<{ state: OwnPlace; name: string } | null>(null);
@@ -50,12 +53,30 @@
 		})();
 	});
 
-	// "Plan them first" at the very start: the plan for the rooms is the first part of the set-up.
+	/** The server was being built when its page went away: it goes on here, now that the owner is back. */
+	let unbuilt = $state.raw<{ server: string; plan: Plan; Steps: Awaited<ReturnType<typeof loadFirstSteps>> } | null>(null);
 	$effect(() => {
-		if (!owner || $setupWaits !== $activeServerUrl || sessionStorage.getItem(PLAN_ROOMS) !== $activeServerUrl) return;
-		sessionStorage.removeItem(PLAN_ROOMS);
-		openOwnerSetup('first');
+		const server = $activeServerUrl, handle = $currentUser?.handle;
+		if (unbuilt && unbuilt.server !== server) unbuilt = null;
+		if (!owner || !$connected || $setupWaits !== server || unbuilt) return;
+		const kept = keptPlan(localStorage, server);
+		// Somebody else's answers on a device they share are no plan for this owner.
+		if (!kept || (handle && kept.answers.handle !== handle)) return;
+		// Whoever is signed in has the account.
+		const plan: Plan = { ...kept, done: [...new Set([...kept.done, 'account' as const])] };
+		if (!workLeft(plan).length) { void finishOwnerSetup(server).then((noted) => { if (noted) { forgetPlan(localStorage, server); setupWaits.set(null); } }); return; }
+		void loadFirstSteps($currentLocale).then((Steps) => { if (server === $activeServerUrl && owner) unbuilt = { server, plan, Steps }; }, () => showToast($_('owner_reminder.not_loaded'), 'error'));
 	});
+	$effect(() => {
+		communityRulesWait.set(unbuilt !== null);
+		return () => communityRulesWait.set(false);
+	});
+	function built(): void {
+		unbuilt = null;
+		setupWaits.set(null);
+		// Written by themselves a moment ago, so nobody has to read them out to them.
+		communityRulesOpen.set(false);
+	}
 
 	function notNow(): void {
 		place = null;
@@ -96,11 +117,14 @@
 		{/if}
 	</div>
 {/if}
+{#if unbuilt}<div class="unbuilt" use:portal><unbuilt.Steps server={unbuilt.server} resume={unbuilt.plan} ondone={built} onsignin={() => location.reload()} /></div>{/if}
 <BaseModal isOpen={Panel !== null} onClose={closeCodes} title={$_('recovery_codes.title')} size="md" padded showCloseButton={!unsaved} closeLabel={$_('common.close')}>
 	{#if Panel}<Panel heading={false} ondirtychange={(dirty) => { unsaved = dirty; if (dirty) made = true; }} />{/if}
 </BaseModal>
 
 <style>
+	/* Over every window: what the app shows a newcomer waits behind it. */
+	.unbuilt { position: fixed; z-index: calc(var(--z-modal, 1500) + 10); inset: 0; }
 	.owner-reminder {
 		/* Over the stage it stands in: it covers neither the channel list nor the panel beside the room. */
 		position: absolute;

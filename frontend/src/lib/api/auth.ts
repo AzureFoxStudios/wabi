@@ -18,11 +18,11 @@ export type StarterChannel = { name: string; kind: 'text' | 'voice' };
 /** The status goes with it: "not this password" and "not now" are different things to whoever asks. */
 const refusal = (status: number, words: string) => Object.assign(new Error(words), { status });
 
-export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[], defaultRetention?: string): Promise<AuthResponse> {
+export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[], defaultRetention?: string, communityName?: string): Promise<AuthResponse> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/register`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username, password, handle, starterChannels, defaultRetention }),
+		body: JSON.stringify({ username, password, handle, starterChannels, defaultRetention, communityName }),
 		timeoutMs: PATIENT_TIMEOUT_MS
 	});
 

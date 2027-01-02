@@ -109,7 +109,7 @@ export function missing(step: StepId, answers: Answers, rooms: readonly Room[], 
 }
 
 // ─── What waits in the tab ─────────────────────────────────────────────────
-type Shelf = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export type Shelf = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const keyOf = (server: string) => `wabi.firstSteps:${server}`;
 
 export function keepAnswers(shelf: Shelf, server: string, answers: Answers): void {
@@ -118,11 +118,13 @@ export function keepAnswers(shelf: Shelf, server: string, answers: Answers): voi
 export function forgetAnswers(shelf: Shelf, server: string): void {
 	try { shelf.removeItem(keyOf(server)); } catch { /* nothing there */ }
 }
-/** What was kept, as far as it still makes sense. Every field is looked at: an older Wabi may have written it. */
 export function keptAnswers(shelf: Shelf, server: string): Answers | null {
-	let found: Partial<Record<keyof Answers, unknown>>;
-	try { found = JSON.parse(shelf.getItem(keyOf(server)) ?? 'null'); } catch { return null; }
-	if (!found || typeof found !== 'object') return null;
+	try { return readAnswers(JSON.parse(shelf.getItem(keyOf(server)) ?? 'null')); } catch { return null; }
+}
+/** What was kept, as far as it still makes sense. Every field is looked at: an older Wabi may have written it. */
+export function readAnswers(kept: unknown): Answers | null {
+	if (!kept || typeof kept !== 'object') return null;
+	const found = kept as Partial<Record<keyof Answers, unknown>>;
 	const empty = noAnswers();
 	const text = (value: unknown, most: number) => (typeof value === 'string' ? value.slice(0, most) : '');
 	const one = <T extends string>(value: unknown, of: readonly T[], otherwise: T) => (of.includes(value as T) ? value as T : otherwise);
@@ -139,7 +141,7 @@ export function keptAnswers(shelf: Shelf, server: string): Answers | null {
 		place: text(found.place, 80), picture: /^data:image\/(?:png|webp|jpeg);base64,/.test(text(found.picture, 40)) ? String(found.picture) : '',
 		purpose: one(found.purpose, PURPOSES, empty.purpose), rooms,
 		door: one(found.door, DOORS, empty.door), guests: found.guests === true, keep: one(found.keep, KEEPS, empty.keep),
-		rules: list(found.rules).map((rule) => ({ id: newId(), name: text(rule.name, 200), more: text(rule.more, 2000) })),
+		rules: list(found.rules).map((rule) => ({ id: newId(), name: text(rule.name, MOST_RULE_TEXT), more: text(rule.more, MOST_RULE_TEXT) })),
 		pasted: text(found.pasted, 20_000), sayYes: found.sayYes === true
 	};
 }

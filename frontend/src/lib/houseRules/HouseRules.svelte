@@ -75,7 +75,7 @@
 			<div class="left" role="status">
 				<p>{$_('house_rules.left', { values: { count: left.length } })}</p>
 				<ul>{#each left as line, at (at)}<li><span>{line}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { onchange([...rules, newRule(line)]); left = left.filter((_line, index) => index !== at); }}>{$_('house_rules.left_add')}</button></li>{/each}</ul>
-				<button type="button" class="w-btn w-btn--sm" onclick={() => (left = [])}>{$_('house_rules.left_drop')}</button>
+				<button type="button" class="w-btn w-btn--sm" onclick={() => (left = [])}>{$_('house_rules.left_drop', { values: { count: left.length } })}</button>
 			</div>
 		{/if}
 		{#if rules.length}

@@ -49,6 +49,22 @@ try {
 		console.log(`- ${section}`);
 	}
 
+	// A text somebody wrote by hand stays one until they want a list, and nothing of it goes missing without a word.
+	await store('PUT', '/server-center/rules', { text: 'Hello there.\n\n1) No shouting: not even in capitals\n2) No spoilers', requireAckBeforePosting: false, materialChange: false });
+	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('safety'));
+	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('moderation'));
+	const house = admin.locator('.rules-editor');
+	await house.evaluate((element) => { element.open = true; });
+	await house.getByRole('button', { name: 'Make a list of it' }).click();
+	await house.getByText('This line didn’t look like a rule:').waitFor();
+	await app.picture(house, 'rules-as-a-list');
+	await house.getByRole('button', { name: 'Leave it out' }).click();
+	assert.deepEqual(await house.locator('input.name').evaluateAll((all) => all.map((one) => one.value)), ['No shouting', 'No spoilers']);
+	await house.getByText('Ask everybody again').waitFor();
+	await house.getByRole('button', { name: 'Save rules' }).click();
+	await house.locator('.sc-note').waitFor();
+	assert.equal((await stored('/server-center/rules')).rules.text, '1. **No shouting**  \n   not even in capitals\n2. No spoilers');
+
 	// With the rules on screen, saving works as before.
 	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('safety'));
 	const safety = admin.locator('.safety-center');

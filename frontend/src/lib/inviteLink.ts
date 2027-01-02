@@ -34,9 +34,10 @@ async function invites(server: string, token: string, method: string, path = '',
 export async function createInviteLink(
 	server: string,
 	token: string,
-	request: typeof fetch = fetch
+	request: typeof fetch = fetch,
+	hours = INVITE_HOURS
 ): Promise<{ link: string; expiresAt: number }> {
-	const data = await invites(server, token, 'POST', '', { expiresInHours: INVITE_HOURS }, request);
+	const data = await invites(server, token, 'POST', '', { expiresInHours: hours }, request);
 	return { link: makeInvitation(server, data.token), expiresAt: Number(data.expiresAt) * 1000 };
 }
 
