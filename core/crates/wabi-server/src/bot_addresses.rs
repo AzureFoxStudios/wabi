@@ -122,13 +122,21 @@ pub fn body_limit(github: bool) -> usize {
 }
 
 /// `@everyone`, roles and people in such a text alert nobody.
+/// A link that holds an @ stays as it is: the page does not treat that @ as a call.
 pub fn quiet_mentions(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut before = ' ';
+    let mut token = String::new();
     while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            token.clear();
+        } else {
+            token.push(c);
+        }
+        let in_link = token.contains("://") || token.starts_with("www.");
         let starts = !before.is_ascii_alphanumeric() && !matches!(before, '_' | '-' | '.' | '@');
-        if c == '@' && starts && chars.peek().is_some_and(|next| next.is_alphanumeric() || *next == '_') {
+        if c == '@' && starts && !in_link && chars.peek().is_some_and(|next| next.is_alphanumeric() || *next == '_') {
             out.push('@');
             out.push('\u{200b}');
             before = '\u{200b}';
@@ -138,6 +146,64 @@ pub fn quiet_mentions(text: &str) -> String {
         before = c;
     }
     out
+}
+
+pub fn spoken(text: &str) -> bool {
+    text.chars().any(|c| !c.is_whitespace() && c != '\u{200b}')
+}
+
+pub fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                out.push(value);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn form_payload(body: &[u8]) -> Result<Value> {
+    let text = String::from_utf8_lossy(body);
+    for pair in text.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(key) == "payload" {
+            return serde_json::from_str(&percent_decode(value)).map_err(|_| AppError::BadRequest("Send JSON".into()));
+        }
+    }
+    Err(AppError::BadRequest("Send JSON".into()))
+}
+
+pub fn multipart_payload(body: &[u8], content_type: &str) -> Result<(Value, bool)> {
+    let boundary = content_type.split("boundary=").nth(1).map(|rest| rest.trim().trim_matches('"')).filter(|b| !b.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Send JSON".into()))?;
+    let mark = format!("--{boundary}");
+    let text = String::from_utf8_lossy(body);
+    let mut payload = None;
+    let mut file = false;
+    for part in text.split(&mark) {
+        if part.contains("filename=") {
+            file = true;
+        }
+        if part.contains("name=\"payload_json\"") || part.contains("name=payload_json") {
+            if let Some((_, json)) = part.split_once("\r\n\r\n").or_else(|| part.split_once("\n\n")) {
+                let json = json.trim_end_matches(['\r', '\n', '-']);
+                payload = Some(serde_json::from_str(json.trim()).map_err(|_| AppError::BadRequest("Send JSON".into()))?);
+            }
+        }
+    }
+    payload.map(|value| (value, file)).ok_or_else(|| AppError::BadRequest("Send JSON".into()))
+}
+
+pub fn discord_form(body: &Value) -> bool {
+    body.get("text").is_none() && (body.get("content").is_some() || body.get("embeds").is_some())
 }
 
 pub fn plain_text(body: &Value) -> Result<String> {
@@ -226,6 +292,9 @@ mod tests {
     fn mentions_in_an_address_post_alert_nobody() {
         assert_eq!(quiet_mentions("hello @hana and @everyone"), "hello @\u{200b}hana and @\u{200b}everyone");
         assert!(!crate::bot_policy::mentions(&quiet_mentions("@hana hi"), "hana"));
+        assert_eq!(quiet_mentions("see https://medium.com/@hana/post"), "see https://medium.com/@hana/post");
+        assert!(!crate::bot_policy::mentions("see https://medium.com/@hana/post", "hana"));
+        assert!(!spoken("   ") && !spoken("@\u{200b}") && spoken("hi"));
     }
 
     #[test]

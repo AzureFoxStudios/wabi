@@ -980,7 +980,7 @@ async fn store_bot_post(
         },
     )
     .await;
-    crate::bot_inbox::heard(&state, &req.channel_id, &message_id).await;
+    crate::bot_inbox::heard_later(state.clone(), req.channel_id.clone(), message_id.clone());
 
     Ok(Json(BotSendMessageResponse {
         message_id,
@@ -1587,5 +1587,6 @@ async fn handle_picture(State(state): State<Arc<AppState>>, auth: AuthUser, Json
         Some(url) => super::user::profile_image_url(&json!(url), "picture").map_err(AppError::BadRequest)?,
     };
     state.wdb.update_user(body.bot_user_id, wabidb::domain::UserUpdate { profile_picture: Some(picture.clone()), ..Default::default() }).await?;
+    crate::socketio::announce_account(&state, body.bot_user_id as i64).await;
     Ok(Json(json!({ "botUserId": body.bot_user_id, "picture": picture })))
 }

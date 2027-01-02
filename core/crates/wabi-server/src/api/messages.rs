@@ -364,11 +364,13 @@ async fn send_message(
                 },
             ).await;
             emit_steam_join_events(&state, &req.channel_id, &message_id, &sender_username, sender_id, &req.content).await;
-            crate::bot_inbox::heard(&state, &req.channel_id, &message_id).await;
         }
         if let Some(io) = state.socket_io() {
             let is_dm = channel_kind.as_deref() == Some("dm");
             crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
+        }
+        if !e2ee {
+            crate::bot_inbox::heard_later(state.clone(), req.channel_id.clone(), message_id.clone());
         }
 
         Ok(Json(MessageResponse {

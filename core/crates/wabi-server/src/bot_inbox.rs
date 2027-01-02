@@ -35,6 +35,7 @@ const MAX_WAIT: u64 = 25;
 pub const NEWER_LISTENER: &str = "Another program is listening with this key";
 
 /// Names the page itself already uses. A bot may not take one of them.
+/// The test `page_commands_match_the_page` reads the page's own files.
 pub const PAGE_COMMANDS: &[&str] = &[
     "help", "h", "?", "me", "spoiler", "search", "s", "dm", "message", "msg", "pay", "payment",
     "directions", "dir", "where", "pin", "p", "unpin", "up", "todo", "todos", "tasks", "calendar",
@@ -44,7 +45,7 @@ pub const PAGE_COMMANDS: &[&str] = &[
     "theme", "appearence", "apperance", "font", "ui", "density", "align", "avatars", "names",
     "motion", "language", "lang", "sidebar", "rail", "notifications", "notifs", "mentions",
     "previews", "preview", "sound", "ringtone", "mic", "noise", "spatial", "share", "compress",
-    "mute", "unmute", "delete", "deletemode",
+    "mute", "unmute", "delete", "deletemode", "poll",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -66,14 +67,10 @@ pub struct CommandFile {
 struct Event {
     seq: u64,
     at: i64,
-    kind: &'static str,
     channel_id: String,
     message_id: String,
-    text: String,
     author_id: u64,
     author_name: String,
-    command: Option<String>,
-    rest: Option<String>,
 }
 
 struct Listener {
@@ -85,21 +82,24 @@ struct BotHeard {
     next: u64,
     events: VecDeque<Event>,
     listener: Option<Listener>,
+    last_asked: i64,
 }
 
 impl Default for BotHeard {
     fn default() -> Self {
-        Self { next: 1, events: VecDeque::new(), listener: None }
+        Self { next: 1, events: VecDeque::new(), listener: None, last_asked: bot_policy::now_micros() }
     }
 }
 
 pub struct BotInbox {
+    /// Random mark of this start. A cursor from another start is unknown.
+    mark: String,
     heard: Mutex<HashMap<u64, BotHeard>>,
 }
 
 impl Default for BotInbox {
     fn default() -> Self {
-        Self { heard: Mutex::new(HashMap::new()) }
+        Self { mark: uuid::Uuid::new_v4().simple().to_string(), heard: Mutex::new(HashMap::new()) }
     }
 }
 
@@ -108,13 +108,29 @@ impl BotInbox {
         self.heard.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn push(&self, bot: u64, event: Event) {
+    fn cursor(&self, seq: u64) -> String {
+        format!("{}:{seq}", self.mark)
+    }
+
+    fn read_cursor(&self, given: Option<&str>) -> Option<u64> {
+        let given = given.filter(|cursor| !cursor.is_empty())?;
+        let (mark, seq) = given.split_once(':')?;
+        if mark != self.mark {
+            return None;
+        }
+        seq.parse().ok()
+    }
+
+    fn enqueue(&self, bot: u64, mut event: Event) {
         let mut all = self.lock();
+        Self::drop_idle(&mut all);
         let heard = all.entry(bot).or_default();
+        event.seq = heard.next;
+        heard.next += 1;
         heard.events.push_back(event);
         Self::trim(heard);
         if let Some(listener) = &heard.listener {
-            listener.wake.notify_waiters();
+            listener.wake.notify_one();
         }
     }
 
@@ -128,12 +144,24 @@ impl BotInbox {
         }
     }
 
+    fn drop_idle(all: &mut HashMap<u64, BotHeard>) {
+        let cutoff = bot_policy::now_micros() - KEEP_MICROS;
+        for heard in all.values_mut() {
+            if heard.last_asked < cutoff {
+                heard.events.clear();
+            }
+            Self::trim(heard);
+        }
+    }
+
     fn take_over(&self, bot: u64) -> (u64, Arc<Notify>) {
         let mut all = self.lock();
+        Self::drop_idle(&mut all);
         let heard = all.entry(bot).or_default();
+        heard.last_asked = bot_policy::now_micros();
         let generation = heard.listener.as_ref().map(|listener| listener.generation + 1).unwrap_or(1);
         if let Some(old) = heard.listener.take() {
-            old.wake.notify_waiters();
+            old.wake.notify_one();
         }
         let wake = Arc::new(Notify::new());
         heard.listener = Some(Listener { generation, wake: wake.clone() });
@@ -146,7 +174,9 @@ impl BotInbox {
 
     fn snapshot(&self, bot: u64, after: Option<u64>) -> (u64, bool, Vec<Event>) {
         let mut all = self.lock();
+        Self::drop_idle(&mut all);
         let heard = all.entry(bot).or_default();
+        heard.last_asked = bot_policy::now_micros();
         Self::trim(heard);
         let latest = heard.next.saturating_sub(1);
         let Some(after) = after else {
@@ -272,8 +302,17 @@ pub fn command_calls(state: &AppState, bot: u64, username: &str, handle: Option<
     Some((name, rest))
 }
 
+fn ordinary_bots(state: &AppState) -> Vec<u64> {
+    let off = state.bot_registry.switched_off_now();
+    state.bot_registry.ids().into_iter().filter(|bot| !off.contains(bot) && !state.bot_addresses.is_address(*bot)).collect()
+}
+
 /// After a community message is stored, tell every bot it is meant for.
 pub async fn heard(state: &AppState, channel_id: &str, message_id: &str) {
+    let bots = ordinary_bots(state);
+    if bots.is_empty() {
+        return;
+    }
     let Ok(Some(channel)) = state.wdb.get_channel(channel_id).await else { return };
     if channel_access::is_conversation(channel.channel_kind) {
         return;
@@ -297,44 +336,34 @@ pub async fn heard(state: &AppState, channel_id: &str, message_id: &str) {
         Some(id) => state.wdb.get_message_typed(id).await.ok().flatten().filter(|quoted| quoted.channel_id == channel_id && !quoted.is_deleted).map(|quoted| quoted.author_user_id),
         None => None,
     };
-    let members = match state.wdb.list_channel_members(channel_id).await {
-        Ok(members) => members,
-        Err(_) => return,
-    };
     let now = bot_policy::now_micros();
-    for member in members {
-        let bot = member.user_id;
-        if bot == message.author_user_id || !state.bot_registry.is_bot(bot).await {
+    for bot in bots {
+        if bot == message.author_user_id {
             continue;
         }
-        if state.bot_addresses.is_address(bot) {
+        if !matches!(channel_access::is_member(state, bot as i64, channel_id).await, Ok(true)) {
             continue;
         }
         let Ok(Some(account)) = state.wdb.get_user(bot).await else { continue };
-        let command = command_calls(state, bot, &account.username, account.handle.as_deref(), &message.content);
-        let kind = if command.is_some() {
-            "command"
-        } else if reply_author == Some(bot) {
-            "reply"
-        } else if mentions(&message.content, &account.username) || account.handle.as_deref().is_some_and(|handle| mentions(&message.content, handle)) {
-            "mention"
-        } else {
+        let meant = command_calls(state, bot, &account.username, account.handle.as_deref(), &message.content).is_some()
+            || reply_author == Some(bot)
+            || mentions(&message.content, &account.username)
+            || account.handle.as_deref().is_some_and(|handle| mentions(&message.content, handle));
+        if !meant {
             continue;
-        };
-        let seq = {
-            let mut all = state.bot_inbox.lock();
-            let heard = all.entry(bot).or_default();
-            let seq = heard.next;
-            heard.next += 1;
-            seq
-        };
-        let (command_name, rest) = command.map(|(name, rest)| (Some(name), Some(rest))).unwrap_or((None, None));
-        state.bot_inbox.push(bot, Event {
-            seq, at: now, kind, channel_id: channel_id.to_owned(), message_id: message_id.to_owned(),
-            text: message.content.clone(), author_id: author.user_id, author_name: author.username.clone(),
-            command: command_name, rest,
+        }
+        state.bot_inbox.enqueue(bot, Event {
+            seq: 0, at: now, channel_id: channel_id.to_owned(), message_id: message_id.to_owned(),
+            author_id: author.user_id, author_name: author.username.clone(),
         });
     }
+}
+
+/// Tell the bots after the people already have the message.
+pub fn heard_later(state: Arc<AppState>, channel_id: String, message_id: String) {
+    tokio::spawn(async move {
+        heard(&state, &channel_id, &message_id).await;
+    });
 }
 
 pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, after: Option<&str>, wait: u64) -> Result<Value> {
@@ -345,16 +374,14 @@ pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, aft
         return Err(AppError::Forbidden("An address that posts does not listen".into()));
     }
     let wait = wait.min(MAX_WAIT);
-    let given = after.filter(|cursor| !cursor.is_empty());
-    let parsed = given.and_then(|cursor| cursor.parse::<u64>().ok());
-    let unknown = given.is_some() && parsed.is_none();
-    let first = given.is_none();
     let bot = auth.user_id as u64;
+    let parsed = state.bot_inbox.read_cursor(after);
+    let first = after.filter(|cursor| !cursor.is_empty()).is_none();
+    let unknown = !first && parsed.is_none();
     let (generation, wake) = state.bot_inbox.take_over(bot);
     state.member_ai_use.note(bot);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
-    let mut stop = state.stopping.subscribe();
-    // A first question, or a cursor from before a restart, begins now.
+    let mut stop = state.stopping.clone();
     let mut cursor = if first || unknown {
         state.bot_inbox.snapshot(bot, Some(0)).0
     } else {
@@ -363,7 +390,7 @@ pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, aft
     let began_fresh = first || unknown;
     loop {
         if *stop.borrow() {
-            return Ok(json!({ "events": [], "cursor": cursor.to_string(), "fresh": began_fresh }));
+            return Ok(json!({ "events": [], "cursor": state.bot_inbox.cursor(cursor), "fresh": began_fresh }));
         }
         if !state.bot_inbox.still_ours(bot, generation) {
             return Err(AppError::Conflict(NEWER_LISTENER.into()));
@@ -371,7 +398,13 @@ pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, aft
         if !began_fresh {
             state.bot_inbox.confirm(bot, cursor);
         }
-        let (latest, _, pending) = state.bot_inbox.snapshot(bot, Some(cursor));
+        let notified = wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let (latest, unknown_now, pending) = state.bot_inbox.snapshot(bot, Some(cursor));
+        if unknown_now {
+            cursor = latest;
+        }
         let mut events = Vec::new();
         for event in pending {
             if let Some(ready) = still_meant(state, auth, &event).await? {
@@ -383,17 +416,19 @@ pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, aft
             return Ok(json!({ "events": events, "cursor": next, "fresh": began_fresh }));
         }
         if wait == 0 || tokio::time::Instant::now() >= deadline {
-            return Ok(json!({ "events": [], "cursor": latest.max(cursor).to_string(), "fresh": began_fresh }));
+            return Ok(json!({ "events": [], "cursor": state.bot_inbox.cursor(latest.max(cursor)), "fresh": began_fresh }));
         }
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         tokio::select! {
-            _ = wake.notified() => {}
+            _ = notified => {}
             _ = tokio::time::sleep(left) => {}
             _ = stop.changed() => {}
         }
         state.member_ai_use.note(bot);
         let _ = auth.admit_current(state).await?;
-        cursor = if began_fresh { cursor } else { parsed.unwrap_or(cursor) };
+        if !began_fresh {
+            cursor = parsed.unwrap_or(cursor);
+        }
     }
 }
 
@@ -420,17 +455,32 @@ async fn still_meant(state: &AppState, auth: &crate::auth_extractor::AuthUser, e
     if crate::member_ai_wake::caller_is_out(state, auth.user_id as u64, &event.message_id, event.author_id, state.bot_registry.is_bot(event.author_id).await, None, &event.channel_id).await? {
         return Ok(None);
     }
+    let Some(account) = state.wdb.get_user(auth.user_id as u64).await? else { return Ok(None) };
+    let reply_author = match message.extras.reply_to.as_deref() {
+        Some(id) => state.wdb.get_message_typed(id).await.ok().flatten().filter(|quoted| quoted.channel_id == event.channel_id && !quoted.is_deleted).map(|quoted| quoted.author_user_id),
+        None => None,
+    };
+    let command = command_calls(state, auth.user_id as u64, &account.username, account.handle.as_deref(), &message.content);
+    let kind = if command.is_some() {
+        "command"
+    } else if reply_author == Some(auth.user_id as u64) {
+        "reply"
+    } else if mentions(&message.content, &account.username) || account.handle.as_deref().is_some_and(|handle| mentions(&message.content, handle)) {
+        "mention"
+    } else {
+        return Ok(None);
+    };
     let mut row = json!({
-        "cursor": event.seq.to_string(),
-        "kind": event.kind,
+        "cursor": state.bot_inbox.cursor(event.seq),
+        "kind": kind,
         "channelId": event.channel_id,
         "messageId": event.message_id,
         "text": message.content,
         "author": { "id": event.author_id, "name": event.author_name },
     });
-    if event.kind == "command" {
-        row["command"] = json!(event.command);
-        row["rest"] = json!(event.rest.clone().unwrap_or_default());
+    if let Some((name, rest)) = command {
+        row["command"] = json!(name);
+        row["rest"] = json!(rest);
     }
     Ok(Some(row))
 }
@@ -444,13 +494,15 @@ pub async fn room_commands(state: &AppState, auth: &crate::auth_extractor::AuthU
     if channel_access::is_conversation(channel.channel_kind) {
         return Ok(json!({ "commands": [] }));
     }
-    let members = state.wdb.list_channel_members(channel_id).await?;
+    let bots = ordinary_bots(state);
+    if bots.is_empty() {
+        return Ok(json!({ "commands": [] }));
+    }
     let mut listed = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut rows = Vec::new();
-    for member in members {
-        let bot = member.user_id;
-        if !state.bot_registry.is_bot(bot).await || !state.bot_registry.is_enabled(bot).await {
+    for bot in bots {
+        if !matches!(channel_access::is_member(state, bot as i64, channel_id).await, Ok(true)) {
             continue;
         }
         if channel_access::require_access(state, bot as i64, channel_id).await.is_err() {
@@ -479,6 +531,7 @@ pub async fn room_commands(state: &AppState, auth: &crate::auth_extractor::AuthU
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{collections::HashSet, fs, path::PathBuf};
 
     #[test]
     fn a_command_line_is_read_and_page_names_are_reserved() {
@@ -487,8 +540,81 @@ mod tests {
         assert_eq!(parse_command("/Roll"), Some(("roll".into(), None, String::new())));
         assert!(parse_command("roll 2d6").is_none());
         assert!(parse_command("/").is_none());
-        assert!(reserved("help") && reserved("mute") && !reserved("roll"));
+        assert!(reserved("help") && reserved("mute") && reserved("poll") && !reserved("roll"));
         assert!(checked_commands(&[BotCommand { name: "help".into(), description: "x".into() }]).is_err());
+        assert!(checked_commands(&[BotCommand { name: "poll".into(), description: "x".into() }]).is_err());
         assert!(checked_commands(&[BotCommand { name: "roll".into(), description: "roll some dice".into() }]).is_ok());
+    }
+
+    #[test]
+    fn page_commands_match_the_page() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut names = HashSet::new();
+        let commands = fs::read_to_string(root.join("frontend/src/lib/commands.ts")).expect("commands.ts");
+        for cap in regex::Regex::new(r"name: '([^']+)'").unwrap().captures_iter(&commands) {
+            names.insert(cap[1].to_ascii_lowercase());
+        }
+        for cap in regex::Regex::new(r"aliases: \[([^\]]+)\]").unwrap().captures_iter(&commands) {
+            for piece in cap[1].split(',') {
+                let name = piece.trim().trim_matches('\'');
+                if !name.is_empty() {
+                    names.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+        let rooms = fs::read_to_string(root.join("frontend/src/lib/commands/roomCommands.ts")).expect("roomCommands.ts");
+        if let Some(block) = rooms.split("ROOM_COMMANDS = {").nth(1).and_then(|rest| rest.split('}').next()) {
+            for piece in block.split(',') {
+                if let Some(name) = piece.split(':').next() {
+                    let name = name.trim().trim_matches(|c| c == '\'' || c == '"');
+                    if !name.is_empty() {
+                        names.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        names.extend(["me", "spoiler", "delete", "deletemode"].into_iter().map(str::to_string));
+        let settings = fs::read_to_string(root.join("frontend/src/lib/commands/quickSettings.ts")).expect("quickSettings.ts");
+        for cap in regex::Regex::new(r"(?m)^\t([a-z0-9_-]+):").unwrap().captures_iter(&settings) {
+            names.insert(cap[1].to_string());
+        }
+        for cap in regex::Regex::new(r"also: \['([^']+)'\]").unwrap().captures_iter(&settings) {
+            names.insert(cap[1].to_string());
+        }
+        names.insert("lang".into());
+        names.insert("notifs".into());
+        names.insert("preview".into());
+        names.insert("poll".into());
+        let reserved: HashSet<_> = PAGE_COMMANDS.iter().map(|name| name.to_string()).collect();
+        for name in &names {
+            assert!(reserved.contains(name), "the page uses /{name}, which a bot may still take");
+        }
+        for name in &reserved {
+            assert!(names.contains(name) || name == "poll", "/{name} is reserved but the page does not use it");
+        }
+    }
+
+    #[test]
+    fn a_cursor_from_another_start_is_unknown() {
+        let inbox = BotInbox::default();
+        assert!(inbox.read_cursor(Some("57")).is_none());
+        assert!(inbox.read_cursor(Some("other:1")).is_none());
+        let mine = inbox.cursor(3);
+        assert_eq!(inbox.read_cursor(Some(&mine)), Some(3));
+    }
+
+    #[test]
+    fn number_and_putting_in_stay_together() {
+        let inbox = BotInbox::default();
+        let first = Event { seq: 0, at: bot_policy::now_micros(), channel_id: "c".into(), message_id: "a".into(), author_id: 1, author_name: "hana".into() };
+        let second = Event { seq: 0, at: bot_policy::now_micros(), channel_id: "c".into(), message_id: "b".into(), author_id: 1, author_name: "hana".into() };
+        std::thread::scope(|scope| {
+            scope.spawn(|| inbox.enqueue(7, first.clone()));
+            scope.spawn(|| inbox.enqueue(7, second.clone()));
+        });
+        let (_, _, events) = inbox.snapshot(7, Some(0));
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].seq, 1);
+        assert_eq!(events[1].seq, 2);
     }
 }

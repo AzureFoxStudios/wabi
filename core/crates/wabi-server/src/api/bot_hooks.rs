@@ -14,7 +14,7 @@
 
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json, Router,
@@ -164,16 +164,32 @@ async fn try_it(State(state): State<Arc<AppState>>, auth: AuthUser, Json(req): J
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn post_plain(State(state): State<Arc<AppState>>, Path((id, secret)): Path<(String, String)>, body: Bytes) -> Response {
-    post_hook(state, id, secret, body, None).await
+#[derive(Deserialize, Default)]
+struct Wait {
+    wait: Option<String>,
+}
+
+async fn post_plain(State(state): State<Arc<AppState>>, Path((id, secret)): Path<(String, String)>, Query(query): Query<Wait>, headers: HeaderMap, body: Bytes) -> Response {
+    post_hook(state, id, secret, headers, body, None, query.wait.as_deref() == Some("true")).await
 }
 
 async fn post_github(State(state): State<Arc<AppState>>, Path((id, secret)): Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Response {
     let event = headers.get("x-github-event").and_then(|value| value.to_str().ok()).unwrap_or("").to_owned();
-    post_hook(state, id, secret, body, Some(event)).await
+    post_hook(state, id, secret, headers, body, Some(event), false).await
 }
 
-async fn post_hook(state: Arc<AppState>, id: String, secret: String, body: Bytes, github: Option<String>) -> Response {
+fn read_body(headers: &HeaderMap, body: &[u8]) -> Result<(Value, bool)> {
+    let kind = headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("application/json");
+    if kind.starts_with("application/x-www-form-urlencoded") {
+        return Ok((bot_addresses::form_payload(body)?, false));
+    }
+    if kind.starts_with("multipart/form-data") {
+        return bot_addresses::multipart_payload(body, kind);
+    }
+    serde_json::from_slice(body).map(|value| (value, false)).map_err(|_| AppError::BadRequest("Send JSON".into()))
+}
+
+async fn post_hook(state: Arc<AppState>, id: String, secret: String, headers: HeaderMap, body: Bytes, github: Option<String>, wait: bool) -> Response {
     let gone = || (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found", "type": "NotFound" }))).into_response();
     let Some(address) = state.bot_addresses.admit(&id, &secret) else { return gone() };
     if body.len() > bot_addresses::body_limit(github.is_some()) {
@@ -186,19 +202,30 @@ async fn post_hook(state: Arc<AppState>, id: String, secret: String, body: Bytes
             Json(json!({ "error": "Too many posts", "type": "TooManyRequests", "retryAfter": wait })),
         ).into_response();
     }
-    let parsed: Value = match serde_json::from_slice(&body) {
+    let (parsed, left_file) = match read_body(&headers, &body) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Send JSON", "type": "BadRequest" }))).into_response(),
+        Err(error) => return error.into_response(),
     };
+    let discord = github.is_none() && bot_addresses::discord_form(&parsed);
     let text = match github {
         Some(event) => bot_addresses::github_text(&event, &parsed),
         None => bot_addresses::plain_text(&parsed),
     };
-    let text = match text {
+    let mut text = match text {
         Ok(text) => bot_addresses::quiet_mentions(&text),
         Err(error) => return error.into_response(),
     };
+    if left_file {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("A file came with this post and was left out.");
+    }
+    if !bot_addresses::spoken(&text) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Send some text", "type": "BadRequest" }))).into_response();
+    }
     match post_as_address(state, &address, &text).await {
+        Ok(()) if discord && !wait => StatusCode::NO_CONTENT.into_response(),
         Ok(()) => Json(bot_addresses::posted()).into_response(),
         Err(AppError::BadRequest(why) | AppError::Forbidden(why)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": why, "type": "BadRequest" }))).into_response(),
         Err(AppError::TooMuch { message, .. }) => (StatusCode::BAD_REQUEST, Json(json!({ "error": message, "type": "BadRequest" }))).into_response(),

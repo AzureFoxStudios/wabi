@@ -467,7 +467,6 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
                 author: username.clone(), timestamp,
             },
         ).await;
-        crate::bot_inbox::heard(&state.app, &channel_id, &message_id).await;
     }
 
     let mut message_view = if e2ee {
@@ -519,6 +518,9 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         &state.app, &io, &blacklist, &channel_id, channel_kind.as_deref() == Some("dm"),
         user_id_num, &username, message_view,
     ).await;
+    if !e2ee && user_id_num > 0 {
+        crate::bot_inbox::heard_later(state.app.clone(), channel_id.clone(), message_id.clone());
+    }
 }
 
 /// One page of a room's history: the latest, the ones before or after a

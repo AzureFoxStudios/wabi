@@ -395,12 +395,20 @@ pub fn mentions(text: &str, name: &str) -> bool {
             Some('.') => !lower[end + 1..].chars().next().is_some_and(is_handle_char),
             Some(c) => !is_handle_char(c),
         };
-        if before_ok && after_ok {
+        if before_ok && after_ok && !in_a_link(text, start) {
             return true;
         }
         from = start + 1;
     }
     false
+}
+
+/// An @ inside a URL is part of the link, not a call.
+fn in_a_link(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind(|c: char| c.is_whitespace()).map(|i| i + 1).unwrap_or(0);
+    let end = text[at..].find(|c: char| c.is_whitespace()).map(|i| at + i).unwrap_or(text.len());
+    let token = &text[start..end];
+    token.contains("://") || token.starts_with("www.")
 }
 
 /// Whether the text calls anybody with an @, whoever that is.
@@ -504,6 +512,7 @@ mod tests {
         assert!(!mentions("@@hermes-bot", "hermes-bot"));
         assert!(!mentions("hermes-bot without an at sign", "hermes-bot"));
         assert!(!mentions("@hermes-bot", ""));
+        assert!(!mentions("see https://medium.com/@hermes-bot/post", "hermes-bot"));
     }
 
     #[test]
