@@ -180,13 +180,13 @@
 		await focusCard(todo.id);
 	}
 
-	const cardThing = (todo: Todo, kind = cardKind, click = handleCardClick, room = channelId, claimable = canClaim, readOnly = isReadOnly, claimLabel = getClaimLabel, claim = claimTask, openField = openTaskField, mover = moveTodo, laneList = lanes, remove = removeCard): Thing => ({
+	const cardThing = (todo: Todo, kind = cardKind, click = handleCardClick, room = channelId, claimable = canClaim, readOnly = isReadOnly, claimLabel = getClaimLabel, claim = claimTask, openField = openTaskField, mover = moveTodo, laneList = lanes, remove = removeCard, wholeText = textOf): Thing => ({
 		kind,
 		title: todo.title,
 		actions: () => ({
 			open: () => click(todo),
 			...(kind === 'card' ? { href: cardLink(room, todo.id) } : { newTab: ownTab('task', todo.id) }),
-			copyText: textOf(todo),
+			copyText: wholeText(todo),
 			own: [
 				...(claimable(todo) && !readOnly ? [{ id: 'claim', label: claimLabel(todo), icon: 'check', onSelect: () => claim(todo) } satisfies MenuEntry] : []),
 				...(openField && !readOnly ? fieldItems(todo) : [])
@@ -348,7 +348,7 @@
 					{@const hasFoot = peopleFoot && (Boolean(aid) || !closed)}
 					{@const hasMeta = Boolean(dueText || showMark || projectName || steps || todo.estimatedMinutes || signed || (!peopleFoot && (working || aid)))}
 					{@const describedBy = [signals.length && 'signals', hasMeta && 'meta', hasFoot && 'foot'].filter(Boolean).map((part) => `${uid}-${part}-${todo.id}`).join(' ')}
-					{@const itself = cardThing(todo, cardKind, handleCardClick, channelId, canClaim, isReadOnly, getClaimLabel, claimTask, openTaskField, moveTodo, lanes, removeCard)}
+					{@const itself = cardThing(todo, cardKind, handleCardClick, channelId, canClaim, isReadOnly, getClaimLabel, claimTask, openTaskField, moveTodo, lanes, removeCard, textOf)}
 					<li class="kanban-card-item">
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions: the whole card is a pointer convenience; its title button is the keyboard path -->
 						<div
