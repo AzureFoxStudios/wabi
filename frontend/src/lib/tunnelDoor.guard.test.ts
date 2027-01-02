@@ -51,6 +51,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/effects/CRTPostProcess.svelte: style property', why: 'It names a filter in the page itself (#); the picture that filter reads is drawn there, as data:.' },
 	{ where: 'lib/effects/importEffect.ts: import', why: 'A file the person picked, as a blob: address.' },
+	{ where: 'lib/components/ServerSwitcherPanel.svelte: page', why: 'In the app an invitation opens on a page of the app itself, in a browser, which has no tunnel, on the page of its own server.' },
 	{ where: 'lib/addons/server-map/map/MapVectorStage.svelte: page', why: 'geo:, for the map app of an Android phone; the desktop app does not offer it.' },
 	{ where: 'lib/desktopHosting.ts: page', why: ownPage },
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },

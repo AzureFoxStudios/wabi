@@ -250,6 +250,20 @@ try {
 	assert.equal(await card.getByRole('checkbox', { name: '#shed' }).isDisabled(), true);
 	ok('what the owner closed is said, and only what the server accepts is offered');
 
+	// ── Steps opened by hand, and back from another window ──────────────────
+	const steps = card.locator('summary', { hasText: 'How to connect' });
+	const inSteps = card.locator('.address input');
+	assert.equal(await inSteps.isVisible(), false, 'the app is connected: the steps are folded');
+	await steps.click();
+	await inSteps.waitFor();
+	const readAgain = page.waitForResponse((response) => response.url().includes('/member-ai/connections?'));
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await (await readAgain).finished();
+	await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+	assert.equal(await inSteps.isVisible(), true, 'the steps stay open');
+	await steps.click();
+	ok('steps somebody opened stay open when they come back from the app');
+
 	// ── What it did ─────────────────────────────────────────────────────────
 	await card.getByRole('button', { name: 'Show what it did' }).click();
 	const log = card.getByRole('list', { name: 'What it did' });

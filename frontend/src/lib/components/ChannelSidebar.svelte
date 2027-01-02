@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
@@ -1309,7 +1310,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}

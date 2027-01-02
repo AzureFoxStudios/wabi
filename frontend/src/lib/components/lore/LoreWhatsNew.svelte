@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { _ } from '$lib/i18n';
 	import { downloadLoreFileText, getSignedLoreUrl, type LoreChangeEntry, type LoreFileInfo, type LoreRevision } from '$lib/api/lore';
 	import { revisionAuthor } from '$lib/lore/revisionAuthor';
@@ -87,7 +88,7 @@
 {#if releases.length}
 	<div class="notes">
 		{#each releases as release, index (release.id)}
-			<details open={index === 0}>
+			<details use:opensWhen={untrack(() => index === 0)}>
 				<summary>{releaseName(release.id)} <span class="w-count">{release.notes.length}</span></summary>
 				<ChangeNoteList notes={release.notes} hosts pictureOf={(note) => pictures.get(note.path) ?? null} onOpen={openNote} />
 			</details>
