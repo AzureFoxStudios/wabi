@@ -131,7 +131,8 @@ describe('transport watchdog', () => {
 			connect: async transport => { if (transport === 'p2p') alive = true; }
 		});
 		transportWatchdog.handleDisconnect();
-		await new Promise(r => setTimeout(r, 40));
+		for (let waited = 0; waited < 200 && !(retired && transportWatchdog.riding === 'wabidb'); waited++) await new Promise(r => setTimeout(r, 10));
+		await new Promise(r => setTimeout(r, 30));
 		expect(transportWatchdog.riding).toBe('wabidb');
 		expect(retired).toBe(1);
 		transportWatchdog.stop();
