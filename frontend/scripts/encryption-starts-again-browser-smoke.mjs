@@ -95,7 +95,8 @@ try {
 	await putBack();
 	await open(annaPage);
 	await gate(annaPage).getByText('Encryption has to start again', { exact: true }).waitFor();
-	await gate(annaPage).getByText('Waiting for ben.', { exact: true }).waitFor();
+	// On a server reached over plain http one more sentence follows the name.
+	await gate(annaPage).getByText('Waiting for ben.').waitFor();
 	assert.equal(await chat(annaPage).locator('textarea').count(), 0, 'the message box is open although nothing can be sealed');
 	await look(annaPage, 'waits');
 	ok('after the older backup Anna’s chat says that it waits for Ben’s device, and sends nothing');
