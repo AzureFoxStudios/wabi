@@ -163,7 +163,7 @@ export async function withLaterWords<Module>(screen: Promise<Module>, pause = pa
 	const [module] = await Promise.all([screen, words]);
 	return module;
 }
-if (browser) window.__wabiWithWords = withLaterWords;
+if (typeof window !== 'undefined') window.__wabiWithWords = withLaterWords;
 
 async function loadMessages(part: 'app' | 'later', code = chosen ?? getInitialLocale()): Promise<void> {
 	wantsAll = true;
