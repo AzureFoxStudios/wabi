@@ -1158,6 +1158,27 @@ async fn a_whole_server_ai_may_call_a_room_by_its_name() {
     assert_eq!(r.tool("read_chat", json!({"roomId": second})).await["total"], 0);
 }
 
+/// An AI that listens asks every few seconds, for each room it is in. It looked at all of them
+/// each time: most of what the server did then, and one damaged room made it deaf in every other.
+#[tokio::test]
+async fn a_question_about_one_room_looks_at_no_other() {
+    let r = rooms().await;
+    let damaged = r.forum.clone();
+    r.w.state.wdb.engine().change_tables(move |tables| wabidb::projections::channels::insert_raw_for_tests(tables, &damaged, b"damaged")).await.unwrap();
+    let cannot = "Wabi could not finish this";
+    assert!(r.refused("list_rooms", &json!({})).await.starts_with(cannot), "so every look at all rooms is noticed here");
+    assert!(r.refused("read_chat", &json!({"roomId": r.forum})).await.starts_with(cannot));
+
+    assert_eq!(r.tool("read_chat", json!({"roomId": r.chat, "afterMessageId": r.called})).await["total"], 0);
+    assert_eq!(r.tool("read_card", json!({"roomId": r.w.project, "taskId": r.card["taskId"]})).await["title"], "Plant beans");
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
+    for name in ["read_my_private_chat", "flow_map_guide"] {
+        r.tool(name, json!({})).await;
+    }
+    // What a computer with coding sessions asks all day. This connection is none.
+    assert!(!r.refused("sync_computer", &json!({})).await.starts_with(cannot));
+}
+
 #[tokio::test]
 async fn a_whole_server_ai_searches_all_its_rooms_at_once_and_no_other() {
     let r = rooms().await;
@@ -2063,6 +2084,7 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
             w.rpc(&project, access, "tools/call", card(None)),
             w.rpc(&short, &r.access, "tools/call", json!({"name": "cards", "arguments": {}})),
             w.rpc(&short, &r.access, "tools/call", json!({"name": "new_card", "arguments": {"project": "Garden club", "title": "Too late"}})),
+            w.rpc(&r.id, &r.access, "tools/call", json!({"name": "read_my_private_chat", "arguments": {}})),
         ]);
         tokio::pin!(calls);
         assert!(tokio::time::timeout(Duration::from_millis(400), calls.as_mut()).await.is_err(), "the calls were not held up");
@@ -2079,7 +2101,11 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
             _ => for (room, bot) in [(&r.chat, r.bot), (&w.project, r.bot), (&w.project, project_bot)] { w.state.wdb.remove_channel_member(room, bot).await.unwrap(); },
         }
         drop(held);
-        for (status, reply) in calls.await {
+        let mut answers = calls.await;
+        if ["leaves", "bot out of room"].contains(&ending) {
+            answers.pop(); // that closes a room, not their private chat
+        }
+        for (status, reply) in answers {
             assert_eq!((status, &reply["result"]["isError"]), (StatusCode::OK, &json!(true)), "{ending}: {reply}");
         }
         let chat = w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap();

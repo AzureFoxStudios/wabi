@@ -17,7 +17,7 @@ use crate::{
 };
 use axum::{extract::{Path, Query, State}, Extension, Json};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, LazyLock}};
 use wabidb::engine::wabi_store::WabiStore;
 
 const TOOLS: &str = include_str!("../../assets/ai_connect/tools.json");
@@ -51,7 +51,17 @@ const SEARCH: &str = "Find what was written, by its words, in one room or, witho
 const ROOMS_NAMED: usize = 30;
 const SHORT_NAME: usize = 60;
 
-fn tools(reach: &Reach) -> Vec<Value> {
+/// Put together once: every call looks in here, and it is the same for every connection of a kind.
+fn tools(reach: &Reach) -> &'static [Value] {
+    static OF_ONE_PROJECT: LazyLock<Vec<Value>> = LazyLock::new(|| finished(&Reach::Project(String::new())));
+    static OF_THE_SERVER: LazyLock<Vec<Value>> = LazyLock::new(|| finished(&Reach::WholeServer));
+    match reach {
+        Reach::Project(_) => &OF_ONE_PROJECT,
+        Reach::WholeServer | Reach::OwnAi => &OF_THE_SERVER,
+    }
+}
+
+fn finished(reach: &Reach) -> Vec<Value> {
     let mut tools = bundled(reach);
     for tool in &mut tools {
         ai_files::with_files(tool);
@@ -235,17 +245,30 @@ async fn member_may_write(state: &AppState, member: Member, channel: &str, name:
     Ok(())
 }
 
+/// The rooms this call has to know of. Nearly every one names a single room by its id: then only
+/// that one is looked at. An AI that listens asks every few seconds, for each room it is in.
+async fn rooms_for(state: &AppState, bot: &AuthUser, member: &Member, name: &str, args: &Value) -> Result<Vec<Value>> {
+    if matches!(name, ai_dispatch::SYNC | ai_files::PREPARE | "flow_map_guide" | "message_my_person" | "read_my_private_chat") {
+        bots::may_ask(state, bot, member).await?;
+        return Ok(vec![]);
+    }
+    if let Some(id) = args["roomId"].as_str() {
+        if let Some(room) = bots::room_shared_with(state, bot, member, id).await? {
+            return Ok(vec![room]);
+        }
+    }
+    bots::rooms_shared_with(state, bot, member).await
+}
+
 pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, name: &str, mut args: Value) -> std::result::Result<Value, String> {
-    // For the whole server before anything else: this also asks about a pause,
+    let everywhere = !matches!(connection.reach, Reach::Project(_));
+    let name = ai_files::as_now(name, &mut args);
+    // For the whole server before anything is answered: this also asks about a pause,
     // which is then the answer whatever was sent.
-    let rooms = match connection.reach {
-        Reach::Project(_) => vec![],
-        Reach::WholeServer | Reach::OwnAi => bots::rooms_shared_with(&state, &bot, &member).await.map_err(words)?,
-    };
-    if name == ai_dispatch::SYNC && !matches!(connection.reach, Reach::Project(_)) {
+    let rooms = if everywhere { rooms_for(&state, &bot, &member, name, &args).await.map_err(words)? } else { vec![] };
+    if everywhere && name == ai_dispatch::SYNC {
         return ai_dispatch::sync(&state, &bot, member, connection, &args).await.map_err(words);
     }
-    let name = ai_files::as_now(name, &mut args);
     let tools = tools(&connection.reach);
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
     drop_empty(&mut args);
@@ -259,7 +282,7 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
         let _credential = bot.admit_current(&state).await.map_err(words)?;
         return Ok(json!({"guide": FLOW_MAP_GUIDE}));
     }
-    if name == "search" && matches!(connection.reach, Reach::Project(_)) {
+    if name == "search" && !everywhere {
         args[ai_workflow::WITHOUT_TALK] = json!(true);
     }
     let room = match &connection.reach {
@@ -292,8 +315,8 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
         }
     };
     let channel = room["id"].as_str().unwrap_or("");
-    let server = state.clone();
-    let done = if name == "search" && !matches!(connection.reach, Reach::Project(_)) {
+    let (server, asker) = (state.clone(), bot.clone());
+    let done = if name == "search" && everywhere {
         let all = || rooms.iter().filter_map(|room| room["id"].as_str()).collect::<Vec<_>>();
         let here = if room.is_null() { all() } else { vec![channel] };
         ai_workflow::search_rooms(&state, &bot, member.id, &here, &args).await
@@ -306,7 +329,7 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
     } else if ai_seen::handles(name) {
         ai_seen::nothing(state, bot, member, channel.into(), args).await
     } else if matches!(name, "read_chat" | "read_thread") {
-        let out = run(state.clone(), bot.clone(), member, &tools, channel, name, args).await;
+        let out = run(state.clone(), bot.clone(), member, tools, channel, name, args).await;
         if let Ok(out) = &out {
             // The AI does not wait for it.
             tokio::spawn(ai_seen::reading(state, bot, member, channel.into(), out.clone()));
@@ -317,15 +340,19 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
         if tool["annotations"]["readOnlyHint"] != true {
             member_may_write(&state, member, channel, name, &args).await.map_err(words)?;
         }
-        run(state, bot, member, &tools, channel, name, args).await
+        run(state, bot, member, tools, channel, name, args).await
     };
-    let mut out = done.map_err(|error| match error {
-        AppError::BadRequest(why) if why == project_tasks::NOT_A_PROJECT => format!("{CARD_ROOMS}{}", in_words(rooms.iter().filter(|room| holds(name, room)))),
-        other => words(other),
-    })?;
+    let mut out = match done {
+        // The wrong room: the answer names those it could have been.
+        Err(AppError::BadRequest(why)) if why == project_tasks::NOT_A_PROJECT => {
+            let open = if everywhere { bots::rooms_shared_with(&server, &asker, &member).await.map_err(words)? } else { vec![] };
+            return Err(format!("{CARD_ROOMS}{}", in_words(open.iter().filter(|room| holds(name, room)))));
+        }
+        done => done.map_err(words)?,
+    };
     name_people(&server, &mut out).await;
     say_if_empty(name, &mut out);
-    if matches!(connection.reach, Reach::Project(_)) {
+    if !everywhere {
         // This kind of connection was given the cards and the wiki, not the forum.
         if name == "catch_up" {
             out.as_object_mut().map(|parts| parts.remove("threads"));
