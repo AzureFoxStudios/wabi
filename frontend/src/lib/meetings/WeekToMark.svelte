@@ -149,5 +149,6 @@
 	.hour .count { inset:0; display:grid; place-content:center; }
 	@media (pointer: coarse) { .hour { height:34px; } .early { min-height:44px; } }
 	/* As high as the days leave room for; asked from another clock a week has eight. 350px is everything else on the sheet. */
+	@media (max-width: 400px) { .fields .top { padding-inline:1px; font-size:12px; } }
 	@media (max-width: 768px) { .fields { gap:4px 6px; } .field { min-height:clamp(32px, calc((100dvh - 350px) / var(--rows) - 4px), 48px); } }
 </style>
