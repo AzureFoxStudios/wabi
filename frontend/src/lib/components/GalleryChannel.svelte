@@ -765,7 +765,7 @@
 	<input
 		class="sr-only"
 		type="file"
-		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl,.glsl,.frag,.fs,.gdshader"
+		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl,.glsl,.frag,.fs,.gdshader,.tres"
 		multiple
 		tabindex="-1"
 		aria-hidden="true"

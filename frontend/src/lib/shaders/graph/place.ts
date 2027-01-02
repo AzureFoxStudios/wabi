@@ -3,8 +3,8 @@ import type { Knob } from '../plan';
 import type { Frame, GraphNode, GraphPart, Kind, Wire } from './graph';
 
 export const HEAD = 30, ROW = 22, EDGE = 6;
-/** What can be turned in a box takes this much, for each row of it. */
-export const TURN = 36;
+/** What can be turned in a box takes this much, for each row of it. A finger needs more. */
+export const TURN = 36, FINGER = 46;
 /** Lines that somebody wrote. What is more than this is in the text of the shader. */
 export const LINE = 16, MOST_LINES = 12;
 export const STRIP = 30;
@@ -19,17 +19,17 @@ export interface Placed {
 }
 
 const strip = (knob: Knob | undefined) => knob?.kind === 'picture' && knob.drawn?.data instanceof Uint8ClampedArray;
-const turns = (knob: Knob | undefined): number => (!knob ? 0 : (knob.kind === 'number' ? knob.parts : 1) * TURN + (strip(knob) ? STRIP : 0));
+const turns = (knob: Knob | undefined, each: number): number => (!knob ? 0 : (knob.kind === 'number' ? knob.parts : 1) * each + (strip(knob) ? STRIP : 0));
 const wordy = (words: string | undefined): string[] => { const all = (words ?? '').replace(/\t/g, '  ').split('\n'); while (all.length && !all.at(-1)!.trim()) all.pop(); return all.length > MOST_LINES ? [...all.slice(0, MOST_LINES - 1), '…'] : all; };
 /** About how wide a word is: near enough for a box. */
 const wide = (words: string, each = 7): number => words.length * each;
 
-export function placeBoxes(part: GraphPart, knobs: ReadonlyMap<string, Knob>): Placed[] {
+export function placeBoxes(part: GraphPart, knobs: ReadonlyMap<string, Knob>, turn = TURN): Placed[] {
 	return part.nodes.map((node) => {
 		const knob = node.knob ? knobs.get(node.knob) : undefined, lines = wordy(node.words);
 		// A crossing of wires is no more than a point.
 		if (!node.title && !node.words) return { node, x: node.at[0], y: node.at[1], width: 24, height: ROW, rows: 0, lines };
-		const rows = HEAD + (node.holds || node.color ? ROW : 0) + turns(knob) + (lines.length ? lines.length * LINE + 8 : 0) + EDGE;
+		const rows = HEAD + (node.holds || node.color ? ROW : 0) + turns(knob, turn) + (lines.length ? lines.length * LINE + 8 : 0) + EDGE;
 		const ports = Array.from({ length: Math.max(node.ins.length, node.outs.length) }, (_, n) => wide(`${node.ins[n]?.name ?? ''} ${node.ins[n]?.stands ?? ''}`, 6) + wide(node.outs[n]?.name ?? '', 6) + 44);
 		const width = Math.round(Math.min(300, Math.max(knob ? 210 : 96, wide(node.title) + 28, wide(node.holds ?? '') + 40, ...ports, ...lines.map((one) => wide(one, 6.7) + 24))));
 		return { node, knob, x: node.at[0], y: node.at[1], width, height: rows + ports.length * ROW + EDGE, rows, lines };
@@ -57,7 +57,7 @@ export function around(boxes: readonly Placed[], frames: readonly Frame[]): Area
 
 /** The whole graph in the room there is. One that would get too small to read starts at its end instead, where the picture is made. */
 export function firstView(area: Area, width: number, height: number): { scale: number; x: number; y: number } {
-	const space = 24, across = area.right - area.left, down = area.bottom - area.top, fits = Math.min((width - 2 * space) / across, (height - 2 * space) / down), scale = Math.min(1, Math.max(fits, 0.45));
+	const space = 24, across = area.right - area.left, down = area.bottom - area.top, fits = Math.min((width - 2 * space) / across, (height - 2 * space) / down), scale = Math.min(1, Math.max(fits, 0.6));
 	const x = across * scale > width - 2 * space ? width - space - area.right * scale : (width - (area.left + area.right) * scale) / 2;
 	const y = (height - (area.top + area.bottom) * scale) / 2;
 	return { scale, x, y };

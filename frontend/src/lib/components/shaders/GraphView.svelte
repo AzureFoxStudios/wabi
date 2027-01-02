@@ -17,7 +17,7 @@
 	import type { Drawn, Knob } from '$lib/shaders/plan';
 	import { valueIn, type KnobValues } from '$lib/shaders/shaderFile';
 	import type { Graph, GraphNode } from '$lib/shaders/graph/graph';
-	import { around, firstView, HEAD, layWires, LINE, placeBoxes, ROW, sortOf, STRIP, TURN, type Placed } from '$lib/shaders/graph/place';
+	import { around, FINGER, firstView, HEAD, layWires, LINE, placeBoxes, ROW, sortOf, STRIP, TURN, type Placed } from '$lib/shaders/graph/place';
 
 	interface Props {
 		graph: Graph;
@@ -35,6 +35,7 @@
 
 	const AXES = ['x', 'y', 'z', 'w'];
 	const LIMITS = { least: 0.1, most: 3 };
+	const turn = window.matchMedia('(pointer: coarse)').matches ? FINGER : TURN;
 	let which = $state('');
 	let frame = $state<HTMLElement>();
 	let width = $state(0), height = $state(0);
@@ -44,7 +45,7 @@
 
 	const part = $derived(graph.parts.find(({ name }) => name === which) ?? graph.parts[0]);
 	const byName = $derived(new Map(knobs.map((knob) => [knob.name, knob])));
-	const boxes = $derived(part ? placeBoxes(part, byName) : []);
+	const boxes = $derived(part ? placeBoxes(part, byName, turn) : []);
 	const wires = $derived(part ? layWires(part, boxes) : []);
 	const area = $derived(around(boxes, part?.frames ?? []));
 	/** Of a big graph only what can be seen is there. A box with something to turn stays, so that Tab gets to it. */
@@ -111,7 +112,7 @@
 	{#if knob.kind === 'number'}
 		{#each now as value, at (at)}
 			{@const name = now.length > 1 ? `${knob.name} ${AXES[at]}` : knob.name}
-			<label class="turn" style:height="{TURN}px">
+			<label class="turn" style:height="{turn}px">
 				{#if now.length > 1}<span class="turn__axis">{AXES[at]}</span>{/if}
 				<input type="range" class="w-range" min={knob.min} max={knob.max} step={knob.step} {value} style={fill(value, knob.min, knob.max)} aria-label={name}
 					oninput={(event) => onturn(knob.name, now.map((old, n) => (n === at ? event.currentTarget.valueAsNumber : old)))} />
@@ -119,7 +120,7 @@
 			</label>
 		{/each}
 	{:else}
-		<div class="turn" style:height="{TURN}px">
+		<div class="turn" style:height="{turn}px">
 			{#if knob.kind === 'switch'}<Switch controlled checked={now[0] !== 0} label={knob.name} onchange={(on: boolean) => onturn(knob.name, [on ? 1 : 0])} />
 			{:else if knob.kind === 'color'}<ColorField label={knob.name} value={hexOf(now)} oninput={(hex) => onturn(knob.name, colorOf(hex, now))} />
 			{:else if knob.kind === 'choice'}<Select ariaLabel={knob.name} options={knob.options.map((one) => ({ value: String(one.value), label: one.label }))} value={String(now[0])} onchange={(value: string) => onturn(knob.name, [Number(value)])} />
@@ -193,7 +194,7 @@
 	}
 	.box { position: absolute; box-sizing: border-box; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-sm); background: var(--w-raise); }
 	.box--end { border-color: var(--w-accent); }
-	.box--strange { border-style: dashed; }
+	.box--strange { border: 2px dashed var(--w-warn); }
 	.box--wrong { border-color: var(--w-danger); outline: 2px solid var(--w-danger); }
 	.box--point { border-radius: 99px; }
 	.head { overflow: hidden; box-sizing: border-box; padding: 6px 12px 0; font: var(--w-t-label-sm); text-overflow: ellipsis; white-space: nowrap; }

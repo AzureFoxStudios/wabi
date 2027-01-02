@@ -41,6 +41,8 @@ export async function readWork(text: string, name: string): Promise<Work> {
 		if (!hung) continue;
 		if (hung.title !== knob.name) knob.label = hung.title;
 		knob.file = hung.file;
+		// On a flat picture nothing starts over at the edge unless the file says so; on a thing it does.
+		if (hung.drawn && !reading.plan!.solid && !new RegExp(`\\buniform sampler2D ${knob.name}\\b[^;]*\\brepeat_enable\\b`).test(written)) knob.clamp = true;
 		if (hung.noise || hung.drawn) Object.assign(knob, { own: hung.drawn ? 'drawn' : 'noise', drawn: hung.drawn, open: false });
 	}
 	return { reading, graph, text: written, lines };

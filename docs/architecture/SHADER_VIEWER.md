@@ -1,6 +1,6 @@
 # Shaders that people post
 
-A posted `.glsl`, `.frag`, `.fs` or `.gdshader` plays in the chat and in the gallery, after one press, with a slider for what its maker left open. It can lie flat, or on a ball, a plane, a cube or a model of the same message or room. This page says how it is built and what it holds to. The code is in `frontend/src/lib/shaders/` and `frontend/src/lib/components/shaders/`.
+A posted `.glsl`, `.frag`, `.fs`, `.gdshader` or `.tres` plays in the chat and in the gallery, after one press, with a slider for what its maker left open. It can lie flat, or on a ball, a plane, a cube or a model of the same message or room. One that was made as a graph shows its graph too. This page says how it is built and what it holds to. The code is in `frontend/src/lib/shaders/` and `frontend/src/lib/components/shaders/`.
 
 ## What it holds to
 
@@ -37,9 +37,22 @@ It comes close to Godot and is not the same. One sun and a plain sky light it. T
 
 The list of models holds only what is on this server and not covered. A model that gets covered while a shader lies on it is taken off again.
 
+## A graph
+
+Godot saves a visual shader as text, `.tres`: every box with its place, every wire, every slider with its range. Older ones saved the finished code along, and then that is played. Godot 4.8 does not, so Wabi writes it (`graph/`):
+
+1. `readTres.ts` reads the file. It knows nothing of shaders.
+2. `nodes.ts` is the list of boxes: what each is called, its ports, and the line of Godot's shader language it stands for.
+3. `readGraph.ts` follows the wires and writes a `.gdshader` text, which then goes the same way as any other. Each line remembers its box, so a mistake is told by the name of the box.
+4. `drawn.ts` paints the runs of colours and the curves that the file brings along, and `place.ts` says where the boxes and wires lie. `GraphView.svelte` shows them: drag to move about, the wheel or two fingers to come closer. Nothing can be rewired.
+
+Also a material (`ShaderMaterial`) with a graph or a shader text inside plays, with the values it was saved with. Any other `.tres` says that there is no shader in it.
+
+Each box was held against Godot 4.8 itself: the same graph, Godot's code and ours, compared by what they come to. A box that Wabi doesn't know stays in the graph with a dashed edge, and the card names it instead of playing. Particles, sky and fog graphs show and do not play. Pictures that a graph names lie in somebody's project, not in the file: one of the same message with that name takes the place.
+
 ## Not there yet
 
-Godot's visual shader graph, drawing in several rounds, `#include`, sound as an input.
+Drawing in several rounds, `#include`, sound as an input. Graphs of other programs (`.shadergraph`, `.mtlx`), and Godot graphs saved as `.res`, which is no text.
 
 ## Checks
 
@@ -47,4 +60,5 @@ Godot's visual shader graph, drawing in several rounds, `#include`, sound as an 
 - `node scripts/shader-files-browser-smoke.mjs`: about forty files in the ways people write them, drawn by a real browser, each with what it has to paint or which line has to be named. A kind of file that fails for somebody gets its line there first.
 - `node scripts/shader-things-browser-smoke.mjs`: what `spatial` files can ask for, each with what it has to paint. With `--texts` it prints them, to ask Godot itself whether it takes them.
 - `node scripts/shaders-browser-smoke.mjs`: the whole way through the app, with two shaders that are heavy on purpose. `node scripts/shaders-on-things-browser-smoke.mjs` does the same for things and models.
+- `node scripts/shader-graph-browser-smoke.mjs`: graphs, from the post to a slider in its box, one with a box nobody knows, and on a phone.
 - Our own examples are in `frontend/scripts/fixtures/shaders/`.
