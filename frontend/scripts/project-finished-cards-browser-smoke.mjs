@@ -183,9 +183,13 @@ try {
 		line.on('Network.responseReceived', ({ requestId, response }) => { if (response.url.includes(`/projects/${room}/`)) got.set(requestId, { path: response.url.split(room)[1] }); });
 		line.on('Network.loadingFinished', ({ requestId, encodedDataLength, timestamp }) => Object.assign(got.get(requestId) ?? {}, { kB: +(encodedDataLength / 1000).toFixed(1), at: timestamp }));
 		for (const old of [false, true]) {
+			// The address leads back to where somebody was, and the board must not be here before the line gets slow.
+			await page.locator('.channel-sidebar-container').getByText('general', { exact: true }).filter({ visible: true }).first().click();
+			await page.locator('.project-tabs').waitFor({ state: 'detached' });
 			await page.reload(); await waitForAppShell(page);
+			assert.equal(await page.locator('.project-tabs').count(), 0);
 			got.clear();
-			if (old) await page.route('**/tasks?texts=open', (route) => route.continue({ url: route.request().url().replace('?texts=open', '') }));
+			if (old) await page.route(/\/tasks\?texts=open$/, (route) => route.continue({ url: route.request().url().replace('?texts=open', '') }));
 			await page.evaluate(() => navigator.serviceWorker?.ready.then(() => 0)).catch(() => {});
 			await page.waitForTimeout(3000);
 			await line.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 12_500, uploadThroughput: 6_250 });
