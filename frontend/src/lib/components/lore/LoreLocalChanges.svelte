@@ -512,6 +512,7 @@
 	.ll-note, .ll-help, .ll-meta { font: var(--w-t-small); color: var(--w-mute); }
 	.ll-meta { color: var(--w-faint); }
 	.ll-note { margin-top: 14px; }
+	.ll-empty .ll-notice { margin-bottom: 14px; }
 	.ll-empty { padding-top: 6vh; }
 
 	.ll-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 20px; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }

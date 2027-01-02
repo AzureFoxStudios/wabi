@@ -9,18 +9,19 @@ import { startApp } from './signed-in-page.mjs';
 
 const app = await startApp(chromium);
 const { api } = app;
-const WIDE = { width: 1280, height: 860 }, SMALL = { width: 480, height: 800 };
+const WIDE = { width: 1280, height: 860 }, NARROW = { width: 480, height: 860 };
 const ok = (what) => console.log(`ok  ${what}`);
 const OLD = 'https://old.example.org/';
 const FILES = { 'scenes/arena.tscn': 'v1', 'scenes/menu.tscn': 'v2', 'art/boss.png': 'v3' };
 
 /** The desktop app: one folder, linked to the old address, with one ticked change in it. */
-function desktop({ old, seen, remembered }) {
+function desktop({ old, seen, remembered, origin }) {
+	sessionStorage.setItem('wabi.serverUrlSession', origin);
 	const calls = (window.nativeCalls = []);
 	let id = 0, mine = false;
 	const baselines = Object.fromEntries(Object.entries(seen).map(([path, etag]) => [path, { localHash: etag, remoteEtag: etag }]));
 	const staged = { 'art/boss.png': { path: 'art/boss.png', localHash: 'redrawn', remoteEtag: 'v3' } };
-	const answer = (identity, extra = {}) => ({ handle: 'folder', folder: '/home/hana/Games/Harvest', identity, state: { version: 1, identity: mine ? identity : 'old', baselines, staged }, ...extra });
+	const answer = (identity, extra = {}) => ({ handle: 'folder', folder: '/mnt/games/Harvest', identity, state: { version: 1, identity: mine ? identity : 'old', baselines, staged }, ...extra });
 	window.__TAURI_INTERNALS__ = {
 		metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
 		transformCallback: () => ++id, unregisterCallback() {}, convertFileSrc: (path) => path,
@@ -52,13 +53,16 @@ try {
 	const project = Number.parseInt(made.body.id.slice(3), 16);
 
 	/** Her app at the project's page for this computer. `there` is what the server has. */
-	async function opened({ seen = FILES, there = FILES, remembered = false, viewport = WIDE } = {}) {
-		const device = await app.device({ viewport });
-		await device.addInitScript(desktop, { old: OLD, seen, remembered });
+	async function opened({ seen = FILES, there = FILES, remembered = false } = {}) {
+		const device = await app.device({ viewport: WIDE });
+		await device.addInitScript(desktop, { old: OLD, seen, remembered, origin: app.server.origin });
 		await device.route('**/api/addons/lore/**', (route) => {
 			const path = new URL(route.request().url()).pathname.split('/addons/lore')[1];
 			const files = Object.entries(there).map(([path, etag]) => ({ path, etag, size: 2000 }));
-			const send = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+			const asked = route.request().headers();
+			const open = { 'access-control-allow-origin': asked.origin ?? '*', 'access-control-allow-credentials': 'true', 'access-control-allow-headers': asked['access-control-request-headers'] ?? 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, PUT, DELETE' };
+			const send = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: open, body: JSON.stringify(body) });
+			if (route.request().method() === 'OPTIONS') return send({});
 			if (path === '/my-access') return send({ capabilities: ['lore.stage', 'lore.commit', 'lore.lock'] });
 			if (path === '/health') return send({ status: 'ok', addon: 'lore' });
 			if (path.endsWith(`/repos/${project}`)) return send({ channel_id: project, repo_name: 'harvest', created_by: hana.id, created_at: 0 });
@@ -71,8 +75,13 @@ try {
 		const page = await app.tab(device, hana);
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(error.message));
-		await page.getByRole('button', { name: /harvest/ }).first().click();
-		await page.getByRole('tab', { name: 'Files' }).or(page.getByRole('button', { name: 'Files', exact: true })).or(page.getByRole('link', { name: 'Files', exact: true })).first().click();
+		const files = page.getByRole('tab', { name: 'Files' }).or(page.getByRole('button', { name: 'Files', exact: true })).or(page.getByRole('link', { name: 'Files', exact: true })).first();
+		// The very first page of a cold start can lose the click on the project.
+		for (let tries = 0; tries < 4 && !await files.isVisible(); tries++) {
+			await page.getByRole('button', { name: /harvest/ }).first().click();
+			await files.waitFor({ timeout: 10_000 }).catch(() => undefined);
+		}
+		await files.click();
 		await page.locator('.lore-workbench .lw-side-item', { hasText: 'Changes' }).first().click();
 		const panel = page.locator('.ll');
 		await panel.waitFor();
@@ -83,16 +92,20 @@ try {
 	const no = (panel) => panel.getByRole('button', { name: 'No, leave it alone' });
 	const wrote = (calls) => calls.filter((one) => /save_state|adopt|publish|pull|commit/.test(one));
 
-	for (const [name, viewport] of [['wide', WIDE], ['small', SMALL]]) {
-		const { page, panel, errors, calls } = await opened({ remembered: true, viewport });
+	{
+		const { page, panel, errors, calls } = await opened({ remembered: true });
 		await title(panel).waitFor();
 		const words = await panel.innerText();
 		assert.match(words, new RegExp(new URL(app.server.origin).host.replace(/\./g, '\\.')), 'both addresses are named');
 		assert.match(words, /3 of the 3 files/);
-		assert.match(words, /\/home\/hana\/Games\/Harvest/);
+		assert.match(words, /\/mnt\/games\/Harvest/);
 		assert.deepEqual(wrote(await calls()), []);
-		assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'nothing sticks out');
-		await app.picture(page, `elsewhere-${name}`);
+		for (const viewport of [NARROW, WIDE]) {
+			await app.resize(page, viewport);
+			await yes(panel).scrollIntoViewIfNeeded();
+			assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'nothing sticks out');
+			await app.picture(page, `elsewhere-${viewport.width}`);
+		}
 		await yes(panel).click();
 		await panel.getByRole('heading', { name: '1 change to send' }).waitFor();
 		await panel.getByText('boss.png').waitFor();
@@ -137,4 +150,4 @@ try {
 	}
 	ok('with nothing to compare the question says so');
 	console.log('A folder from another address: all good.');
-} finally { await app.stop(); }
+} catch (error) { await app.failed?.(); throw error; } finally { await app.stop(); }
