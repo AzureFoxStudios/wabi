@@ -10,7 +10,8 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use webview2_com::{
     take_pwstr, ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, FocusChangedEventHandler, LaunchingExternalUriSchemeEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    DocumentTitleChangedEventHandler, FocusChangedEventHandler, FrameCreatedEventHandler, FramePermissionRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, Microsoft::Web::WebView2::Win32::*,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
 };
 use windows::{
@@ -301,6 +302,27 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 }
                 // For the rest WebView2 asks the person, in their language, and keeps the answer.
                 Ok(())
+            })),
+            token,
+        )?;
+        // What lies in a frame asks in Discord's name, so it is told apart here: it may play sound, and that is all.
+        // Filling the screen is not asked for. This covers the frames inside it too.
+        page.cast::<ICoreWebView2_4>()?.add_FrameCreated(
+            &FrameCreatedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                args.Frame()?.cast::<ICoreWebView2Frame3>()?.add_PermissionRequested(
+                    &FramePermissionRequestedEventHandler::create(Box::new(|_, args| {
+                        let Some(args) = args else { return Ok(()) };
+                        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                        args.PermissionKind(&mut kind)?;
+                        if kind != COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY {
+                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                            args.SetHandled(true)?;
+                        }
+                        Ok(())
+                    })),
+                    &mut 0,
+                )
             })),
             token,
         )?;

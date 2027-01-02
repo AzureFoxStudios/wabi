@@ -92,12 +92,14 @@ function choose(links, look) {
 	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- links -->', () => links), { mode: 0o600 });
 	const picker = new BrowserWindow({ ...look, alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
 	picker.on('page-title-updated', (event) => event.preventDefault());
-	let up = Infinity;
-	picker.webContents.once('did-finish-load', () => { up = performance.now(); });
+	let up;
+	const isUp = () => { up ??= performance.now(); };
+	picker.webContents.once('did-finish-load', isUp);
 	return new Promise((done) => {
 		picker.webContents.on('will-navigate', (event) => {
 			event.preventDefault();
-			if (!(since(up) > 700)) return;
+			isUp();
+			if (since(up) < 700) return;
 			done(Number(new URL(event.url).pathname.slice(1)));
 			picker.close();
 		});
@@ -106,7 +108,8 @@ function choose(links, look) {
 			rmSync(file, { force: true });
 			done(undefined);
 		});
-		picker.loadFile(file).catch(() => picker.isDestroyed() || picker.close());
+		// A press in that first moment breaks off the loading, but the page is there.
+		picker.loadFile(file).catch((why) => why.code === 'ERR_ABORTED' || picker.isDestroyed() || picker.close());
 	});
 }
 
