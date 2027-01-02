@@ -12,6 +12,7 @@ import { sendRefusalText } from '$lib/limitRefusal';
 import { askAbout, wayOf } from '$lib/openWords';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
+import { bookmarkChannel } from '$lib/serverSettings';
 import type { DeletePayload, MessagePayload, QueuedAction } from './types';
 
 /** An edit is not among them: it goes out when its room is here again, because the message may have been changed since (messageEdits.ts). */
@@ -21,7 +22,7 @@ const DRAIN_DISPATCH: Record<string, string> = {
 	'toggle-pin-message': 'toggle-pin-message',
 	'add-reaction': 'add-emoji-reaction',
 	'remove-reaction': 'remove-emoji-reaction',
-	// Left by an older version. Bookmarks stay on the device now, and the server ignores these.
+	// Left by an older version: bookmarks stay on the device now.
 	'pin-channel': 'pin-channel',
 	'unpin-channel': 'unpin-channel',
 	'update-profile': 'update-profile',
@@ -173,7 +174,8 @@ async function drainOnce(): Promise<void> {
 				held.add(room!);
 				continue;
 			}
-			sock.emit(eventName, action.payload);
+			if (eventName === 'pin-channel' || eventName === 'unpin-channel') bookmarkChannel((action.payload as { channelId: string }).channelId, eventName === 'pin-channel', server);
+			else sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
 		} catch (error) {
 			// This device could not read or write what it holds. That keeps back what was written in the same room, and nothing else.

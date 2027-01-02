@@ -27,6 +27,7 @@ pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
+pub(crate) use group_commands::is_group_name;
 mod message_writes;
 mod messages_page;
 pub(crate) use messages_page::PAGE_BYTES;

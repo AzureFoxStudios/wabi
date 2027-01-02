@@ -6,7 +6,7 @@
 import { writable, get } from 'svelte/store';
 import type { Socket } from 'socket.io-client';
 import type { Channel } from './socket-types';
-import { socket } from './socketConnection';
+import { socket, connected } from './socketConnection';
 import { getSocket } from './socketConnection';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
