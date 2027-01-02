@@ -149,11 +149,12 @@ all of them, from the first to the last one that any of the files knows, when no
 on purpose, and when every one can be read. (A number that is missing in the middle of an index
 file was given to a change that failed. Most of those were refused before they wrote anything,
 and nothing is left of them. When there are events of one, the index can also have lost it, so
-such a log does not count as whole. Saved tables that are newer know which of the two it was.
-When they are older, the change is not done, and the server says so at every start. Neither is a
-log whole when a number is missing between two files: there nobody can tell.) The two files with
-saved tables are witnesses then (`import/witness.rs`). Each says which change is the last one in
-it, and when the new tables are at that change, every saved row is looked for in them:
+such a log does not count as whole. Saved tables from before the loss know which of the two it
+was. When the saved tables are older than the change, it is not done, and the server says so at
+every start. Neither is a log whole when a number is missing between two files: there nobody can
+tell.) The two files with saved tables are witnesses then (`import/witness.rs`). Each says which
+change is the last one in it, and when the new tables are at that change, every saved row is
+looked for in them:
 
 - It is there and says the same. Fields count, not bytes: older versions wrote some rows
   differently.
@@ -210,10 +211,11 @@ without a part of its log (`global/incomplete-log.json`), and that part is back,
 that nobody could compare the two. When a room or an account is not there, or somebody else owns
 the server, and a later change is missing or cannot be read, that one may be the reason, so it
 is only said. A room or an account that the log deleted is a fault all the same: nothing makes
-it again but a later change that the log has, and never with the password that it had. Neither
-is a server that somebody owned ever without an owner again. A password says by itself which
-side is old: when the log knows the one in the tables, they are, and when no change set it, the
-log lacks that change.
+it again but a later change that the log has, and never with the password that it had. (Only two
+people can open their chat again after it was deleted, and it has the same name then. Its row
+says when it was made.) Neither is a server that somebody owned ever without an owner again. A
+password says by itself which side is old: when the log knows the one in the tables, they are,
+and when no change set it, the log lacks that change.
 
 - All are there: the tables are used.
 - One is not, and nothing that the tables have is missing in the log as far as anybody can see:
@@ -232,15 +234,23 @@ log lacks that change.
   in one place are left out here, as many as a power cut can have stopped (see below), unless
   the index has certainly lost something there.
 
-What is missing in the log matters only when it is newer than the saved tables. Then:
+What is missing in the log matters only when it is newer than the saved tables. So when both
+saved files are newer than a few changes without an entry, as a power cut leaves them, that is
+one line in the server's log and no reason to keep the old files: the version before has run
+since, without them too. (The index can also have lost its end, in a copy that was made while the
+server ran for example, and that version was started on it. Then it lost up to 32 changes without
+a word. Nothing shows that any more, unless the saved tables have one of them, which is told.)
+For changes that are newer:
 
-- That version wrote at most 32 changes at once, so a power cut leaves no more than that in
+- That version wrote at most 32 changes at once, so one power cut leaves no more than that in
   one place. The move goes on, says what it found at every start, and the old files stay until
   somebody deletes them. An event that is cut off at the end of its file does not count:
   it was never confirmed to anybody.
 - It began a new file of the index at the first write after a start, and did so after the
   events were written. So a file without any change in it is what a power cut leaves at that
-  moment, or a full disk, and every such file stands for 32 changes more.
+  moment, or a full disk, and every such file stands for 32 changes more. (The power can also go
+  before that file has its name. Then nothing shows that there were two power cuts in one place,
+  and more than 32 changes count as a loss.)
 - More than that between two files of the index, before the first or after the last one, a
   number missing in the names of its files, a file without a change and no event beside it
   although numbers are missing there, a damaged entry, two changes with the same number (files
@@ -281,6 +291,8 @@ What is missing in the log matters only when it is newer than the saved tables. 
 `later_changes_do_without_the_lost_ones`, `the_account_of_the_owner_has_to_arrive`,
 `changes_do_not_go_missing_without_a_word`, `who_has_no_other_copy_gets_what_can_be_read`,
 `a_password_that_the_log_has_lost_stays`, `a_server_that_nobody_ever_owned_comes_over`,
+`a_power_cut_from_long_ago_is_no_reason_for_doubt`, `a_chat_that_was_opened_again_is_no_fault`,
+`an_event_that_was_cut_off_is_no_change_that_the_log_lacks`,
 `an_account_that_came_back_without_a_password_is_no_fault`,
 `files_of_the_index_that_a_power_cut_left_empty_are_no_loss`,
 `what_came_after_the_end_of_the_index_is_asked_for_too`,

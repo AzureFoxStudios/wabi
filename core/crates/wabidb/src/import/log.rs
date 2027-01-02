@@ -159,7 +159,8 @@ impl Log {
     }
 
     /// The last number up to this one of which nothing at all is there. Not in the middle of a
-    /// file: many changes failed before they wrote anything, when the server refused them.
+    /// file: many changes failed before they wrote anything, when the server refused them. And not
+    /// one with an event that is cut off: nobody ever got an answer to it.
     pub(super) fn missing_up_to(&self, streams: &Streams, seq: u64) -> Option<u64> {
         let before = std::iter::once(None).chain(self.commits.iter().map(Some));
         let missing = before.zip(&self.commits).filter_map(|(before, next)| {
@@ -167,7 +168,7 @@ impl Log {
                 return None;
             }
             let numbers = before.map_or(1, |before| before.seq + 1)..next.seq.min(seq.saturating_add(1));
-            numbers.rev().find(|number| !streams.unnamed.contains_key(number))
+            numbers.rev().find(|number| !streams.unnamed.contains_key(number) && !streams.cut_off.contains(number))
         });
         missing.last()
     }
@@ -177,9 +178,18 @@ impl Log {
         self.left_out.last().copied().unwrap_or(0)
     }
 
-    /// The first file of the index without a change in it.
-    pub(super) fn empty_file(&self) -> Option<String> {
-        self.empty.first().map(|number| index_name(u64::from(*number)))
+    /// The first file of the index without a change in it that can lack one after `seq`. When a
+    /// later file goes on with the change behind `seq`, or an earlier one, it cannot.
+    pub(super) fn empty_file_after(&self, seq: u64) -> Option<String> {
+        let named = self.commits.partition_point(|commit| commit.seq <= seq.saturating_add(1));
+        let last_file = named.checked_sub(1).map_or(0, |last| self.commits[last].file);
+        self.empty.range(last_file..).next().map(|number| index_name(u64::from(*number)))
+    }
+
+    /// When this change was, in microseconds since 1970, if the index names it.
+    pub(super) fn time_of(&self, seq: u64) -> Option<i64> {
+        let at = self.commits.binary_search_by_key(&seq, |commit| commit.seq).ok()?;
+        Some(self.commits[at].at)
     }
 
     /// The latest time among the last changes (`LatestTime`).
@@ -447,6 +457,8 @@ pub(super) struct Streams {
     pub(super) highest: u64,
     /// The changes with an event that the index does not name, and where their events are.
     unnamed: BTreeMap<u64, Vec<Place>>,
+    /// The changes with an event that ends behind the end of its file.
+    cut_off: BTreeSet<u64>,
     /// Why not all of it was looked at.
     pub(super) unreadable: Option<String>,
 }
@@ -472,20 +484,26 @@ pub(super) struct Gap {
     pub(super) last: u64,
     pub(super) changes: u64,
     /// So many of them a power cut or a full disk can have stopped at most: the last ones.
-    /// Nobody got an answer to those.
+    /// Nobody got an answer to those. In the middle of a file all of them can have failed.
     stopped: u64,
     /// The index has a file here with nothing in it, or lacks one. Then the events of some
     /// changes can be missing too.
     without_file: bool,
-    /// It is in the middle of a file. Changes that failed leave that, when a disk was full for
-    /// example. But the index may also have lost them, and only saved tables that are newer know.
-    pub(super) failed: bool,
+    /// Each of them has its events, as the older version wrote them before the entry.
+    have_events: bool,
 }
 
 impl Gap {
     /// Whether some of them were certainly confirmed.
     pub(super) fn is_loss(&self) -> bool {
         self.changes > self.stopped
+    }
+
+    /// Whether nothing is wrong with it, for tables that have everything up to this change. They
+    /// failed or were stopped, as far as anybody can see, and the older version went on without
+    /// them since. If the index has lost them instead, it did so too.
+    pub(super) fn is_settled(&self, whole_up_to: u64) -> bool {
+        self.last <= whole_up_to && self.have_events && !self.is_loss()
     }
 }
 
@@ -498,7 +516,7 @@ impl Streams {
         let mut found = self.unnamed.range(numbers).map(|(seq, _)| *seq);
         let first = found.next()?;
         let (changes, last) = found.fold((1, first), |(changes, _), seq| (changes + 1, seq));
-        Some(Gap { first, last, changes, stopped, without_file, failed: false })
+        Some(Gap { first, last, changes, stopped, without_file, have_events: true })
     }
 }
 
@@ -514,7 +532,7 @@ impl Log {
                     let read = each_header(&segment, number, |seq, place| {
                         found.highest = found.highest.max(seq);
                         // One that is cut off was never confirmed to anybody.
-                        let Some(place) = place else { return };
+                        let Some(place) = place else { return drop(found.cut_off.insert(seq)) };
                         if self.commits.binary_search_by_key(&seq, |commit| commit.seq).is_err() {
                             found.unnamed.entry(seq).or_default().push(place);
                         }
@@ -549,7 +567,7 @@ impl Log {
             return None;
         }
         if before.is_some_and(|before| before.file == next.file) && !is_hole {
-            return streams.gap(numbers, u64::MAX, false).map(|gap| Gap { failed: true, ..gap });
+            return streams.gap(numbers, u64::MAX, false);
         }
         let files = before.map_or(0, |before| before.file + 1)..next.file;
         let empty = if files.is_empty() { 0 } else { self.empty.range(files.clone()).count() };
@@ -561,7 +579,7 @@ impl Log {
             // where a file is empty and there is no event at all.
             let (first, last) = (numbers.start, numbers.end - 1);
             let (changes, stopped) = (last - first + 1, stopped(false));
-            let all = Gap { first, last, changes, stopped, without_file, failed: false };
+            let all = Gap { first, last, changes, stopped, without_file, have_events: false };
             return Some(found.filter(|_| empty == files.len()).unwrap_or(all));
         }
         found

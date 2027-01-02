@@ -365,7 +365,7 @@ async fn save_what_the_log_says(folder: &Path) {
     let (alone, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     copy(folder, alone.path());
     without_saved_tables(alone.path());
-    drop(open(alone.path()).await);
+    drop(open_with_less(alone.path()).await.unwrap());
     let saved = elsewhere.path().join("saved");
     crate::inspect::older_files_from_database(alone.path(), &saved).unwrap();
     without_saved_tables(folder);
@@ -1503,7 +1503,8 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 change_snapshot(folder, |json| rows_of(json, "server_meta").clear());
             },
             "nobody owns this server in what is there",
-            "If only guests have ever been on it, start the older version once more, sign up there",
+            "If only guests have ever been on it, or the very first sign-up broke off, start the older version once more, \
+             sign up there",
         ),
         // Two copies of a folder went on by themselves, and somebody put their files together.
         (
@@ -1970,25 +1971,54 @@ async fn files_of_the_index_that_a_power_cut_left_empty_are_no_loss() {
         (and_no_later_change, WRITTEN, "does not name 41 change(s) from 64 to 104"),
     ];
     for (dir, newest, says) in cases {
-        let engine = Arc::new(open(dir.path()).await);
-        let state = engine.projection_state();
-        let is_there = |id: u64| MessagesProjection::get_message(state, "ch_general", &format!("number {id}")).unwrap().is_some();
-        assert!(is_there(newest) || newest == WRITTEN, "{says}");
-        assert!((WRITTEN + 1..=130).all(|id| id == newest || !is_there(id)), "{says}");
-        assert!(!engine.must_sign_everybody_out().unwrap(), "{says}");
-        let told = why(forget(&engine).await.unwrap());
-        assert!(told.contains(says) && !told.contains("So changes are missing"), "{told}");
+        // The older version ran on, and saved its tables again. Then nothing is wrong any more.
+        let ran_on = (newest > WRITTEN).then(|| tempfile::tempdir().unwrap());
+        if let Some(ran_on) = &ran_on {
+            copy(dir.path(), ran_on.path());
+            save_what_the_log_says(ran_on.path()).await;
+        }
+        for (dir, is_settled) in std::iter::once((&dir, false)).chain(ran_on.iter().map(|dir| (dir, true))) {
+            let engine = Arc::new(open(dir.path()).await);
+            let state = engine.projection_state();
+            let is_there = |id: u64| MessagesProjection::get_message(state, "ch_general", &format!("number {id}")).unwrap().is_some();
+            assert!(is_there(newest) || newest == WRITTEN, "{says}");
+            assert!((WRITTEN + 1..=130).all(|id| id == newest || !is_there(id)), "{says}");
+            assert!(!engine.must_sign_everybody_out().unwrap(), "{says}");
+            match forget(&engine).await.unwrap() {
+                OlderFiles::Deleted => assert!(is_settled, "{says}"),
+                said => {
+                    let told = why(said);
+                    assert!(told.contains(says) && !told.contains("So changes are missing") && !is_settled, "{told}");
+                }
+            }
+        }
     }
     // More changes than two power cuts can have stopped.
     let dir = twice_interrupted(65);
     let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
     assert!(refused.contains("does not name 65 change(s) from 64 to 128"), "{refused}");
-    // The file is empty, and so is the place where its events should be: a copy broke off.
-    let dir = old("stopped");
-    std::fs::write(index(dir.path(), 4), "").unwrap();
-    add_message(dir.path(), 104);
-    let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    save_what_the_log_says(dir.path()).await;
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("change 64 (message_created) is in the log (streams), but neither in its index nor"), "{told}");
+
+    // The file is empty, and so is the place where its events should be: a copy broke off. That
+    // is told for good, whatever the saved tables have.
+    let broke_off = |next: u64| {
+        let dir = old("stopped");
+        std::fs::write(index(dir.path(), 4), "").unwrap();
+        add_message(dir.path(), next);
+        dir
+    };
+    let refused = WabiDbEngine::open(config(broke_off(104).path())).await.unwrap_err().to_string();
     assert!(refused.contains("does not name 40 change(s) from 64 to 103"), "{refused}");
+    let dir = broke_off(70);
+    save_what_the_log_says(dir.path()).await;
+    let told = why(forget(&Arc::new(open(dir.path()).await)).await.unwrap());
+    assert!(told.contains("does not name 6 change(s) from 64 to 69"), "{told}");
+    // But not when the next file goes on with the next number.
+    no_fault_in(broke_off(64).path(), 64).await;
 }
 
 /// The change 62 failed, which is in no table. Most of them failed before they wrote anything:
@@ -2807,7 +2837,7 @@ async fn what_the_older_version_went_on_without_is_told() {
     assert!(!engine.must_sign_everybody_out().unwrap());
     assert_eq!(engine.older_files_stay(), None, "nobody has looked yet");
     let told = why(forget(&engine).await.unwrap());
-    assert!(told.contains("does not name") && !told.contains("is in the log (streams)"), "{told}");
+    assert!(told.contains("are not from any change in the log") && !told.contains("is in the log (streams)"), "{told}");
     assert_eq!(engine.older_files_stay().as_ref(), Some(&told));
     std::fs::remove_dir_all(dir.path().join(KEPT)).unwrap();
     assert_eq!(engine.older_files_stay(), None, "somebody deleted them");
@@ -2876,7 +2906,8 @@ async fn everything_that_can_be_asked_is_told_when_it_was_lost() {
     ];
     for (lost, later) in &cases {
         // How many changes without a name come after it, and which one is the later change. The
-        // last 32 can be the ones of a power cut: those are no loss, but they can explain one.
+        // last 32 can be the ones of a power cut: those are no loss, but they can explain one. And
+        // nobody is told about them when the saved tables are newer.
         for (more, place) in [(32, None), (0, None), (32, Some(96)), (32, Some(97))] {
             if place.is_some() && later.is_none() {
                 continue;
@@ -2898,7 +2929,12 @@ async fn everything_that_can_be_asked_is_told_when_it_was_lost() {
             assert_same(&rows(engine.projection_state()), &expected(), &what);
             let is_lost = more > 0 && place.is_none();
             assert_eq!(engine.must_sign_everybody_out().unwrap(), is_lost, "{what}");
-            let told = why(forget(&engine).await.unwrap());
+            let said = forget(&engine).await.unwrap();
+            if more == 0 {
+                assert_eq!(said, OlderFiles::Deleted, "{what}");
+                continue;
+            }
+            let told = why(said);
             let says = format!("change 64 ({}) is in the log (streams), but neither in its index nor", lost.1);
             assert_eq!(told.contains(&says), is_lost, "{what}: {told}");
             assert!(told.contains("does not name"), "{what}: {told}");
@@ -2928,6 +2964,17 @@ async fn the_last_changes_of_a_lost_file_count_too() {
     assert!(told.contains(&format!("change {last} (message_created) is in the log (streams), but neither")), "{told}");
 }
 
+/// The power went once, and the older version ran on for months. Nobody got an answer to what was
+/// under way then, and the saved tables have everything since.
+#[tokio::test]
+async fn a_power_cut_from_long_ago_is_no_reason_for_doubt() {
+    let dir = old("stopped");
+    the_power_went(dir.path());
+    let engine = no_fault_in(dir.path(), 65).await;
+    assert_same(&rows(engine.projection_state()), &expected(), "without change 64");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+}
+
 /// A power cut left a change that nobody got an answer to. That is no loss, also when
 /// everything has to come from the log.
 #[tokio::test]
@@ -2945,6 +2992,24 @@ async fn a_change_that_was_never_confirmed_does_not_make_the_log_doubtful() {
     assert!(!engine.must_sign_everybody_out().unwrap());
     let told = why(forget(&engine).await.unwrap());
     assert!(told.contains("Everything came from the log") && !told.contains("So changes are missing"), "{told}");
+}
+
+/// The same when only a half of its event was written. So its number is no change that the log lacks.
+#[tokio::test]
+async fn an_event_that_was_cut_off_is_no_change_that_the_log_lacks() {
+    let dir = old("stopped");
+    the_power_went(dir.path());
+    let events = dir.path().join("streams/other/ch_general/events/00000001.wseg");
+    let bytes = std::fs::read(&events).unwrap();
+    assert_eq!(records(&bytes).last().unwrap().0, 64);
+    std::fs::write(&events, &bytes[..bytes.len() - 16]).unwrap();
+    lose_message(dir.path(), "m-last");
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "from the log");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("change 54 (message_created) is not in the saved tables"), "{told}");
+    assert!(told.contains("Everything came from the log") && !told.contains("change 64"), "{told}");
 }
 
 /// When the log does not have everything either, somebody has to decide. Then everything
@@ -3164,7 +3229,7 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
 /// cannot be read.
 #[tokio::test]
 async fn a_room_whose_deletion_is_missing_is_no_fault() {
-    // What is wrong with the log, and what else the operator hears about it.
+    // What is wrong with the log, and what else the operator hears about it first.
     let cases: [(Change, Option<&str>); 4] = [
         (|folder| std::fs::remove_file(index(folder, 1)).unwrap(), Some("00000001.widx is missing")),
         // Another change has its number.
@@ -3182,8 +3247,9 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
                 skip_a_number(folder, WRITTEN);
                 saved_with(folder, WRITTEN + 2);
             },
-            None,
+            Some("1 row(s) from the log are not in the saved tables (projections), the first in channels, and"),
         ),
+        // Nobody can read it.
         (
             |folder| {
                 add_change(folder, 64, &[("ch_2", "channel_deleted", b"?")]);
@@ -3203,7 +3269,46 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
         assert!(!engine.must_sign_everybody_out().unwrap());
         let told = why(forget(&engine).await.unwrap());
         let perhaps = "change 2 (channel_created) is not in the saved tables (projections), and one that is missing or cannot be read";
-        assert!(says.map_or(told.starts_with(perhaps), |says| told.contains(says) && told.contains(perhaps)), "{told}");
+        assert!(told.contains(says.unwrap_or("arrived from them: change 2")) && told.contains(perhaps), "{told}");
+    }
+}
+
+/// Two people deleted their chat and opened it again. It has the same name then, and the change
+/// that made it again cannot be read. Its row says that it is the new one.
+#[tokio::test]
+async fn a_chat_that_was_opened_again_is_no_fault() {
+    const CHAT: &str = "dm-user-7-user-8";
+    // `add_change` gives every change the same time.
+    const DELETED_AT: i64 = 1_798_000_000_000_000;
+    let made = |at: i64| {
+        serde_json::to_vec(&serde_json::json!({
+            "channel_id": CHAT, "name": "two people", "channel_kind": "Dm", "owner_user_id": 7, "created_at_micros": at,
+            "is_active": true,
+        }))
+        .unwrap()
+    };
+    let (before, again) = (made(DELETED_AT - 1_000_000), made(DELETED_AT + 1_000_000));
+    for is_the_new_one in [true, false] {
+        let dir = old("stopped");
+        add_change(dir.path(), 64, &[(CHAT, "channel_created", &before)]);
+        let deleted = serde_json::to_vec(&serde_json::json!({ "channel_id": CHAT })).unwrap();
+        add_change(dir.path(), 65, &[("channels:dm-user-7-user-8", "channel_deleted", &deleted)]);
+        add_change(dir.path(), 66, &[(CHAT, "channel_created", if is_the_new_one { &again } else { &before })]);
+        save_what_the_log_says(dir.path()).await;
+        lose_events(dir.path(), 66);
+        if !is_the_new_one {
+            let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+            assert!(refused.contains("change 65 (channel_deleted) is not in the saved tables"), "{refused}");
+            assert!(refused.contains("The log does not have everything either"), "{refused}");
+            continue;
+        }
+        let engine = Arc::new(open(dir.path()).await);
+        let chat = channels::ChannelProjection::stored_record(engine.projection_state(), CHAT).unwrap().unwrap();
+        assert_eq!(channels::decode_stored(&chat).unwrap().created_at_micros, DELETED_AT + 1_000_000);
+        assert!(!engine.must_sign_everybody_out().unwrap());
+        let told = why(forget(&engine).await.unwrap());
+        let perhaps = "change 65 (channel_deleted) is not in the saved tables (projections), and one that is missing or cannot be read";
+        assert!(told.contains(perhaps) && !told.contains("So changes are missing"), "{told}");
     }
 }
 
@@ -3487,9 +3592,14 @@ async fn the_events_of_a_module_come_over() {
 #[tokio::test]
 async fn votes_that_counted_every_press_are_counted_again() {
     const FORUM: &str = "forum_posts";
-    fn count_every_press(folder: &Path) {
+    /// The last version before this one could not always count them again. Then it kept them, and
+    /// said so: `could_not_count`.
+    fn count_every_press(folder: &Path, could_not_count: bool) {
         change_snapshot(folder, |json| {
             json.as_object_mut().unwrap().remove("core_projections");
+            if could_not_count {
+                json["core_projections"] = serde_json::json!({ "forum": { "version": 2, "kept_saved_below": 40 } });
+            }
             for row in rows_of(json, FORUM) {
                 let mut post = forum::decode_record(&hex::decode(row["value"].as_str().unwrap()).unwrap()).unwrap();
                 post.votes_up += 9;
@@ -3498,16 +3608,17 @@ async fn votes_that_counted_every_press_are_counted_again() {
             json["indexes"].as_array_mut().unwrap().retain(|table| table[0] != "forum_votes");
         });
     }
-    for (way, prepare, _) in WAYS {
+    for ((way, prepare, _), could_not_count) in WAYS.into_iter().flat_map(|way| [(way, false), (way, true)]) {
         let dir = old("stopped");
-        count_every_press(dir.path());
+        count_every_press(dir.path(), could_not_count);
         prepare(dir.path());
         let engine = Arc::new(open(dir.path()).await);
         assert_same(&rows(engine.projection_state()), &expected(), way);
-        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{way}");
+        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{way}, {could_not_count}");
     }
 
-    // The index has lost the only vote on a post. The saved one knows that there was one.
+    // The index has lost the only vote on a post. The saved one knows that there was one. When the
+    // event is still there, the log is not taken for a whole one, and the post stays as it is.
     let post = forum::ForumPostRecord { votes_up: 0, votes_down: 0, ..crate::tests::golden_records::forum_post() };
     let vote = forum::VotePayload {
         post_id: "post_40".into(),
@@ -3522,7 +3633,7 @@ async fn votes_that_counted_every_press_are_counted_again() {
         add_change(dir.path(), 65, &[("ch_forum", "forum_post_voted", &forum::encode_vote(&vote))]);
         add_change(dir.path(), 66, &[("ch_general", "of.no.version", b"?")]);
         save_what_the_log_says(dir.path()).await;
-        count_every_press(dir.path());
+        count_every_press(dir.path(), false);
         in_one_file(dir.path(), 4..=6);
         take_out(&index(dir.path(), 4), 2);
         if !its_event_is_there {
@@ -3531,14 +3642,14 @@ async fn votes_that_counted_every_press_are_counted_again() {
         let engine = Arc::new(open(dir.path()).await);
         let key = forum::encode_key(&post.channel_id, &post.thread_id, "post_40");
         let row = engine.projection_state().get(FORUM, &key).unwrap().unwrap();
-        assert_eq!(forum::decode_record(&row).unwrap().votes_up > 0, its_event_is_there);
+        assert_eq!(forum::decode_record(&row).unwrap().votes_up, if its_event_is_there { 10 } else { 0 });
         let told = why(forget(&engine).await.unwrap());
         assert!(told.contains("1 row(s) of the saved tables (projections) say something else than the log, the first in forum_posts"), "{told}");
     }
 
     // Without the events nobody can count again. The posts stay as they are.
     let dir = old("stopped");
-    count_every_press(dir.path());
+    count_every_press(dir.path(), false);
     std::fs::remove_file(segment(dir.path(), "ch_forum")).unwrap();
     let engine = open(dir.path()).await;
     let is_forum = |row: &String| row.starts_with("forum_");

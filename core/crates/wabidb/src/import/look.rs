@@ -34,7 +34,7 @@ use super::log::{Gap, Log, Streams};
 use super::{describe, is_own, say_how_far, There};
 use crate::error::{Result, WabiError};
 use crate::projections::channel_members::{self, ChannelMembersProjection};
-use crate::projections::channels::ChannelProjection;
+use crate::projections::channels::{decode_stored, ChannelProjection};
 use crate::projections::handler::DurableEvent;
 use crate::projections::messages::{self, MessagesProjection};
 use crate::projections::{owner, recovery_codes, user_deletion, users};
@@ -108,7 +108,7 @@ pub(super) fn look(
     let missing = log.missing_up_to(streams, last);
     let whole_from = if newest < last { u64::MAX } else { log.whole_from(gaps, missing).max(last_unreadable) };
     let messages = look.messages;
-    let NotThere { missed, perhaps, unnamed, new_to_the_log } = look.not_there(whole_from)?;
+    let NotThere { missed, perhaps, unnamed, new_to_the_log } = look.not_there(whole_from, |seq| log.time_of(seq))?;
     let log_lacks = if index_lacks_some {
         Some("its index does not name all changes that they have, or may have".to_owned())
     } else if let Some(user_id) = new_to_the_log {
@@ -164,6 +164,14 @@ impl What {
             Self::Room(room) => ChannelProjection::stored_record(state, room)?.is_some(),
             Self::Account(user_id) => state.get("users", &users::encode_key(*user_id))?.is_some(),
         })
+    }
+
+    /// Whether it was made after this moment. Two people can open their chat again when it was
+    /// deleted, and it has the same name then. Nothing else that was deleted is made again.
+    fn is_newer_than(&self, state: &ProjectionState, at: Option<i64>) -> Result<bool> {
+        let (Self::Room(room), Some(at)) = (self, at) else { return Ok(false) };
+        let row = ChannelProjection::stored_record(state, room)?;
+        Ok(row.and_then(|row| decode_stored(&row).ok()).is_some_and(|room| room.created_at_micros > at))
     }
 }
 
@@ -454,17 +462,17 @@ impl<'a> Look<'a> {
     }
 
     /// The first change of each kind that the tables do not have. From `whole_from` on no change is
-    /// missing.
-    fn not_there(self, whole_from: u64) -> Result<NotThere> {
+    /// missing. `time_of`: when a change was.
+    fn not_there(self, whole_from: u64, time_of: impl Fn(u64) -> Option<i64>) -> Result<NotThere> {
         let state = self.state;
         let [mut missed, mut others] = self.missed.map(|first| first.into_iter().collect::<Vec<_>>());
         let (mut perhaps, mut new_to_the_log) = (Vec::new(), None);
 
         let [named, more] = self.lives.not_there(|what| what.is_there(state).map(Some), |life, now| life.fits(*now))?;
-        for (_, word) in named {
+        for (what, word) in named {
             // Nothing makes a deleted one again, or it would be `Either`.
-            let is_sure = word.seq >= whole_from || matches!(word.says, Life::Deleted);
-            let changes = if is_sure { &mut missed } else { &mut perhaps };
+            let is_back = matches!(word.says, Life::Deleted) && !what.is_newer_than(state, time_of(word.seq))?;
+            let changes = if is_back || word.seq >= whole_from { &mut missed } else { &mut perhaps };
             changes.push(word.change());
         }
         others.extend(more.iter().map(|(_, word)| word.change()));

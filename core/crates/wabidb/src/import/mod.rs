@@ -92,8 +92,8 @@ pub(crate) const DAYS_KEPT: usize = 10;
 /// What an operator can do about older files that did not come over.
 const FROM_A_BACKUP: &str = "Put the complete folder back from a backup";
 /// Without an owner, and without all changes that would show that there never was one.
-const ONLY_GUESTS: &str = "If only guests have ever been on it, start the older version once more, sign up there, and \
-    then start this one again";
+const ONLY_GUESTS: &str = "If only guests have ever been on it, or the very first sign-up broke off, start the older \
+    version once more, sign up there, and then start this one again";
 /// It only needs the changes since its saved tables.
 const ASK_THE_OLDER_VERSION: &str = "Start the older version once more (Git tag before-sqlite), stop it without \
     force, and then start this one again. If that version does not start either, the data has to come back from a backup";
@@ -729,17 +729,13 @@ impl Older {
                 log.lacks_some_after(whole_up_to, hole),
             );
         }
-        if let Some(file) = log.empty_file() {
+        if let Some(file) = log.empty_file_after(whole_up_to) {
             doubt.note(format!("there is no change in {file}, a file of the index of the log"), false);
         }
-        // In the middle of a file most of them failed. The saved tables know when the index has lost
-        // one instead, but not of one that is newer.
-        let gaps: Vec<&Gap> = self.gaps.iter().filter(|gap| !gap.failed || gap.last > whole_up_to).collect();
-        if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
-            let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
+        if let Some((changes, first, last)) = in_all(self.gaps.iter().filter(|gap| !gap.is_settled(whole_up_to))) {
             doubt.note(
                 format!("the index of the log does not name {changes} change(s) from {first} to {last}"),
-                gaps.iter().any(|gap| gap.is_loss() && gap.last > whole_up_to),
+                self.gaps.iter().any(|gap| gap.is_loss() && gap.last > whole_up_to),
             );
         }
         if let (Some(known), Some(first)) = (self.manifest.first, log.first()) {
@@ -776,6 +772,14 @@ impl Older {
         }
         doubt
     }
+}
+
+/// How many changes are in these gaps, and the first and the last one. `None`: there is no gap.
+fn in_all<'a>(gaps: impl Iterator<Item = &'a Gap>) -> Option<(u64, u64, u64)> {
+    gaps.fold(None, |all, gap| {
+        let (changes, first) = all.map_or((0, gap.first), |(changes, first, _)| (changes, first));
+        Some((changes + gap.changes, first, gap.last))
+    })
 }
 
 /// The last way, for an operator who has no other copy.
@@ -937,6 +941,12 @@ fn fill(
         if let Some(lost) = doubt.lost.first_mut() {
             *lost += &format!(". Some of it may be in projections/read-model.sqlite3, which cannot be used ({why})");
         }
+    }
+    if let Some((changes, first, last)) = in_all(older.gaps.iter().filter(|gap| gap.is_settled(whole_up_to))) {
+        tracing::info!(
+            "the index of the log does not name {changes} change(s) from {first} to {last}. Most likely they failed, or \
+             the power went before they were saved. The older version went on without them, and so does this one"
+        );
     }
     if let Some(why) = doubt.told() {
         tracing::warn!("perhaps the older files do not hold everything: {why}");
