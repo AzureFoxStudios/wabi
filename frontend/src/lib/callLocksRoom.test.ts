@@ -388,6 +388,23 @@ describe('who records in a voice room', () => {
 		expect(names()).toEqual([]);
 	});
 
+	test('the line of who records drops for a moment: the sign stays, as long as the server goes on saying it', async () => {
+		const { room, me, socket } = app(), sam = await comes(room, SAM), server = (active: boolean) => applyRemoteRecordingPresence({ active, scope: 'channel', channelIds: [ROOM], recorder: { userId: SAM } });
+		await joins(socket);
+		await speaks(me);
+		await until(() => sam.words.length);
+		server(true);
+		sam.lock!.recordsNow(true);
+		await quiet();
+		const seen: string[] = [], stop = voiceCallRecordingParticipants.subscribe(() => { seen.push(names().join()); });
+		socket.receive('voice-channel-user-left', { channelId: ROOM, userId: SAM, socketId: sam.socket });
+		await quiet();
+		stop();
+		expect(new Set(seen)).toEqual(new Set([SAM]));
+		server(false);
+		expect(names()).toEqual([]);
+	});
+
 	test('a recording that runs already is said in a room that is joined now', async () => {
 		const { room, socket } = app(), sam = await comes(room, SAM);
 		recordsHere([ROOM], 'one');

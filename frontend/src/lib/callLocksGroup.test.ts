@@ -380,6 +380,23 @@ describe('who records the call of a group', () => {
 		expect(names()).toEqual([]);
 	});
 
+	test('the line of who records drops for a moment: the sign stays, as long as the server goes on saying it', async () => {
+		const { group, socket } = app(), server = (active: boolean) => applyRemoteRecordingPresence({ active, scope: 'group', channelIds: [TRIP], recorder: { userId: SAM } });
+		await calls(socket);
+		const sam = await comes(group, SAM);
+		await until(() => sam.heard.length || (speak(), false));
+		server(true);
+		sam.lock!.recordsNow(true);
+		await quiet();
+		const seen: string[] = [], stop = groupCallRecordingParticipants.subscribe(() => { seen.push(names().join()); });
+		socket.receive('group-call-participant-left', { channelId: TRIP, userId: SAM, stableUserId: SAM, socketId: sam.socket, dropped: true });
+		await quiet();
+		stop();
+		expect(new Set(seen)).toEqual(new Set([SAM]));
+		server(false);
+		expect(names()).toEqual([]);
+	});
+
 	test('one that runs already when the call begins is said in it', async () => {
 		const { group, socket } = app();
 		recordsHere([TRIP], 'one');

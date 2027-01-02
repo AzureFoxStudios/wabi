@@ -74,7 +74,7 @@ export function clearRecordingPresence(scope: CallRecordingScope, channelId?: st
 }
 
 export function clearAllRecordingPresence(): void {
-	underLock.clear();
+	for (const word of Object.values(words)) word.clear();
 	directCallRecordingParticipants.set([]);
 	groupCallRecordingParticipants.set({});
 	voiceCallRecordingParticipants.set({});
@@ -102,11 +102,11 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 	};
 
 	if (payload.scope === 'direct') {
-		if (!payload.active && saysItself('', recorderId)) return;
+		const up = says('server', '', recorderId, payload.active);
 		directCallRecordingParticipants.update((list) =>
 			payload.active
 				? [...list.filter((p) => p.userId !== recorderId), participant]
-				: list.filter((p) => p.userId !== recorderId)
+				: list.filter((p) => p.userId !== recorderId || up)
 		);
 		return;
 	}
@@ -114,12 +114,13 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 	const store =
 		payload.scope === 'group' ? groupCallRecordingParticipants : voiceCallRecordingParticipants;
 	for (const channelId of payload.channelIds ?? []) {
+		const up = says('server', channelId, recorderId, payload.active);
 		store.update((byChannel) => {
 			const next = { ...byChannel };
 			const current = next[channelId] ?? [];
 			next[channelId] = payload.active
 				? [...current.filter((p) => p.userId !== recorderId), participant]
-				: current.filter((p) => p.userId !== recorderId || saysItself(channelId, recorderId));
+				: current.filter((p) => p.userId !== recorderId || up);
 			if (next[channelId].length === 0) delete next[channelId];
 			return next;
 		});
@@ -131,26 +132,33 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 export function keepRecorders(channelId: string, recorders: string[]): void {
 	for (const store of [groupCallRecordingParticipants, voiceCallRecordingParticipants]) {
 		store.update(({ [channelId]: here, ...others }) => {
-			const still = here?.filter((one) => recorders.includes(one.userId) || saysItself(channelId, one.userId)) ?? [];
+			const still = here?.filter(({ userId }) => says('server', channelId, userId, recorders.includes(userId))) ?? [];
 			return still.length ? { ...others, [channelId]: still } : others;
 		});
 	}
 }
 
 export function removeDirectRecordingParticipant(userId: string): void {
-	underLock.get('')?.delete(userId);
+	for (const by of ['server', 'lock'] as const) says(by, '', userId, false);
 	directCallRecordingParticipants.update((list) => list.filter((p) => p.userId !== userId));
 }
 
-/** Who says through the lock of a call that they record: by its channel, and '' for the call of two. The server can neither hide that
- *  nor take it back. */
-const underLock = new Map<string, Set<string>>();
-const saysItself = (channelId: string, userId: string): boolean => underLock.get(channelId)?.has(userId) === true;
-/** `channelId`: in the call of this group, or in this voice room. */
+/** Who says that somebody records: the server, and the lock of their call by itself (callLock/). By the channel of the call, '' for a call
+ *  of two. The sign is up while one of them says so, and each takes back only its own word: the server can neither hide nor end what
+ *  comes through a lock, and a lock that ends says nothing about a recording that goes on. */
+const words = { server: new Set<string>(), lock: new Set<string>() };
+/** Whether the sign is up after this word. */
+function says(by: keyof typeof words, channelId: string, userId: string, on: boolean): boolean {
+	const about = `${channelId} ${userId}`;
+	if (on) words[by].add(about); else words[by].delete(about);
+	return words.server.has(about) || words.lock.has(about);
+}
+
+/** Somebody says through the lock of a call that they record, or that they don't any more. `channelId`: in the call of this group,
+ *  or in this voice room. */
 export function recordsUnderLock(who: RecordingPresenceParticipant, on: boolean, channelId = '', scope: CallRecordingScope = 'group'): void {
-	const said = underLock.get(channelId) ?? new Set<string>();
-	if (on) underLock.set(channelId, said.add(who.userId)); else said.delete(who.userId);
-	const now = (list: RecordingPresenceParticipant[]) => (!on ? list.filter((one) => one.userId !== who.userId) : list.some((one) => one.userId === who.userId) ? list : [...list, who]);
+	const up = says('lock', channelId, who.userId, on);
+	const now = (list: RecordingPresenceParticipant[]) => (up === list.some((one) => one.userId === who.userId) ? list : up ? [...list, who] : list.filter((one) => one.userId !== who.userId));
 	if (!channelId) { directCallRecordingParticipants.update(now); return; }
 	(scope === 'group' ? groupCallRecordingParticipants : voiceCallRecordingParticipants).update(({ [channelId]: before = [], ...others }) => {
 		const list = now(before);
