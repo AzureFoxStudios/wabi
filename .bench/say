@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# say <run> [words]: what the trial wrote, per screen, also while another screen is still at it
+for j in $(gh run view "$1" --json jobs -q '.jobs[]|select(.conclusion!="skipped" and .status=="completed")|(.databaseId|tostring)+"|"+.name+"|"+.conclusion' | tr ' ' '_'); do
+  echo "=== ${j#*|}"; gh api --allow-escape-sequences "repos/AzureFoxStudios/wabi/actions/jobs/${j%%|*}/logs" 2>/dev/null | sed -E "s/\x1b\[[0-9;]*m//g" | sed -E 's/^[^ ]* //' | awk '/screen.sh .* bash -c/ {on=1} on' | grep -vE '##\[|^shell:|^env:' | grep -E "${2:-.}" | cut -c1-900
+done

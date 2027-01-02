@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# What is in this folder now, with .bench and the trial's own workflow, as one commit on trial/panel-lag. The branch here stays as it is.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+t=$(mktemp); trap 'rm -f "$t"' EXIT
+cp "$(git rev-parse --git-path index)" "$t"; export GIT_INDEX_FILE=$t
+git add -A; blob=$(git hash-object -w .bench/lag.yml); git update-index --cacheinfo 100644,"$blob",.github/workflows/tauri-build.yml
+# One workflow is enough: no other may start from this branch.
+c=$(printf 'Trial build, never merged\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n' | git commit-tree "$(git write-tree)" -p HEAD)
+git push -q -f origin "$c:refs/heads/trial/panel-lag"; echo "$c"

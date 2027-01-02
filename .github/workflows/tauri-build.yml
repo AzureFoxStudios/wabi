@@ -1,142 +1,179 @@
 name: Build Tauri App (Manual Diagnostic)
-
 on:
   workflow_dispatch:
-
-env:
-  WABI_SOURCE_REVISION: ${{ github.sha }}
-  RUSTUP_TOOLCHAIN: 1.93.1
-
+    inputs:
+      what:
+        description: page, rust, browser, open or all
+        default: 'all'
+      scripts:
+        default: 'drawn-panel-windows-browser-smoke.mjs panel-window-size-browser-smoke.mjs pop-out-draft-browser-smoke.mjs every-window-its-own-server-browser-smoke.mjs floating-panels-browser-smoke.mjs signed-file-links-browser-smoke.mjs sign-out-browser-smoke.mjs right-click-browser-smoke.mjs reader-browser-smoke.mjs reader-documents-browser-smoke.mjs'
 permissions:
   contents: read
-
+env:
+  RUSTUP_TOOLCHAIN: 1.93.1
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.platform }}
-
+  page:
+    if: inputs.what == 'all' || inputs.what == 'page'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.23.4
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - name: Runtime toolchain fingerprint (Node2Shell floor)
-        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+      - run: |
+          cd frontend && npm ci --no-audit --no-fund
+          e=0
+          bun run check > /tmp/check.log 2>&1 || e=1; sed -i 's/\x1b\[[0-9;]*m//g' /tmp/check.log; grep -B1 -A8 "Error:" /tmp/check.log | head -150; tail -3 /tmp/check.log
+          bun test --isolate src/lib > /tmp/unit.log 2>&1 || e=1; grep "^(fail)\|^error:" /tmp/unit.log | sort | uniq -c; grep -B30 "^(fail)" /tmp/unit.log | head -300; tail -5 /tmp/unit.log
+          exit $e
+  rust:
+    if: inputs.what == 'all' || inputs.what == 'rust'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+      - uses: actions/cache/restore@v4
         with:
-          targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,x86_64-apple-darwin
-
-      - name: Setup Go for Tailcat (macOS)
-        if: runner.os == 'macOS'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.0'
-          cache: false
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: panel-rust-${{ github.run_id }}
+          restore-keys: panel-rust-
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev libpulse-dev libopus-dev libdbus-1-dev patchelf cmake clang pkg-config > /dev/null
+      - env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev
-          sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
-          scripts/linux-appimage-media/parts.sh "$RUNNER_TEMP/media-parts"
-          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-parts" >> "$GITHUB_ENV"
-
-      - name: Setup icons
-        run: node scripts/setup-icons.js
-
-      - name: Install frontend dependencies (locked)
-        run: cd frontend && npm ci --no-audit --no-fund
-
-      # Tauri externalBin requires target-suffixed files under
-      # src-tauri/binaries. Linux/Windows use checksum-pinned v0.4.0 release
-      # assets; macOS v0.4.0 has no binary asset, so the staging script builds
-      # both macOS architectures from the exact pinned upstream commit.
-      - name: Stage Tailcat sidecar
+          node scripts/setup-icons.js
+          gh release download dev -p Wabi-linux.deb -D first
+          ./scripts/fetch-tailcat-sidecar.sh
+          mkdir x && dpkg-deb -x first/Wabi-linux.deb x && cp x/usr/bin/wabi-server src-tauri/binaries/wabi-server-x86_64-unknown-linux-gnu
+          mkdir -p frontend/build && echo '<!doctype html>' > frontend/build/index.html
+      - run: cd src-tauri && CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked 2>&1 | grep -vE "^ +(Compiling|Downloaded|Downloading)" | tail -150; exit ${PIPESTATUS[0]}
         shell: bash
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: panel-rust-${{ github.run_id }}
+  browser:
+    if: inputs.what == 'all' || inputs.what == 'browser'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            ./scripts/fetch-tailcat-sidecar.sh aarch64-apple-darwin x86_64-apple-darwin
-          else
-            ./scripts/fetch-tailcat-sidecar.sh
-          fi
-
-      # STATIC_BUILD=1 emits the adapter-static SPA (index.html); the default
-      # build is adapter-node and produces nothing Tauri can serve. Use the
-      # Actions env map instead of POSIX-only inline assignment so this also
-      # works under PowerShell on Windows.
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
-        env:
-          STATIC_BUILD: 1
-
-      - name: Install Tauri dependencies (Windows & macOS)
-        if: runner.os == 'Windows' || runner.os == 'macOS'
-        run: |
-          cd frontend
-          npm ci --no-audit --no-fund
-
-      - name: Build and stage bundled Authority
-        run: node scripts/build-desktop-host.mjs
-
-      - name: Build Tauri app
-        working-directory: .
-        run: |
-          echo "Starting Tauri build..."
-          bunx @tauri-apps/cli@2.12.6 build --ci -- --locked
-        env:
-          RUST_BACKTRACE: 1
-          RUST_LOG: debug
-
-      - name: Upload artifacts (Windows)
-        if: runner.os == 'Windows'
+          sudo apt-get update -qq && sudo apt-get install -y -q ffmpeg > /dev/null
+          cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+          SCRIPTS: ${{ inputs.scripts }}
+        run: cd frontend && node scripts/run-browser-checks.mjs --jobs 3 $SCRIPTS 2>&1 | tail -n 300; exit ${PIPESTATUS[0]}
+        shell: bash
+      - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: wabi-desktop-windows
-          path: |
-            src-tauri/target/release/bundle/msi/**/*.msi
-            src-tauri/target/release/bundle/nsis/**/*.exe
-          if-no-files-found: error
-          retention-days: 5
-
-      - name: Upload artifacts (Linux)
-        if: runner.os == 'Linux'
+          name: browser
+          path: frontend/test-results
+          retention-days: 3
+  open:
+    if: inputs.what == 'open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          git fetch -q --depth=1 origin a84f79b77537 || git fetch -q --depth=5 origin fix/panel-window-thin || true
+          git worktree add ../before a84f79b77 && cp -r .bench ../before/ && cp -al frontend/node_modules ../before/frontend/node_modules
+          (cd ../before/frontend && STATIC_BUILD=1 npm run build > /tmp/before.log 2>&1) &
+          (cd frontend && STATIC_BUILD=1 npm run build > /tmp/after.log 2>&1) & wait; tail -n 2 /tmp/before.log /tmp/after.log
+          lscpu | grep "Model name"
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0; for which in ../before .; do echo "== $which"; (cd $which/frontend && node ../.bench/open.mjs 5 2>&1 | tail -n 30); done
+      - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: wabi-desktop-linux
-          path: |
-            src-tauri/target/release/bundle/deb/**/*.deb
-            src-tauri/target/release/bundle/rpm/**/*.rpm
-            src-tauri/target/release/bundle/appimage/**/*.AppImage
-          if-no-files-found: error
-          retention-days: 5
+          name: open
+          path: frontend/test-results/open
+          retention-days: 3
 
-      - name: Upload artifacts (macOS)
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+  why:
+    if: inputs.what == 'why'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          name: wabi-desktop-macos
-          path: |
-            src-tauri/target/release/bundle/dmg/**/*.dmg
-          if-no-files-found: error
-          retention-days: 5
+          fetch-depth: 20
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          (cd frontend && TAURI_DEBUG=1 STATIC_BUILD=1 npm run build > /tmp/after.log 2>&1); tail -n 2 /tmp/after.log
+          lscpu | grep "Model name"
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+          PROFILE: 1
+        run: cd frontend && node ../.bench/open.mjs 2 2>&1 | cut -c1-6000 | tail -n 200
 
-      # NOTE: The create-release job has been removed from this workflow.
-      # Release creation is now handled exclusively by .github/workflows/build.yml
-      # on push tags matching v*. This manual workflow is for native diagnostic
-      # builds only and does not publish releases.
+  words:
+    if: inputs.what == 'words'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - run: |
+          git fetch -q origin main
+          # As the branch will be: without the trial's own files.
+          git checkout -q HEAD^ -- .github && git rm -rq .bench && rm -rf .bench
+          git -c user.name=trial -c user.email=trial@example.invalid commit -qm "As the branch will be" -m "No picture: it looks the same, only the wait is shorter" && git status --short | head
+          e=0
+          node scripts/changes.mjs check --base origin/main || { echo "FAIL changes"; e=1; }
+          for one in scripts/check-runtime-files.py scripts/security/private_details_check.py "scripts/security/supply_chain_check.py --root . --mode advisory" "scripts/security/pin_actions.py --check"; do python3 $one > /tmp/out 2>&1 || { echo "FAIL $one"; tail -20 /tmp/out; e=1; }; done
+          python3 -m unittest discover -s scripts/tests -p "test_*.py" > /tmp/out 2>&1 || { echo "FAIL unittest"; e=1; }; grep -A12 "^\(FAIL\|ERROR\)" /tmp/out | head -80; tail -4 /tmp/out
+          cd frontend && npm ci --no-audit --no-fund | tail -1 && STATIC_BUILD=1 npm run build > /tmp/build 2>&1 || { tail -30 /tmp/build; e=1; }
+          node scripts/check-first-visit.mjs || { echo "FAIL first visit"; e=1; }
+          exit $e
