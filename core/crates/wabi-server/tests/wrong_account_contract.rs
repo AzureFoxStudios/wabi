@@ -56,6 +56,8 @@ const ROUTES: &[Line] = &[
     (Admin, "POST", "/admin/users/reset-password", r#"{"newPassword":"another-password","targetUserId":HANA}"#),
     (Admin, "POST", "/admin/revoke/user", r#"{"userId":HANA}"#),
     (Owner, "POST", "/admin/revoke/token", r#"{"jti":"j"}"#),
+    // Hana is a member, so an admin hears that she is no guest; guest_places_contract has a real one.
+    (Admin, "POST", "/admin/guests/{user_id}/end", "{}"),
     (Owner, "GET", "/admin/recovery-codes", ""),
     (Owner, "POST", "/admin/recovery-codes", "{}"),
     // Payments, seen from the admin page.
