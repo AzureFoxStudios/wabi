@@ -568,6 +568,18 @@ await part('a post in an announcement room shows its poll below what it opens wi
 		throw error;
 	} finally { await context.close(); }
 });
+await part('two polls in a post with a list between them: only the first takes votes', async () => {
+	const post = await gardener.say(news, `# Two things\n\nFirst this:\n\n${pollOf('Which day?', ['Monday', 'Tuesday'])}\n\n- **Place**: the barn\n- **Food**: soup\n\nAnd this:\n\n${pollOf('Which soup?', ['Leek', 'Pea'])}`);
+	await go(page, news);
+	const first = page.locator('.post .poll').filter({ hasText: 'Which day?' });
+	const second = page.locator('.post .poll').filter({ hasText: 'Which soup?' });
+	await pick(first, 'Tuesday').click();
+	await has(post, friend, '2');
+	await first.getByText('1 has voted').waitFor();
+	assert.equal(await second.count(), 1);
+	assert.equal(await second.locator('.poll__choice[aria-pressed]').count(), 0);
+	assert.doesNotMatch(await second.innerText(), /voted/);
+});
 await part('a long message shows its poll below its first lines', async () => {
 	const long = await gardener.say(orchard, `${'We dug over the beds by the wall. '.repeat(80)}\n\n${pollOf('Who waters them?', ['Ida', 'Otto'])}`);
 	await go(page, orchard);
