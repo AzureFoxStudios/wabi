@@ -40,9 +40,10 @@ type YouTubePlayer = {
 	getIframe(): HTMLIFrameElement;
 	destroy(): void;
 };
-type YouTubeApi = { Player: new (seat: HTMLElement, options: Record<string, unknown>) => YouTubePlayer };
+type YouTubeApi = { Player: new (frame: HTMLIFrameElement, options: Record<string, unknown>) => YouTubePlayer };
 type YouTubeWindow = { YT?: Partial<YouTubeApi>; YTConfig?: unknown; onYouTubeIframeAPIReady?: () => void };
 
+const PLAYER_HOST = 'https://www.youtube-nocookie.com';
 const PATIENCE_MS = 15_000;
 const TICK_MS = 500;
 let fetching: Promise<YouTubeApi> | null = null;
@@ -204,27 +205,29 @@ export function createWatchPlayer(options: Options) {
 		const api = await youTube().catch(() => null);
 		if (mine !== turn || !entry) return;
 		if (!api) return failed();
-		// YouTube's script puts its frame where this stands, so it is none of Svelte's elements.
-		const seat = document.createElement('div');
-		options.box.replaceChildren(seat);
-		late = setTimeout(failed, PATIENCE_MS);
+		// A frame of our own, and none of Svelte's: left to YouTube's script, it would tell YouTube the whole
+		// address of this page, with the channel in it. Like this it hears only which server asks.
 		const made = entry;
-		player = new api.Player(seat, {
-			videoId: made.videoId,
-			width: '100%',
-			height: '100%',
-			host: 'https://www.youtube-nocookie.com',
-			playerVars: {
-				controls: 0,
-				disablekb: 1,
-				rel: 0,
-				playsinline: 1,
-				fs: 0,
-				hl: options.lang,
-				start: Math.floor(options.room().at),
-				origin: location.origin,
-				...(subtitles ? { cc_load_policy: 1, cc_lang_pref: options.lang } : {})
-			},
+		const frame = document.createElement('iframe');
+		frame.title = 'YouTube';
+		frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+		frame.referrerPolicy = 'origin';
+		frame.src = `${PLAYER_HOST}/embed/${made.videoId}?${new URLSearchParams({
+			enablejsapi: '1',
+			controls: '0',
+			disablekb: '1',
+			rel: '0',
+			playsinline: '1',
+			fs: '0',
+			hl: options.lang,
+			start: String(Math.floor(options.room().at)),
+			origin: location.origin,
+			...(subtitles ? { cc_load_policy: '1', cc_lang_pref: options.lang } : {})
+		})}`;
+		options.box.replaceChildren(frame);
+		late = setTimeout(failed, PATIENCE_MS);
+		player = new api.Player(frame, {
+			host: PLAYER_HOST,
 			events: {
 				onReady: () => {
 					if (mine !== turn) return;

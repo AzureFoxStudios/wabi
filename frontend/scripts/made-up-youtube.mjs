@@ -19,19 +19,17 @@ function inThePage(videos) {
 	const set = Object.assign({ loadMs: 200, jumpMs: 200, blocked: '' }, window.__ytSettings);
 	const yt = (window.__yt = { set, players: [], calls: [], made: 0 });
 	class Player {
-		constructor(seat, options) {
+		constructor(frame, options) {
+			const address = new URL(frame.src);
 			this.events = options.events;
-			this.id = options.videoId;
+			this.id = address.pathname.split('/').pop();
 			this.state = -1;
-			this.at = options.playerVars.start ?? 0;
+			this.at = Number(address.searchParams.get('start') ?? 0);
 			this.since = performance.now();
 			this.rate = 1;
 			this.silent = false;
 			this.loaded = false;
-			this.frame = document.createElement('iframe');
-			this.frame.allow = 'autoplay; encrypted-media; fullscreen';
-			this.frame.src = `${options.host}/embed/${options.videoId}?${new URLSearchParams(options.playerVars)}`;
-			seat.replaceWith(this.frame);
+			this.frame = frame;
 			this.pressed = (event) => event.source === this.frame.contentWindow && event.data === 'made-up-press' && this.byHand();
 			window.addEventListener('message', this.pressed);
 			this.frame.onload = () => this.later(set.loadMs, () => {
