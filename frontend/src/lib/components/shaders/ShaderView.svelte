@@ -37,7 +37,7 @@
 	let textShown = $state(false);
 	let moving = $state(false);
 	let all = $state(false);
-	let picked = $state<Record<string, string>>({});
+	let picked = $state.raw<ReadonlyMap<string, string>>(new Map());
 	let shape = $state(16 / 9);
 	/** Each start gets a canvas of its own: one that was let go is of no more use. */
 	let run = $state(0);
@@ -52,7 +52,7 @@
 	const FEW = 4;
 	const open = $derived(plan ? plan.knobs.filter((knob) => knob.kind !== 'picture' || pictures.length > 0 || big) : []);
 	const shown = $derived(big || all ? open : open.slice(0, FEW));
-	const turned = $derived(Object.keys(values).length > 0 || Object.keys(picked).length > 0);
+	const turned = $derived(Object.keys(values).length > 0 || picked.size > 0);
 	const choices = $derived(pictures.map((one, at) => ({ value: `post:${at}`, label: one.name })));
 	const split = $derived.by(() => {
 		const line = trouble?.line;
@@ -118,9 +118,10 @@
 	function wantedPictures(of: ShaderPlan): [string, string][] {
 		const places = of.knobs.filter((knob) => knob.kind === 'picture'), out: [string, string][] = [];
 		let next = 0;
-		if (of.sprite && pictures.length) out.push(['TEXTURE', picked.TEXTURE ?? `post:${next++}`]);
+		if (of.sprite && pictures.length) out.push(['TEXTURE', picked.get('TEXTURE') ?? `post:${next++}`]);
 		for (const knob of places) {
-			if (picked[knob.name]) out.push([knob.name, picked[knob.name]]);
+			const own = picked.get(knob.name);
+			if (own) out.push([knob.name, own]);
 			else if (next < pictures.length && knob.own === 'noise' && !/noise|ruido|perlin|dissolve|mask|flow/i.test(knob.name)) out.push([knob.name, `post:${next++}`]);
 		}
 		return out;
@@ -134,10 +135,10 @@
 	}
 
 	function turn(knob: string, value: number[]) { values = { ...values, [knob]: value }; if (player) player.set($state.snapshot(values)); else void start(); }
-	function pick(place: string, which: string) { picked = { ...picked, [place]: which }; if (player && plan) void hang(player, place, which, plan); else void start(); }
+	function pick(place: string, which: string) { picked = new Map(picked).set(place, which); if (player && plan) void hang(player, place, which, plan); else void start(); }
 	function back() {
 		values = {};
-		picked = {};
+		picked = new Map();
 		player?.set({});
 		if (!player || !plan) return;
 		const wanted = new Map(wantedPictures(plan));
@@ -204,9 +205,9 @@
 		</div>
 		{#if open.length && stage !== 'failed'}
 			{#if plan?.sprite && pictures.length > 1}
-				<ShaderKnobs knobs={[{ kind: 'picture', name: 'TEXTURE', label: $_('shader.picture_over'), own: 'sprite', clamp: true, sharp: false }]} {values} onturn={turn} picked={{ TEXTURE: picked.TEXTURE ?? 'post:0' }} pictures={choices} onpick={pick} />
+				<ShaderKnobs knobs={[{ kind: 'picture', name: 'TEXTURE', label: $_('shader.picture_over'), own: 'sprite', clamp: true, sharp: false }]} {values} onturn={turn} picked={new Map([['TEXTURE', picked.get('TEXTURE') ?? 'post:0']])} pictures={choices} onpick={pick} />
 			{/if}
-			<ShaderKnobs knobs={shown} {values} onturn={turn} picked={{ ...(plan ? Object.fromEntries(wantedPictures(plan)) : {}), ...picked }} pictures={choices} onpick={pick} />
+			<ShaderKnobs knobs={shown} {values} onturn={turn} picked={new Map([...(plan ? wantedPictures(plan) : []), ...picked])} pictures={choices} onpick={pick} />
 			{#if shown.length < open.length}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (all = true)}>{$_('shader.all_knobs', { values: { count: open.length } })}</button>{/if}
 		{/if}
 		{#if plan?.leftOut.includes('light')}<p class="hint">{$_('shader.without_light')}</p>{/if}

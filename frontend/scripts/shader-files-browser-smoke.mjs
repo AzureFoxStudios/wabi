@@ -55,6 +55,18 @@ const PLAYS = [
 	['an older Godot file', 'old.gdshader', canvasItem('uniform vec4 tint : hint_color = vec4(0.0, 1.0, 0.0, 1.0);\nuniform float a : hint_range(0, 1) = 1;\nuniform sampler2D mask : hint_black;\nvoid fragment() { COLOR = tint * a + texture(mask, UV) * 0.0 + textureLod(SCREEN_TEXTURE, SCREEN_UV, 1.0) * 0.0; COLOR.a = 1.0; }'), { middle: GREEN }, ['tint', 'a', 'mask']],
 	['what lies behind it', 'b.gdshader', canvasItem('uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear_mipmap;\nuniform float lod : hint_range(0.0, 5.0) = 0.0;\nvoid fragment() { COLOR = vec4(textureLod(screen, SCREEN_UV, lod).rgb, 1.0); }'), { middle: [216, 86, 63, 255], low: [35, 98, 111] }, ['lod']],
 	['names that the browser keeps for itself', 'n.gdshader', canvasItem('uniform float input : hint_range(0.0, 1.0) = 1.0;\nfloat filter(float sample) { float half = sample; return half; }\nvoid fragment() { float output = filter(input); COLOR = vec4(0.0, output, 0.0, 1.0); }'), { middle: GREEN }, ['input']],
+	['whole numbers in calls, as Godot lets them through', 'w.gdshader', canvasItem(`#define SOFT(a) clamp(a, 0, 1)
+#define TIMES(n) for (int i = 0; i < n; i++)
+struct Hit { int id; float far; };
+float half_of(float a, int n) { return a * 0.5 * float(n); }
+void fragment() {
+	int n = max(3, 1); n = clamp(n, 0, 2); uvec2 u = min(uvec2(4u), 2u);
+	Hit hit = Hit(1, 1.0);
+	float r = sin(0) + pow(2, 2) + mix(-1, 1 + (1), 0.5) + half_of(2, 1) + SOFT(5.0) + smoothstep(0, 1, 1.0) + mod(4.0, 3) + max(0.0, 1) + min(1, 2.0);
+	TIMES(2) { r += 1.0; }
+	vec2 v = clamp(UV, 0, 1) + max(vec2(0.0), 0) + texture(TEXTURE, UV, 0).xy * 0.0 + min(UV, 2.0);
+	COLOR = vec4(0.0, step(abs(r - 12.5), 0.01) * step(0.9, v.x) * float(n == 2 && u.x == 2u && hit.id == 1), 0.0, 1.0);
+}`), { middle: GREEN }],
 	['lists, structs, loops and switches', 'many.gdshader', canvasItem(`render_mode unshaded, blend_mix;
 group_uniforms looks.deep;
 uniform int kind : hint_enum("Red", "Green", "Blue:5") = 1;
@@ -104,6 +116,7 @@ const STOPS = [
 	['the same in vertex()', 'u2.gdshader', canvasItem('/* two\nlines */\nvoid vertex() {\n\tVERTEX.y += bounce * 2.0;\n}\nvoid fragment() { COLOR = vec4(1.0); }'), 'unknown_word', 5, 'bounce'],
 	['a function nobody made', 'u3.glsl', '// one\nvoid mainImage(out vec4 c, in vec2 p) {\n\tc = vec4(noise3(p), 1.0);\n}', 'unknown_word', 3, 'noise3'],
 	['what does not fit together', 't.gdshader', canvasItem('void fragment() {\n\tvec3 a = vec2(1.0, 2.0);\n\tCOLOR.rgb = a;\n}'), 'wrong_type', 3],
+	['a whole number for one with a point, which Godot refuses as well', 'whole.gdshader', canvasItem('void fragment() {\n\tfloat a = 1;\n\tCOLOR = vec4(a);\n}'), 'wrong_type', 3],
 	['a line without its end', 'e.frag', 'void main() {\n\tfloat a = 1.0\n\tgl_FragColor = vec4(a);\n}', 'unreadable', 3],
 	['a bracket that stays open', 'br.gdshader', canvasItem('void fragment() {\n\tif (UV.x > 0.5) {\n\t\tCOLOR = vec4(1.0);\n}'), 'bracket', 2],
 	['made for 3D', '3d.gdshader', 'shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }', 'three_d', 1],

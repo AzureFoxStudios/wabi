@@ -13,7 +13,7 @@
 		values: KnobValues;
 		onturn: (name: string, value: number[]) => void;
 		/** What stands in the place of a picture, and what else could. */
-		picked: Record<string, string>;
+		picked: ReadonlyMap<string, string>;
 		pictures: { value: string; label: string }[];
 		onpick: (name: string, value: string) => void;
 	}
@@ -57,7 +57,7 @@
 		{:else}
 			<div class="knob knob--line" title={knob.name}>
 				<span class="knob__name">{label}</span>
-				<Select ariaLabel={label} options={[...pictures, ...own(knob.own)]} value={picked[knob.name] ?? knob.own} onchange={(value: string) => onpick(knob.name, value)} />
+				<Select ariaLabel={label} options={[...pictures, ...own(knob.own)]} value={picked.get(knob.name) ?? knob.own} onchange={(value: string) => onpick(knob.name, value)} />
 			</div>
 		{/if}
 	{/each}
@@ -70,4 +70,9 @@
 	.knob__name { overflow: hidden; font: var(--w-t-small); text-overflow: ellipsis; white-space: nowrap; }
 	.knob__value { color: var(--w-mute); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
 	.knob .w-range { grid-column: 1 / -1; width: 100%; }
+	/* A finger needs more room than a mouse. */
+	@media (pointer: coarse) {
+		.knob :global(.color-field) { height: 44px; }
+		.knob :global(.color-field__swatch) { width: 36px; height: 36px; }
+	}
 </style>

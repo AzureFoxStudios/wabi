@@ -134,14 +134,4 @@
 		outline: 2px solid var(--w-accent);
 		outline-offset: 2px;
 	}
-	/* A finger needs more room than a mouse. */
-	@media (pointer: coarse) {
-		.color-field {
-			height: 44px;
-		}
-		.color-field__swatch {
-			width: 36px;
-			height: 36px;
-		}
-	}
 </style>
