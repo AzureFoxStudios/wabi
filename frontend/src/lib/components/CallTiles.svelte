@@ -12,7 +12,7 @@
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import { shapesOf, type CallTile, type TileArrangement } from '$lib/callTiles';
 	import {
-		applyFill, applyPick, applySame, applySwap, applyWhole, arrangeCall, loadMemory, neighbourOf,
+		applyPick, applySame, applySwap, applyWhole, arrangeCall, loadMemory, neighbourOf,
 		rememberGone, saveMemory, scaleArrangement, waitsForDouble, DOUBLE_MS, MANY, STILL_MS,
 		type TileMemory
 	} from '$lib/callTileOrder';
@@ -166,7 +166,7 @@
 	}
 	function fill(id: string) {
 		if (waitPick) { clearTimeout(waitPick.timer); waitPick = null; }
-		commit(applyFill(memory, id));
+		commit({ ...memory, filled: id, picked: memory.picked });
 	}
 	function goBack() {
 		if (memory.filled) commit({ ...memory, filled: null });
@@ -323,7 +323,6 @@
 				if (moving && moving !== tile.id) { swap(moving, tile.id); moving = null; return; }
 				onTileClick(tile.id, event);
 			}}
-			ondblclick={(event) => { event.preventDefault(); fill(tile.id); }}
 			onpointerdown={(event) => onPointerDown(tile.id, event)}
 			onkeydown={(event) => onKey(tile.id, event)}
 		>

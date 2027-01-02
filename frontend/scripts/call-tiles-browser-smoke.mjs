@@ -70,7 +70,6 @@ try {
 		await four.start(ann, true);
 		for (const one of [bob, cat, dan]) await ringing(one, ann);
 		for (const one of [bob, cat, dan]) await one.answer();
-		for (const one of [bob, cat, dan]) await one.camera();
 		await until('four pictures', async () => (await tilesOf(ann.page).count()) >= 4);
 		await inSight(ann.page, 'four cameras');
 		const first = tilesOf(ann.page).nth(0), second = tilesOf(ann.page).nth(1);
@@ -79,9 +78,11 @@ try {
 		await videosStay(ann.page, () => second.click());
 		await inSight(ann.page, 'two picked');
 		await first.click();
+		await new Promise((done) => setTimeout(done, 250));
 		await first.click();
+		await new Promise((done) => setTimeout(done, 250));
 		await inSight(ann.page, 'taken back');
-		await videosStay(ann.page, () => first.dblclick());
+		await videosStay(ann.page, async () => { await first.click(); await first.click(); });
 		await until('one picture fills the room', async () => (await tilesOf(ann.page).count()) === 1);
 		await ann.page.keyboard.press('Escape');
 		await until('everybody is back', async () => (await tilesOf(ann.page).count()) >= 4);
@@ -100,6 +101,7 @@ try {
 		await until('three left with the screen', async () => (await tilesOf(ann.page).count()) >= 3);
 		await inSight(ann.page, 'somebody left');
 		await firstPick(ann);
+		await new Promise((done) => setTimeout(done, 250));
 		await ann.page.reload();
 		await ann.press('openChannelCallPanel');
 		await until('the pick is still there after a reload', async () => (await ann.page.locator('.media-tile[aria-pressed="true"]').count()) >= 1);
@@ -121,11 +123,9 @@ try {
 		await nine.start(ann, true);
 		for (const one of people.slice(1)) await ringing(one, ann);
 		for (const one of people.slice(1, 8)) await one.answer();
-		await people[8].answer();
-		for (const one of people.slice(1, 8)) await one.camera();
+		await people[8].call('answerCall', ann.stable, false, { channelId: nine.channelId, channelName: 'Tiles' });
 		await until('nine tiles or +n', async () => (await tilesOf(ann.page).count()) + (await ann.page.locator('.call-tile-more').count()) >= 8);
 		await inSight(ann.page, 'nine people');
-		await people[8].camera();
 		await until('the one without a camera still has a tile', async () => (await ann.page.locator('.media-tile[data-kind="person"]').count()) >= 1);
 		await inSight(ann.page, 'one without a camera');
 	});
