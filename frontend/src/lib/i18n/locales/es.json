@@ -11399,8 +11399,8 @@
     "group_server": "Servidor",
     "group_people": "Personas",
     "group_safety": "Seguridad",
-    "ai": "IA",
-    "ai_desc": "Conecta una IA al servidor, pausa los bots y elige dónde pueden entrar",
+    "ai": "IA y bots",
+    "ai_desc": "Conecta una IA, crea un bot o añade una dirección que publica",
     "rules": "Resumen de reglas",
     "rules_desc": "Todas las reglas de este servidor: qué rige ahora, quién puede cambiarlo y dónde"
   },
@@ -11628,8 +11628,9 @@
     "toast_action": "Verlos"
   },
   "ai_list": {
-    "title": "IA de este servidor",
-    "add": "Conectar una IA",
+    "title": "IA y bots",
+    "add": "Añadir",
+    "address": "Dirección que publica",
     "owner_only": "Solo el propietario del servidor puede ver y conectar IA aquí.",
     "loading": "Cargando las IA…",
     "error": "No se pudieron cargar las IA.",
@@ -11696,6 +11697,29 @@
     "signed_in": "Con sesión iniciada",
     "person": "{name} con {app}, desde el {date}",
     "pause_hint": "Mientras está en pausa no lee ni escribe nada."
+  },
+  "bots": {
+    "connect_ai": "Conectar una IA",
+    "make": "Crear un bot",
+    "making": "Creando…",
+    "address": "Una dirección que publica",
+    "picture": "Imagen",
+    "failed": "Eso no funcionó.",
+    "ready": "{name} está listo",
+    "hears": "Oye los mensajes que lo mencionan con @, las respuestas a sus propios mensajes y sus propios comandos, en los canales que tiene abiertos. Nada más.",
+    "key": "Clave, se muestra una vez",
+    "language": "Idioma",
+    "run": "Guárdalo como {file}, ejecuta {run}, escribe @{name} 2d6",
+    "save": "Guardar el programa",
+    "waiting": "Esperando a tu bot…",
+    "here": "Ya está aquí",
+    "address_ready": "La dirección está lista",
+    "address_hint": "Quien envíe algo a esta dirección publica en ese canal. Texto simple, un webhook de Discord o GitHub.",
+    "github_hint": "GitHub publica en esta dirección.",
+    "try": "Probar",
+    "tried": "Se envió un mensaje de prueba",
+    "one_channel": "Canal",
+    "new_address": "Dirección nueva"
   },
   "bot_rooms": {
     "bot_label": "Bot",

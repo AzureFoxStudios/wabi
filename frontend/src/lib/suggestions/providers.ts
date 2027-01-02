@@ -1,6 +1,8 @@
 import { emoteToken, scanShortcodes, standardEmoji, suggestEmotes } from '$lib/emojiShortcodes';
 import { bundledStickers, stickerToken } from '$lib/stickers/catalog';
 import { getMatchingCommands } from '$lib/commands';
+import { get } from 'svelte/store';
+import { botCommands, matchingBotCommands } from '$lib/botCommands';
 import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 import type { Emoji } from '$lib/socket-types';
 import type { MentionSuggestion } from '$lib/components/chat/types';
@@ -35,16 +37,25 @@ export const commandProvider: SuggestionProvider = ({ before, atEnd }) => {
 	if (!/^\/[^\s]*$/.test(before) && !(before.startsWith('/') && settingsCommandChoices(before))) return null;
 	return {
 		kind: 'command', start: 0,
-		items: getMatchingCommands(before).map(command => {
-			// With words behind the caret the line is more than the command: it is filled in and not run.
-			const runs = Boolean(command.runs && atEnd);
-			const insert = '/' + command.name + (runs ? '' : ' ');
-			return {
-				key: command.name, label: command.choice ?? '/' + command.name, detail: command.description,
-				hint: command.usage.slice(command.name.length + 1).trim(), insert,
-				runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
-			};
-		})
+		items: [
+			...getMatchingCommands(before).map(command => {
+				// With words behind the caret the line is more than the command: it is filled in and not run.
+				const runs = Boolean(command.runs && atEnd);
+				const insert = '/' + command.name + (runs ? '' : ' ');
+				return {
+					key: command.name, label: command.choice ?? '/' + command.name, detail: command.description,
+					hint: command.usage.slice(command.name.length + 1).trim(), insert,
+					runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
+				};
+			}),
+			...matchingBotCommands(before, get(botCommands)).map((command) => ({
+				key: 'bot-' + command.botUserId + '-' + command.name,
+				label: command.typed,
+				detail: command.description + ' · ' + command.botName,
+				insert: command.typed + ' ',
+				picture: command.picture ?? undefined
+			}))
+		]
 	};
 };
 

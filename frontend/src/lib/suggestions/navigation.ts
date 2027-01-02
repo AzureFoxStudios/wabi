@@ -7,6 +7,7 @@ export interface SuggestionRow {
 	hint?: string;
 	character?: string;
 	emoji?: Emoji;
+	picture?: string;
 }
 export type SuggestionKind = 'mention' | 'emoji' | 'command' | 'search' | 'value';
 export type SuggestionAction = { move: number } | 'accept' | 'close' | null;

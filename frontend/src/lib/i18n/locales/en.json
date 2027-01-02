@@ -11399,8 +11399,8 @@
     "group_server": "Server",
     "group_people": "People",
     "group_safety": "Safety",
-    "ai": "AI",
-    "ai_desc": "Connect an AI to the server, pause bots, and choose where they may go",
+    "ai": "AI and bots",
+    "ai_desc": "Connect an AI, make a bot, or add an address that posts",
     "rules": "Rules overview",
     "rules_desc": "Every rule of this server: what holds now, who may change it and where"
   },
@@ -11628,8 +11628,9 @@
     "toast_action": "Look at them"
   },
   "ai_list": {
-    "title": "AIs on this server",
-    "add": "Connect an AI",
+    "title": "AI and bots",
+    "add": "Add",
+    "address": "Address that posts",
     "owner_only": "Only the server owner can see and connect AIs here.",
     "loading": "Loading the AIs…",
     "error": "The AIs could not be loaded.",
@@ -11696,6 +11697,29 @@
     "signed_in": "Signed in",
     "person": "{name} with {app}, since {date}",
     "pause_hint": "While it is paused it reads and writes nothing."
+  },
+  "bots": {
+    "connect_ai": "Connect an AI",
+    "make": "Make a bot",
+    "making": "Making…",
+    "address": "An address that posts",
+    "picture": "Picture",
+    "failed": "That did not work.",
+    "ready": "{name} is ready",
+    "hears": "It hears messages that @-mention it, answers to its own messages, and its own commands, in channels that are open to it. Nothing else.",
+    "key": "Key, shown once",
+    "language": "Language",
+    "run": "Save it as {file}, run {run}, write @{name} 2d6",
+    "save": "Save the program",
+    "waiting": "Waiting for your bot…",
+    "here": "It's here",
+    "address_ready": "The address is ready",
+    "address_hint": "Whoever sends something to this address posts in that channel. Plain text, a Discord webhook, or GitHub.",
+    "github_hint": "GitHub posts to this address.",
+    "try": "Try it",
+    "tried": "A test message was sent",
+    "one_channel": "Channel",
+    "new_address": "New address"
   },
   "bot_rooms": {
     "bot_label": "Bot",

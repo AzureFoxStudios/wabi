@@ -22,12 +22,15 @@
 	import Icon from '../ui/Icon.svelte';
 	import AiConnectForm from './AiConnectForm.svelte';
 	import AiSettings from './AiSettings.svelte';
+	import MakeBotForm from './MakeBotForm.svelte';
+	import MakeAddressForm from './MakeAddressForm.svelte';
 
 	const uid = $props.id();
 
 	let list = $state.raw<AiList | null>(null);
 	let now = $state(Date.now() / 1000);
 	let adding = $state(false), busy = $state(false);
+	let pick = $state<'ai' | 'bot' | 'address' | null>(null);
 	let openId = $state<number | null>(null), unsaved = $state(false);
 	let fresh = $state.raw<{ id: number; missed: BotRoomFailure[] | null; humanLeftOut: boolean } | null>(null);
 	let note = $state<{ text: string; error: boolean } | null>(null);
@@ -67,7 +70,7 @@
 		if (found.view === 'ready' && !found.ais.some((ai) => ai.id === openId)) { openId = null; unsaved = false; }
 	}
 	const { now: load, hear } = listReader(read);
-	function clear(): void { epoch += 1; list = null; adding = false; busy = false; openId = null; fresh = null; note = null; }
+	function clear(): void { epoch += 1; list = null; adding = false; pick = null; busy = false; openId = null; fresh = null; note = null; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
 	onMount(() => onAiListNews(() => void hear()));
 	onMount(() => onSignedOutHere(clear));
@@ -95,7 +98,7 @@
 	}
 	async function add(): Promise<void> {
 		if (busy || (!adding && !(await leave()))) return;
-		note = null; adding = !adding;
+		note = null; adding = !adding; pick = null;
 	}
 	async function made(id: number, missed: BotRoomFailure[] | null, humanLeftOut: boolean): Promise<void> {
 		await load();
@@ -135,6 +138,7 @@
 
 	function whose(ai: Ai): string {
 		if (ai.kind === 'project') return $_('ai_list.in_project', { values: { project: ai.project?.name ?? '?' } });
+		if (ai.kind === 'address') return $_('ai_list.address');
 		if (ai.kind !== 'member') return $_(`ai_list.${ai.kind}`);
 		if (ai.keeper && ai.keeper.id === me) return $_(ai.computer ? 'ai_list.your_computer' : 'ai_list.yours');
 		return ai.keeper ? $_(ai.computer ? 'ai_list.computer_of' : 'ai_list.of_member', { values: { name: ai.keeper.name ?? $_('member_ai.gone', { values: { id: ai.keeper.id } }) } }) : $_('ai_list.member');
@@ -170,7 +174,17 @@
 		<p class:problem={list.view === 'error'} role={list.view === 'error' ? 'alert' : 'note'}>{$_(`ai_list.${list.view}`)}</p>
 		{#if list.view === 'error'}<div><button type="button" class="w-btn" onclick={() => void load()}>{$_('bot_rooms.load_again')}</button></div>{/if}
 	{:else}
-		{#if adding}<AiConnectForm {ais} {deps} {work} onmade={(id, missed, human) => void made(id, missed, human)} oncancel={() => (adding = false)} />{/if}
+		{#if adding && !pick}
+			<div class="picks" role="group" aria-label={$_('ai_list.add')}>
+				<button type="button" class="w-btn" onclick={() => (pick = 'ai')}>{$_('bots.connect_ai')}</button>
+				<button type="button" class="w-btn" onclick={() => (pick = 'bot')}>{$_('bots.make')}</button>
+				<button type="button" class="w-btn" onclick={() => (pick = 'address')}>{$_('bots.address')}</button>
+				<button type="button" class="w-btn w-btn--quiet" onclick={() => { adding = false; pick = null; }}>{$_('common.cancel')}</button>
+			</div>
+		{/if}
+		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(id, missed, human) => void made(id, missed, human)} oncancel={() => { adding = false; pick = null; }} />{/if}
+		{#if adding && pick === 'bot'}<MakeBotForm {deps} {work} onmade={() => void load()} oncancel={() => { adding = false; pick = null; }} />{/if}
+		{#if adding && pick === 'address'}<MakeAddressForm {deps} {work} onmade={() => void load()} oncancel={() => { adding = false; pick = null; }} />{/if}
 		{#if !ais.length}
 			{#if !adding}<p>{$_('ai_list.none')}</p>{/if}
 		{:else}
@@ -208,6 +222,8 @@
 
 <style>
 	.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	.picks { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
+	@media (max-width: 640px) { .picks > button { min-height: 44px; } }
 	p, small { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
 	.problem { color: var(--w-danger); }
 	.news { outline: none; }

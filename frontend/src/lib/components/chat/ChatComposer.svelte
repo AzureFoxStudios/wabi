@@ -39,6 +39,7 @@ import type { MediaAlbum } from '$lib/api';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import TextSuggestions from '../TextSuggestions.svelte';
 	import { chatProviders, privateChatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
+	import { loadBotCommands } from '$lib/botCommands';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
@@ -235,6 +236,7 @@ import type { MediaAlbum } from '$lib/api';
 	let composerCharCount = $derived(messageInput.length);
 	let composerCharCounterVisible = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.7);
 	let effectiveChannel = $derived(channelId || $currentChannel);
+	$effect(() => { if (messageInput.startsWith('/') && effectiveChannel) void loadBotCommands(effectiveChannel); });
 	// A spoiler channel forces every outgoing message to be a spoiler, and
 	// the per-message spoiler checkbox is locked on so users can't opt out.
 	let channelForceSpoiler = $derived($channels.find((ch) => ch.id === effectiveChannel)?.forceSpoiler || false);

@@ -109,6 +109,7 @@
 			onpointermove={event => { if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) selected = item.key; }}
 			onclick={() => onpick(index)}>
 			{#if item.character}<span class="glyph" aria-hidden="true">{item.character}</span>
+			{:else if item.picture}<img class="glyph" src={item.picture} alt="" />
 			{:else if item.emoji}<span class="glyph"><EmojiPicture emoji={item.emoji} /></span>{/if}
 			<span class="copy">
 				<span class="mention-label">{item.label}</span>

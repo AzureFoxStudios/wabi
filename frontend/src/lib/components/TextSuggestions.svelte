@@ -9,6 +9,7 @@
 	import { referenceText } from '$lib/referenceText';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { channels } from '$lib/channelStore';
+	import { botCommands } from '$lib/botCommands';
 	import { emojis } from '$lib/emoji-store';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { computeMentionSuggestions, mentionDirectory, referenceSectionsNeeded } from './chat/mentionSuggestions';
@@ -41,6 +42,7 @@
 		if (source.owner !== scope()) { close(); return; }
 		if (source.kind === 'mention') { void $channels; void $users; void $serverMembers; }
 		if (source.kind === 'emoji') void $emojis;
+		if (source.kind === 'command') void $botCommands;
 		untrack(source.refresh);
 	});
 	let revision = 0;

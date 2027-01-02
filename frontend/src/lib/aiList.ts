@@ -8,7 +8,7 @@ import type { AiApp } from './aiConnections';
 import { revealHidden } from './nameMarks';
 
 /** `server` and `project`: connected by the owner. `member`: a member's own. `key`: a program with a key. */
-export type AiKind = 'server' | 'project' | 'member' | 'key';
+export type AiKind = 'server' | 'project' | 'member' | 'key' | 'address';
 export type AiKeeper = { id: number; name: string | null; pausedByKeeper: boolean; pausedByOwner: boolean; inGoodStanding: boolean };
 export type Ai = {
 	id: number; name: string;
@@ -37,7 +37,7 @@ const fields = (value: unknown): Fields => (value && typeof value === 'object' ?
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 const count = (value: unknown): number => (typeof value === 'number' ? value : 0);
 const rows = (value: unknown): Fields[] => (Array.isArray(value) ? value.map(fields) : []);
-const KINDS = ['server', 'project', 'member', 'key'];
+const KINDS = ['server', 'project', 'member', 'key', 'address'];
 
 /** Null when a row is not understood: a table with a hole would hide an AI. */
 export function readAis(body: unknown): Ai[] | null {
@@ -68,7 +68,7 @@ export type AiState = 'on' | 'waiting' | 'paused' | 'stopped';
 export function aiState(ai: Ai): AiState {
 	if (ai.keeper && !ai.keeper.inGoodStanding) return 'stopped';
 	if (ai.keeper?.pausedByKeeper || ai.keeper?.pausedByOwner) return 'paused';
-	return ai.kind !== 'key' && !ai.people.length ? 'waiting' : 'on';
+	return ai.kind !== 'key' && ai.kind !== 'address' && !ai.people.length ? 'waiting' : 'on';
 }
 
 /** The first of "claude", "claude-2" … that nobody here has, to offer as the name of a new one. */
