@@ -53,8 +53,8 @@
 	let allFilesShown = false;
 	$: moreFiles = (message.files?.length ?? 0) > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
-	const coverOf = (file: { fileUrl?: string }): string => `${message.id}/${file.fileUrl}`;
-	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file), effectiveSpoiler);
+	const coverOf = (file: { fileUrl?: string }, row = message): string => `${row.id}/${file.fileUrl}`;
+	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file, message), effectiveSpoiler);
 	/** What a picture says to somebody who does not see it. A name may tell what is on it. */
 	$: pictureName = (file: { fileUrl?: string; fileName?: string }): string => (closed(file) ? $_('gallery.spoiler') : file.fileName ?? '');
 	$: pictureTitle = (file: { fileUrl?: string }, open: string): string => (closed(file) ? $_('gallery.show_spoiler') : open);
@@ -225,7 +225,7 @@
 											alt={pictureName(fileAttachment)}
 											class="gallery-file-image {coverClass(fileAttachment)}"
 											data-spoiler={effectiveSpoiler ? 'true' : 'false'}
-											data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+											data-covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 											on:click={(e) => {
 												if (e.button === 0 && !closed(fileAttachment)) {
 													const imageGallery = message.files
@@ -251,7 +251,7 @@
 											small={fileAttachment.smallCopy}
 											alt={pictureName(fileAttachment)}
 											imgClass="gallery-file-image {coverClass(fileAttachment)}"
-											covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+											covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 											title={pictureTitle(fileAttachment, $_('messages.media.click_enlarge'))}
 											onActivate={(photo) => { if (!closed(fileAttachment)) void enlargeSealed(photo); }}
 										/>
@@ -269,7 +269,7 @@
 										<video
 											class="gallery-file-video {coverClass(fileAttachment)}"
 											data-spoiler={effectiveSpoiler ? 'true' : 'false'}
-											data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+											data-covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 											on:click={(e) => {
 												if (e.button !== 0 || closed(fileAttachment)) return;
 												onEnlargeVideo(plainFileUrl(fileAttachment.fileUrl));

@@ -337,12 +337,12 @@
 	}
 	const shapeOf = (item: GalleryItem, known: Record<string, number>) => known[item.id] ?? (kindOf(item) === 'document' ? 0.8 : kindOf(item) === 'model' ? 1 : 1.4);
 	const kindOf = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName);
-	const creatorOf = (item: GalleryItem): GalleryCreator | null => item.creator?.dbUserId ? {
+	const creatorOf = (item: GalleryItem, creators = allCreators): GalleryCreator | null => item.creator?.dbUserId ? {
 		dbUserId: item.creator.dbUserId,
 		username: item.creator.username,
 		profilePicture: item.creator.profilePicture,
 		color: item.creator.color || item.creator.roleColor,
-		workCount: allCreators.find((c) => c.dbUserId === item.creator?.dbUserId)?.workCount || 0,
+		workCount: creators.find((c) => c.dbUserId === item.creator?.dbUserId)?.workCount || 0,
 		latestUpload: item.uploadedAt
 	} : null;
 	$: viewState = galleryViewState(allItems.length, filteredItems.length);
@@ -700,7 +700,7 @@
 {/snippet}
 
 {#snippet work(item: GalleryItem, index: number, items: GalleryItem[], hook: string, named: boolean)}
-	{@const creator = named ? creatorOf(item) : null}
+	{@const creator = named ? creatorOf(item, allCreators) : null}
 	{@const covered = coveredNow(item)}
 	{@const going = $galleryLeavingStore.has(item.id)}
 	{@const menu = workThing(item, hook === 'recent-card')}
