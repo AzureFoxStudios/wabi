@@ -15,6 +15,7 @@
 pub mod forwarder;
 pub mod invited;
 pub mod store;
+mod tied;
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -28,12 +29,13 @@ use std::time::Duration;
 
 use rand::RngCore;
 use serde::Serialize;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::{watch, Mutex, Notify, RwLock};
 use tracing::{error, info, warn};
 
 pub use invited::{InvitedAddress, InvitedKey, InvitedKeys};
 use store::KEYS_UNREADABLE;
+use tied::{Heard, Tied};
 pub use store::{AuditEntry, MemberKeyRecord, PersistedSettings, TailcatStore};
 
 /// Env override for the tailcat binary path (bootstrap only; everything else
@@ -81,6 +83,8 @@ const NEW_DEVICES_AN_HOUR: usize = 5;
 /// All of them stand in the program's command line: 32,000 characters on Windows, and
 /// 128 KiB for one argument on Linux.
 const DEVICES_IN_ALL: usize = if cfg!(windows) { 400 } else { 1600 };
+/// The last quarter is for whoever has no device here yet.
+const ROOM_FOR_MORE: usize = DEVICES_IN_ALL / 4 * 3;
 /// The longest name of a device, in characters.
 const LABEL_MAX: usize = 100;
 /// The shortest time between two restarts for new devices. Whoever comes meanwhile waits
@@ -400,6 +404,8 @@ impl TailcatManager {
             .get_or_init(|| async {
                 let (tx, rx) = watch::channel(false);
                 let _ = self.shutdown_tx.set(tx);
+                let folder = self.store.dir().to_path_buf();
+                let _ = tokio::task::spawn_blocking(move || tied::end_leftovers(&folder)).await;
                 if let Err(e) = self.replace_forwarder(None).await {
                     self.set_running(
                         false,
@@ -559,7 +565,7 @@ impl TailcatManager {
     }
 
     async fn monitor_task(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
-        let mut child: Option<Child> = None;
+        let mut child: Option<Tied> = None;
         let mut consecutive_failures: u32 = 0;
         // Listeners in a row that ended too soon, and when this one began.
         let mut ended_early: u32 = 0;
@@ -570,8 +576,7 @@ impl TailcatManager {
         loop {
             if *shutdown.borrow() {
                 if let Some(mut c) = child.take() {
-                    let _ = c.start_kill();
-                    let _ = c.wait().await;
+                    c.end().await;
                 }
                 break;
             }
@@ -597,8 +602,7 @@ impl TailcatManager {
             let wanted = self.inner.read().await.wanted;
             if !wanted {
                 if let Some(mut c) = child.take() {
-                    let _ = c.start_kill();
-                    let _ = c.wait().await;
+                    c.end().await;
                 }
                 self.set_running(false, None).await;
                 tokio::select! {
@@ -643,7 +647,7 @@ impl TailcatManager {
             let mut c = child.take().expect("child");
             tokio::select! {
                 _ = shutdown.changed() => {
-                    let _ = c.start_kill(); let _ = c.wait().await;
+                    c.end().await;
                     break;
                 }
                 _ = self.rebounce.notified() => self.end_listener(&mut c).await,
@@ -685,13 +689,12 @@ impl TailcatManager {
 
     /// Ends the members' listener so that the next one starts with fresh settings (the
     /// list of devices, the port).
-    async fn end_listener(&self, listener: &mut Child) {
+    async fn end_listener(&self, listener: &mut Tied) {
         if self.inner.read().await.wanted {
             self.hang_up.notify_one();
             tokio::time::sleep(GOODBYE).await;
         }
-        let _ = listener.start_kill();
-        let _ = listener.wait().await;
+        listener.end().await;
         self.set_running(false, None).await;
     }
 
@@ -709,7 +712,6 @@ impl TailcatManager {
         cmd.arg("serve").arg("--json").arg(key_argument(own_key)).arg(format!("--allow={allow}"));
         cmd.args(own_relays().map(|url| format!("--derpmap-url={url}")));
         cmd.arg(port.to_string());
-        cmd.stdin(Stdio::null()).kill_on_drop(true);
         cmd
     }
 
@@ -759,7 +761,7 @@ impl TailcatManager {
         result.map(|()| path)
     }
 
-    async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Child> {
+    async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Tied> {
         self.probe_binary_version().await;
         let addr_file = self.store.dir().join("addr.txt");
         let _ = std::fs::remove_file(&addr_file);
@@ -784,11 +786,9 @@ impl TailcatManager {
         self.mend_forwarder().await?;
         let mut cmd = self.serve_command(&own_key, &allow.keys, self.pipe_port());
         cmd.env("TAILCAT_ADDR_FILE", &addr_file);
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| self.cannot_start(e))?;
-        if let Some(stderr) = child.stderr.take() {
+        let mut child = Tied::start(cmd, Heard::Errors).await.map_err(|e| self.cannot_start(e))?;
+        if let Some(stderr) = child.errors() {
             tokio::spawn(async move {
                 use tokio::io::{AsyncBufReadExt, BufReader};
                 let mut lines = BufReader::new(stderr).lines();
@@ -929,8 +929,14 @@ impl TailcatManager {
             mine().filter(is_new).count() < NEW_DEVICES_AN_HOUR,
             "This account got {NEW_DEVICES_AN_HOUR} new computers within an hour. Try again in an hour"
         );
+        let room = if mine().next().is_none() { DEVICES_IN_ALL } else { ROOM_FOR_MORE };
+        // Only devices that may come in take room. Asked when it matters: it looks up every account.
+        let full = keys.len() >= room && {
+            let allow = self.allow_list().await;
+            allow.keys.split(',').filter(|key| !key.is_empty()).count() + allow.unchecked_keys >= room
+        };
         anyhow::ensure!(
-            keys.len() < DEVICES_IN_ALL,
+            !full,
             "This server has no room for another computer with private access. Ask the server owner or an admin to forget some"
         );
         let record = MemberKeyRecord {
@@ -1670,6 +1676,15 @@ mod lifecycle_tests {
         assert!(manager.register_key(7, nth(99_999), None).await.unwrap_err().to_string().contains("no room"));
         let words = manager.allow_list().await.keys.len();
         assert!(words < if cfg!(windows) { 30_000 } else { 128 * 1024 - 100 }, "{words}");
+
+        // The last quarter is for whoever has none yet, and a blocked one takes no room.
+        let mut most = full[..ROOM_FOR_MORE].to_vec();
+        manager.store.save_keys(&most).unwrap();
+        assert!(manager.register_key(100, nth(99_999), None).await.unwrap_err().to_string().contains("no room"));
+        manager.register_key(7, nth(99_999), None).await.expect("the first one of an account");
+        most[5].allowed = false;
+        manager.store.save_keys(&most).unwrap();
+        manager.register_key(100, nth(99_999), None).await.expect("one of them is blocked");
     }
 
     #[cfg(unix)]

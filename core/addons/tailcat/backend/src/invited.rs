@@ -212,7 +212,7 @@ impl TailcatManager {
     async fn keep_door(
         self: &Arc<Self>,
         allow: &BTreeSet<String>,
-        until: i64,
+        mut until: i64,
         failures: &mut u32,
         shutdown: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<()> {
@@ -230,10 +230,9 @@ impl TailcatManager {
         let shut = Shut(stop);
 
         let list = allow.iter().cloned().collect::<Vec<_>>().join(",");
-        let mut cmd = self.serve_command(&key, &list, port);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| self.cannot_start(e))?;
-        let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+        let cmd = self.serve_command(&key, &list, port);
+        let mut child = Tied::start(cmd, Heard::Output).await.map_err(|e| self.cannot_start(e))?;
+        let mut lines = BufReader::new(child.output().expect("piped")).lines();
         let (say, mut said) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let mut say = Some(say);
@@ -281,12 +280,13 @@ impl TailcatManager {
                 if now.as_ref().is_ok_and(|(now, _)| !now.is_empty()) {
                     tokio::time::sleep(GOODBYE).await;
                 }
-                let _ = child.start_kill();
-                let _ = child.wait().await;
+                child.end().await;
                 // The next one takes the same port.
                 let _ = tokio::time::timeout(Duration::from_secs(1), &mut forwarder).await;
                 return now.map(|_| ());
             }
+            // The same keys, and one of them may end at another time now.
+            until = now.map_or(until, |(_, until)| until);
         }
     }
 
@@ -357,6 +357,41 @@ mod tests {
         ] {
             assert!(!joining_only(&method, path), "{method} {path}");
         }
+    }
+
+    /// Nobody says so when a key that is let in gets less time.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_that_gets_less_time_ends_when_that_is_up() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::AtomicI64;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("door.sh");
+        std::fs::write(&program, "#!/bin/sh\necho '{\"listenAddr\":\"tcDOOR\"}'\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir.path());
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        std::fs::create_dir_all(manager.store.dir()).unwrap();
+        std::fs::write(manager.store.dir().join("invited.private.json"), "{}").unwrap();
+        let now = || chrono::Utc::now().timestamp();
+        let ends_at = Arc::new(AtomicI64::new(now() + 3600));
+        let until = ends_at.clone();
+        manager.set_invited_keys(Arc::new(move || {
+            let key = InvitedKey { public_key: "a".repeat(64), ends_at: until.load(Ordering::Relaxed) };
+            Box::pin(async move { Ok(vec![key]) })
+        }));
+        manager.inner.write().await.wanted = true;
+        let (stop, stopped) = watch::channel(false);
+        let door = tokio::spawn(manager.clone().invited_task(stopped));
+        manager.invited_address(&"a".repeat(64)).await.unwrap();
+        ends_at.store(now() + 3, Ordering::Relaxed);
+        manager.invitations_changed();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(manager.invited_status().0, "its time is not up yet");
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!manager.invited_status().0);
+        stop.send(true).unwrap();
+        door.await.unwrap();
     }
 
     #[test]
