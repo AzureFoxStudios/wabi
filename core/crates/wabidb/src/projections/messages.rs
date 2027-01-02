@@ -498,15 +498,10 @@ pub struct Over {
     pub created_at_micros: i64,
 }
 
-/// Messages for a list that people look at.
-fn listed(room: &str, found: Vec<Stored>) -> Vec<MessageRecord> {
-    found
-        .into_iter()
-        .filter_map(|message| {
-            let key = message.n.to_be_bytes();
-            readable("messages", &key, MessageRecord::of(room.to_owned(), Found::There(message)))
-        })
-        .collect()
+/// A message for a list that people look at.
+fn listed(room: &str, message: Stored) -> Option<MessageRecord> {
+    let key = message.n.to_be_bytes();
+    readable("messages", &key, MessageRecord::of(room.to_owned(), Found::There(message)))
 }
 
 impl MessagesProjection {
@@ -548,7 +543,7 @@ impl MessagesProjection {
         messages: usize,
         bytes: usize,
     ) -> Result<MessagePage> {
-        let (mut found, has_more) = state.read(|sql| {
+        let (mut messages, has_more) = state.read(|sql| {
             let span = rows::room(sql, room)?;
             let place = |message_id: &str| -> Result<(Span, i64)> {
                 let found = match span {
@@ -565,21 +560,23 @@ impl MessagesProjection {
                 MessagePageCursor::Before(id) => (place(id).map(|(span, n)| Some(span.before(n)))?, true),
                 MessagePageCursor::After(id) => (place(id).map(|(span, n)| Some(span.after(n)))?, false),
             };
-            span.map_or(Ok(Default::default()), |span| rows::page(sql, span, down, Most { messages, bytes }))
+            let most = Most { messages, bytes };
+            span.map_or(Ok(Default::default()), |span| rows::page(sql, span, down, most, |message| listed(room, message)))
         })?;
         if !matches!(from, MessagePageCursor::After(_)) {
-            found.reverse();
+            messages.reverse();
         }
-        Ok(MessagePage { messages: listed(room, found), has_more })
+        Ok(MessagePage { messages, has_more })
     }
 
     /// The newest pinned messages of a room, in the order in which they were sent: as many
     /// as `list_messages_within` puts on a page.
     pub fn pinned_messages(state: &ProjectionState, room: &str, messages: usize, bytes: usize) -> Result<Vec<MessageRecord>> {
         let most = Most { messages, bytes };
-        let mut found = in_room(state, room, |sql, span| rows::pinned(sql, span, most).map(|(found, _)| found))?;
+        let read = |message| listed(room, message);
+        let mut found = in_room(state, room, |sql, span| rows::pinned(sql, span, most, read).map(|(found, _)| found))?;
         found.reverse();
-        Ok(listed(room, found))
+        Ok(found)
     }
 
     /// The ids of those among the first `look_at` messages of a room that were made
@@ -703,11 +700,11 @@ impl MessagesProjection {
     }
 }
 
-fn in_room(
+fn in_room<T>(
     state: &ProjectionState,
     room: &str,
-    find: impl FnOnce(&Connection, Span) -> Result<Vec<Stored>>,
-) -> Result<Vec<Stored>> {
+    find: impl FnOnce(&Connection, Span) -> Result<Vec<T>>,
+) -> Result<Vec<T>> {
     state.read(|sql| rows::room(sql, room)?.map_or(Ok(Vec::new()), |span| find(sql, span)))
 }
 
