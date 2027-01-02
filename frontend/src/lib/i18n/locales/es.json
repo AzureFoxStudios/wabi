@@ -415,7 +415,9 @@
       "placeholder_dm": "Mensaje a {name}",
       "newline_hint": "Shift Enter para una línea nueva",
       "attach": "Adjuntar un archivo",
-      "announcement_staff_only": "Solo los moderadores y cargos superiores publican en este canal de anuncios. Puedes leer y reaccionar."
+      "announcement_staff_only": "Solo los moderadores y cargos superiores publican en este canal de anuncios. Puedes leer y reaccionar.",
+      "cover_hint": "Oculto hasta que se hace clic",
+      "replying_to_earlier": "Respondiendo a un mensaje anterior"
     },
     "mentions": {
       "menu_w": "Páginas de la wiki",
@@ -451,15 +453,7 @@
       "more": "Más"
     },
     "errors": {
-      "cannot_decrypt_session": "Este adjunto no se puede descifrar en esta sesión.",
       "decrypt_failed": "No se pudo descifrar este adjunto."
-    },
-    "blend": {
-      "queued": "Importación de Blend en cola",
-      "queued_with_id": "Importación de Blend en cola: {id}",
-      "queue_failed": "No se pudo poner en cola la importación de Blend",
-      "import_settings": "Importar ajustes",
-      "download": "Descargar .blend"
     },
     "media": {
       "click_enlarge": "Clic para ampliar",
@@ -604,7 +598,15 @@
     "did_not_open": "Los mensajes de esta sala no llegaron.",
     "empty_channel": "Todavía no hay mensajes. El primero que envíes inicia la conversación aquí.",
     "write_first": "Escribe el primer mensaje",
-    "no_match": "Ningún mensaje coincide con “{query}”"
+    "no_match": "Ningún mensaje coincide con “{query}”",
+    "room_no_answer": "El servidor no respondió, así que esta sala no se abrió. Vuelve a intentarlo en un momento.",
+    "room_behind": "El servidor aún no ha respondido, así que aquí pueden faltar mensajes. Wabi sigue preguntando.",
+    "time_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
+    "time_not_saved": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
+    "rest_not_saved": "El servidor no respondió, así que puede que no se hayan guardado todos los cambios. Abre los ajustes y compruébalo.",
+    "some_not_saved": "Algunos de tus cambios no se guardaron. Abre los ajustes y compruébalo.",
+    "open_first_send": "El cifrado empieza cuando alguien abre esta conversación. No se envió nada. Ábrela y vuelve a intentarlo.",
+    "spoiler": "Spoiler"
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -668,7 +670,8 @@
   },
   "forward_dialog": {
     "title": "Reenviar mensaje",
-    "send": "Reenviar"
+    "send": "Reenviar",
+    "file_stays": "No se puede reenviar un archivo a ese chat. Descárgalo y envíalo allí."
   },
   "camera": {
     "title": "Tomar foto",
@@ -712,7 +715,8 @@
     "modal": {
       "title": "Mensajes fijados en #{channel}",
       "empty": "No hay mensajes fijados en este canal",
-      "hint": "Haz clic derecho en un mensaje y elige “Fijar mensaje” para fijarlo aquí."
+      "hint": "Haz clic derecho en un mensaje, o mantenlo pulsado en el teléfono, y elige “Fijar mensaje”.",
+      "empty_chat": "No hay mensajes fijados en esta conversación"
     },
     "actions": {
       "jump": "Ir a",
@@ -3486,7 +3490,8 @@
     "kind_image": "Imagen",
     "kind_video": "Vídeo",
     "kind_audio": "Audio",
-    "kind_file": "Archivo"
+    "kind_file": "Archivo",
+    "album_label": "Álbum"
   },
   "profile_settings": {
     "this_community": "esta comunidad",
@@ -4633,11 +4638,15 @@
     "lost_note": "No se perdió nada de lo que esperaba en este dispositivo.",
     "send_later": "Enviar mensajes de chat más tarde",
     "not_supported": "Este servidor no admite mensajes en espera.",
-    "chat_waits": "Los mensajes que envíe sin conexión esperan en este dispositivo y se envían cuando {brand} se vuelva a conectar.",
+    "chat_waits": "Lo que envías se queda en este dispositivo hasta que el servidor lo tenga, y sale cuando {brand} se vuelve a conectar.",
     "scope_waits": "Espera en este dispositivo hasta que {brand} se vuelva a conectar.",
     "waiting_h": "En espera en este dispositivo",
     "check_again": "Comprobar de nuevo",
-    "always_wait": "Algunas acciones de la aplicación siempre esperan una conexión; no se pueden desactivar."
+    "always_wait": "Algunas acciones de la aplicación siempre esperan una conexión; no se pueden desactivar.",
+    "messages_here": "{count, plural, one {# mensaje no ha llegado al servidor.} other {# mensajes no han llegado al servidor.}}",
+    "edits_here": "{count, plural, one {No se guardó # cambio.} other {No se guardaron # cambios.}}",
+    "room_gone": "Una sala que ya no puedes abrir",
+    "room_not_here": "Una sala cuyo nombre aún no se ha cargado"
   },
   "file_upload_preview": {
     "play_file": "Reproducir {name}",
@@ -5158,9 +5167,7 @@
     "show_conversations": "Mostrar conversaciones",
     "new_conversation": "Nueva conversación",
     "new_group": "Nuevo grupo",
-    "no_messages": "Aún no hay mensajes",
     "you_prefix": "Tú: {body}",
-    "sent_a": "Envió un {type}",
     "time_now": "ahora",
     "time_m": "{count} min",
     "time_h": "{count} h",
@@ -5207,7 +5214,10 @@
     "empty_none_text": "Inicia una con cualquier persona de esta comunidad. Aparecerá aquí.",
     "filter_all": "Todos",
     "filter_unread": "No leídos",
-    "filter_groups": "Grupos"
+    "filter_groups": "Grupos",
+    "leave_group_gone": "Ya no estás en este grupo.",
+    "delete_waits": "Ahora no hay conexión. Se eliminará en cuanto vuelva.",
+    "not_deleted": "No se eliminó la conversación con {name}. {reason}"
   },
   "upop": {
     "handle_copied": "Identificador copiado.",
@@ -5294,7 +5304,9 @@
     "menu_view_profile": "Ver perfil",
     "menu_voice_call": "Llamada de voz",
     "menu_video_call": "Videollamada",
-    "guest_scope_note": "Como invitado ves a las personas de las salas a las que te has unido."
+    "guest_scope_note": "Como invitado ves a las personas de las salas a las que te has unido.",
+    "menu_make_role": "Hacer {name}",
+    "menu_unban": "Quitar veto"
   },
   "kan": {
     "opt_any": "Cualquiera",
@@ -5475,20 +5487,8 @@
   "live": {
     "promise": "Vive el momento. No se guarda nada.",
     "join": "Entrar en la sala",
-    "now_one": "1 persona aquí",
-    "now_many": "{count} personas aquí",
     "connected": "En la sala",
-    "afk_line": "{name} está AFK",
-    "back_line": "{name} ha vuelto",
-    "welcome": "Bienvenido a #{name}",
-    "subtitle": "estar aquí ahora",
-    "participants": "Participantes",
-    "fades_in": "Se desvanece en {time}",
-    "time_remaining": "Tiempo restante",
-    "afk_chip": "AFK",
-    "send_placeholder": "Envía un mensaje...",
-    "under_min": "<1m",
-    "minutes": "{count} min"
+    "over": "Esta sala guarda sus mensajes a partir de ahora. Lo que se dijo en vivo ya no está."
   },
   "notif": {
     "this_server": "Este servidor",
@@ -6391,7 +6391,9 @@
     "comparison_expired": "La comparación caducó. Compara de nuevo para ver las selecciones compartidas actuales.",
     "open_failed": "No se pudo abrir Juegos. Recarga la aplicación e inténtalo de nuevo.",
     "edit_game": "Editar {title}",
-    "by_code": "Añadir con un enlace de Steam o un código"
+    "by_code": "Añadir con un enlace de Steam o un código",
+    "no_answer": "El servidor no respondió, así que no se pudo cargar Juegos. Revisa tu conexión.",
+    "not_confirmed": "El servidor no respondió, así que no se sabe si funcionó. Tus cambios siguen aquí. Recarga antes de volver a guardar."
   },
   "map_details": {
     "zoom": "Zoom {value}%",
@@ -6770,7 +6772,9 @@
     "max_downloads": "Máximo de descargas simultáneas",
     "max_uploads": "Máximo de subidas simultáneas",
     "trusted_title": "Personas de confianza (aceptadas sin preguntar)",
-    "trusted_empty": "Todavía nadie. Los archivos de las personas que añadas aquí se aceptan sin preguntar."
+    "trusted_empty": "Todavía nadie. Cuando alguien te ofrezca un archivo, puedes elegir aceptar siempre los suyos.",
+    "always_from": "Aceptar siempre los de {name}",
+    "big_ask": "Los archivos de más de 500 MB siempre preguntan."
   },
   "lore_channel": {
     "upload_default": "Subir mediante API",
@@ -7712,11 +7716,9 @@
     "status_pending": "Pendiente",
     "status_connecting": "Conectando",
     "status_preparing": "Preparando",
-    "status_hashing": "Calculando hash",
-    "status_requesting": "Solicitando",
+    "status_requesting": "Esperando",
     "status_transferring": "Transfiriendo",
     "status_paused": "En pausa",
-    "status_resuming": "Reanudando",
     "status_verifying": "Verificando",
     "status_complete": "Completado",
     "status_failed": "Fallido",
@@ -7733,7 +7735,31 @@
     "cancel_title": "Cancelar transferencia",
     "cancel": "Cancelar",
     "retry_title": "Reintentar transferencia",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "status_saving": "Guardando…",
+    "status_unsaved": "No guardado",
+    "to": "para {name}",
+    "send_to": "Enviar directamente a {name}",
+    "not_for_them": "{name} no puede recibir archivos así.",
+    "offered": "{name} quiere enviarte un archivo ({size}).",
+    "coming": "{name} te está enviando un archivo ({size}).",
+    "ip_note": "Cada uno ve la dirección IP del otro: la de quien envía llega con la pregunta, y la del otro con el sí.",
+    "same_network": "En este servidor solo funciona en la misma red.",
+    "waiting_for": "Esperando a que {name} acepte.",
+    "why_declined": "{name} dijo que no.",
+    "why_withdrawn": "{name} lo retiró.",
+    "why_stopped": "{name} lo detuvo.",
+    "why_no_answer": "{name} no respondió.",
+    "why_offline": "{name} se desconectó.",
+    "why_lost": "Se perdió la conexión con {name}.",
+    "why_refused": "Ahora mismo no se pueden enviar archivos directos a {name}. Súbelo al chat.",
+    "why_unreadable": "No se pudo leer el archivo. Elígelo otra vez.",
+    "why_not_whole": "No llegó completo, así que no se guardó nada.",
+    "why_not_saved": "Llegó, pero este dispositivo no pudo guardarlo.",
+    "not_saved_yet": "Ya está aquí, pero aún no se ha guardado. Se pierde al cerrar Wabi.",
+    "no_way": "No hay camino directo hasta {name}. En este servidor solo funciona en la misma red.",
+    "no_way_upload": "No hay camino directo hasta {name}. En este servidor solo funciona en la misma red. Súbelo al chat.",
+    "ask_again": "Pide a {name} que lo envíe otra vez."
   },
   "theme_preview": {
     "label": "Vista previa de tu tema",
@@ -8192,7 +8218,10 @@
     "delivery_unconfirmed": "No se confirmó la entrega. Revisa esta conversación antes de volver a enviar.",
     "delete_message": "Eliminar este mensaje",
     "deleting": "Eliminando…",
-    "delete": "Eliminar"
+    "delete": "Eliminar",
+    "mod_short": "Mod",
+    "title_owner": "Propietario de la comunidad",
+    "title_admin": "Administrador de la comunidad"
   },
   "pay_conn": {
     "title": "Referencias de pago guardadas",
@@ -8479,7 +8508,16 @@
     "gif_caption_label": "Pie del GIF",
     "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}.",
     "reference_too_long": "La referencia no cabe después del texto del cuadro de mensaje. Envíalo o acórtalo antes.",
-    "filter_blocked": "No se envió. Tu filtro del chat bloquea esto: {words}"
+    "filter_blocked": "No se envió. Tu filtro del chat bloquea esto: {words}",
+    "live_no_files": "Aquí no se envían archivos: en una sala en vivo no se guarda nada, pero el servidor se quedaría con el archivo.",
+    "encrypted_meanwhile": "Este chat se cifró mientras se subían tus archivos. No se publicó nada. Envíalo de nuevo y los archivos se subirán cifrados.",
+    "album_still_open": "Este chat se cifró mientras se subían tus archivos. El mensaje no salió, pero sus archivos siguen en el álbum «{album}», sin cifrar. Envíalo de nuevo y Wabi intentará sacarlos otra vez.",
+    "album_gone": "Ese álbum ya no existe, así que no se publicó nada. Tus archivos esperan aquí. Elige otro álbum o envíalos sin álbum.",
+    "earlier_copy_stays": "La copia anterior de «{file}» sigue en el álbum «{album}». Este servidor no te deja quitarla.",
+    "guest_no_files": "Los invitados no pueden enviar archivos. Con una cuenta sí puedes.",
+    "capture_waits": "Todavía se está enviando otra cosa. Esto espera aquí hasta que pulses enviar.",
+    "rest_waits": "Tus archivos aún se están enviando. Lo demás espera aquí hasta que vuelvas a pulsar enviar.",
+    "upload_no_answer": "El servidor no respondió, así que no se publicó nada. Tus archivos esperan aquí. Inténtalo de nuevo cuando haya señal."
   },
   "ui_size": {
     "label": "Tamaño de la interfaz",
@@ -8659,7 +8697,8 @@
     "no_match_text": "Aquí no hay nada llamado “{query}”. Prueba con otro nombre.",
     "clear_search": "Borrar búsqueda",
     "conversation_actions": "Acciones de la conversación",
-    "refused_guest_call": "Los invitados no pueden iniciar llamadas. Puedes unirte a una llamada que haya iniciado un miembro, o registrar una cuenta."
+    "refused_guest_call": "Los invitados no pueden iniciar llamadas. Puedes unirte a una llamada que haya iniciado un miembro, o registrar una cuenta.",
+    "no_key": "Este dispositivo no tiene la clave"
   },
   "theme_c": {
     "create_desc": "Parte del tema que tienes puesto. Nada cambia hasta que lo guardes.",
@@ -8761,8 +8800,6 @@
     "dev_video_relay": "Relé de video"
   },
   "chan_sidebar": {
-    "thread_prompt": "Crear un hilo en #{name}",
-    "thread_default": "Hilo de {name}",
     "err_join_voice": "No se pudo unir al canal de voz",
     "err_voice_sub": "No se pudo actualizar la suscripción de voz",
     "err_leave_voice": "No se pudo salir del canal de voz",
@@ -8775,7 +8812,6 @@
     "open_side": "Abrir junto a la página",
     "open_window": "Abrir en una ventana nueva",
     "open_whiteboard": "Abrir pizarra",
-    "new_thread": "Nuevo hilo",
     "kick_follow": "Seguir",
     "follow_noun": "Seguir {noun}",
     "change_alerts": "Alertas cuando estoy en otro servidor",
@@ -9840,7 +9876,8 @@
     "collapse": "Contraer el bloc de notas",
     "pad_out": "En su propio panel",
     "put_back": "Volver a poner el bloc aquí",
-    "float_pad": "Hacer flotar el bloc sobre la página"
+    "float_pad": "Hacer flotar el bloc sobre la página",
+    "command_elsewhere": "Los comandos funcionan en la conversación completa, no aquí."
   },
   "layout": {
     "update_title": "Wabi tiene una actualización",
@@ -9856,19 +9893,12 @@
     "unit_m": "m",
     "unit_h": "h",
     "unit_d": "d",
-    "copied": "¡Copiado!",
     "general": "General",
     "login_albums": "Debes iniciar sesión para añadir archivos a los álbumes.",
     "scope_unknown": "No se puede determinar el ámbito del álbum activo.",
     "added_one": "Se añadió 1 archivo a \"{album}\".",
     "added_other": "Se añadieron {n} archivos a \"{album}\".",
     "add_failed": "No se pudieron añadir los archivos al álbum. No se añadió nada.",
-    "added_status": "Añadidos {n}",
-    "items_count": "{n, plural, one {# elemento} other {# elementos}}",
-    "click_upload": "Haz clic para subir",
-    "open_albums_latest": "Abre Álbumes para ver las últimas incorporaciones o añadir más archivos.",
-    "upload_done": "La subida terminó. Abre Álbumes para ver lo añadido o haz clic de nuevo para añadir más.",
-    "click_first": "Haz clic en cualquier parte de esta fila para añadir la primera imagen, o abre Álbumes para gestionarlo.",
     "login_upload_albums": "Debes iniciar sesión para subir a los álbumes compartidos.",
     "scope_unknown2": "No se puede determinar el ámbito del álbum activo.",
     "recreate_title": "¿Volver a crear “{name}”?",
@@ -9884,10 +9914,11 @@
     "deletion_on_btn": "Activar el modo de eliminación",
     "temporary": "Temporal",
     "temp_expires": "Temporal | caduca en {n} min",
-    "queue_failed_status": "No se pudo poner en cola la importación ({status})",
     "deletion_active": "Modo de eliminación activo",
     "deletion_hint": "Modo de eliminación: haz clic en un mensaje para eliminarlo para todos.",
-    "exit_deletion": "Salir (Esc)"
+    "exit_deletion": "Salir (Esc)",
+    "mention_nobody": "Aquí nadie se llama {name}.",
+    "mention_everyone": "{name} llama a todos los de aquí."
   },
   "mod": {
     "status_open": "abierto",
@@ -10446,8 +10477,6 @@
     "focused_hint": "Al unirse a esta sala, escuchar y hablar se limitan solo a ella. Para una sala de una persona, pon la capacidad en 1.",
     "spoiler_label": "Canal de spoilers",
     "spoiler_hint": "Cada mensaje de aquí permanece oculto hasta que alguien lo revela, incluidos los anteriores.",
-    "queue_label": "Cola de reproducción de YouTube",
-    "queue_hint": "Añade una cola de reproducción compartida a este {noun}. Las vistas previas normales de enlaces de YouTube siguen funcionando.",
     "offline_label": "Copias sin conexión e historial anterior",
     "offline_hint": "Los navegadores pueden conservar los mensajes de este {noun} entre reinicios, y los miembros pueden cargar el historial anterior. Los ajustes de almacenamiento de cada dispositivo aún pueden borrarlos.",
     "lore_title": "Vinculación de Lore",
@@ -10503,20 +10532,17 @@
     "duration_examples": "30 s, 10 m o 1 h",
     "live_cap_label": "Mensajes que se mantienen en vivo",
     "live_cap_hint": "Lo máximo que el servidor retiene a la vez",
-    "live_grace_label": "Ausente tras desconectarse",
-    "live_grace_hint": "Cuánto tiempo pasa antes de que alguien aparezca como ausente",
-    "live_attach_label": "Adjunto más grande",
     "live_window_label": "Mensajes dibujados en este dispositivo",
     "live_window_hint": "Menos ayuda a los ordenadores más lentos. El servidor no se ve afectado.",
-    "afk_label": "Anuncios de ausencia",
-    "afk_hint": "Se publica una línea cuando alguien se ausenta o vuelve. Siempre activado por ahora: este servidor aún no guarda una elección por sala.",
     "lifetime_pending": "La duración cambia al guardar",
     "entry_mode_label": "Cómo entra la gente",
     "entry_mode_hint": "Vale a partir de la próxima vez que alguien entre.",
     "listen_only_speakers_label": "Quién puede hablar cuando la sala es solo para escuchar",
     "listen_only_speakers_hint": "Se usa solo mientras la sala es solo para escuchar, a partir de la próxima vez que alguien entre. El propietario siempre puede hablar.",
     "listen_only_owner_hint": "Solo el propietario puede elegir «Solo el propietario» o quitarlo.",
-    "who_change_text_kept": "Nombre, descripción{extra}."
+    "who_change_text_kept": "Nombre, descripción{extra}.",
+    "live_ttl_unclear": "Escribe un tiempo como 30 s, 10 m o 1 h.",
+    "live_cap_unclear": "Escribe un número entero mayor que 0."
   },
   "dmconv": {
     "group_message": "Mensaje de grupo",
@@ -10565,7 +10591,21 @@
     "keys_updated": "Se actualizaron las claves de cifrado para los dispositivos actuales de esta conversación.",
     "change_kept": "{kept}. Cambiar cuánto se conservan los mensajes nuevos",
     "tools": "Herramientas de la conversación",
-    "wallpaper": "Fondo de la conversación"
+    "wallpaper": "Fondo de la conversación",
+    "waits_for": "Esperando a {names}.",
+    "waits_for_devices": "Esperando a los dispositivos de los participantes.",
+    "waits_http": "Un navegador cuya dirección empieza por http nunca recibe una clave: para eso hace falta https o la app de Wabi en un ordenador.",
+    "devices_ready": "Los dispositivos de todos están listos. El cifrado está empezando.",
+    "check_again": "Comprobar de nuevo",
+    "checking_again": "Comprobando…",
+    "paused_until_known": "El envío está en pausa hasta que este dispositivo confirme quién puede leer esta conversación.",
+    "other_chose_readable": "Otro participante eligió enviar sin cifrado. Confírmalo para tu cuenta antes de enviar.",
+    "encrypt_later": "Puedes activar el cifrado más tarde, cuando los dispositivos de todos estén listos.",
+    "rekey_title": "Hay que actualizar las claves de cifrado",
+    "rekey_text": "Han cambiado los miembros o los dispositivos. Revisa los dispositivos de los participantes antes de confiar en la clave nueva.",
+    "rekey_detail": "Puede que los dispositivos recién añadidos no abran los mensajes cifrados anteriores.",
+    "rekey": "Confiar en los dispositivos y actualizar las claves",
+    "rekeying": "Actualizando las claves…"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",
@@ -10765,7 +10805,6 @@
     "reason_threats": "Amenazas / comportamiento peligroso",
     "reason_rule": "Incumplimiento de las normas del servidor",
     "reason_other": "Otra cosa",
-    "no_text": "Este mensaje no tiene texto.",
     "what_wrong": "¿Qué pasa?",
     "anything_else": "¿Hay algo que el personal deba saber?",
     "comment_placeholder": "Añade contexto sin copiar el mensaje",
@@ -11295,24 +11334,6 @@
     "fine_tune": "Ajustar el puntero",
     "defaults": "Volver a lo predeterminado",
     "defaults_desc": "Patrón, controles y semilla de disposición."
-  },
-  "blend": {
-    "title": "Ajustes de importación de Blend",
-    "default_file": "archivo .blend",
-    "fast": "Vista previa rápida",
-    "high": "Alta fidelidad",
-    "apply_modifiers": "Aplicar modificadores",
-    "draco": "Compresión Draco",
-    "embed_textures": "Incrustar texturas",
-    "include": "Incluir",
-    "visible_only": "Solo visibles",
-    "selected_only": "Solo seleccionados",
-    "full_scene": "Escena completa",
-    "axis_blender": "Predeterminado de Blender",
-    "axis_y_up": "Y hacia arriba",
-    "output": "Salida",
-    "queueing": "Encolando...",
-    "queue": "Encolar conversión"
   },
   "admin_nav": {
     "overview": "Resumen",
@@ -12214,7 +12235,8 @@
     "note": "Añade unas palabras (opcional)",
     "share_title": "Compartir en un canal",
     "share": "Compartir",
-    "not_sent": "No se envió. Inténtalo de nuevo."
+    "not_sent": "No se envió. Inténtalo de nuevo.",
+    "not_opened": "No se pudo abrir ese canal, así que no se envió nada. Inténtalo de nuevo."
   },
   "ask": {
     "name": "Nombre",
@@ -12279,7 +12301,6 @@
     "unconfirmed": "Entrega sin confirmar. Revisa esta conversación antes de volver a enviar.",
     "save_unconfirmed": "No se ha confirmado si se guardó antes.",
     "check_history": "Revisa el historial de esta conversación antes de volver a enviar.",
-    "take_back": "Volver al cuadro de mensaje",
     "remove": "Quitar",
     "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
     "not_sent": "No enviado: {reason}",
@@ -12287,7 +12308,44 @@
     "edit_too_early": "Este mensaje aún no ha llegado. Guárdalo otra vez en un momento.",
     "why_not_kept": "Este dispositivo no pudo guardarlo para después.",
     "edit_not_open": "Este mensaje no está abierto en este dispositivo, así que no se puede editar aquí. No se cambió.",
-    "edit_offline": "Sin conexión. El mensaje no se cambió."
+    "edit_offline": "Sin conexión. El mensaje no se cambió.",
+    "waiting": "En espera: Wabi lo enviará en cuanto pueda",
+    "checking": "Wabi está comprobando si llegó.",
+    "try_again": "Intentar de nuevo",
+    "edit": "Editar",
+    "copy": "Copiar",
+    "removed": "Mensaje quitado.",
+    "undo": "Deshacer",
+    "on_its_way": "Ya está en camino.",
+    "not_taken_back": "No ha funcionado, así que el mensaje se queda aquí. Inténtalo de nuevo.",
+    "not_sent_to": "No se envió a {room}: {reason}",
+    "unconfirmed_to": "Puede que tu mensaje a {room} no haya llegado.",
+    "unconfirmed_gone": "Puede que uno de tus mensajes no haya llegado.",
+    "edit_not_saved_in": "No se guardó tu cambio en {room}. {reason}",
+    "edit_discarded": "Cambio descartado.",
+    "not_deleted": "No se borró el mensaje. {reason}",
+    "why_access_denied": "No puedes escribir en esta sala.",
+    "why_authentication_required": "Tu sesión está cerrada. Inicia sesión e inténtalo otra vez.",
+    "why_could_not_check": "El servidor no pudo comprobar si puedes escribir aquí. Inténtalo otra vez.",
+    "why_no_answer": "El servidor no respondió.",
+    "why_timed_out": "Tienes una suspensión temporal aquí.",
+    "why_timed_out_until": "Tienes una suspensión temporal aquí. Termina: {when}.",
+    "why_muted": "El equipo te silenció aquí.",
+    "why_rules_ack_required": "Primero lee y acepta las normas de este servidor.",
+    "why_announcement_staff_only": "Aquí solo escriben moderadores y administradores.",
+    "why_e2ee_required": "El cifrado de esta conversación cambió mientras tanto. Inténtalo otra vez.",
+    "why_e2ee_attachment_invalid": "Sus archivos no se cifraron para esta conversación. Adjúntalos aquí de nuevo.",
+    "why_edited_elsewhere": "El mensaje se cambió en otro dispositivo mientras tanto.",
+    "why_message_gone": "Este mensaje ya no está.",
+    "why_rate_limited": "Demasiados mensajes a la vez. Espera un momento e inténtalo otra vez.",
+    "why_left_group": "Ya no estás en este grupo.",
+    "why_group_changed": "Alguien entró o salió del grupo mientras esperaba. Mira quién está ahora e inténtalo otra vez.",
+    "why_signed_out": "Cerraste sesión antes de que saliera.",
+    "why_no_account": "No pertenece a ninguna cuenta de este servidor.",
+    "why_needs_account": "Sin conexión, eso solo lo puede hacer quien ha iniciado sesión.",
+    "why_live_offline": "No hay conexión, y nada de lo que se dice en una sala en vivo se guarda para después.",
+    "why_live_no_files": "En una sala en vivo no se guarda nada, pero el servidor se quedaría con el archivo.",
+    "why_later_off": "No hay conexión, y “Enviar mensajes de chat más tarde” está desactivado en Ajustes › Almacenamiento."
   },
   "limit_refusal": {
     "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",
@@ -12304,7 +12362,8 @@
     "notes_full": "Tus notas compartidas ocupan 10 MB. Borra antes algunas.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
     "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
-    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra."
+    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra.",
+    "room_keeps_now": "Esta sala guarda ahora sus mensajes. Envíalo de nuevo si se puede guardar."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"
@@ -12828,14 +12887,18 @@
     "reconnecting": "Reconectando…",
     "unreachable": "No se puede acceder al servidor",
     "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí.",
-    "home_hint": "Quizá el ordenador donde funciona está apagado, o no estás en su wifi."
+    "home_hint": "Quizá el ordenador donde funciona está apagado, o no estás en su wifi.",
+    "waiting": "{count, plural, one {# mensaje espera aquí} other {# mensajes esperan aquí}}"
   },
   "rdw": {
     "discard_title": "¿Descartar este borrador?",
     "discard_body": "Lo que cambiaste en este texto se borra de este dispositivo. El original se conserva."
   },
   "server": {
-    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala."
+    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala.",
+    "room_closed": "Ya no tienes acceso a «{room}».",
+    "room_deleted": "Se eliminó «{room}», así que se muestra otra sala.",
+    "room_gone": "Se eliminó «{room}»."
   },
   "audience_ws": {
     "to_decks": "Ir a las presentaciones",

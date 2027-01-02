@@ -17,12 +17,14 @@ export function dmRefusalKey(serverError: string): string | null {
 }
 
 /**
- * The words for a call that cannot start: this page gets no microphone, or the server refused
- * because a guest asked. Null for any other failure. A guest may answer a call and join one that is
- * running; it never rings anybody.
+ * The words for a call that cannot start: this page gets no microphone, the server refused because
+ * a guest asked, or another call is on or ringing. Null for any other failure. A guest may answer a
+ * call and join one that is running; it never rings anybody. Starting a call (calling_impl_core.ts)
+ * throws the last one without telling the person, so whoever starts it says it.
  */
 export function callRefusalKey(error: unknown): string | null {
 	if ((error as Error | null)?.name === 'NoMediaHereError') return (error as NoMediaHereError).key;
 	const message = error instanceof Error ? error.message : '';
+	if (message.endsWith('call is already active or ringing')) return 'dmconv.another_call';
 	return message === 'Guests cannot call people' ? 'dm_hub.refused_guest_call' : null;
 }

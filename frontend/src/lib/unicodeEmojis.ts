@@ -145,11 +145,7 @@ export function getUnicodeEmojiSettings(): UnicodeEmojiSettings {
 }
 
 export function setUnicodeEmojiConversionEnabled(enabled: boolean): void {
-	unicodeEmojiSettingsStore.set(
-		sanitizeUnicodeEmojiSettings({
-			enabled
-		})
-	);
+	unicodeEmojiSettingsStore.update((current) => sanitizeUnicodeEmojiSettings({ ...current, enabled }));
 }
 
 export function setUnicodeEmojiSourceEnabled(source: UnicodeEmojiSource, enabled: boolean): void {

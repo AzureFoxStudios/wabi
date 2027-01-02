@@ -3,7 +3,6 @@
 	import { openGlance } from '$lib/glance';
 	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
-	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -13,7 +12,6 @@
 	import {
 		channels,
 		currentChannel,
-		createThread,
 		deleteChannel,
 		markMessagesAsRead,
 		markChannelAsRead,
@@ -57,6 +55,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import BreakoutRoomsModal from './BreakoutRoomsModal.svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inFewWords } from '$lib/inFewWords';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import UserPopout from './UserPopout.svelte';
 	import ChannelSettingsModal from './sidebar/ChannelSettingsModal.svelte';
@@ -74,8 +73,7 @@
 		formatGlimpseTime,
 		resolveDropGap,
 		resolveSidebarPlace,
-		sidebarWidthTier,
-		summarizeGlimpseMessage
+		sidebarWidthTier
 	} from './sidebar/channelSidebarHelpers';
 	import type { ChannelNoun } from './sidebar/channelSidebarHelpers';
 	import type { DragAnchor, DropGap } from './sidebar/channelSidebarHelpers';
@@ -102,7 +100,7 @@
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
-	import { isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isTextLikeChannelType } from '$lib/channelTypes';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -318,7 +316,6 @@
 		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
 	}
 	$: canTogglePersistMessages = $currentUser?.highestRole === 'owner';
-	$: canManageWatchQueue = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canManageVoiceSettings = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canModerateVoiceMembers = ['owner', 'admin', 'mod'].includes($currentUser?.highestRole || '');
 	// Mirrors the backend `is_admin` gate in core/crates/wabi-server/src/api/channels.rs
@@ -408,6 +405,8 @@
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
+	/** What is said in a live room is for those inside: from here there is only its promise. */
+	$: glimpseLive = isLiveRoom(glimpseChannel);
 	// Store-reactive ($channelMessages auto-subscribes; an imperative get()
 	// here would freeze the peek on its first evaluation). Chat order,
 	// oldest→newest — the popout opens auto-scrolled to the bottom.
@@ -453,10 +452,6 @@
 		glimpseChannelId = null;
 		(e.currentTarget as HTMLElement | null)?.blur?.();
 		handleChannelClick(id);
-	}
-	async function handleCreateThread(ch: Channel) {
-		const name = await askText({ title: $_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), label: $_('ask.name'), value: $_('chan_sidebar.thread_default', { values: { name: ch.name } }), confirm: $_('ask.create'), cancel: $_('common.cancel') });
-		if (name) createThread(ch.id, name);
 	}
 	function getVoiceMembers(id: string) { return $voiceChannelMembers[id] || []; }
 	function isConnectedToVoice(id: string) { return connectedVoiceChannelIds.has(id); }
@@ -1131,9 +1126,6 @@
 				ways.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
 			}
 			if (ways.length) items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') }, ...ways);
-			if (ch.type === 'text' || ch.type === 'public' || !ch.type) {
-				items.push({ id: 'create-thread', label: $_('chan_sidebar.new_thread'), icon: 'reply', onSelect: () => handleCreateThread(ch) });
-			}
 		}
 
 		const alertIds = channelsToAlert(ch);
@@ -1548,7 +1540,7 @@
 					>
 						#{glimpseChannel.name}
 					</button>
-					<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>
+					{#if !glimpseLive}<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>{/if}
 				</div>
 				<button
 					type="button"
@@ -1560,7 +1552,9 @@
 					{followedChannelIds.has(glimpseChannel.id) ? $_('chan_sidebar.following') : $_('chan_sidebar.follow')}
 				</button>
 			</div>
-			{#if glimpseChannelMessages.length > 0}
+			{#if glimpseLive}
+				<p class="channel-glimpse-empty">{$_('live.promise')}</p>
+			{:else if glimpseChannelMessages.length > 0}
 				<div class="channel-glimpse-messages" bind:this={glimpseMessagesEl}>
 					{#each glimpseChannelMessages as message, messageIndex (message.id || message.clientMessageId || `glimpse-${messageIndex}`)}
 						<div class="channel-glimpse-message">
@@ -1568,7 +1562,7 @@
 								<strong>{message.user}</strong>
 								<span>{formatGlimpseTime(message.timestamp)}</span>
 							</div>
-							<p>{summarizeGlimpseMessage(message)}</p>
+							<p>{$inFewWords(message, glimpseChannel.id).words}</p>
 						</div>
 					{/each}
 				</div>
@@ -1598,5 +1592,5 @@
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
 {#if showChannelSettingsModal && selectedChannelForSettings}
-	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageWatchQueue} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
+	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
 {/if}

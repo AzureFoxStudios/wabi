@@ -48,19 +48,20 @@ test('the address of the script stands in the line that loads it, and KaTeX is f
 });
 
 const formula = (index: number, tex: string, displayMode = false): Formula => ({ token: `WABIMATH${index}X`, tex, displayMode, source: `$${tex}$` });
+const TOKENS = /WABIMATH\d+X/g;
 
 test('a formula goes where its place is, and nowhere into a tag', () => {
 	const many = Array.from({ length: 11 }, (_, index) => formula(index, `x_${index}`));
-	expect(placeFormulas('<p>a WABIMATH1X, WABIMATH10X and WABIMATH77X</p>', many)).toBe(
+	expect(placeFormulas('<p>a WABIMATH1X, WABIMATH10X and WABIMATH77X</p>', many, TOKENS)).toBe(
 		`<p>a ${formulaHtml('x_1', false)}, ${formulaHtml('x_10', false)} and WABIMATH77X</p>`
 	);
 	// As the sanitizer hands it on: signs in a title stay as they are, in some browsers.
-	expect(placeFormulas('<a href="https://a.example/WABIMATH0X" title="<img src=x onerror=alert(1)>">WABIMATH0X</a>', [formula(0, 'b" c')])).toBe(
+	expect(placeFormulas('<a href="https://a.example/WABIMATH0X" title="<img src=x onerror=alert(1)>">WABIMATH0X</a>', [formula(0, 'b" c')], TOKENS)).toBe(
 		`<a href="https://a.example/$b&quot; c$" title="<img src=x onerror=alert(1)>">${formulaHtml('b" c', false)}</a>`
 	);
 });
 
 test('formulas that name each other do not grow', () => {
 	const chain = Array.from({ length: 60 }, (_, index) => formula(index, `WABIMATH${index + 1}X+WABIMATH${index + 1}X`));
-	expect(placeFormulas(chain.map(({ token }) => token).join(' '), chain).length).toBeLessThan(60 * 100);
+	expect(placeFormulas(chain.map(({ token }) => token).join(' '), chain, TOKENS).length).toBeLessThan(60 * 100);
 });

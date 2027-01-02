@@ -11,6 +11,7 @@ export interface BreakoutRoomView {
 	name?: string;
 	parentChannelId?: string;
 	breakoutIndex?: number;
+	autoDeleteAfter?: string | null;
 }
 
 export interface BreakoutRoomsCreatedPayload {
@@ -43,7 +44,8 @@ export function upsertBreakoutRooms(
 			// The server stores the voice channel as the breakout's parent; a root
 			// reorder echoes parentId, so mirror it as a channel-list load would.
 			...(parentChannelId ? { parentChannelId, parentId: parentChannelId } : {}),
-			...(typeof room.breakoutIndex === 'number' ? { breakoutIndex: room.breakoutIndex } : {})
+			...(typeof room.breakoutIndex === 'number' ? { breakoutIndex: room.breakoutIndex } : {}),
+			...(room.autoDeleteAfter !== undefined ? { autoDeleteAfter: room.autoDeleteAfter } : {})
 		};
 		next = next.some((c) => c.id === view.id)
 			? next.map((c) => (c.id === view.id ? { ...c, ...view } : c))

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { clampReaderProgress, findReaderMatches, readerPageMetrics } from './readerDocumentTools';
+import { SmallElement } from '../../../test/smallPage';
+import { clampReaderProgress, findReaderMatches, highlightReaderCodeBlocks, readableCode, readerPageMetrics } from './readerDocumentTools';
 
 describe('reader search', () => {
 	test('empty queries do not allocate highlights', () => {
@@ -58,5 +59,24 @@ describe('reader progress and real reflowed page counts', () => {
 	test('overscroll stays inside the document', () => {
 		expect(readerPageMetrics(-80, 2400, 800)).toEqual({ current: 1, total: 3 });
 		expect(readerPageMetrics(3000, 2400, 800)).toEqual({ current: 3, total: 3 });
+	});
+});
+
+describe('code with hidden words in it', () => {
+	const cover = (open = false) => new SmallElement('span', { class: open ? 'spoiler revealed' : 'spoiler', 'data-spoiler': 'true' }, ['"Rose"']);
+	const block = (...inside: (SmallElement | string)[]) => new SmallElement('pre', { class: 'reader-code-block' }, [new SmallElement('code', {}, ['const answer = ', ...inside, ';'])]);
+
+	test('keeps its covers instead of colors', async () => {
+		const page = new SmallElement('div', {}, [block('"lamp"'), block(cover()), block(cover(true))]);
+		for (const pre of page.querySelectorAll('pre')) Object.assign(pre, { dataset: { readerCode: 'javascript' } });
+		await highlightReaderCodeBlocks(page as never);
+		const drawn = page.querySelectorAll('code') as (SmallElement & { innerHTML?: string })[];
+		expect(drawn[0].innerHTML).toContain('token');
+		expect(drawn.slice(1).map((code) => [code.innerHTML, code.querySelectorAll('.spoiler').length])).toEqual([[undefined, 1], [undefined, 1]]);
+	});
+	test('says ••• for them in the list of code and in a copy, and for all of it under a cover', () => {
+		const hidden = new SmallElement('span', { class: 'spoiler', 'data-spoiler': 'true' }, [block('"Rose"')]);
+		expect([block(cover()), block(cover(true)), block('1'), hidden.querySelector('pre')!].map((pre) => readableCode(pre as never)))
+			.toEqual(['const answer = •••;', 'const answer = "Rose";', 'const answer = 1;', '•••']);
 	});
 });

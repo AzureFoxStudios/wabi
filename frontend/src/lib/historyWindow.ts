@@ -26,6 +26,38 @@ export function isStoredRow(message: Message): boolean {
 	return Boolean(message.id) && !String(message.id).startsWith('optimistic:') && !message.localCard;
 }
 
+/** The latest message of the room itself: what was not sent yet stands behind it. */
+export const latestStored = (rows: Message[] = []): Message | undefined => rows.findLast(isStoredRow);
+
+/** What a list of rooms says about one: its latest message, or what is just being sent there. One that was refused stands in its room and is no news. */
+export const latestNews = (rows: readonly Message[] = []): Message | undefined => rows.findLast((row) => !row.localCard && row.deliveryState !== 'failed');
+
+/** Written here and not in the room yet: on its way, waiting, or refused. */
+const isUnsent = (message: Message): boolean => isLocalRow(message) && !message.localCard;
+
+/** What was not sent stands at the end, whatever comes in, until it is in the room or taken away: nobody has to look for it. */
+export function unsentLast(rows: Message[]): Message[] {
+	const first = rows.findIndex(isUnsent);
+	if (first < 0 || rows.slice(first).every(isUnsent)) return rows;
+	return [...rows.filter((row) => !isUnsent(row)), ...rows.filter(isUnsent)];
+}
+
+/**
+ * A message the server has named stands where its time says, as it will when the room is loaded again: in front of the
+ * latest ones that are later. One that was sent a second time was in the room already, and others have come since.
+ */
+export function byItsTime(rows: Message[], id: string): Message[] {
+	const at = rows.findIndex((row) => row.id === id);
+	const time = Number(rows[at]?.timestamp);
+	let to = at;
+	for (let i = at - 1; i >= 0; i--) {
+		if (!isStoredRow(rows[i])) continue;
+		if (!(Number(rows[i].timestamp) > time)) break;
+		to = i;
+	}
+	return to === at ? rows : [...rows.slice(0, to), rows[at], ...rows.slice(to, at), ...rows.slice(at + 1)];
+}
+
 /**
  * Keep `max` stored rows from one end. `cut` says whether rows fell off the other end.
  * Rows of one moment stay together: a cursor between two of them could lose or repeat one.

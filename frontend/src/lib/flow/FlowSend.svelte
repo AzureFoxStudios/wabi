@@ -10,10 +10,11 @@
 	import { createForumWorkspace } from '$lib/forumStore';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { filterOutgoing } from '$lib/outgoingFilter';
-	import { channels, currentUser, getDMOtherUser, sendMessage, userLookup } from '$lib/socket';
-	import type { Channel } from '$lib/socket-types';
+	import { roomName } from '$lib/pickableRooms';
+	import { channels, currentUser, sendMessage, userLookup } from '$lib/socket';
 	import { showToast, toast } from '$lib/toast';
 	import { createWikiWorkspace, type WikiPage } from '$lib/wikiStore';
+	import { enterToWrite } from '$lib/writeElsewhere';
 	import { asBlock, flowNamed, overFlow, sketchOf, withTitle } from './fences';
 	import FlowStage from './FlowStage.svelte';
 	import { FlowRun } from './run.svelte';
@@ -54,7 +55,6 @@
 		event.target.blur();
 	}
 
-	const nameOf = (channel: Channel): string => (channel.type === 'dm' ? getDMOtherUser(channel, $currentUser, $userLookup)?.username || channel.name : channel.name);
 	const words = (note: string): string => (note ? `${note}\n\n${asBlock(written)}` : asBlock(written));
 
 	async function send(channelId: string, note: string): Promise<void> {
@@ -70,7 +70,12 @@
 			}
 		}
 		const text = filterOutgoing(words(note));
-		if (text !== null) finish(channelId, (await sendMessage(channelId, text)).ok);
+		if (text === null) return;
+		if (!(await enterToWrite(channelId))) return finish(channelId, false, $_('channel_picker.not_opened'));
+		const result = await sendMessage(channelId, text);
+		// Kept open, as for every failure. Why, has been said already.
+		if (result.ok === false && result.told) return;
+		finish(channelId, result.ok);
 	}
 
 	/** Nobody's page is changed without asking: a map with the same name is a question, not an answer. */
@@ -113,7 +118,7 @@
 			onclose();
 			onsent?.();
 		}
-		toast($_('flow.sent', { values: { room: channel ? nameOf(channel) : '' } }), { action: $_('flow.go_there'), onAction: () => openChannel(channelId) });
+		toast($_('flow.sent', { values: { room: channel ? roomName(channel, $currentUser, $userLookup) : '' } }), { action: $_('flow.go_there'), onAction: () => openChannel(channelId) });
 	}
 </script>
 
@@ -122,7 +127,6 @@
 	action={$_('flow.send_now')}
 	note
 	short
-	{nameOf}
 	focusSearch={false}
 	ready={!tooLong}
 	takes={(type, role) => !NOWHERE.has(type ?? '') && !composerPostingBlocked(type, role)}

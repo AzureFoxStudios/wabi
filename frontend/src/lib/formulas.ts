@@ -20,12 +20,12 @@ export const formulaHtml = (tex: string, displayMode: boolean): string =>
 /** `token` holds its place while the text is worked on, `source` is how it was written, with its signs. */
 export type Formula = { token: string; tex: string; displayMode: boolean; source: string };
 
-/** Puts the formulas where their tokens stand. In the address or the title of a link one goes back to what was written. */
-export function placeFormulas(html: string, formulas: Formula[]): string {
+/** Puts the formulas where their tokens stand, which `tokens` finds. In the address or the title of a link one goes back to what was written. */
+export function placeFormulas(html: string, formulas: Formula[], tokens: RegExp): string {
 	if (!formulas.length) return html;
 	const known = new Map(formulas.map((formula) => [formula.token, formula]));
 	const put = (as: (formula: Formula) => string) => (token: string) => { const formula = known.get(token); return formula ? as(formula) : token; };
-	return putIntoHtml(html, /WABIMATH\d+X/g, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
+	return putIntoHtml(html, tokens, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
 }
 
 export function drawFormula(katex: Katex, tex: string, displayMode: boolean): string {
@@ -34,15 +34,6 @@ export function drawFormula(katex: Katex, tex: string, displayMode: boolean): st
 	} catch {
 		return `<code class="katex-error">${escape(tex)}</code>`;
 	}
-}
-
-/** The words of an element, each formula as it was written: the same before and after it is drawn. */
-export function writtenText(element: Element): string {
-	const formulas = element.querySelectorAll<HTMLElement & { tex?: string | null }>('wabi-math');
-	if (!formulas.length) return element.textContent ?? '';
-	const copy = element.cloneNode(true) as Element;
-	copy.querySelectorAll('wabi-math').forEach((one, index) => { one.textContent = formulas[index].tex ?? formulas[index].textContent; });
-	return copy.textContent ?? '';
 }
 
 /** Asks until it is there, or until nobody wants it any more: then the answer is null. */

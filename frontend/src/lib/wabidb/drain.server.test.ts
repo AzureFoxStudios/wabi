@@ -1,27 +1,33 @@
-import { expect, mock, test } from 'bun:test';
-import { writable } from 'svelte/store';
+import { expect, test } from 'bun:test';
+import { arrive, kept, load, lose, moment, openPage, SERVER } from '../../../test/lineFixture';
 
-// What a guest left waiting. They have no account, so only the address says which server it is for.
-const HERE = 'https://a.test';
-const sock = { id: 's', connected: true, emit: (name: string, payload: unknown) => { sent.push([name, payload]); } };
-const sent: unknown[] = [], synced: unknown[] = [], touched: unknown[] = [];
-const reaction = (id: string, server?: string) => ({ id, scopeId: 'corechat', type: 'add-reaction', status: 'pending', createdAt: 1, server, payload: { channelId: 'ch_1', messageId: id } });
-mock.module('./index', () => ({ getWabiDB: () => ({
-	listQueue: async () => [reaction('here', HERE), reaction('elsewhere', 'https://b.test'), reaction('nobody knows')],
-	markSynced: async (id: string) => { synced.push(id); }, markFailed: async (id: string) => { touched.push(id); }
-}) }));
-mock.module('$lib/socketConnection', () => ({ getSocket: () => sock }));
-mock.module('$lib/socket', () => ({ connected: writable(true) }));
-mock.module('$lib/groupAccess', () => ({ groupMembership: { realm: () => null, tracks: () => false, ready: () => false, revision: () => null } }));
-mock.module('$lib/messageStore', () => ({ _updateOptimisticMessage: () => {}, _trackMessageDelivery: () => {}, _tellIfNoRow: () => {}, _queuedRows: () => [] }));
-mock.module('$lib/channelStore', () => ({ channels: writable([]) }));
-mock.module('$lib/authSession', () => ({ authSessionGeneration: () => 0 }));
-mock.module('$lib/serverUrl', () => ({ getServerUrl: () => HERE }));
-const { drainOutboundQueue } = await import('./drain');
+const { addReaction } = await import('../messageReactions');
+const { NO_SERVER_QUEUE_ERROR } = await import('./queue/groupPolicy');
+
+/** What a guest left waiting. They have no account, so only the address says which server it is for. */
+const leftWaiting = (id: string, server?: string) => kept.set(`corechat:${id}`, {
+	id, key: `corechat:${id}`, scopeId: 'corechat', type: 'add-reaction', status: 'pending', createdAt: 1, server, payload: { channelId: 'hall', messageId: id }
+});
 
 test('what a guest left waiting goes out on the server it was meant for, and nowhere else', async () => {
-	await drainOutboundQueue();
-	expect(sent).toEqual([['add-emoji-reaction', { channelId: 'ch_1', messageId: 'here' }]]);
+	kept.clear();
+	await load();
+	leftWaiting('here', SERVER);
+	leftWaiting('elsewhere', 'https://b.test');
+	leftWaiting('nobody knows');
+	const line = await arrive();
+	await moment();
+	expect(line.all('add-emoji-reaction')).toEqual([{ channelId: 'hall', messageId: 'here' }]);
 	// Nobody can tell where the last one belongs, so it does not wait for ever.
-	expect([synced, touched]).toEqual([['here'], ['nobody knows']]);
+	expect([...kept.values()].map(({ id, status, error }) => [id, status, error])).toEqual([
+		['elsewhere', 'pending', undefined], ['nobody knows', 'failed', NO_SERVER_QUEUE_ERROR]
+	]);
+});
+
+test('everything that waits says which server it is for', async () => {
+	await openPage();
+	await lose();
+	await addReaction('hall', 'm1', 'wave');
+	await moment();
+	expect([...kept.values()].map(({ type, server }) => [type, server])).toEqual([['add-reaction', SERVER]]);
 });

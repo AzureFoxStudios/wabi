@@ -9,7 +9,8 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
-	import { requestNotificationPermission } from '$lib/notifications';
+	import { messageDeliveries } from '$lib/messageDelivery';
+	import { requestNotificationPermission } from '$lib/notificationPermission';
 	import Login from '$lib/components/Login.svelte';
 	import AppLoading from '$lib/components/AppLoading.svelte';
 	import { keepLineFree } from '$lib/pwa/quietPage';
@@ -51,7 +52,6 @@
 	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
-	import { startFollowNotificationPoller } from '$lib/followNotifier';
 	import { animationQuality } from '$lib/motion/animationQuality';
 	import {
 		getLocalWabiAccountKey,
@@ -91,7 +91,6 @@
 	let authResetInFlight = false;
 	let bootShellDismissed = false;
 	let stopDesktopHelperLifecycle: (() => void) | null = null;
-	let stopFollowNotificationPoller: (() => void) | null = null;
 	let showTempPasswordPrompt = false;
 	/** When staff reset this member's password; told at each sign-in until they choose their own. */
 	let staffResetAt: number | null = null;
@@ -194,17 +193,6 @@
 		}, 250);
 	}
 
-	function syncFollowNotificationPoller(nextLoggedIn: boolean): void {
-		if (!nextLoggedIn) {
-			stopFollowNotificationPoller?.();
-			stopFollowNotificationPoller = null;
-			return;
-		}
-		if (!stopFollowNotificationPoller) {
-			stopFollowNotificationPoller = startFollowNotificationPoller();
-		}
-	}
-
 	// --- Lifecycle ---
 	// The owner changed how files open: links in this page are asked for again.
 	onMount(() => followFileRules(socket));
@@ -280,7 +268,6 @@
 				authResetInFlight = true;
 				loggedIn = false;
 				disconnect();
-				syncFollowNotificationPoller(false);
 				void stopDesktopHelperService(true);
 				clearAuthSession();
 				clearStoredIdentity();
@@ -325,7 +312,6 @@
 				localStorage.removeItem('wabi_has_logged_in');
 				disconnect();
 				loggedIn = false;
-				syncFollowNotificationPoller(false);
 				clearAuthSession();
 				clearStoredIdentity();
 			};
@@ -351,7 +337,6 @@
 				startupMark('page:socket:init:end');
 				startupMeasure('page:socket:init:call', 'page:socket:init:start', 'page:socket:init:end');
 				loggedIn = true;
-				syncFollowNotificationPoller(true);
 				// A restored session must also (re)register push, not just an
 				// explicit login: the browser subscription outlives sessions, so
 				// this is what rebinds it to whoever is signed in now. Without it,
@@ -377,7 +362,6 @@
 				// The app before anybody has picked a server: the sign-in page asks for one. A sign-in and
 				// drafts kept from before stay as they are.
 				loggedIn = false;
-				syncFollowNotificationPoller(false);
 			} else if (hasLoggedInBefore && !browserRemembersSignIn()) {
 				// Returning user but offline — enter reconnect mode.
 				// Don't show login. Stay in boot shell with retry.
@@ -405,7 +389,6 @@
 								void ensureLayoutRouter();
 								loggedIn = true;
 								initSocket(savedUsername, token);
-								syncFollowNotificationPoller(true);
 								dismissDocumentBootShell();
 							}
 						}).catch(() => {});
@@ -433,7 +416,6 @@
 			} else {
 				// Prevent stale username-only local state from skipping login.
 				loggedIn = false;
-				syncFollowNotificationPoller(false);
 				clearAuthSession();
 				clearStoredIdentity();
 			}
@@ -512,13 +494,11 @@
 				unsubscribeAuthStore?.();
 				stopTimedThemeScheduler?.();
 				stopDesktopHelperLifecycle?.();
-				stopFollowNotificationPoller?.();
 			};
 		});
 	
 	onDestroy(() => {
 		disconnect();
-		syncFollowNotificationPoller(false);
 		void stopDesktopHelperService(true);
 	});
 
@@ -570,7 +550,6 @@
 		seedCommunityRoster();
 		initSocket(username, token);
 		loggedIn = true;
-		syncFollowNotificationPoller(true);
 
 		const isRegistered = authMethod === 'registered';
 		await initializeTheme(isRegistered);
@@ -605,7 +584,6 @@
 	/** Back to the sign-in page. The caller has dealt with what is stored. */
 	function leaveApp() {
 		disconnect();
-		syncFollowNotificationPoller(false);
 		void stopDesktopHelperService(true);
 		loggedIn = false;
 		showTempPasswordPrompt = false;
@@ -630,6 +608,7 @@
 			else loginNoticeKey = warning;
 		});
 
+		if ($socket) messageDeliveries.forget($socket);
 		leaveApp();
 		clearAuthSession();
 		clearStoredIdentity();
