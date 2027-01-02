@@ -54,7 +54,7 @@ export async function slowLine(target, first = {}) {
 	const line = { up: 0, down: 0, delay: 0, dead: false, loss: 0, queue: 2000, ...first };
 	const { hostname, port } = new URL(target);
 	const ways = { up: way(line, 'up'), down: way(line, 'down') };
-	const sockets = new Set();
+	const sockets = new Set(), open = new Set(), left = new WeakSet();
 	const pass = (from, to, through) => {
 		let held = 0;
 		from.on('data', (data) => {
@@ -68,11 +68,13 @@ export async function slowLine(target, first = {}) {
 			}
 			if (held >= WAITING) from.pause();
 		});
-		from.on('close', () => through.put(0, () => to.destroy()));
+		from.on('close', () => { if (!left.has(from)) through.put(0, () => to.destroy()); });
 		from.on('error', () => {});
 	};
 	const between = net.createServer({ allowHalfOpen: false }, (person) => {
 		const server = net.connect(Number(port), hostname);
+		open.add(person);
+		person.once('close', () => open.delete(person));
 		for (const socket of [person, server]) {
 			socket.setNoDelay(true);
 			sockets.add(socket);
@@ -83,15 +85,16 @@ export async function slowLine(target, first = {}) {
 	});
 	await new Promise((resolve) => between.listen(0, '127.0.0.1', resolve));
 
-	const doors = { mine: new Map(), theirs: new Map() };
-	let stopped = false;
+	const doors = new Map();
+	let stopped = false, network = 0, straight = true;
 	/** An address of this person gets a door where the others find it, one of somebody else a door where this person finds
 	 *  it. What comes in at one goes over the line and out at the one that stands for whoever sent it. */
 	function door(whose, at) {
-		const name = `${at.address}:${at.port}`, kept = doors[whose].get(name);
+		const here = network, name = `${here} ${whose} ${at.address}:${at.port}`, kept = doors.get(name);
 		if (kept) return kept;
 		const socket = dgram.createSocket('udp4'), [through, beyond] = whose === 'mine' ? [ways.down, 'theirs'] : [ways.up, 'mine'];
 		socket.on('message', async (data, from) => {
+			if (here !== network) return;
 			const out = await door(beyond, from);
 			if (out) through.packet(data.length + HEADERS, () => { if (!stopped) out.send(data, at.port, at.address, () => {}); });
 		});
@@ -99,16 +102,22 @@ export async function slowLine(target, first = {}) {
 			socket.on('error', () => resolve(null)); // an address of another machine, as a STUN or TURN server names one
 			socket.bind(0, at.address, () => resolve(socket));
 		});
-		doors[whose].set(name, open);
+		doors.set(name, open);
 		return open;
 	}
 	return {
 		origin: `http://127.0.0.1:${between.address().port}`,
 		change(next) { Object.assign(line, next); ways.up.send(); ways.down.send(); },
+		/** This person is in another network all at once: their page loses every connection, and neither the server nor the others
+		 *  hear anything of it. `reached: false`: there nobody gets through to them straight, as in the phone network. */
+		elsewhere({ reached = true } = {}) {
+			for (const person of open) { left.add(person); person.destroy(); }
+			network++; straight = reached;
+		},
 		/** The address in an ICE candidate, exchanged for its door. Only UDP on this machine goes through: '' for any other. */
 		async candidate(whose, text) {
 			const words = text.split(' ');
-			if (words[2]?.toLowerCase() !== 'udp' || !net.isIPv4(words[4])) return '';
+			if (!straight || words[2]?.toLowerCase() !== 'udp' || !net.isIPv4(words[4])) return '';
 			const socket = await door(whose, { address: words[4], port: Number(words[5]) });
 			if (!socket) return '';
 			words[5] = socket.address().port;
@@ -116,7 +125,7 @@ export async function slowLine(target, first = {}) {
 		},
 		async stop() {
 			stopped = true;
-			for (const all of Object.values(doors)) for (const open of all.values()) (await open)?.close();
+			for (const open of doors.values()) (await open)?.close();
 			await new Promise((resolve) => { between.close(resolve); for (const socket of sockets) socket.destroy(); });
 		}
 	};

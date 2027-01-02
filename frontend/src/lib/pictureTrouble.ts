@@ -9,7 +9,7 @@ export type PictureTrouble = PictureWeakness | 'gone';
  *  of them, `own:cameras`, `own:sound` that of a screen. */
 export const wabidbPictureTrouble = writable<Map<string, Map<string, PictureTrouble>>>(new Map());
 
-/** Whoever carries pictures: the lane of a call. */
+/** Whoever carries pictures: a lane over the server, or a direct connection. */
 interface Carrier { readonly viewSessionId: string }
 const troubles = new Map<Carrier, Map<string, PictureTrouble>>();
 
@@ -18,6 +18,15 @@ export function tellTrouble(carrier: Carrier, key: string, trouble: PictureTroub
   if ((mine.get(key) ?? null) === trouble) return;
   if (trouble) mine.set(key, trouble); else mine.delete(key);
   if (mine.size) troubles.set(carrier, mine); else troubles.delete(carrier);
+  show();
+}
+
+/** It carries nothing any more. */
+export function forgetTroubles(carrier: Carrier): void {
+  if (troubles.delete(carrier)) show();
+}
+
+function show(): void {
   const all = new Map<string, Map<string, PictureTrouble>>();
   for (const [{ viewSessionId }, one] of troubles) all.set(viewSessionId, new Map([...(all.get(viewSessionId) ?? []), ...one]));
   wabidbPictureTrouble.set(all);

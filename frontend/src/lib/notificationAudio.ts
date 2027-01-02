@@ -411,12 +411,8 @@ export function stopCallRingtone() {
 		callRingtoneAudio.pause();
 		callRingtoneAudio.currentTime = 0;
 	}
-	if (audioContext) {
-		audioContext
-			.close()
-			.then(() => {
-				audioContext = null;
-			})
-			.catch(err => console.error('Error closing audio context:', err));
-	}
+	// The next ringtone may begin before this one is closed, and needs one of its own.
+	const closing = audioContext;
+	audioContext = null;
+	closing?.close().catch(err => console.error('Error closing audio context:', err));
 }

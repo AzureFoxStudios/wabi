@@ -78,6 +78,7 @@
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { stampInitial } from './userPopoutModel';
 	import VideoSink from './VideoSink.svelte';
 	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
 	import WeakLineNote from './WeakLineNote.svelte';
@@ -183,7 +184,7 @@
 		return {
 			userId: member.userId,
 			name,
-			initial: (name.trim().charAt(0) || '?').toUpperCase(),
+			initial: stampInitial(name),
 			picture: member.profilePicture ? mediaUrl(member.profilePicture) : null,
 			ink: $inkFor(memberColors.get(member.userId)),
 			speaking: Boolean(member.isSpeaking) || $speakingUsers.has(member.userId),
@@ -582,7 +583,7 @@
 								aria-valuetext={silenced ? `${session.volume}%, silenced` : `${session.volume}%`}
 							/>
 							<span class="call-card__level" aria-hidden="true">{silenced ? 'Off' : `${session.volume}%`}</span>
-							<button type="button" class="w-btn w-btn--danger w-btn--sm call-card__leave" onclick={() => leaveCall(session, room)} aria-label={`${t('calls.leave')} ${room}`}>
+							<button type="button" class="w-btn w-btn--danger w-btn--sm call-card__leave" data-leaves={session.id} onclick={() => leaveCall(session, room)} aria-label={`${t('calls.leave')} ${room}`}>
 								{t('calls.leave')}
 							</button>
 						</div>

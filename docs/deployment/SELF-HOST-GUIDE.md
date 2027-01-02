@@ -6,9 +6,9 @@ servers from the same app; their accounts and data remain separate.
 
 ## Desktop hosting
 
-The current source includes a desktop hosting flow. This is a **release
-candidate implementation**, not a claim that existing downloads contain it or
-that installers have passed clean-machine acceptance. See
+The [current downloads](https://github.com/AzureFoxStudios/wabi/releases/tag/dev)
+can host a place of your own. It was tried on Linux; nobody has told us yet how
+it goes on a real Windows PC or a Mac. See
 [desktop hosting](DESKTOP_HOSTING.md) for packaging and validation details.
 
 A desktop package built from this source includes the server. Its users do not

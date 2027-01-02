@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import type { Message } from '$lib/socket';
 	import { openPostInReader } from '$lib/posts/openPost';
+	import type { KeepReason } from '$lib/privacy/contentEgress';
 	import { readPost } from '$lib/posts/postParts';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
@@ -10,7 +11,7 @@
 	export let room: { id: string; label: string; kind?: string } = { id: '', label: '' };
 	export let spoiler = false;
 	/** Kept content (privacy/contentEgress.ts): the Reader renders media from other hosts as links. */
-	export let keepOnDevice = false;
+	export let keepReason: KeepReason | null = null;
 
 	$: title = spoiler ? '' : readPost(text).title;
 	// The title is the first line. The rest is shown as plain words, so the signs for bold go.
@@ -18,7 +19,7 @@
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {
-		openPostInReader(message, text, room, { keepOnDevice });
+		openPostInReader(message, text, room, { keepReason });
 	}
 </script>
 

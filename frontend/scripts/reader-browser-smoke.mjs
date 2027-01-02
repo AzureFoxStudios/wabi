@@ -32,7 +32,7 @@ try {
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
 		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
 		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
-		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts',
+		'src/lib/readerKept.ts', 'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/flow/fences.ts',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
 		'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
 	]) {
@@ -49,6 +49,11 @@ try {
 	await writeFile(path.join(fixture, 'tabQueue.js'), 'export const mobileTabQueue = { openAddonTab() {} };');
 	await writeFile(path.join(fixture, 'channelStore.js'), `import { writable } from 'svelte/store'; export const currentChannel = writable('general'); export const channels = writable([]);`);
 	await writeFile(path.join(fixture, 'loreWorkspace.js'), 'export const openLoreSurface = () => {};');
+	// Flow maps have checks of their own (flow-cards-browser-smoke), and nothing here comes from an encrypted room.
+	await writeFile(path.join(fixture, 'flowShow.js'), 'export const flowMaps = () => ({});');
+	await writeFile(path.join(fixture, 'readerDocuments.js'), 'export const keptOf = () => null;');
+	await writeFile(path.join(fixture, 'contentEgress.js'), `export const forwardHint = () => '';`);
+	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null;`);
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
 	// The menus have a check of their own: right-click-browser-smoke.mjs.
 	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null; export const openedThing = (thing) => thing; export default () => {};');
@@ -87,6 +92,10 @@ try {
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },
 			{ find: '$lib/loreWorkspace', replacement: path.join(fixture, 'loreWorkspace.js') },
 			{ find: '$lib/messageLinks', replacement: path.join(fixture, 'messageLinks.js') },
+			{ find: '$lib/flow/show', replacement: path.join(fixture, 'flowShow.js') },
+			{ find: '$lib/readerDocuments', replacement: path.join(fixture, 'readerDocuments.js') },
+			{ find: '$lib/privacy/contentEgress', replacement: path.join(fixture, 'contentEgress.js') },
+			{ find: '$lib/dm/dmE2eeState', replacement: path.join(fixture, 'dmE2eeState.js') },
 			{ find: '$lib/context-menu/thing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib/context-menu/pictureThing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib/context-menu/openThing', replacement: path.join(fixture, 'thing.js') },

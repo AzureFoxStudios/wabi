@@ -41,7 +41,8 @@ const place = async (page, kind, name, x, y) => {
 const pull = async (page, from, to) => {
 	const { nodes } = await board(page);
 	const [a, b] = [from, to].map((name) => nodes.find(({ label }) => label === name));
-	await page.mouse.move(...await spot(page, a.x + a.width, a.y + a.height / 2));
+	// The round handle stands beside the sign.
+	await page.mouse.move(...await spot(page, a.x + a.width / 2 + 52, a.y + a.height / 2));
 	await page.mouse.down();
 	await page.mouse.move(...await spot(page, b.x + 40, b.y + 30), { steps: 6 });
 	await page.mouse.up();
@@ -56,15 +57,15 @@ const roundIs = async (page, wanted, message, seconds = 20) => {
 	}
 	assert.fail(`${message}: round ${await round(page)}`);
 };
-/** How much of one colour is drawn above the board: the red of "Piling up", the blue of dots out of a store. */
+/** How much of about one colour (letters are thin) is drawn above the board: the red of "Piling up", the green of the first thing on its way. */
 const drawn = (page, [r, g, b]) => page.evaluate(([r, g, b]) => {
 	const canvas = [...document.querySelectorAll('.whiteboard-stage canvas')].at(-1);
 	const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
 	let found = 0;
-	for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b && data[i + 3] === 255) found++;
+	for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - r) < 24 && Math.abs(data[i + 1] - g) < 24 && Math.abs(data[i + 2] - b) < 24 && data[i + 3] > 240) found++;
 	return found;
 }, [r, g, b]);
-const RED = [185, 28, 28], BLUE = [29, 78, 216];
+const RED = [185, 28, 28], DOT = [15, 118, 110];
 const shows = async (page, color, wanted, message, seconds = 10) => {
 	for (let attempt = 0; attempt < seconds * 20; attempt++) {
 		if ((await drawn(page, color) > 20) === wanted) return;
@@ -120,7 +121,7 @@ try {
 	// Playing changes nothing on the board, and both see the same.
 	const [before, steps] = [await board(ann), (await board(ben)).steps];
 	await press(ann, 'Play');
-	await shows(ben, BLUE, true, 'dots travel for the other');
+	await shows(ben, DOT, true, 'dots travel for the other');
 	await app.picture(ben, 'flow-dots');
 	await ben.getByText('owner_fixture is playing').waitFor();
 	await shows(ann, RED, true, 'it piles up', 30);
@@ -229,7 +230,7 @@ try {
 	await roundIs(phone, (n) => n >= 3, 'rounds on the phone');
 	let moving = 0;
 	for (let look = 0; look < 40; look++) {
-		moving = Math.max(moving, await drawn(phone, BLUE));
+		moving = Math.max(moving, await drawn(phone, DOT));
 		await phone.waitForTimeout(50);
 	}
 	assert.equal(moving, 0, 'numbers change, dots do not travel');

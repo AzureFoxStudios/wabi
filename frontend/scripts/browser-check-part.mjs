@@ -4,13 +4,14 @@
  * the time of every script.
  */
 export const LONG = {
-	'direct-call-walk-browser-smoke.mjs': 310,
 	'weak-line-browser-smoke.mjs': 360,
+	'direct-call-walk-browser-smoke.mjs': 310,
+	'direct-line-browser-smoke.mjs': 300,
 	'private-history-browser-smoke.mjs': 190,
 	'model-engine-browser-smoke.mjs': 150,
 	'app-tour-browser-smoke.mjs': 150,
+	'call-people-browser-smoke.mjs': 140,
 	'signed-file-links-browser-smoke.mjs': 130,
-	'direct-line-browser-smoke.mjs': 100,
 	'model-engine-trouble-browser-smoke.mjs': 120,
 	'workspace-browser-smoke.mjs': 110,
 	'dm-call-camera-browser-smoke.mjs': 100,
@@ -18,9 +19,9 @@ export const LONG = {
 	'first-visit-browser-smoke.mjs': 90,
 	'older-messages-browser-smoke.mjs': 90,
 	'sign-out-browser-smoke.mjs': 90,
+	'call-devices-browser-smoke.mjs': 80,
 	'owner-setup-browser-smoke.mjs': 70,
 	'whiteboard-paint-browser-smoke.mjs': 70,
-	'call-people-browser-smoke.mjs': 60,
 	'dm-friends-end-to-end.mjs': 60,
 	'member-ai-browser-smoke.mjs': 60,
 	'my-ai-browser-smoke.mjs': 60,

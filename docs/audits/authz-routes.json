@@ -676,6 +676,13 @@
   },
   {
    "method": "POST",
+   "path": "/ai-connections/{id}/move",
+   "handler": "move_here",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/ai-connections/{id}/remove",
    "handler": "remove",
    "source": "core/crates/wabi-server/src/api/ai_connect.rs",
@@ -2043,6 +2050,13 @@
    "method": "POST",
    "path": "/my-computer/look",
    "handler": "look",
+   "source": "core/crates/wabi-server/src/api/my_computer.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/my-computer/say",
+   "handler": "say",
    "source": "core/crates/wabi-server/src/api/my_computer.rs",
    "gate": null
   },

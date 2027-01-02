@@ -6,7 +6,12 @@ export type HitKind = (typeof HIT_KINDS)[number];
 export interface Hit {
 	kind: HitKind; roomId: string; roomName: string; id: string; threadId?: string; title: string; snippet: string;
 	/** Status of a card, state of a decision or review, `spoiler`, or `message` for a file sent in chat. */
-	state?: string; link?: string; authorUserId: number | null; atMicros: number;
+	state?: string; link?: string;
+	/** The server took its name and its words out: whoever wants to see it presses on it in its room. */
+	covered?: boolean;
+	/** A picture in the gallery of that room. */
+	workId?: string;
+	authorUserId: number | null; atMicros: number;
 }
 export interface Found { items: Hit[]; total: number; roomsSearched: number; messagesRead: number; olderMessagesNotRead: boolean }
 export const SEARCH_SPANS = ['any', 'week', 'month', 'quarter', 'year'] as const;
