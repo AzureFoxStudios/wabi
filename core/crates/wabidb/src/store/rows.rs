@@ -122,7 +122,6 @@ pub(crate) fn scan(
     walk(sql, table.sql(), from, to, down, each)
 }
 
-#[cfg(test)]
 pub(crate) fn count(sql: &Connection, table: Table) -> Result<u64> {
     number_of_rows(sql, table.sql())
 }

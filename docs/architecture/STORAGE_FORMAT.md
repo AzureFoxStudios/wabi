@@ -147,10 +147,12 @@ That version had three things: the log, messages, channels and members in
 **When the log has every change, everything comes from it.** That is so when its index names
 all of them, from the first to the last one that any of the files knows, when none was left out
 on purpose, and when every one can be read. (A number that is missing in the middle of an index
-file was given to a change that failed. Between two files nobody can tell, and such a log does
-not count as whole.) The two files with saved tables are witnesses then (`import/witness.rs`).
-Each says which change is the last one in it, and when the new tables are at that change, every
-saved row is looked for in them:
+file was given to a change that failed. Most of those were refused before they wrote anything.
+When there are events of one, and the saved tables are newer, it can also be that the index has
+lost it. They know that, so such a log does not count as whole. Neither does one where a number
+is missing between two files: there nobody can tell.) The two files with saved tables are
+witnesses then (`import/witness.rs`). Each says which change is the last one in it, and when
+the new tables are at that change, every saved row is looked for in them:
 
 - It is there and says the same. Fields count, not bytes: older versions wrote some rows
   differently.
@@ -163,16 +165,20 @@ What only the log has is not worth a word. It is there because the version befor
 changes in its tables without noticing: it read its log up to a file that was missing, went on,
 and when somebody put that file back, only the log was whole again. Most rows do not say which
 change they are from, so nothing but the whole log shows that a page, a role or the name of a
-room is missing. On 28 backups of a server that had been in use for months, both gave the same
-rows, field by field, except for four that the version before had forgotten to remove.
+room is missing. But when the log skips a number, that change can have been the one that
+removed the row, so then the server says it at every start. On 29 backups of a server
+that had been in use for months, both gave the same rows, field by field, except for four that
+the version before had forgotten to remove.
 
 (tests: `what_the_older_version_left_out_for_a_while_comes_from_the_log`,
 `saved_rows_that_say_something_else_are_told`, `what_only_the_saved_tables_have_stays`,
 `mutes_that_an_older_version_did_not_know_come_from_the_log`,
-`every_kind_of_change_is_still_known`)
+`a_deletion_that_the_index_has_lost_stays_one`, `every_kind_of_change_is_still_known`)
 
 **Everything from here on is about a folder whose log lacks something, or may lack something.**
-Then the two files are copied as they are, and every row is compared with them byte by byte.
+When nothing is missing for certain, the log and the saved tables are compared in the same way
+first, and the server says at every start what differs. Then the two files are copied as they
+are, and every row is compared with them byte by byte.
 After an ordinary end both have everything. After any other, the changes that are newer come
 from the log, as the version before did it at every start. Files of that read model from
 12 November 2026 on are used. Until 28 December they kept every version of an edited message and
@@ -198,18 +204,23 @@ last one who got the server own it? The rows of the other tables say nothing tha
 asked. It takes about 40 µs for each change. A change that cannot be read is no doubt here:
 most folders have tables that are right. Only when the version before noted that it had run
 without a part of its log (`global/incomplete-log.json`), and that part is back, the server says
-that nobody could compare the two. When a room or an account does not fit, and a later
-change is missing or cannot be read, that one may be the reason, so it is only said. A server
-that somebody owned is never without an owner again, so an owner who is missing is always a
-fault.
+that nobody could compare the two. When a room or an account is not there, or somebody else owns
+the server, and a later change is missing or cannot be read, that one may be the reason, so it
+is only said. A room or an account that the log deleted is a fault all the same: nothing makes
+it again but a later change that the log has, and never with the password that it had. Neither
+is a server that somebody owned ever without an owner again. A password says by itself which
+side is old: when the log knows the one in the tables, they are, and when no change set it, the
+log lacks that change.
 
 - All are there: the tables are used.
 - One is not, and nothing that the tables have is missing in the log as far as anybody can see:
   everything comes from the log. The server says so at every start, and the old files stay.
-  Something is missing there when the tables have a change that the index does not name, or when
-  nobody can tell whether they have it: most events leave nothing behind that could be asked.
 - One is not, and the log is not whole either: refused, see below. With the setting, the side
-  with more messages is used as a whole.
+  with more messages is used as a whole. Any of these shows that the log is not whole: something
+  of it is missing for certain, a change in it cannot be read, the tables have a change that the
+  index does not name (or nobody can tell whether they have it: most events leave nothing behind
+  that could be asked), they have a row or a password that no change made, or a number is
+  missing between two files of the index and there are no events of that change.
 - The index does not name it, and it is not there either, although it has events: the version
   before went on without it. (Its next file of the index gets the number after the highest one
   there is. So when the newest file is lost, no number is missing.) The move goes on, names the
@@ -229,7 +240,8 @@ What is missing in the log matters only when it is newer than the saved tables. 
   moment, or a full disk, and every such file stands for 32 changes more.
 - More than that between two files of the index, before the first or after the last one, a
   number missing in the names of its files, a file without a change and no event beside it
-  although numbers are missing there, a damaged entry, a place that the disk cannot read, or a
+  although numbers are missing there, a damaged entry, two changes with the same number (files
+  of two copies that went on by themselves), a place that the disk cannot read, or a
   log that begins later than it did: a part of it is gone. (Or so many changes failed one after
   the other, while the disk was full for example. The two look the same.) The move is refused.
 - The index ends before the saved tables do, and there are events from after its end: they are
@@ -248,9 +260,10 @@ What is missing in the log matters only when it is newer than the saved tables. 
 - No change at all, in no file: refused. Every server has some before anybody can sign up
   (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
   what a copy left that broke off. An empty server would belong to whoever comes first. So
-  would one without its first changes: when something may be missing, and nobody owns the
-  server in what is there or the owner's account is not there, the move is refused, whatever
-  the settings say.
+  would one without its first changes: when nobody owns the server in what is there, or the
+  owner's account is not there, the move is refused, whatever the settings say. Only a log that
+  has every number shows that nobody ever owned it: guests could use a server before anybody had
+  signed up.
 - No `wabidb`, or an empty one, beside small files that name accounts: refused before
   anything is made there (`bootstrap_guard::check_beside`).
 
@@ -261,6 +274,8 @@ What is missing in the log matters only when it is newer than the saved tables. 
 `changes_after_the_saved_tables_are_missed_also_when_nothing_else_is`,
 `later_changes_do_without_the_lost_ones`, `the_account_of_the_owner_has_to_arrive`,
 `changes_do_not_go_missing_without_a_word`, `who_has_no_other_copy_gets_what_can_be_read`,
+`a_password_that_the_log_has_lost_stays`, `a_server_that_nobody_ever_owned_comes_over`,
+`an_account_that_came_back_without_a_password_is_no_fault`,
 `files_of_the_index_that_a_power_cut_left_empty_are_no_loss`,
 `what_came_after_the_end_of_the_index_is_asked_for_too`,
 `an_owner_who_came_back_with_a_code_is_no_fault`, `nothing_stays_of_a_change_that_is_left_out`,

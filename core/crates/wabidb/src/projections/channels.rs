@@ -229,6 +229,13 @@ impl ChannelProjection {
         Ok((channel_id, patch))
     }
 
+    /// Whether an update names a channel in a way that can be shown. Only then it makes the row
+    /// when there is none: the settings of a channel that is gone would make one without a name,
+    /// a bare "#" in the sidebar.
+    pub(crate) fn has_a_name(patch: &serde_json::Value) -> bool {
+        patch.get("name").and_then(|name| name.as_str()).is_some_and(|name| !name.trim().is_empty())
+    }
+
     /// Merge a partial channel update (sent by the settings endpoint) into
     /// the existing channel record. Unknown/missing fields are left as-is.
     fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
@@ -241,16 +248,7 @@ impl ChannelProjection {
             Some(bytes) => Some(decode_stored(&bytes)?),
             None => None,
         };
-        // Ghost-row guard: an update for a channel the projection has never
-        // seen must not materialize a NAMELESS row (that is what rendered
-        // bare "#" / raw-id channels in the sidebar). Only create the row
-        // when the patch itself carries a usable name.
-        if existing.is_none()
-            && !patch
-                .get("name")
-                .and_then(|v| v.as_str())
-                .is_some_and(|name| !name.trim().is_empty())
-        {
+        if existing.is_none() && !Self::has_a_name(&patch) {
             return Ok(());
         }
         let mut channel = existing.unwrap_or_else(|| blank_channel(&channel_id));

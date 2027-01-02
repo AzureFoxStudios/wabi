@@ -7,8 +7,8 @@
 //!   has a header of 48 bytes, the encrypted event, and zeros up to a multiple of
 //!   16 bytes. The key is made from the stream's id and the root key.
 //!
-//! An event that no entry names was never confirmed to anybody: the server
-//! stopped before the change was saved. Or the entry is missing ([`Log::gaps`]). It
+//! An event that no entry names was never confirmed to anybody: the change failed, or the
+//! server stopped before it was saved. Or the entry is missing ([`Log::gaps`]). It
 //! does not come over, and it is only read to see what the saved tables have of it
 //! ([`Log::each_unnamed`]).
 
@@ -65,7 +65,7 @@ struct Commit {
     file: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Place {
     /// The first 16 bytes of the hash of the stream's id.
     stream: [u8; 16],
@@ -93,13 +93,24 @@ pub(super) enum KeyFits {
 impl Log {
     pub(super) fn open(data_dir: &Path, root_key: &[u8; 32]) -> Result<Self> {
         let Index { mut commits, places, holes, empty } = read_index(&data_dir.join("global").join("commit-index"))?;
-        let holes = holes
+        let mut holes: Vec<Hole> = holes
             .into_iter()
             .map(|(what, entries, missing)| Hole { what, before: commits.get(entries).map(|commit| commit.seq), missing })
             .collect();
         // They are in order already. If a number is there twice, the later entry
         // counts, as it always did.
         commits.sort_by_key(|commit| commit.seq);
+        // No number was ever given to two changes. So these files are from two copies that went
+        // on by themselves, and what the other one says is not in this log any more.
+        let events = |commit: &Commit| &places[commit.first..][..commit.events as usize];
+        holes.extend(commits.windows(2).filter_map(|pair| {
+            let [one, other] = pair else { return None };
+            (one.seq == other.seq && events(one) != events(other)).then(|| Hole {
+                what: format!("change {} is in it twice, and not the same", one.seq),
+                before: Some(one.seq + 1),
+                missing: 1,
+            })
+        }));
         commits.dedup_by(|later, kept| later.seq == kept.seq && {
             *kept = *later;
             true
@@ -134,6 +145,31 @@ impl Log {
             before.seq >= seq || next.seq == before.seq + 1 || next.file == before.file
         };
         self.first() == Some(1) && self.newest() >= seq && self.commits.windows(2).all(follows)
+    }
+
+    /// Whether not even a change that failed is missing between the first and the last one.
+    pub(super) fn names_every_number(&self) -> bool {
+        self.first() == Some(1) && self.newest() == self.commits.len() as u64
+    }
+
+    /// Whether the number of a change that failed is missing up to this one.
+    pub(super) fn skips_a_number_up_to(&self, seq: u64) -> bool {
+        let named = self.commits.partition_point(|commit| commit.seq <= seq);
+        (named as u64) < seq.min(self.newest())
+    }
+
+    /// The last number up to this one of which nothing at all is there. Not in the middle of a
+    /// file: many changes failed before they wrote anything, when the server refused them.
+    pub(super) fn missing_up_to(&self, streams: &Streams, seq: u64) -> Option<u64> {
+        let before = std::iter::once(None).chain(self.commits.iter().map(Some));
+        let missing = before.zip(&self.commits).filter_map(|(before, next)| {
+            if before.is_some_and(|before| before.file == next.file) {
+                return None;
+            }
+            let numbers = before.map_or(1, |before| before.seq + 1)..next.seq.min(seq.saturating_add(1));
+            numbers.rev().find(|number| !streams.unnamed.contains_key(number))
+        });
+        missing.last()
     }
 
     /// The highest number of a change that the operator had left out; 0 when there is none.
@@ -396,9 +432,11 @@ fn header_is_whole(bytes: &[u8]) -> bool {
 /// have events without an entry in the index.
 pub(super) const MOST_AT_ONCE: u64 = 32;
 
-/// As many for each start that got no further than to an empty file of the index.
-fn most_stopped(empty_files: usize) -> u64 {
-    MOST_AT_ONCE * empty_files.max(1) as u64
+/// As many when the power went behind the change in front of them, and as many again for each
+/// start after it that got no further than to an empty file of the index.
+fn most_stopped(behind_a_change: bool, empty_files: usize) -> u64 {
+    let times = if behind_a_change { empty_files + 1 } else { empty_files.max(1) };
+    MOST_AT_ONCE * times as u64
 }
 
 /// What the streams say without the index. The older version wrote the events of a
@@ -439,6 +477,10 @@ pub(super) struct Gap {
     /// The index has a file here with nothing in it, or lacks one. Then the events of some
     /// changes can be missing too.
     without_file: bool,
+    /// It is in the middle of a file. Changes that failed leave that, when a disk was full for
+    /// example, and it is no reason for doubt. But the index may also have lost them, and the
+    /// saved tables know it then.
+    pub(super) failed: bool,
 }
 
 impl Gap {
@@ -449,6 +491,11 @@ impl Gap {
 }
 
 impl Streams {
+    /// Whether a change up to this one has events and no name in the index.
+    pub(super) fn has_unnamed_up_to(&self, seq: u64) -> bool {
+        self.unnamed.range(..=seq).next().is_some()
+    }
+
     /// The changes with these numbers that have events.
     fn gap(&self, numbers: Range<u64>, stopped: u64, without_file: bool) -> Option<Gap> {
         if numbers.is_empty() {
@@ -457,7 +504,7 @@ impl Streams {
         let mut found = self.unnamed.range(numbers).map(|(seq, _)| *seq);
         let first = found.next()?;
         let (changes, last) = found.fold((1, first), |(changes, _), seq| (changes + 1, seq));
-        Some(Gap { first, last, changes, stopped, without_file })
+        Some(Gap { first, last, changes, stopped, without_file, failed: false })
     }
 }
 
@@ -496,7 +543,7 @@ impl Log {
         // When the saved tables have more changes, the index has lost its end.
         gaps.extend(streams.gap(newest + 1..found + 1, 0, true));
         let empty = self.empty.range(last_file..).count();
-        gaps.extend(streams.gap(found.max(newest) + 1..u64::MAX, most_stopped(empty), empty > 0));
+        gaps.extend(streams.gap(found.max(newest) + 1..u64::MAX, most_stopped(newest > 0, empty), empty > 0));
         gaps
     }
 
@@ -504,24 +551,26 @@ impl Log {
     fn gap_between(&self, streams: &Streams, before: Option<&Commit>, next: &Commit) -> Option<Gap> {
         let numbers = before.map_or(1, |before| before.seq + 1)..next.seq;
         let is_hole = self.holes.iter().any(|hole| hole.before == Some(next.seq));
-        // A number that is missing in the middle of a file was given to a change that failed.
-        let in_one_file = before.is_some_and(|before| before.file == next.file);
-        if numbers.is_empty() || (in_one_file && !is_hole) {
+        if numbers.is_empty() {
             return None;
+        }
+        if before.is_some_and(|before| before.file == next.file) && !is_hole {
+            return streams.gap(numbers, u64::MAX, false).map(|gap| Gap { failed: true, ..gap });
         }
         let files = before.map_or(0, |before| before.file + 1)..next.file;
         let empty = if files.is_empty() { 0 } else { self.empty.range(files.clone()).count() };
-        let stopped = if is_hole { 0 } else { most_stopped(empty) };
+        let stopped = |behind_a_change| if is_hole { 0 } else { most_stopped(behind_a_change, empty) };
         let without_file = !files.is_empty();
+        let found = streams.gap(numbers.clone(), stopped(before.is_some()), without_file);
         if before.is_some() && without_file {
             // Where a file is gone, the events can be missing as well as the entries. So they are
             // where a file is empty and there is no event at all.
             let (first, last) = (numbers.start, numbers.end - 1);
-            let all = Gap { first, last, changes: last - first + 1, stopped, without_file };
-            let found = streams.gap(numbers, stopped, without_file).filter(|_| empty == files.len());
-            return Some(found.unwrap_or(all));
+            let (changes, stopped) = (last - first + 1, stopped(false));
+            let all = Gap { first, last, changes, stopped, without_file, failed: false };
+            return Some(found.filter(|_| empty == files.len()).unwrap_or(all));
         }
-        streams.gap(numbers, stopped, without_file)
+        found
     }
 
     /// The changes in these gaps that still have events, as `each_commit` hands them out. `true`:
@@ -544,11 +593,12 @@ impl Log {
     }
 
     /// The change from which on none is missing, or is left out, up to the newest one. One that
-    /// has events is not missing: [`Self::each_unnamed`] hands it out.
-    pub(super) fn whole_from(&self, gaps: &[Gap]) -> u64 {
+    /// has events is not missing: [`Self::each_unnamed`] hands it out. `missing`: the last one of
+    /// which nothing is there ([`Self::missing_up_to`]).
+    pub(super) fn whole_from(&self, gaps: &[Gap], missing: Option<u64>) -> u64 {
         let gaps = gaps.iter().filter(|gap| gap.without_file);
         let gaps = gaps.map(|gap| gap.last + 1).filter(|next| *next <= self.newest());
-        let left_out = self.left_out.iter().map(|seq| seq + 1);
+        let left_out = self.left_out.iter().copied().chain(missing).map(|seq| seq + 1);
         self.holes.iter().filter_map(|hole| hole.before).chain(gaps).chain(left_out).max().unwrap_or(0)
     }
 }

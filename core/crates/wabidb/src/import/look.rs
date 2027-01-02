@@ -15,11 +15,17 @@
 //! one of these with a new event adds it in [`Look::ask`]. The rows of the other tables say
 //! nothing that could be asked.
 //!
-//! Then it asks about the changes that have events and no name in the index. A power cut leaves
-//! such changes, and nobody ever got an answer to them. So does a file of the index that is
-//! lost. What the tables have of them was confirmed, and the index has lost it: then the log
-//! does not have everything that the tables have ([`Seen`]). What the tables do not have is
-//! lost, unless it is one of the last ones in its place: those can be the ones from a power cut.
+//! Then it asks about the changes that have events and no name in the index. A change that failed
+//! and a power cut leave such changes, and nobody ever got an answer to them. So does a file of
+//! the index that is lost. What the tables have of them was confirmed, and the index has lost it:
+//! then the log does not have everything that the tables have ([`Seen`]). What the tables do not
+//! have is lost, unless it is one of the last ones in its place, which can be the ones from a power
+//! cut, or in the middle of a file.
+//!
+//! **Nobody has the last word in the log when a change after it is missing.** That one can have
+//! deleted the room, or have been the next owner. So then it is only said that the tables do not
+//! have it. A password says more: when the tables have an earlier one, they are old, and when they
+//! have one that no change in the log set, the log is not whole.
 //!
 //! In most of these folders the tables are right and the log is damaged, and the tables are all
 //! that is needed then. So whatever cannot be read here is left out, and is no doubt.
@@ -34,7 +40,7 @@ use crate::projections::messages::{self, MessagesProjection};
 use crate::projections::{owner, recovery_codes, user_deletion, users};
 use crate::store::ProjectionState;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 /// The number of a change, and the type of its event.
@@ -43,14 +49,15 @@ pub(super) type Change = (u64, String);
 pub(super) struct Looked {
     /// The first change that is not in the tables although they say so.
     pub(super) missed: Option<Change>,
-    /// The same of a room or an account, where a change that is missing or cannot be read may
-    /// have undone it.
+    /// The same of a room, an account or the owner, where a change that is missing or cannot be
+    /// read may have undone it.
     pub(super) perhaps: Option<Change>,
     /// A change that is neither in the tables nor in the index, although it has events and a
     /// power cut can hardly have stopped it.
     pub(super) unnamed: Option<Change>,
-    /// The tables have a change that the index does not name, or nobody can tell.
-    pub(super) index_lacks_some: bool,
+    /// What shows that the log does not have everything that the tables have, or that nobody can
+    /// tell.
+    pub(super) log_lacks: Option<String>,
     /// Why one of the changes could not be read.
     pub(super) unreadable: Option<String>,
     /// How many messages the log has.
@@ -97,11 +104,28 @@ pub(super) fn look(
         Ok(())
     })?;
     // From this change on none is missing. One that is can have made or deleted a room or an
-    // account again, or have been the next password or owner.
-    let whole_from = if newest < last { u64::MAX } else { log.whole_from(gaps).max(last_unreadable) };
+    // account again, or have been the next owner.
+    let missing = log.missing_up_to(streams, last);
+    let whole_from = if newest < last { u64::MAX } else { log.whole_from(gaps, missing).max(last_unreadable) };
     let messages = look.messages;
-    let [missed, perhaps, unnamed] = look.not_there(whole_from)?;
-    Ok(Looked { missed, perhaps, unnamed, index_lacks_some, unreadable, messages })
+    let NotThere { missed, perhaps, unnamed, new_to_the_log } = look.not_there(whole_from)?;
+    let log_lacks = if index_lacks_some {
+        Some("its index does not name all changes that they have, or may have".to_owned())
+    } else if let Some(user_id) = new_to_the_log {
+        Some(format!("no change in it set the password that the account {user_id} has in them"))
+    } else {
+        missing.map(|seq| format!("nothing in it says what change {seq} was"))
+    };
+    Ok(Looked { missed, perhaps, unnamed, log_lacks, unreadable, messages })
+}
+
+/// What the tables do not show.
+struct NotThere {
+    missed: Option<Change>,
+    perhaps: Option<Change>,
+    unnamed: Option<Change>,
+    /// An account with a password that no change in the log set.
+    new_to_the_log: Option<u64>,
 }
 
 /// Where a change is from.
@@ -111,7 +135,7 @@ enum Source {
     Index,
     /// It only has events.
     Streams,
-    /// The same, and a power cut may have stopped it.
+    /// The same, and it may have failed, or a power cut may have stopped it.
     PowerCut,
 }
 
@@ -186,6 +210,15 @@ struct Word<T> {
     says: T,
 }
 
+impl<T> Word<T> {
+    fn change(&self) -> Change {
+        (self.seq, self.event_type.to_owned())
+    }
+}
+
+/// Words with the things that they are about: first the ones that the index names, then others.
+type Found<'a, K, T> = [Vec<(&'a K, &'a Word<T>)>; 2];
+
 impl<K: Ord, T> Words<K, T> {
     fn new() -> Self {
         Self(std::array::from_fn(|_| BTreeMap::new()))
@@ -209,25 +242,25 @@ impl<K: Ord, T> Words<K, T> {
         &self,
         now: impl Fn(&K) -> Result<Option<N>>,
         fits: impl Fn(&T, &N) -> bool,
-    ) -> Result<[Vec<Change>; 2]> {
+    ) -> Result<Found<'_, K, T>> {
         let [named, others, stopped] = &self.0;
         let explains = |words: &BTreeMap<K, Word<T>>, thing: &K, seq: u64, now: &N| {
             words.get(thing).is_some_and(|word| word.seq > seq && fits(&word.says, now))
         };
         let mut found = [Vec::new(), Vec::new()];
-        for (thing, Word { seq, event_type, says }) in named {
-            let Some(now) = now(thing)? else { continue };
-            if !fits(says, &now) && !explains(others, thing, *seq, &now) && !explains(stopped, thing, *seq, &now) {
-                found[0].push((*seq, (*event_type).to_owned()));
+        for (thing, word) in named {
+            let (Some(now), seq) = (now(thing)?, word.seq) else { continue };
+            if !fits(&word.says, &now) && !explains(others, thing, seq, &now) && !explains(stopped, thing, seq, &now) {
+                found[0].push((thing, word));
             }
         }
-        for (thing, Word { seq, event_type, says }) in others {
-            if named.get(thing).is_some_and(|word| word.seq > *seq) {
+        for (thing, word) in others {
+            if named.get(thing).is_some_and(|named| named.seq > word.seq) {
                 continue;
             }
             let Some(now) = now(thing)? else { continue };
-            if !fits(says, &now) && !explains(stopped, thing, *seq, &now) {
-                found[1].push((*seq, (*event_type).to_owned()));
+            if !fits(&word.says, &now) && !explains(stopped, thing, word.seq, &now) {
+                found[1].push((thing, word));
             }
         }
         Ok(found)
@@ -246,6 +279,8 @@ struct Look<'a> {
     cleared: [BTreeMap<String, Vec<u64>>; 2],
     lives: Words<What, Life>,
     passwords: Words<u64, blake3::Hash>,
+    /// Every password that an account was given, and the last change that did.
+    given: HashMap<(u64, blake3::Hash), u64>,
     owners: Words<(), u64>,
 }
 
@@ -259,6 +294,7 @@ impl<'a> Look<'a> {
             cleared: [BTreeMap::new(), BTreeMap::new()],
             lives: Words::new(),
             passwords: Words::new(),
+            given: HashMap::new(),
             owners: Words::new(),
         }
     }
@@ -318,7 +354,10 @@ impl<'a> Look<'a> {
                 self.life(from, What::Room(room), Word { seq, event_type: "channel_deleted", says: Life::Deleted })?
             }
             "channel_updated" | "update_settings" | "update" => {
-                self.may_be_back(seq, &What::Room(ChannelProjection::update(event)?.0));
+                let (room, patch) = ChannelProjection::update(event)?;
+                if ChannelProjection::has_a_name(&patch) {
+                    self.may_be_back(seq, &What::Room(room));
+                }
                 Seen::Unknown
             }
             "user_registered" => {
@@ -329,12 +368,16 @@ impl<'a> Look<'a> {
             "user_updated" => {
                 let users::UserRecord { user_id, password_hash, .. } = users::decode_record(&event.payload)?;
                 self.may_be_back(seq, &What::Account(user_id));
+                // One that names no password leaves it as it is.
+                if password_hash.is_empty() {
+                    return Ok(Seen::Unknown);
+                }
                 self.password(from, user_id, Word { seq, event_type: "user_updated", says: password_hash })?
             }
             "user_deleted" => {
                 let user_id = user_deletion::decode_payload(&event.payload)?.user_id;
-                // What was still under way can make the row again, without a password.
-                self.passwords.0[from as usize].remove(&user_id);
+                // What was still under way can make the row again. It has no password then, or a new one.
+                self.password(from, user_id, Word { seq, event_type: "user_deleted", says: String::new() })?;
                 self.life(from, What::Account(user_id), Word { seq, event_type: "user_deleted", says: Life::Deleted })?
             }
             "owner_claimed" => {
@@ -391,15 +434,14 @@ impl<'a> Look<'a> {
         }
     }
 
-    /// A change of an account that names no password leaves it as it is.
+    /// From this change on the account has this password. A guest has none.
     fn password(&mut self, from: Source, user_id: u64, word: Word<String>) -> Result<Seen> {
         let Word { seq, event_type, says } = word;
-        if says.is_empty() {
-            return Ok(Seen::Unknown);
-        }
         let says = blake3::hash(says.as_bytes());
         let is_there = password_of(self.state, user_id)? == Some(says);
         let seen = if is_there { Seen::Yes } else { self.passwords.not_seen(&user_id, seq) };
+        let given = self.given.entry((user_id, says)).or_default();
+        *given = seq.max(*given);
         self.passwords.note(from, user_id, Word { seq, event_type, says });
         Ok(seen)
     }
@@ -411,27 +453,43 @@ impl<'a> Look<'a> {
         Ok(seen)
     }
 
-    /// The first change that the tables do not have: of the ones that the index names, of those
-    /// among them that one from before `whole_from` may have undone, and of the others.
-    fn not_there(self, whole_from: u64) -> Result<[Option<Change>; 3]> {
+    /// The first change of each kind that the tables do not have. From `whole_from` on no change is
+    /// missing.
+    fn not_there(self, whole_from: u64) -> Result<NotThere> {
         let state = self.state;
         let [mut missed, mut others] = self.missed.map(|first| first.into_iter().collect::<Vec<_>>());
-        let is_sure = |change: &Change| change.0 >= whole_from;
+        let (mut perhaps, mut new_to_the_log) = (Vec::new(), None);
 
         let [named, more] = self.lives.not_there(|what| what.is_there(state).map(Some), |life, now| life.fits(*now))?;
-        let (sure, perhaps): (Vec<_>, Vec<_>) = named.into_iter().partition(is_sure);
-        missed.extend(sure);
-        others.extend(more);
+        for (_, word) in named {
+            // Nothing makes a deleted one again, or it would be `Either`.
+            let is_sure = word.seq >= whole_from || matches!(word.says, Life::Deleted);
+            let changes = if is_sure { &mut missed } else { &mut perhaps };
+            changes.push(word.change());
+        }
+        others.extend(more.iter().map(|(_, word)| word.change()));
 
-        let [named, more] = self.passwords.not_there(|user_id| password_of(state, *user_id), |said, now| said == now)?;
-        missed.extend(named.into_iter().filter(is_sure));
-        others.extend(more);
+        let now = |user_id: &u64| password_of(state, *user_id);
+        let [named, more] = self.passwords.not_there(now, |said, now| said == now)?;
+        for (user_id, word) in named {
+            let given = now(user_id)?.and_then(|now| self.given.get(&(*user_id, now)));
+            if given.is_some_and(|seq| *seq < word.seq) {
+                missed.push(word.change());
+            } else {
+                new_to_the_log = new_to_the_log.or(Some(*user_id));
+            }
+        }
+        others.extend(more.iter().map(|(_, word)| word.change()));
 
         let now = owner_of(state)?;
         let [named, more] = self.owners.not_there(|()| Ok(Some(now)), |said, now| *now == Some(*said))?;
-        // A server that somebody owns is never without an owner again.
-        missed.extend(named.into_iter().filter(|change| now.is_none() || is_sure(change)));
-        others.extend(more);
+        for (_, word) in named {
+            // A server that somebody owns is never without an owner again.
+            let is_sure = word.seq >= whole_from || now.is_none();
+            let changes = if is_sure { &mut missed } else { &mut perhaps };
+            changes.push(word.change());
+        }
+        others.extend(more.iter().map(|(_, word)| word.change()));
 
         for (found, channels) in [&mut missed, &mut others].into_iter().zip(self.cleared) {
             for (channel_id, changes) in channels {
@@ -439,6 +497,7 @@ impl<'a> Look<'a> {
                 found.extend(change.map(|seq| (seq, "channel_messages_cleared".to_owned())));
             }
         }
-        Ok([missed, perhaps, others].map(|changes| changes.into_iter().min()))
+        let [missed, perhaps, unnamed] = [missed, perhaps, others].map(|changes| changes.into_iter().min());
+        Ok(NotThere { missed, perhaps, unnamed, new_to_the_log })
     }
 }

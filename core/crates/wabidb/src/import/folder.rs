@@ -102,7 +102,7 @@ pub(super) fn in_the_way(data_dir: &Path) -> Vec<&'static str> {
 pub(super) fn put_away(data_dir: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
     let kept = data_dir.join(KEPT);
     std::fs::create_dir_all(&kept)?;
-    write_note(&kept, moved_at, doubt)?;
+    write_note(data_dir, moved_at, doubt)?;
     fsync_dir_sync(data_dir)?;
     for name in old_files(data_dir) {
         std::fs::rename(data_dir.join(name), free_name(&kept, name, moved_at)).map_err(|error| WabiError::Corrupt {
@@ -118,7 +118,8 @@ pub(super) fn put_away(data_dir: &Path, moved_at: i64, doubt: Option<&str>) -> R
     sign(data_dir)
 }
 
-fn write_note(kept: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
+/// A file with this name that is not such a note stays, under another one.
+fn write_note(data_dir: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
     let until = match doubt {
         None => format!(
             "Wabi deletes them when it has run on {DAYS_KEPT} different days since. To keep them, move them somewhere else."
@@ -128,14 +129,21 @@ fn write_note(kept: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
              When nothing is missing, delete this folder."
         ),
     };
-    let mut note = std::fs::File::create(kept.join(NOTE))?;
+    let kept = data_dir.join(KEPT);
+    let (place, unfinished) = (kept.join(NOTE), kept.join(format!("{NOTE}.{moved_at}.new")));
+    let mut file = std::fs::File::create(&unfinished)?;
     write!(
-        note,
+        file,
         "The database wabi.sqlite3 was made from these files of an older version of Wabi.\n{until}\n\
          They still hold what people have deleted since the move.\n\n{NOTE_NUMBER}{moved_at}\n"
     )?;
-    note.sync_all()?;
-    fsync_dir_sync(kept)
+    file.sync_all()?;
+    drop(file);
+    if place.symlink_metadata().is_ok() && note(data_dir).is_none() {
+        std::fs::rename(&place, numbered_name(&kept, NOTE, moved_at))?;
+    }
+    std::fs::rename(unfinished, place)?;
+    fsync_dir_sync(&kept)
 }
 
 /// The move that the files in the folder are from, as their note says.
@@ -151,7 +159,8 @@ pub(super) fn delete_kept(data_dir: &Path, moved_at: i64) -> Result<()> {
     let there = std::fs::read_dir(&kept)?.collect::<std::io::Result<Vec<_>>>()?;
     let logs = store::files_beside(Path::new(store::FILE_NAME));
     for name in OLD.into_iter().chain(logs.iter().filter_map(|name| name.to_str())) {
-        let is_ours = |found: &str| is_from_this_move(found, name, moved_at);
+        // None of `OLD` was there before the move ([`in_the_way`]).
+        let is_ours = |found: &str| found == name && OLD.contains(&name) || has_number(found, name, moved_at);
         for entry in there.iter().filter(|entry| entry.file_name().to_str().is_some_and(is_ours)) {
             remove(&entry.path())?;
             fsync_dir_sync(&kept)?;
@@ -178,7 +187,7 @@ pub(super) fn put_log_away(data_dir: &Path, moved_at: i64) -> Result<()> {
         let name = path.file_name().and_then(std::ffi::OsStr::to_str).expect("a name of ours");
         tracing::warn!("{name} belongs to a database that is not here any more. It goes into {KEPT}");
         std::fs::create_dir_all(&kept)?;
-        std::fs::rename(&path, free_name(&kept, name, moved_at))?;
+        std::fs::rename(&path, numbered_name(&kept, name, moved_at))?;
         fsync_dir_sync(&kept)?;
         fsync_dir_sync(data_dir)?;
     }
@@ -202,23 +211,28 @@ pub(super) fn sign(data_dir: &Path) -> Result<()> {
 }
 
 /// The name itself, unless it is taken. Some disks save the two ends of a move
-/// one after the other, and when the power goes in between it is in both places. Then the
-/// number of the move from the note comes behind it: a name that nobody else gives.
+/// one after the other, and when the power goes in between it is in both places.
 fn free_name(folder: &Path, name: &str, moved_at: i64) -> PathBuf {
-    let numbered = (2..).map(|again| format!("{name}-{moved_at}-{again}"));
-    [name.to_owned(), format!("{name}-{moved_at}")]
-        .into_iter()
-        .chain(numbered)
+    let plain = folder.join(name);
+    if plain.symlink_metadata().is_err() { plain } else { numbered_name(folder, name, moved_at) }
+}
+
+/// With the number of the move behind it, which the note says too: a name that nobody else gives.
+fn numbered_name(folder: &Path, name: &str, moved_at: i64) -> PathBuf {
+    let again = (2..).map(|again| format!("{name}-{moved_at}-{again}"));
+    std::iter::once(format!("{name}-{moved_at}"))
+        .chain(again)
         .map(|name| folder.join(name))
         .find(|path| path.symlink_metadata().is_err())
         .expect("the numbers do not end")
 }
 
-/// Whether [`free_name`] gave this name.
-fn is_from_this_move(found: &str, name: &str, moved_at: i64) -> bool {
-    let Some(behind) = found.strip_prefix(name) else { return false };
-    let Some(again) = behind.strip_prefix(&*format!("-{moved_at}")) else { return behind.is_empty() };
-    again.is_empty() || again.strip_prefix('-').is_some_and(|again| again.parse::<u32>().is_ok())
+/// Whether [`numbered_name`] gave this name.
+fn has_number(found: &str, name: &str, moved_at: i64) -> bool {
+    let behind = found.strip_prefix(name).and_then(|behind| behind.strip_prefix(&*format!("-{moved_at}")));
+    behind.is_some_and(|again| {
+        again.is_empty() || again.strip_prefix('-').is_some_and(|again| again.parse::<u32>().is_ok())
+    })
 }
 
 #[cfg(test)]

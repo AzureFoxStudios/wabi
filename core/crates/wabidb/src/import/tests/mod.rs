@@ -116,8 +116,8 @@ fn why(said: OlderFiles) -> String {
 /// What is told about saved rows that the log knows better.
 fn not_used(rows: u64, table: &str) -> String {
     format!(
-        "{rows} row(s) of the saved tables (projections) say something else than the log, and were not used, the \
-         first in {table}"
+        "{rows} row(s) of the saved tables (projections) say something else than the log, the first in {table}, and \
+         were not used"
     )
 }
 
@@ -215,10 +215,11 @@ fn change_account(folder: &Path, user_id: u64, change: impl FnOnce(&mut users::U
     });
 }
 
-/// What the log says when an account gets this password.
+/// What the log says when an account gets this password, and nothing else of it changes.
 fn new_password(user_id: u64, password_hash: &str) -> Vec<u8> {
-    let user = crate::tests::golden_records::user();
-    users::encode_record(&users::UserRecord { user_id, password_hash: password_hash.into(), ..user })
+    let user = crate::tests::golden_records::user_v1_decoded();
+    let (username, color) = Default::default();
+    users::encode_record(&users::UserRecord { user_id, password_hash: password_hash.into(), username, color, ..user })
 }
 
 /// One step with recovery codes, as the log says it.
@@ -226,11 +227,26 @@ fn recovery(operation: serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({ "schemaVersion": 1, "migration": false, "operations": [operation] })).unwrap()
 }
 
+/// Every server makes this list of codes, and the one of ended sign-ins, at its first start.
+fn begin_the_codes(folder: &Path, seq: u64) {
+    let begin = br#"{"schemaVersion":1,"migration":true,"operations":[{"operation":"initialize"}]}"#;
+    let lists = [(auth_revocations::STREAM, auth_revocations::EVENT, &begin[..]), (recovery_codes::STREAM, recovery_codes::EVENT, begin)];
+    add_change(folder, seq, &lists);
+}
+
 /// Takes one message out of the saved ones.
 fn lose_message(folder: &Path, id: &str) {
     for table in ["messages", "message_versions"] {
         change_model(folder, &format!("DELETE FROM {table} WHERE message_id = '{id}'"));
     }
+}
+
+/// Take the account 8 out of the saved tables.
+fn lose_the_account(folder: &Path) {
+    change_snapshot(folder, |json| {
+        let gone = hex::encode(users::encode_key(8));
+        rows_of(json, "users").retain(|row| row["key"] != *gone);
+    });
 }
 
 /// The account that change 52 deleted is in the saved tables again, with its password.
@@ -344,6 +360,18 @@ fn without_saved_tables(folder: &Path) {
     std::fs::remove_dir_all(folder.join("projections")).unwrap();
 }
 
+/// Let the saved tables be what the log makes of everything, as after an ordinary end.
+async fn save_what_the_log_says(folder: &Path) {
+    let (alone, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    copy(folder, alone.path());
+    without_saved_tables(alone.path());
+    drop(open(alone.path()).await);
+    let saved = elsewhere.path().join("saved");
+    crate::inspect::older_files_from_database(alone.path(), &saved).unwrap();
+    without_saved_tables(folder);
+    copy(&saved.join("projections"), &folder.join("projections"));
+}
+
 /// A start of an operator who says that there is no other copy.
 async fn open_with_less(folder: &Path) -> Result<WabiDbEngine> {
     let mut config = config(folder);
@@ -381,6 +409,17 @@ fn forget_count(index: &Path) {
     std::fs::write(index, bytes).unwrap();
 }
 
+/// Put the entries of some files of the index, the last ones there are, into the first of them.
+fn in_one_file(folder: &Path, numbers: std::ops::RangeInclusive<u32>) {
+    let first = index(folder, *numbers.start());
+    let mut bytes = std::fs::read(&first).unwrap();
+    for number in numbers.skip(1) {
+        bytes.extend(&std::fs::read(index(folder, number)).unwrap()[16..]);
+        std::fs::remove_file(index(folder, number)).unwrap();
+    }
+    std::fs::write(first, bytes).unwrap();
+}
+
 /// Take one entry out of the middle of a file of the index, as if that change had failed.
 fn take_out(index: &Path, entry: usize) {
     let bytes = std::fs::read(index).unwrap();
@@ -393,6 +432,23 @@ fn take_out(index: &Path, entry: usize) {
     let (from, to) = (end_of(entry - 1), end_of(entry));
     std::fs::write(index, [&bytes[..from], &bytes[to..]].concat()).unwrap();
     forget_count(index);
+}
+
+/// Let nothing be left of the events of one change, as if the disk had written zeros there.
+fn lose_events(folder: &Path, seq: u64) {
+    let mut lost = 0;
+    for (name, mut events) in files(&folder.join("streams")) {
+        let mut from = 0;
+        for (number, end) in records(&events) {
+            if number == seq {
+                events[from..end].fill(0);
+                lost += 1;
+            }
+            from = end;
+        }
+        std::fs::write(folder.join("streams").join(name), events).unwrap();
+    }
+    assert!(lost > 0, "change {seq} has no events");
 }
 
 /// Numbers were given to changes that are nowhere. So perhaps the log is not the whole one.
@@ -511,6 +567,15 @@ fn saved_with(folder: &Path, seq: u64) {
 fn add_message(folder: &Path, seq: u64) {
     let record = crate::projections::message_lookup::tests::record("ch_general", &format!("number {seq}"));
     add_change(folder, seq, &[("ch_general", "message_created", &messages::encode_record(&record))]);
+}
+
+/// The power went when the events of change 64 were on the disk, and its entry in the index was
+/// not. After the next start came one more change.
+fn the_power_went(folder: &Path) {
+    add_message(folder, 64);
+    std::fs::remove_file(index(folder, 4)).unwrap();
+    add_change(folder, 65, &[("tally.a", "tally.added", br#""a=1""#)]);
+    saved_with(folder, 65);
 }
 
 type Change = fn(&Path);
@@ -863,6 +928,37 @@ async fn only_the_files_this_database_was_made_from_are_deleted() {
     assert_eq!(engine.forget_older_files().await.unwrap(), OlderFiles::None);
 }
 
+/// Files with a name that the move gives to its own.
+#[tokio::test]
+async fn what_somebody_had_there_before_stays_as_it_was() {
+    let dir = old("stopped");
+    let kept = dir.path().join(KEPT);
+    std::fs::create_dir(&kept).unwrap();
+    let theirs = ["wabi.sqlite3-journal", "wabi.sqlite3-wal", "wabi.sqlite3-shm", folder::NOTE];
+    theirs.iter().for_each(|name| std::fs::write(kept.join(name), name).unwrap());
+    std::fs::write(store::log_of(&store::path_in(dir.path())), "of a database that is gone").unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let moved_at = folder::note(dir.path()).expect("the note of this move is there");
+    assert!(kept.join(format!("wabi.sqlite3-wal-{moved_at}")).is_file());
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    let left = std::fs::read_dir(&kept).unwrap().map(|entry| entry.unwrap().path());
+    let left: BTreeMap<_, _> = left.map(|path| (std::fs::read_to_string(&path).unwrap(), path)).collect();
+    assert_eq!(left.keys().map(String::as_str).collect::<BTreeSet<_>>(), theirs.into(), "{left:?}");
+    let name_of = |says: &str| left[says].file_name().unwrap().to_str().unwrap().to_owned();
+    assert!(theirs[..3].iter().all(|name| name_of(name) == *name), "{left:?}");
+    assert_eq!(name_of(folder::NOTE), format!("{}-{moved_at}", folder::NOTE));
+
+    // The note of an earlier move says nothing about these files.
+    let dir = old("stopped");
+    let kept = dir.path().join(KEPT);
+    std::fs::create_dir(&kept).unwrap();
+    std::fs::write(kept.join(folder::NOTE), "The database was made from these files.\n\nmove 1\n").unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(folder::note(dir.path()).is_some_and(|number| number > 1));
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    assert!(!kept.exists());
+}
+
 /// For a server that has to go back to the older version with what was written
 /// since the move. That this is what that version reads, only that version can say:
 /// `docs/architecture/STORAGE_FORMAT.md` has how it was tried.
@@ -1139,7 +1235,8 @@ async fn the_log_of_another_database_stays_out_of_the_new_one() {
         let engine = open(dir.path()).await;
         assert_same(&rows(engine.projection_state()), &expected(), folder);
         assert_eq!(crate::inspect::problems(dir.path()).unwrap(), Vec::<String>::new(), "{folder}");
-        assert!(std::fs::read(dir.path().join(KEPT).join("wabi.sqlite3-wal")).unwrap() == log, "{folder}: it is kept");
+        let kept = format!("wabi.sqlite3-wal-{}", folder::note(dir.path()).unwrap());
+        assert!(std::fs::read(dir.path().join(KEPT).join(kept)).unwrap() == log, "{folder}: it is kept");
         assert_eq!(forget(&Arc::new(engine)).await.unwrap(), OlderFiles::Deleted, "{folder}");
         assert!(!dir.path().join(KEPT).exists(), "{folder}: it goes with the older files");
     }
@@ -1228,7 +1325,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         the older version with this one: it can leave out messages without a word. When there is no other copy, or \
         when that one says the same, start once with WABIDB_ACCEPT_MISSING_CHANGES=yes";
     const THE_OLDER_VERSION: &str = "Start the older version once more";
-    let cases: [Case; 31] = [
+    let cases: [Case; 33] = [
         // A copy that broke off, and the tables that would know better are not there.
         (
             "cut_off",
@@ -1397,6 +1494,27 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
             },
             "nobody owns this server in what is there",
             "If this server never got as far as a first member",
+        ),
+        (
+            "stopped",
+            "nobody owns the server, and the log and the saved tables agree on it",
+            |folder| {
+                take_out(&index(folder, 0), 10);
+                change_snapshot(folder, |json| rows_of(json, "server_meta").clear());
+            },
+            "nobody owns this server in what is there",
+            "If only guests have ever been on it, start the older version once more, sign up there",
+        ),
+        // Two copies of a folder went on by themselves, and somebody put their files together.
+        (
+            "stopped",
+            "two changes have the same number",
+            |folder| {
+                add_change(folder, 64, &[("channels", "channel_deleted", br#"{"channel_id":"ch_2"}"#)]);
+                add_message(folder, 64);
+            },
+            "(change 64 is in it twice, and not the same)",
+            NO_OTHER_COPY,
         ),
         (
             "cut_off",
@@ -1821,34 +1939,50 @@ async fn an_empty_file_of_the_index_is_a_reason_to_look() {
 #[tokio::test]
 async fn files_of_the_index_that_a_power_cut_left_empty_are_no_loss() {
     /// The saved tables end with change 63, and so does the third file of the index. Then come
-    /// so many files that end behind their head, each with one change, up to change 103.
-    fn interrupted(files: u32) -> tempfile::TempDir {
+    /// so many files that end behind their head, each with one change, up to the change `last`.
+    fn interrupted(files: u32, last: u64) -> tempfile::TempDir {
         let dir = old("stopped");
         for file in 4..4 + files {
-            add_message(dir.path(), u64::from(100 - files + file));
+            add_message(dir.path(), last + 1 - u64::from(4 + files - file));
             cut(&index(dir.path(), file), 0);
         }
-        add_message(dir.path(), 104);
+        add_message(dir.path(), last + 1);
         assert!(index(dir.path(), 4 + files).is_file());
         dir
     }
-    // One start, and a disk that was full at forty of them.
-    for (files, says) in [(1, "does not name 1 change(s) from 103 to 103"), (40, "does not name 40 change(s) from 64 to 103")] {
-        let dir = interrupted(files);
+    /// The same with one such file.
+    fn twice_interrupted(changes: u32) -> tempfile::TempDir {
+        let dir = interrupted(changes, WRITTEN + u64::from(changes));
+        (5..4 + changes).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+        std::fs::rename(index(dir.path(), 4 + changes), index(dir.path(), 5)).unwrap();
+        dir
+    }
+    let and_no_later_change = twice_interrupted(40);
+    std::fs::remove_file(index(and_no_later_change.path(), 5)).unwrap();
+    let cases = [
+        // One start, and a disk that was full at forty of them.
+        (interrupted(1, 103), 104, "does not name 1 change(s) from 103 to 103"),
+        (interrupted(40, 103), 104, "does not name 40 change(s) from 64 to 103"),
+        // The power went behind change 63, and once more at the next start, before its file had
+        // an entry. Each time up to 32 changes were under way.
+        (twice_interrupted(40), 104, "does not name 40 change(s) from 64 to 103"),
+        (twice_interrupted(64), 128, "does not name 64 change(s) from 64 to 127"),
+        (and_no_later_change, WRITTEN, "does not name 41 change(s) from 64 to 104"),
+    ];
+    for (dir, newest, says) in cases {
         let engine = Arc::new(open(dir.path()).await);
         let state = engine.projection_state();
-        let is_there = |id: &str| MessagesProjection::get_message(state, "ch_general", id).unwrap().is_some();
-        assert!(is_there("number 104") && !is_there("number 103"));
-        assert!(!engine.must_sign_everybody_out().unwrap(), "{files}");
+        let is_there = |id: u64| MessagesProjection::get_message(state, "ch_general", &format!("number {id}")).unwrap().is_some();
+        assert!(is_there(newest) || newest == WRITTEN, "{says}");
+        assert!((WRITTEN + 1..=130).all(|id| id == newest || !is_there(id)), "{says}");
+        assert!(!engine.must_sign_everybody_out().unwrap(), "{says}");
         let told = why(forget(&engine).await.unwrap());
         assert!(told.contains(says) && !told.contains("So changes are missing"), "{told}");
     }
-    // More changes than one start can have written at once.
-    let dir = interrupted(40);
-    (5..44).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
-    std::fs::rename(index(dir.path(), 44), index(dir.path(), 5)).unwrap();
+    // More changes than two power cuts can have stopped.
+    let dir = twice_interrupted(65);
     let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
-    assert!(refused.contains("does not name 40 change(s) from 64 to 103"), "{refused}");
+    assert!(refused.contains("does not name 65 change(s) from 64 to 128"), "{refused}");
     // The file is empty, and so is the place where its events should be: a copy broke off.
     let dir = old("stopped");
     std::fs::write(index(dir.path(), 4), "").unwrap();
@@ -1857,15 +1991,38 @@ async fn files_of_the_index_that_a_power_cut_left_empty_are_no_loss() {
     assert!(refused.contains("does not name 40 change(s) from 64 to 103"), "{refused}");
 }
 
+/// The change 62 failed, which is in no table. Most of them failed before they wrote anything:
+/// the server refused them.
+fn let_one_fail(folder: &Path, before_it_wrote_anything: bool) {
+    take_out(&index(folder, 3), 11);
+    if before_it_wrote_anything {
+        lose_events(folder, 62);
+    }
+}
+
 /// A change that failed before it was saved can have left events. Its number is missing in
 /// the middle of a file, and nothing is wrong.
 #[tokio::test]
 async fn a_change_that_failed_is_no_reason_for_doubt() {
-    let dir = old("cut_off");
-    // Change 62, which is in no table.
-    take_out(&index(dir.path(), 3), 11);
-    let engine = no_fault_in(dir.path(), WRITTEN).await;
-    assert_same(&rows(engine.projection_state()), &expected(), "without it");
+    for folder in FOLDERS {
+        for before_it_wrote_anything in [false, true] {
+            let dir = old(folder);
+            let_one_fail(dir.path(), before_it_wrote_anything);
+            let engine = no_fault_in(dir.path(), WRITTEN).await;
+            assert_same(&rows(engine.projection_state()), &expected(), "without it");
+        }
+    }
+}
+
+/// A file of the index that is there a second time, under the next number, says nothing else.
+#[tokio::test]
+async fn a_change_that_is_named_twice_is_no_fault() {
+    let dir = old("stopped");
+    add_message(dir.path(), 64);
+    std::fs::copy(index(dir.path(), 4), index(dir.path(), 5)).unwrap();
+    let engine = no_fault_in(dir.path(), 64).await;
+    let there = MessagesProjection::get_message(engine.projection_state(), "ch_general", "number 64").unwrap();
+    assert!(there.is_some());
 }
 
 /// What the log has lost does not matter when it was before the saved tables. The older files
@@ -2079,7 +2236,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
         Missing,
     }
     use Told::*;
-    let cases: [(&str, &str, Change, &str, Told); 16] = [
+    let cases: [(&str, &str, Change, &str, Told); 18] = [
         (
             "cut_off",
             "a message is missing",
@@ -2148,43 +2305,51 @@ async fn saved_tables_without_what_they_say_are_not_used() {
             "change 11 (channel_members_changed)",
             Nothing,
         ),
+        ("stopped", "an account is missing", lose_the_account, "change 8 (user_registered)", Nothing),
+        // What the power cut stopped can be read, and is no reason why it is missing.
         (
             "stopped",
-            "an account is missing",
+            "an account is missing, and later the power went",
             |folder| {
-                change_snapshot(folder, |json| {
-                    let gone = hex::encode(users::encode_key(8));
-                    rows_of(json, "users").retain(|row| row["key"] != *gone);
-                });
+                lose_the_account(folder);
+                the_power_went(folder);
             },
             "change 8 (user_registered)",
-            Nothing,
+            Missing,
         ),
         (
             "stopped",
             "an account has an earlier password",
             |folder| {
-                change_snapshot(folder, |json| {
-                    let row = &mut rows_of(json, "users")[1]["value"];
-                    let earlier = row.as_str().unwrap().replace(&hex::encode("aGFzaA"), &hex::encode("b3RoZX"));
-                    assert_ne!(*row, *earlier);
-                    *row = earlier.into();
-                });
+                let mut now = String::new();
+                change_account(folder, 8, |user| now = std::mem::replace(&mut user.password_hash, "earlier".into()));
+                for (seq, password) in [(64, "earlier"), (65, &*now)] {
+                    add_change(folder, seq, &[("user:8", "user_updated", &new_password(8, password))]);
+                }
+                saved_with(folder, 65);
             },
-            "change 8 (user_registered)",
+            "change 65 (user_updated)",
             NotUsed("users"),
         ),
         ("stopped", "an account that was deleted is there again", bring_back_the_account, "change 52 (user_deleted)", Nothing),
         ("stopped", "a room that was deleted is there again", bring_back_the_room, "change 61 (channel_deleted)", Nothing),
         (
             "stopped",
+            "a room that was deleted is there again, and then its settings changed, which cannot make one",
+            |folder| {
+                bring_back_the_room(folder);
+                add_change(folder, 64, &[("channels", "channel_updated", br#"{"channel_id":"ch_old","position":5}"#)]);
+                saved_with(folder, 64);
+            },
+            "change 61 (channel_deleted)",
+            Nothing,
+        ),
+        (
+            "stopped",
             "an account that was deleted is there again, and later the power went",
             |folder| {
                 bring_back_the_account(folder);
-                add_message(folder, 64);
-                std::fs::remove_file(index(folder, 4)).unwrap();
-                add_change(folder, 65, &[("tally.a", "tally.added", br#""a=1""#)]);
-                saved_with(folder, 65);
+                the_power_went(folder);
             },
             "change 52 (user_deleted)",
             Missing,
@@ -2424,11 +2589,16 @@ async fn what_only_the_saved_tables_have_stays() {
 /// A version that did not know mutes yet kept only that there had been one. The log has it.
 #[tokio::test]
 async fn mutes_that_an_older_version_did_not_know_come_from_the_log() {
-    let dir = old("stopped");
-    forget_the_mutes(dir.path());
-    let engine = Arc::new(open(dir.path()).await);
-    assert_same(&rows(engine.projection_state()), &expected(), "with who is deafened");
-    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    for one_failed in [false, true] {
+        let dir = old("stopped");
+        forget_the_mutes(dir.path());
+        if one_failed {
+            let_one_fail(dir.path(), true);
+        }
+        let engine = Arc::new(open(dir.path()).await);
+        assert_same(&rows(engine.projection_state()), &expected(), "with who is deafened");
+        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    }
 }
 
 /// A server that nobody started for a while can have a change of every kind in its log that a
@@ -2453,23 +2623,108 @@ async fn an_account_that_came_back_without_a_password_is_no_fault() {
     let late = users::encode_record(&users::UserRecord { user_id: 8, password_hash: String::new(), ..late });
     add_change(dir.path(), 65, &[("user:8", "user_updated", &late)]);
     saved_with(dir.path(), 65);
+    let (from_before, mut password) = (tempfile::tempdir().unwrap(), String::new());
+    change_account(dir.path(), 8, |user| password.clone_from(&user.password_hash));
     change_snapshot(dir.path(), |json| rows_of(json, "users")[1]["value"] = hex::encode(&late).into());
+    copy(dir.path(), from_before.path());
     no_fault_in(dir.path(), 65).await;
+
+    // With the password that it had, it is the account from before.
+    change_account(from_before.path(), 8, |user| user.password_hash = password);
+    for (way, prepare, says) in [
+        ("the whole log", (|_| {}) as Change, &*not_used(1, "users")),
+        ("perhaps not the whole log", |folder| skip_a_number(folder, 65), "change 64 (user_deleted) is not in the saved tables"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        copy(from_before.path(), dir.path());
+        prepare(dir.path());
+        let engine = Arc::new(open(dir.path()).await);
+        let account = engine.projection_state().get("users", &users::encode_key(8)).unwrap().unwrap();
+        assert_eq!(users::decode_record(&account).unwrap().password_hash, "", "{way}");
+        let told = why(forget(&engine).await.unwrap());
+        assert!(told.contains(says), "{way}: {told}");
+    }
 }
 
 /// Somebody else owned the server by then. Whoever gets in with a code of their own owns it
 /// again, and no other change says so.
 #[tokio::test]
 async fn an_owner_who_came_back_with_a_code_is_no_fault() {
-    let dir = old("stopped");
-    add_change(dir.path(), 64, &[("server_meta", "owner_claimed", br#"{"owner_user_id":8}"#)]);
-    let back = recovery(serde_json::json!({ "operation": "recover", "digest": "ab".repeat(32), "userId": 7, "epoch": 5 }));
+    let (dir, digest) = (old("stopped"), "ab".repeat(32));
+    begin_the_codes(dir.path(), 64);
+    let code = recovery(serde_json::json!({ "operation": "issue", "digest": digest, "userId": 7 }));
+    add_change(dir.path(), 65, &[(recovery_codes::STREAM, recovery_codes::EVENT, &code)]);
+    add_change(dir.path(), 66, &[("server_meta", "owner_claimed", br#"{"owner_user_id":8}"#)]);
+    let back = recovery(serde_json::json!({ "operation": "recover", "digest": digest, "userId": 7, "epoch": 5 }));
     let with_a_code = [("user:7", "user_updated", &*new_password(7, "new")), (recovery_codes::STREAM, recovery_codes::EVENT, &*back)];
-    add_change(dir.path(), 65, &with_a_code);
-    saved_with(dir.path(), 65);
-    change_account(dir.path(), 7, |user| user.password_hash = "new".into());
-    let engine = no_fault_in(dir.path(), 65).await;
+    add_change(dir.path(), 67, &with_a_code);
+    save_what_the_log_says(dir.path()).await;
+    change_snapshot(dir.path(), |json| {
+        assert_eq!(rows_of(json, "server_meta")[0]["value"], hex::encode(r#"{"owner_user_id":7}"#), "from the log alone");
+    });
+    let engine = no_fault_in(dir.path(), 67).await;
     assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), Some(7));
+}
+
+/// Guests could use a server before anybody had signed up. Only a log with every change shows
+/// that nobody ever did: on any other one the next person to sign up would own it.
+#[tokio::test]
+async fn a_server_that_nobody_ever_owned_comes_over() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("global/commit-index")).unwrap();
+    let guest = users::UserRecord { password_hash: String::new(), is_registered: false, ..crate::tests::golden_records::user() };
+    add_change(dir.path(), 1, &[("users", "user_registered", &users::encode_record(&guest))]);
+    add_message(dir.path(), 2);
+    let one_is_missing = tempfile::tempdir().unwrap();
+    copy(dir.path(), one_is_missing.path());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), None);
+    assert_eq!(engine.projection_state().index_len("users").unwrap(), 1);
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+
+    skip_a_number(one_is_missing.path(), 2);
+    let refused = WabiDbEngine::open(config(one_is_missing.path())).await.unwrap_err().to_string();
+    assert!(refused.contains("nobody owns this server in what is there"), "{refused}");
+    assert!(refused.contains("start the older version once more, sign up there"), "{refused}");
+}
+
+/// The index has lost an entry in the middle of a file. To the log that looks like a change that
+/// failed, and the saved tables know better.
+#[tokio::test]
+async fn a_deletion_that_the_index_has_lost_stays_one() {
+    const FROM_THE_LOG: &str = "row(s) from the log are not in the saved tables (projections), the first in channels";
+    let dir = old("stopped");
+    take_out(&index(dir.path(), 3), 10);
+    let without_its_events = tempfile::tempdir().unwrap();
+    copy(dir.path(), without_its_events.path());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "the room of change 61 stays deleted");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(FROM_THE_LOG) && !told.contains("does not name every change"), "{told}");
+
+    // Nothing shows that there was such a change. Most numbers that are missing there are from
+    // changes that the older version refused, so the log is believed, and somebody has to look.
+    lose_events(without_its_events.path(), 61);
+    let engine = Arc::new(open(without_its_events.path()).await);
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(&format!("{FROM_THE_LOG}, and the log does not name every change")), "{told}");
+}
+
+/// A change is missing between two files of the index, and nothing else shows it. The saved
+/// tables have a password that no change set: so they are not old, and the log lacks that one.
+#[tokio::test]
+async fn a_password_that_the_log_has_lost_stays() {
+    let dir = old("stopped");
+    skip_a_number(dir.path(), WRITTEN);
+    saved_with(dir.path(), WRITTEN + 2);
+    change_account(dir.path(), 8, |user| user.password_hash = "new".into());
+    let engine = Arc::new(open(dir.path()).await);
+    let account = engine.projection_state().get("users", &users::encode_key(8)).unwrap().unwrap();
+    assert_eq!(users::decode_record(&account).unwrap().password_hash, "new");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("1 row(s) of the saved tables (projections) say something else than the log, the first in users"), "{told}");
 }
 
 /// The older version had lost the newest files of its index, and went on with the same number
@@ -2648,9 +2903,21 @@ async fn a_change_that_was_never_confirmed_does_not_make_the_log_doubtful() {
 async fn nobody_has_everything() {
     let messages = |engine: &WabiDbEngine| of_tables(&rows(engine.projection_state()), |table| table == "messages").len();
     let all = of_tables(&expected(), |table| table == "messages").len();
-    let cases: [(&str, Change, &str, &str); 5] = [
+    // What is wrong, what the tables lack, what shows that the log does not have everything
+    // either, and where everything comes from when somebody decides to go on.
+    const THE_LOG: &str = "Everything came from the log, which has more messages";
+    const M_LAST: &str = "change 54 (message_created) is not in the saved tables";
+    const NO_NAME: &str = "its index does not name all changes that they have, or may have";
+    fn add_a_page(folder: &Path) {
+        change_snapshot(folder, |json| {
+            let mut page = rows_of(json, "wiki_pages")[0].clone();
+            page["key"] = hex::encode("one more").into();
+            rows_of(json, "wiki_pages").push(page);
+        });
+    }
+    let cases: [(&str, Change, &str, &str, &str); 11] = [
         (
-            "a message is missing in the tables, and only they have a new password",
+            "only the tables have a new password, and the index does not name it",
             |folder| {
                 add_change(folder, 64, &[("user:8", "user_updated", &new_password(8, "new"))]);
                 std::fs::remove_file(index(folder, 4)).unwrap();
@@ -2659,11 +2926,77 @@ async fn nobody_has_everything() {
                 change_account(folder, 8, |user| user.password_hash = "new".into());
                 lose_message(folder, "m-last");
             },
-            "change 54 (message_created) is not in the saved tables",
-            "Everything came from the log, which has more messages",
+            M_LAST,
+            NO_NAME,
+            THE_LOG,
         ),
         (
-            "a message is missing in the tables, and nobody can tell whether they have something else",
+            "only the tables have a new password, and nothing else shows it",
+            |folder| {
+                skip_a_number(folder, WRITTEN);
+                saved_with(folder, WRITTEN + 2);
+                change_account(folder, 8, |user| user.password_hash = "new".into());
+                lose_message(folder, "m-last");
+            },
+            M_LAST,
+            "no change in it set the password that the account 8 has in them",
+            THE_LOG,
+        ),
+        (
+            "nobody can tell what one of the changes was",
+            |folder| {
+                skip_a_number(folder, WRITTEN);
+                saved_with(folder, WRITTEN + 2);
+                lose_message(folder, "m-last");
+            },
+            M_LAST,
+            "nothing in it says what change 64 was",
+            THE_LOG,
+        ),
+        (
+            "only the tables have a page",
+            |folder| {
+                add_a_page(folder);
+                lose_message(folder, "m-last");
+            },
+            M_LAST,
+            "1 row(s) of the saved tables (projections) are not from any change in the log, the first in wiki_pages",
+            THE_LOG,
+        ),
+        (
+            "only the tables have a page, and the log may lack a change after them",
+            |folder| {
+                add_a_page(folder);
+                lose_message(folder, "m-last");
+                skip_a_number(folder, WRITTEN);
+            },
+            M_LAST,
+            "1 row(s) of the saved tables (projections) are not from any change in the log, the first in wiki_pages",
+            THE_LOG,
+        ),
+        (
+            "the index has lost the change that made an account",
+            |folder| {
+                take_out(&index(folder, 0), 8);
+                lose_message(folder, "m-last");
+            },
+            M_LAST,
+            NO_NAME,
+            THE_LOG,
+        ),
+        (
+            "the log has lost the change that made an account",
+            |folder| {
+                take_out(&index(folder, 0), 8);
+                lose_events(folder, 8);
+                lose_message(folder, "m-last");
+            },
+            M_LAST,
+            "are not from any change in the log, the first in",
+            THE_LOG,
+        ),
+        (
+            "nobody can tell whether the tables have something else",
             |folder| {
                 add_change(folder, 64, &[("ch_general", "reaction_added", b"{}")]);
                 std::fs::remove_file(index(folder, 4)).unwrap();
@@ -2671,28 +3004,29 @@ async fn nobody_has_everything() {
                 saved_with(folder, 65);
                 lose_message(folder, "m-last");
             },
-            "change 54 (message_created) is not in the saved tables",
-            "Everything came from the log, which has more messages",
+            M_LAST,
+            NO_NAME,
+            THE_LOG,
         ),
         (
-            "a message is missing in the tables, and a file of the index is empty",
+            "a file of the index is empty",
             |folder| {
-                let there = "WHERE message_id = 'm-edited'";
-                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+                lose_message(folder, "m-edited");
                 std::fs::write(index(folder, 1), "").unwrap();
             },
             "change 14 (message_created) is not in the saved tables",
-            "Everything came from the log, which has more messages",
+            NO_NAME,
+            THE_LOG,
         ),
         (
-            "a message is missing in the tables, and a file of the index",
+            "a file of the index is missing",
             |folder| {
-                let there = "WHERE message_id = 'm-edited'";
-                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+                lose_message(folder, "m-edited");
                 std::fs::remove_file(index(folder, 1)).unwrap();
             },
             "change 14 (message_created) is not in the saved tables",
-            "Everything came from the log, which has more messages",
+            "00000001.widx is missing",
+            THE_LOG,
         ),
         (
             "the log has lost its beginning, and a message that was deleted is there again",
@@ -2701,15 +3035,17 @@ async fn nobody_has_everything() {
                 std::fs::remove_file(index(folder, 0)).unwrap();
             },
             "change 53 (channel_messages_cleared) is not in the saved tables",
+            "00000000.widx is missing",
             "They were used as they are, because they have more messages",
         ),
     ];
-    for (what, change, says, came_from) in cases {
+    for (what, change, says, log_lacks, came_from) in cases {
         let dir = old("stopped");
         change(dir.path());
         let before = files(dir.path());
         let refused = WabiDbEngine::open(config(dir.path())).await.expect_err(what).to_string();
-        assert!(refused.contains(says) && refused.contains("The log does not have everything either"), "{what}: {refused}");
+        let (missed, also) = refused.split_once("The log does not have everything either: ").unwrap_or((&*refused, ""));
+        assert!(missed.contains(says) && also.contains(log_lacks), "{what}: {refused}");
         assert!(refused.contains("Do not go back to the older version"), "{what}: {refused}");
         assert_eq!(files(dir.path()), before, "{what}");
 
@@ -2767,8 +3103,17 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
 /// cannot be read.
 #[tokio::test]
 async fn a_room_whose_deletion_is_missing_is_no_fault() {
-    let cases: [(Change, &str); 2] = [
+    let cases: [(Change, &str); 3] = [
         (|folder| std::fs::remove_file(index(folder, 1)).unwrap(), "00000001.widx is missing"),
+        // Another change has its number.
+        (
+            |folder| {
+                add_change(folder, 64, &[("channels", "channel_deleted", br#"{"channel_id":"ch_2"}"#)]);
+                add_change(folder, 64, &[("ch_general", "of.no.version", b"?")]);
+                saved_with(folder, 64);
+            },
+            "change 64 is in it twice, and not the same",
+        ),
         (
             |folder| {
                 add_change(folder, 64, &[("ch_2", "channel_deleted", b"?")]);
@@ -3090,6 +3435,35 @@ async fn votes_that_counted_every_press_are_counted_again() {
         let engine = Arc::new(open(dir.path()).await);
         assert_same(&rows(engine.projection_state()), &expected(), way);
         assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{way}");
+    }
+
+    // The index has lost the only vote on a post. The saved one knows that there was one.
+    let post = forum::ForumPostRecord { votes_up: 0, votes_down: 0, ..crate::tests::golden_records::forum_post() };
+    let vote = forum::VotePayload {
+        post_id: "post_40".into(),
+        thread_id: post.thread_id.clone(),
+        channel_id: post.channel_id.clone(),
+        direction: "up".into(),
+        actor_user_id: 7,
+    };
+    for its_event_is_there in [true, false] {
+        let dir = old("stopped");
+        add_change(dir.path(), 64, &[("ch_forum", "forum_post_created", &forum::encode_record(&post))]);
+        add_change(dir.path(), 65, &[("ch_forum", "forum_post_voted", &forum::encode_vote(&vote))]);
+        add_change(dir.path(), 66, &[("ch_general", "of.no.version", b"?")]);
+        save_what_the_log_says(dir.path()).await;
+        count_every_press(dir.path());
+        in_one_file(dir.path(), 4..=6);
+        take_out(&index(dir.path(), 4), 2);
+        if !its_event_is_there {
+            lose_events(dir.path(), 65);
+        }
+        let engine = Arc::new(open(dir.path()).await);
+        let key = forum::encode_key(&post.channel_id, &post.thread_id, "post_40");
+        let row = engine.projection_state().get(FORUM, &key).unwrap().unwrap();
+        assert_eq!(forum::decode_record(&row).unwrap().votes_up > 0, its_event_is_there);
+        let told = why(forget(&engine).await.unwrap());
+        assert!(told.contains("1 row(s) of the saved tables (projections) say something else than the log, the first in forum_posts"), "{told}");
     }
 
     // Without the events nobody can count again. The posts stay as they are.
