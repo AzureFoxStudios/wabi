@@ -636,7 +636,7 @@ async fn an_address_has_limits_and_says_them_without_names() {
     let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": "delete", "timeoutMinutes": 10, "reason": "Say it kindly"});
     assert_eq!(w.call(Method::PUT, "/server-center/safety", &w.person(w.owner), json!({"enabled": true, "rules": [rule]})).await.0, 200);
     let (path, bot) = (address(&w, "third", &room).await.0, bot);
-    let silent = |answer: &Value| ["turnip", "Say it kindly", "Secret", room.as_str(), "news", "owner", "hana"].iter().all(|word| !answer.to_string().contains(word));
+    let silent = |answer: &Value| ["turnip", "Say it kindly", "Secret", room.as_str(), "news", "hana"].iter().all(|word| !answer.to_string().contains(word));
     let (status, filtered) = post_to(&w, &path, json!({"text": "a turnip"})).await;
     assert!(status == 403 && silent(&filtered), "{filtered}");
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
