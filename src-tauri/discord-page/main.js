@@ -59,7 +59,7 @@ function freeName(name) {
 
 app.whenReady().then(() => {
 	const window = new BrowserWindow({
-		show: false, width: 1000, height: 700, frame: false, skipTaskbar: true, fullscreenable: false, backgroundColor: '#1c1c1f',
+		show: false, width: 1000, height: 700, frame: false, hasShadow: false, roundedCorners: false, skipTaskbar: true, fullscreenable: false, backgroundColor: '#1c1c1f',
 		webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false }
 	});
 	const page = window.webContents;
