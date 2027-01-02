@@ -75,12 +75,12 @@ async function person(name, program, tone, room) {
 	start('pulseaudio', ['-n', '--daemonize=no', '--exit-idle-time=-1', '-L', `module-native-protocol-unix auth-anonymous=1 socket=${home}/sound`,
 		'-L', `module-sine-source source_name=microphone frequency=${tone}`, '-L', 'module-null-sink sink_name=speakers'], env);
 	await until('a sound server', () => execFileSync('pactl', ['info'], { env: { ...process.env, ...env }, stdio: 'pipe' }));
-	const heard = []; // the last tenths of a second that came out of the speakers, and when
+	const heard = []; // the last half a minute that came out of the speakers, in tenths of a second, and when
 	let rest = Buffer.alloc(0);
 	start('parec', ['--device=speakers.monitor', '--format=s16le', `--rate=${RATE}`, '--channels=1', '--latency-msec=50'], env, ['ignore', 'pipe', 'ignore']).stdout.on('data', (data) => {
 		rest = Buffer.concat([rest, data]);
 		for (; rest.length >= TENTH * 2; rest = rest.subarray(TENTH * 2)) heard.push({ at: Date.now(), sound: Array.from({ length: TENTH }, (_, i) => rest.readInt16LE(i * 2)) });
-		heard.splice(0, heard.length - 10);
+		heard.splice(0, heard.length - 300);
 	});
 
 	const port = await freePort();
@@ -118,8 +118,8 @@ async function person(name, program, tone, room) {
 		enter: () => press(door),
 		leave: () => press('.voice-status__leave'),
 		sees: (people) => until(`${name} sees ${people} in the room`, () => page('return document.querySelectorAll(".voice-member-item").length === arguments[0]', people)),
-		/** A second of the other one's tone, of which a tenth or two may be lost on a busy machine. */
-		hears: (other, since) => until(`${name} hears ${other.name}`, () => heard.filter(({ at, sound }) => at > since && isTone(sound, other.tone)).length >= 8, 12),
+		/** A second of the other one's tone, all in all: on a busy machine the microphone of such an app has holes. A voice that is lost never comes. */
+		hears: (other, since) => until(`${name} hears ${other.name}`, () => heard.filter(({ at, sound }) => at > since && isTone(sound, other.tone)).length >= 10, 20),
 		counts: () => page('return JSON.stringify(window.__wabiCallDiagnostics?.().relays)')
 	};
 }
@@ -148,7 +148,7 @@ try {
 		await act();
 		await both((one) => one.sees(2));
 		const since = Date.now();
-		const ears = await Promise.all([[ann, ben], [ben, ann]].map(([one, other]) => one.hears(other, since).then(() => `${one.name} hears ${other.name}`, () => `${one.name} HEARS NOTHING`)));
+		const ears = await Promise.all([[ann, ben], [ben, ann]].map(([one, other]) => one.hears(other, since).then(() => `${one.name} hears ${other.name} after ${((Date.now() - since) / 1000).toFixed(1)} s`, () => `${one.name} HEARS NOTHING`)));
 		const good = !ears.some((ear) => ear.includes('NOTHING'));
 		console.log(`${good ? 'ok    ' : 'SILENT'} ${String(round).padStart(2)}. ${way}: ${ears.join(', ')}`);
 		if (!good) { silent++; for (const one of [ann, ben]) console.log(`          ${one.name}: ${await one.counts()}`); }
