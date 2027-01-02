@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use wabidb::{engine::wabi_store::WabiStore, projections::deleted_rooms};
+use wabidb::projections::deleted_rooms;
 
 use crate::{adapter::deleted_rooms::HeldIn, error::Result, state::AppState, upload_uses::RoomsClosing};
 
