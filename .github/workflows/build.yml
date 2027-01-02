@@ -117,6 +117,10 @@ jobs:
             libjavascriptcoregtk-4.1-dev \
             build-essential \
             libssl-dev
+          # The AppImage brings its own web engine, which hears, sounds and shows nothing without its media parts.
+          sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages) $(scripts/linux-appimage-media/smoke.sh --packages)
+          scripts/linux-appimage-media/parts.sh "$RUNNER_TEMP/media-parts"
+          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-parts" >> "$GITHUB_ENV"
 
       - name: install node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -236,6 +240,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+
+      - name: Hear, sound and show a video in the finished AppImage
+        if: matrix.artifact-platform == 'linux'
+        run: |
+          hear() { scripts/linux-appimage-media/smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage; }
+          hear || { echo "::warning::The AppImage's media check failed once, now again"; hear; }
 
       - name: Upload desktop installers (Linux)
         if: matrix.artifact-platform == 'linux'

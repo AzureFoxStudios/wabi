@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addPeerMicrophone, gatePeerMicrophone, replacePeerMicrophone, releasePeerMicrophones } from './peerMicrophone';
+import { addPeerMicrophone, gatePeerMicrophone, microphoneOf, replacePeerMicrophone, releasePeerMicrophones, restPeerMicrophone } from './peerMicrophone';
 import { waitForPeerConnection } from './peerConnectionReady';
 
 class Track {
@@ -69,6 +69,61 @@ describe('P2P microphone isolation', () => {
 		expect(sender.track!.enabled).toBe(false);
 		expect(sender.track!.readyState).toBe('ended');
 		releasePeerMicrophones(pc);
+	});
+});
+
+describe('a microphone that rests on one connection', () => {
+	const settle = () => new Promise(resolve => setTimeout(resolve));
+	const resting = async () => {
+		const pc = peer(), source = new Track(), sender = addPeerMicrophone(pc, source as any, {} as any);
+		gatePeerMicrophone(pc, true);
+		restPeerMicrophone(pc, true);
+		await settle();
+		return { pc, source, sender };
+	};
+
+	test('nothing goes out there, and it comes back as it was, muted or not', async () => {
+		const { pc, sender } = await resting();
+		expect(sender.track).toBeNull();
+		expect(microphoneOf(pc)).toBe(sender);
+		restPeerMicrophone(pc, false);
+		await settle();
+		expect(sender.track).toMatchObject({ enabled: true, readyState: 'live' });
+
+		restPeerMicrophone(pc, true);
+		gatePeerMicrophone(pc, false);
+		restPeerMicrophone(pc, false);
+		await settle();
+		expect(sender.track!.enabled).toBe(false);
+	});
+	test('another microphone stays out as well, and is the one that comes back', async () => {
+		const { pc, sender } = await resting();
+		await replacePeerMicrophone(sender, new Track('new-device') as any);
+		expect(sender.track).toBeNull();
+		restPeerMicrophone(pc, false);
+		await settle();
+		expect(sender.track).toMatchObject({ id: 'new-device', enabled: true, readyState: 'live' });
+	});
+	test('what the browser refused is tried again when it is asked again', async () => {
+		const pc = peer(), sender = addPeerMicrophone(pc, new Track() as any, {} as any), { replaceTrack } = sender;
+		sender.replaceTrack = async () => { throw new Error('not now'); };
+		restPeerMicrophone(pc, true);
+		await settle();
+		expect(sender.track).not.toBeNull();
+		sender.replaceTrack = replaceTrack;
+		restPeerMicrophone(pc, true);
+		await settle();
+		expect(sender.track).toBeNull();
+	});
+	test('it is released as any other', async () => {
+		const pc = peer(), sender = addPeerMicrophone(pc, new Track() as any, {} as any), track = sender.track!;
+		restPeerMicrophone(pc, true);
+		await settle();
+		releasePeerMicrophones(pc);
+		expect(track.readyState).toBe('ended');
+		restPeerMicrophone(pc, false);
+		await settle();
+		expect(sender.track).toBeNull();
 	});
 });
 

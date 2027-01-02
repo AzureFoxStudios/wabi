@@ -39,13 +39,15 @@ Pick the file for your computer. All of them, with their dates, are on the [down
 | You have | Take | How well it's tried |
 |---|---|---|
 | Windows | [`Wabi-windows-setup.exe`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-windows-setup.exe) | Tested on Windows 11, by one person so far. It isn't signed, so Windows may warn you: press **More info**, then **Run anyway**. |
-| Debian, Ubuntu, Mint | [`Wabi-linux.deb`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-linux.deb) | Best tried of all of them. You can't record calls or voice messages in it (a browser can), and on Mint it can't share your screen. |
+| Debian, Ubuntu, Mint | [`Wabi-linux.deb`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-linux.deb) | Best tried of all of them. You can't record calls in it (a browser can), and on Mint it can't share your screen. |
 | Fedora and relatives | [`Wabi-linux.rpm`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-linux.rpm) | Same app as the `.deb`, but nobody has told us yet how this file does. On Bazzite or a Steam Deck the browser is easier. |
 | Mac | `Wabi.app.tar.gz`, on the download page | Can be older than the others, and nobody has tried it. |
 | Android | [`Wabi-android-arm64-debug.apk`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-android-arm64-debug.apk) | A test build. To install a newer one you have to remove the old one first, and that deletes what is only on the phone, the keys of encrypted chats too. The browser is the better choice for now. |
 | iPhone, iPad | no file | Open your group's address in Safari and add it to the home screen. |
 
-**Leave the `.AppImage` alone for now:** it has no microphone and no sound, and it crashes when a video plays.
+**The `.AppImage` is for a Linux where neither the `.deb` nor the `.rpm` fits.** Microphone, sound and videos work in it. Its camera doesn't, videos from an iPhone don't play, and other videos from phones have no sound. Only automatic checks have tried it so far.
+
+**Videos from phones on Mint and Ubuntu** need one more package: `sudo apt install gstreamer1.0-libav`.
 
 Ignore what GitHub calls "Latest" on the right. That one is from January 2026.
 

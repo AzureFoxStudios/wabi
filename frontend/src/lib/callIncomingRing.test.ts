@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixtureSocket, ME, pass, settle } from '../../test/callCoreFixture';
+import { FixtureSocket, ME, pass, settle, signIn } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');
 const { incomingCall, activeCallSessionId } = await import('./callingStateStores');
 const { answerCall, rejectCall } = await import('./calling_impl_core');
-const { setAuthToken } = await import('./authSession');
 
 const manager = new SocketManager() as any;
 let made = 0;
@@ -21,7 +20,6 @@ async function connection(ringing?: object[], channels: object[] = []): Promise<
 }
 const ann = { userId: 'user-2', username: 'Ann', isVideoCall: false }, bob = { userId: 'user-3', username: 'Bob', isVideoCall: false };
 const rings = () => get(incomingCall)?.userId ?? null;
-const signIn = (account: number) => setAuthToken(`header.${btoa(JSON.stringify({ sub: String(account), exp: 4102444800 }))}.fixture`);
 
 describe('a call rings here', () => {
 	beforeEach(() => { jest.useFakeTimers(); });
@@ -123,6 +121,14 @@ describe('a call rings here', () => {
 			socket = await connection([]);
 			socket.receive('call-incoming', next);
 			expect([get(incomingCall)?.ringId, socket.all('call-reject')]).toEqual([next.ringId, []]);
+		});
+
+		test(`declined while the app has no connection at all: that ${kind} call does not ring again either`, async () => {
+			(await connection([])).receive('call-incoming', call);
+			rejectCall(null, 'user-2', room);
+			expect(rings()).toBeNull();
+			const socket = await connection([call]);
+			expect([rings(), socket.all('call-reject')]).toEqual([null, [no]]);
 		});
 
 		test(`somebody else rings after a declined ${kind} call: that rings`, async () => {
