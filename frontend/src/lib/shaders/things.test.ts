@@ -55,6 +55,13 @@ describe('a model as one thing', () => {
 		// Every side shows the picture the right way round: to the right along the tangent, and up against `v`.
 		for (let n = 0; n < mesh.position.length / 3; n++) expect(mesh.tangent[n * 4 + 3]).toBe(1);
 	});
+	test('triangles that bring no directions make one surface, and an edge stays one', () => {
+		const ball = oneMesh(THREE, new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16).toNonIndexed()), true, true);
+		// Everybody in one place looks the same way: out of the middle.
+		for (let n = 0; n < ball.position.length / 3; n++) expect(dot(three(ball.normal, n), three(ball.position, n))).toBeGreaterThan(0.98);
+		const cube = oneMesh(THREE, new THREE.Mesh(box().toNonIndexed()), true, true);
+		for (let n = 0; n < cube.position.length / 3; n++) expect(Math.max(...three(cube.normal, n).map(Math.abs))).toBeCloseTo(1, 5);
+	});
 	test('pictures of an OBJ begin at the bottom', () => {
 		const [down, up] = [false, true].map((upward) => oneMesh(THREE, new THREE.Mesh(box()), upward).uv);
 		expect(up[1]).toBeCloseTo(1 - down[1], 5);

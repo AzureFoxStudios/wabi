@@ -30,7 +30,7 @@ void fragment() {
 	float middle = texture(bumps, at + drift).r + texture(bumps, at * 1.7 - drift).r;
 	float right = texture(bumps, at + drift + vec2(0.03, 0.0)).r + texture(bumps, at * 1.7 - drift + vec2(0.03, 0.0)).r;
 	float down = texture(bumps, at + drift + vec2(0.0, 0.03)).r + texture(bumps, at * 1.7 - drift + vec2(0.0, 0.03)).r;
-	NORMAL_MAP = vec3(clamp(0.5 + vec2(middle - right, down - middle) * 1.3, 0.0, 1.0), 1.0);
+	NORMAL_MAP = vec3(clamp(0.5 + vec2(middle - right, down - middle) * 0.7, 0.0, 1.0), 1.0);
 	NORMAL_MAP_DEPTH = ripples;
 	ALBEDO = mix(deep.rgb, shallow.rgb, clamp(place.y * 0.5 + 0.5, 0.0, 1.0));
 	ROUGHNESS = 0.08;

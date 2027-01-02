@@ -14,6 +14,16 @@ const file = async (name) => ({ name, mimeType: '', buffer: await readFile(new U
 const stage = (card, is) => card.locator(`[data-shader-stage="${is}"]`);
 const button = (on, name) => on.getByRole('button', { name, exact: true });
 const canvas = (card) => card.locator('.stage').screenshot();
+/** While it stands still it may grow to its size yet. Gives the picture that stays. */
+async function rests(page, card) {
+	for (let tries = 0, last; tries < 20; tries++) {
+		const now = await canvas(card);
+		if (last?.equals(now)) return now;
+		last = now;
+		await page.waitForTimeout(500);
+	}
+	throw new Error('it goes on moving');
+}
 
 async function post(page, files, spoiler = false) {
 	await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles(files);
@@ -66,7 +76,7 @@ try {
 	});
 	await step('a model is fetched when somebody picks it, and the shader lies on it', async () => {
 		await button(jelly, 'Pause').click();
-		const ball = await canvas(jelly);
+		const ball = await rests(page, jelly);
 		fetched.length = 0;
 		await lay(page, jelly, 'ring.glb');
 		assert.equal(fetched.filter((path) => /\.glb$/.test(path)).length, 1, `its file came once: ${fetched}`);
@@ -78,20 +88,18 @@ try {
 	await step('dragging and the arrow keys turn it', async () => {
 		await lay(page, jelly, 'Cube');
 		await button(jelly, 'Pause').click();
-		await page.waitForTimeout(1500);
-		const before = await canvas(jelly), at = await jelly.locator('.stage').boundingBox();
-		assert.ok(before.equals(await canvas(jelly)), 'it stands still');
+		const before = await rests(page, jelly), at = await jelly.locator('.stage').boundingBox();
 		await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(at.x + at.width / 2 + 90, at.y + at.height / 2 + 20, { steps: 5 });
 		await page.mouse.up();
-		await page.waitForTimeout(700);
-		const dragged = await canvas(jelly);
+		await page.waitForTimeout(300);
+		const dragged = await rests(page, jelly);
 		assert.ok(!before.equals(dragged), 'the mouse turned it');
 		await jelly.locator('.stage').focus();
 		await page.keyboard.press('ArrowLeft');
-		await page.waitForTimeout(700);
-		assert.ok(!dragged.equals(await canvas(jelly)), 'the arrow turned it');
+		await page.waitForTimeout(300);
+		assert.ok(!dragged.equals(await rests(page, jelly)), 'the arrow turned it');
 	});
 	await step('a flat file goes onto a cube and back', async () => {
 		await post(page, [await file('water.gdshader')]);
@@ -167,6 +175,9 @@ try {
 		await small.locator('.viewer [data-shader-stage="on"]').waitFor();
 		await small.waitForTimeout(900);
 		await picture(small, `phone-big-${language}`);
+		const rows = await small.locator('.viewer .on, .viewer .knob').evaluateAll((all) => all.map((row) => row.getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]));
+		const chosen = await small.locator('.viewer .on button').boundingBox();
+		assert.ok(chosen.y + chosen.height <= rows[1][0] + 1, `no row lies on another: ${chosen.y + chosen.height}, ${rows[1][0]}`);
 		assert.deepEqual(await tooSmall(small, '.viewer'), []);
 		assert.ok(await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs over the edge');
 		await context.close();

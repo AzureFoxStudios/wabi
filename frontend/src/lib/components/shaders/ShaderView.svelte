@@ -141,7 +141,7 @@
 		}
 	}
 	/** Files with these in their names are made to lie. */
-	const LYING = /water|ocean|sea(?![a-z])|wave|grass|terrain|ground|floor|lake|river|agua|hierba/i;
+	const LYING = /water|ocean|sea(?![a-z])|wave|pond|pool|puddle|lake|river|grass|meadow|terrain|ground|floor|road|sand|snow|carpet|agua|hierba/i;
 	async function meshOf(play: typeof import('$lib/shaders/play'), place: string): Promise<Mesh> {
 		if (mesh?.of === place) return mesh.is;
 		const own = (OWN_THINGS as readonly string[]).includes(place), model = [...models, ...inRoom].find((one) => one.src === place);
@@ -350,7 +350,7 @@
 	.word--failed span { color: var(--w-mute); }
 	.side { display: grid; align-content: start; gap: 10px; min-width: 0; }
 	.acts { display: flex; gap: 2px; min-height: 32px; }
-	.on { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: end; gap: 12px; min-height: 32px; }
+	.on { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: end; gap: 12px; }
 	.on__name { font: var(--w-t-small); }
 	.hint { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.text { display: flex; gap: 12px; overflow: auto; max-height: 260px; padding: 10px 12px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-sm); background: var(--w-sink); }
