@@ -55,9 +55,10 @@ test('a picture that a weak line made small, still or took away says so, one\'s 
 	];
 	expect(stage(people, 'grid')).not.toContain('Weak connection');
 	troubles.set(new Map([['user-2:camera', 'still'], ['user-3:camera', 'gone'], ['user-4:camera', 'off'], ['user-5:screen', 'small'], ['own:camera', 'small']]));
-	const html = stage(people, 'grid').split('data-tile-id="').slice(1);
+	const html = stage(people, 'grid');
+	const of = (id: string) => html.split(`data-tile-id="${id}"`)[1]?.split('data-tile-id="')[0] ?? '';
 	troubles.set(new Map());
-	const [two, three, four, screen, own] = html;
+	const [two, three, four, screen, own] = ['video:user-2', 'video:3', 'avatar:user-4', 'share:user-5', 'video:local'].map(of);
 	expect(two).toContain('Weak connection: still picture');
 	expect(two).not.toMatch(/<video[^>]* hidden/);
 	expect(three).toContain('No picture is coming');

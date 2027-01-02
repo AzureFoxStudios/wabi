@@ -69,8 +69,8 @@
 	let roomEl: HTMLDivElement | undefined = $state();
 	let width = $state(0);
 	let height = $state(0);
-	let memory = $state<TileMemory>(loadMemory(callId));
-	let loadedFor = $state(callId);
+	let memory = $state<TileMemory>(loadMemory(''));
+	let loadedFor = $state('');
 	let before: TileArrangement | null = null;
 	let aspects = $state<Record<string, number>>({});
 	let stills = $state<Record<string, boolean>>({});
@@ -94,10 +94,12 @@
 
 	const present = $derived(tiles.map((tile) => tile.id));
 	$effect(() => {
+		if (!loadedFor) return;
 		const next = rememberGone(memory, present, Date.now());
 		if (JSON.stringify(next) !== JSON.stringify(memory)) memory = next;
 	});
 	$effect(() => {
+		if (!loadedFor) return;
 		saveMemory(callId, memory);
 	});
 
@@ -294,7 +296,7 @@
 	onkeydown={(event) => { if (event.key === 'Escape' && memory.filled) { event.preventDefault(); goBack(); } }}
 />
 
-<div class="call-tiles" class:resizing class:still={resizing} bind:this={roomEl} role="list" aria-label={$_('call_stage.people_label')}>
+<div class="call-tiles" class:resizing class:still={resizing} bind:this={roomEl} role="group" aria-label={$_('call_stage.people_label')}>
 	{#each tiles as tile (tile.id)}
 		{@const placeNow = memory.filled ? (memory.filled === tile.id ? { x: 0, y: 0, width, height, rank: 1 } : null) : placed.get(tile.id)}
 		{@const shown = cameraShows(tile.trouble ?? null, Boolean(stills[tile.id]), tile.straight ?? null)}
@@ -309,7 +311,7 @@
 			class:pulled={moving === tile.id}
 			class:over={over === tile.id}
 			class:gone={!placeNow}
-			role="listitem"
+			role="button"
 			tabindex={placeNow ? 0 : -1}
 			data-tile-id={tile.id}
 			data-kind={tile.kind}
