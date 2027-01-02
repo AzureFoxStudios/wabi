@@ -3970,8 +3970,16 @@ async fn a_reaction_gives_and_takes_only_a_self_chosen_role() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = request(&app, Method::PUT, &format!("/server-center/members/{outsider}/roles"), &owner_token, json!({"roleIds": []})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let mut refused = None;
+    // Votes in a poll are reactions too. However many there are, none counts as a change of a role.
     for turn in 0..12 {
+        let (event, seen) = if turn % 2 == 0 { ("add-emoji-reaction", "emoji-reaction-added") } else { ("remove-emoji-reaction", "emoji-reaction-removed") };
+        socket.emit(event, json!({"channelId": lobby, "messageId": message, "emojiId": "0031-FE0F-20E3"})).await;
+        while socket.event(seen).await["emojiId"] != "0031-FE0F-20E3" {}
+    }
+    socket.emit("add-emoji-reaction", json!({"channelId": lobby, "messageId": message, "emojiId": "1F34C"})).await;
+    assert_eq!(socket.event("reaction-role-changed").await["granted"], json!(true), "nothing was used up");
+    let mut refused = None;
+    for turn in 1..13 {
         let event = if turn % 2 == 0 { "add-emoji-reaction" } else { "remove-emoji-reaction" };
         socket.emit(event, json!({"channelId": lobby, "messageId": message, "emojiId": "1F34C"})).await;
         let outcome = socket.event("reaction-role-changed").await;
