@@ -16,6 +16,7 @@ import { calendarFile, fileName } from './calendarFile';
 import { cancelMeeting, keepMeeting, lookAgain, lookBack, throwAway, MeetingError, onRefused, serverNow } from './book';
 import { openChannel } from '$lib/channelNavigation';
 import { keepLabelOf, endOf, isOver, type Coming, type Meeting } from './meeting';
+import { limitRefusalText } from '$lib/limitRefusal';
 import { nameOfPerson } from './names';
 import { takeAlongText } from './takeAlong';
 
@@ -81,19 +82,22 @@ export async function hopIn(voiceRoom: string): Promise<void> {
 		if (before && before !== voiceRoom) await leaveVoiceChannel(before);
 		await joinVoiceChannel(voiceRoom);
 	} catch (error) {
-		if (error instanceof VoiceTimeoutError) return; // It was said already.
-		showToast(error instanceof Error && error.message ? error.message : get(_)('chan_sidebar.err_join_voice'), 'error');
+		// The first was said already, the second is somebody who changed their mind.
+		if (error instanceof VoiceTimeoutError || (error as Error | null)?.name === 'AbortError') return;
+		showToast(get(_)('chan_sidebar.err_join_voice'), 'error');
 	}
 }
 
 /** Why something did not work, in the reader's language. */
 export function whyNot(error: unknown): string {
 	const words = get(_);
+	const limit = limitRefusalText(error);
+	if (limit) return limit;
 	const status = error instanceof MeetingError ? error.status : 0;
 	if (status === 409) return words('meet.changed_meanwhile');
 	if (status === 403) return words('meet.not_allowed');
 	if (status === 429) return words('meet.too_many');
-	if (status === 400 || status === 404) return words('meet.not_possible');
+	if (status === 400 || status === 404 || status === 410) return words('meet.not_possible');
 	return words('meet.no_answer');
 }
 

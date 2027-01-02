@@ -24,6 +24,7 @@ use crate::{
     error::{AppError, Result},
     meeting_knocks::tell_what_changed,
     state::AppState,
+    writing_limits,
 };
 
 /// Of those that are over, this many at most in one answer.
@@ -295,6 +296,12 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
     Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked, keep_millis })
 }
 
+/// A meeting that is made or changed is stored whole, and the log keeps each. Cancelling and
+/// throwing away are never refused for it.
+async fn admit(state: &AppState, auth: &AuthUser, fields: &MeetingFields) -> Result<()> {
+    writing_limits::admit_bytes(state, auth.user_id, fields.title.len() + fields.note.len() + fields.asked_user_ids.len() * 8).await
+}
+
 async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Json(body): Json<MeetingBody>) -> Result<Json<Value>> {
     let authorization = channel_access::admit_mutation(&state, &auth).await?;
     let work = state.clone();
@@ -318,6 +325,7 @@ async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 return Err(AppError::BadRequest("This room keeps nothing, so it has no meetings".into()));
             }
             let new = fields(&work, &auth, &channel_id, body, None).await?;
+            admit(&work, &auth, &new).await?;
             let (saved, is_new) = work.wdb.create_meeting(&channel_id, &id, new, auth.user_id as u64).await.map_err(write_error)?;
             if is_new {
                 tell_what_changed(&work, None, &saved, auth.user_id);
@@ -345,6 +353,7 @@ async fn change_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
             let stored = to_change(&work, &auth, &channel_id, &meeting_id).await?;
             let expected = body.expected_revision;
             let new = fields(&work, &auth, &channel_id, body, Some(&stored.record)).await?;
+            admit(&work, &auth, &new).await?;
             let (before, saved) = work.wdb.change_meeting(&channel_id, &meeting_id, expected, new, auth.user_id as u64).await.map_err(write_error)?;
             tell_what_changed(&work, Some(&before), &saved, auth.user_id);
             Ok(one(&work, &auth, saved).await)
@@ -385,8 +394,10 @@ async fn keep_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path((
     let work = state.clone();
     authorization
         .run(&state, async move {
-            to_change(&work, &auth, &channel_id, &meeting_id).await?;
-            let saved = work.wdb.keep_meeting(&channel_id, &meeting_id, keep_millis(&body.keep_for)?, auth.user_id as u64).await.map_err(write_error)?;
+            let stored = to_change(&work, &auth, &channel_id, &meeting_id).await?;
+            let keep = keep_millis(&body.keep_for)?;
+            writing_limits::admit_bytes(&work, auth.user_id, stored.title.len() + stored.note.len()).await?;
+            let saved = work.wdb.keep_meeting(&channel_id, &meeting_id, keep, auth.user_id as u64).await.map_err(write_error)?;
             Ok(one(&work, &auth, saved).await)
         })
         .await
@@ -437,6 +448,7 @@ async fn answer_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 at_millis: now_millis().saturating_sub(body.pressed_ago_millis.max(0)),
                 first_at_millis: 0,
             };
+            writing_limits::admit_bytes(&work, auth.user_id, 0).await?;
             let saved = work.wdb.answer_meeting(&channel_id, &meeting_id, answer).await.map_err(write_error)?;
             Ok(one(&work, &auth, saved).await)
         })

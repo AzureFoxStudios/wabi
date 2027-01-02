@@ -38,7 +38,8 @@ const MOST_TOLD = 200;
 const spread = ([least, more]: number[]) => least + Math.random() * more;
 
 export class MeetingError extends Error {
-	constructor(readonly status: number, message: string) { super(message); }
+	/** `code`: what an account wrote too much of (limitRefusal.ts). */
+	constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
 }
 /** Trying again later would not change the answer. */
 const final = (status: number) => status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
@@ -49,7 +50,7 @@ async function ask<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
 	if (body !== undefined) headers['Content-Type'] = 'application/json';
 	const response = await fetchWithTimeout(`${server}/api/meetings${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 	const answer = await response.json().catch(() => null);
-	if (!response.ok) throw new MeetingError(response.status, String(answer?.error ?? ''));
+	if (!response.ok) throw new MeetingError(response.status, String(answer?.error ?? ''), answer?.code);
 	return answer as T;
 }
 const at = (...parts: string[]) => parts.map((part) => `/${encodeURIComponent(part)}`).join('');

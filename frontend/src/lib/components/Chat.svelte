@@ -152,7 +152,7 @@
 	$: streamMeetings = inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
 	// Whoever reads back past yesterday also sees the meetings of that time.
 	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId).catch(() => {});
-	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && !isTemporaryGuestSession();
+	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && Boolean($currentUser) && !isTemporaryGuestSession();
 	// The lightest way to meet: no hour, no answers. A private chat has its own call button.
 	$: hopRoom = channelUsesChatStream && !isDMChannel && !isGroupChannel ? roomToHopInto(viewChannelId, $channels, $voiceChannelMembers) : null;
 	$: hopInto = hopRoom && hopRoom.id !== $activeVoiceChannel?.id && !$listeningVoiceChannels.includes(hopRoom.id) ? hopRoom : null;

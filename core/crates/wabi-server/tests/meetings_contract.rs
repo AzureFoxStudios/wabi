@@ -197,6 +197,28 @@ async fn who_made_it_or_a_moderator_changes_it_and_it_stays_when_it_is_cancelled
     assert!(seen(&w, &room, &milo).await.iter().any(|row| row["state"] == "cancelled"), "whoever comes back has to see it");
 }
 
+#[tokio::test]
+async fn whoever_wrote_a_great_deal_waits_but_can_still_call_it_off() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let row = asked(&w, &room, &hana, json!({})).await;
+    let hour = &w.state.writing_budget;
+    hour.write_for_tests(w.hana, 20_000_000);
+    for (status, why) in [
+        ask(&w, &room, &hana, json!({})).await,
+        change(&w, &hana, &row, json!({"title": "Fields"})).await,
+        answer(&w, &hana, &row, "maybe", json!({})).await,
+        w.call(Method::POST, &format!("{}/keep", at(&row)), &hana, json!({"keepFor": "7d"})).await,
+    ] {
+        assert_eq!((status, &why["code"]), (429, &json!("too_much_written")), "{why}");
+    }
+    assert_eq!(answer(&w, &milo, &row, "yes", json!({})).await.0, 200, "everybody has an hour of their own");
+    assert_eq!(cancel(&w, &hana, &row).await.0, 200);
+    hour.pass_an_hour_for_tests();
+    asked(&w, &room, &hana, json!({})).await;
+}
+
 /// One that was over an hour ago, which nobody can make through the door.
 async fn was(w: &World, room: &str, keep_millis: Option<i64>) -> String {
     began(w, room, 2 * HOUR, keep_millis).await
