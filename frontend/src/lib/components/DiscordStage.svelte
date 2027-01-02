@@ -56,6 +56,7 @@
 
 	let sent = '';
 	let opened = false;
+	let ground = '';
 	let busy = false;
 	/** Says whether anything was different. */
 	async function lay(): Promise<boolean> {
@@ -68,9 +69,11 @@
 		stage.style.width = `${width}px`;
 		stage.style.height = `${height}px`;
 		if (asks) return false;
+		// Not while it is the other ground that paints it afresh (data-fresh): that is no change.
+		if (!stage.hasAttribute('data-fresh')) ground = getComputedStyle(stage).backgroundColor;
 		// Until something of Discord is there, all of the place is ours.
 		const { cuts, dim } = up ? whatCovers(stage, box) : { cuts: [box], dim: 0 };
-		const place: DiscordPlace = { left, top, width, height, pageWidth: window.innerWidth, cuts, dim };
+		const place: DiscordPlace = { left, top, width, height, pageWidth: window.innerWidth, cuts, dim, ground };
 		const now = JSON.stringify(place);
 		if (now === sent) return false;
 		busy = true;

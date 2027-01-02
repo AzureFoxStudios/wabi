@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn what_wabi_covers_is_cut_out_in_the_windows_own_pixels() {
-        let place = Place { left: 80.0, top: 40.0, width: 1000.0, height: 700.0, page_width: 1200.0, cuts: vec![[90.0, 640.0, 200.0, 80.0]], dim: 0.0 };
+        let place = Place { left: 80.0, top: 40.0, width: 1000.0, height: 700.0, page_width: 1200.0, cuts: vec![[90.0, 640.0, 200.0, 80.0]], ..Place::default() };
         let region = uncovered(&place, 1.5, 1500, 1050);
         assert!(region.contains_point(10, 890) && !region.contains_point(20, 905) && !region.contains_point(310, 1015) && region.contains_point(320, 905));
         let whole = Place { cuts: vec![[80.0, 40.0, 1000.0, 700.0]], ..place };

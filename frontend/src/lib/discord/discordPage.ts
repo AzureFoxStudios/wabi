@@ -28,6 +28,8 @@ export interface DiscordPlace {
 	pageWidth: number;
 	cuts: Box[];
 	dim: number;
+	/** Wabi's ground there. The app paints its window with it, so no line of the desktop's color stands at an edge. */
+	ground: string;
 }
 
 const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, trouble: null };

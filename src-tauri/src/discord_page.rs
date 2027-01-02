@@ -89,6 +89,9 @@ pub struct Place {
     /// How dark it is behind a dialog, 0 to 1. Above 0 it takes no clicks.
     #[serde(default)]
     pub dim: f64,
+    /// Wabi's own ground there, as CSS says a color.
+    #[serde(default)]
+    pub ground: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -223,18 +226,51 @@ pub async fn discord_start_again(app: tauri::AppHandle, through_x11: bool) -> Re
 /// Commands that are not `async` run on the main thread, where windows live.
 #[tauri::command]
 pub fn discord_open(app: tauri::AppHandle, place: Place) -> Result<News, String> {
+    #[cfg(target_os = "linux")]
+    ground(&app, &place.ground);
     surface::open(&app, place)?;
     Ok(surface::news())
 }
 
 #[tauri::command]
-pub fn discord_place(place: Place) {
+pub fn discord_place(app: tauri::AppHandle, place: Place) {
+    #[cfg(target_os = "linux")]
+    ground(&app, &place.ground);
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
     surface::place(place);
 }
 
 #[tauri::command]
 pub fn discord_hide() {
     surface::hide();
+}
+
+/// The window itself is painted first and the page over it, and at the edge of a
+/// menu over Discord a line of the window can stay. In the desktop's color, which
+/// is nearly white, it is seen; in Wabi's it isn't.
+#[cfg(target_os = "linux")]
+fn ground(app: &tauri::AppHandle, color: &str) {
+    use gtk::{gdk, prelude::*};
+    use tauri::Manager;
+    thread_local! {
+        static PAINT: gtk::CssProvider = gtk::CssProvider::new();
+        static NOW: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    // Parsed first, so that nothing but a color gets into the style sheet.
+    let Ok(wanted) = color.parse::<gdk::RGBA>() else { return };
+    if NOW.with(|now| *now.borrow() == color) {
+        return;
+    }
+    let part = |value: f64| (value * 255.0).round() as u8;
+    let Some(Ok(window)) = app.get_webview_window("main").map(|main| main.gtk_window()) else { return };
+    PAINT.with(|paint| {
+        match paint.load_from_data(format!("window {{ background: rgb({}, {}, {}); }}", part(wanted.red()), part(wanted.green()), part(wanted.blue())).as_bytes()) {
+            Ok(()) => window.style_context().add_provider(paint, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION),
+            Err(error) => log::warn!("Wabi's window keeps the desktop's color: {error}"),
+        }
+    });
+    NOW.with(|now| *now.borrow_mut() = color.to_string());
 }
 
 /// Gives back all the memory it took. The sign-in stays.
