@@ -57,9 +57,9 @@ async function signIn(name) {
 }
 /** Starts a saved program. `said` waits until it has said something. */
 const running = new Set();
-function start(program, file) {
+function start(program, ...file) {
 	let out = '', over = null;
-	const child = spawn(program, [file], { cwd: folder, env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+	const child = spawn(program, file, { cwd: folder, env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
 	running.add(child);
 	for (const from of [child.stdout, child.stderr]) from.on('data', (data) => { out += data; });
 	child.on('exit', (code) => { over = code; running.delete(child); });
@@ -144,6 +144,8 @@ try {
 	const key = await table.getByLabel('Its key, shown only now').inputValue();
 	assert.match(key, /^wbt_/);
 	assert.equal(await saveProgram(), 'dice.mjs');
+	// Without what Node 18 brought, as on an older one.
+	assert.equal(await start('node', '--import', 'data:text/javascript,delete globalThis.fetch', 'dice.mjs').said('This bot needs Node 18 or newer. This is Node ', { ended: true }), 1);
 	let dice = start('node', 'dice.mjs');
 	await dice.said('dice is listening. Write @dice 2d6 in the channel.');
 	await table.getByText("It's here.").waitFor({ timeout: 10_000 });
@@ -197,6 +199,7 @@ try {
 	await table.getByText('Waiting for your bot…').waitFor();
 	await table.getByRole('button', { name: 'Python', exact: true }).click();
 	assert.equal(await saveProgram(), 'dice.py');
+	assert.equal(await start('python3', '-c', "import sys; sys.version_info = (3, 5); exec(open('dice.py').read())").said('This bot needs Python 3.6 or newer. This is Python ', { ended: true }), 1);
 	dice = start('python3', 'dice.py');
 	await dice.said('dice is listening. Write @dice 2d6 in the channel.');
 	await table.getByText("It's here.").waitFor({ timeout: 10_000 });
