@@ -4,7 +4,7 @@ import { KNOWN, PlainProblem, plainProblem } from './plainProblem';
 const SOURCES = [
 	'core/crates/wabi-server/src/api/auth.rs', 'core/crates/wabi-server/src/api/user.rs', 'core/crates/wabi-server/src/api/invites.rs',
 	'core/crates/wabi-server/src/seen_files.rs', 'core/crates/wabi-server/src/address_block.rs', 'core/crates/wabi-server/src/error.rs',
-	'frontend/src/lib/hostInvites.ts'
+	'frontend/src/lib/hostInvites.ts', 'core/addons/tailcat/backend/src/lib.rs'
 ];
 
 test('every answer it knows is one that is really given', async () => {

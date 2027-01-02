@@ -7,7 +7,14 @@ export interface HostStatus {
 	ready: boolean;
 	setupRequired: boolean | null;
 	localUrl: string | null;
-	sharing: 'local' | 'lan';
+	/** Who gets in besides this computer: nobody, friends in other houses, or the Wi-Fi and other houses. */
+	sharing: 'local' | 'away' | 'lan';
+	/** Open for other houses, but private access is switched off in Admin: nobody gets in that way. */
+	awayOff?: boolean;
+	/** Somebody switched private access off in Admin. An invitation switches it on again. */
+	accessOff?: boolean;
+	/** With the next start of the app it opens without a press, for friends in other houses. */
+	byItself: boolean;
 	error: string | null;
 	dataDirectory: string;
 	logDirectory: string;
@@ -43,6 +50,19 @@ export function shouldOpenHosting(configuredUrl: string | null, host: HostStatus
 }
 
 /**
+ * Does the app open with the hosting page? Only a place on this computer can want that. It may be
+ * opening by itself right now, and the first start after an update can take minutes: then the page
+ * says so and has a way out, and the app does not wait. `far`: the address leads to another house.
+ */
+export async function opensWithHosting(configuredUrl: string | null, far: boolean, status: () => Promise<HostStatus>, patience = 20_000): Promise<boolean> {
+	if (!configuredUrl) return true;
+	if (!configuredUrl.startsWith('http://127.0.0.1:')) return false;
+	const late = new Promise<'late'>((resolve) => setTimeout(resolve, patience, 'late'));
+	const host = await Promise.race([status(), late]).catch(() => null);
+	return host === 'late' ? !far : !!host && shouldOpenHosting(configuredUrl, host);
+}
+
+/**
  * The screens of the hosting page, in the order somebody meets them. `start` is also the overview
  * once there is something to show; `closed` is the first one after every start of the computer.
  */
@@ -63,7 +83,7 @@ export function firstHostStep(host: HostStatus, asked: string, configuredUrl: st
 	if (host.ready && host.setupRequired) return 'make';
 	if (!hasOwnPlace(host, signedInHere)) return 'start';
 	if (asked === 'settings') return 'settings';
-	if (asked === 'invite') return !host.running ? 'closed' : host.sharing === 'lan' ? 'code' : 'wifi';
+	if (asked === 'invite') return !host.running ? 'closed' : host.sharing === 'local' ? 'wifi' : 'code';
 	// Whoever last stood in somebody else's community came here to look, not to be asked.
 	if (!host.running && (!configuredUrl || configuredUrl === host.localUrl)) return 'closed';
 	return 'start';

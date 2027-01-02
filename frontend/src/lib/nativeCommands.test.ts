@@ -12,6 +12,7 @@ const CALLERS = ['invoke', 'hostCommand', 'command', 'native'];
 const PASS_ON = [
 	'lib/components/settings/TailcatConnectionCard.svelte',
 	'lib/desktopHosting.ts',
+	'lib/hosting/fromAfar.ts',
 	'lib/loreLocalWorkspace.ts'
 ];
 

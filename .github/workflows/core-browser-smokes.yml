@@ -224,6 +224,18 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/dm-call-route-handshake-smoke.mjs
 
+      # The engine of an iPhone, an iPad and the Linux app. Without a sound server no sound moves in it.
+      - name: Install WebKit for Playwright and a sound server
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps webkit
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+
+      - name: Who speaks in Safari's engine is heard (first call, somebody who comes later, after a reload)
+        working-directory: frontend
+        run: xvfb-run -a node scripts/call-webkit-browser-smoke.mjs
+
       # Two accounts in an encrypted DM; the Authority is stopped and they swap signed codes to
       # talk directly. Checks the ML-KEM layer, matching fingerprints and that nothing is stored.
       - name: Direct DM while the server is down (signed codes, nothing saved)

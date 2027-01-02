@@ -1,7 +1,7 @@
 //! Local operator control for owned, bounded encrypted core checkpoint jobs.
 //! This module is outside normal operation admission; it never promotes a copy.
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     fs::{self, OpenOptions},
     io::Write,
     net::SocketAddr,
@@ -17,6 +17,7 @@ use crate::{
     instance_archive::{LiveArchiveReceipt, LiveExportLimits},
     instance_checkpoint::StandingStill,
     state::AppState,
+    upload_registry::Lost,
 };
 use anyhow::{bail, ensure, Context, Result};
 use axum::{
@@ -32,6 +33,7 @@ use sha2::{Digest, Sha256};
 const HISTORY: usize = 16;
 const MAX_DIRECTORY_ENTRIES: usize = 512;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const REFUSED_BEFORE_IT_BEGAN: [&str; 2] = ["storage_budget_failed", "checkpoint_uploads_missing"];
 
 /// Trusted local startup configuration; no request can select a key or path.
 #[derive(Clone)]
@@ -137,6 +139,8 @@ pub struct CheckpointStatus {
     pub full_instance_ready: bool,
     pub active_job_id: Option<String>,
     pub jobs: Vec<CheckpointJob>,
+    /// Uploaded files that are not there any more, so that no backup can have them.
+    pub lost_uploads: usize,
 }
 #[derive(Debug)]
 pub enum StartError {
@@ -293,6 +297,8 @@ impl CheckpointJobs {
             full_instance_ready: false,
             active_job_id: jobs.active.clone(),
             jobs: jobs.history.iter().cloned().collect(),
+            // The route says how many.
+            lost_uploads: 0,
         }
     }
 
@@ -411,10 +417,10 @@ impl CheckpointJobs {
             // First of all the next one may begin: perhaps it failed because the disk does
             // not answer, and then its record does not get there either.
             manager.end(job.clone());
-            // No journal was allocated when the initial resource reserve was
-            // refused. Persisting those refusals would itself bypass the disk
+            // No journal was allocated when it was refused before it began.
+            // Persisting those refusals would itself bypass the disk
             // and directory ceilings with an unlimited stream of failed jobs.
-            if failure != "storage_budget_failed" {
+            if !REFUSED_BEFORE_IT_BEGAN.contains(&failure) {
                 if let Err(error) = manager.save(&policy, &job).await {
                     tracing::warn!("The record of a failed backup was not saved: {error:#}");
                 }
@@ -472,6 +478,38 @@ fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
     tracing::warn!("A live backup ended with {code}: {reason:#}");
     eprintln!("Wabi: a live backup failed ({code}): {reason:#}");
     code
+}
+
+/// What the disk with the uploads says before anybody has to wait: the files that are gone, and
+/// that the server does not know of yet. A backup without most of them is none, and would be taken
+/// for one.
+async fn look_at_the_uploads(state: &AppState, at_most: Duration) -> Result<Vec<(String, Lost)>> {
+    let (uploads, engine) = (Path::new(&state.config.uploads_dir), state.wdb.engine());
+    let gone = tokio::time::timeout(at_most, state.upload_registry.gone_since_the_last_look(uploads, engine));
+    Ok(gone.await.context("the disk with the uploaded files does not answer")??)
+}
+
+/// A backup has what was there. Whoever relies on it has to know what was not: `without`, and what
+/// was lost before. `gone` is what the look before it found; that can be back by now.
+async fn say_what_is_missing(state: &AppState, id: &str, mut gone: Vec<(String, Lost)>, without: Vec<(String, Lost)>) {
+    let mut missing = BTreeSet::from_iter(without.iter().map(|(name, _)| name.clone()));
+    gone.extend(without);
+    let noted = state.upload_registry.note_lost(&gone, Path::new(&state.config.uploads_dir));
+    if let Err(error) = state.instance_operations.run(noted).await {
+        tracing::warn!(%error, "the uploads that are missing in the backup were not noted");
+    }
+    missing.extend(state.upload_registry.all_lost().await);
+    if !missing.is_empty() {
+        let first = missing.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let more = if missing.len() > 5 { " and more" } else { "" };
+        let told = format!(
+            "the live backup {id} is without the bytes of {} uploaded file(s), which are missing or cannot be read: \
+             {first}{more}. Admin › Storage lists them",
+            missing.len(),
+        );
+        tracing::warn!("{told}");
+        eprintln!("Wabi: {told}");
+    }
 }
 
 async fn execute(
@@ -534,6 +572,9 @@ async fn execute(
     })
     .await
     .map_err(|error| failed("storage_budget_failed", error))?;
+    let gone = look_at_the_uploads(&state, policy.export_limits.copy_timeout)
+        .await
+        .map_err(|error| failed("checkpoint_uploads_missing", format!("{error:#}. A backup would be without them, so none was made")))?;
     job.phase = CheckpointPhase::Draining;
     manager.save(&policy, &job).await.map_err(|error| failed("receipt_persistence_failed", error))?;
     manager.show(job.clone());
@@ -553,7 +594,7 @@ async fn execute(
         .source_directory
         .as_ref()
         .map(|_| boundary.source_identity());
-    let receipt = boundary
+    let mut receipt = boundary
         .export_encrypted(
             policy.recipient.clone(),
             policy.directory.join(format!("{}.age", job.id)),
@@ -562,6 +603,7 @@ async fn execute(
         .await
         .map_err(|error| failed("checkpoint_copy_failed", error))?
         .map_err(|error| failed("checkpoint_copy_failed", error))?;
+    say_what_is_missing(&state, &job.id, gone, std::mem::take(&mut receipt.without)).await;
     if let (Some(source), Some(directory)) = (source, manager.0.source_directory.clone()) {
         // The completed export is tied to the identity captured under both
         // guards. No caller can supply its own claims or signing bytes.
@@ -714,7 +756,11 @@ async fn status(
     if let Err(response) = crate::api::operator::operator_auth(&headers, peer) {
         return response;
     }
-    Json(state.checkpoint_jobs.status()).into_response()
+    let status = CheckpointStatus {
+        lost_uploads: state.upload_registry.how_many_lost().await,
+        ..state.checkpoint_jobs.status()
+    };
+    Json(status).into_response()
 }
 async fn start(
     State(state): State<Arc<AppState>>,

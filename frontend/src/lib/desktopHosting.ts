@@ -69,9 +69,11 @@ export async function readStoredSignIn(server: string): Promise<void> {
 	late = true;
 }
 
-/** `instead`: the way back does not lead to this page again. */
+/**
+ * `instead`: the way back does not lead to this page again. A place in another house keeps its address
+ * here: by it the app knows that it has to connect first (`installTunnelDoor`).
+ */
 export async function openCommunity(server: string, instead = false): Promise<void> {
-	forgetTunnelAddress(server);
 	setConfiguredServerUrl(server, true);
 	// The app hands a new sign-in to the system's own store. Leaving before it is handed over would lose
 	// it; a store that asks for a password first goes on by itself.

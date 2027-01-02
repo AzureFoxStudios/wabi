@@ -64,6 +64,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/albums.rs", "delete_album", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/albums.rs", "reorder_items", "require_author_or_moderator(", Strict),
     ("api/albums.rs", "require_item_right", "require_author_or_moderator(", Strict),
+    ("api/auth.rs", "handle_login", ".staff_rank(", Strict),
     ("api/boosters.rs", "policy", ".outranks(", Strict),
     ("api/boosters.rs", "stop", ".outranks(", Strict),
     ("api/forum.rs", "can_moderate", ".outranks(", Wrapper),
