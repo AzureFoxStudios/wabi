@@ -22,6 +22,8 @@ const ok = (what) => console.log(`ok  ${what}`);
 async function api(path, token, body) {
 	const response = await fetch(server.origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
 	const data = await response.json().catch(() => null);
+	// The server takes only so many at once.
+	if (response.status === 429) { await new Promise((done) => setTimeout(done, 400)); return api(path, token, body); }
 	assert(response.ok, `${path}: ${response.status} ${JSON.stringify(data)}`);
 	return data;
 }
@@ -55,7 +57,7 @@ const row = (folder) => page.locator(`.channel-sidebar .category-row[data-folder
 const add = (folder) => row(folder).getByRole('button', { name: `New channel in ${folder}` });
 const form = () => page.locator('.new-channel-form');
 /** The folder the form is about to put the room in. */
-const picked = async () => (await form().getByRole('combobox', { name: 'Folder' }).or(form().getByRole('button', { name: 'Folder' })).first().innerText()).trim();
+const picked = async () => (await form().getByRole('button', { name: /^Folder/ }).locator('.w-select__value').innerText()).trim();
 const close = async () => { await page.getByRole('button', { name: 'Cancel' }).click(); await form().waitFor({ state: 'detached' }); };
 /** In the list, and not above or below the part of it that shows. */
 const seen = async (name, folder) => {
@@ -85,7 +87,7 @@ try {
 	assert.equal(await row('Harvest').locator('.category-toggle').getAttribute('aria-expanded'), 'false');
 	await add('Harvest').click();
 	await form().waitFor();
-	assert.match(await picked(), /^Harvest/);
+	assert.equal(await picked(), 'Harvest');
 	await form().locator('#create-channel-name').fill('pumpkins');
 	await page.screenshot({ path: `${shots}/2-form.png` });
 	await page.getByRole('button', { name: 'Create channel' }).click();
@@ -97,7 +99,7 @@ try {
 	await row('Beds').click({ button: 'right' });
 	await page.getByRole('menuitem', { name: 'New channel in this folder' }).click();
 	await form().waitFor();
-	assert.match(await picked(), /^Beds/);
+	assert.equal(await picked(), 'Beds');
 	await close();
 	await page.locator('.sb-sec-add').click();
 	await page.getByRole('menuitem', { name: 'New channel' }).click();
@@ -108,8 +110,7 @@ try {
 	await page.context().close();
 
 	await signIn('gardener', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-	const rooms = page.locator('.channel-sidebar');
-	if (!await rooms.isVisible()) await page.getByRole('button', { name: /channels/i }).first().tap();
+	if (!await page.locator('.channel-sidebar-container.mobile-visible').count()) await page.locator('.mnav-tab[data-nav="channels"]').tap();
 	await add('Tools').waitFor();
 	const key = await add('Tools').boundingBox();
 	assert(key.width >= 44 && key.height >= 40, `too small for a thumb: ${JSON.stringify(key)}`);
@@ -117,7 +118,7 @@ try {
 	await page.screenshot({ path: `${shots}/4-phone.png` });
 	await add('Tools').tap();
 	await form().waitFor();
-	assert.match(await picked(), /^Tools/);
+	assert.equal(await picked(), 'Tools');
 	ok('on a phone too');
 	await page.context().close();
 

@@ -1011,8 +1011,8 @@
 	}
 	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
 	async function showNew(id: string, folderId: string | null) {
-		const around = mixedRootItems.find((item) => item.kind === 'folder' && item.id === folderId)?.within ?? [];
-		for (const folder of folderId ? [folderId, ...around] : []) if (collapsedCategories.has(folder)) toggleCategory(folder);
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
 		isTextSectionExpanded = true;
 		await tick();
 		const row = CSS.escape(id);
