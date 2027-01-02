@@ -182,14 +182,3 @@
 		padding: 0 12px;
 	}
 }
-
-/* ---------- window edges: the frameless window is resized from these ---------- */
-.desktop-resize-edge { position: fixed; z-index: 2147483647; }
-.desktop-resize-edge[data-direction='North'] { top: 0; left: 8px; right: 8px; height: 3px; cursor: n-resize; }
-.desktop-resize-edge[data-direction='South'] { bottom: 0; left: 8px; right: 8px; height: 4px; cursor: s-resize; }
-.desktop-resize-edge[data-direction='East'] { right: 0; top: 8px; bottom: 8px; width: 4px; cursor: e-resize; }
-.desktop-resize-edge[data-direction='West'] { left: 0; top: 8px; bottom: 8px; width: 4px; cursor: w-resize; }
-.desktop-resize-edge[data-direction='NorthEast'] { top: 0; right: 0; width: 8px; height: 8px; cursor: ne-resize; }
-.desktop-resize-edge[data-direction='NorthWest'] { top: 0; left: 0; width: 8px; height: 8px; cursor: nw-resize; }
-.desktop-resize-edge[data-direction='SouthEast'] { bottom: 0; right: 0; width: 8px; height: 8px; cursor: se-resize; }
-.desktop-resize-edge[data-direction='SouthWest'] { bottom: 0; left: 0; width: 8px; height: 8px; cursor: sw-resize; }

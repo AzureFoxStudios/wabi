@@ -5,8 +5,9 @@
 //
 // Build with the sidecars staged (BUILD-NATIVE.md):
 //   cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --bin wabi-desktop
-// Run (needs WebKitWebDriver and xdotool) on any private screen, for example:
+// Run (needs WebKitWebDriver, xdotool and xprop) on any private screen, for example:
 //   xvfb-run -a dbus-run-session -- node scripts/desktop-panel-windows-smoke.mjs src-tauri/target/debug/wabi-desktop
+// Moving and pulling a window by the mouse is tried where a window manager runs on that screen (start one there first).
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures. Nothing outside this computer is reached.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -152,10 +153,61 @@ try {
   xdotool('windowsize', frame(), '100', '100');
   await pageSize(220, 200, 'the smallest window');
   await picture('chat-window-smallest');
+  // Its header is the title bar, as in the main window: both keys and some of the name are there also at 220.
+  const bar = () => execute(`const box = (one) => { const { left, right, top, bottom } = one.getBoundingClientRect(); return { left, right, top, bottom }; };
+    const head = document.querySelector('.detached__head'); return { head: box(head), name: box(head.querySelector('.w-panel__name')), keys: [...head.querySelectorAll('button')].map((one) => ({ ...box(one), name: one.getAttribute('aria-label') })) }`);
+  const thin = await bar();
+  assert.deepEqual(thin.keys.map((key) => key.name), ['Put back beside the page', 'Close']);
+  for (const key of thin.keys) assert.ok(key.left > thin.name.right && key.right <= 220 && key.bottom <= thin.head.bottom, JSON.stringify(thin));
+  assert.ok(thin.name.right - thin.name.left > 40 && thin.head.bottom <= 37, JSON.stringify(thin));
   xdotool('windowsize', frame(), '520', '600');
   xdotool('windowmove', frame(), '90', '70');
   await pageSize(520, 600, 'the window in another size');
   await sleep(1000);
+  const managed = () => { try { return /window id/.test(execFileSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { encoding: 'utf8' })); } catch { return false; } };
+  if (managed()) {
+    const id = frame(), size = () => execute('return [innerWidth, innerHeight]'), place = () => corner().match(/-?\d+/g).map(Number);
+    const taken = execFileSync('xprop', ['-id', id, '_NET_FRAME_EXTENTS', '_MOTIF_WM_HINTS'], { encoding: 'utf8' });
+    assert.match(taken, /_MOTIF_WM_HINTS\S* = 0x2, 0x0, 0x0,/, `a title bar of the system over our own: ${taken}`);
+    const close = (is, wanted) => is.every((one, side) => Math.abs(one - wanted[side]) <= 12);
+    /** Press there in the window, move that far, let go. */
+    const pull = async (x, y, right, down) => {
+      const [left, top] = place();
+      xdotool('mousemove', `${left + x}`, `${top + y}`, 'mousedown', '1');
+      for (let part = 1; part <= 12; part++) { xdotool('mousemove', `${Math.round(left + x + right * part / 12)}`, `${Math.round(top + y + down * part / 12)}`); await sleep(30); }
+      await sleep(150);
+      xdotool('mouseup', '1');
+    };
+    const [left, top] = place();
+    await pull(160, 18, 90, 60);
+    await waitFor(() => close(place(), [left + 90, top + 60]), 'the window pulled by its header', 5_000).catch((error) => { throw new Error(`${error.message}: ${[left, top]} ${place()}`); });
+    await pageSize(520, 600, 'its size, after it was moved');
+    for (const [x, y, right, down, wanted] of [[518, 300, 70, 0, [590, 600]], [300, 598, 0, 50, [590, 650]], [1, 300, 60, 0, [530, 650]]]) {
+      await pull(x === 1 ? x : x + (await size())[0] - 520, y + (x === 300 ? (await size())[1] - 600 : 0), right, down);
+      await waitFor(async () => close(await size(), wanted), `the edge at ${x}, ${y} pulled to ${wanted}`, 5_000).catch(async (error) => { throw new Error(`${error.message}: ${await size()}`); });
+    }
+    /** Whether two clicks there fill the screen. Two more give the window its size back then. */
+    const fills = async (one, x) => {
+      const box = () => xdotool('getwindowgeometry', '--shell', one).match(/-?\d+/g).map(Number).slice(1);
+      const twice = async () => { const [left, top] = box(); await sleep(600); xdotool('mousemove', `${left + x}`, `${top + 18}`, 'click', '--repeat', '2', '--delay', '90', '1'); await sleep(1500); };
+      xdotool('windowactivate', one);
+      const before = box();
+      await twice();
+      const after = box();
+      if (after[2] < before[2] + 40 && after[3] < before[3] + 40) return false;
+      await twice();
+      assert.ok(close(box(), before), `its size back: ${before}, not ${box()}`);
+      return true;
+    };
+    // KDE's window manager on X11 swallows the second click, in the main window too.
+    const mainFills = await fills(xdotool('search', '--onlyvisible', '--name', '^Wabi').split('\n').at(-1), 400);
+    assert.equal(await fills(id, 160), mainFills, 'two clicks on the header do what they do on the main window’s title bar');
+    xdotool('windowsize', id, '520', '600');
+    xdotool('windowmove', id, '90', '70');
+    await pageSize(520, 600, 'the window in another size again');
+    await sleep(1000);
+    step(`its header moves it, its edges pull, and two clicks ${mainFills ? 'fill the screen' : 'do nothing, as in the main window'}`);
+  } else console.log('--   not tried, no window manager here: moving and pulling it by the mouse');
   const stood = corner();
   step('it opens 460 wide and goes down to 220 by 200');
   // On the keyboard: the driver finds nothing in there that the main page made.
@@ -200,6 +252,22 @@ try {
   const near = () => { const [there, before] = [corner(), stood].map((one) => one.match(/-?\d+/g).map(Number)); return there.every((at, side) => Math.abs(at - before[side]) <= 12); };
   await waitFor(near, `the place it had last: ${stood}, not ${corner()}`, 5_000);
   step('it opens again in the size and at the place it had last');
+
+  const [x, y] = corner().match(/-?\d+/g).map(Number), { keys } = await bar();
+  xdotool('mousemove', `${Math.round(x + (keys[1].left + keys[1].right) / 2)}`, `${Math.round(y + (keys[1].top + keys[1].bottom) / 2)}`, 'click', '1');
+  await gone(popout);
+  await show(main);
+  popout = await openWindow();
+  await show(popout);
+  await waitFor(() => execute('return document.querySelector(".detached__body .composer__input")?.getBoundingClientRect().height > 0'), 'the chat in a window a third time', 30_000);
+  xdotool('windowfocus', frame());
+  await sleep(500);
+  xdotool('key', 'ctrl+w');
+  await gone(popout);
+  await show(main);
+  assert.ok(xdotool('search', '--onlyvisible', '--name', '^Wabi'), 'the main window went instead');
+  step('its own key closes it, and so does Ctrl+W, which leaves the main window alone');
+  popout = await openWindow();
   await show(main);
   await press('button', '^Settings$');
   await press('.settings-signout', '');

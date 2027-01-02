@@ -1,6 +1,8 @@
 <!--
 	What a panel's own window shows: the dock's header, with the way back beside the page, and the panel.
-	The system draws the window's frame. Drawn by the main window (panelPage.ts) or by a page of its own (/detached).
+	Drawn by the main window (panelPage.ts) or by a page of its own (/detached).
+	In the app the main window gives it `bar`: the window has no frame of the system then, as the main one has
+	none, and the header is its title bar. In a browser and on /detached the system's or the browser's is there.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -10,16 +12,19 @@
 	import { brandName } from '$lib/branding';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
+	import WindowEdges from './WindowEdges.svelte';
 	import WorkspacePanelHost from '$lib/components/WorkspacePanelHost.svelte';
 	import WorkspacePanelIcon from '$lib/components/WorkspacePanelIcon.svelte';
 	import { panelCount } from '$lib/panelStage';
 	import { inPanelWindow } from '$lib/windowing/phoneHere';
+	import type { OwnBar } from '$lib/windowing/panelPage';
+	import { reportDesktopError } from '$lib/desktopShell';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { canAccessWorkspacePanel, type WorkspacePanelManifest } from '$lib/workspacePanels';
 	import '$lib/components/RightPanel.css';
 
-	interface Props extends Record<string, unknown> { panel: WorkspacePanelManifest; page: Document; ready?: boolean; ondock: () => void; notice?: Snippet }
-	let { panel, page, ready = true, ondock, notice }: Props = $props();
+	interface Props extends Record<string, unknown> { panel: WorkspacePanelManifest; page: Document; ready?: boolean; ondock: () => void; bar?: OwnBar; notice?: Snippet }
+	let { panel, page, ready = true, ondock, bar, notice }: Props = $props();
 	inPanelWindow();
 
 	const channelId = $derived(channelIdOfPanel(panel.id));
@@ -27,10 +32,48 @@
 	const title = $derived(channelName ? `#${channelName}` : panel.label);
 	const count = $derived($panelCount(panel));
 	$effect(() => { page.title = `${title} · ${brandName}`; });
+
+	let maximized = $state(false), focused = $state(true);
+	/** What `data-tauri-drag-region` does in the main window. In this one Tauri would move the main window on Linux. */
+	function hold(event: MouseEvent) {
+		if (!bar || event.button !== 0 || (event.detail !== 1 && event.detail !== 2) || (event.target as Element).closest('button, a')) return;
+		event.preventDefault();
+		void (event.detail === 2 ? bar.native.toggleMaximize() : bar.native.startDragging()).catch(reportDesktopError);
+	}
+	/** The keys of the main window's title bar mean this window while somebody is in it. */
+	function keys(event: KeyboardEvent) {
+		if (!bar || event.defaultPrevented || event.altKey) return;
+		const key = event.key === 'F11' ? 'full' : event.ctrlKey || event.metaKey ? event.key.toLowerCase() : '';
+		if (key === 'w') bar.close();
+		else if (key === 'm') void bar.native.minimize().catch(reportDesktopError);
+		else if (key === 'full') void bar.native.toggleMaximize().catch(reportDesktopError);
+		else return;
+		event.preventDefault();
+	}
+	$effect(() => {
+		const own = page.defaultView;
+		if (!bar || !own) return;
+		const { native } = bar;
+		const look = (): void => { void native.isMaximized().then((now) => { maximized = now; }).catch(reportDesktopError); };
+		const focus = (): void => { focused = page.hasFocus(); };
+		look();
+		focus();
+		own.addEventListener('resize', look);
+		for (const type of ['focus', 'blur']) own.addEventListener(type, focus);
+		page.addEventListener('keydown', keys);
+		return () => {
+			own.removeEventListener('resize', look);
+			for (const type of ['focus', 'blur']) own.removeEventListener(type, focus);
+			page.removeEventListener('keydown', keys);
+		};
+	});
 </script>
 
-<main class="detached">
-	<header class="detached__head" class:has-toolbar={panel.ownsToolbar && panel.component !== 'channel-chat'}>
+{#if bar && !maximized}<WindowEdges of={bar.native} />{/if}
+<main class="detached" class:has-edge={bar && !maximized}>
+	<!-- For the pointer only: the system moves windows with its own keys. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<header class="detached__head" class:is-bar={bar} class:unfocused={!focused} class:has-toolbar={panel.ownsToolbar && panel.component !== 'channel-chat'} onmousedown={hold}>
 		<h1 class="detached__title" title={panel.locality}>
 			<WorkspacePanelIcon icon={panel.icon} />
 			<span class="w-panel__name">{title}</span>
@@ -41,6 +84,11 @@
 			<Tooltip text={$_('panels.dock')} placement="bottom">
 				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('panels.dock')} onclick={ondock}><Icon name="sidebarRight" /></button>
 			</Tooltip>
+			{#if bar}
+				<Tooltip text={$_('common.close')} placement="bottom">
+					<button type="button" class="w-ibtn w-ibtn--sm detached__close" aria-label={$_('common.close')} onclick={bar.close}><Icon name="x" /></button>
+				</Tooltip>
+			{/if}
 		</div>
 	</header>
 	{#if notice}<div class="detached__kept">{@render notice()}</div>{/if}
@@ -73,6 +121,39 @@
 		height: 48px;
 		padding: 0 12px 0 16px;
 		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	/* As the title bar: as high as the main window's (desktop-shell.css), so what stays below that one there
+	   stays below this one here. It is over everything, a question too: the window can always be moved and closed. */
+	header.detached__head.is-bar {
+		position: relative;
+		z-index: 2147483646;
+		height: var(--desktop-titlebar-height);
+		min-height: 0;
+		padding-block: 0;
+		padding-right: 6px;
+		background: var(--w-bg2);
+		cursor: default;
+		user-select: none;
+	}
+	.is-bar .detached__title {
+		font-size: calc(15px * var(--w-fs));
+	}
+	.is-bar .detached__close:hover {
+		background: color-mix(in srgb, var(--w-danger) 16%, var(--w-bg));
+		color: var(--w-danger);
+	}
+	.is-bar.unfocused .detached__title,
+	.is-bar.unfocused .detached__title > :global(svg) {
+		color: var(--w-mute);
+	}
+	/* Wabi over Wabi, and no frame of the system between them. */
+	.has-edge::after {
+		content: '';
+		position: fixed;
+		inset: 0;
+		z-index: 2147483646;
+		border: var(--w-bw) solid var(--w-line-strong);
+		pointer-events: none;
 	}
 	/* A panel that starts with its own search row draws the rule under that row. */
 	.detached__head.has-toolbar {
@@ -163,6 +244,10 @@
 			padding: 0;
 			border: 0;
 		}
+		/* Two lines of title bar. */
+		:global(:root[data-panel-window][data-desktop-shell='true']:has(.detached__head > .w-panel__tag)) {
+			--desktop-titlebar-height: 54px;
+		}
 		/* The planner's filters share the width. */
 		.detached :global(.task-panel .tp-filter) {
 			flex: 1 1 100%;
@@ -176,6 +261,9 @@
 	@media (max-height: 359.98px) {
 		.detached__head {
 			height: 34px;
+		}
+		:global(:root[data-panel-window][data-desktop-shell='true']:has(.detached__head > .w-panel__tag)) {
+			--desktop-titlebar-height: 36px;
 		}
 		.detached__title {
 			font-size: calc(15px * var(--w-fs));

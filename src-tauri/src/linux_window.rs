@@ -50,7 +50,7 @@ pub fn start_with_gtk_frame(config: &mut tauri::Config) {
 
 /// The main window has this until Wabi's own title bar is there, and for good
 /// if the page never comes up: without one it could not be moved or closed.
-/// A panel in a window of its own keeps it. Call on the main thread.
+/// A panel's window with a page of its own (`/detached`) keeps it. Call on the main thread.
 pub fn show_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     let filled = fill_title_bar(window);
     // Whatever happened there: until this the window has no frame at all. It is also needed when

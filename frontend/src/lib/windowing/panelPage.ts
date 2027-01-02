@@ -4,6 +4,7 @@
  * answers (src-tauri/src/pop_out.rs). Any other window that wants to show a part of Wabi goes through the same door.
  */
 import { mount, tick, unmount, type Component } from 'svelte';
+import type { Window as NativeWindow } from '@tauri-apps/api/window';
 import { isDesktopTauri } from '$lib/tauri-platform';
 import { neverAPhone } from './ownWindow';
 import { joinPage, openBlank } from './panelPages';
@@ -18,12 +19,18 @@ export interface DrawnWindow {
 	/** Somebody closed it before it was drawn. */
 	gone: boolean;
 }
+/** What its header needs to be the title bar. In the app this page's window comes without the system's. */
+export interface OwnBar {
+	/** Asked from here: what the window itself asks arrives as the main window's on Linux. */
+	native: NativeWindow;
+	close: () => void;
+}
 interface Wish<Props extends Record<string, unknown>> {
 	title: string;
 	place: WindowPlace;
 	/** What it shows. Asked for once the window is there, because a browser opens one only right after a press. */
 	content: () => Promise<Component<Props>>;
-	props: (page: Document) => Props;
+	props: (page: Document, bar?: OwnBar) => Props;
 	/** There is a window for it. What shows it until now goes before it is drawn there. */
 	onopen?: () => void;
 	/** Its size, and on the web where it stands. The app says itself where it is. */
@@ -79,6 +86,8 @@ export async function drawWindow<Props extends Record<string, unknown>>({ title,
 	const page = openBlank(native ? 'popup=yes' : `popup=yes,width=${place.width},height=${place.height}${where}`);
 	if (!page) return null;
 	const id = label ?? `drawn-${crypto.randomUUID()}`;
+	const own = native ? import('@tauri-apps/api/window').then(({ Window }) => Window.getByLabel(id)) : null;
+	own?.catch((error) => console.warn('[panelPage] The app does not know this window:', error));
 	let takeDown: (() => void) | null = null, gone = false;
 
 	const sayPlace = (): void => {
@@ -97,7 +106,7 @@ export async function drawWindow<Props extends Record<string, unknown>>({ title,
 	function close(): void {
 		sayPlace();
 		end();
-		if (native) void import('@tauri-apps/api/window').then(async ({ Window }) => (await Window.getByLabel(id))?.close()).catch((error) => console.warn('[panelPage] The window could not be closed:', error));
+		if (own) void own.then((one) => one?.close()).catch((error) => console.warn('[panelPage] The window could not be closed:', error));
 		else page!.close();
 	}
 	const draw = async (): Promise<void> => {
@@ -130,11 +139,11 @@ export async function drawWindow<Props extends Record<string, unknown>>({ title,
 		}, { once: true });
 		const wait = drawn.body.appendChild(drawn.createElement('span'));
 		wait.className = 'w-loadline';
-		const part = await content();
+		const [part, itself] = await Promise.all([content(), own]);
 		wait.remove();
 		// Closed or loaded again while that came.
 		if (takeDown !== undone) return;
-		app = mount(part, { target: drawn.body, props: props(drawn) });
+		app = mount(part, { target: drawn.body, props: props(drawn, itself ? { native: itself, close } : undefined) });
 		await ready;
 		drawn.documentElement.style.backgroundColor = '';
 	};

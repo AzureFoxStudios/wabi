@@ -305,7 +305,7 @@ export async function drawPanelWindow(panel: WorkspacePanelManifest, title: stri
 	let listed = '';
 	const drawn = await drawWindow({
 		title, place, content: frame, onopen: lift,
-		props: (page) => ({ panel, page, ondock: () => { closePanelWindow(panel.id); beside(panel.id); } }),
+		props: (page, bar) => ({ panel, page, bar, ondock: () => { closePanelWindow(panel.id); beside(panel.id); } }),
 		onplace: (now) => keepPlace(scope, panel.id, now),
 		ongone: () => { if (listed) forget(listed); },
 		onlink: (href) => { go(href); void showMain(); }

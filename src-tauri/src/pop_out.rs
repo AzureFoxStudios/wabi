@@ -22,7 +22,8 @@ const MAX_TITLE: usize = 200;
 const SMALLEST: (f64, f64) = (220.0, 200.0);
 /// What the main page draws in. No capability names it: the main page asks for what it needs itself.
 const DRAWN: &str = "drawn-";
-/// About what the system's title bar takes on top of that.
+/// About what the system's title bar takes on top of that. A drawn window has none: its page draws one
+/// (`PanelWindowFrame.svelte`), as the main window's does.
 const TITLE_BAR: f64 = 40.0;
 
 /// The size of the page in its own pixels, and where the window stood: its corner as
@@ -60,7 +61,7 @@ impl From<&tauri::Monitor> for Screen {
 
 /// How large a window opens, and where: as it was last, all of it on the screen it stood on.
 /// Without a place when none of it would be on a screen that is there.
-fn fit(place: Place, screens: &[Screen]) -> ((f64, f64), Option<(i32, i32)>) {
+fn fit(place: Place, screens: &[Screen], bar: f64) -> ((f64, f64), Option<(i32, i32)>) {
     let (width, height) = (place.width.max(SMALLEST.0), place.height.max(SMALLEST.1));
     let corner = place.x.zip(place.y).map(|(x, y)| (f64::from(x), f64::from(y)));
     let shared = |at: f64, size: f64, from: f64, room: f64| (at + size).min(from + room) - at.max(from);
@@ -69,7 +70,7 @@ fn fit(place: Place, screens: &[Screen]) -> ((f64, f64), Option<(i32, i32)>) {
             .iter()
             .map(|s| {
                 let across = shared(x, width * s.scale, s.x, s.width);
-                let down = shared(y, (height + TITLE_BAR) * s.scale, s.y, s.height);
+                let down = shared(y, (height + bar) * s.scale, s.y, s.height);
                 (s, across.max(0.0) * down.max(0.0))
             })
             .filter(|(_, shared)| *shared > 0.0)
@@ -81,13 +82,13 @@ fn fit(place: Place, screens: &[Screen]) -> ((f64, f64), Option<(i32, i32)>) {
     };
     let size = (
         width.min((screen.width / screen.scale).max(SMALLEST.0)),
-        height.min((screen.height / screen.scale - TITLE_BAR).max(SMALLEST.1)),
+        height.min((screen.height / screen.scale - bar).max(SMALLEST.1)),
     );
     let inside = |at: f64, size: f64, from: f64, room: f64| at.min(from + room - size).max(from).round() as i32;
     let corner = on.map(|(s, x, y)| {
         (
             inside(x, size.0 * s.scale, s.x, s.width),
-            inside(y, (size.1 + TITLE_BAR) * s.scale, s.y, s.height),
+            inside(y, (size.1 + bar) * s.scale, s.y, s.height),
         )
     });
     (size, corner)
@@ -287,9 +288,10 @@ fn make(
         .map(Screen::from)
         .collect();
     // The page counts in its own pixels, which are larger while it is zoomed in.
-    let zoom = if opener.is_some() { crate::desktop::zoom(app) } else { 1.0 };
+    let drawn = opener.is_some();
+    let zoom = if drawn { crate::desktop::zoom(app) } else { 1.0 };
     let place = Place { width: place.width * zoom, height: place.height * zoom, ..place };
-    let ((width, height), corner) = fit(place, &screens);
+    let ((width, height), corner) = fit(place, &screens, if drawn { 0.0 } else { TITLE_BAR });
     let new = tauri::WebviewWindowBuilder::new(app, label, page);
     // The page that asked draws in it, so both have to run in one place. It stays blank otherwise.
     let new = match opener {
@@ -306,13 +308,13 @@ fn make(
         None => new,
     };
     #[cfg(target_os = "linux")]
-    let bare = crate::linux_window::begins_bare();
+    let bare = !drawn && crate::linux_window::begins_bare();
     #[cfg(not(target_os = "linux"))]
     let bare = false;
     // Shown when it has its title bar: a window that gets its frame while it is on the screen
     // grows by the frame's shadow. And when it stands where it was.
     let later = bare || corner.is_some();
-    let new = new.decorations(!bare).visible(!later);
+    let new = new.decorations(!drawn && !bare).visible(!later);
     let new = if corner.is_some() { new } else { new.center() };
     // On Linux this number would count the frame too where the app draws it (`hold_smallest`).
     #[cfg(not(target_os = "linux"))]
@@ -347,8 +349,10 @@ fn make(
                 if let Err(error) = crate::linux_window::hold_smallest(&window, SMALLEST) {
                     log::warn!("A panel's window has no smallest size: {error}");
                 }
-                if let Err(error) = crate::linux_window::show_title_bar(&window) {
-                    log::warn!("A panel's window has no title bar: {error}");
+                if !drawn {
+                    if let Err(error) = crate::linux_window::show_title_bar(&window) {
+                        log::warn!("A panel's window has no title bar: {error}");
+                    }
                 }
                 if later {
                     if let Err(error) = window.show() {
@@ -439,33 +443,36 @@ mod tests {
             ((460.0, 720.0), (100, 200), vec![SCREEN]),
             ((300.0, 500.0), (-700, 20), vec![SCREEN, SECOND]),
         ] {
-            assert_eq!(fit(place(size.0, size.1, Some(corner)), &screens), (size, Some(corner)));
+            assert_eq!(fit(place(size.0, size.1, Some(corner)), &screens, TITLE_BAR), (size, Some(corner)));
         }
         // Never opened before.
-        assert_eq!(fit(place(460.0, 720.0, None), &[SCREEN]), ((460.0, 720.0), None));
+        assert_eq!(fit(place(460.0, 720.0, None), &[SCREEN], TITLE_BAR), ((460.0, 720.0), None));
     }
 
     #[test]
     fn a_window_never_opens_outside_a_screen_that_is_there() {
         // The second screen was unplugged.
-        assert_eq!(fit(place(300.0, 500.0, Some((-700, 20))), &[SCREEN]), ((300.0, 500.0), None));
+        assert_eq!(fit(place(300.0, 500.0, Some((-700, 20))), &[SCREEN], TITLE_BAR), ((300.0, 500.0), None));
         // Half of it hung out, to the right and at the bottom; or the title bar was above the top.
-        assert_eq!(fit(place(300.0, 500.0, Some((1800, 900))), &[SCREEN]).1, Some((1620, 500)));
-        assert_eq!(fit(place(300.0, 500.0, Some((-100, -30))), &[SCREEN]).1, Some((0, 0)));
+        assert_eq!(fit(place(300.0, 500.0, Some((1800, 900))), &[SCREEN], TITLE_BAR).1, Some((1620, 500)));
+        assert_eq!(fit(place(300.0, 500.0, Some((-100, -30))), &[SCREEN], TITLE_BAR).1, Some((0, 0)));
         // Most of it was on the second one.
-        assert_eq!(fit(place(300.0, 500.0, Some((-500, 20))), &[SCREEN, SECOND]).1, Some((-600, 20)));
+        assert_eq!(fit(place(300.0, 500.0, Some((-500, 20))), &[SCREEN, SECOND], TITLE_BAR).1, Some((-600, 20)));
         // Larger than the screen that is left.
         let small = Screen { width: 800.0, height: 600.0, ..SCREEN };
-        assert_eq!(fit(place(2000.0, 1300.0, Some((50, 50))), &[small]), ((800.0, 560.0), Some((0, 0))));
+        assert_eq!(fit(place(2000.0, 1300.0, Some((50, 50))), &[small], TITLE_BAR), ((800.0, 560.0), Some((0, 0))));
+        // A drawn one has no title bar of the system: its page goes down to the edge, and may be as high as the screen.
+        assert_eq!(fit(place(300.0, 500.0, Some((1800, 900))), &[SCREEN], 0.0).1, Some((1620, 540)));
+        assert_eq!(fit(place(300.0, 2000.0, Some((50, 50))), &[SCREEN], 0.0), ((300.0, 1040.0), Some((50, 0))));
         // What Windows says of a minimised window, and where no screen is known.
-        assert_eq!(fit(place(300.0, 500.0, Some((-32000, -32000))), &[SCREEN]).1, None);
-        assert_eq!(fit(place(1e9, 1e9, Some((0, 0))), &[]), ((4000.0, 4000.0), None));
+        assert_eq!(fit(place(300.0, 500.0, Some((-32000, -32000))), &[SCREEN], TITLE_BAR).1, None);
+        assert_eq!(fit(place(1e9, 1e9, Some((0, 0))), &[], TITLE_BAR), ((4000.0, 4000.0), None));
     }
 
     #[test]
     fn a_window_is_never_smaller_than_its_page_can_be() {
         for size in [(0.0, 0.0), (-5.0, 1.0), (219.0, 199.0)] {
-            assert_eq!(fit(place(size.0, size.1, Some((0, 0))), &[SCREEN]).0, SMALLEST);
+            assert_eq!(fit(place(size.0, size.1, Some((0, 0))), &[SCREEN], TITLE_BAR).0, SMALLEST);
         }
     }
 

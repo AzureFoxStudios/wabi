@@ -18,6 +18,7 @@
 		loadDesktopShell, reportDesktopError, setQuitOnClose, updateBusy, type DesktopAction
 	} from '$lib/desktopShell';
 	import Icon from './ui/Icon.svelte';
+	import WindowEdges from './windowing/WindowEdges.svelte';
 	import './DesktopTitlebar.css';
 
 	let visible = $state(false);
@@ -34,15 +35,8 @@
 	const update = $derived($desktopShell.update);
 	const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 	const modifier = mac ? '⌘' : 'Ctrl ';
-	let native: NativeWindow | undefined;
+	let native = $state.raw<NativeWindow>();
 	let controlBusy = false;
-	const resizeDirections = ['North', 'NorthEast', 'East', 'SouthEast', 'South', 'SouthWest', 'West', 'NorthWest'] as const;
-
-	function resize(event: PointerEvent, direction: typeof resizeDirections[number]) {
-		if (event.button !== 0 || !native) return;
-		event.preventDefault();
-		void native.startResizeDragging(direction).catch(reportDesktopError);
-	}
 
 	async function windowAction(action: 'minimize' | 'maximize' | 'close') {
 		if (!native || controlBusy) return;
@@ -100,7 +94,7 @@
 		if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
 	}
 	onMount(() => {
-		// A panel's own window keeps the system's title bar.
+		// A panel's own window has its header for this (PanelWindowFrame.svelte), or the system's title bar.
 		if (!isDesktopTauri() || isDetachedWindow()) return;
 		let disposed = false;
 		const cleanup: Array<() => void> = [];
@@ -158,9 +152,7 @@
 
 {#if visible}
 	{#if !maximized && !$desktopShell.fullscreen}
-		{#each resizeDirections as direction}
-			<div class="desktop-resize-edge" data-direction={direction} aria-hidden="true" onpointerdown={(event) => resize(event, direction)}></div>
-		{/each}
+		<WindowEdges of={native} />
 	{/if}
 	<header class="desktop-titlebar" class:unfocused={!focused} aria-label={$_('titlebar.window_label')}>
 		<button class="desktop-brand" bind:this={menuButton} aria-label={$_('titlebar.menu_label')} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls="desktop-app-menu" onclick={toggleMenu}>
