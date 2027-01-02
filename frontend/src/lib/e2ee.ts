@@ -427,10 +427,11 @@ export async function setAlbumsAgreement(channelId: string, agree: boolean): Pro
 
 export type MyE2eeDevice = E2eeDeviceBundle & { fingerprint: string; current: boolean };
 
-/** The id of the key this browser or app holds for an account, without creating one. */
-function storedDeviceId(account: string): string {
-	try { return String(JSON.parse(safeLocalGet(deviceStorageKey(account)) || '{}')?.deviceId || ''); } catch { return ''; }
+/** The key this browser or app holds for an account, as it is written down, without creating one. */
+function storedDevice(account: string): StoredDeviceIdentity | null {
+	try { return JSON.parse(safeLocalGet(deviceStorageKey(account)) || 'null'); } catch { return null; }
 }
+const storedDeviceId = (account: string): string => String(storedDevice(account)?.deviceId || '');
 
 /**
  * Every device key registered to this account on this server, newest activity first, with the
@@ -679,14 +680,17 @@ export function whenTold(then: typeof told): void { told = then; }
 
 /**
  * The server keeps only the newest key, sealed for each device, and a device opens one when a message needs it. So the last one that
- * came for this device is opened before another one takes its place here. Null where there is nothing to do. It never asks the server.
+ * came for this device is opened and kept before another one takes its place here. It asks the server for nothing and trusts nobody new.
+ * To be called until it gives null, and then the next one is written at once: meanwhile another answer can have put one more there.
+ * `tried` are those that would not open.
  */
-function openedBefore(next: number, account: string, channelId: string): Promise<unknown> | null {
+function openedBefore(next: number, account: string, channelId: string, tried: Set<number>): Promise<unknown> | null {
 	const known = cachedRoomStatus(channelId);
-	const mine = storedDeviceId(account);
-	if (!known?.enabled || known.epoch === next || hasRoomKey(channelId, known) ||
-		!known.devices?.some(({ deviceId }) => deviceId === mine) || !known.keyEnvelopes?.some(({ recipientDeviceId }) => recipientDeviceId === mine)) return null;
-	return currentRoomKey(account, channelId, known.epoch, known).catch(() => {});
+	const mine = storedDevice(account);
+	if (!known?.enabled || known.epoch === next || tried.has(known.epoch) || hasRoomKey(channelId, known) ||
+		!mine || !known.devices || !lists(known, mine) || !known.keyEnvelopes?.some(({ recipientDeviceId }) => recipientDeviceId === mine.deviceId)) return null;
+	tried.add(known.epoch);
+	return currentRoomKey(account, channelId, known.epoch, known, false).catch(() => {});
 }
 
 /** Questions are numbered as they go out. What an earlier one brings never replaces what a later one has brought. */
@@ -713,8 +717,8 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		stillAt(account);
 		// The server had taken this device before the question went out, and does not list it now: it registers again at the next step.
 		if (registered && status.devices && !lists(status, registered.identity) && deviceRegistrationSuccess.get(account) === registered) deviceRegistrationSuccess.delete(account);
-		const old = openedBefore(status.epoch, account, channelId);
-		if (old) { await old; stillAt(account); }
+		const tried = new Set<number>();
+		for (let old; (old = openedBefore(status.epoch, account, channelId, tried)); stillAt(account)) await old;
 		if (!status.enabled && !counts()) return status;
 		const known = cachedRoomStatus(channelId);
 		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return startingAgain.get(key) ?? known;
@@ -919,7 +923,8 @@ function normalizeMessageUserId(value: string | undefined): number {
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
-async function currentRoomKey(account: string, channelId: string, epoch: number, status?: E2eeRoomStatus): Promise<Uint8Array> {
+/** `trusts`: the device that made the key counts as known from now on, like the sender of a message that is read. */
+async function currentRoomKey(account: string, channelId: string, epoch: number, status?: E2eeRoomStatus, trusts = true): Promise<Uint8Array> {
 	const cached = await cachedRoomKey(account, channelId, epoch);
 	stillAt(account);
 	if (cached) return cached;
@@ -932,7 +937,7 @@ async function currentRoomKey(account: string, channelId: string, epoch: number,
 	if (!envelope) throw new E2eeNoKeyError('This device was not a recipient of the current E2EE room key. Rekey the room from a participant device.');
 	const sender = room.devices.find((device) => device.deviceId === envelope.senderDeviceId);
 	if (!sender) throw new Error('The E2EE room-key sender device is no longer available for verification.');
-	await pinDevice(account, sender, true);
+	if (trusts || pinnedDeviceKeys(account, sender.userId, sender.deviceId)) await pinDevice(account, sender, true);
 	const unsigned = { ...envelope } as WrappedRoomKey;
 	const signature = unsigned.signature;
 	delete (unsigned as any).signature;
@@ -1018,8 +1023,9 @@ async function setRoom(account: string, channelId: string, rekey: boolean, allow
 		})
 	}));
 	await cacheRoomKey(account, channelId, epoch, roomKey);
-	await openedBefore(epoch, account, channelId);
 	stillAt(account);
+	const tried = new Set<number>();
+	for (let old; (old = openedBefore(epoch, account, channelId, tried)); stillAt(account)) await old;
 	// It is on. That stays known here, whatever becomes of the last question, or of one from before.
 	newest.set(roomStatusStorageKey(channelId), ++questions);
 	cacheRoomStatus(channelId, {

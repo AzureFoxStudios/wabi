@@ -379,14 +379,16 @@ test('an AI account in the chat had no key before and gets none now, and nobody 
 for (const way of ['the server forgets it, and another device starts again', 'another device updates the key', 'this device updates the key'] as const) {
 	test(`a key that no message has needed here yet is not lost when the next one comes: ${way}`, async () => {
 		const { anna, ben } = await anEncryptedChat();
-		await signsIn(await open(ANNA));
-		const unopened = await writes(anna, 'for later');
+		const phone = await open(ANNA);
+		await signsIn(phone);
+		const unopened = await writes(phone, 'for later');
 		await at(ben).getE2eeRoomStatus(CHANNEL);
 		const keys = () => [...ben.store.keys()].filter((key) => key.includes('e2ee-room-key')).length;
 		expect(keys()).toBe(1);
 		if (way.startsWith('the server')) {
 			forgets();
-			await signsIn(ben);
+			// Whoever wrote it has to be there again too: what nobody knows cannot be checked.
+			for (const browser of [ben, phone]) await signsIn(browser);
 		} else await signsIn(await open(ANNA));
 		const next = await writes(way.startsWith('this') ? ben : anna, 'with the next one');
 		await at(ben).getE2eeRoomStatus(CHANNEL);
@@ -394,6 +396,75 @@ for (const way of ['the server forgets it, and another device starts again', 'an
 		expect(keys()).toBe(3);
 	});
 }
+
+test('keeping a key asks the server for nothing, and the device that made it is not known by that', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	const has = (browser: Browser, part: string) => [...browser.store.keys()].filter((key) => key.includes(part));
+	const known = has(ben, 'e2ee-pin');
+	const phone = await open(ANNA);
+	await signsIn(phone);
+	const fromThePhone = await writes(phone, 'from the phone');
+	await at(ben).getE2eeRoomStatus(CHANNEL);
+	await signsIn(await open(ANNA));
+	await writes(anna, 'the next one');
+	await at(ben).getE2eeRoomStatus(CHANNEL);
+	expect(has(ben, 'e2ee-pin')).toEqual(known);
+	// So a key update from here still asks about it. Only a message that is read makes its sender known, as ever.
+	await signsIn(await open(BEN));
+	const { deviceId } = JSON.parse(phone.store.get(has(phone, 'e2ee-device')[0])!);
+	const asks = await at(ben).rekeyE2eeRoom(CHANNEL, false).catch((error) => error);
+	expect(asks.devices.map((device: Device) => device.deviceId)).toContain(deviceId);
+	await everybodyReads([ben], [fromThePhone]);
+	expect(has(ben, 'e2ee-pin')).toHaveLength(known.length + 1);
+
+	// The list that is written down here has this device as removed: then its key stays shut, and nobody signs in for that.
+	await signsIn(await open(ANNA));
+	await writes(anna, 'and one more');
+	await at(ben).getE2eeRoomStatus(CHANNEL);
+	const [place] = has(ben, 'e2ee-room-status'), written = JSON.parse(ben.store.get(place)!);
+	for (const device of written.devices) if (device.userId === BEN) device.revokedAt = 'yesterday';
+	ben.store.set(place, JSON.stringify(written));
+	await signsIn(await open(ANNA));
+	await writes(anna, 'the last one');
+	later();
+	let asked = 0;
+	between = (path) => { if (path === '/devices') asked += 1; };
+	await at(ben).getE2eeRoomStatus(CHANNEL);
+	expect(asked).toBe(0);
+});
+
+test('the newest answer is still busy with one key when the answer before it brings another: none is lost', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	const messages: Message[] = [], answers: Response[] = [];
+	for (const words of ['the first new key', 'the second', 'the third']) {
+		await signsIn(await open(ANNA));
+		messages.push(await writes(anna, words));
+		answers.push(Response.json(statusFor(BEN)));
+	}
+	const arrives: Array<(answer: Response) => void> = [], questions: Array<Promise<unknown>> = [];
+	between = (path) => path === 'status' ? new Promise((resolve) => { arrives.push(resolve); }) : null;
+	const until = async (good: () => boolean) => { while (!good()) await new Promise((done) => setTimeout(done, 0)); };
+	const asks = async () => { questions.push(at(ben).getE2eeRoomStatus(CHANNEL)); await until(() => arrives.length === questions.length); };
+	await asks();
+	arrives[0](answers[0]);
+	await questions[0];
+	await asks();
+	await asks();
+	const { subtle } = crypto, { verify } = subtle;
+	let busy = false, goes = () => {};
+	const free = new Promise<void>((done) => { goes = done; });
+	subtle.verify = async (...args: Parameters<typeof verify>) => { if (!busy) { busy = true; await free; } return verify.apply(subtle, args); };
+	try {
+		arrives[2](answers[2]);
+		await until(() => busy);
+		arrives[1](answers[1]);
+		await questions[1];
+		goes();
+		await questions[2];
+	} finally { subtle.verify = verify; }
+	between = () => null;
+	await everybodyReads([ben], messages);
+});
 
 test('an old message opens with what this device remembers: the key that came with the last answer, and the device that wrote it', async () => {
 	const { anna, ben } = await anEncryptedChat();
