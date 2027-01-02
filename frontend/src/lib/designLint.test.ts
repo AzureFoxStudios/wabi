@@ -28,7 +28,9 @@ type Rule = keyof typeof RULES;
 // Debt carried in from before the contract (counts at the commit that added this test). The
 // projector letterbox in slides.css / present.css is deliberately black, and the W key's blank screen
 // there is deliberately white (the counterpart of B): they are the room around the slide, not app chrome.
+// So is the black around a video in full screen (WatchView.css).
 const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
+	'lib/components/WatchView.css': { named: 1 },
 	'lib/components/WhiteboardCanvas.css': { hex: 2 },
 	'lib/components/readerCode.css': { hex: 20, systemUi: 2 },
 	'lib/workspaces/present/present.css': { named: 2 },

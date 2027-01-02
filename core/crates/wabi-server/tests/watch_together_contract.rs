@@ -221,7 +221,7 @@ async fn the_starter_or_a_vote_controls_it() {
     let asked = join(&mut admin, &w.text).await;
     assert_eq!(asked["vote"]["yes"], 1, "an answer to an older question doesn't count: {asked}");
     owen.emit("watch-vote", json!({ "channelId": w.text, "vote": voting["vote"]["id"], "yes": true })).await;
-    let on = state_where(&mut mira, "more than half said yes", |state| state["playing"] == true).await;
+    let on = state_where(&mut mira, "more than half said yes", |state| state["control"] == "vote" && state["playing"] == true).await;
     assert!(on["vote"].is_null() && on["positionSec"] == 3.0, "{on}");
 }
 

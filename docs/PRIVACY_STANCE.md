@@ -149,8 +149,10 @@ verified; pending; still checking; or the server did not answer). A DM this devi
 uses its last stored status while the server is asked again.
 
 Still not covered: custom emoji and emotes served by this Wabi server render as before; a long
-message opened in the Reader stays in this device's local storage; the YouTube watch-queue embed,
-which only exists in shared channels, loads YouTube's player script as before. In the embedded
+message opened in the Reader stays in this device's local storage. Watch together exists only in
+text and voice channels: YouTube's player script and its player load after a person pressed Join or
+Start, and the browser of whoever added a link asks YouTube for its title. The server knows who
+watches what while somebody watches and stores nothing of it. In the embedded
 build the app page is served with `Referrer-Policy: no-referrer`, so media requests carry no
 referrer; a development server or another host of the frontend may use the browser default.
 Defence in depth that needs the server (a `media-src` Content Security Policy, refusing HLS

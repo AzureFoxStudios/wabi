@@ -2,9 +2,9 @@
 kind: new
 area: Watch
 picture: watch-together.webp
-picture-text: Watch, with the video and the queue
+picture-text: Five people watch a video in a channel, with two more waiting beside it
 ---
-A channel has Watch, next to Calls. Everybody who joins sees the same YouTube video at the same second. A link in the chat can start it or add it to the queue. Nothing is asked of YouTube until someone joins.
+Watch YouTube together: open **Watch** in a channel, paste a link, and everybody who joins sees the same second. Anybody can pause, jump or add the next one, or you let one person do it, or a vote. It also fits beside the chat, so you can talk while it runs. YouTube hears of you only after you press Start or Join.
 
 ## Hosts
-Watch lives only while people are watching. A restart clears it. Private chats do not offer it.
+Nothing of it is stored, so a restart ends what is running. Private chats don't have it. The desktop app can't show the video inside Wabi and opens it in the browser.

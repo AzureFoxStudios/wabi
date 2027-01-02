@@ -3,11 +3,13 @@
 // everybody, whatever happens to a line or a player, and who may do what. How it looks, and where it
 // shows, is in watch-look-browser-smoke.mjs.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { linkTo } from './made-up-youtube.mjs';
 import { goTo, inParts, together, until, wait, watcher } from './watch-page.mjs';
 
+const spanish = JSON.parse(readFileSync(new URL('../src/lib/i18n/locales/es.json', import.meta.url), 'utf8'));
 const app = await startApp(chromium);
 const { part, allRight } = inParts(app);
 /** A room of its own per part: nothing of the last one is left in it. */
@@ -269,11 +271,15 @@ try {
 		await starts(mira, id, 'nightwalk01');
 		await joins(owen, id);
 		await until('two people', async () => (await peopleIn(mira)) === 2);
+		// In the panel, which stays when the channel goes.
+		await owen.button('Beside the chat').click();
+		await until('it plays beside the chat', async () => (await owen.page.locator('.right-panel iframe').count()) === 1);
 		const gate = await app.api(`/server-center/channel-gates/${id}`, { token: people.mira.token, method: 'PUT', body: { minRole: 'moderator' } });
 		assert.equal(gate.status, 200, JSON.stringify(gate.body));
 		await until('no player any more', async () => (await owen.frames()) === 0, 5_000);
 		await until('one person', async () => (await peopleIn(mira)) === 1, 5_000);
 		assert.equal(await mira.state(), 1);
+		await owen.page.locator('.stub[data-panel-id="watch"]').click();
 	});
 
 	await part('12 by vote, and by one person', async () => {
@@ -321,8 +327,7 @@ try {
 		await field.press('Enter');
 		const said = owen.view.locator('.watch-word--wrong');
 		await said.waitFor();
-		const spanish = await owen.page.evaluate(async () => (await fetch('/src/lib/i18n/locales/es.json?raw')).text());
-		assert.ok(spanish.includes(await said.innerText()), `Spanish, not: ${await said.innerText()}`);
+		assert.equal(await said.innerText(), spanish.watch.err_already);
 		await until('it goes away', async () => !(await said.count()), 9_000);
 		assert.equal(await mira.view.locator('.watch-word--wrong').count(), 0, 'nobody else hears of it');
 		await app.setLanguage(owen.page, 'en');

@@ -6,6 +6,7 @@
 // `stop(part, name, way, after)` goes the way, takes the picture and goes on, also when the way is blocked.
 // `stop.list(part, name, way)` gives back the names the way found, or none and a picture of where it was blocked.
 import { AiAppClient } from '../ai-app-client.mjs';
+import { linkTo, madeUpYouTube } from '../made-up-youtube.mjs';
 import { runInPage } from '../smoke-shell.mjs';
 
 /** The first opening of a screen compiles it. */
@@ -337,6 +338,13 @@ async function workScreens({ page, open, stop, phone }) {
 	await stop('Work screens', 'Notes', async () => { await open.workspace('Notes'); if (!phone) await page.locator('.note-row').first().click(); });
 	// These two show what belongs to the room one comes from.
 	await stop('Work screens', 'Whiteboard', async () => { await open.project('Board'); await open.workspace('Whiteboard'); });
+	await stop('Work screens', 'Watch', async () => { await open.room('game-night'); await open.workspace('Watch'); });
+	await stop('Work screens', 'Watch, with a video', async () => {
+		await madeUpYouTube(page.context());
+		await page.getByPlaceholder('Paste a YouTube link').fill(linkTo('nightwalk01'));
+		await page.getByRole('button', named('Start')).click();
+		await page.locator('.watch-video iframe').waitFor(FIRST);
+	});
 	await stop('Work screens', 'Media', async () => { await open.room('sketches'); await open.workspace('Media'); });
 	await stop('Work screens', '3D viewer', async () => {
 		await open.workspace('3D viewer');

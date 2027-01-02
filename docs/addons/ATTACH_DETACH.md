@@ -82,7 +82,7 @@ Bundled frontend modules live behind a **static allowlist**
 (`frontend/src/lib/addonInventory.ts`, `BUNDLED_FRONTEND_IDS`, plus the
 `components/plugins/*.svelte` glob) and are never remote-imported. Detaching one
 means removing it from the allowlist and rebuilding the frontend — there is no
-runtime unload. Client-only entries (youtube-sync, spotify-sync,
+runtime unload. Client-only entries (spotify-sync,
 translator-assist) are always reported as available; backend-backed entries
 (steam) follow the server inventory.
 

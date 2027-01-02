@@ -93,7 +93,7 @@
 .watch-box:fullscreen .watch-video {
 	width: min(100vw, calc((100vh - 6rem) * 16 / 9));
 	margin: auto;
-	background: black;
+	background: inherit;
 }
 .watch-box:fullscreen > :not(.watch-video) {
 	background: var(--w-bg);

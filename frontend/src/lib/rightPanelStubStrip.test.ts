@@ -327,7 +327,7 @@ describe('companion manifests (§7.22, §9.4, §9.6)', () => {
 		const own = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.ownsToolbar).map((panel) => panel.id).sort();
 		expect(own).toEqual(['activity', 'dms', 'forum', 'notes', 'users', 'wiki']);
 		const stage = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.opensInStage).map((panel) => panel.id).sort();
-		expect(stage).toEqual(['activity', 'dms', 'forum', 'notes', 'wiki']);
+		expect(stage).toEqual(['activity', 'dms', 'forum', 'notes', 'watch', 'wiki']);
 	});
 
 	test('panel glyph names resolve to the registry or the panel vocabulary', () => {

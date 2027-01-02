@@ -26,7 +26,7 @@ of Wabi.
 | STEP/IGES reader and its WebAssembly, `@sunbox/occt-import-js` 0.0.28 | `occtCad.worker.ts` | In Wabi, unchanged |
 | Sample model | `ModelViewportTab.svelte` | In Wabi, `static/sample-model.glb` |
 | Parts of a glTF file that name another site | the 3D engine | Refused |
-| **YouTube's remote control (`iframe_api`)** | `YouTubeWatchEmbed.svelte`, the shared queue | **Left: still a program of YouTube in the page**, loaded when somebody opens the queue. See the question below. The desktop app does not load it |
+| **YouTube's remote control (`iframe_api`)** | `watchPlayer.ts`, Watch together (until January 2027 `YouTubeWatchEmbed.svelte`) | **Left: still a program of YouTube in the page**, loaded only after somebody pressed Join or Start. See the question below. The desktop app does not load it |
 | Cloudflare's visitor counter | `Caddyfile.tunnel`, `Caddyfile.tunnel-edge` | Left. Wabi does not load it; Cloudflare adds it for an operator who switched it on there |
 | Letters on the map | `MapVectorStage.svelte` | Left. They are map data from OpenFreeMap, like the map itself, not program code |
 | Players and pages in a frame: YouTube, Spotify, Sketchfab, OpenStreetMap | several | Not part of this. A frame cannot read Wabi |
