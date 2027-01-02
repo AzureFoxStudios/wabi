@@ -126,8 +126,8 @@ What still weighs the most: the Svelte and SvelteKit runtime, the reader for plu
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app, an invitation and pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
-- `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app, an invitation and pages of their own. The app's limit went from 720 to 620 kB with its words on 2 January 2027. It fails when a text is in no part, when the app says one that only comes later, and when an `import()` of a screen does not wait for its words. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
+- `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update. It also holds the second part of the words back, and loses it, while it opens the message menu, the search and the settings.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.
 
@@ -154,6 +154,28 @@ The files of the app are asked for again until they are here, those of the start
 - Three times at most, because a mistake in a file looks the same as a lost one. Then the page says that a part of it got lost, and "Try again" loads it. The count is kept in the session storage; where a browser blocks that, the page does not load itself again, it only says so.
 - An invitation, the opening page and the start right after joining do the same, with their own words: the invitation is in the address, and nothing is typed yet. Screens that are opened later are as they were.
 - `first-visit-browser-smoke.mjs` loses one file of each kind, and lets one stay away.
+
+## The words of a screen come with the screen (2 January 2027)
+
+After signing in the app loaded 714 kB, and 170 of them were texts: every text of every screen, in a language file of its own. The app itself says about a quarter of them. So the build cuts each language in two.
+
+| | before | now |
+|---|---|---|
+| What the app loads after the sign-in page, packed with brotli | 714 kB | 574 kB |
+| …of that, English texts | 170.6 kB | 29.4 kB |
+| One bar of signal: from "Sign in" to the message field | 98.1 and 95.6 s | 76.8 and 80.9 s |
+| …from opening the address to the message field | 151.0 and 142.9 s | 127.1 and 134.6 s |
+| …settings, pressed the moment the message field is there | open after 24 s | open after 37 s |
+
+Two runs each on the line described above (100 kbit/s down, 50 up, 600 ms there and back, one packet in a hundred lost), a computer's width, with name and password typed in no time. The last row is the price: whoever goes straight to another screen waits for its words, then. Counted from opening the address it is the same as before (174.7 and 166.5 s, now 164.7 and 171.9 s), and a quarter of a minute later the words are there.
+
+- `appMessages()` in `scripts/first-visit-build.ts` reads which texts the finished files of the app name (`scripts/text-keys.mjs`). Those are `src/lib/i18n/app/<language>.ts`, all others `src/lib/i18n/later/<language>.ts`. Nobody keeps a list: a new text in the app lands in the first part by itself.
+- Every `import()` of a file that says a text of the second part waits for that part too. So a screen opens with its words or not yet, never with the names of texts. That is 96 of 404 such imports; the others wait for nothing.
+- Nothing that opens in the first seconds needs the second part, on a wide screen and on a phone. It is fetched five seconds after the app has connected, so that the messages come first; a screen that is opened sooner asks for it at once. The offline copy takes it right after the files of the app.
+- When it gets lost, the screen says that it could not be loaded, as with any other lost file, and the next press asks again.
+- Changing the language fetches both parts of the new one. When they do not arrive, the language on the screen stays.
+- The texts for the sign-in page, for an invitation and for the opening page are in neither part: they come with those pages (`src/lib/i18n/door/sections.ts`).
+- A text whose name is put together from a variable alone (`$_(name)`) is found where the names stand written out. A name that comes from the server cannot be found: write such names out in the file that shows them.
 
 ## Chosen without asking
 
