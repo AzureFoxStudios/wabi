@@ -157,7 +157,9 @@ it, and when the new tables are at that change, every saved row is looked for in
 
 - It is there and says the same. Fields count, not bytes: older versions wrote some rows
   differently.
-- It is not there, and a change in the log removed it. Nothing is said about that.
+- It is not there, and a change in the log removed it. Nothing is said about that. (A change
+  that made the row again later, and then vanished whole out of the middle of both the index and
+  the events, would look the same. No power cut, full disk or backup that was put back does that.)
 - It is there and says something else. The log is right, and the server says so at every start.
 - It is not there, and no change removed it. So this is not the whole log, whatever its index
   says. The saved tables are used as below, and the server says so at every start.
