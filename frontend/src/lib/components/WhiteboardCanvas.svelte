@@ -212,7 +212,7 @@
 		}
 		if (showGrid) renderPaperPattern(baseCtx, vp, canvasWidth, canvasHeight, paperPattern, paperColor === '#172326', { spacing: paperSpacing, color: paperGuideColor, opacity: paperGuideOpacity });
 		const currentLayers = get(layers);
-		const look = flowLook(els, paper, flow.shown);
+		const look = flowLook(els, paperUnder(), flow.shown);
 		if (currentLayers.length > 0) {
 			sharp = renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, look, vp.zoom !== drawnZoom);
 			drawnZoom = vp.zoom;
@@ -278,6 +278,14 @@
 		}
 	}
 
+	/** What the signs of a flow map lie on. Where the background was cleared, the app shows through. */
+	function paperUnder(): string {
+		const own = paperColor || get(boardStore).canvasBgColor;
+		if (own) return own;
+		const behind = getComputedStyle(containerEl.closest('.whiteboard-shell') ?? containerEl).backgroundColor;
+		return /, 0\)$/.test(behind) ? '' : behind;
+	}
+
 	/** What is not part of the board: dots on their way, hints, the handles that pull out a link. */
 	function renderFlowOverlay(ctx: CanvasRenderingContext2D, els: BoardElement[], sel: Set<string>, vp: { x: number; y: number; zoom: number }): void {
 		if (!els.some(isFlowNode)) return;
@@ -287,12 +295,12 @@
 		ctx.save();
 		ctx.scale(vp.zoom, vp.zoom);
 		ctx.translate(-vp.x, -vp.y);
-		const look = flowLook(els, paper, flow.shown);
+		const look = flowLook(els, paperUnder(), flow.shown);
 		for (const link of links) if (sel.has(link.id)) drawFlowLinkSelected(ctx, link);
 		for (const el of nodes) if (sel.has(el.id) && !el.rotation) drawFlowWords(ctx, el, look);
 		if (flow.flight && !still) {
 			const along = (performance.now() - flow.flight.at) / FLOW_TRAVEL_MS;
-			drawFlowDots(ctx, links, flow.flight.moved, flowThings(links, nodes), along, paper);
+			drawFlowDots(ctx, links, flow.flight.moved, flowThings(links, nodes), along, look.paper);
 		}
 		if (links.length) {
 			const nowhere = leadsNowhere(readFlowMap(els));
@@ -312,8 +320,7 @@
 	// The numbers are in the drawing of the layer, the dots are above it.
 	$: flow.shown, requestRender();
 	$: flow.flight, still, readOnly, $activeTool, $_, requestOverlayRender();
-	$: paper = paperColor || $boardStore.canvasBgColor || '#ffffff';
-	$: paper, requestRender();
+	$: paperColor, $boardStore.canvasBgColor, requestRender();
 	$: setFlowMostWords((n) => $_('flow.at_most', { values: { n: String(n) } })), requestRender();
 	$: setFlowNames({ source: $_('wb.flow_source'), store: $_('wb.flow_store'), step: $_('wb.flow_step'), exit: $_('wb.flow_exit'), goal: $_('wb.flow_goal') });
 
