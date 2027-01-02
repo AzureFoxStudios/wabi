@@ -75,7 +75,7 @@ pub(crate) fn validate(fields: &mut ProjectTaskFields) -> Result<()> {
             "Task title must be 1–200 characters".into(),
         ));
     }
-    if fields.description.chars().count() > 16_000 {
+    if fields.description.as_ref().is_some_and(|text| text.chars().count() > 16_000) {
         return Err(AppError::BadRequest("Task description is too long".into()));
     }
     if !matches!(
@@ -322,22 +322,38 @@ pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
     }
 }
 
-/// The newest `updatedAtMicros` among the cards a page has already.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Since {
+struct Listed {
+    /// The newest `updatedAtMicros` among the cards a page has already.
     changed_since: Option<i64>,
+    /// `open`: a finished card comes without its long texts (`without_texts`).
+    texts: Option<String>,
+}
+
+/// What a board shows of a finished card. Nearly all the text of a big Project is in those, and nobody
+/// reads it there: whoever opens the card, copies it or searches gets it then. The texts are left out,
+/// not cut, and `short` says so, so that no page takes what it has for the whole card and saves it.
+fn without_texts(card: &mut Value) {
+    let Some(card) = card.as_object_mut() else { return };
+    if !matches!(card["status"].as_str(), Some("done" | "scrapped" | "archived")) && card["isArchived"] != true { return }
+    let (text, _notes, steps) = (card.remove("description"), card.remove("notes"), card.remove("checklist"));
+    let text = text.as_ref().and_then(Value::as_str).unwrap_or_default();
+    // One line of it stands on the card.
+    let start: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let steps = steps.as_ref().and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    card.insert("short".into(), json!({ "start": start, "steps": steps.len(), "ticked": steps.iter().filter(|step| step["done"] == true).count() }));
 }
 
 async fn list_tasks(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
-    Query(query): Query<Since>,
+    Query(query): Query<Listed>,
 ) -> Result<Json<Value>> {
     match query.changed_since {
         Some(since) => changed_tasks(&state, &auth, &channel_id, since).await,
-        None => all_tasks(&state, &auth, &channel_id).await,
+        None => all_tasks(&state, &auth, &channel_id, query.texts.as_deref() != Some("open")).await,
     }
     .map(Json)
 }
@@ -353,7 +369,7 @@ pub(super) async fn admit_reader<'a>(
     Ok((membership, authorization))
 }
 
-pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Value> {
+pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &str, with_texts: bool) -> Result<Value> {
     let _admitted = admit_reader(state, auth, channel_id).await?;
     let tasks = state.wdb.list_project_tasks(channel_id)?;
     let links = super::project_briefing::Links::of(&tasks);
@@ -363,6 +379,7 @@ pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &st
     Ok(json!({ "tasks": tasks.iter().map(|task| {
         let mut value = task_json(task.clone(), auth.is_bot);
         links.add_to(&mut value, task);
+        if !with_texts { without_texts(&mut value); }
         value
     }).collect::<Vec<_>>() }))
 }
@@ -600,7 +617,7 @@ pub(crate) async fn claim_task_internal(
     }
     let fields = ProjectTaskFields {
         title: task.title.clone(),
-        description: task.description.clone(),
+        description: None,
         status: "in_progress".into(),
         priority: task.priority.clone(),
         due_date_millis: task.due_date_millis,

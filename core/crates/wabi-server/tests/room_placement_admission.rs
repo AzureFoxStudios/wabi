@@ -1191,7 +1191,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     let task_fields = ProjectTaskFields {
         notes: None, checklist: None, related_task_ids: None, human_estimate_minutes: Default::default(), blocked_reason: Default::default(), decision: Default::default(), waits_on_task_ids: None,
         title: "Task".into(),
-        description: String::new(),
+        description: None,
         status: "todo".into(),
         priority: "normal".into(),
         due_date_millis: None,

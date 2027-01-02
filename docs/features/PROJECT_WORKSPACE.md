@@ -16,12 +16,13 @@ For an authorized Planning or Lore channel `CHANNEL_ID`:
 | --- | --- | --- |
 | List cards, including archived records | `GET /api/projects/CHANNEL_ID/tasks` | none |
 | Only the cards that changed since the newest change you have | `GET /api/projects/CHANNEL_ID/tasks?changedSince=UPDATED_AT_MICROS` | none; answers `{ onlyChanged: true, tasks, revisions }`, where `revisions` is the sum of the revisions of all cards. If yours do not add up to it, read the whole list |
+| List cards, the finished ones without their long texts | `GET /api/projects/CHANNEL_ID/tasks?texts=open` | none; a card that is done, scrapped or archived comes without `description`, `notes` and `checklist`, and says so: `short: { start, steps, ticked }` is the first line of its description and how far its checklist was. Read the card itself for the rest |
 | List current project members for the assignee picker | `GET /api/projects/CHANNEL_ID/members` | none |
 | Claim an unassigned unfinished card | `POST /api/projects/CHANNEL_ID/tasks/TASK_ID/claim` | `expectedRevision`; actor comes from authentication |
 | Human revision history / estimate burndown | `GET /api/projects/CHANNEL_ID/history` | none; forbidden for bots |
 | Read one card | `GET /api/projects/CHANNEL_ID/tasks/TASK_ID` | none |
 | Create card | `POST /api/projects/CHANNEL_ID/tasks` | `operationId` UUID, `title`, `description`, `status`, `priority`, optional `dueDateMillis`, `assigneeUserId`, `notes`, `checklist`, `relatedTaskIds`; humans may set `humanEstimateMinutes` (null clears it) |
-| Replace/edit/archive card | `PUT /api/projects/CHANNEL_ID/tasks/TASK_ID` | `expectedRevision` plus the full editable fields; status `archived` archives |
+| Replace/edit/archive card | `PUT /api/projects/CHANNEL_ID/tasks/TASK_ID` | `expectedRevision`, `title`, `status`, `priority`, `dueDateMillis` and `assigneeUserId`, and of the rest what changes: a field that is left out (`description`, `notes`, `checklist`, …) stays as it was; status `archived` archives |
 
 Statuses: `ideas`, `todo`, `in_progress`, `done`, `scrapped`, `archived`. Priorities: `low`, `medium`, `high`, `urgent`. A repeated create with the same `operationId` and unchanged original fields returns the existing card; a conflicting reuse returns 409. An edit requires the card's current revision. Assignments must name a current channel member. These endpoints use the normal channel access and server-rule checks, including for bots; IDs alone grant no access.
 
