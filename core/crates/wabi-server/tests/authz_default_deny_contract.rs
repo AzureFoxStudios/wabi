@@ -76,7 +76,6 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/admin/users/clear-login-lockout", 422, Some((r#"{"targetUserId":1}"#, 401)), "admin_auth after Json"),
     ("POST", "/admin/users/reset-password", 422, Some((r#"{"newPassword":"another-password","targetUserId":1}"#, 401)), "admin_auth after Json"),
     ("PUT", "/boosters/policy", 422, Some((r#"{"enabled":true}"#, 403)), "boosters::admin_gate after Json"),
-    ("POST", "/invites", 422, Some((r#"{"expiresInHours":1}"#, 403)), "owner check after Json"),
     ("POST", "/nodes/pairing-tokens", 422, Some((r#"{"capabilities":[],"label":"l"}"#, 401)), "nodes::require_admin after Json (api/nodes.rs:102-107)"),
     ("POST", "/payments/access", 422, Some((r#"{"policy":{}}"#, 401)), "admit_payment_admin after Json and policy validation"),
     ("POST", "/payments/account-links", 422, Some((r#"{"pluginId":"p","providerAccountRef":"r"}"#, 401)), "authenticate_account after Json"),

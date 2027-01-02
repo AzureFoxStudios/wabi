@@ -5,7 +5,6 @@
 
 import { aiListChanged } from './aiListNews';
 import { awayForUpdate, setDowntime } from './downtime';
-import { isGuestAccount } from './guestAccount';
 import { guestPlace, placeIsKept, readGuestPlace } from './guestPlace';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
@@ -1561,7 +1560,8 @@ export class SocketManager {
 			users.update((current) => current.filter((user) => user.id !== payload.id));
 			serverMembers.update((current) => current.map((user) =>
 				// A guest who left stays as a name on what they wrote, and out of the lists of people.
-				user.id === payload.id ? { ...user, status: 'offline', ...(isGuestAccount(user) && { nameOnly: true }) } : user
+				// Not isGuestAccount: that file brings words along, and the sign-in page loads this one.
+				user.id === payload.id ? { ...user, status: 'offline', ...((user.highestRole === 'guest' || user.isRegistered === false) && { nameOnly: true }) } : user
 			));
 		});
 

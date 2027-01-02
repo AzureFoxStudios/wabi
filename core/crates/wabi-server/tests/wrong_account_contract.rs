@@ -158,6 +158,7 @@ const ROUTES: &[Line] = &[
 const FENCED: &[&str] = &["/admin/", "/server-center/", "/nodes", "/invites", "/jobs"];
 const NOT_STAFF: &[(&str, &str, &str)] = &[
     ("PUT", "/admin/service-access", "needs a revision read before; tests/service_access_contract.rs"),
+    ("POST", "/invites/look", "whoever holds the link, before they have an account; tests/invitations_contract.rs"),
     ("POST", "/nodes/join", "a helper with a pairing code"),
     ("POST", "/nodes/{node_id}/heartbeat", "a helper with its own secret"),
     ("POST", "/nodes/{node_id}/media-advertisement", "a helper with its own secret; tests/helper_resource_security_contract.rs"),

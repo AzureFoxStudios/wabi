@@ -41,8 +41,10 @@ pub fn shared_connected_users() -> ConnectedUsers {
 }
 
 /// Who is connected, as others may know it: whoever is Invisible is not among them.
-pub(crate) async fn people_here() -> HashSet<i64> {
-    shared_connected_users().read().await.values()
+pub(crate) async fn people_here(app: &AppState) -> HashSet<i64> {
+    let Some(state) = live_state(app) else { return HashSet::new(); };
+    let connected = state.connected_users.read().await;
+    connected.values()
         .filter(|user| user.presence != UserPresence::Invisible).filter_map(|user| user.db_user_id).collect()
 }
 

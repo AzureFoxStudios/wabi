@@ -43,6 +43,16 @@
       "reason": "An example of an address in a home network, which the check maps to 127.0.0.1: a browser behaves differently there than on localhost. No real host."
     },
     {
+      "path": "frontend/scripts/guest-place-browser-smoke.mjs",
+      "values": ["192.168.77.7"],
+      "reason": "The made-up home address of an invitation in this check. No real host."
+    },
+    {
+      "path": "frontend/scripts/invitations-browser-smoke.mjs",
+      "values": ["192.168.77.7"],
+      "reason": "A made-up home address that the browser of this check resolves to the machine itself. No real host."
+    },
+    {
       "path": "frontend/scripts/opening-page-browser-smoke.mjs",
       "values": ["192.168.77.7"],
       "reason": "A made-up home address that the browser of this check resolves to the machine itself. No real host."
