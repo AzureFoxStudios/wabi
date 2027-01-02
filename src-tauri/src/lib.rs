@@ -64,6 +64,8 @@ pub fn run() {
             desktop::setup(app)?;
             #[cfg(not(mobile))]
             updater::setup(app.handle())?;
+            #[cfg(not(mobile))]
+            hosting::open_by_itself(app.handle().clone());
 
             // The optional viewer self-test must never open a second native
             // window in a release build or on mobile.
@@ -93,6 +95,7 @@ pub fn run() {
             hosting::host_stop,
             hosting::host_restart,
             hosting::host_sharing,
+            hosting::host_by_itself,
             hosting::host_lan_addresses,
             hosting::host_account,
             hosting::host_invite,
@@ -126,6 +129,8 @@ pub fn run() {
             workspace_export::workspace_export_file,
             tailcat::tailcat_register_key,
             tailcat::tailcat_connect,
+            tailcat::tailcat_visit,
+            tailcat::tailcat_open,
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
             tailcat::tailcat_access_get,

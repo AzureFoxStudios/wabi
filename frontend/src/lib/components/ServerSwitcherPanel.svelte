@@ -31,6 +31,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
+	import { waitsToBeOpened } from '$lib/tunnelDoor';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -964,6 +965,7 @@
 							<div class="switcher-rows">
 								{#each groupMembers(item) as server (server.url)}
 									{@const unread = getServerFollowUnreadCount(server.url)}
+									{@const under = !server.isActive && waitsToBeOpened(server.url) ? $_('switcher.waits') : serverHostLabel(server.url)}
 									<div
 										class="switcher-row"
 										class:active={server.isActive}
@@ -980,7 +982,7 @@
 											type="button"
 											class="switcher-row-main"
 											aria-current={server.isActive ? 'page' : undefined}
-											aria-label={[server.effectiveName, serverHostLabel(server.url), server.isActive ? $_('switcher.current_server') : '', serverUnreadLabel(unread)].filter(Boolean).join(', ')}
+											aria-label={[server.effectiveName, under, server.isActive ? $_('switcher.current_server') : '', serverUnreadLabel(unread)].filter(Boolean).join(', ')}
 											title={getServerTitle(server)}
 											on:click={() => handleServerRowSelect(server)}
 										>
@@ -1003,7 +1005,7 @@
 											</span>
 											<span class="switcher-row-text">
 												<span class="switcher-row-name">{server.effectiveName}</span>
-												<span class="switcher-row-host">{serverHostLabel(server.url)}</span>
+												<span class="switcher-row-host">{under}</span>
 											</span>
 											{#if unread > 0}
 												<span class="w-badge w-badge--sm switcher-row-badge" aria-hidden="true">{serverUnreadBadge(unread)}</span>
