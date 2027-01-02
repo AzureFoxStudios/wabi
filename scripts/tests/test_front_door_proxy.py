@@ -31,6 +31,12 @@ class CaddyfileProxyTest(unittest.TestCase):
         for word in ('X-Forwarded-For', 'trusted_proxies', 'rate_limit', 'includeSubDomains', 'preload'):
             self.assertNotIn(word, code_lines(text))
 
+    def test_caddy_leaves_nosniff_to_wabi(self):
+        # On a refused file it hides the refusal from an app at another address (browser_rules in app_router.rs).
+        # Caddyfile.tunnel and .tunnel-edge still have it: the owner decides when they change.
+        for name in ('Caddyfile.proxy', 'Caddyfile.example'):
+            self.assertNotIn('"nosniff"', code_lines((ROOT / name).read_text()), name)
+
     def test_the_page_policy_is_the_tunnels_without_the_analytics_script(self):
         def policy(name):
             return re.search(r'(?m)^\s*Content-Security-Policy "(.*)"$', (ROOT / name).read_text()).group(1)
