@@ -77,6 +77,7 @@
 		void here; void callId;
 		untrack(() => { if (tiles.length) change((now) => remember(now, tiles, Date.now())); });
 	});
+	const alone = $derived(tiles.length < 2);
 	const filled = $derived(tiles.some(({ id }) => id === memory.filled) ? memory.filled : null);
 
 	const pick = (id: string) => change((now) => applyPick(now, id));
@@ -147,12 +148,13 @@
 	onDestroy(() => clearTimeout(last?.timer));
 
 	function press(id: string, event: MouseEvent) {
-		if (pulled) return; // the end of a pull is no click
+		if (pulled && event.detail) return; // the end of a pull is no click
 		if (moving) { const one = moving; moving = null; trade(one, id); return; }
+		if (alone && !filled) return; // it has the whole room already
 		// Keys and screen readers have no second click to wait for, and a finger has the menu.
 		if (!event.detail || pointer === 'touch') { if (filled) leave(); else pick(id); return; }
 		const { timeStamp: at, clientX: x, clientY: y } = event;
-		if (last && at - last.at < 450 && Math.hypot(x - last.x, y - last.y) < 14) {
+		if (last && at - last.at < 500 && Math.hypot(x - last.x, y - last.y) < 14) {
 			// The second one means the same picture, although somebody else may be under the pointer by now. What the first one did goes back.
 			clearTimeout(last.timer);
 			if (!last.left) fill(last.id, last.picked);
@@ -188,7 +190,7 @@
 	function takeHold(id: string, event: PointerEvent) {
 		pointer = event.pointerType;
 		pulled = false;
-		if (!event.button && pointer !== 'touch' && !filled && tiles.length > 1) pull = { id, x: event.clientX, y: event.clientY, on: event.currentTarget as HTMLElement };
+		if (!event.button && pointer !== 'touch' && !filled && !alone) pull = { id, x: event.clientX, y: event.clientY, on: event.currentTarget as HTMLElement };
 	}
 	function onMove(event: PointerEvent) {
 		if (!pull) return;
@@ -205,10 +207,10 @@
 		const held = carried;
 		pull = null;
 		carried = null;
-		if (!held) return;
-		pulled = true; // the click that belongs to this comes right after it
-		setTimeout(() => (pulled = false));
-		if (event && held.over) trade(held.id, held.over);
+		if (held) pulled = true;
+		if (!event) return; // given up, and the button may still be down
+		if (held?.over) trade(held.id, held.over);
+		setTimeout(() => (pulled = false)); // the click that belongs to this comes before
 	}
 
 	// ---------- keys ----------
@@ -217,7 +219,8 @@
 	function onKey(id: string, event: KeyboardEvent) {
 		if (event.key === 'Enter' && (event.shiftKey || event.repeat)) {
 			event.preventDefault();
-			if (!event.repeat) { if (filled) leave(); else fill(id); }
+			if (event.repeat) return;
+			if (filled) leave(); else if (!alone) fill(id);
 			return;
 		}
 		const way = WAYS[event.key];
@@ -270,7 +273,7 @@
 	}
 
 	function menuOf(tile: ShownTile) {
-		const { id } = tile, alone = tiles.length < 2;
+		const { id } = tile;
 		// A shared screen is on top by itself: picking it changes nothing anybody sees.
 		const already = !memory.picked.length && places.get(id)?.rank === 1 && shown!.tiles.filter(({ rank }) => rank === 1).length === 1;
 		return callThing({
@@ -362,7 +365,7 @@
 				{#if said}<span class="away">{$_(PICTURE_WORDS[said])}</span>
 				{:else if tile.away}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 			</span>
-			{#if at?.rank && memory.picked.includes(tile.id)}<span class="rank" aria-hidden="true">{at.rank}</span>{/if}
+			{#if !alone && at?.rank && memory.picked.includes(tile.id)}<span class="rank" aria-hidden="true">{at.rank}</span>{/if}
 			<span class="corner"><ThingDots thing={menu} always class="w-ibtn w-ibtn--sm" /></span>
 		</div>
 	{/each}

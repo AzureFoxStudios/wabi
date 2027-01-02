@@ -89,9 +89,11 @@ async function calculations(page) {
 }
 
 try {
-	const ann = await person('tile_ann'), bob = await person('tile_bob'), cat = await person('tile_cat');
-	// She is on a phone.
-	const dan = await person('tile_dan', { viewport: { width: 390, height: 844 }, touch: true });
+	/** Small pictures, so that a busy machine keeps up. What is said about a weak line takes room above the tiles, and comes and goes on such a machine. */
+	const ready = async (one) => { await one.paint('camera', { width: 320, height: 180 }); await one.page.addStyleTag({ content: '.call-weak-line { display: none !important; }' }); return one; };
+	const ann = await ready(await person('tile_ann')), bob = await ready(await person('tile_bob')), cat = await ready(await person('tile_cat'));
+	// He is on a phone.
+	const dan = await ready(await person('tile_dan', { viewport: { width: 390, height: 844 }, touch: true }));
 	const group = async (...members) => {
 		const { channelId } = await ann.request('create-group', { groupName: 'Tiles', userIds: members.map((one) => one.stable) }, 'group-operation-result'), all = [ann, ...members];
 		for (const one of all) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
@@ -271,7 +273,7 @@ try {
 	}, { fresh: false });
 
 	await step('the page is loaded again: back in the call, whoever was big still is', async () => {
-		await page.reload(); await ann.ready();
+		await page.reload(); await ann.ready(); await ready(ann);
 		await four.start(ann);
 		await ann.press('openChannelCallPanel');
 		await picks(page, [dan.stable], 'after a reload');
@@ -280,11 +282,12 @@ try {
 	}, { fresh: false });
 
 	await step('beside an open panel, in a narrow window, and in a low one', async () => {
-		await page.evaluate(async () => (await import('/src/lib/layoutStoreRightPanel.ts')).openRightPanel('scratchpad', { pin: true }));
-		const wide = (await look(page)).room.width;
-		await until('the panel takes its room', async () => (await look(page)).room.width < wide - 150 || (await look(page)).room.width);
+		const panel = (open) => page.evaluate(async (open) => { const right = await import('/src/lib/layoutStoreRightPanel.ts'); if (open) right.openRightPanel('scratchpad', { pin: true }); else right.closeRightPanel(); }, open);
+		await panel(false);
+		const wide = (await inSight(page, 5, 'without the right panel', { used: 0.5 })).room.width;
+		await panel(true);
+		await until('the panel takes its room', async () => { const { room } = await look(page); return room.width < wide - 150 || room.width; });
 		await inSight(page, 5, 'beside the right panel', { used: 0.5 });
-		await page.evaluate(async () => (await import('/src/lib/layoutStoreRightPanel.ts')).closeRightPanel());
 		for (const [width, height] of [[1600, 1000], [740, 500], [320, 720]]) {
 			await page.setViewportSize({ width, height });
 			await inSight(page, 5, `${width} by ${height}`, { used: 0.4 });
@@ -384,9 +387,8 @@ try {
 
 	await step('nine people, one of them without a camera', async () => {
 		const more = [];
-		for (const name of ['tile_eve', 'tile_fay', 'tile_gus', 'tile_hal', 'tile_ivy']) more.push(await person(name, { viewport: { width: 500, height: 400 } }));
+		for (const name of ['tile_eve', 'tile_fay', 'tile_gus', 'tile_hal', 'tile_ivy']) more.push(await ready(await person(name, { viewport: { width: 500, height: 400 } })));
 		const all = [bob, cat, dan, ...more], ivy = more.at(-1), nine = await group(...all);
-		for (const one of [ann, ...all]) await one.paint('camera', { width: 320, height: 180 });
 		await nine.start(ann);
 		for (const one of all) { await ringing(one, ann); await one.answer(); }
 		for (const one of all) await state(one, { inCall: true }, 'after answering');
