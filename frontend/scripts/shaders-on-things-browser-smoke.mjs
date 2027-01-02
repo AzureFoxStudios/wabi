@@ -8,8 +8,8 @@ import { chromium } from 'playwright';
 import { ringGlb, vaseObj } from './fixtures/shaders/models.mjs';
 import { pictureRooms } from './picture-rooms.mjs';
 
-const rooms = await pictureRooms(chromium, 'shader-things', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-const { register, call, room, device, open, openRoom, picture, step, tooSmall, errors } = rooms;
+const rooms = await pictureRooms(chromium, 'shader-things', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'], { shaders: true });
+const { register, call, room, device, open, openRoom, picture, step, changes, tooSmall, errors } = rooms;
 const file = async (name) => ({ name, mimeType: '', buffer: await readFile(new URL(`./fixtures/shaders/${name}`, import.meta.url)) });
 const stage = (card, is) => card.locator(`[data-shader-stage="${is}"]`);
 const button = (on, name) => on.getByRole('button', { name, exact: true });
@@ -84,7 +84,7 @@ try {
 		fetched.length = 0;
 		await lay(page, jelly, 'ring.glb');
 		assert.equal(fetched.filter((path) => /\.glb$/.test(path)).length, 1, `its file came once: ${fetched}`);
-		assert.ok(!ball.equals(await canvas(jelly)), 'it looks different');
+		assert.ok(await changes(ball, () => canvas(jelly)), 'it looks different');
 		await picture(page, 'model');
 		await lay(page, jelly, 'vase.obj');
 		await picture(page, 'room-model');
@@ -98,12 +98,11 @@ try {
 		await page.mouse.move(at.x + at.width / 2 + 90, at.y + at.height / 2 + 20, { steps: 5 });
 		await page.mouse.up();
 		await page.waitForTimeout(300);
+		assert.ok(await changes(before, () => canvas(jelly)), 'the mouse turned it');
 		const dragged = await rests(page, jelly);
-		assert.ok(!before.equals(dragged), 'the mouse turned it');
 		await jelly.locator('.stage').focus();
 		await page.keyboard.press('ArrowLeft');
-		await page.waitForTimeout(300);
-		assert.ok(!dragged.equals(await rests(page, jelly)), 'the arrow turned it');
+		assert.ok(await changes(dragged, () => canvas(jelly)), 'the arrow turned it');
 	});
 	await step('a flat file goes onto a cube and back', async () => {
 		await post(page, [await file('water.gdshader')]);
@@ -124,8 +123,7 @@ try {
 		const near = await canvas(big), at = await big.locator('.stage').boundingBox();
 		await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
 		await page.mouse.wheel(0, -400);
-		await page.waitForTimeout(500);
-		assert.ok(!near.equals(await canvas(big)), 'the wheel brings it nearer');
+		assert.ok(await changes(near, () => canvas(big)), 'the wheel brings it nearer');
 		await picture(page, 'big');
 		await page.keyboard.press('Escape');
 		await big.waitFor({ state: 'detached' });

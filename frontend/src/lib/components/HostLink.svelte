@@ -2,17 +2,27 @@
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import Icon from './ui/Icon.svelte';
-	import { canUseDesktopHosting } from '$lib/desktopHosting';
+	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
+	/** As a button it says what it is good for: making a place, as long as there is none here. */
+	let { button = false }: { button?: boolean } = $props();
 	let available = $state(false);
+	let hasOne = $state(false);
 	onMount(() => {
 		let active = true;
-		void canUseDesktopHosting().then(value => { if (active) available = value; });
+		void canUseDesktopHosting().then(async value => {
+			if (value && button) hasOne = await hostCommand<HostStatus>('host_status').then(host => !!host?.hasCommunity, () => false);
+			if (active) available = value;
+		});
 		return () => { active = false; };
 	});
 </script>
 
 {#if available}
-	<a href="/host" class="hosting-link">{$_('desktop.host_link')}<Icon name="chevRight" size={14} /></a>
+	{#if button}
+		<a href="/host" class="w-btn"><Icon name={hasOne ? 'server' : 'plus'} size={16} />{$_(hasOne ? 'desktop.my_places' : 'desktop.make_place')}</a>
+	{:else}
+		<a href="/host" class="hosting-link">{$_('desktop.host_link')}<Icon name="chevRight" size={14} /></a>
+	{/if}
 {/if}
 
 <style>

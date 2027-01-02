@@ -23,7 +23,6 @@
 	import { inkLogo } from '$lib/actions/inkLogo';
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
-	import { brandConfig } from '$lib/branding';
 	import { parseInvitation } from '$lib/hostInvites';
 	import { serverMeantBy } from '$lib/serverAddress';
 	import { normalizeServerUrl, schemeFor } from '$lib/serverUrl';
@@ -60,6 +59,8 @@
 
 	export let mobile = false;
 	export let dockSide: 'left' | 'right' = 'left';
+	/** How often somebody asked to join or create: each time that part stands on top, ready to type in. */
+	export let joinOrCreate = 0;
 
 	type MobileMoveState =
 		| {
@@ -124,6 +125,7 @@
 	// Shortcuts stay closed until asked for: the switcher's job is choosing a server.
 	let utilityPanelExpanded = false;
 	let addServerExpanded = false;
+	let joinFirst = false;
 	let askingServer = false;
 	/** Grows with each question to a server and whenever the form changes: an answer that comes later belongs to nobody. */
 	let question = 0;
@@ -347,6 +349,7 @@
 
 	async function closeAddServerPanel(): Promise<void> {
 		addServerExpanded = false;
+		joinFirst = false;
 		forgetQuestion();
 		manualServerUrl = '';
 		await tick();
@@ -785,6 +788,13 @@
 		mobileFolderStateInitialized = true;
 	}
 
+	// First this, then `joining`: written out, so that Svelte sees which one needs the other.
+	$: if (joinOrCreate) {
+		joinFirst = true;
+		addServerExpanded = true;
+		void openAddServerPanel();
+	}
+	$: joining = joinFirst && addServerExpanded;
 	$: showcaseServer = getShowcaseServer($savedServerRailItems, $currentSavedServer);
 
 	onMount(() => {
@@ -815,6 +825,41 @@
 		if (leftWithPanel && opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
 	});
 </script>
+
+{#snippet openServerForm()}
+	<form class="switcher-add" on:submit|preventDefault={handleOpenManualServer}>
+		<label class="w-label" for={addInputId}>{$_(joining ? 'opening_page.address_label' : 'switcher.open_another')}</label>
+		<input
+			id={addInputId}
+			class="w-field w-field--chrome"
+			type="text"
+			inputmode="url"
+			autocomplete="url"
+			spellcheck="false"
+			bind:this={addServerInput}
+			bind:value={manualServerUrl}
+			placeholder="wabi.example.org"
+			aria-invalid={!!addressProblem || undefined}
+			aria-describedby="{addInputId}-foot"
+			on:input={forgetQuestion}
+			on:keydown={(event) => {
+				if (event.key === 'Escape' && !joining) {
+					event.preventDefault();
+					event.stopPropagation();
+					void closeAddServerPanel();
+				}
+			}}
+		/>
+		<p class="switcher-add-hint" id="{addInputId}-foot">
+			{#if addressProblem}<span class="w-field-error" role="alert"><Icon name="alert" />{$_(addressProblem, { values: { example: 'wabi.example.org' } })}</span>
+			{:else}{$_('switcher.add_hint')}{/if}
+		</p>
+		<div class="switcher-editor-actions">
+			{#if !joining}<button type="button" class="w-btn w-btn--quiet" on:click={() => void closeAddServerPanel()}>{$_('common.cancel')}</button>{/if}
+			<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim() || askingServer}>{$_(askingServer ? 'connection_badge.connecting' : joining ? 'join_page.join' : 'switcher.open_server')}</button>
+		</div>
+	</form>
+{/snippet}
 
 <svelte:window on:keydown={handleWindowKeydown} />
 
@@ -857,8 +902,17 @@
 		<div class="switcher-body">
 			<!-- Under the masthead rule, so the head ends on the shared 96px line. -->
 			<div class="switcher-intro">
-				<p class="switcher-note">{$_('servers.own_account')}</p>
-				<HostLink />
+				{#if joining}
+					{#key joinOrCreate}
+						<div class="switcher-start" bind:this={addServerPanel}>
+							{@render openServerForm()}
+							<HostLink button />
+						</div>
+					{/key}
+				{:else}
+					<p class="switcher-note">{$_('servers.own_account')}</p>
+					<HostLink />
+				{/if}
 			</div>
 			{#if mobile && mobileMove}
 				<div class="w-notice w-notice--info switcher-move" role="status">
@@ -1103,46 +1157,17 @@
 			</div>
 		</div>
 
-		<footer class="switcher-foot" class:expanded={addServerExpanded} bind:this={addServerPanel}>
-			{#if addServerExpanded}
-				<form class="switcher-add" on:submit|preventDefault={handleOpenManualServer}>
-					<label class="w-label" for={addInputId}>{$_('switcher.open_another')}</label>
-					<input
-						id={addInputId}
-						class="w-field w-field--chrome"
-						type="text"
-						inputmode="url"
-						autocomplete="url"
-						spellcheck="false"
-						bind:this={addServerInput}
-						bind:value={manualServerUrl}
-						placeholder="{brandConfig.domain} {$_('switcher.or')} https://staging.example.com"
-						aria-invalid={!!addressProblem || undefined}
-						aria-describedby="{addInputId}-foot"
-						on:input={forgetQuestion}
-						on:keydown={(event) => {
-							if (event.key === 'Escape') {
-								event.preventDefault();
-								event.stopPropagation();
-								void closeAddServerPanel();
-							}
-						}}
-					/>
-					<p class="switcher-add-hint" id="{addInputId}-foot">
-						{#if addressProblem}<span class="w-field-error" role="alert"><Icon name="alert" />{$_(addressProblem, { values: { example: 'wabi.example.org' } })}</span>
-						{:else}{$_('switcher.add_hint')}{/if}
-					</p>
-					<div class="switcher-editor-actions">
-						<button type="button" class="w-btn w-btn--quiet" on:click={() => void closeAddServerPanel()}>{$_('common.cancel')}</button>
-						<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim() || askingServer}>{$_(askingServer ? 'connection_badge.connecting' : 'switcher.open_server')}</button>
-					</div>
-				</form>
-			{:else}
-				<button type="button" class="w-btn switcher-add-btn" aria-expanded="false" bind:this={addServerButton} on:click={() => void openAddServerPanel()}>
-					<Icon name="plus" size={16} />{$_('servers.add')}
-				</button>
-			{/if}
-		</footer>
+		{#if !joining}
+			<footer class="switcher-foot" class:expanded={addServerExpanded} bind:this={addServerPanel}>
+				{#if addServerExpanded}
+					{@render openServerForm()}
+				{:else}
+					<button type="button" class="w-btn switcher-add-btn" aria-expanded="false" bind:this={addServerButton} on:click={() => void openAddServerPanel()}>
+						<Icon name="plus" size={16} />{$_('servers.add')}
+					</button>
+				{/if}
+			</footer>
+		{/if}
 	</div>
 
 	{#if mobile && mobileMove && mobileDragState}

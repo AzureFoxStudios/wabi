@@ -10458,7 +10458,6 @@
     "no_saved_title": "Todavía no hay servidores guardados",
     "no_saved_text": "Los servidores en los que inicias sesión se guardan en este dispositivo y aparecen aquí.",
     "open_another": "Abrir otro servidor",
-    "or": "o",
     "add_hint": "Tiene su propio inicio de sesión; no se comparte nada entre servidores.",
     "open_server": "Abrir servidor"
   },
@@ -12461,6 +12460,8 @@
     "done": "hecha"
   },
   "desktop": {
+    "make_place": "Crear un sitio para tus amigos",
+    "my_places": "Mis comunidades",
     "host_link": "Mis comunidades y ajustes de alojamiento"
   },
   "delete_room": {

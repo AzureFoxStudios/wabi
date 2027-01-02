@@ -7,8 +7,9 @@ import { waitForAppShell } from './smoke-shell.mjs';
 
 const PASSWORD = 'Disposable-Pictures-2026!';
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `name` starts the names of its screenshots, and `args` are for the browser. */
-export async function pictureRooms(chromium, name, args = []) {
+/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `name` starts the names of its screenshots, and `args` are for the browser.
+ * With `shaders` everything may take its time: without a graphics card, beside other work, one picture can need seconds. */
+export async function pictureRooms(chromium, name, args = [], { shaders = false } = {}) {
 	const { origin, stop } = await emptyServer();
 	const browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH, args });
 	const errors = [], refused = [];
@@ -65,7 +66,8 @@ export async function pictureRooms(chromium, name, args = []) {
 		/** A browser of its own for one person; every page of it is signed in. Without a person, nobody is. */
 		async device(person, more = {}) {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'], ...more });
-			context.setDefaultTimeout(20_000);
+			context.setDefaultTimeout(shaders ? 60_000 : 20_000);
+			if (shaders) await context.addInitScript(() => { globalThis.__wabiShaderPatience = 30; });
 			context.on('page', (page) => {
 				page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
 				page.on('response', (answer) => { if (answer.status() >= 400) refused.push(`${answer.status()} ${answer.request().method()} ${new URL(answer.url()).pathname}`); });
@@ -86,6 +88,14 @@ export async function pictureRooms(chromium, name, args = []) {
 				sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
 			}, { origin, person });
 			return context;
+		},
+		/** Whether `look` gives another picture than `before`, sooner or later. */
+		async changes(before, look) {
+			for (let tries = 0; tries < 60; tries++) {
+				if (!before.equals(await look())) return true;
+				await new Promise((done) => setTimeout(done, 500));
+			}
+			return false;
 		},
 		/** The same on a phone, in one of the languages. */
 		async phone(person, language) {
