@@ -190,7 +190,6 @@ html[data-mode='light'] .login-container .login-logo-invert {
 }
 
 .login-container .auth-form,
-.login-container .wizard form,
 .login-container .guest-section form {
 	display: flex;
 	flex-direction: column;
@@ -352,105 +351,10 @@ html[data-mode='light'] .login-container .login-logo-invert {
 	font-size: calc(12px * var(--w-fs));
 }
 
-/* ---- owner setup ---- */
-.login-container .wizard h3 {
-	margin: 0 0 8px;
-	color: var(--w-text);
-	font: var(--w-t-display);
-	letter-spacing: 0;
-}
-
-.login-container .wizard-subtitle {
-	margin: 0 0 24px;
-	color: var(--w-mute);
-	font: var(--w-t-ui);
-}
-
-.login-container .wizard-note,
 .login-container .launch-footer-note {
 	margin: 18px 0 0;
 	color: var(--w-faint);
 	font: var(--w-t-small);
-}
-
-.login-container .join-policy-options {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	margin-bottom: 14px;
-}
-
-.login-container .join-option {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	gap: 4px 12px;
-	align-items: center;
-	padding: 16px;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-md);
-	cursor: pointer;
-}
-.login-container .join-option input {
-	grid-row: span 2;
-}
-.login-container .join-option.selected {
-	border-color: var(--login-accent);
-	background: var(--login-accent-soft);
-}
-
-.login-container .join-option-title {
-	color: var(--w-text);
-	font: var(--w-t-label);
-}
-
-.login-container .join-option-desc {
-	grid-column: 2;
-	color: var(--w-mute);
-	font: var(--w-t-small);
-}
-
-.login-container .join-guest-row {
-	display: flex;
-	align-items: flex-start;
-	gap: 12px;
-	margin-bottom: 16px;
-	padding: 16px;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-md);
-	cursor: pointer;
-}
-.login-container .join-guest-row > input {
-	margin-top: 2px;
-}
-.login-container .join-guest-row .join-option-title,
-.login-container .join-guest-row .join-option-desc {
-	display: block;
-}
-
-.login-container .starter-layout {
-	display: grid;
-	gap: 8px;
-	margin: 4px 0;
-	padding: 16px 0;
-	border-block: var(--w-bw) solid var(--w-line);
-}
-.login-container .starter-layout > label {
-	color: var(--w-text);
-	font: var(--w-t-label);
-}
-.login-container .starter-layout > p {
-	margin: 0;
-	color: var(--w-mute);
-	font: var(--w-t-small);
-}
-.login-container .starter-room {
-	display: grid;
-	grid-template-columns: 96px minmax(0, 1fr) 32px;
-	align-items: center;
-	gap: 8px;
-}
-.login-container .starter-add {
-	justify-self: start;
 }
 
 /* ---- footer ---- */

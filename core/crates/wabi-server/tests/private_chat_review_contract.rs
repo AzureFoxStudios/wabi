@@ -56,17 +56,15 @@ async fn say_at(s: &Server, room: &str, who: u64, at_micros: i64) -> String {
         edited_at_micros: None, is_deleted: false, is_spoiler: false, files: vec![], extras: Default::default(),
     };
     let engine = s.state.wdb.engine();
-    let epoch = engine.projection_state().get(wabidb::projections::room_placement::INDEX, room.as_bytes())
+    let epoch = engine.projection_state().get(wabidb::projections::room_placement::INDEX, room.as_bytes()).unwrap()
         .map(|bytes| wabidb::projections::room_placement::decode(&bytes).unwrap().epoch);
-    engine.get_or_create_stream_key(room).await.unwrap();
-    engine.run_command(wabidb::sequencer::types::CommandCommit {
-        caller_user_id: who, caller_device_id: "probe".into(), command_name: "send_message".into(), idempotency_key: None,
-        room_owner_precondition: Some(wabidb::sequencer::types::RoomOwnerPrecondition {
+    engine.run_command(wabidb::command::CommandCommit {
+        caller_user_id: who, command_name: "send_message".into(), idempotency_key: None,
+        room_owner_precondition: Some(wabidb::command::RoomOwnerPrecondition {
             channel_id: room.into(), owner_node_id: engine.local_node_id().to_owned(), expected_epoch: epoch,
-        }), essential: true, response_tx: tokio::sync::oneshot::channel().0,
-        events: vec![wabidb::sequencer::types::EventToWrite {
-            stream_id: room.into(), event_type: "message_created".into(), stream_kind: 1,
-            record_kind: wabidb::format::record::RecordKind::Event, plaintext: encode_record(&record),
+        }), essential: true,
+        events: vec![wabidb::command::EventToWrite {
+            stream_id: room.into(), event_type: "message_created".into(), payload: encode_record(&record),
         }],
     }).await.unwrap();
     id

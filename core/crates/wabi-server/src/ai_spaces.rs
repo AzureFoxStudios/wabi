@@ -511,7 +511,9 @@ fn hide_written(
             .map_err(|error| format!("read the newest message of a room that opens: {error}"))?
             .first()
             .map(|message| message.created_at_micros);
-        let newest = message.max(ForumProjection::newest_created_at(&stored, &room));
+        let post = ForumProjection::newest_created_at(&stored, &room)
+            .map_err(|error| format!("read the newest forum post of a room that opens: {error}"))?;
+        let newest = message.max(post);
         if let Some(newest) = newest.filter(|newest| *newest >= cutoff) {
             next.rooms.entry(room).or_default().since = Some(newest.saturating_add(1));
         }

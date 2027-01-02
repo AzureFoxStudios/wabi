@@ -7,12 +7,11 @@ use crate::{
 use std::sync::Arc;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{
         auth_revocations::Operation,
         users::{encode_record, UserRecord},
     },
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 
 /// Proof captured before password verification/hashing. Neither an account
@@ -63,9 +62,7 @@ pub(crate) fn password_event(current: wabidb::domain::User, password_hash: Strin
     EventToWrite {
         stream_id: format!("user:{}", current.user_id),
         event_type: "user_updated".into(),
-        stream_kind: 6,
-        record_kind: RecordKind::Event,
-        plaintext: encode_record(&UserRecord {
+        payload: encode_record(&UserRecord {
             user_id: current.user_id,
             username: String::new(),
             handle: current.handle,
@@ -327,14 +324,12 @@ impl AppState {
                 })
                 .map_err(|_| AppError::Internal("Owner record encoding failed".into()))?;
                 let mut events = vec![EventToWrite {
-                    stream_id: "server_meta".into(), event_type: "owner_claimed".into(),
-                    stream_kind: 6, record_kind: RecordKind::Event, plaintext: payload,
+                    stream_id: "server_meta".into(), event_type: "owner_claimed".into(), payload,
                 }];
                 if state.wdb.get_user_role("default-workspace", actor.user_id as u64).await?.as_deref() == Some("Owner") {
                     events.push(EventToWrite {
                         stream_id: "rbac:default-workspace".into(), event_type: "role_removed".into(),
-                        stream_kind: 6, record_kind: RecordKind::Event,
-                        plaintext: serde_json::json!({"user_id":actor.user_id as u64,
+                        payload: serde_json::json!({"user_id":actor.user_id as u64,
                             "workspace_id":"default-workspace", "role":"Owner", "assigned_by":actor.user_id as u64}).to_string().into_bytes(),
                     });
                 }
@@ -655,7 +650,7 @@ mod tests {
     async fn reopen_server(config: ServerConfig) -> AppState {
         // Disk workers retain the advisory lock while closing admitted writes.
         // Wait only for that teardown; never remove its inode or hide another
-        // startup failure from the restart/replay assertions below.
+        // startup failure from what is checked after the restart.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             match AppState::new(config.clone()).await {
@@ -854,7 +849,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_reset_fences_a_previously_verified_self_change_and_replays_both_halves() {
-        let (directory, state, owner) = fixture().await;
+        let (_directory, state, owner) = fixture().await;
         let target = state
             .wdb
             .create_user("reset-target", None, "old-target-hash")
@@ -889,7 +884,6 @@ mod tests {
         );
         let config = state.config.clone();
         drop(state);
-        std::fs::remove_file(directory.path().join("wabidb/projections/snapshot.json")).unwrap();
         let reopened = reopen_server(config).await;
         assert_eq!(
             reopened
@@ -1026,7 +1020,7 @@ mod tests {
 
     #[tokio::test]
     async fn transferred_owner_role_is_removed_and_legacy_stale_owner_is_not_privileged() {
-        let (directory, state, actor) = fixture().await;
+        let (_directory, state, actor) = fixture().await;
         state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
             "userId":actor.user_id, "workspaceId":"default-workspace", "role":"Owner", "assignedBy":actor.user_id,
         })).await.unwrap();
@@ -1074,8 +1068,8 @@ mod tests {
             "transfer must durably remove the former Owner role"
         );
         assert!(!state.is_admin(actor.user_id).await);
-        // Simulate a pre-fix historical stale Owner row. It stays replayable,
-        // but all callers of the shared adapter see ordinary Member authority.
+        // A stale Owner row, as versions before the fix left it. Whoever asks the
+        // adapter sees an ordinary Member.
         state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
             "userId":actor.user_id, "workspaceId":"default-workspace", "role":"Owner", "assignedBy":target,
         })).await.unwrap();
@@ -1091,7 +1085,6 @@ mod tests {
         assert!(!state.is_admin(actor.user_id).await);
         let mut config = state.config.clone();
         drop(state);
-        std::fs::remove_file(directory.path().join("wabidb/projections/snapshot.json")).unwrap();
         let reopened = reopen_server(config.clone()).await;
         assert!(reopened.is_owner(target).await);
         assert!(!reopened.is_admin(actor.user_id).await);
@@ -1132,18 +1125,13 @@ mod tests {
             .await
             .unwrap();
         state.bot_registry.create(bot).await.unwrap();
-        let projection = state.wdb.engine().projection_state();
+        let (engine, key) = (state.wdb.engine(), inactive.to_be_bytes());
         let mut record = wabidb::projections::users::decode_record(
-            &projection.get("users", &inactive.to_be_bytes()).unwrap(),
+            &engine.projection_state().get("users", &key).unwrap().unwrap(),
         )
         .unwrap();
         record.is_active = false;
-        projection.insert(
-            "users",
-            inactive.to_be_bytes().to_vec(),
-            encode_record(&record),
-            state.wdb.engine().barrier().current(),
-        );
+        engine.change_tables(move |state| state.insert("users", key, encode_record(&record))).await.unwrap();
         let mut stepup_claims = JwtClaims {
             sub: actor.user_id.to_string(),
             username: actor.username.clone(),
@@ -1203,7 +1191,7 @@ mod tests {
                 .await
         );
         assert_eq!(
-            wabidb::projections::owner::OwnerProjection::get_owner(projection),
+            wabidb::projections::owner::OwnerProjection::get_owner(state.wdb.engine().projection_state()).unwrap(),
             Some(target as u64)
         );
         // A stale old-owner proof cannot transfer again after publication.

@@ -2,9 +2,8 @@
 //! Read only: no record, key or event belongs to this module.
 
 use crate::{
-    engine::locks::ProjectionState,
     error::Result,
-    projections::read_model::{self, Table},
+    store::{rows::Table, ProjectionState},
 };
 
 /// The stored file name behind an address, when the address is one of this
@@ -73,21 +72,19 @@ impl Names {
 }
 
 impl ProjectionState {
-    /// Every stored row whose bytes contain one of `names`, in every index and in the
-    /// channels table, with the name of its index. Messages are left out: ask
-    /// `MessagesProjection::live_messages_naming_upload`. `f` returns
-    /// `Ok(false)` to stop. An index added later is read like all others.
+    /// Every stored row whose bytes contain one of `names`, in every table of a projection
+    /// and in the channels, with the name of its table. Messages are left out: ask
+    /// `MessagesProjection::live_messages_naming_upload`. `f` returns `Ok(false)` to stop.
+    /// A table added later is read like all others.
     pub fn rows_naming(
         &self,
         names: &Names,
         mut f: impl FnMut(&str, &[u8], &[u8]) -> Result<bool>,
     ) -> Result<()> {
         let mut going = true;
-        self.read_model().read(|conn| {
-            read_model::scan(conn, Table::Channels, &[], None, false, |key, value| {
-                going = names.found_in(value).is_empty() || f("channels", key, value)?;
-                Ok(going)
-            })
+        self.for_each_row_of(Table::Channels, |key, value| {
+            going = names.found_in(value).is_empty() || f("channels", key, value)?;
+            Ok(going)
         })?;
         if !going {
             return Ok(());
@@ -143,8 +140,8 @@ mod tests {
     #[test]
     fn every_index_is_read_and_an_error_reaches_the_caller() {
         let state = ProjectionState::new();
-        state.insert("some_future_index", b"k".to_vec(), b"... /uploads/a.png ...".to_vec(), 1);
-        state.insert("another", b"k".to_vec(), b"nothing".to_vec(), 1);
+        state.insert("some_future_index", b"k".to_vec(), b"... /uploads/a.png ...".to_vec()).unwrap();
+        state.insert("another", b"k".to_vec(), b"nothing".to_vec()).unwrap();
         let a = Names::new(vec!["a.png".into()]).unwrap();
         let mut seen = Vec::new();
         state.rows_naming(&a, |index, _, _| { seen.push(index.to_owned()); Ok(true) }).unwrap();

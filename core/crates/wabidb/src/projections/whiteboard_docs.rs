@@ -1,6 +1,6 @@
 use crate::domain::WhiteboardDoc;
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
@@ -45,7 +45,7 @@ impl Projection for WhiteboardDocsProjection {
         let record: WhiteboardDoc = decode_record(&event.payload)?;
         let key = encode_key(&record.board_id);
         let value = encode_record(&record);
-        state.insert("whiteboard_docs", key, value, event.commit_seq);
+        state.insert("whiteboard_docs", key, value)?;
         Ok(())
     }
 }
@@ -78,7 +78,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("channel:abc");
-        let stored = state.get("whiteboard_docs", &key).unwrap();
+        let stored = state.get("whiteboard_docs", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.doc_json, r#"{"boardId":"channel:abc","version":3}"#);
     }

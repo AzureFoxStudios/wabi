@@ -723,24 +723,50 @@ impl AppState {
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
+        let data_dir = Path::new(&config.data_dir);
+        crate::bootstrap_guard::check_beside(&wdb_data_dir, || crate::named_accounts::beside_the_database(data_dir).len())?;
         wabidb::storage::fsync::create_dir_durable(
-            std::path::Path::new(&config.data_dir),
+            data_dir,
             &wdb_data_dir,
         )
         .await?;
 
         // Accounts that only these files still know keep their numbers.
-        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
+        let named_accounts = crate::named_accounts::all(data_dir, Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
-        let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
+        let mut newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
 
         let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
+        // Nobody gets an answer until it is done. The log has it too, but on the
+        // screen of the server (`docker logs`) is only what is printed.
+        let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
+        if moves {
+            eprintln!(
+                "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
+                 The server answers when that is done; please do not stop it."
+            );
+        }
         let wdb: Arc<WdbAdapter> = Arc::new(
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
+        if moves {
+            // When something may be missing, the job that deletes them says so at every start.
+            eprintln!(
+                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
+                 wabidb/before-sqlite; a note there says for how long."
+            );
+        }
+        // Changes were lost in the move, and one of them can have been a new password or a
+        // stolen device. So everybody signs in again, as after a restore (further down).
+        if wdb.engine().must_sign_everybody_out()? {
+            crate::instance_archive::write_sign_out_marker(data_dir)?;
+            wdb.engine().sign_out_is_noted().await?;
+            // There was no marker yet when it was read. The clock of this computer can be behind.
+            newest_change = wdb.engine().latest_change_time()?.and_then(crate::instance_archive::plausible_secs);
+        }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
             Box::new(move |channel_id| hidden.first_free_micros(channel_id))
@@ -759,12 +785,13 @@ impl AppState {
             .await?;
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies
-            .forget_erased(Path::new(&config.uploads_dir), |name| upload_registry.is_closed_for_good(name, wdb.engine()))
+            .forget_erased(Path::new(&config.uploads_dir), |name| {
+                upload_registry.is_closed_for_good(name, wdb.engine()).unwrap_or(false)
+            })
             .await;
-        let community_root_key = crate::secrets::resolve_root_key(&wdb_data_dir)?;
         let community_roster = CommunityRosterStore::open_canonical(
             &config.data_dir,
-            &community_root_key,
+            wdb.engine().bootstrap_key(),
             wdb.engine(),
         )
         .await?;
@@ -1163,19 +1190,22 @@ impl AppState {
     /// admins, so a row without a password does not count, nor does one that
     /// cannot be read.
     pub async fn is_configured_admin(&self, user_id: i64) -> bool {
-        self.config.admin_user_ids.contains(&user_id)
-            && match self.wdb.get_user(user_id as u64).await {
-                Ok(Some(user)) => !user.password_hash.is_empty(),
-                Ok(None) => true,
-                Err(_) => false,
-            }
+        self.configured_admin(user_id).await.unwrap_or(false)
+    }
+
+    /// `None`: the account is named there, but it cannot be read.
+    async fn configured_admin(&self, user_id: i64) -> Option<bool> {
+        if !self.config.admin_user_ids.contains(&user_id) {
+            return Some(false);
+        }
+        let account = self.wdb.get_user(user_id as u64).await.ok()?;
+        Some(account.is_none_or(|user| !user.password_hash.is_empty()))
     }
 
     /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
     /// admins included) > moderator 1 > everyone else 0. Bots, system authors
-    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role read
-    /// fails or the stored role record does not decode, so callers can fail
-    /// closed.
+    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role or the
+    /// account of a configured admin cannot be read, so callers can fail closed.
     ///
     /// Takes the owner from the caller and never reads `owner_user_id`, so a
     /// caller already holding that guard (payments admission) can use it.
@@ -1186,7 +1216,7 @@ impl AppState {
         if owner == Some(user_id) {
             return Some(3);
         }
-        if self.is_configured_admin(user_id).await {
+        if self.configured_admin(user_id).await? {
             return Some(2);
         }
         match self

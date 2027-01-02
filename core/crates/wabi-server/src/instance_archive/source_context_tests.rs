@@ -14,7 +14,7 @@ fn fixture() -> (SignedSourceContext, LiveArchiveReceipt) {
     let receipt = LiveArchiveReceipt {
         schema_version: 1,
         applied_commit_seq: 16,
-        commit_prefix_fingerprint: "ab".repeat(32),
+        content_fingerprint: "ab".repeat(32),
         file_count: 1,
         directory_count: 1,
         plaintext_file_bytes: 3,
@@ -28,7 +28,7 @@ fn fixture() -> (SignedSourceContext, LiveArchiveReceipt) {
         node: "node-1".into(),
         bootstrap: "ef".repeat(32),
         applied: 16,
-        prefix: receipt.commit_prefix_fingerprint.clone(),
+        content: receipt.content_fingerprint.clone(),
     };
     let claims = identity.claims(&community, &receipt).unwrap();
     let sig: Signature = key.sign(&super::super::super::signed_source::signing_input(&claims).unwrap());

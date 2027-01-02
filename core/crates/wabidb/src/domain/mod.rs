@@ -332,15 +332,6 @@ pub struct WhiteboardDoc {
     pub updated_at_micros: i64,
 }
 
-/// Retention policy for a channel (auto-delete messages after N days).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RetentionPolicy {
-    pub channel_id: String,
-    pub days: u32,
-    pub set_at_micros: i64,
-    pub set_by_user_id: u64,
-}
-
 /// A rule that grants a role when a specific emoji reaction is added to a message.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EmojiRoleRule {
@@ -693,6 +684,17 @@ pub struct Incident {
     pub updated_at_micros: i64,
     pub resolved_at_micros: Option<i64>,
     pub is_deleted: bool,
+}
+
+/// What a change of an incident says anew. `None`: that stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IncidentUpdate {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub severity: Option<String>,
+    pub status: Option<String>,
+    /// `Some(None)`: nobody is on it any more.
+    pub assigned_user_id: Option<Option<u64>>,
 }
 
 impl From<crate::projections::incidents::IncidentRecord> for Incident {

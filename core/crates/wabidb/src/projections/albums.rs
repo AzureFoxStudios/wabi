@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -59,74 +59,42 @@ pub fn encode_key(scope_type: &str, scope_id: &str, album_id: &str) -> Vec<u8> {
 }
 
 impl AlbumProjection {
-    /// Resolve a sequence-assigned album ID without scanning every scope.
-    /// Older snapshots predate `album_by_id`; their rows are rebuilt at open.
+    /// An album by its id alone, without a walk through every scope.
     pub fn get_album_by_id(state: &ProjectionState, album_id: &str) -> Result<Option<AlbumRecord>> {
-        if let Some(key) = state.get(ID_INDEX, album_id.as_bytes()) {
-            let bytes = state.get("albums", &key).ok_or_else(|| crate::error::WabiError::Corrupt {
+        let Some(key) = state.get(ID_INDEX, album_id.as_bytes())? else { return Ok(None) };
+        let bytes = state.get("albums", &key)?.ok_or_else(|| crate::error::WabiError::Corrupt {
+            location: ID_INDEX.into(),
+            detail: format!("album {album_id} points to a missing row"),
+        })?;
+        let record = decode_record(&bytes)?;
+        if record.album_id != album_id || encode_key(&record.scope_type, &record.scope_id, album_id) != key {
+            return Err(crate::error::WabiError::Corrupt {
                 location: ID_INDEX.into(),
-                detail: format!("album {album_id} points to a missing row"),
-            })?;
-            let record = decode_record(&bytes)?;
-            if record.album_id != album_id || encode_key(&record.scope_type, &record.scope_id, album_id) != key {
-                return Err(crate::error::WabiError::Corrupt {
-                    location: ID_INDEX.into(),
-                    detail: format!("album {album_id} lookup does not match its row"),
-                });
-            }
-            return Ok(Some(record));
+                detail: format!("album {album_id} lookup does not match its row"),
+            });
         }
-        if state.index_len(ID_INDEX) == state.index_len("albums") {
-            return Ok(None);
-        }
-        // An old in-memory/snapshot state may lack this derived index. The
-        // engine backfills it before serving requests; keep a read-only
-        // fallback for callers constructing ProjectionState directly.
-        let mut found = None;
-        let mut error = None;
-        state.for_each("albums", |_key, value| match decode_record(value) {
-            Ok(record) if record.album_id == album_id => {
-                if found.replace(record).is_some() {
-                    error = Some(crate::error::WabiError::Corrupt {
-                        location: "albums".into(),
-                        detail: format!("duplicate album ID {album_id}"),
-                    });
-                }
-            }
-            Ok(_) => {}
-            Err(failure) => error = Some(failure),
-        });
-        if let Some(error) = error {
-            return Err(error);
-        }
-        Ok(found)
+        Ok(Some(record))
     }
 
-    /// Add the derived lookup to snapshots written before this index existed.
-    /// Call only before the dispatcher starts; this does not alter durable
-    /// album records or the applied commit watermark.
+    /// Make the lookup by album id for data from before it existed (the import).
+    /// Changes no album.
     pub fn rebuild_id_index(state: &ProjectionState) -> Result<usize> {
-        let album_count = state.index_len("albums");
-        if album_count == state.index_len(ID_INDEX) {
+        let album_count = state.index_len("albums")?;
+        if album_count == state.index_len(ID_INDEX)? {
             return Ok(0);
         }
         let mut rows = Vec::with_capacity(album_count);
-        let mut error = None;
-        state.for_each("albums", |key, value| match decode_record(value) {
-            Ok(record) => {
-                if key != encode_key(&record.scope_type, &record.scope_id, &record.album_id) {
-                    error = Some(crate::error::WabiError::Corrupt {
-                        location: "albums".into(),
-                        detail: format!("album {} has a mismatched scope key", record.album_id),
-                    });
-                }
-                rows.push((record.album_id, key.to_vec()));
+        state.try_prefix_scan("albums", &[], |key, value| {
+            let record = decode_record(value)?;
+            if key != encode_key(&record.scope_type, &record.scope_id, &record.album_id) {
+                return Err(crate::error::WabiError::Corrupt {
+                    location: "albums".into(),
+                    detail: format!("album {} has a mismatched scope key", record.album_id),
+                });
             }
-            Err(failure) => error = Some(failure),
-        });
-        if let Some(error) = error {
-            return Err(error);
-        }
+            rows.push((record.album_id, key.to_vec()));
+            Ok(())
+        })?;
         let mut seen = HashMap::with_capacity(rows.len());
         for (album_id, key) in &rows {
             if let Some(previous) = seen.insert(album_id, key) {
@@ -137,7 +105,7 @@ impl AlbumProjection {
                     });
                 }
             }
-            if let Some(existing) = state.get(ID_INDEX, album_id.as_bytes()) {
+            if let Some(existing) = state.get(ID_INDEX, album_id.as_bytes())? {
                 if existing != *key {
                     return Err(crate::error::WabiError::Corrupt {
                         location: ID_INDEX.into(),
@@ -148,12 +116,12 @@ impl AlbumProjection {
         }
         let mut inserted = 0;
         for (album_id, key) in rows {
-            if state.get(ID_INDEX, album_id.as_bytes()).is_none() {
-                state.insert(ID_INDEX, album_id.into_bytes(), key, state.applied_commit_seq());
+            if state.get(ID_INDEX, album_id.as_bytes())?.is_none() {
+                state.insert(ID_INDEX, album_id.into_bytes(), key)?;
                 inserted += 1;
             }
         }
-        if state.index_len(ID_INDEX) != album_count {
+        if state.index_len(ID_INDEX)? != album_count {
             return Err(crate::error::WabiError::Corrupt {
                 location: ID_INDEX.into(),
                 detail: "album ID index does not cover the album rows".into(),
@@ -165,7 +133,7 @@ impl AlbumProjection {
     /// Look up a single album by its scope and ID.
     pub fn get_album(state: &ProjectionState, scope_type: &str, scope_id: &str, album_id: &str) -> Result<Option<AlbumRecord>> {
         let key = encode_key(scope_type, scope_id, album_id);
-        match state.get("albums", &key) {
+        match state.get("albums", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -180,35 +148,14 @@ impl AlbumProjection {
         prefix.extend_from_slice(&(scope_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(scope_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("albums", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("albums", &prefix, |key, value| {
+            if let Some(record) = readable("albums", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
-    }
-
-    /// Remove all soft-deleted records from the `albums` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        let mut deleted_ids = Vec::new();
-        state.for_each("albums", |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                if record.is_deleted {
-                    deleted_ids.push(record.album_id);
-                }
-            }
-        });
-        let removed = state.compact_index("albums", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        });
-        for id in deleted_ids {
-            state.remove(ID_INDEX, id.as_bytes());
-        }
-        removed
     }
 }
 
@@ -234,9 +181,9 @@ impl Projection for AlbumProjection {
 }
 
 impl AlbumProjection {
-    fn write_record(state: &ProjectionState, record: &AlbumRecord, commit_seq: u64) -> Result<()> {
+    fn write_record(state: &ProjectionState, record: &AlbumRecord) -> Result<()> {
         let key = encode_key(&record.scope_type, &record.scope_id, &record.album_id);
-        if let Some(existing) = state.get(ID_INDEX, record.album_id.as_bytes()) {
+        if let Some(existing) = state.get(ID_INDEX, record.album_id.as_bytes())? {
             if existing != key {
                 return Err(crate::error::WabiError::Corrupt {
                     location: ID_INDEX.into(),
@@ -244,25 +191,25 @@ impl AlbumProjection {
                 });
             }
         }
-        state.insert("albums", key.clone(), encode_record(record), commit_seq);
-        state.insert(ID_INDEX, record.album_id.as_bytes().to_vec(), key, commit_seq);
+        state.insert("albums", key.clone(), encode_record(record))?;
+        state.insert(ID_INDEX, record.album_id.as_bytes().to_vec(), key)?;
         Ok(())
     }
 
     fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let mut record: AlbumRecord = decode_record(&event.payload)?;
         record.album_id = format!("alb_{:x}", event.commit_seq);
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 
     fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: AlbumRecord = decode_record(&event.payload)?;
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: AlbumRecord = decode_record(&event.payload)?;
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 }
 
@@ -312,11 +259,11 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.album_id, expected_id);
         assert_eq!(decoded.name, "Trip Photos");
-        assert_eq!(state.get(ID_INDEX, expected_id.as_bytes()), Some(key));
+        assert_eq!(state.get(ID_INDEX, expected_id.as_bytes()).unwrap(), Some(key));
         assert_eq!(AlbumProjection::get_album_by_id(&state, &expected_id).unwrap(), Some(decoded));
     }
 
@@ -330,7 +277,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        assert!(state.get("albums", &key).is_some());
+        assert!(state.get("albums", &key).unwrap().is_some());
     }
 
     #[test]
@@ -342,7 +289,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.name = "Updated Name".into();
         let update_event = DurableEvent {
@@ -352,7 +299,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("albums", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("albums", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.name, "Updated Name");
     }
 
@@ -365,7 +312,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -375,7 +322,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("albums", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("albums", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -399,7 +346,7 @@ mod tests {
             proj.apply(&make_event(seq, "album_created", &r), &state).unwrap();
         }
         let key = encode_key("channel", "ch_01", &format!("alb_{:x}", 2));
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "album_deleted", &deleted), &state).unwrap();
@@ -411,38 +358,6 @@ mod tests {
         let with_deleted = AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|a| a.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_albums() {
-        let state = ProjectionState::new();
-        let proj = AlbumProjection;
-        for seq in 1..=3 {
-            let r = AlbumRecord {
-                album_id: String::new(),
-                scope_type: "channel".into(),
-                scope_id: "ch_01".into(),
-                name: format!("Album {seq}"),
-                description: String::new(),
-                owner_user_id: seq,
-                cover_url: String::new(),
-                created_at_micros: seq as i64 * 1_000_000,
-                updated_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-            };
-            proj.apply(&make_event(seq, "album_created", &r), &state).unwrap();
-        }
-        let key = encode_key("channel", "ch_01", &format!("alb_{:x}", 2));
-        let stored = state.get("albums", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "album_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap().len(), 3);
-        let removed = AlbumProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap().len(), 2);
-        assert!(state.get(ID_INDEX, b"alb_2").is_none());
     }
 
     #[test]
@@ -468,29 +383,19 @@ mod tests {
         assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_02", false).unwrap().len(), 1);
     }
 
+    /// Albums from before there was a lookup by id: the import makes it.
     #[test]
-    fn old_snapshot_rebuilds_album_id_lookup_without_changing_records() {
-        let temp = tempfile::tempdir().unwrap();
+    fn the_lookup_by_id_is_made_from_the_albums_without_changing_them() {
         let state = ProjectionState::new();
         let mut record = sample_album();
         record.album_id = "alb_9".into();
         let key = encode_key(&record.scope_type, &record.scope_id, &record.album_id);
-        state.insert("albums", key.clone(), encode_record(&record), 9);
-        state.set_applied_commit_seq(9);
-        state.save_snapshot(temp.path()).unwrap();
-
-        let (restored, watermark) = ProjectionState::load_snapshot(temp.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        assert_eq!(restored.index_len(ID_INDEX), 0);
-        assert_eq!(AlbumProjection::rebuild_id_index(&restored).unwrap(), 1);
-        assert_eq!(AlbumProjection::get_album_by_id(&restored, "alb_9").unwrap(), Some(record.clone()));
-        restored.save_snapshot(temp.path()).unwrap();
-
-        let (reopened, watermark) = ProjectionState::load_snapshot(temp.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        assert_eq!(reopened.get(ID_INDEX, b"alb_9"), Some(key));
-        assert_eq!(AlbumProjection::get_album_by_id(&reopened, "alb_9").unwrap(), Some(record));
-        assert_eq!(AlbumProjection::rebuild_id_index(&reopened).unwrap(), 0);
+        state.insert("albums", key.clone(), encode_record(&record)).unwrap();
+        assert_eq!(state.index_len(ID_INDEX).unwrap(), 0);
+        assert_eq!(AlbumProjection::rebuild_id_index(&state).unwrap(), 1);
+        assert_eq!(AlbumProjection::get_album_by_id(&state, "alb_9").unwrap(), Some(record));
+        assert_eq!(state.get(ID_INDEX, b"alb_9").unwrap(), Some(key));
+        assert_eq!(AlbumProjection::rebuild_id_index(&state).unwrap(), 0);
     }
 
     #[test]

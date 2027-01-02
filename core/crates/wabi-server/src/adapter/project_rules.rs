@@ -66,7 +66,7 @@ impl WdbAdapter {
         Ok(ProjectRuleProjection::get(&self.engine.projection_state(), channel_id, id)?.filter(|rule| rule.state != RuleState::Deleted))
     }
 
-    pub fn project_rules_on(&self) -> Vec<ProjectRuleRecord> {
+    pub fn project_rules_on(&self) -> wabidb::error::Result<Vec<ProjectRuleRecord>> {
         ProjectRuleProjection::all_on(&self.engine.projection_state())
     }
 
@@ -175,7 +175,7 @@ impl WdbAdapter {
     }
 
     async fn save_rule(&self, command: &str, actor: u64, saved: SavedRule) -> Result<ProjectRuleRecord, RuleWriteError> {
-        self.run(actor, command, saved.rule.channel_id.clone(), EVENT, 6, encode_event(&saved), true, None).await?;
+        self.run(actor, command, saved.rule.channel_id.clone(), EVENT, encode_event(&saved), true).await?;
         Ok(saved.rule)
     }
 }

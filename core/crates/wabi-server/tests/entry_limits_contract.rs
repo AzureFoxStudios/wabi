@@ -143,11 +143,19 @@ async fn pictures_works_and_incidents_count_with_what_an_account_writes_in_an_ho
     ] {
         s.state.writing_budget.pass_an_hour_for_tests();
         s.state.writing_budget.write_for_tests(s.anna, HOUR - 170_000);
-        for _ in 0..2 {
-            fine(s.call(method, &path, s.anna, body.clone()).await);
+        // An incident that is sent as it is already is not stored again.
+        let once_more = |n: usize| {
+            let mut body = body.clone();
+            if body.get("description").is_some() { body["title"] = json!(n.to_string()) }
+            body
+        };
+        for n in 0..2 {
+            fine(s.call(method, &path, s.anna, once_more(n)).await);
         }
-        refused(s.call(method, &path, s.anna, body.clone()).await, "too_much_written");
+        refused(s.call(method, &path, s.anna, once_more(2)).await, "too_much_written");
     }
+    let as_it_is = json!({"title": "1", "description": long});
+    fine(s.call("PUT", &format!("{incidents}/{incident_of_anna}"), s.anna, as_it_is).await);
 
     // A change stores the link once more, also one that is longer than a new one may be.
     let link = format!("https://example.com/{}", "a".repeat(60_000));
