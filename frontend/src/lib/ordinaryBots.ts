@@ -69,6 +69,27 @@ export async function makeAddress(place: Place, wanted: Wanted & { room: string 
 	return { id: Number(made.botUserId), address: whole(place.origin, made) };
 }
 
+/** Channels for staff, and channels for whoever has a role. */
+export type ClosedRooms = ReadonlyMap<string, 'staff' | 'role'>;
+
+/**
+ * A bot has no rank and a new one has no role, so it cannot work in these, and neither can an address
+ * (`refuse_where_no_bot_works` in api/bots.rs). Null when nobody can tell which they are.
+ */
+export async function closedRooms(place: Place, deps: BotRoomDeps): Promise<ClosedRooms | null> {
+	await deps.refresh(place.origin).catch(() => false);
+	const token = deps.token(place.origin);
+	if (!token) return null;
+	try {
+		const response = await deps.fetch(`${place.origin}/api/server-center/channel-gates`, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+		const { minRoles, roleIds } = await response.json();
+		if (!response.ok || typeof minRoles !== 'object' || typeof roleIds !== 'object' || !minRoles || !roleIds) return null;
+		const staff = Object.keys(minRoles).filter((room) => minRoles[room] === 'moderator' || minRoles[room] === 'admin');
+		const role = Object.keys(roleIds).filter((room) => roleIds[room]?.length);
+		return new Map([...role.map((room) => [room, 'role'] as const), ...staff.map((room) => [room, 'staff'] as const)]);
+	} catch { return null; }
+}
+
 /** Whether the program with the key that was made just now is here. */
 export const isHere = (bot: { keyMadeAt: number | null; keyUsed: boolean }, made: JustMade): boolean =>
 	bot.keyUsed && bot.keyMadeAt !== (made.replaced ?? null);

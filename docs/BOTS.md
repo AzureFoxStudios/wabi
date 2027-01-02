@@ -6,7 +6,7 @@ Apps like Claude or ChatGPT come in another way: [AI connections](features/AI_CO
 
 ## A bot in two minutes
 
-1. **Add › Make a bot.** Give it a name, and the channels it may use. Your password is asked once.
+1. **Add › Make a bot.** Give it a name, and the channels it may use. Your password is asked once. Staff channels, channels for people with a role and Live ones are not in the list: a bot cannot work there. If you gave a bot the role, add such a channel in its settings (…).
 2. The page shows the key, this once, and a small dice program with your server's address and the key in it. Save it, start it with `node dice.mjs` or `python3 dice.py`, and the page says "It's here."
 3. Write `/roll 2d6` or `@dice 2d6` in one of its channels.
 
@@ -66,9 +66,12 @@ curl -H "Authorization: Bot $KEY" "$SERVER/api/bot/may-answer?channelId=12&reply
 
 ## What a bot hears
 
-- A message that calls it with `@`, a reply to one of its own messages, and its own commands, in channels that are open to it.
-- Nothing else. No other message of these channels, no private chat and no group, no channel marked as a human space, nothing from before such a mark was taken away.
+- It is told about messages that `@`-mention it, replies to it, and its commands, in the chat of the channels it is in. Posts and comments in a forum call no bot.
+- It is not told about other messages, private chats and groups, channels marked as a human space, or anything from before such a mark was taken away.
+- **Whoever has the key can do more than listen:** read the channels the bot is in, and write where members may. Give it only the channels it needs, and the key to nobody you would not let in there.
 - No guest, and no address that posts, can call a bot. Another bot can, only in a channel marked as an AI space and within the limits for AIs that answer each other.
+
+Where people have to accept the server's rules before they post, a bot of the owner's and an address post without it: a program can agree to nothing.
 
 Every event is looked at once more when it is handed out. A message that was deleted or hidden meanwhile does not arrive, an edited one arrives as it is now, and a channel that was closed to the bot is closed at once.
 
@@ -85,11 +88,15 @@ A command is an ordinary message that everybody in the channel sees. Where two b
 | Posting without a call | Only in channels where the owner set "Posts on its own" |
 | Text | 20,000 characters |
 
-"Pause all bots" in Server Center stops everything here at once. A paused bot gets a refusal and can go on asking until the pause is over.
+"Pause all bots" in Server Center stops everything here at once, an open question too. A paused bot gets a refusal and can go on asking until the pause is over.
+
+A bot that was removed can be made again under the same name, and its old messages are its own again. If people still have a private chat with that name, it is not given out again: take another one.
 
 ## An address that posts
 
-**Add › An address that posts:** a name, a picture, one channel. What is sent to the address appears in that channel. The address holds a secret, and the server shows it once and keeps only a hash of it. Whoever has it can post there, and do nothing else. "New address" makes the old one dead at once.
+**Add › An address that posts:** a name, a picture, one channel. What is sent to the address appears in that channel. The address holds a secret, and the server shows it once and keeps only a hash of it. Whoever has it can post there, and do nothing else. "New address" makes the old one dead at once. The channel can be any one with a chat that a bot can work in, so no staff channel.
+
+Wabi keeps the secret out of its own log. A proxy in front of Wabi that writes down every address it is asked for, as nginx and Caddy can, has it in there: whoever reads that log could post.
 
 ```bash
 curl -d '{"text": "The cake is ready"}' "$ADDRESS"

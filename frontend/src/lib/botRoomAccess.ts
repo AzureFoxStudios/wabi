@@ -39,6 +39,7 @@ export const BOT_ROOM_REASONS = [
 	'missing', // the room or the bot is gone
 	'humanSpace', // the room is a human space, which no bot may be let into
 	'marksUnread', // the server cannot read which rooms are human spaces
+	'noBots', // for staff, for a role the bot does not have, or Live
 	'busy', // the server's request limit
 	'network', // no answer
 	'refused', // any other answer, or a yes that the server's own list does not show
@@ -128,15 +129,16 @@ async function request(scope: Scope, deps: BotRoomDeps, change: RoomChange | nul
 	}
 }
 
-/** How the server's refusals about human spaces begin (`refuse_human_space` in api/bots.rs). */
-const HUMAN_SPACE_REFUSALS: [string, BotRoomReason][] = [
+/** How the server's refusals of a channel begin (`refuse_human_space` and `refuse_where_no_bot_works` in api/bots.rs). */
+const ROOM_REFUSALS: [string, BotRoomReason][] = [
 	['This is a human space;', 'humanSpace'],
-	['The human space settings cannot be read', 'marksUnread']
+	['The human space settings cannot be read', 'marksUnread'],
+	['Bots and addresses cannot work in', 'noBots']
 ];
 
 function reasonFor(status: number, body: unknown): BotRoomReason {
 	const error = (body as { error?: unknown } | null)?.error;
-	const known = status === 400 || status === 409 ? HUMAN_SPACE_REFUSALS.find(([start]) => typeof error === 'string' && error.startsWith(start)) : undefined;
+	const known = status === 400 || status === 409 ? ROOM_REFUSALS.find(([start]) => typeof error === 'string' && error.startsWith(start)) : undefined;
 	if (known) return known[1];
 	return status === 401 ? 'signIn' : status === 403 ? 'owner' : status === 404 ? 'missing' : status === 429 ? 'busy' : 'refused';
 }

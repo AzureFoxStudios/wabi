@@ -139,15 +139,16 @@ describe('saving a bot’s rooms', () => {
 		expect(result).toMatchObject({ kind: 'done', failed: [{ id: 'b', wanted: 'answer', reason: 'refused' }, { id: 'gone', wanted: 'answer', reason: 'missing' }] });
 	});
 
-	test('a human space, or marks that cannot be read, is named as the reason', async () => {
+	test('a human space, marks that cannot be read, or a channel where no bot works is named as the reason', async () => {
 		const r = rig({ faults: {
 			closed: [{ status: 400, error: 'This is a human space; make it an AI space before letting a bot in' }],
 			unread: [{ status: 409, error: 'The human space settings cannot be read, so no bot can be let in; reset or repair them first' }],
+			staff: [{ status: 400, error: 'Bots and addresses cannot work in a staff channel. Pick another channel' }],
 			other: [{ status: 400, error: 'Something else' }]
 		} });
-		const result = await r.save(['closed', 'unread', 'other', 'a'], []);
+		const result = await r.save(['closed', 'unread', 'staff', 'other', 'a'], []);
 		expect(savedIds(result)).toEqual(['a']);
-		expect(result.kind === 'done' && result.failed.map((room) => room.reason)).toEqual(['humanSpace', 'marksUnread', 'refused']);
+		expect(result.kind === 'done' && result.failed.map((room) => room.reason)).toEqual(['humanSpace', 'marksUnread', 'noBots', 'refused']);
 	});
 
 	test('a failed removal is reported as a room the bot still has', async () => {

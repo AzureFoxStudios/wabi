@@ -11,10 +11,11 @@
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { copyToClipboard } from '$lib/clipboard';
 	import { promptPassword } from '$lib/confirm';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { isHere, newAddress, newKey, setPicture, tryAddress, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { closedRooms, isHere, newAddress, newKey, setPicture, tryAddress, type ClosedRooms, type JustMade, type Place } from '$lib/ordinaryBots';
 	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
 	import { channels, currentUser, serverMembers } from '$lib/socket';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
@@ -42,6 +43,8 @@
 	let name = $state(untrack(() => ai.name));
 	/** What the server says is saved; null while that is not known, and then no choices are shown. */
 	let access = $state.raw<BotRoomAccess | null>(null);
+	/** For a bot: which channels are for staff. Null while nobody knows; the server refuses them then. */
+	let closed = $state.raw<ClosedRooms | null>(null);
 	let choices = $state.raw<BotRoomChoices>({});
 	let problem = $state<BotRoomReason | 'unread' | null>(null);
 	let failed = $state.raw<BotRoomFailure[]>([]);
@@ -50,7 +53,8 @@
 	let news = $state<HTMLElement | null>(null);
 
 	const me = $derived($currentUser?.dbUserId ?? null);
-	const all = $derived(botRoomList($channels, access));
+	// What a bot has already stays in the list, so that it can be taken away. Staff may have given it a role.
+	const all = $derived(botRoomList(ai.kind === 'key' ? $channels.filter((room) => !isLiveRoom(room) && closed?.get(room.id) !== 'staff') : $channels, access));
 	// An AI of one Project reaches nothing else, whatever is chosen for it.
 	const rooms = $derived(ai.project ? all.filter((room) => room.id === ai.project?.id) : all);
 	const planned = $derived(plannedChanges(rooms, choices));
@@ -89,8 +93,9 @@
 	async function load() {
 		const mine = work();
 		access = null; problem = null;
-		const result = await loadBotRooms({ ...mine, botUserId: ai.id }, deps);
+		const [result, gates] = await Promise.all([loadBotRooms({ ...mine, botUserId: ai.id }, deps), ai.kind === 'key' ? closedRooms(mine, deps) : null]);
 		if (result.kind === 'stopped' || !mine.isCurrent()) return;
+		closed = gates;
 		if (result.kind === 'loaded') access = result.access;
 		else problem = result.reason;
 	}

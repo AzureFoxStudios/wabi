@@ -89,6 +89,8 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **These only allow something, so damaged means "not allowed"**, and the server starts: `volunteer_boosters.json` (boosting is off) and `bot_post_policy.json` (no bot writes without being asked). Setting the switch again starts a new file; the old one is kept as `<name>.damaged-<time>`.
 
+**The two files of [bots and addresses](../BOTS.md)** do not stop the start. While `bot_addresses.json` is damaged every address that posts is dead and no bot can be made; while `bot_commands.json` is, no command of a bot works. If there is no backup, remove the damaged one and restart: without the first every address has to be made again, without the second nothing is lost.
+
 **These begin anew**, and the damaged one is kept as `<name>.damaged-<time>`: `job_queue.json` and `web_push.json` (every device has to switch notifications on again).
 
 **`admin_policies.json`:** nobody new can join, bots are paused and no setting can be saved. Put a backup back, or, as the owner, choose "Start again" in Admin › Rules overview. It asks for the password, keeps the damaged file, and sets every rule to its strictest value: joining closed, bots paused, nothing handed to admins. The server's name and pictures are empty. Then open again what you want.
