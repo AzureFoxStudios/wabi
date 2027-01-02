@@ -141,10 +141,13 @@ impl InviteDoor {
         }).map_err(not_saved)?
     }
 
-    /// The invitation leaves the list. Whoever just joined with it keeps the way in for the usual while.
-    pub(crate) fn forget(&self, invitation: &str) {
+    /// The invitation leaves the list. Whoever just joined with it keeps the way in for the
+    /// usual while. Not after it was taken back: its key goes on opening nothing.
+    pub(crate) fn forget(&self, invitation: &str, taken_back: bool) {
         let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
-        self.change(|key| key.invitation == invitation && key.ends_at > until, |key| key.ends_at = until);
+        self.change(|key| key.invitation == invitation && (taken_back || key.ends_at > until), |key| {
+            if taken_back { key.used = false; } else { key.ends_at = until; }
+        });
     }
 
     /// Every invitation that brought a key.
@@ -252,6 +255,24 @@ mod tests {
         assert!((AFTER_OWN_DEVICE..AFTER_OWN_DEVICE + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING);
         assert!(door.knows("nodekey:a") && !door.knows("nodekey:c"));
+    }
+
+    #[test]
+    fn one_that_was_taken_back_stays_shut_when_it_leaves_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        for (taken_back, open) in [(false, 1), (true, 0)] {
+            invitations(dir.path(), &["group"], false);
+            let door = InviteDoor::open(dir.path().to_str().unwrap());
+            let key = format!("nodekey:{taken_back}");
+            door.add("group", &key, chrono::Utc::now().timestamp() + 9 * AFTER_JOINING, false, 1).unwrap();
+            door.used("group", false);
+            invitations(dir.path(), &["group"], taken_back);
+            door.forget("group", taken_back);
+            invitations(dir.path(), &[], false);
+            assert_eq!(door.open_keys(Some(1)).unwrap().len(), open, "taken back: {taken_back}");
+            assert!(door.knows(&key), "it still stands in a message");
+            std::fs::remove_file(dir.path().join(FILE)).unwrap();
+        }
     }
 
     #[test]

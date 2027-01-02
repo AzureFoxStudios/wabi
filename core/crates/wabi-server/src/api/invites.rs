@@ -584,9 +584,10 @@ async fn remove(State(state): State<Arc<AppState>>, headers: HeaderMap, RoutePat
     if registry.grants[at].stands(chrono::Utc::now().timestamp(), Some(actor)) == Standpoint::Waiting {
         return Err(AppError::Conflict("This invitation still lets somebody in. Take it back first".into()));
     }
+    // Before the save, or a stop in between would open its key again.
+    state.invite_door.forget(&id, registry.grants[at].revoked);
     registry.grants.remove(at);
     save(&state.config.data_dir, &registry)?;
-    state.invite_door.forget(&id);
     state.invite_notes.removed(&id);
     state.tailcat.invitations_changed();
     Ok(Json(json!({"removed": id})))
