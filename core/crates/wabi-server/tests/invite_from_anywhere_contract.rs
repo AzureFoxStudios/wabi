@@ -261,7 +261,8 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     let (status, group) = home.post(home.server, "/api/invites", owner, json!({"expiresInHours": 24, "uses": 5, "doorKey": key('f')})).await;
     assert_eq!(status, StatusCode::OK, "{group}");
     let guest = json!({"username": "guest-of-many", "password": PASSWORD, "inviteToken": group["token"]});
-    assert_eq!(home.post(door, "/api/auth/register", None, guest).await.0, StatusCode::OK);
+    let (status, next_owner) = home.post(door, "/api/auth/register", None, guest).await;
+    assert_eq!(status, StatusCode::OK, "{next_owner}");
     std::fs::write(&invitations, r#"{"version": 1, "grants": []}"#).unwrap();
     state.tailcat.invitations_changed();
     tokio::time::sleep(Duration::from_millis(1000)).await;
@@ -270,6 +271,27 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     assert_eq!(home.ask(home.server, Method::DELETE, &path, owner, None).await.0, StatusCode::OK);
     home.shuts(door, "the link was taken back").await;
     assert_eq!(home.ask(home.server, Method::DELETE, "/api/invites/unknown", owner, None).await.0, StatusCode::BAD_REQUEST);
+
+    // The server gets another owner: the door shuts at once, and also when that fails halfway,
+    // because the invitations have ended by then.
+    let hand_over = || async {
+        let stepup = home.post(home.server, "/api/auth/stepup", owner, json!({"password": PASSWORD})).await.1;
+        home.web.post(format!("http://127.0.0.1:{}/api/admin/transfer-ownership", home.server))
+            .bearer_auth(owner.unwrap())
+            .header("x-stepup-token", stepup["stepup_token"].as_str().or(stepup["stepupToken"].as_str()).unwrap_or_else(|| panic!("{stepup}")))
+            .json(&json!({"userId": next_owner["user"]["id"]}))
+            .send().await.unwrap().status()
+    };
+    let note = data.join("owner_handover.json");
+    std::fs::create_dir(&note).unwrap();
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('1')).await.0, StatusCode::OK);
+    assert_eq!(hand_over().await, StatusCode::INTERNAL_SERVER_ERROR);
+    home.shuts(door, "the handover failed after the invitations had ended").await;
+    std::fs::remove_dir(&note).unwrap();
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('2')).await.0, StatusCode::OK);
+    assert_eq!(hand_over().await, StatusCode::OK);
+    home.shuts(door, "the server has another owner").await;
+    let owner = next_owner["token"].as_str().or(next_owner["accessToken"].as_str());
 
     // A server that stops takes this door with it: the next one needs the port.
     assert_eq!(home.post(home.server, "/api/invites", owner, invite('e')).await.0, StatusCode::OK);

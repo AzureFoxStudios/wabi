@@ -468,7 +468,7 @@ async fn fresh_forwarder_connections_cannot_reset_guest_creation_allowance() {
     assert_eq!(limiter["pipe:127.0.0.1"].0, 6);
     drop(limiter);
 
-    stop.send(true).unwrap();
+    drop(stop);
     tokio::time::timeout(Duration::from_secs(2), forwarder)
         .await
         .unwrap()
