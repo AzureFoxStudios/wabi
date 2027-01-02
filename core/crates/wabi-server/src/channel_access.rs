@@ -567,7 +567,8 @@ async fn require_rules_for_mutation(
     // for has to have accepted them, which every write of it asks (`ai_tools`).
     // This holds until the connection is removed, also when only its key changed.
     // Nor can a program of the owner's, or an address that posts, agree to anything.
-    // A member's own AI asks its keeper (`require_participation`).
+    // A member's own AI gets no such pass: one that works with a key has to have accepted
+    // them itself, and its keeper too (`require_participation`).
     if needs_ack && !state.ai_connections.speaks_as(user_id).await && !is_the_owners_bot(state, user_id).await {
         return Err(AppError::Forbidden(
             "Read and acknowledge this server's current rules before posting".into(),

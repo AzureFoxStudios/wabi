@@ -11,9 +11,9 @@
 	import { freeNameLike, type Ai } from '$lib/aiList';
 	import { notGiven, type BotRoomDeps } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, chooseAll, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
-	import { holdsChat, isLiveRoom } from '$lib/channelTypes';
+	import { holdsChat } from '$lib/channelTypes';
 	import { listedMembers } from '$lib/guestMemberVisibility';
-	import { closedRooms, makeAddress, makeBot, type ClosedRooms, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { closedRooms, closedToBots, makeAddress, makeBot, type ClosedRooms, type JustMade, type Place } from '$lib/ordinaryBots';
 	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
 	import { channels, serverMembers } from '$lib/socket';
 	import BotRoomList from '../BotRoomList.svelte';
@@ -43,7 +43,7 @@
 	let busy = $state(false), error = $state('');
 
 	const every = $derived($channels.filter((room) => kind === 'bot' || holdsChat(room)));
-	const offered = $derived(botRoomList(every.filter((room) => !isLiveRoom(room) && !closed?.has(room.id)), null));
+	const offered = $derived(botRoomList(every.filter((room) => !closedToBots(room, $channels, closed, kind === 'address')), null));
 	const leftOut = $derived(offered.length < botRoomList(every, null).length);
 	const everyRoom = $derived(picked === null && Boolean(closed));
 	const choices = $derived(picked ?? (closed ? chooseAll(offered, 'answer') : {}));

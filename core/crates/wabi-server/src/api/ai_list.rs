@@ -427,8 +427,8 @@ async fn can_come_back(state: &AppState, user: &User) -> bool {
         }
 }
 
-/// Give a disconnected AI a new key, under this name and in no community room, as a new one
-/// starts. It is still in the private chats people had with it.
+/// Give a disconnected AI a new key, under this name, in no community room and with no role, as
+/// a new one starts. It is still in the private chats people had with it.
 /// Call it under GRANTS and the writer of the membership gate.
 pub(super) async fn wake_up(state: &Arc<AppState>, bot: u64, name: &str) -> Result<String> {
     // The key itself is dropped here. Only its fingerprint is used.
@@ -440,6 +440,7 @@ async fn wake_up_with_key(state: &Arc<AppState>, bot: u64, name: &str) -> Result
     state.bot_addresses.forget_bot(bot)?;
     state.bot_commands.forget(bot);
     leave_every_room(state, bot).await?;
+    super::server_center::forget_bot_roles(state, bot).await.map_err(|error| AppError::Internal(format!("roles of a bot: {error}")))?;
     if state.wdb.get_user(bot).await?.is_some_and(|user| user.username != name) {
         super::auth::refuse_taken_names_but(state, Some(bot), &[(name, "Name")]).await?;
         state.wdb.update_user(bot, UserUpdate { username: Some(name.to_owned()), ..Default::default() }).await?;

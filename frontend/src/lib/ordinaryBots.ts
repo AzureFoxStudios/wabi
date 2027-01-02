@@ -7,6 +7,8 @@
 import { prove, type AiSetupText } from './aiConnections';
 import { parseServerAiSpaces } from './aiSpaceChoice';
 import { saveBotRooms, type BotRoomDeps, type BotRoomFailure, type BotRoomSave, type RoomChange } from './botRoomAccess';
+import { isLiveRoom } from './channelTypes';
+import type { Channel } from './socket-types';
 
 export type Place = { origin: string; isCurrent: () => boolean };
 /** Both as they are copied. */
@@ -95,6 +97,28 @@ export async function closedRooms(place: Place, deps: BotRoomDeps): Promise<Clos
 		const role = Object.keys(roleIds).filter((room) => roleIds[room]?.length);
 		return new Map([...human.map((room) => [room, 'human'] as const), ...role.map((room) => [room, 'role'] as const), ...staff.map((room) => [room, 'staff'] as const)]);
 	} catch { return null; }
+}
+
+/**
+ * Why no new bot can work in this channel, or null. A voice room is closed with the voice rooms around it.
+ * A Project keeps its cards, its wiki and its files when its chat is Live; an address has only the chat.
+ */
+export function closedToBots(
+	room: Pick<Channel, 'id' | 'type' | 'parentId' | 'autoDeleteAfter'>, rooms: readonly Pick<Channel, 'id' | 'type' | 'parentId'>[],
+	closed: ClosedRooms | null | undefined, address = false
+): 'human' | 'role' | 'staff' | 'live' | null {
+	const around = [room.id];
+	let inner: Pick<Channel, 'type' | 'parentId'> | undefined = room;
+	while (inner?.type === 'voice') {
+		const outer = rooms.find((other) => other.id === inner?.parentId);
+		if (outer?.type !== 'voice' || around.includes(outer.id)) break;
+		around.push(outer.id);
+		inner = outer;
+	}
+	const why = around.map((id) => closed?.get(id));
+	if (why.includes('staff')) return 'staff';
+	if (isLiveRoom(room) && (address || (room.type !== 'planning' && room.type !== 'lore'))) return 'live';
+	return why.find(Boolean) ?? null;
 }
 
 /** Whether the program with the key that was made just now is here. */

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { BotRoomDeps } from './botRoomAccess';
-import { closedRooms, isHere, makeAddress, makeBot, newAddress, newKey, tryAddress } from './ordinaryBots';
+import { closedRooms, closedToBots, isHere, makeAddress, makeBot, newAddress, newKey, tryAddress } from './ordinaryBots';
 
 const text = { password: 'WRONG_PASSWORD', signIn: 'SIGN_IN_AGAIN', setup: 'FAILED' };
 const place = { origin: 'https://w.example', isCurrent: () => true };
@@ -80,6 +80,21 @@ test('human spaces and channels for staff or a role are known before anything is
 	expect([await answers(403, { error: 'no' }), await answers(200, {}), await answers(200, '<html>')]).toEqual([null, null, null]);
 	expect(await closedRooms(place, { ...server().deps, token: () => null })).toBeNull();
 	expect(await closedRooms(place, { ...server().deps, fetch: async () => { throw new Error('offline'); } })).toBeNull();
+});
+
+test('a voice room is closed with the ones around it, and a Live Project only for an address', () => {
+	const room = (id: string, type: string, parentId?: string, autoDeleteAfter?: string) => ({ id, type, parentId, autoDeleteAfter }) as Parameters<typeof closedToBots>[0];
+	const rooms = [
+		room('bridge', 'voice', 'folder'), room('stairs', 'voice', 'bridge'), room('booth', 'voice', 'stairs'), room('notes', 'text', 'bridge'),
+		room('folder', 'category'), room('open', 'voice', 'folder'), room('ring', 'voice', 'round'), room('round', 'voice', 'ring'),
+		room('garden', 'planning', undefined, 'live'), room('depot', 'lore', undefined, 'live'), room('talk', 'text', undefined, 'live'), room('bakers', 'text')
+	];
+	const closed = new Map<string, 'human' | 'role' | 'staff'>([['bridge', 'staff'], ['folder', 'staff'], ['bakers', 'role'], ['stairs', 'human']]);
+	const why = (address: boolean) => Object.fromEntries(rooms.map((one) => [one.id, closedToBots(one, rooms, closed, address)]).filter(([, reason]) => reason));
+	const both = { bridge: 'staff', stairs: 'staff', booth: 'staff', folder: 'staff', talk: 'live', bakers: 'role' };
+	expect(why(false)).toEqual(both);
+	expect(why(true)).toEqual({ ...both, garden: 'live', depot: 'live' });
+	expect(closedToBots(rooms[1], rooms, null)).toBeNull();
 });
 
 test('the page says that a bot is here only when its new key was used', () => {

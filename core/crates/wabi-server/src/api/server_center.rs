@@ -1958,6 +1958,19 @@ async fn commit_member_roles(
     Ok(next)
 }
 
+/// A bot that is off and in no community room has no roles any more. It has no connection whose
+/// rooms would have to close, so this is all. Call it under the membership writer, which
+/// `commit_member_roles` would wait for.
+pub(super) async fn forget_bot_roles(state: &AppState, bot: u64) -> anyhow::Result<()> {
+    let mut guard = state.server_center.write().await;
+    let Some(before) = guard.data.member_community_roles.remove(&(bot as i64)) else { return Ok(()) };
+    if let Err(error) = guard.persist() {
+        guard.data.member_community_roles.insert(bot as i64, before);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// The role of an invitation, for the person who just came in with it.
 pub(super) async fn give_invited_role(state: &AppState, user_id: i64, role_id: &str) -> Result<(), RoleRefusal> {
     commit_member_roles(state, user_id, None, |data, held| {

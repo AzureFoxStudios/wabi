@@ -6,7 +6,7 @@ Apps like Claude or ChatGPT come in another way: [AI connections](features/AI_CO
 
 ## A bot in two minutes
 
-1. **Add › Make a bot.** Give it a name, and the channels it may use. Your password is asked once. Human spaces, staff channels, channels for people with a role and Live ones are not in the list: a bot cannot work there. If you gave a bot the role, add such a channel in its settings (…).
+1. **Add › Make a bot.** Give it a name, and the channels it may use. Your password is asked once. Human spaces, staff channels, voice rooms inside a staff voice room, channels for people with a role and Live ones are not in the list: a bot cannot work there. If you gave a bot the role, which only the owner can, add such a channel in its settings (…). A Project whose chat is Live is in the list, because its cards, wiki and files are kept.
 2. The page shows the key, this once, and a small dice program with your server's address and the key in it. Save it, start it with `node dice.mjs` or `python3 dice.py`, and the page says "It's here."
 3. Write `/roll 2d6` or `@dice 2d6` in one of its channels.
 
@@ -90,11 +90,11 @@ A command is an ordinary message that everybody in the channel sees. Where two b
 
 "Pause all bots" in Server Center stops everything here at once, an open question too. A paused bot gets a refusal and can go on asking until the pause is over.
 
-A bot that was removed can be made again under the same name, and its old messages are its own again. If people still have a private chat with that name, it is not given out again: take another one.
+A bot that was removed can be made again under the same name, and its old messages are its own again. It starts without channels, commands and roles. If people still have a private chat with that name, it is not given out again: take another one.
 
 ## An address that posts
 
-**Add › An address that posts:** a name, a picture, one channel. What is sent to the address appears in that channel. The address holds a secret, and the server shows it once and keeps only a hash of it. Whoever has it can post there, and do nothing else. "New address" makes the old one dead at once. The channel can be any one with a chat that a bot can work in, so no staff channel and no human space.
+**Add › An address that posts:** a name, a picture, one channel. What is sent to the address appears in that channel. The address holds a secret, and the server shows it once and keeps only a hash of it. Whoever has it can post there, and do nothing else. "New address" makes the old one dead at once. The channel can be any one with a chat that a bot can work in, so no staff channel and no human space, and no Project whose chat is Live.
 
 Wabi keeps the secret out of its own log. A proxy in front of Wabi that writes down every address it is asked for, as nginx and Caddy can, has it in there: whoever reads that log could post.
 

@@ -11,11 +11,10 @@
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
-	import { isLiveRoom } from '$lib/channelTypes';
 	import { copyToClipboard } from '$lib/clipboard';
 	import { promptPassword } from '$lib/confirm';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { closedRooms, isHere, newAddress, newKey, setPicture, tryAddress, type ClosedRooms, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { closedRooms, closedToBots, isHere, newAddress, newKey, setPicture, tryAddress, type ClosedRooms, type JustMade, type Place } from '$lib/ordinaryBots';
 	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
 	import { channels, currentUser, serverMembers } from '$lib/socket';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
@@ -53,8 +52,8 @@
 	let news = $state<HTMLElement | null>(null);
 
 	const me = $derived($currentUser?.dbUserId ?? null);
-	// What a bot has already stays in the list, so that it can be taken away. Staff may have given it a role.
-	const all = $derived(botRoomList(ai.kind === 'key' ? $channels.filter((room) => !isLiveRoom(room) && closed?.get(room.id) !== 'staff') : $channels, access));
+	// What a bot has already stays in the list, so that it can be taken away. The owner may have given it a role.
+	const all = $derived(botRoomList(ai.kind === 'key' ? $channels.filter((room) => !['staff', 'live'].includes(closedToBots(room, $channels, closed) ?? '')) : $channels, access));
 	// An AI of one Project reaches nothing else, whatever is chosen for it.
 	const rooms = $derived(ai.project ? all.filter((room) => room.id === ai.project?.id) : all);
 	const planned = $derived(plannedChanges(rooms, choices));

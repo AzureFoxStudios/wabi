@@ -44,6 +44,15 @@ for (const name of ['porch', 'kitchen', 'diary', 'office', 'balcony']) {
 	if (name === 'diary') await api(`/api/server-center/ai-spaces/${id}`, owner.accessToken, { mode: 'human' }, 'PUT');
 }
 
+// A voice room inside one for staff is closed with it. A Project with a Live chat still has cards for a bot.
+const inside = {};
+for (const [name, channel_type, parentId] of [['bridge', 'voice'], ['booth', 'voice', 'bridge'], ['garden', 'planning']]) {
+	const made = await api('/api/channels', owner.accessToken, { name, channel_type, ...(parentId ? { parentId: inside[parentId] } : {}) });
+	inside[name] = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
+}
+await api(`/api/server-center/channel-gates/${inside.bridge}`, owner.accessToken, { minRole: 'moderator' }, 'PUT');
+await api(`/api/channels/${inside.garden}/retention`, owner.accessToken, { retention: 'live' }, 'PUT');
+
 const browser = await chromium.launch({ headless: process.env.WABI_E2E_HEADFUL !== '1', executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 const errors = [];
 const wide = { width: 1280, height: 860 }, phone = { width: 390, height: 844 };
@@ -137,7 +146,7 @@ try {
 	const line = form.locator('summary');
 	await line.filter({ hasText: 'Every channel a bot can work in' }).click();
 	const names = await offered();
-	for (const [name, there] of [['#porch', true], ['#kitchen', true], ['#diary', false], ['#office', false], ['#balcony', false]]) assert.equal(names.includes(name), there, `${name} in ${names}`);
+	for (const [name, there] of [['#porch', true], ['#kitchen', true], ['#diary', false], ['#office', false], ['#balcony', false], ['#bridge', false], ['#booth', false], ['#garden', true]]) assert.equal(names.includes(name), there, `${name} in ${names}`);
 	assert.match(await line.innerText(), new RegExp(`\\(${names.length}\\)`));
 	await form.getByText('Not listed: human spaces').waitFor();
 	await line.click();
@@ -172,7 +181,7 @@ try {
 	await table.getByText('Waiting for your bot…').waitFor();
 	await table.getByText('Whoever has its key can also read the channels it is in').waitFor();
 	assert.equal(await table.locator('.settings .room b', { hasText: '#kitchen' }).count(), 1);
-	assert.equal(await table.locator('.settings .room b', { hasText: /^#(office|balcony)$/ }).count(), 0, 'a channel where no bot works');
+	assert.equal(await table.locator('.settings .room b', { hasText: /^#(office|balcony|bridge|booth)$/ }).count(), 0, 'a channel where no bot works');
 	await shotWithMadeUpKey('2-key');
 	const key = await table.getByLabel('Its key, shown only now').inputValue();
 	assert.match(key, /^wbt_/);
@@ -251,7 +260,7 @@ try {
 	await form.getByLabel('Name').fill('builds');
 	await form.locator('input[type="file"]').setInputFiles(await drawing('#2c5d63', [[70, 186], [128, 128], [186, 70]]));
 	await form.getByRole('button', { name: /^Channel/ }).click();
-	assert.equal(await page.getByRole('menuitemradio', { name: /^#(office|balcony|diary)/ }).count(), 0, 'a channel where no address can post');
+	assert.equal(await page.getByRole('menuitemradio', { name: /^#(office|balcony|diary|garden)/ }).count(), 0, 'a channel where no address can post');
 	await page.getByRole('menuitemradio', { name: '#porch' }).click();
 	await form.getByLabel('Your Wabi password').fill(password);
 	await form.getByRole('button', { name: 'Make the address' }).click();

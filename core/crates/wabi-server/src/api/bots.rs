@@ -528,20 +528,34 @@ pub(super) async fn refuse_human_space(state: &AppState, channel: &wabidb::domai
 
 /// A bot of the owner's and an address work only where a bot can: not for staff, whose rank no bot
 /// has, not where a role is asked for that this one does not have, and not where nothing is kept.
-/// `None`: one that is not made yet.
+/// `None`: an address that is not made yet.
 pub(super) async fn refuse_where_no_bot_works(state: &AppState, bot: Option<u64>, channel: &wabidb::domain::Channel) -> Result<()> {
-    let room = channel.channel_id.as_str();
-    let kind = super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage);
-    let closed = if matches!(super::server_center::channel_min_role(state, room).await.as_deref(), Some("moderator" | "admin")) {
-        "a staff channel"
-    } else if !super::server_center::channel_community_role_allows(state, bot.map_or(0, |bot| bot as i64), room).await {
-        "a channel that asks for a role they do not have"
-    } else if super::channels::has_chat(&kind) && super::channels::is_live(state, room).await {
-        "a Live channel, because nothing said there is kept"
-    } else {
-        return Ok(());
+    let no = |closed: &str| Err(AppError::BadRequest(format!("Bots and addresses cannot work in {closed}. Pick another channel")));
+    let only_posts = bot.is_none_or(|bot| state.bot_addresses.is_address(bot));
+    // Who opens a voice room has to get into the voice rooms around it too (`channel_role_allows`).
+    let around = match channel.channel_kind {
+        wabidb::domain::ChannelKind::Voice => crate::ai_spaces::voice_parents(state, channel).await
+            .map_err(|error| AppError::Internal(format!("voice rooms around {}: {error}", channel.channel_id)))?,
+        _ => Vec::new(),
     };
-    Err(AppError::BadRequest(format!("Bots and addresses cannot work in {closed}. Pick another channel")))
+    for room in std::iter::once(&channel.channel_id).chain(&around) {
+        if matches!(super::server_center::channel_min_role(state, room).await.as_deref(), Some("moderator" | "admin")) {
+            return no("a staff channel");
+        }
+        if !super::server_center::channel_community_role_allows(state, bot.map_or(0, |bot| bot as i64), room).await {
+            return no("a channel that asks for a role they do not have");
+        }
+    }
+    if only_posts && !around.is_empty() {
+        return Err(AppError::BadRequest("An address cannot post in a voice room inside another one, because it is in one channel only. Pick another channel".into()));
+    }
+    // A Project keeps its cards, its wiki and its files when its chat is Live. An address has only the chat.
+    let kind = super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage);
+    if super::channels::has_chat(&kind) && (only_posts || !matches!(kind.as_str(), "planning" | "lore"))
+        && super::channels::is_live(state, &channel.channel_id).await {
+        return no("a Live channel, because nothing said there is kept");
+    }
+    Ok(())
 }
 
 /// Take a bot out of a community room; false when it was not in it. A later grant
