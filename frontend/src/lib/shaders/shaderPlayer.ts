@@ -32,6 +32,12 @@ const MAKING = 12000;
 /** A check on a machine without a graphics card waits longer before it gives up, so that it does not hang on how busy that is. */
 const patience = (): number => (globalThis as { __wabiShaderPatience?: number }).__wabiShaderPatience ?? 1;
 
+/** A look this much later than the one before says too little about when the frame was there. */
+const HELD_UP = 50;
+/** What a frame drawn aside took: it was still missing at the last look but one, and there at the last one. Null when the page was held
+ * up in between. Then it can be the page or the shader, and neither may be taken for granted. */
+export const costAside = (sent: number, missed: number, there: number): number | null => (there - missed > HELD_UP ? null : (missed + there) / 2 - sent);
+
 /** Only one shader of the page plays at a time. */
 let playing: ShaderPlayer | null = null;
 
@@ -77,6 +83,8 @@ export class ShaderPlayer {
 	private asideAt = -Infinity;
 	/** The first of two: one alone may have met something else. */
 	private asideTook = 0;
+	/** How many in a row said nothing, because the page was held up. */
+	private unsure = 0;
 	/** How often a still picture was held against one, at the size it has. */
 	private asked = 0;
 	/** When the frame on its way was still missing. */
@@ -464,7 +472,7 @@ export class ShaderPlayer {
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
 			const { unseen, unshown } = this;
 			this.unseen = this.unshown = false;
-			if (unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else if (unshown) this.compare(this.missed - this.sent); else this.weigh(took);
+			if (unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else if (unshown) this.compare(costAside(this.sent, this.missed, performance.now()), took); else this.weigh(took);
 			this.next();
 		}, 3);
 	}
@@ -484,8 +492,14 @@ export class ShaderPlayer {
 	}
 
 	/** Two are drawn aside, and the faster one counts: the first one of a size has to get its buffers ready, too.
-	 * What counts is until when it was missing: a page that is held up looks late, and that is not the shader's doing. */
-	private compare(took: number) {
+	 * A page that is held up looks late. Such a one is left out, but not for ever: after three of them the whole time counts. */
+	private compare(cost: number | null, whole: number) {
+		if (cost === null && ++this.unsure <= 3) { this.asideTook = 0; if (!this.moving) this.later(ASIDE); return; }
+		if (cost !== null) this.unsure = 0;
+		this.settle(cost ?? whole);
+	}
+
+	private settle(took: number) {
 		if (!this.asideTook && took >= this.easy() && took < TOO_MUCH * 4) { this.asideTook = took; return this.drawAside(); }
 		const cost = Math.min(took, this.asideTook || took);
 		this.asideTook = 0;
