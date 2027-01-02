@@ -11,6 +11,8 @@ export { firstLook } from './thingStage';
 
 /** A graph says the same in far more letters, and may bring runs of colours along. */
 const LONGEST_GRAPH = 2_000_000;
+/** What we write for the most boxes there may be is longer than what anybody writes by hand. */
+const LONGEST_WRITTEN = 3 * LONGEST;
 const mostOf = (name: string) => (shaderExtension(name) === 'tres' ? LONGEST_GRAPH : LONGEST);
 
 export interface Work {
@@ -28,7 +30,7 @@ export async function readWork(text: string, name: string): Promise<Work> {
 	const { graph, text: written, lines, pictures, starts, trouble } = readGraph(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
 	// The number of a line is of use only to who sees the file, and that is not what the card shows.
 	if (trouble || !written) return { reading: { trouble: { ...(trouble ?? { why: 'unreadable' }), line: undefined } }, graph, text: '', lines };
-	const reading = readShader(written, 'graph.gdshader');
+	const reading = readShader(written, 'graph.gdshader', LONGEST_WRITTEN);
 	for (const knob of reading.plan?.knobs ?? []) {
 		if (knob.kind !== 'picture') {
 			const start = starts.get(knob.name);

@@ -30,7 +30,7 @@ const MODES: Record<string, string[]> = {
 };
 /** The picture is made in the first one, so that comes first. */
 const FIRST = ['fragment', 'vertex', 'light'];
-const MOST_BOXES = 2000;
+const MOST_BOXES = 2000, MOST_WIRES = 10_000;
 
 /** One kind of value where another one is wanted, as Godot does it. */
 function as(what: string, from: Kind, to: Kind): string {
@@ -133,15 +133,19 @@ function graphOf(tres: Tres, shader: Piece, finished: string | null): Partial<Gr
 			const outs: [string, Kind][] = open ? [first, ...['r', 'g', 'b', 'a'].slice(0, Number(first[1][3])).map((name): [string, Kind] => [name, 'float'])] : box.outs;
 			boxes.set(id, { id, number, stage, piece, has: value, box, at, outs, open });
 		}
-		const given = connections.get(stage) ?? [], lines: Wire[] = [];
+		// Into a port goes one wire. Of several, the last one counts.
+		const given = connections.get(stage) ?? [], into = new Map<string, Wire>();
 		for (let n = 0; n + 3 < given.length; n += 4) {
 			const wire = { from: `${stage}/${given[n]}`, out: given[n + 1], to: `${stage}/${given[n + 2]}`, into: given[n + 3] };
 			// A port with a number far out would make a box of endless length.
-			if (boxes.has(wire.from) && boxes.has(wire.to) && wire.out >= 0 && wire.out < 64 && wire.into >= 0 && wire.into < 64) lines.push(wire);
+			if (boxes.has(wire.from) && boxes.has(wire.to) && wire.out >= 0 && wire.out < 64 && wire.into >= 0 && wire.into < 64) into.set(`${wire.to}:${wire.into}`, wire);
 		}
+		const lines = [...into.values()], ends = new Map<string, Wire[]>();
+		if (lines.length > MOST_WIRES) return { trouble: { why: 'too_long' } };
+		for (const wire of lines) for (const id of new Set([wire.from, wire.to])) { const own = ends.get(id); if (own) own.push(wire); else ends.set(id, [wire]); }
 		wires.set(stage, lines);
 		part.wires = lines;
-		for (const placed of boxes.values()) if (placed.stage === stage) part.nodes.push(shownAs(placed, lines, finished !== null));
+		for (const placed of boxes.values()) if (placed.stage === stage) part.nodes.push(shownAs(placed, ends.get(placed.id) ?? [], finished !== null));
 		// Where only the end stands and nothing leads to it, there is nothing to see.
 		if (part.nodes.length > 1 || part.frames.length) parts.push(part);
 	}
@@ -199,14 +203,8 @@ function write(shader: Piece, kind: string, boxes: Map<string, Placed>, wires: M
 			lines.push(`${wanted} n_in${placed.number}p${n} = ${literal(full(value, wanted).length && !(wanted === 'mat4' && value.length < 9) ? value : null, wanted)};`);
 			return `n_in${placed.number}p${n}`;
 		};
-		const visit = (id: string) => {
-			if (done.has(id)) return;
+		const writeBox = (id: string) => {
 			const placed = boxes.get(id)!, { box, number, outs } = placed;
-			if (open.has(id)) throw new Strange('');
-			open.add(id);
-			for (let n = 0; n < box.ins.length; n++) { const wire = into.get(`${id}:${n}`); if (wire) visit(wire.from); }
-			open.delete(id);
-			done.add(id);
 			if (box.strange) throw new Strange(box.title);
 			if (box.before && !uniform.has(box.before)) { uniform.add(box.before); before.push(box.before); }
 			if (box.once) once.set(...box.once);
@@ -230,9 +228,29 @@ function write(shader: Piece, kind: string, boxes: Map<string, Placed>, wires: M
 			if (said) out.push({ text: said, id, title: box.title });
 			if (box.sets && number) set.add(`${stage} ${box.title}`);
 		};
+		/** First what leads to it, then the box itself. A long row of boxes must not be a deep call. */
+		const reach = (end: string) => {
+			const way = [{ id: end, next: 0 }];
+			while (way.length) {
+				const here = way.at(-1)!;
+				if (done.has(here.id)) { way.pop(); continue; }
+				open.add(here.id);
+				if (here.next < boxes.get(here.id)!.box.ins.length) {
+					const wire = into.get(`${here.id}:${here.next++}`);
+					if (!wire || done.has(wire.from)) continue;
+					if (open.has(wire.from)) throw new Strange('');
+					way.push({ id: wire.from, next: 0 });
+					continue;
+				}
+				open.delete(here.id);
+				done.add(here.id);
+				writeBox(here.id);
+				way.pop();
+			}
+		};
 		// Values that go on to the next part are read before the end changes anything.
-		for (const placed of boxes.values()) if (placed.stage === stage && placed.box.sets && placed.number) visit(placed.id);
-		if (boxes.has(`${stage}/0`)) visit(`${stage}/0`);
+		for (const placed of boxes.values()) if (placed.stage === stage && placed.box.sets && placed.number) reach(placed.id);
+		if (boxes.has(`${stage}/0`)) reach(`${stage}/0`);
 		bodies.set(stage, out);
 	};
 	try { for (const stage of ['vertex', 'fragment', 'light']) writeStage(stage); } catch (wrong) {

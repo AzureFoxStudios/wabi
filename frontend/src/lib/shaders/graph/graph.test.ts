@@ -68,6 +68,18 @@ describe('from boxes to a shader', () => {
 		const { graph } = readGraph(tres({ 2: ['FloatOp'] }, [2, 0, 99, 0, 2, 4e9, 0, 0, 2, 0, 0, 1, 7]));
 		expect(graph!.parts[0].wires).toHaveLength(1);
 	});
+	test('a row of as many boxes as there may be plays, and more than that says so', async () => {
+		const row = (long: number) => tres(Object.fromEntries(Array.from({ length: long }, (_, n) => [n + 2, ['FloatOp', 'default_input_values = [0, 0.0, 1, 0.25]'] as [string, string]])), [...Array.from({ length: long - 1 }, (_, n) => [n + 2, 0, n + 3, 0]).flat(), long + 1, 0, 0, 1]);
+		const { reading } = await readWork(row(1990), 'a.tres');
+		expect(reading.trouble).toBeUndefined();
+		expect((await readWork(row(2100), 'a.tres')).reading.trouble?.why).toBe('too_long');
+	});
+	test('into a port goes one wire, however many are written', () => {
+		const wires = Array.from({ length: 150_000 }, () => [2, 0, 0, 1]).flat();
+		expect(readGraph(tres({ 2: ['FloatOp'] }, wires)).graph!.parts[0].wires).toHaveLength(1);
+		const many = Object.fromEntries(Array.from({ length: 200 }, (_, n) => [n + 2, ['GrowMoss'] as [string]]));
+		expect(readGraph(tres(many, Array.from({ length: 200 * 64 }, (_, n) => [2, 0, Math.floor(n / 64) + 2, n % 64]).flat())).trouble).toEqual({ why: 'too_long' });
+	});
 	test('what Godot saved finished is played as it is', () => {
 		const code = 'shader_type canvas_item;\nvoid fragment() { COLOR = vec4(1.0); }';
 		const { text, graph } = readGraph(tres({ 2: ['GrowMoss'] }, [2, 0, 0, 0]).replace('[resource]', `[resource]\ncode = "${code}"`));

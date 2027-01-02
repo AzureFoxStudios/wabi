@@ -9,7 +9,7 @@ pub(super) const TOOLS: &str = include_str!("../../assets/ai_connect/gallery-too
 
 /// The endings the Gallery page shows as something: the lists of `galleryFilter.ts` and
 /// `shaders/shaderFile.ts`, which a test compares. Anything else would be a card that opens nothing.
-const SHOWN: [&str; 28] = [
+const SHOWN: [&str; 29] = [
     "avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
     "avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm",
     "pdf", "md", "txt",
