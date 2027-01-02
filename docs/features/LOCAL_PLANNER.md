@@ -1,6 +1,6 @@
 # Local Planner
 
-**Candidate:** `codex/production-finish-20260915`; merge and deployment are separate operations.
+Live. Everything in it stays on your device.
 
 Within community-bound My Planner, calendars, tasks, journal entries, projects and related collections are stored on the current device, scoped to the selected server and account. The separate personal workspace described below does not require a community account. Guests use a separate guest identity. These records are not shared with other channel members or synchronized to an Authority. A project channel link is context, not publication or permission enforcement.
 
@@ -45,7 +45,7 @@ Conflict recovery downloads include multiple snapshots under a recovery envelope
 
 The [AI organizing center proposal](../proposals/multi-computer-ai-workers-and-kanban.md) describes a conversational Pokee/Hermes entry point, shared project journals, multi-computer execution and progress charts. A separate [shared Project Plan](PROJECT_WORKSPACE.md) is under implementation in the current worktree; it does not change the local storage contract above or upload personal records. Publishing selected local content would require an explicit user action; private diaries remain separate from agent-authored project journals.
 
-## Independent personal workspace — development candidate
+## Independent personal workspace
 
 Open **Personal Planner** from the login screen, follow **Personal workspace** from community-bound My Planner, or visit `/personal`. Calendar, Board, Journal and Projects use a personal identity independent of the selected server/account; no community, guest session or channel is required. Existing account-scoped Planner snapshots remain separate and intact. Export from the original workspace and explicitly import into the personal workspace; imports retaining channel/Lore references require their verified original scope and are rejected across scopes.
 
