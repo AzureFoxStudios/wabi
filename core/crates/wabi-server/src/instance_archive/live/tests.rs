@@ -538,7 +538,8 @@ fn invalid_and_elapsed_limits_refuse() {
 }
 
 /// The server went on before everything was copied, so the files and the database
-/// need not belong together. Or most of the uploads went away meanwhile.
+/// need not belong together. Or most of the uploads went away meanwhile. Or one was
+/// put back at the very end, and is neither in the archive nor gone.
 #[test]
 fn a_backup_that_would_not_be_whole_is_not_made() {
     let fixture = Fixture::new();
@@ -546,6 +547,9 @@ fn a_backup_that_would_not_be_whole_is_not_made() {
     assert!(too_late.to_string().contains("deadline elapsed"), "{too_late}");
     let without_uploads = fixture.export_while("without.age", fixture.metadata(), false, &|| bail!("most are gone")).unwrap_err();
     assert_eq!(without_uploads.to_string(), "most are gone");
+    let put_back = || Ok(fs::write(fixture.uploads.join("late.bin"), b"back").map(|()| Vec::new())?);
+    let without_it = fixture.export_while("without-it.age", fixture.metadata(), false, &put_back).unwrap_err();
+    assert!(without_it.to_string().contains("inventory changed"), "{without_it}");
     let left = fs::read_dir(fixture.temp.path()).unwrap().map(|entry| entry.unwrap().file_name());
     assert!(left.into_iter().all(|name| !name.to_string_lossy().contains(".age") && !name.to_string_lossy().contains(".tmp")));
 }

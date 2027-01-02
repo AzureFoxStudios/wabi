@@ -149,8 +149,9 @@ pub(crate) struct FrozenExport<'a> {
     pub metadata: LiveCheckpointMetadata,
     /// The server goes on: what is read from now on does not belong to the rest.
     pub went_on: &'a Arc<AtomicBool>,
-    /// Which uploads are gone. Asked when what is on the disk is known to be what went into the
-    /// archive. With an error there is no backup.
+    /// Which uploads are gone. Asked when the archive is written and before the disk is looked at
+    /// again: one that is put back in between is no longer gone, and then there is no backup. Nor
+    /// is there one with an error.
     pub gone: &'a dyn Fn() -> Result<Vec<(String, Lost)>>,
 }
 
@@ -623,12 +624,12 @@ pub(crate) fn export_frozen(
         (hex::encode(sink.hash.finalize()), sink.bytes)
     };
     file.sync_all()?;
+    let gone = (input.gone)()?;
     // Re-enumerate and hash every copied file before publishing. Changes to
     // excluded runtime files or stale key files do not affect this inventory.
     if collect(&data, &uploads, Some(input.database), embedded, &budget)? != entries {
         bail!("source inventory changed during live checkpoint");
     }
-    let gone = (input.gone)()?;
     let has_zeros = |entry: &Entry| {
         entry.archive_path.strip_prefix(&uploaded).is_some_and(|name| without.iter().any(|(zeros, _)| zeros == name))
     };

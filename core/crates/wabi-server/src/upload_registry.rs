@@ -103,7 +103,7 @@ struct UploadRegistryData {
     /// Gone at the last look too, and that was most of the files at once: the folder is away, or
     /// another one is there. They come back together, so they are not on the list.
     #[serde(skip)]
-    away: HashSet<String>,
+    away: HashMap<String, Absent>,
 }
 
 impl UploadRegistryData {
@@ -427,7 +427,7 @@ impl UploadRegistry {
         let mut guard = self.inner.write().await;
         guard.revoked.extend(filenames.iter().cloned());
         guard.lost.retain(|name, _| !filenames.contains(name));
-        guard.away.retain(|name| !filenames.contains(name));
+        guard.away.retain(|name, _| !filenames.contains(name));
         let mut unsaved = Vec::new();
         for name in filenames {
             if !revocation_is_saved(engine, name)? {
@@ -769,7 +769,10 @@ impl UploadRegistry {
     }
 
     pub async fn why_lost(&self, filename: &str) -> Option<Lost> {
-        self.inner.read().await.lost.get(filename).copied()
+        let guard = self.inner.read().await;
+        // Whether a folder that was away is back is seen on the disk. Other bytes are not.
+        let changed = || guard.away.get(filename).map(|absent| absent.why).filter(|why| *why == Lost::Changed);
+        guard.lost.get(filename).copied().or_else(changed)
     }
 
     /// The names of all lost files.
@@ -779,7 +782,7 @@ impl UploadRegistry {
 
     pub async fn is_lost_or_away(&self, filename: &str) -> bool {
         let guard = self.inner.read().await;
-        guard.lost.contains_key(filename) || guard.away.contains(filename)
+        guard.lost.contains_key(filename) || guard.away.contains_key(filename)
     }
 
     /// With those that are away.
@@ -859,8 +862,15 @@ impl UploadRegistry {
     /// without. An error, [`MostAreLost`], when that is most of them.
     pub async fn gone_since_the_last_look(&self, uploads_dir: &Path, engine: &WabiDbEngine) -> io::Result<Vec<(String, Lost)>> {
         let (touched, there) = self.glance(uploads_dir, engine).await?;
-        let gone: Vec<(String, Absent)> =
-            touched.into_iter().filter_map(|(file, absent)| Some((file.name, absent?))).collect();
+        let gone: Vec<(String, Absent)> = {
+            let guard = self.inner.read().await;
+            // Only reading shows other bytes of the same length, and the last look read them.
+            let read = |name: &String| guard.away.get(name).filter(|absent| absent.why != Lost::Missing).cloned();
+            let absent = |(file, absent): (Wanted, Option<Absent>)| {
+                absent.or_else(|| read(&file.name)).map(|absent| (file.name, absent))
+            };
+            touched.into_iter().filter_map(absent).collect()
+        };
         if too_many_are_lost(gone.len(), there) {
             return Err(MostAreLost::new(&by_ref(&gone), there, uploads_dir).into());
         }
@@ -882,9 +892,10 @@ impl UploadRegistry {
         let (mut files, closed) = {
             let mut guard = self.inner.write().await;
             if !guard.away.is_empty() {
-                // All of them are read now, which can take long. Nobody has to wait for that to hear it.
+                // All of them are read now, which can take long. Nobody has to wait for that to hear
+                // that the folder is back. Those that were read before may still be damaged.
                 let gone: HashSet<_> = touched.iter().filter(|(_, absent)| absent.is_some()).map(|(file, _)| &file.name).collect();
-                guard.away.retain(|name| gone.contains(name));
+                guard.away.retain(|name, absent| absent.why != Lost::Missing || gone.contains(name));
                 if guard.away.is_empty() {
                     say(THEY_ARE_BACK);
                 }
@@ -976,7 +987,7 @@ impl UploadRegistry {
                 let what = MostAreLost::new(&by_ref(&gone), seen.there, uploads_dir);
                 say(&format!("{what}. Nobody gets them until they are back. That needs no restart"));
             }
-            guard.away = gone.into_iter().map(|(name, _)| name).collect();
+            guard.away = gone.into_iter().collect();
         } else {
             if were_away {
                 say(THEY_ARE_BACK);
@@ -1273,6 +1284,7 @@ struct Found {
 }
 
 /// The published bytes are not there.
+#[derive(Clone, Debug)]
 struct Absent {
     why: Lost,
     /// In the words of the system.
@@ -2210,6 +2222,36 @@ mod tests {
         for name in ["a.bin", "c.bin"] {
             assert!(registry.is_untouched(name, &std::fs::metadata(uploads.join(name)).unwrap()).await);
         }
+    }
+
+    /// As after a power cut that left only zeros, with the old lengths and dates. The disk shows
+    /// nothing of it, so what was read counts until they are read again.
+    #[tokio::test]
+    async fn a_folder_that_comes_back_damaged_goes_to_nobody() {
+        let names = ["a.bin", "b.bin", "c.bin"];
+        let (temp, _data, uploads, engine, registry) = with_files(&names).await;
+        let unplugged = temp.path().join("unplugged");
+        std::fs::create_dir(&unplugged).unwrap();
+        for name in names { std::fs::rename(uploads.join(name), unplugged.join(name)).unwrap() }
+        look(&registry, &uploads, &engine).await;
+        for name in names {
+            damage(&unplugged, name);
+            std::fs::rename(unplugged.join(name), uploads.join(name)).unwrap();
+        }
+        look(&registry, &uploads, &engine).await;
+        for _ in 0..2 {
+            for name in names { assert_eq!(registry.why_lost(name).await, Some(Lost::Changed)) }
+            assert_eq!(registry.how_many_lost().await, 3);
+            let told = registry.gone_since_the_last_look(&uploads, &engine).await.unwrap_err();
+            assert!(told.to_string().contains("3 of 3") && told.to_string().contains("other bytes"), "{told}");
+            let seen = registry.look_again(&uploads, &engine).await.unwrap().unwrap();
+            assert!(registry.is_lost("a.bin").await, "also while they are being read");
+            registry.note_seen(seen, &uploads, &engine, |_| Ok(())).await.unwrap();
+        }
+        for name in names { std::fs::write(uploads.join(name), b"right").unwrap() }
+        look(&registry, &uploads, &engine).await;
+        assert!(registry.how_many_lost().await == 0 && !registry.is_lost("a.bin").await);
+        assert!(registry.gone_since_the_last_look(&uploads, &engine).await.unwrap().is_empty());
     }
 
     /// An antivirus on Windows, which has every new file to itself for a moment.
