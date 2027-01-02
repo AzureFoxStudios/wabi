@@ -93,6 +93,26 @@ pub(crate) async fn nobody_comes_back(app: &AppState, guest: &wabidb::domain::Us
     app.revocations.read().await.ended_everywhere_since(id, guest.created_at_micros / 1_000_000)
 }
 
+/// Staff end a guest's visit for good: signed out everywhere, and the account goes
+/// at once. False when there is no such guest, also because they have just become a member.
+pub(crate) async fn send_away(app: &std::sync::Arc<AppState>, guest: i64) -> wabidb::error::Result<bool> {
+    use wabidb::engine::wabi_store::WabiStore;
+    let still_a_guest = || async {
+        Ok::<_, wabidb::error::WabiError>(guest > 0 && app.wdb.get_user(guest as u64).await?.is_some_and(|row| crate::guest_departure::is_guest_row(&row)))
+    };
+    if !still_a_guest().await? { return Ok(false); }
+    app.revoke_user(guest).await?;
+    app.guest_places.visit_ended(guest);
+    let Some(live) = crate::socketio::live_state(app) else { return Ok(true) };
+    // The closing connection ends the account itself and tells the others.
+    for _ in 0..40 {
+        if !live.connected_users.read().await.values().any(|user| user.db_user_id == Some(guest)) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // Whoever kept the place in this very moment stays a member, signed out once.
+    Ok(crate::socketio::end_guest(&live, guest).await || app.wdb.get_user(guest as u64).await?.is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

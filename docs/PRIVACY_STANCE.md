@@ -199,7 +199,7 @@ The community's name, tagline, icon, banner and colour are public, because the s
 
 ## What an invitation notes down
 
-Built 2 January 2027. For each link the server keeps who it is for (if the owner wrote that down), how often it was opened, when it was last opened, and which accounts came in with it. It does not keep who opened it: no address, no device. Only the owner sees this, and the list says so. Removing a link from the list deletes it; an account that came in stays. Backups made before still hold it.
+Built 2 January 2027. For each link the server keeps who it is for (if the owner wrote that down), how often it was opened, when it was last opened, and which accounts came in with it. Beside that it keeps a random number the owner's page made up for the link, so that a lost answer does not make a second one. It does not keep who opened it: no address, no device. Only the owner sees this, and the list says so. Removing a link from the list deletes it; an account that came in stays. Backups made before still hold it.
 
 ## Local-first customization
 

@@ -98,6 +98,8 @@ impl InviteDoor {
             // So does one whose invitation is still listed: the owner can give that one more time.
             let kept = |key: &Entry| key.ends_at > now || invitations.get(&key.invitation).is_some_and(|one| !one.revoked);
             list.keys.retain(|key| kept(key) && (key.public_key != public_key || key.used || counts(key)));
+            // The answer with its first key got lost, so nobody has that one.
+            list.keys.retain(|key| key.invitation != invitation || key.used);
             if list.keys.iter().any(|key| key.public_key == public_key) {
                 return Err(AppError::Conflict("This key belongs to another invitation".into()));
             }
@@ -255,6 +257,17 @@ mod tests {
         assert!((AFTER_OWN_DEVICE..AFTER_OWN_DEVICE + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING);
         assert!(door.knows("nodekey:a") && !door.knows("nodekey:c"));
+    }
+
+    #[test]
+    fn a_second_key_for_the_same_invitation_takes_the_place_of_one_nobody_has() {
+        let dir = tempfile::tempdir().unwrap();
+        invitations(dir.path(), &["one"], false);
+        let door = InviteDoor::open(dir.path().to_str().unwrap());
+        let ends = chrono::Utc::now().timestamp() + 60;
+        for key in ["nodekey:lost", "nodekey:sent"] { door.add("one", key, ends, true, 1).unwrap(); }
+        let open: Vec<_> = door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect();
+        assert_eq!(open, ["nodekey:sent"]);
     }
 
     #[test]

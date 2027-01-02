@@ -189,8 +189,13 @@ async fn a_guest_who_keeps_the_place_is_the_same_account_as_a_member() {
     // They sign in with the name and the password, on any device.
     let (status, again) = ask(&s, "/auth/login", "", json!({"username": "Mia", "password": PASSWORD})).await;
     assert_eq!((status, &again["user"]["id"]), (StatusCode::OK, &json!(guest.id)), "{again}");
-    // Nobody renews the visit, and a second try says that it is done.
-    assert_eq!(ask(&s, "/auth/refresh", "", json!({"refreshToken": guest.refresh})).await.0, StatusCode::UNAUTHORIZED);
+    // Nobody renews the visit, and a second try says that it is done. Another window of the guest hears why.
+    let (status, said) = ask(&s, "/auth/refresh", "", json!({"refreshToken": guest.refresh})).await;
+    assert_eq!((status, said["error"].as_str().unwrap().contains("This place is kept already")), (StatusCode::UNAUTHORIZED, true), "{said}");
+    // The access token they kept it with ends by itself within a quarter of an hour. Until then it is a guest's.
+    assert_eq!(s.get("/user/me", &guest.bearer()).await.0, StatusCode::OK);
+    assert!(!s.call("POST", "/auth/stepup", &guest.bearer(), json!({"password": PASSWORD})).await.0.is_success());
+    assert!(!s.call("POST", "/auth/change-password", &guest.bearer(), json!({"currentPassword": PASSWORD, "newPassword": "Another-fixture-3200!"})).await.0.is_success());
     assert_eq!(keep(&s, &guest, json!({})).await.0, StatusCode::CONFLICT);
     assert_eq!(keep(&s, &member, json!({})).await.0, StatusCode::CONFLICT, "a member has one already");
     assert_eq!(ask(&s, "/auth/login", "", json!({"username": "Mia", "password": PASSWORD})).await.0, StatusCode::OK);
@@ -270,4 +275,133 @@ async fn nobody_keeps_a_place_that_is_not_theirs_any_more() {
     said.sort_unstable();
     assert_eq!(said[0], 200, "{} {}", first.1, second.1);
     assert!(matches!(said[1], 401 | 403 | 409), "{said:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeping_the_place_ends_every_other_token_of_the_visit() {
+    let s = Server::start().await;
+    open(&s);
+    let first = visit(&s, "visitor").await;
+    let (status, body) = ask(&s, "/auth/refresh", "", json!({"refreshToken": first.refresh})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = pair(&body);
+    assert_eq!(s.get("/user/me", &first.bearer()).await.0, StatusCode::OK);
+    assert_eq!(keep(&s, &second, json!({})).await.0, StatusCode::OK);
+    assert_eq!(s.get("/user/me", &first.bearer()).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn staff_send_a_guest_away_for_good() {
+    let s = Server::start().await;
+    open(&s);
+    let app = live(&s);
+    let end = |id: u64| format!("/admin/guests/{id}/end");
+    let here = visit(&s, "here").await;
+    let waiting = visit(&s, "waiting").await;
+    let line = Client::connect(&app, &here.bearer()).await;
+    let room = s.room("hall", ChannelKind::Text).await;
+    s.state.wdb.add_channel_member(&room, here.id, wabidb::domain::MemberRole::Member).await.unwrap();
+    let message = s.state.wdb.send_message(&room, here.id, "hello", false, &[]).await.unwrap();
+    for nobody in [s.bearer(s.moderator), s.bearer(s.member), waiting.bearer(), s.bot_key.clone()] {
+        assert!(matches!(s.call("POST", &end(here.id), &nobody, json!({})).await.0, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED));
+    }
+    assert!(exists(&s, &here).await);
+    for guest in [&here, &waiting] {
+        let (status, body) = s.call("POST", &end(guest.id), &s.bearer(s.admin), json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!exists(&s, guest).await, "at once, no place waits");
+        assert_eq!(ask(&s, "/auth/refresh", "", json!({"refreshToken": guest.refresh})).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(s.get("/user/me", &guest.bearer()).await.0, StatusCode::UNAUTHORIZED);
+    }
+    drop(line);
+    assert!(s.state.wdb.get_message_typed(&message).await.unwrap().is_some(), "what they wrote in a room stays");
+    // Nobody else goes that way, and nobody twice.
+    for other in [s.member, s.owner, s.bot, here.id, 0] {
+        assert_eq!(s.call("POST", &end(other), &s.bearer(s.owner), json!({})).await.0, StatusCode::CONFLICT);
+    }
+    assert!(s.state.wdb.get_user(s.member).await.unwrap().is_some());
+    assert_eq!(s.get("/user/me", &s.bearer(s.member)).await.0, StatusCode::OK);
+}
+
+/// The line breaks right after the invitation was used. The server goes on by itself
+/// (`instance_operations::middleware`), so a used link always has its account.
+mod the_line_breaks_in_the_middle {
+    use super::*;
+    use tower::ServiceExt;
+
+    fn press(app: &Router, path: &str, credential: &str, body: Value) -> tokio::task::JoinHandle<()> {
+        let peer: SocketAddr = "192.0.2.77:4000".parse().unwrap();
+        let mut request = Request::post(path).extension(ConnectInfo(peer)).header("content-type", "application/json");
+        if !credential.is_empty() { request = request.header("authorization", credential); }
+        let (app, request) = (app.clone(), request.body(Body::from(body.to_string())).unwrap());
+        tokio::spawn(async move { let _ = app.oneshot(request).await; })
+    }
+    async fn until(what: &str, mut done: impl AsyncFnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(20), async { while !done().await { tokio::time::sleep(Duration::from_millis(2)).await; } })
+            .await.unwrap_or_else(|_| panic!("never: {what}"));
+    }
+    async fn row(s: &Server, id: &str) -> Value {
+        let (_, list) = s.get("/invites", &s.bearer(s.owner)).await;
+        list["invites"].as_array().unwrap().iter().find(|one| one["id"] == json!(id)).unwrap().clone()
+    }
+    /// From the file: a request would wait behind what is held up here.
+    fn used(s: &Server, id: &str) -> bool {
+        let file: Value = serde_json::from_slice(&std::fs::read(s.dir.path().join("join-invites-v1.json")).unwrap()).unwrap();
+        file["grants"].as_array().unwrap().iter().any(|one| one["id"] == json!(id) && one["consumed"] == json!(true))
+    }
+    async fn finished(state: &wabi_server::state::AppState) { drop(state.instance_operations.quiesce().await.unwrap()); }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_kept_place_is_kept() {
+        let s = Server::start().await;
+        open(&s);
+        let guest = visit(&s, "Mia").await;
+        let (id, token) = invitation(&s, json!({"expiresInHours": 24})).await;
+        // The password can't be written yet.
+        let hold = s.state.revocations.clone().read_owned().await;
+        let caller = press(&s.app, "/auth/keep-place", &guest.bearer(), json!({"password": PASSWORD, "inviteToken": token}));
+        until("the invitation is used", async || used(&s, &id)).await;
+        caller.abort();
+        let _ = caller.await;
+        assert!(s.state.wdb.get_user(guest.id).await.unwrap().unwrap().password_hash.is_empty());
+        drop(hold);
+        finished(&s.state).await;
+        assert!(!s.state.wdb.get_user(guest.id).await.unwrap().unwrap().password_hash.is_empty());
+        assert_eq!(row(&s, &id).await["joined"][0]["userId"], json!(guest.id));
+        assert_eq!(ask(&s, "/auth/login", "", json!({"username": "Mia", "password": PASSWORD})).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_account_is_made() {
+        let s = Server::start().await;
+        open(&s);
+        let (id, token) = invitation(&s, json!({"expiresInHours": 24})).await;
+        let caller = press(&s.app, "/auth/register", "", json!({"username": "Ben", "password": PASSWORD, "inviteToken": token}));
+        until("the invitation is used", async || used(&s, &id)).await;
+        caller.abort();
+        let _ = caller.await;
+        finished(&s.state).await;
+        let (status, ben) = ask(&s, "/auth/login", "", json!({"username": "Ben", "password": PASSWORD})).await;
+        assert_eq!(status, StatusCode::OK, "{ben}");
+        assert_eq!(row(&s, &id).await["joined"][0]["userId"], ben["user"]["id"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_account_owns_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server::open_state(dir.path()).await;
+        let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+        // The server can't be given to anybody yet.
+        let hold = state.owner_user_id.clone().read_owned().await;
+        let caller = press(&app, "/auth/register", "", json!({"username": "Noor", "password": PASSWORD}));
+        until("the account is there", async || state.wdb.get_user_by_username("Noor").await.unwrap().is_some()).await;
+        caller.abort();
+        let _ = caller.await;
+        assert!(hold.is_none());
+        drop(hold);
+        finished(&state).await;
+        let noor = state.wdb.get_user_by_username("Noor").await.unwrap().unwrap();
+        assert_eq!(*state.owner_user_id.read().await, Some(noor.user_id as i64));
+        assert_eq!(state.wdb.list_channels(None).await.unwrap().len(), 2, "with the rooms of a new server");
+    }
 }

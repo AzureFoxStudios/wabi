@@ -72,10 +72,10 @@ using the server address. A loopback address such as `127.0.0.1` points to each
 person's own computer and cannot be shared with someone on another device.
 
 An invitation lets in one person for 7 days unless you choose otherwise: up to 500
-people or no limit, and from an hour to forever. An interrupted account creation may
-use up a place; the owner can give the same link another one. Invitations do
+people or no limit, and from an hour to forever. If the server itself goes down while an
+account is being made, that can use up a place; the owner can give the same link another one. Invitations do
 not open router ports, provision tunnels or prove network reachability. The
-host screen hides its link and QR when the displayed invitation expires.
+host screen hides its link and QR when the invitation on it runs out.
 
 Tailcat is bundled as an optional private transport for Wabi clients. Its
 current enrollment requires an existing Wabi account and registered device

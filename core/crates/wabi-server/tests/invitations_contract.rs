@@ -202,6 +202,34 @@ async fn values_nobody_thought_of_are_refused_and_change_nothing() {
     assert_eq!(row(&s, &id).await, before);
 }
 
+/// The answer got lost on the way, and the page asks again with its own number.
+#[tokio::test]
+async fn a_wish_that_is_sent_twice_makes_one_link() {
+    let s = Server::start().await;
+    let wish = json!({"expiresInHours": 24, "uses": 5, "for": "Mia", "once": "0123456789abcdef0123456789abcdef"});
+    let first = make(&s, wish.clone()).await;
+    assert_eq!(make(&s, wish.clone()).await, first);
+    assert_eq!(list(&s).await["invites"].as_array().unwrap().len(), 1);
+    assert!((chrono::Utc::now().timestamp() - list(&s).await["now"].as_i64().unwrap()).abs() < 5);
+    let mut other = wish.clone();
+    other["once"] = json!("another-number-of-the-page");
+    assert_ne!(make(&s, other).await.0, first.0);
+    // Taken back is final: the same wish makes a new link, also once the old one has left the list.
+    let owner = s.bearer(s.owner);
+    assert_eq!(s.call("DELETE", &format!("/invites/{}", first.0), &owner, json!(null)).await.0, StatusCode::OK);
+    let second = make(&s, wish.clone()).await;
+    assert_ne!(second, first);
+    for (method, path) in [("DELETE", format!("/invites/{}", second.0)), ("POST", format!("/invites/{}/remove", second.0)), ("POST", format!("/invites/{}/remove", first.0))] {
+        assert_eq!(s.call(method, &path, &owner, json!(null)).await.0, StatusCode::OK, "{method} {path}");
+    }
+    let third = make(&s, wish).await;
+    assert!(third != first && third != second);
+    assert_eq!(look(&s, &first.1).await, json!({"state": "unknown"}));
+    for number in ["", "short", &"x".repeat(65), "with spaces in between"] {
+        assert_eq!(s.call("POST", "/invites", &owner, json!({"expiresInHours": 1, "once": number})).await.0, StatusCode::BAD_REQUEST, "{number}");
+    }
+}
+
 /// The list as the version before this one reads it, word for word.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -218,7 +246,7 @@ struct OlderGrant {
 fn one() -> u32 { 1 }
 
 #[tokio::test]
-async fn an_older_version_lets_in_the_same_people_and_its_own_links_stand_in_the_list() {
+async fn the_file_reads_the_same_for_the_version_before_and_a_link_it_wrote_stands_in_the_list() {
     let s = Server::start().await;
     let (endless, _) = make(&s, json!({"forever": true, "noLimit": true, "for": "Website"})).await;
     let (single, token) = make(&s, json!({"expiresInHours": 24})).await;

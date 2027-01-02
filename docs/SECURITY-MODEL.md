@@ -1108,15 +1108,19 @@ cut-off and a guest refresh answers 401.
 **A guest's place waits, and can be kept (built 2 January 2027).** A guest whose connection ends is no longer deleted
 at once. The account stays for 24 hours from when the minute sweep first finds them gone, which is as long as a guest's sign-in lives
 (`guest_places.rs`, `guest-places.json`). Only the device that holds that sign-in gets back in. It ends at once when
-the guest signs out, is signed out or banned, or when guest access closes, and at most 500 places wait: above that
+the guest signs out, is signed out or sent away by an admin, or when guest access closes, and at most 500 places wait: above that
 the one who has been away longest goes first. While it waits, the name stays taken and the lists of people don't show the
 guest. What that costs: a guest's account, and what hangs on it, is there for up to a day longer than before.
 
 `POST /api/auth/keep-place` gives the signed-in guest's own account a password and makes it a member's. It keeps its
 number, name, messages and rooms. The join rules are those for a new account at that moment (closed, invite only,
 raid mode, the limit for sign-ups), read again after the password was hashed, and an invitation is used up as in a sign-up. It
-runs under the same lock as the sweep that deletes guests, so an account is either kept or gone. Every older token of
-the guest stops working, and the answer carries a member's pair. A second try answers 409 and never changes the
+runs under the same lock as the sweep that deletes guests, so an account is either kept or gone. Every other token of
+the guest stops working at once, and so does the refresh token it was asked with. The access token it was asked with
+runs out by itself, within 15 minutes, as after a member's own change of password; until then it can do what a guest
+can and nothing more. The answer carries a member's pair. Another window of the same guest that asks for a renewal
+hears that the place is kept; it goes on with the member's sign-in if the browser remembers it, and asks for the
+password otherwise. A second try answers 409 and never changes the
 password. Contract: `tests/guest_places_contract.rs`.
 
 One exception, since 30 December 2026 (`lost_renewals.rs`): when the answer to a renewal got lost on
@@ -1155,6 +1159,7 @@ HTTP endpoints:
   same browser that share the sign-in go to the sign-in page either way; a tab signed
   in separately, as somebody else or a second time, stays, and so does what the browser remembers of
   another person.
+- `POST /api/admin/guests/{id}/end`  (admin) ends a guest's visit for good: every sign-in of it, and the account with it. Like a ban it asks for no step-up; it refuses everybody who is not a guest
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible). An id that carries a sign-in
@@ -1507,6 +1512,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner, and a new password when one is sent |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token; wrong ones are slowed for that sign-in |
 | POST | `/api/admin/users/clear-login-lockout` | admin | forgets wrong passwords counted for an account; same rank rule as `reset-password` |
+| POST | `/api/admin/guests/{id}/end` | admin | guests only; ends the visit and the account with it |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |

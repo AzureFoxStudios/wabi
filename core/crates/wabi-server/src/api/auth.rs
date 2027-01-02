@@ -1046,7 +1046,15 @@ async fn handle_refresh(
     // one starts a new sign-in.
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
     // Single-use burn and theft response share a durable write boundary.
-    let (authenticated_at, attempt) = state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await?;
+    let (authenticated_at, attempt) = match state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await {
+        // Another window of this guest kept the place: nothing ended, and the password opens it.
+        Err(AppError::Unauthorized(_)) if claims.is_guest
+            && matches!(state.wdb.get_user(user_id as u64).await, Ok(Some(row)) if !row.password_hash.is_empty()) =>
+        {
+            return Err(AppError::Unauthorized(KEPT_ALREADY.into()));
+        }
+        other => other?,
+    };
 
     // Load user profile for response
     let user_row = state
@@ -1300,6 +1308,9 @@ async fn handle_guest(
     )))
 }
 
+/// The page knows this sentence (`authRefresh.ts`).
+const KEPT_ALREADY: &str = "This place is kept already. Sign in with your password";
+
 #[derive(Debug, Deserialize)]
 struct KeepPlaceRequest {
     password: String,
@@ -1329,7 +1340,7 @@ async fn handle_keep_place(
     new_members_get_in(&state, token.is_some())?;
     validate_new_password(&req.password)?;
     // Also the answer to somebody whose first try worked and got lost on the way.
-    let already = || AppError::Conflict("This place is kept already. Sign in with your password".into());
+    let already = || AppError::Conflict(KEPT_ALREADY.into());
     let proof = state.guest_proof(&auth).await?.ok_or_else(already)?;
 
     let counted = count_new_member(&state, &headers, peer, token, invited).await?;

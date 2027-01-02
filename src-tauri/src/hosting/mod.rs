@@ -708,6 +708,8 @@ pub struct Invitation {
     for_whom: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    once: Option<String>,
 }
 /// The invitation works over the home network and, with `anywhere`, with a key of
 /// its own from other homes too (`docs/plans/2026-09-01-tailcat-private-access.md`). Without a way out

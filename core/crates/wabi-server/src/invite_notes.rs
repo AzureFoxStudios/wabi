@@ -34,6 +34,9 @@ pub(crate) struct Note {
     /// Who it is for, as the owner typed it.
     #[serde(rename = "for", skip_serializing_if = "String::is_empty")]
     pub for_whom: String,
+    /// The number the page gave its wish for this link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub once: Option<String>,
     pub made_at: i64,
     /// A number and a time. Never who opened it, or from where.
     pub opened: u32,
@@ -72,12 +75,17 @@ impl InviteNotes {
         self.store.get().ok()
     }
 
+    /// The link that was made for this wish of the page.
+    pub(crate) fn made_for(&self, once: &str) -> Option<String> {
+        self.all()?.links.iter().find(|(_, note)| note.once.as_deref() == Some(once)).map(|(id, _)| id.clone())
+    }
+
     /// A new link. `listed` says which links there are; notes about others go.
     /// A damaged file is kept under another name and a new one begins here.
-    pub(crate) fn made(&self, id: &str, for_whom: &str, listed: impl Fn(&str) -> bool) {
+    pub(crate) fn made(&self, id: &str, for_whom: &str, once: Option<&str>, listed: impl Fn(&str) -> bool) {
         self.noted(self.store.update_or_replace(|notes| {
             notes.links.retain(|id, _| listed(id));
-            notes.links.insert(id.into(), Note { for_whom: for_whom.into(), made_at: now(), ..Note::default() });
+            notes.links.insert(id.into(), Note { for_whom: for_whom.into(), once: once.map(Into::into), made_at: now(), ..Note::default() });
         }));
     }
 
@@ -149,7 +157,7 @@ mod tests {
         notes.joined("a", 7);
         assert!(notes.all().is_none() && notes.file_is_damaged());
         assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), "broken", "a mere note never writes over it");
-        notes.made("b", "Mia", |_| true);
+        notes.made("b", "Mia", None, |_| true);
         assert_eq!(notes.all().unwrap().of("b").unwrap().for_whom, "Mia");
         let kept = std::fs::read_dir(dir.path()).unwrap().filter(|file| file.as_ref().unwrap().file_name().to_string_lossy().contains(".damaged-")).count();
         assert_eq!(kept, 1);
@@ -159,13 +167,13 @@ mod tests {
     fn notes_about_links_that_are_gone_go_with_the_next_one() {
         let dir = tempfile::tempdir().unwrap();
         let notes = InviteNotes::open(dir.path().to_str().unwrap());
-        notes.made("a", "", |_| true);
+        notes.made("a", "", None, |_| true);
         notes.joined("a", 7);
         notes.opened("a");
-        notes.made("b", "", |id| id == "a");
+        notes.made("b", "", None, |id| id == "a");
         let all = notes.all().unwrap();
         assert_eq!((all.of("a").unwrap().joined.len(), all.of("a").unwrap().opened), (1, 1));
-        notes.made("c", "", |id| id == "b");
+        notes.made("c", "", None, |id| id == "b");
         assert!(notes.all().unwrap().of("a").is_none());
     }
 

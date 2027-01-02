@@ -1230,6 +1230,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/payments/blocks/{user_id}", delete(clear_payment_block))
         .route("/stats", get(get_dashboard_stats))
         .route("/revoke/user", post(revoke_user))
+        .route("/guests/{user_id}/end", post(end_guest_visit))
         .route("/revoke/all", post(revoke_all))
         .route("/revoke/token", post(revoke_token))
         .route("/transfer-ownership", post(transfer_ownership))
@@ -3121,6 +3122,31 @@ async fn revoke_user(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
     Json(json!({ "success": true, "userId": input.user_id })).into_response()
+}
+
+/// Send a guest away: every sign-in of the visit ends, and with it the place that
+/// would wait for a day. A guest cannot be banned, because nobody is behind the
+/// account once it is gone. As for a ban, no password is asked for again.
+async fn end_guest_visit(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(guest): Path<i64>,
+) -> Response {
+    let actor_id = match admin_auth(&headers, &state).await {
+        Ok(actor_id) => actor_id,
+        Err(resp) => return resp,
+    };
+    match crate::guest_places::send_away(&state, guest).await {
+        Ok(true) => {
+            tracing::info!(actor_id, guest, "a guest was sent away");
+            Json(json!({ "success": true, "userId": guest })).into_response()
+        }
+        Ok(false) => json_error(StatusCode::CONFLICT, "This is not a guest any more"),
+        Err(error) => {
+            tracing::warn!(%error, guest, "a guest could not be sent away");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "The visit could not be ended")
+        }
+    }
 }
 
 /// Revoke ALL outstanding tokens at once (e.g. after a suspected breach).

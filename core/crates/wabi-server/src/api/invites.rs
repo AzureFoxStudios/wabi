@@ -273,6 +273,10 @@ struct Create {
     /// anywhere. The private half never comes here.
     #[serde(default)]
     door_key: Option<String>,
+    /// The page's own number for this wish. An answer can get lost after the link
+    /// was made; the same number gives the same link again, not a second one.
+    #[serde(default)]
+    once: Option<String>,
 }
 /// What to change on a link that is there. What is left out stays.
 #[derive(Deserialize)]
@@ -326,6 +330,11 @@ async fn door_key(state: &AppState, typed: &str) -> Result<String> {
     }
     Ok(key)
 }
+/// A number the page made up, if it is one.
+fn once(number: &str) -> Result<&str> {
+    if (16..=64).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return Ok(number); }
+    Err(AppError::BadRequest("The number of a wish has 16 to 64 letters and digits".into()))
+}
 async fn owner(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64> {
     let actor = super::admin::admin_auth(headers, state)
         .await
@@ -354,6 +363,7 @@ async fn create(
     let actor = owner(&state, &headers).await?;
     let uses = if request.no_limit { NO_LIMIT } else { people(request.uses)? };
     let named = for_whom(&request.for_whom)?;
+    let wish = request.once.as_deref().map(once).transpose()?;
     end(request.expires_in_hours, request.forever, 0)?
         .ok_or_else(|| AppError::BadRequest("Say how long the invitation lasts".into()))?;
     if let Some(role) = &request.role_id {
@@ -372,33 +382,46 @@ async fn create(
     }
     let now = chrono::Utc::now().timestamp();
     let mut registry = load(&state.config.data_dir)?;
-    room_for_one_more(&registry, now, actor)?;
-    if registry.grants.len() >= MAX_LISTED {
-        return Err(AppError::Conflict("The list of invitations is full. Remove old ones first".into()));
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    let token = secret_of(&state.config.jwt_secret, &id);
-    // Counted from now and not from before the wait.
-    let expires = end(request.expires_in_hours, request.forever, now)?.unwrap_or(FOREVER);
-    if let Some(key) = &door_key {
-        state.invite_door.add(&id, key, expires, uses == 1, actor)?;
-    }
-    registry.grants.push(Grant {
-        id: id.clone(),
-        digest: digest(&token)?,
-        created_by: actor,
-        expires_at: expires,
-        consumed: false,
-        revoked: false,
-        uses,
-        used: 0,
-        role_id: request.role_id.clone(),
+    // Made before, and only the answer got lost. One that lets nobody in any more stays ended.
+    let before = wish.and_then(|number| state.invite_notes.made_for(number)).and_then(|id| {
+        registry.grants.iter().find(|grant| grant.id == id && grant.stands(now, Some(actor)) == Standpoint::Waiting).cloned()
     });
-    save(&state.config.data_dir, &registry)?;
-    let listed: std::collections::HashSet<&str> = registry.grants.iter().map(|grant| grant.id.as_str()).collect();
-    state.invite_notes.made(&id, &named, |id| listed.contains(id));
-    let mut answer = json!({"id":id,"token":token,"expiresAt":expires,"uses":uses,"forever":expires >= FOREVER,"noLimit":uses == NO_LIMIT});
-    if let Some(role) = request.role_id { answer["roleId"] = json!(role); }
+    let fresh = before.is_none();
+    let grant = match before {
+        Some(grant) => grant,
+        None => {
+            room_for_one_more(&registry, now, actor)?;
+            if registry.grants.len() >= MAX_LISTED {
+                return Err(AppError::Conflict("The list of invitations is full. Remove old ones first".into()));
+            }
+            let id = uuid::Uuid::new_v4().to_string();
+            Grant {
+                digest: digest(&secret_of(&state.config.jwt_secret, &id))?,
+                id,
+                created_by: actor,
+                // Counted from now and not from before the wait.
+                expires_at: end(request.expires_in_hours, request.forever, now)?.unwrap_or(FOREVER),
+                consumed: false,
+                revoked: false,
+                uses,
+                used: 0,
+                role_id: request.role_id,
+            }
+        }
+    };
+    let Grant { id, expires_at, uses, role_id, .. } = grant.clone();
+    if let Some(key) = &door_key {
+        state.invite_door.add(&id, key, expires_at, uses == 1, actor)?;
+    }
+    if fresh {
+        registry.grants.push(grant);
+        save(&state.config.data_dir, &registry)?;
+        let listed: std::collections::HashSet<&str> = registry.grants.iter().map(|grant| grant.id.as_str()).collect();
+        state.invite_notes.made(&id, &named, wish, |id| listed.contains(id));
+    }
+    let token = secret_of(&state.config.jwt_secret, &id);
+    let mut answer = json!({"id":id,"token":token,"expiresAt":expires_at,"uses":uses,"forever":expires_at >= FOREVER,"noLimit":uses == NO_LIMIT});
+    if let Some(role) = role_id { answer["roleId"] = json!(role); }
     // Somebody may join while this waits for the door.
     drop(guard);
     if let Some(key) = &door_key {
@@ -468,7 +491,8 @@ async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<
         }
         invites.push(one);
     }
-    Ok(Json(json!({"invites": invites, "joiningClosed": joining_is_closed(&state)?, "notesUnreadable": notes.is_none()})))
+    // The page counts with this clock: its own may be a day off.
+    Ok(Json(json!({"invites": invites, "now": now, "joiningClosed": joining_is_closed(&state)?, "notesUnreadable": notes.is_none()})))
 }
 #[derive(Deserialize)]
 struct Look {

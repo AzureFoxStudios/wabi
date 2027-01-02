@@ -451,6 +451,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/admin/guests/{user_id}/end",
+   "handler": "end_guest_visit",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/admin/jobs/dead-lettered",
    "handler": "list_dead_lettered",
