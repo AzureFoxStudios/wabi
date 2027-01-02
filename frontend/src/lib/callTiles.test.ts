@@ -180,6 +180,17 @@ describe('what is seen of a picture', () => {
 		}
 		expect(could).toBeGreaterThan(900);
 	});
+	test('the same beside a shared screen nobody picked, but for a few rooms', () => {
+		let all = 0, cut = 0;
+		for (let width = 300; width <= 1700; width += 200) for (let height = 110; height <= 950; height += 120) for (let count = 1; count <= 8; count++) {
+			const made = arrangeTiles([...cameras(count), screen('s')], [], { width, height, gap: width < 600 ? 6 : 8 });
+			if (made.more) continue;
+			all++;
+			if (Math.min(...seenOf({ ...made, tiles: made.tiles.filter(({ id }) => id !== 's') })) < 0.69) cut++;
+		}
+		expect(all).toBeGreaterThan(400);
+		expect(cut / all).toBeLessThan(0.02);
+	});
 	test('nothing is lost when somebody wants all of it', () => {
 		const all = pictureIn({ ...camera, whole: true }, { width: 200, height: 200 });
 		expect(all.width / all.height).toBeCloseTo(16 / 9, 5);

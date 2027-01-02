@@ -51,7 +51,7 @@ const CAMERA = 16 / 9;
 const KEEPS_WIDTH = 0.5;
 const KEEPS_HEIGHT = 0.7;
 const KEEPS_HEIGHT_UPRIGHT = 0.62;
-/** While nobody is big that is so much worse than anything else that an arrangement in which every face is whole wins whenever there is one. */
+/** While nobody was picked that is so much worse than anything else that an arrangement in which every face is whole wins whenever there is one. */
 const TOO_MUCH = 80;
 /** Each picked tile has this many times the room of the next one, and the last of them of somebody who is not picked. */
 const STEP = 2;
@@ -84,7 +84,7 @@ interface Item {
 	/** The room it should get, in square pixels, and how much it counts that it does. */
 	wants: number;
 	care: number;
-	/** Nobody is big, so it only matters that everybody is seen well. Next to somebody big the sizes and short ways go first. */
+	/** Nobody was picked, so it matters most that everybody is seen well. Next to somebody who was, the sizes and short ways go first. */
 	even: boolean;
 	/** Where its middle was before this change; null for somebody new. */
 	was: { x: number; y: number } | null;
@@ -119,10 +119,10 @@ export function ranksOf(tiles: readonly CallTile[], picked: readonly string[]): 
 	return ranks;
 }
 
-function itemsOf(tiles: readonly CallTile[], ranks: Map<string, number>): Item[] {
+function itemsOf(tiles: readonly CallTile[], ranks: Map<string, number>, even: boolean): Item[] {
 	const items = tiles.map(({ id, kind, aspect, whole }): Item => ({
 		id, kind, aspect: aspect && aspect > 0 ? aspect : CAMERA, whole: kind === 'screen' || Boolean(whole),
-		rank: ranks.get(id) ?? 0, weight: 1, wants: 1, care: 1, even: !ranks.size, was: null
+		rank: ranks.get(id) ?? 0, weight: 1, wants: 1, care: 1, even, was: null
 	}));
 	const plain = items.filter(({ rank }) => !rank), ranked = items.filter(({ rank }) => rank);
 	const pictures = plain.filter(({ kind }) => kind !== 'person').length, persons = plain.length - pictures;
@@ -395,11 +395,11 @@ export function arrangeTiles(tiles: readonly CallTile[], picked: readonly string
 		: new Map<string, { x: number; y: number }>();
 	if (ranks.size && !counts) {
 		// A shared screen has a seat like a camera: it is bigger only because it is a screen.
-		const seats = settle(itemsOf(seated.map((tile) => (tile.kind === 'screen' ? { ...tile, kind: 'camera' as const } : tile)), new Map()), was);
+		const seats = settle(itemsOf(seated.map((tile) => (tile.kind === 'screen' ? { ...tile, kind: 'camera' as const } : tile)), new Map(), true), was);
 		const plan = arranger.plain(seats, area);
 		was = middles(seats.map(({ id }, i) => ({ id, rect: plan.rects[i] })));
 	}
-	const items = settle(itemsOf(seated, ranks), was);
+	const items = settle(itemsOf(seated, ranks, !seated.some(({ id }) => picked.includes(id))), was);
 	const plan = arranger.around(items, area, items.length > MANY ? 4 : 8);
 
 	const placed = items.map(({ id, rank }, i): PlacedTile => ({ id, rank, ...onPixels(plan.rects[i], gap) }));

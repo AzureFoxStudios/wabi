@@ -50,10 +50,13 @@ async function inSight(page, count, why, { used = 0.55, behind = 0 } = {}) {
 	assert.equal(Number(more?.says.slice(1) ?? 0), behind, `behind the last tile, ${about}`);
 	assert.ok(room.y + room.height <= bar.y + 1, `the room ends above the bar, ${about}`);
 	assert.equal(seen.scrolls, false, `nothing to scroll, ${about}`);
+	const even = !tiles.some(({ picked, fills }) => picked || fills);
 	for (const [i, a] of all.entries()) {
 		assert.ok(a.width >= 44 && a.height >= 36, `large enough to see, ${about}`);
 		// All cameras here are wide ones. KEEPS_WIDTH and KEEPS_HEIGHT in callTiles.ts.
 		if (a.left) assert.ok(a.left[0] > 0.49 && a.left[1] > 0.69, `of the picture of ${a.name} only ${a.left.join(' by ')} is left, ${about}`);
+		// While nobody is picked the tile itself is high enough, without an empty strip beside the picture.
+		if (even && a.kind === 'camera') assert.ok(a.width / a.height < 16 / 9 / 0.69, `the tile of ${a.name} is too flat, ${about}`);
 		assert.ok(a.x >= room.x - 1 && a.y >= room.y - 1 && a.x + a.width <= room.x + room.width + 1 && a.y + a.height <= room.y + room.height + 1, `${a.name} is inside, ${about}`);
 		for (const b of all.slice(i + 1)) assert.ok(a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1, `${a.name} and ${b.name} do not overlap, ${about}`);
 	}
@@ -358,11 +361,13 @@ try {
 		await panel(true);
 		await until('the panel takes its room', async () => { const { room } = await look(page); return room.width < wide - 150 || room.width; });
 		await inSight(page, 5, 'beside the right panel', { used: 0.5 });
-		for (const [width, height] of [[1600, 1000], [740, 500], [320, 720]]) {
-			await page.setViewportSize({ width, height });
-			await inSight(page, 5, `${width} by ${height}`, { used: 0.4 });
+		for (const who of [[dan.stable], []]) {
+			await only(page, ...who);
+			for (const [width, height] of [[1600, 1000], [740, 500], [320, 720], [1280, 800]]) {
+				await page.setViewportSize({ width, height });
+				await inSight(page, 5, `${width} by ${height}, ${who.length} picked`, { used: 0.4 });
+			}
 		}
-		await page.setViewportSize({ width: 1280, height: 800 });
 		await bob.call('stopScreenShare');
 		await until('the screen is gone', async () => (await look(page)).tiles.length === 4);
 	}, { fresh: false });
