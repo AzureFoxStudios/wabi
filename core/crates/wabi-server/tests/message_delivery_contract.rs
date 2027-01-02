@@ -562,6 +562,7 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
         app: app.clone(),
         sid: handshake["sid"].as_str().unwrap().into(),
         events: vec![],
+        knows_repeats: Value::Null,
     };
     Client::transport(&app, Method::POST, &anonymous.path(), "40{}".into()).await;
     let denied = anonymous.namespace_answer().await;
