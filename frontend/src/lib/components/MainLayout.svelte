@@ -510,7 +510,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if ($voiceViewOpen && !VoiceViewCmp) void import('./VoiceView.svelte').then((m) => (VoiceViewCmp = m.default));
 	// If the admin screen cannot be loaded, go back to chat: it replaces the whole layout, so a
 	// loading line that never ends would leave no way out. The app-wide notice says what happened.
-	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => { if ($centerPanelView === 'admin') layoutStore.setCenterPanelView('chat'); return Promise.reject(error); });
+	// Only the latest visit may do that: whoever left and came back is waiting for a newer try.
+	let adminVisit = 0;
+	function loadAdminStage(visit = ++adminVisit): void {
+		void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => {
+			if (visit === adminVisit && $centerPanelView === 'admin') layoutStore.setCenterPanelView('chat');
+			return Promise.reject(error);
+		});
+	}
+	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) loadAdminStage();
 	$: if (isGalleryChannel && !GalleryChannelCmp) void import('./GalleryChannel.svelte').then((m) => (GalleryChannelCmp = m.default));
 	$: if (showSettings && !SettingsCmp) void import('./Settings.svelte').then((m) => (SettingsCmp = m.default));
 	$: if (showCallDebugPanel && !CallDebugPanelCmp) void import('./CallDebugPanel.svelte').then((m) => (CallDebugPanelCmp = m.default));

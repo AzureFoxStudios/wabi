@@ -105,11 +105,13 @@ const loadPack = async (pack: LanguagePack, part: 'app' | 'later'): Promise<void
 
 /**
  * Everything Wabi says, in the language in use. For a page of its own, which opens without the app. Each part
- * is there as soon as its own files are: one that got lost keeps no other from the screen.
+ * is there as soon as its own files are: one that got lost keeps no other from the screen, and is told only when
+ * the other is through, so that the page doesn't open while words are still arriving.
  */
 export async function loadAllMessages(): Promise<void> {
 	const first = async () => { await script()?.__wabiFetchText?.(); await loadMessages('app'); };
-	await Promise.all([first(), laterOf(inUse())]);
+	const lost = (await Promise.allSettled([first(), laterOf(inUse())])).find((part) => part.status === 'rejected');
+	if (lost) throw lost.reason;
 }
 /** What src/app.html offers. Nothing in a test without a page. */
 const script = () => (typeof window === 'undefined' ? undefined : window);
@@ -194,6 +196,7 @@ async function loadMessages(part: 'app' | 'later', code = chosen ?? getInitialLo
 	try {
 		await loadPack(pack, part);
 	} catch (error) {
+		if (part === 'later') throw error; // laterOf asks again, lets English stand in and remembers that this one is missing
 		// As before: a language that cannot be fetched leaves English.
 		console.warn(`[i18n] could not load language pack "${pack.code}"`, error);
 		return english;

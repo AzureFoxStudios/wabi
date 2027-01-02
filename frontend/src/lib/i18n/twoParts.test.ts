@@ -28,7 +28,8 @@ const title = () => get(i18n._)('second.title');
 
 test('words that get lost: said once, English stands in as soon as it is there, and the next screen asks again', async () => {
 	// Signed in with a language of one's own: its first words came with the sign-in page.
-	i18n.registerLanguagePack({ code: 'vv', label: 'vv', script: 'latin', complete: true, loadDoor: async () => ({ door: { title: 'vv' } }), load: async () => ({ first: { title: 'vv' } }), loadLater: async () => ({ second: { title: 'vv second' } }) });
+	let gone = 0; // so often the file itself fails, after it was fetched ahead
+	i18n.registerLanguagePack({ code: 'vv', label: 'vv', script: 'latin', complete: true, loadDoor: async () => ({ door: { title: 'vv' } }), load: async () => ({ first: { title: 'vv' } }), loadLater: async () => { if (gone-- > 0) throw new Error('gone'); return { second: { title: 'vv second' } }; } });
 	await i18n.setAppLocale('vv');
 	await i18n.loadAppMessages();
 	const lost = new Set(['vv', 'en']), lose = (code: string) => () => (lost.has(code) ? Promise.reject(new Error('lost')) : Promise.resolve());
@@ -44,6 +45,9 @@ test('words that get lost: said once, English stands in as soon as it is there, 
 	expect([told, pauses, get(i18n._)('first.title'), title()]).toEqual([1, 2, 'vv', 'Second part']);
 	expect([line, get(i18n.screenOnItsWay)]).toEqual([true, false]);
 	lost.clear();
+	gone = 2;
+	await i18n.withLaterWords(Promise.resolve());
+	expect([told, title()]).toEqual([1, 'Second part']);
 	await i18n.withLaterWords(Promise.resolve());
 	expect([told, title()]).toEqual([1, 'vv second']);
 	window.removeEventListener('vite:preloadError', hear);
@@ -90,4 +94,16 @@ test('of two quick switches the last one counts', async () => {
 	slow.open(null);
 	await first;
 	expect(get(i18n.currentLocale)).toBe('en');
+});
+
+test('a page of its own is told about a lost part only when the other one is through', async () => {
+	const slow = gate();
+	pack('bb');
+	await i18n.setAppLocale('bb');
+	way.bb = () => slow.here;
+	Object.assign(window, { __wabiFetchText: () => Promise.reject(new Error('lost')) });
+	const words = i18n.loadAllMessages();
+	expect(await settled(words)).toBe(false);
+	slow.open(null);
+	await expect(words).rejects.toThrow('lost');
 });

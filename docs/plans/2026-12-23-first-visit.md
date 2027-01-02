@@ -204,7 +204,9 @@ Two runs each on the line described above (100 kbit/s down, 50 up, 600 ms there 
 - Every `import()` of a file that says a text of the second part waits for that part too. So a screen opens with its words or not yet, never with the names of texts. That is 96 of 404 such imports; the others wait for nothing.
 - Nothing that opens in the first seconds needs the second part, on a wide screen and on a phone. It is fetched five seconds after the app has connected, so that the messages come first; a screen that is opened sooner asks for it at once. The offline copy takes it right after the files of the app.
 - Whoever waits for such a screen longer than 0.4 seconds sees a thin line run along the top edge until it is here. Before, most dialogs gave no sign, and the one for the settings stood below the screen.
-- When it gets lost, the same notice comes as for any other lost file. It is asked for again for some minutes, sooner when the connection is back, and the screen that waits for it then opens by itself.
+- When the second part of another language gets lost, English stands in for it, as it does for a whole language, and the next screen asks again.
+- When English gets lost too, the same notice comes as for any other lost file. It is asked for again for some minutes, sooner when the connection is back, and the screen that waits for it then opens by itself.
+- The Admin area takes the place of everything else, so while it is on its way there is a button that leads back.
 - Changing the language fetches both parts of the new one. When they do not arrive, the language on the screen stays.
 - The texts for the sign-in page, for an invitation and for the opening page are in neither part: they come with those pages (`src/lib/i18n/door/sections.ts`).
 - A text whose name is put together from a variable alone (`$_(name)`) is found where the names stand written out. A name that comes from the server cannot be found: write such names out in the file that shows them.
