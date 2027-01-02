@@ -1,8 +1,6 @@
 /** Pictures that a Godot file holds as numbers: a run of colours, or a curve. */
+import type { Drawn } from '../plan';
 import { isMade, numbers, pieceOf, type Piece, type Tres } from './readTres';
-
-/** In rows from the top, four numbers for each point. Curves go beyond 0 and 1, so theirs are no bytes. */
-export interface Drawn { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer> }
 
 const LONG = 256;
 

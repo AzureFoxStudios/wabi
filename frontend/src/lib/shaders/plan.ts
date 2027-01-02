@@ -4,12 +4,18 @@ export interface SwitchKnob { kind: 'switch'; name: string; label?: string; type
 export interface ColorKnob { kind: 'color'; name: string; label?: string; type: string; parts: 3 | 4; start: number[] }
 export interface ChoiceKnob { kind: 'choice'; name: string; label?: string; type: string; options: { value: number; label: string }[]; start: number[] }
 /** What a picture is without one of the post: `noise` and the others are drawn here. */
-export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite' | 'scene';
+export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite' | 'scene' | 'drawn';
+/** Rows from the top, four numbers for each point. */
+export interface Drawn { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> | Float32Array<ArrayBuffer> }
 export interface PictureKnob { kind: 'picture'; name: string; label?: string; own: OwnPicture; clamp: boolean; sharp: boolean;
 	/** A picture of the post goes here by itself. */
 	open: boolean;
 	/** It holds colours, and not heights or directions. */
-	colors: boolean }
+	colors: boolean;
+	/** What the file itself has for it, such as a run of colours: then `own` is `drawn`. */
+	drawn?: Drawn;
+	/** The file it is called after. A picture of the post with that name goes here. */
+	file?: string }
 export type Knob = NumberKnob | SwitchKnob | ColorKnob | ChoiceKnob | PictureKnob;
 
 /** What the player feeds by itself. */
@@ -55,6 +61,8 @@ export interface Trouble {
 	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'no_drawing' | 'not_loaded' | 'too_long' | 'model_unreadable' | 'model_big' | 'no_shader' | 'shader_away' | 'box';
 	line?: number;
 	word?: string;
+	/** The box of a graph that it is about. */
+	box?: { id: string; title: string };
 }
 export type Reading = { plan: ShaderPlan; trouble?: undefined } | { trouble: Trouble; plan?: undefined };
 

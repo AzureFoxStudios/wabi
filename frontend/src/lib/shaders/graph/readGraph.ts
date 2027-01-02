@@ -3,10 +3,10 @@
  * Out comes the graph as it is drawn, and the shader as text, which readGodot takes like any other.
  * Older Godots keep the finished text beside the boxes. Then that is played.
  */
-import type { Trouble } from '../plan';
+import type { Drawn, Trouble } from '../plan';
 import { tokensOf } from '../tokens';
 import type { Graph, GraphNode, GraphPart, Kind, Lines, Wire } from './graph';
-import { drawn, type Drawn } from './drawn';
+import { drawn } from './drawn';
 import { endsOf, full, KINDS, literal, makeBox, plainly, shortly, type Around, type Box, type Hung, type In } from './nodes';
 import { fileOf, lastName, NoTres, numbers, pieceOf, readTres, type Piece, type Tres, type Value } from './readTres';
 

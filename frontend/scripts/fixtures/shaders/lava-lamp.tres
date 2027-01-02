@@ -1,0 +1,152 @@
+[gd_resource type="VisualShader" format=3]
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_eerrf"]
+linked_parent_graph_frame = 30
+input_name = "uv"
+
+[sub_resource type="VisualShaderNodeUVFunc" id="VisualShaderNodeUVFunc_r3rn8"]
+linked_parent_graph_frame = 30
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_aygcf"]
+frequency = 0.012
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_r64wi"]
+noise = SubResource("FastNoiseLite_aygcf")
+seamless = true
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_ohq7o"]
+linked_parent_graph_frame = 30
+texture = SubResource("NoiseTexture2D_r64wi")
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_hp11s"]
+parameter_name = "heat"
+hint = 1
+min = -0.5
+max = 0.5
+default_value_enabled = true
+default_value = 0.02
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_1qb2w"]
+
+[sub_resource type="VisualShaderNodeVectorCompose" id="VisualShaderNodeVectorCompose_doafk"]
+op_type = 0
+
+[sub_resource type="Gradient" id="Gradient_vag02"]
+offsets = PackedFloat32Array(0, 0.35, 0.5, 0.64, 1)
+colors = PackedColorArray(0.11372549, 0.08627451, 0.21960784, 1, 0.2901961, 0.12156863, 0.36078432, 1, 0.7607843, 0.25490198, 0.41960785, 1, 0.9647059, 0.627451, 0.3019608, 1, 1, 0.94509804, 0.76862746, 1)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_2xmnk"]
+gradient = SubResource("Gradient_vag02")
+
+[sub_resource type="VisualShaderNodeTexture" id="VisualShaderNodeTexture_i7pky"]
+texture = SubResource("GradientTexture1D_2xmnk")
+texture_type = 1
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_vsmn0"]
+linked_parent_graph_frame = 31
+input_name = "uv"
+
+[sub_resource type="VisualShaderNodeVectorDistance" id="VisualShaderNodeVectorDistance_vg7ng"]
+default_input_values = [0, Vector2(0, 0), 1, Vector2(0.5, 0.5)]
+linked_parent_graph_frame = 31
+op_type = 0
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_8f7d7"]
+linked_parent_graph_frame = 31
+parameter_name = "round"
+hint = 1
+min = 0.1
+max = 0.8
+default_value_enabled = true
+default_value = 0.46
+
+[sub_resource type="VisualShaderNodeStep" id="VisualShaderNodeStep_iunyw"]
+linked_parent_graph_frame = 31
+
+[sub_resource type="VisualShaderNodeVectorCompose" id="VisualShaderNodeVectorCompose_v7lb4"]
+linked_parent_graph_frame = 30
+op_type = 0
+
+[sub_resource type="VisualShaderNodeFrame" id="VisualShaderNodeFrame_yb0n6"]
+size = Vector2(1140, 480)
+title = "It drifts"
+attached_nodes = PackedInt32Array(5, 6, 7, 8, 9, 10, 11, 12, 21)
+
+[sub_resource type="VisualShaderNodeFrame" id="VisualShaderNodeFrame_m56mg"]
+size = Vector2(640, 280)
+title = "Cut out a circle"
+tint_color_enabled = true
+tint_color = Color(0.3, 0.5, 0.6, 0.4)
+attached_nodes = PackedInt32Array(17, 18, 19, 20)
+
+[sub_resource type="VisualShaderNodeInput" id="VisualShaderNodeInput_8kt3n"]
+linked_parent_graph_frame = 30
+input_name = "time"
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_lpnti"]
+linked_parent_graph_frame = 30
+parameter_name = "speed"
+hint = 1
+default_value_enabled = true
+default_value = 0.12
+
+[sub_resource type="VisualShaderNodeFloatOp" id="VisualShaderNodeFloatOp_5d05j"]
+linked_parent_graph_frame = 30
+operator = 2
+
+[sub_resource type="VisualShaderNodeVectorCompose" id="VisualShaderNodeVectorCompose_6538y"]
+linked_parent_graph_frame = 30
+op_type = 0
+
+[sub_resource type="VisualShaderNodeFloatParameter" id="VisualShaderNodeFloatParameter_g8bdt"]
+linked_parent_graph_frame = 30
+parameter_name = "size"
+hint = 1
+min = 0.2
+max = 3.0
+default_value_enabled = true
+default_value = 0.7
+
+[resource]
+mode = 1
+flags/light_only = false
+nodes/fragment/0/position = Vector2(520, 60)
+nodes/fragment/5/node = SubResource("VisualShaderNodeInput_8kt3n")
+nodes/fragment/5/position = Vector2(-1500, -40)
+nodes/fragment/6/node = SubResource("VisualShaderNodeFloatParameter_lpnti")
+nodes/fragment/6/position = Vector2(-1500, 60)
+nodes/fragment/7/node = SubResource("VisualShaderNodeFloatOp_5d05j")
+nodes/fragment/7/position = Vector2(-1240, 0)
+nodes/fragment/8/node = SubResource("VisualShaderNodeVectorCompose_6538y")
+nodes/fragment/8/position = Vector2(-1060, 0)
+nodes/fragment/9/node = SubResource("VisualShaderNodeFloatParameter_g8bdt")
+nodes/fragment/9/position = Vector2(-1500, 180)
+nodes/fragment/10/node = SubResource("VisualShaderNodeInput_eerrf")
+nodes/fragment/10/position = Vector2(-1060, -100)
+nodes/fragment/11/node = SubResource("VisualShaderNodeUVFunc_r3rn8")
+nodes/fragment/11/position = Vector2(-840, -40)
+nodes/fragment/12/node = SubResource("VisualShaderNodeTexture_ohq7o")
+nodes/fragment/12/position = Vector2(-620, -40)
+nodes/fragment/13/node = SubResource("VisualShaderNodeFloatParameter_hp11s")
+nodes/fragment/13/position = Vector2(-620, 160)
+nodes/fragment/14/node = SubResource("VisualShaderNodeFloatOp_1qb2w")
+nodes/fragment/14/position = Vector2(-340, 20)
+nodes/fragment/15/node = SubResource("VisualShaderNodeVectorCompose_doafk")
+nodes/fragment/15/position = Vector2(-160, 20)
+nodes/fragment/16/node = SubResource("VisualShaderNodeTexture_i7pky")
+nodes/fragment/16/position = Vector2(20, 20)
+nodes/fragment/17/node = SubResource("VisualShaderNodeInput_vsmn0")
+nodes/fragment/17/position = Vector2(-160, 260)
+nodes/fragment/18/node = SubResource("VisualShaderNodeVectorDistance_vg7ng")
+nodes/fragment/18/position = Vector2(20, 260)
+nodes/fragment/19/node = SubResource("VisualShaderNodeFloatParameter_8f7d7")
+nodes/fragment/19/position = Vector2(-160, 380)
+nodes/fragment/20/node = SubResource("VisualShaderNodeStep_iunyw")
+nodes/fragment/20/position = Vector2(240, 260)
+nodes/fragment/21/node = SubResource("VisualShaderNodeVectorCompose_v7lb4")
+nodes/fragment/21/position = Vector2(-1240, 180)
+nodes/fragment/30/node = SubResource("VisualShaderNodeFrame_yb0n6")
+nodes/fragment/30/position = Vector2(-1540, -170)
+nodes/fragment/31/node = SubResource("VisualShaderNodeFrame_m56mg")
+nodes/fragment/31/position = Vector2(-200, 200)
+nodes/fragment/connections = PackedInt32Array(5, 0, 7, 0, 6, 0, 7, 1, 7, 0, 8, 1, 10, 0, 11, 0, 8, 0, 11, 2, 9, 0, 21, 0, 9, 0, 21, 1, 21, 0, 11, 1, 11, 0, 12, 0, 12, 0, 14, 0, 13, 0, 14, 1, 14, 0, 15, 0, 15, 0, 16, 0, 16, 0, 0, 0, 17, 0, 18, 0, 18, 0, 20, 0, 19, 0, 20, 1, 20, 0, 0, 1)
