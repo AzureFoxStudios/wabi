@@ -46,6 +46,12 @@ describe('settings nav', () => {
 		expect(settingsTabOrder(true)).toContain('admin');
 	});
 
+	test('the invitations are found, under the words of their row', () => {
+		for (const word of ['invitation', 'invite']) expect(searchSettings(word, true).map(({ tab, label }) => `${tab} ${label}`)).toContain('admin Invitations');
+		expect(searchSettings('invitation', false).map(({ tab }) => tab)).not.toContain('admin');
+		expect(lookup('invitations.title')).toBe('Invitations');
+	});
+
 	test('Desktop app is only listed, and only found, in the desktop app', () => {
 		expect(settingsTabOrder(true)).not.toContain('desktop');
 		expect(settingsNavGroups('Common Ground', false, { desktopApp: true })[1].pages.map((page) => page.id)).toEqual([

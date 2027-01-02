@@ -14,7 +14,7 @@
 	import { deviceProofHeader } from '$lib/deviceProof';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
 	import { findInvitation, parseInvitation, parseJoinAddress, type FarDoor } from '$lib/hostInvites';
-	import { asked as wished, listInvitations, secretAgain, type Made } from '$lib/invitations';
+	import { asked as wished, listInvitations, newNumber, secretAgain, type Made } from '$lib/invitations';
 	import { freshOne, ownPlaceWay, rememberWay, wayOf } from '$lib/invitationWay';
 	import { checkCommunityForJoin, leadToRoom } from '$lib/hosting/community';
 	import Invitations from '$lib/components/invitations/Invitations.svelte';
@@ -141,7 +141,7 @@
 	async function lookOnce() {
 		await refresh();
 		if (busy || gone) return;
-		if (code && Date.now() >= code.until) { code = null; tooOld = true; }
+		if (code?.until && Date.now() >= code.until) { code = null; tooOld = true; }
 		if (host && !host.running && step && ['ready', 'wifi', 'code', 'invites', 'here', 'owner', 'moved'].includes(step)) return show('closed');
 		if (step !== 'code' || !code || !known) return;
 		const asked = known;
@@ -229,7 +229,7 @@
 	let addresses = $state<string[]>([]);
 	let address = $state('');
 	/** `door`: it works from another house too. */
-	let code = $state.raw<{ id: string; token: string; until: number; door?: FarDoor } | null>(null);
+	let code = $state.raw<{ id: string; token: string; /** Null: it does not run out. */ until: number | null; door?: FarDoor } | null>(null);
 	let tooOld = $state(false);
 	let known = $state.raw<Set<number> | null>(null);
 	let here = $state<string[]>([]);
@@ -279,8 +279,10 @@
 	/** The one from the last look, if nobody has been given it. Otherwise the list fills with links nobody ever saw. */
 	async function unusedCode(): Promise<typeof code> {
 		const one = freshOne(localStorage, host!, (await listInvitations(url)).invitations);
-		return one ? { id: one.id, token: await secretAgain(url, one.id), until: one.until ?? Infinity, door: wayOf(localStorage, host!, one.id)?.door } : null;
+		return one ? { id: one.id, token: await secretAgain(url, one.id), until: one.until, door: wayOf(localStorage, host!, one.id)?.door } : null;
 	}
+	/** An answer that got lost brings the same one again, not a second. */
+	let wish = newNumber();
 	/** Somebody may have it from now on. */
 	function given() { if (code && host) rememberWay(localStorage, host, code.id, { door: code.door }); }
 	async function makeCode(another = false): Promise<void> {
@@ -293,7 +295,8 @@
 			const before = another ? null : await unusedCode().catch(() => null);
 			if (before) code = before;
 			else {
-				const made = await hostCommand<Made>('host_invite', { token: getAuthToken(url), invitation: wished({ whom: '', people: '1', time: '168' }), anywhere: true });
+				const made = await hostCommand<Made>('host_invite', { token: getAuthToken(url), invitation: wished({ whom: '', people: '1', time: '168', once: wish }), anywhere: true });
+				wish = newNumber();
 				rememberWay(localStorage, host!, made.id, { door: made.door, fresh: true });
 				code = { id: made.id, token: made.token, until: made.expiresAt * 1000, door: made.door };
 			}
@@ -537,7 +540,7 @@
 			</div></div>{/if}
 			<InviteCode {link} {message} ongiven={given} />
 			{#if onlyAway}<p>{$_('host_page.with_you_shut')} <button type="button" class="text-link" disabled={!!busy} onclick={() => show('wifi')}>{$_('host_page.enable_lan')}</button></p>{/if}
-			<p>{$_('host_page.code_until', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) } })} <button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', toInvitations)}>{$_('invitations.all')}</button></p>
+			<p>{code.until ? $_('host_page.code_until', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) } }) : $_('invitations.forever')} <button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', toInvitations)}>{$_('invitations.all')}</button></p>
 			{#if known}<p class="code-waiting" role="status"><span class="w-dot" aria-hidden="true"></span>{$_('host_page.code_waiting')}</p>{/if}
 			<button type="button" class="w-disclosure" aria-expanded={more} aria-controls={more ? 'code-more' : undefined} onclick={() => (more = !more)}><Icon name="chevRight" size={16} />{$_('host_page.help_title')}</button>
 			{#if more}<div class="w-disclosure__body code-help" id="code-more">

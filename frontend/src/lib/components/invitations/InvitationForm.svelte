@@ -1,12 +1,12 @@
 <!-- A new invitation: for whom, how many, how long, and a role. Ticked roles get a link each. -->
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	import { PEOPLE, TIMES, type People, type Time, type Wish } from '$lib/invitations';
 	import { listedRoles } from '$lib/serverRoles';
 	import Icon from '../ui/Icon.svelte';
-	import Select from '../ui/Select.svelte';
+	import InvitationPick from './InvitationPick.svelte';
 
-	let { busy, onmake }: { busy: boolean; onmake: (wishes: Wish[]) => void } = $props();
+	let { busy, ahead = 0, onmake }: { busy: boolean; /** By how much the server's clock is ahead of this one. */ ahead?: number; onmake: (wishes: Wish[]) => void } = $props();
 
 	const uid = $props.id();
 	let whom = $state('');
@@ -17,6 +17,7 @@
 
 	const peopleOptions = $derived(PEOPLE.map((value) => ({ value, label: $_(value === 'all' ? 'invitations.no_limit' : 'invitations.people', { values: { count: Number(value) || 0 } }) })));
 	const timeOptions = $derived(TIMES.map((value) => ({ value, label: $_(`invitations.time_${value}`) })));
+	const until = $derived(new Date(Date.now() + ahead + Number(time) * 3600_000).toLocaleString($currentLocale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' }));
 	const there = $derived(picked.filter((id) => $listedRoles.some((role) => role.id === id)));
 
 	function make(event: SubmitEvent) {
@@ -34,10 +35,10 @@
 			<p class="w-field-foot" id="{uid}-whom-foot"><span class="w-field-hint">{$_('invitations.whom_hint')}</span></p>
 		</div>
 		<div class="picks">
-			<div><label class="w-label" for="{uid}-people">{$_('invitations.how_many')}</label><Select id="{uid}-people" options={peopleOptions} bind:value={people} ariaLabel={$_('invitations.how_many')} disabled={busy} /></div>
-			<div><label class="w-label" for="{uid}-time">{$_('invitations.how_long')}</label><Select id="{uid}-time" options={timeOptions} bind:value={time} ariaLabel={$_('invitations.how_long')} disabled={busy} /></div>
+			<InvitationPick id="{uid}-people" label={$_('invitations.how_many')} kind="people" options={peopleOptions} bind:value={people} disabled={busy} />
+			<InvitationPick id="{uid}-time" label={$_('invitations.how_long')} kind="days" options={timeOptions} bind:value={time} disabled={busy} />
 		</div>
-		{#if people === 'all'}<p class="hint">{$_('invitations.no_limit_hint')}</p>{/if}
+		{#if people === 'all'}<p class="hint">{time === 'forever' ? $_('invitations.no_limit_hint') : $_('invitations.no_limit_until', { values: { time: until } })}</p>{/if}
 		{#if $listedRoles.length}
 			<button type="button" class="w-disclosure" aria-expanded={roles} aria-controls={roles ? `${uid}-roles` : undefined} onclick={() => (roles = !roles)}>
 				<Icon name="chevRight" size={16} />{there.length ? $_('invitations.roles_picked', { values: { count: there.length } }) : $_('invitations.roles')}
@@ -61,7 +62,6 @@
 	.whom { max-width: 420px; }
 	.whom input { width: 100%; }
 	.picks { display: flex; flex-wrap: wrap; gap: 12px 24px; }
-	.picks > div { display: grid; justify-items: start; }
 	.roles { display: flex; flex-wrap: wrap; gap: 6px 16px; max-height: 220px; overflow-y: auto; }
 	.roles label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
 	.roles .hint { flex-basis: 100%; }

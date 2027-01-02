@@ -50,10 +50,9 @@ export const wayOf = (store: Store, host: HostStatus, id: string): Kept | undefi
 
 /** One that was made and never given to anybody: looking at the page once more need not make another. */
 export function freshOne(store: Store, host: HostStatus, list: Invitation[]): Invitation | undefined {
-	const tomorrow = Date.now() + 24 * 3600_000;
 	return list.find((one) => {
 		const way = wayOf(store, host, one.id);
-		return way?.fresh && way.door && one.state === 'waiting' && one.copy === 'ready' && !one.used && !one.opened && !one.roleId && (one.until ?? Infinity) > tomorrow;
+		return way?.fresh && way.door && one.state === 'waiting' && one.copy === 'ready' && !one.used && !one.opened && !one.roleId && (one.left ?? Infinity) > 24 * 3600_000;
 	});
 }
 

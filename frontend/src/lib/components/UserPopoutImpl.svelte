@@ -634,6 +634,20 @@
 		}
 	}
 
+	async function handleSendAway() {
+		if (!user?.dbUserId || !canBanTarget) return;
+		const guest = user;
+		try {
+			const { sendGuestAway } = await import('$lib/guestVisit');
+			if (!await sendGuestAway(guest)) return;
+			showToast($_('send_away.done', { values: { name: guest.username } }), 'info');
+			closePopout();
+		} catch (error) {
+			console.warn('[profile] sending a guest away failed', error);
+			banActionStatus = $_('send_away.failed');
+		}
+	}
+
 	async function handleUnbanUser() {
 		if (!user?.dbUserId || !canBanTarget) return;
 		banActionStatus = $_('upop.unbanning');
@@ -750,6 +764,7 @@
 		banActionStatus={banActionStatus}
 		onBanUser={handleBanUser}
 		onUnbanUser={handleUnbanUser}
+		onSendAway={() => void handleSendAway()}
 		onOpenDM={() => void openDM()}
 		onOpenFullProfile={openFullProfile}
 		onEditProfile={openProfileSettings}

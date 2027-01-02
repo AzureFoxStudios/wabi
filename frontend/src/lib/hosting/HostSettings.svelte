@@ -13,7 +13,7 @@
 	import { makeInvitation } from '$lib/hostInvites';
 	import { _, currentLocale } from '$lib/i18n';
 	import { rememberWay } from '$lib/invitationWay';
-	import { asked as wished, TIMES, type Made, type Time } from '$lib/invitations';
+	import { asked as wished, newNumber, TIMES, type Made, type Time } from '$lib/invitations';
 	import InviteCode from './InviteCode.svelte';
 	import OwnerSignIn from './OwnerSignIn.svelte';
 	import { PlainProblem, type Problem } from './plainProblem';
@@ -34,6 +34,8 @@
 	let guestAddress = $state('');
 	let time = $state<Time>('168');
 	let made = $state<{ link: string; until: number | null } | null>(null);
+	/** An answer that got lost brings the same link again, as long as it is the same wish. */
+	let wish = { for: '', once: '' };
 	let tooOld = $state(false);
 	let fold = $state<'' | 'owner' | 'outside' | 'details'>('');
 	let looked = $state(0);
@@ -74,12 +76,14 @@
 		if (!token) { fold = 'owner'; throw new PlainProblem('host_page.owner_text'); }
 		made = null;
 		tooOld = false;
-		const invitation = await hostCommand<Made>('host_invite', { token, invitation: wished({ whom: '', people: '1', time }) }).catch((cause: unknown) => {
+		if (wish.for !== time) wish = { for: time, once: newNumber() };
+		const invitation = await hostCommand<Made>('host_invite', { token, invitation: wished({ whom: '', people: '1', time, once: wish.once }) }).catch((cause: unknown) => {
 			if (!String(cause).includes('Owner access required')) throw cause;
 			refused = true;
 			fold = 'owner';
 			throw new PlainProblem('host_page.problem_not_owner');
 		});
+		wish = { for: '', once: '' };
 		// An address in the Wi-Fi can change, and the list knows the one of today.
 		if (server.startsWith('https:')) rememberWay(localStorage, host, invitation.id, { address: server });
 		made = { link: makeInvitation(server, invitation.token), until: invitation.forever ? null : invitation.expiresAt * 1000 };
@@ -138,7 +142,7 @@
 		<form onsubmit={(event) => { event.preventDefault(); void makeLink(); }}>
 			<label class="w-label" for="share-address">{$_('host_page.guest_address')}</label><input class="w-field" id="share-address" type="url" bind:value={guestAddress} disabled={busy} required placeholder="https://" autocomplete="off" />
 			<p class="small">{$_('host_page.guest_hint')}</p>
-			<label class="w-label" for="expiry">{$_('host_page.expiry_label')}</label><select class="w-field" id="expiry" bind:value={time} disabled={busy}>{#each TIMES as one (one)}<option value={one}>{$_(`invitations.time_${one}`)}</option>{/each}</select>
+			<label class="w-label" for="expiry">{$_('invitations.how_long')}</label><select class="w-field" id="expiry" bind:value={time} disabled={busy}>{#each TIMES as one (one)}<option value={one}>{$_(`invitations.time_${one}`)}</option>{/each}</select>
 			<div class="actions"><button class="w-btn" disabled={busy}>{$_('host_page.create_one_use')}</button></div>
 		</form>
 		{#if tooOld}<p role="status">{$_('host_page.code_too_old')}</p>{/if}

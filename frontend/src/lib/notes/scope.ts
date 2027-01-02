@@ -133,9 +133,28 @@ const digestOf = async (id: string) =>
 	Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id))), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 const endpointOf = (address: string) => normalizeServerUrl(address) ?? address;
-/** Where the notes of a guest with this account number lie, and where the same account's lie once it is a member's. */
-export const guestNotebook = async (server: string, account: number): Promise<string> => scopeOf(endpointOf(server), 'guest', await digestOf(guestId(String(account))));
+/**
+ * Where the notes of a guest with this account number lie, and where the same account's lie once it is a member's.
+ * Null on plain http: browsers offer no digest there, so a guest could not write any down.
+ */
+export const guestNotebook = async (server: string, account: number): Promise<string | null> => !crypto.subtle ? null : scopeOf(endpointOf(server), 'guest', await digestOf(guestId(String(account))));
 export const accountNotebook = (server: string, account: number): string => scopeOf(endpointOf(server), 'account', String(account));
+
+const brought = new Map<string, Promise<void>>();
+/**
+ * A guest's account became a member's, and the page went away before it could move the notes. So whoever
+ * opens a member's notebook looks once for what the same account wrote here as a guest.
+ */
+function bringGuestNotes({ server, id }: Identity): Promise<void> {
+	const key = scopeOf(server, 'account', id);
+	let coming = brought.get(key);
+	if (!coming) {
+		coming = typeof indexedDB === 'undefined' ? Promise.resolve() : import('./guestNotes').then(({ guestNotesGoAlong }) => guestNotesGoAlong(server, Number(id)))
+			.catch((error) => { brought.delete(key); console.warn('[notes] what was written as a guest stayed behind:', error); });
+		brought.set(key, coming);
+	}
+	return coming;
+}
 
 /** Captures ownership before asynchronous reads/writes; never recalculate it at save time. */
 export async function captureNotebookOwner(): Promise<NotebookOwner> {
@@ -144,6 +163,7 @@ export async function captureNotebookOwner(): Promise<NotebookOwner> {
 	const epoch = ownershipEpoch;
 	// Guest session identifiers can authenticate requests. Persist only a digest.
 	const id = captured.kind === 'guest' ? await digestOf(captured.id) : captured.id;
+	if (captured.kind === 'account') await bringGuestNotes(captured);
 	const isCurrent = () => {
 		observeBoundary();
 		try { return epoch === ownershipEpoch && sameIdentity(captured, identity()); } catch { return false; }

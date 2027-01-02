@@ -93,7 +93,7 @@ async function transaction<T>(owner: NotebookOwner, mode: IDBTransactionMode, wo
 
 /**
  * Everything one owner has on this device goes to another: a guest's account became a member's. All of it
- * or nothing. A note that is there already under the same title gets a number, and nothing is overwritten.
+ * or nothing. A note whose title is taken there gets a number, the links to it follow, and nothing is overwritten.
  */
 export async function moveNotebook(from: string, to: string): Promise<void> {
 	if (from === to) return;
@@ -105,6 +105,7 @@ export async function moveNotebook(from: string, to: string): Promise<void> {
 	});
 	void complete.catch(() => {});
 	const store = (name: string) => tx.objectStore(name);
+	const renamed: NotebookNote[] = [];
 	try {
 		for (const note of await request(store('notes').index('scope').getAll(from)) as NotebookNote[]) {
 			const moved = { ...note, scopeId: to };
@@ -114,9 +115,19 @@ export async function moveNotebook(from: string, to: string): Promise<void> {
 			const links = await request(store('links').index('source').getAll([from, note.id])) as NotebookLink[];
 			await request(store('notes').delete([from, note.id]));
 			await request(store('notes').add(moved));
+			if (moved.title !== note.title) renamed.push(moved);
 			for (const link of links) {
 				await request(store('links').delete([from, link.sourceId, link.normalizedTitle]));
 				await request(store('links').put({ ...link, scopeId: to }));
+			}
+		}
+		for (const { id, title, normalizedTitle } of renamed) {
+			for (const link of await request(store('links').index('target').getAll([to, id])) as NotebookLink[]) {
+				const source = await request(store('notes').get([to, link.sourceId])) as NotebookNote | undefined;
+				if (!source || await request(store('links').get([to, link.sourceId, normalizedTitle]))) continue;
+				await request(store('notes').put({ ...source, text: renameNoteLinks(source.text, link.normalizedTitle, title) }));
+				await request(store('links').delete([to, link.sourceId, link.normalizedTitle]));
+				await request(store('links').put({ ...link, normalizedTitle }));
 			}
 		}
 		for (const row of await request(store('recovery').index('scope').getAll(from)) as Array<{ id: string }>) {

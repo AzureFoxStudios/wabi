@@ -53,6 +53,7 @@ const SESSION_AUTH_TOKEN_KEY_PREFIX = 'wabi_auth_token:';
 const SESSION_GUEST_SESSION_ID_KEY_PREFIX = 'wabi_guest_session_id:';
 const SESSION_SIGNED_OUT_KEY_PREFIX = 'wabi_signed_out_here:';
 const SESSION_TEMP_GUEST_KEY_PREFIX = 'wabi_temp_guest:';
+const GUEST_LEAVES_KEY_PREFIX = 'wabi_guest_leaves:';
 const PERSISTED_AUTH_TOKEN_KEY_PREFIX = 'wabi_persisted_auth_token:';
 const PERSISTED_REFRESH_TOKEN_KEY_PREFIX = 'wabi_persisted_refresh_token:';
 const STORED_USERNAME_KEY_PREFIX = 'wabi_username:';
@@ -431,6 +432,16 @@ export function setTemporaryGuestSession(active: boolean, serverUrl?: string | n
 	safeSessionSet(scopedKey(SESSION_TEMP_GUEST_KEY_PREFIX, resolveServerScope(serverUrl)), active ? '1' : null);
 }
 
+/**
+ * The app can be newer than the server it talks to, and an older server deletes a guest as soon as they
+ * leave. It says so by saying nothing about a place that waits; then a reload starts a new visit.
+ */
+export const guestLeavesForGood = (serverUrl?: string | null): boolean =>
+	browser && safeLocalGet(scopedKey(GUEST_LEAVES_KEY_PREFIX, resolveServerScope(serverUrl))) === '1';
+export function setGuestLeavesForGood(leaves: boolean, serverUrl?: string | null): void {
+	if (browser) safeLocalSet(scopedKey(GUEST_LEAVES_KEY_PREFIX, resolveServerScope(serverUrl)), leaves ? '1' : null);
+}
+
 export function clearGuestSessionId(serverUrl?: string | null): void {
 	setGuestSessionId(null, serverUrl);
 }
@@ -484,6 +495,7 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
 	setTemporaryGuestSession(false, serverUrl);
+	setGuestLeavesForGood(false, serverUrl);
 	if (browser) {
 		// Unscoped session keys from older clients must not hydrate into a new
 		// address after logout or a private tunnel's proxy-port change.

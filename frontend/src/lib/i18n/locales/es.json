@@ -340,6 +340,7 @@
     "field_username": "Nombre de usuario o identificador",
     "registration_closed": "El registro está cerrado en este servidor.",
     "have_account": "¿Ya tienes una cuenta?",
+    "guest_place_kept": "Te quedaste con este sitio. Entra con tu contraseña.",
     "guest_visit_ended": "El servidor ha terminado tu visita como invitado, así que tu sesión está cerrada.",
     "field_guest_name": "Nombre visible de invitado",
     "footer_note": "Cada servidor es una comunidad independiente.",
@@ -7930,7 +7931,6 @@
     "lan_warning": "En la Wi-Fi usa http, sin cifrado: otras personas en ella podrían leer lo que se escribe. No abre tu router.",
     "guest_address": "Otra dirección a la que pueda llegar tu amigo",
     "guest_hint": "Para tu propia dirección https o tu túnel, o para otra dirección de este ordenador en una red de casa.",
-    "expiry_label": "La invitación caduca después de",
     "create_one_use": "Crear invitación de un solo uso",
     "signin_summary": "Inicia sesión como propietario para gestionar las invitaciones",
     "sign_in": "Iniciar sesión",
@@ -8083,7 +8083,7 @@
     "only_wifi": "Ahora mismo no funciona desde otra casa. Esta funciona en tu Wi-Fi.",
     "making_invitation": "Creando la invitación. Puede tardar medio minuto.",
     "message": "¡Ven a «{name}» en Wabi!\n\n1. Descarga Wabi para tu ordenador: {app}\n2. Ábrelo, pulsa «{button}» y pega este mensaje entero.\n\n{terms}\n\n{code}",
-    "message_terms": "{who, select, one {Sirve para una persona} many {Sirve para {count} personas} other {Puede entrar cualquiera que lo tenga}}{ends, select, then {, hasta el {time}.} other {.}}"
+    "message_terms": "{who, select, one {Sirve para una persona} many {Sirve para {count} personas} other {Puede entrar cualquiera que lo tenga}}{ends, select, then {, hasta el {time}.} never {. Vale para siempre.} other {.}}"
   },
   "opening_page": {
     "headline": "Tu grupo, bajo su propio techo.",
@@ -11865,6 +11865,13 @@
     "rooms_not_sent": "La invitación está lista, pero sus canales no se guardaron. Elígelos abajo.",
     "human_left_out": "Los espacios humanos quedaron fuera. Ninguna IA puede entrar ahí."
   },
+  "send_away": {
+    "do": "Echar",
+    "ask": "¿Echar a {name}?",
+    "text": "Su visita termina ahora y no le espera ningún sitio. Lo que escribió en las salas se queda. Mientras aquí entren invitados, puede volver como un invitado nuevo.",
+    "done": "{name} ya no está.",
+    "failed": "No ha funcionado. Prueba otra vez en un momento."
+  },
   "guest_place": {
     "line": "Estás de invitado. Si te vas ahora, tu sitio te espera hasta el {time}.",
     "line_closed": "Ahora mismo aquí no se admiten miembros nuevos.",
@@ -13149,6 +13156,14 @@
     "people": "{count, plural, one {Una persona} other {# personas}}",
     "no_limit": "Sin límite",
     "no_limit_hint": "Cualquiera que consiga este enlace puede entrar, hasta que lo retires.",
+    "no_limit_until": "Cualquiera que consiga este enlace puede entrar hasta el {time}, si no lo retiras antes.",
+    "other_number": "Otro número…",
+    "own_people": "Cuántas personas",
+    "own_days": "Cuántos días",
+    "unit_people": "personas",
+    "unit_days": "días",
+    "missing": "Aún sin enlace: {names}. {why}",
+    "make_missing": "Probar otra vez con estos",
     "time_1": "1 hora",
     "time_24": "1 día",
     "time_168": "7 días",
@@ -13183,6 +13198,7 @@
     "who_joined": "Entraron con ella:",
     "deleted_account": "Cuenta eliminada",
     "and_more": "{count, plural, other {y # más}}",
+    "nameless": "{count, plural, one {1 persona sin nombre apuntado} other {# personas sin nombre apuntado}}",
     "copy_again": "Copiar otra vez",
     "show": "Ver enlace y código",
     "hide": "Ocultar enlace y código",
@@ -13190,7 +13206,8 @@
     "use_again": "Volver a usarla…",
     "keep": "Dejarlo como está",
     "from_now": "{time} desde ahora",
-    "more_people": "{count, plural, one {Una más} other {# más}}",
+    "still_in": "¿Cuántas personas pueden entrar todavía?",
+    "as_it_is": "Como está: {now}",
     "take_back": "Retirar",
     "take_back_ask": "¿Retirar «{name}»?",
     "take_back_text": "El enlace deja de funcionar para siempre. Quien ya entró se queda.",

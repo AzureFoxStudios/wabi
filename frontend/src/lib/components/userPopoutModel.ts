@@ -114,6 +114,8 @@ export interface ProfileMenuInput {
 	onUnbanUser: () => void;
 	/** Staff above this person, when there is a page to take down. */
 	onRemovePage?: (() => void) | null;
+	/** A guest's visit is ended instead of a ban; `label` is the row's words. */
+	sendAway?: { label: string; run: () => void } | null;
 }
 
 function friendLabel(state: FriendState): string {
@@ -178,7 +180,10 @@ export function buildProfileMenu(input: ProfileMenuInput): MenuEntry[] {
 
 	if (input.onRemovePage) destructive.push({ id: 'remove-page', label: 'Remove profile page', icon: 'trash', danger: true, onSelect: input.onRemovePage });
 
-	if (input.canManageRoles) {
+	if (input.canManageRoles && input.sendAway) {
+		// The server gives a guest no role and bans only accounts that can sign in again.
+		if (input.canBan !== false) destructive.push({ id: 'send-away', label: input.sendAway.label, icon: 'shield', danger: true, onSelect: input.sendAway.run });
+	} else if (input.canManageRoles) {
 		// The person's server role as a radio list: the checked row is the role they hold now, so a
 		// screen reader hears "Admin, checked" only when that is true. Role names are names
 		// (keepCase), and "Member" takes back any role.

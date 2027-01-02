@@ -5,10 +5,10 @@
 -->
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	import { personById } from '$lib/callPeople';
 	import { copyToClipboard } from '$lib/shareToChannel';
-	import { changeOne, invitationProblem, listInvitations, removeOne, secretAgain, sorted, takeBack, type Change, type Invitation, type InvitationList, type Made, type Wish } from '$lib/invitations';
+	import { changeOne, invitationProblem, listInvitations, newNumber, removeOne, secretAgain, sorted, takeBack, type Change, type Invitation, type InvitationList, type Made, type Wish } from '$lib/invitations';
 	import { ownPlaceProblem, type Terms, type ToSend, type Way } from '$lib/invitationWay';
 	import { currentUser, serverMembers, users } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
@@ -43,6 +43,8 @@
 	let ended = $state(false);
 	/** What was just made, until it is put away. */
 	let made = $state.raw<{ id: string; name: string; send: ToSend }[]>([]);
+	/** What was asked for and not made, and why. */
+	let missing = $state.raw<{ wishes: Wish[]; why: string } | null>(null);
 	let shown = $state.raw<{ id: string; send: ToSend } | null>(null);
 	let copied = $state('');
 
@@ -87,18 +89,36 @@
 	}
 
 	const roleName = (id: string | undefined) => $listedRoles.find((role) => role.id === id)?.name ?? '';
-	function make(wishes: Wish[]) {
-		made = [];
+	/** The number of each wish that got no answer: pressed again, it brings the same link and not a second one. */
+	const numbers = new Map<string, string>();
+	async function make(wishes: Wish[], more = false) {
+		if (busy) return;
+		busy = true;
+		problem = '';
 		shown = null;
 		copied = '';
-		void run(async () => {
-			for (const wish of wishes) {
-				const one = await way.make(wish);
+		const ready = more ? [...made] : [];
+		const failed: Wish[] = [];
+		let why = '';
+		for (const wish of wishes) {
+			const key = JSON.stringify(wish);
+			if (!numbers.has(key)) numbers.set(key, newNumber());
+			try {
+				const one = await way.make({ ...wish, once: numbers.get(key) });
+				numbers.delete(key);
 				const send = way.write(one, termsOf(one));
-				if (send) made = [...made, { id: one.id, name: roleName(wish.roleId) || wish.whom, send }];
+				if (send) ready.push({ id: one.id, name: roleName(wish.roleId) || wish.whom, send });
+			} catch (cause) {
+				failed.push(wish);
+				why ||= invitationProblem(ownPlaceProblem(cause), 'invitations.problem_make');
 			}
-			form = false;
-		}, 'invitations.problem_make');
+		}
+		made = ready;
+		missing = failed.length && made.length ? { wishes: failed, why } : null;
+		if (made.length) form = false;
+		else problem = why;
+		await look();
+		busy = false;
 	}
 	const termsOf = (one: Made | Invitation): Terms => 'token' in one
 		? { until: one.forever ? null : one.expiresAt * 1000, places: one.noLimit ? null : one.uses }
@@ -191,10 +211,14 @@
 				</ul>
 				<button type="button" class="w-btn w-btn--sm" onclick={() => void copyAll()}>{$_(copied === 'all' ? 'host_page.copied' : 'invitations.copy_all')}</button>
 			{/if}
+			{#if missing}
+				{@const names = new Intl.ListFormat($currentLocale ?? 'en').format(missing.wishes.map((wish) => roleName(wish.roleId) || wish.whom))}
+				<div class="w-notice" role="alert"><Icon name="alert" /><div><p class="w-notice__text">{$_('invitations.missing', { values: { names, why: $_(missing.why) } })}</p><button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void make(missing!.wishes, true)}>{$_('invitations.make_missing')}</button></div></div>
+			{/if}
 			<p class="hint">{$_('invitations.ready_hint')}</p>
-			<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (made = [])}>{$_('invitations.done')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => { made = []; missing = null; }}>{$_('invitations.done')}</button>
 		</section>
-	{:else if form}<InvitationForm {busy} onmake={make} />
+	{:else if form}<InvitationForm {busy} ahead={list?.ahead} onmake={(wishes) => void make(wishes)} />
 	{:else}<button type="button" class="w-btn" onclick={() => (form = true)}><Icon name="plus" size={16} />{$_('invitations.new')}</button>{/if}
 
 	{#if problem}<p class="problem" role="alert">{$_(problem)}</p>{/if}

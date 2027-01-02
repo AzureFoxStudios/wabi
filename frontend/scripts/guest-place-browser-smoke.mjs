@@ -32,7 +32,10 @@ try {
 	const connected = (page) => waitForState(page, async () => { let value; (await import('/src/lib/socketConnectionState.ts')).connected.subscribe((now) => { value = now; })(); return value; });
 	await connected(page);
 	const real = Boolean(await said(page));
-	const place = (page, joining) => real ? null : page.evaluate(async (joining) => (await import('/src/lib/guestPlace.ts')).guestPlace.set({ waitsHours: 24, joining }), joining);
+	const place = (page, joining) => real ? null : page.evaluate(async (joining) => {
+		(await import('/src/lib/guestPlace.ts')).guestPlace.set({ waitsHours: 24, joining });
+		(await import('/src/lib/authSession.ts')).setGuestLeavesForGood(false);
+	}, joining);
 	await place(page, 'open');
 	const line = (page) => page.locator('.guest-place');
 	const tomorrow = new Date(Date.now() + 24 * 3_600_000).toLocaleDateString('en', { weekday: 'long' });
@@ -58,6 +61,7 @@ try {
 	await waitForAppShell(second, { timeout: 90_000 });
 	await connected(second);
 	assert.deepEqual([(await me(second)).dbUserId, (await me(second)).username], [before.dbUserId, 'Noor'], 'a new tab is, too');
+	await place(second, 'open');
 	await page.reload({ waitUntil: 'load' });
 	await waitForAppShell(page, { timeout: 90_000 });
 	await connected(page);
@@ -128,6 +132,13 @@ try {
 		assert.deepEqual(sent.map((one) => one.inviteToken ?? null), [null, SECRET, SECRET, SECRET]);
 	}
 	await app.picture(page, '4-kept');
+	// The other window had the same guest in it. It goes on as the member, and nobody says that a visit has ended.
+	if (real) {
+		await waitForState(second, async () => { let value; (await import('/src/lib/socket.ts')).currentUser.subscribe((now) => { value = now; })(); return value?.isRegistered === true; }, null, { timeout: 30_000 });
+		await connected(second);
+		assert.equal((await me(second)).dbUserId, before.dbUserId, 'the other window is the same account');
+		assert.equal(await second.getByText('guest visit').count(), 0);
+	}
 
 	// ---- And it stays: the browser remembers the member now ------------------------------------------
 	const third = watch(await context.newPage());
@@ -150,6 +161,66 @@ try {
 	await waitForAppShell(visitor, { timeout: 90_000 });
 	const remembered = await visitor.evaluate((scope) => JSON.parse(atob(localStorage.getItem(`wabi_persisted_auth_token:${scope}`).split('.')[1])).sub, encodeURIComponent(app.server.origin));
 	assert.equal(Number(remembered), member.id, 'the browser still remembers the member');
+
+	// ---- Gone for a moment, and sent away ------------------------------------------------------------
+	const host = watch(await app.tab(await app.device(), owner));
+	const comes = async (name) => {
+		const guest = watch(await (await app.device()).newPage());
+		await guest.goto(app.address, { waitUntil: 'load' });
+		await guest.getByRole('button', { name: 'Continue as guest', exact: true }).click();
+		await guest.getByLabel('Guest display name').fill(name);
+		await guest.getByRole('button', { name: 'Join as guest' }).click();
+		await waitForAppShell(guest, { timeout: 90_000 });
+		await connected(guest);
+		return guest;
+	};
+	const row = (name) => host.locator('.prow-shell').filter({ hasText: name }).locator('.prow').first();
+	const suggested = () => host.locator('.mention-label').allInnerTexts();
+	await host.getByText('general', { exact: true }).first().click();
+	const field = host.locator('.chat-container .composer').getByRole('textbox').first();
+	const leo = await comes('Leo');
+	if (!(await row('Leo').isVisible())) await host.getByRole('button', { name: 'People', exact: true }).or(host.getByRole('tab', { name: 'People', exact: true })).first().click();
+	await row('Leo').waitFor();
+	await field.fill('@Leo');
+	await host.locator('.mention-label').first().waitFor();
+	assert.deepEqual(await suggested(), ['Leo'], 'somebody who is here can be called');
+	await app.picture(host, '5-here');
+	await leo.context().close();
+	await row('Leo').waitFor({ state: 'detached' });
+	await field.fill('');
+	await field.fill('@Leo');
+	await host.waitForTimeout(600);
+	assert.deepEqual(await suggested(), [], 'a place that waits is nobody to call');
+	await field.fill('');
+	const picked = await host.evaluate(async () => {
+		const { buildDmDirectoryUsers } = await import('/src/lib/dmUserDirectory.ts');
+		const { listedMembers } = await import('/src/lib/guestMemberVisibility.ts');
+		const { users, serverMembers } = await import('/src/lib/presenceIdentity.ts');
+		const now = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
+		return buildDmDirectoryUsers({ onlineUsers: now(users), serverMembers: listedMembers(now(serverMembers)), currentUser: null, searchQuery: 'Leo' }).map(({ username }) => username);
+	});
+	assert.deepEqual(picked, [], 'nor anybody to write to');
+
+	const pia = await comes('Pia');
+	await row('Pia').waitFor();
+	await row('Pia').click({ button: 'right' });
+	assert.equal(await host.getByRole('menuitem', { name: 'Ban from server' }).count(), 0, 'the server bans no guests');
+	await app.picture(host, '6-menu');
+	await host.route('**/api/admin/guests/*/end', (route) => real ? route.fallback() : route.fulfill({ json: { success: true }, headers: { 'access-control-allow-origin': '*' } }));
+	await host.getByRole('menuitem', { name: 'Send away' }).click();
+	const sure = host.getByRole('alertdialog');
+	await sure.getByText('no place waits for them', { exact: false }).waitFor();
+	await app.picture(host, '7-send-away');
+	await sure.getByRole('button', { name: 'Send away' }).click();
+	await host.getByText('Pia is gone.').waitFor();
+	if (real) {
+		await pia.getByText('The server has ended your guest visit', { exact: false }).waitFor({ timeout: 30_000 });
+		await row('Pia').waitFor({ state: 'detached' });
+	} else {
+		// An older server deletes a guest who reloads: then the page starts at the front door and waits for nobody.
+		await pia.reload({ waitUntil: 'load' });
+		await pia.getByRole('button', { name: 'Continue as guest', exact: true }).waitFor();
+	}
 
 	assert.deepEqual(errors, []);
 	console.log(`PASS: a guest's place, ${real ? 'with the server' : 'with the server part played'}: the line, a reload, a new tab, keeping it, and a member who stays remembered.`);

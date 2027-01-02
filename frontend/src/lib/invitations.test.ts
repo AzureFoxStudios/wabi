@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { parseInvitation } from './hostInvites';
-import { askAboutInvitation, asked, canCreateInvites, canShareServerAddress, changed, invitationProblem, KNOWN_HERE, listInvitations, makeOne, readInvitation, sorted, titleOf } from './invitations';
+import { askAboutInvitation, asked, canCreateInvites, canShareServerAddress, changed, invitationProblem, KNOWN_HERE, listInvitations, makeOne, newNumber, readInvitation, sorted, titleOf } from './invitations';
 import { freshOne, ownPlaceWay, rememberWay, serverWay, wayOf } from './invitationWay';
 import { letter } from './hosting/letter';
 import type { HostStatus } from './hosting/status';
@@ -36,6 +36,31 @@ describe('the list of invitations', () => {
 		expect(parseInvitation(serverWay('https://wabi.example').write(made, { until: null, places: 5 })!.link)).toEqual({ server: 'https://wabi.example', token: TOKEN });
 	});
 
+	test('the page gives each wish a number, and an older server gets the wish without it', async () => {
+		const once = newNumber();
+		expect(once).toMatch(/^[0-9a-f]{32}$/);
+		expect(newNumber()).not.toBe(once);
+		const wish = { whom: '', people: '30', time: '72', once } as const;
+		const bodies: unknown[] = [];
+		const answers = (...statuses: number[]) => async (_url: string, init: RequestInit) => {
+			bodies.push(JSON.parse(String(init.body)));
+			return Response.json(statuses.length > 1 ? { error: 'unknown field' } : { id: 'one', token: TOKEN, expiresAt: 1, uses: 30 }, { status: statuses.shift() });
+		};
+		await makeOne('https://wabi.example', wish, answers(422, 200));
+		expect(bodies).toEqual([{ expiresInHours: 72, uses: 30, once }, { expiresInHours: 72, uses: 30 }]);
+		// Any other trouble goes to whoever asked: they ask again with the same number.
+		bodies.length = 0;
+		await expect(makeOne('https://wabi.example', wish, answers(500, 200))).rejects.toThrow();
+		expect(bodies).toHaveLength(1);
+	});
+
+	test('what runs out goes by the server’s clock, not by this device’s', async () => {
+		const now = 1_500_000_000;
+		const { invitations, ahead } = await listInvitations('https://wabi.example', async () => Response.json({ now, invites: [{ ...row, state: undefined, expiresAt: now + 60 }, { ...row, state: undefined, expiresAt: now - 60 }] }));
+		expect(invitations.map(({ state, left }) => [state, left])).toEqual([['waiting', 60_000], ['ran_out', -60_000]]);
+		expect(Math.abs(ahead - (now * 1000 - Date.now()))).toBeLessThan(5000);
+	});
+
 	test('a change names only what is different', () => {
 		expect(changed({ time: '', people: '' })).toEqual({});
 		expect(changed({ whom: '', time: 'forever', people: '5' })).toEqual({ for: '', forever: true, places: 5 });
@@ -45,6 +70,7 @@ describe('the list of invitations', () => {
 	test('no limit and for ever are no large numbers on the screen, and what is not known stays so', () => {
 		expect(readInvitation({ ...row, uses: 4_294_967_295, noLimit: true, expiresAt: 253_402_300_799, forever: true })).toMatchObject({ places: null, until: null, madeAt: null, opened: null, joined: null, whom: '' });
 		expect(readInvitation({ ...row, for: 'Mia', madeAt: 1, opened: 2, lastOpenedAt: 3, joined: [{ userId: 7, at: 4, name: null }] })).toMatchObject({ places: 25, until: 1_800_000_000_000, whom: 'Mia', madeAt: 1000, opened: 2, lastOpenedAt: 3000, joined: [{ userId: 7, at: 4000, name: null }] });
+		expect([{ used: 2 }, { used: 3, joined: [{ userId: 7, at: 4, name: 'Mia' }] }, { used: 1, joined: [{ userId: 7, at: 4, name: null }] }].map((one) => readInvitation({ ...row, ...one }).nameless)).toEqual([2, 2, 0]);
 	});
 
 	test('an older server sends no state, and the list still says where each link stands', () => {
@@ -98,7 +124,7 @@ describe('the place on this computer', () => {
 		const store = memory(), one = readInvitation({ ...row, uses: 1, used: 0, forever: true, opened: 0 });
 		rememberWay(store, host, 'one', { door: DOOR, fresh: true });
 		expect(freshOne(store, host, [one])?.id).toBe('one');
-		for (const other of [{ opened: 1 }, { used: 1 }, { state: 'taken_back' as const }, { until: Date.now() + 1000 }]) expect(freshOne(store, host, [{ ...one, ...other }])).toBeUndefined();
+		for (const other of [{ opened: 1 }, { used: 1 }, { state: 'taken_back' as const }, { left: 1000 }]) expect(freshOne(store, host, [{ ...one, ...other }])).toBeUndefined();
 		rememberWay(store, host, 'one', { door: DOOR });
 		expect(freshOne(store, host, [one])).toBeUndefined();
 	});

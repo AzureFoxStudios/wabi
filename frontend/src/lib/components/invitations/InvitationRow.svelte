@@ -47,7 +47,7 @@
 	);
 	const ends = $derived(
 		one.state === 'taken_back' || one.state === 'used' ? '' : one.until === null ? $_('invitations.forever')
-			: $_(one.until <= Date.now() ? 'invitations.ran_out_at' : 'invitations.until', { values: { time: day(one.until) } })
+			: $_(one.state === 'ran_out' ? 'invitations.ran_out_at' : 'invitations.until', { values: { time: day(one.until) } })
 	);
 	const opened = $derived(
 		one.opened === null ? '' : one.opened === 0 || one.lastOpenedAt === null ? $_(living ? 'invitations.opened_never' : 'invitations.opened_none')
@@ -87,7 +87,7 @@
 	</div>
 	<p class="facts">{[count, ends].filter(Boolean).join(' · ')}</p>
 	{#if one.madeAt || opened}<p class="facts quiet">{[one.madeAt ? $_('invitations.made', { values: { time: day(one.madeAt) } }) : '', opened].filter(Boolean).join(' · ')}</p>{/if}
-	{#if people.length}
+	{#if people.length || one.nameless}
 		<p class="who"><span class="quiet">{$_('invitations.who_joined')}</span>
 			{#each visible as person, index (index)}
 				{#if person.name === null}<span class="quiet">{$_('invitations.deleted_account')}</span>
@@ -95,6 +95,7 @@
 				{:else}<span title={day(person.at)}>{person.name}</span>{/if}
 			{/each}
 			{#if people.length > visible.length}<button type="button" class="person" onclick={() => (all = true)}>{$_('invitations.and_more', { values: { count: people.length - visible.length } })}</button>{/if}
+			{#if one.nameless}<span class="quiet">{$_('invitations.nameless', { values: { count: one.nameless } })}</span>{/if}
 		</p>
 	{/if}
 	{#if one.roleGone && living}

@@ -136,6 +136,30 @@ try {
 		};
 	});
 	assert.deepEqual(moved, { same: true, left: [], titles: ['First', 'Scratchpad', 'Second'], link: true, pad: true, drafts: ['half'], about: 'met on Monday' });
+	// The same when the page went away before it could move them: the next one that opens the member's notebook
+	// does it. A title that is taken gets a number, and the links go along.
+	const earlier = await a.evaluate(async () => {
+		const { LocalNotebook } = await import('/src/lib/notes/db.ts');
+		const server = 'https://halfway.test';
+		window.account(server, 42);
+		await new LocalNotebook(await window.scope.captureNotebookOwner()).create('Second', 'the member’s own');
+		window.auth.clearAuthSession(server);
+		window.auth.setAuthToken('guest-token-fixture', server);
+		window.auth.setTemporaryGuestSession(true, server);
+		window.presence.currentUser.set({ id: 'halfway', dbUserId: 42, isRegistered: false });
+		const book = new LocalNotebook(await window.scope.captureNotebookOwner());
+		const second = await book.create('Second', 'words');
+		const first = await book.create('First', 'see [[Second]] and [[second|that]]');
+		return { first: first.id, second: second.id };
+	});
+	const found = await b.evaluate(async ({ first, second }) => {
+		const { LocalNotebook } = await import('/src/lib/notes/db.ts');
+		window.account('https://halfway.test', 42);
+		const mine = new LocalNotebook(await window.scope.captureNotebookOwner());
+		const notes = await mine.list();
+		return { titles: notes.map((note) => note.title).sort(), text: notes.find((note) => note.id === first)?.text, links: (await mine.outgoing(first)).map((link) => link.targetId === second) };
+	}, earlier);
+	assert.deepEqual(found, { titles: ['First', 'Second', 'Second (2)'], text: 'see [[Second (2)]] and [[Second (2)|that]]', links: [true] });
 	const offline = await a.evaluate(async () => {
 		window.server.activeServerUrl.set('https://offline.test');
 		window.presence.currentUser.set(null);

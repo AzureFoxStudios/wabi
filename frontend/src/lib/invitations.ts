@@ -29,6 +29,8 @@ export interface Invitation {
 	state: InvitationState;
 	/** Milliseconds; null: it lasts for ever. */
 	until: number | null;
+	/** Milliseconds from now, by the server's clock: this device's own may be a day off. */
+	left: number | null;
 	/** How many it lets in; null: as many as come. */
 	places: number | null;
 	used: number;
@@ -45,26 +47,30 @@ export interface Invitation {
 	opened: number | null;
 	lastOpenedAt: number | null;
 	joined: { userId: number; name: string | null; at: number }[] | null;
+	/** How many came in without a note of who: with an older version, or with a link from before. */
+	nameless: number;
 }
 
-export interface InvitationList { invitations: Invitation[]; joiningClosed: boolean; notesUnreadable: boolean }
+export interface InvitationList { invitations: Invitation[]; joiningClosed: boolean; notesUnreadable: boolean; /** By how much the server's clock is ahead, in milliseconds. */ ahead: number }
 
 const seconds = (value: unknown): number | null => (typeof value === 'number' && value > 0 ? value * 1000 : null);
 
 /** The desktop app can be newer than the server it talks to, and an older server only sends what this is made of. */
-function stateOf(raw: Record<string, unknown>): InvitationState {
+function stateOf(raw: Record<string, unknown>, now: number): InvitationState {
 	const said = (['waiting', 'used', 'ran_out', 'taken_back'] as const).find((state) => state === raw.state);
 	if (said) return said;
 	if (raw.revoked === true) return 'taken_back';
 	if (raw.consumed === true) return 'used';
-	return Number(raw.expiresAt) * 1000 > Date.now() ? 'waiting' : 'ran_out';
+	return Number(raw.expiresAt) * 1000 > now ? 'waiting' : 'ran_out';
 }
 
-export function readInvitation(raw: Record<string, unknown>): Invitation {
+export function readInvitation(raw: Record<string, unknown>, now = Date.now()): Invitation {
+	const until = raw.forever === true ? null : seconds(raw.expiresAt);
 	return {
 		id: String(raw.id),
-		state: stateOf(raw),
-		until: raw.forever === true ? null : seconds(raw.expiresAt),
+		state: stateOf(raw, now),
+		until,
+		left: until === null ? null : until - now,
 		places: raw.noLimit === true ? null : Number(raw.uses),
 		used: Number(raw.used) || 0,
 		roleId: typeof raw.roleId === 'string' ? raw.roleId : null,
@@ -77,7 +83,8 @@ export function readInvitation(raw: Record<string, unknown>): Invitation {
 		lastOpenedAt: seconds(raw.lastOpenedAt),
 		joined: Array.isArray(raw.joined)
 			? (raw.joined as Record<string, unknown>[]).map((one) => ({ userId: Number(one.userId), name: typeof one.name === 'string' ? one.name : null, at: Number(one.at) * 1000 }))
-			: null
+			: null,
+		nameless: Math.max(0, (Number(raw.used) || 0) - (Array.isArray(raw.joined) ? raw.joined.length : 0))
 	};
 }
 
@@ -97,18 +104,25 @@ export function titleOf(one: Pick<Invitation, 'whom' | 'madeAt'>, t: Words, day:
 export const TIMES = ['1', '24', '168', '720', 'forever'] as const;
 /** For how many people. `all`: whoever has the link. */
 export const PEOPLE = ['1', '5', '25', '100', 'all'] as const;
-export type Time = (typeof TIMES)[number];
-export type People = (typeof PEOPLE)[number];
+/** Hours, and a number: what stands in the lists, or one somebody typed. */
+export type Time = 'forever' | `${number}`;
+export type People = 'all' | `${number}`;
+/** What the server takes: `MAX_USES` and a year. */
+export const MOST_PEOPLE = 500, MOST_DAYS = 365;
 
-export interface Wish { whom: string; people: People; time: Time; roleId?: string }
+/** `once`: the page's own number for this wish, so that the same wish sent twice makes one link. */
+export interface Wish { whom: string; people: People; time: Time; roleId?: string; once?: string }
+/** Browsers offer `randomUUID` only over https. */
+export const newNumber = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /** The words of `POST /api/invites`. */
-export function asked({ whom, people, time, roleId }: Wish): Record<string, unknown> {
+export function asked({ whom, people, time, roleId, once }: Wish): Record<string, unknown> {
 	return {
 		...(time === 'forever' ? { forever: true } : { expiresInHours: Number(time) }),
 		...(people === 'all' ? { noLimit: true } : { uses: Number(people) }),
 		...(whom.trim() ? { for: whom.trim() } : {}),
-		...(roleId ? { roleId } : {})
+		...(roleId ? { roleId } : {}),
+		...(once ? { once } : {})
 	};
 }
 
@@ -138,7 +152,7 @@ async function call(server: string, method: string, path = '', body?: unknown, r
 		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	}).catch(() => { throw new PlainProblem('invitations.problem_signal'); });
 	const data = await response.json().catch(() => null) as Record<string, unknown> | null;
-	if (!response.ok || !data) throw new Error(String(data?.error ?? `Invitations: ${response.status}`));
+	if (!response.ok || !data) throw Object.assign(new Error(String(data?.error ?? `Invitations: ${response.status}`)), { status: response.status });
 	return data;
 }
 const at = (id: string) => `/${encodeURIComponent(id)}`;
@@ -147,13 +161,26 @@ export interface Made { id: string; token: string; expiresAt: number; uses: numb
 
 export async function listInvitations(server: string, request?: Request): Promise<InvitationList> {
 	const data = await call(server, 'GET', '', undefined, request);
+	// An older server does not say what time it is.
+	const now = seconds(data.now) ?? Date.now();
+	const notesUnreadable = data.notesUnreadable === true;
+	const invitations = ((data.invites ?? []) as Record<string, unknown>[]).map((one) => readInvitation(one, now));
 	return {
-		invitations: ((data.invites ?? []) as Record<string, unknown>[]).map(readInvitation),
+		ahead: now - Date.now(),
+		// One line above the list says it for all of them.
+		invitations: notesUnreadable ? invitations.map((one) => ({ ...one, nameless: 0 })) : invitations,
 		joiningClosed: data.joiningClosed === true,
-		notesUnreadable: data.notesUnreadable === true
+		notesUnreadable
 	};
 }
-export const makeOne = async (server: string, wish: Wish, request?: Request) => await call(server, 'POST', '', asked(wish), request) as unknown as Made;
+export async function makeOne(server: string, wish: Wish, request?: Request): Promise<Made> {
+	const make = (one: Wish) => call(server, 'POST', '', asked(one), request) as unknown as Promise<Made>;
+	try { return await make(wish); } catch (cause) {
+		// An older server refuses a field it does not know, before it makes anything.
+		if (!wish.once || (cause as { status?: number }).status !== 422) throw cause;
+		return make({ ...wish, once: undefined });
+	}
+}
 export const secretAgain = async (server: string, id: string, request?: Request) => String((await call(server, 'POST', `${at(id)}/link`, undefined, request)).token);
 export const changeOne = (server: string, id: string, change: Change, request?: Request) => call(server, 'PATCH', at(id), changed(change), request);
 export const takeBack = (server: string, id: string, request?: Request) => call(server, 'DELETE', at(id), undefined, request);

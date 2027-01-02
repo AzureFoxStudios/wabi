@@ -18,9 +18,9 @@ import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
 import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
-import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
+import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared, setGuestLeavesForGood } from './authSession';
 import { authRejectionOutcome } from './authRejection';
-import { getRefreshToken, tryRefresh } from './api/authRefresh';
+import { getRefreshToken, placeWasKept, tryRefresh } from './api/authRefresh';
 import { VALID_TRANSITIONS, type ConnectionState, socket, connected, connectionState } from './socketConnectionState';
 import { callSessionManager, backfillCallSessionChannelNames } from './callSessionManager';
 import { callSocketDisconnected, callSocketInitialized } from './callSocketLifecycle';
@@ -782,7 +782,8 @@ export class SocketManager {
 				if (this.state === 'disconnected') this.transition('connecting');
 				if (this.canTransition('reconnecting')) this.scheduleReconnect();
 			} else if (outcome === 'guest_ended') {
-				authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
+				if (placeWasKept(server)) authStore.setAuthError('You kept this place. Sign in with your password.', 'guest_kept');
+				else authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
 			} else if (outcome === 'session_expired') {
 				authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			}
@@ -866,6 +867,7 @@ export class SocketManager {
 			knowsRepeats?: string;
 		}) => {
 			guestPlace.set(readGuestPlace(payload?.guestPlace));
+			setGuestLeavesForGood(isTemporaryGuestSession() && !readGuestPlace(payload?.guestPlace));
 			noteKnowsRepeats(sock, payload?.knowsRepeats);
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();

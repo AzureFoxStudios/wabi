@@ -51,6 +51,7 @@
 	export let banActionStatus = '';
 	export let onBanUser: () => void = () => {};
 	export let onUnbanUser: () => void = () => {};
+	export let onSendAway: () => void = () => {};
 
 	/** A guest can neither start a conversation nor ring a person; the server refuses both. */
 	$: viewerIsGuest = isGuestAccount($currentUser);
@@ -137,14 +138,15 @@
 		onSetRole,
 		onBanUser,
 		onUnbanUser,
-		onRemovePage
+		onRemovePage,
+		sendAway: isGuestAccount(user) ? { label: $_('send_away.do'), run: onSendAway } : null
 	});
 	$: displayName = user?.username ?? '';
 	$: statusLines = [
 		friendRelation.kind === 'friend' && !isOwnProfile ? 'Friends' : '',
 		roleActionStatus,
 		banActionStatus,
-		canManageRoles && hiddenRoleCount > 0 ? `${hiddenRoleCount} more role${hiddenRoleCount === 1 ? '' : 's'} in the member list` : ''
+		canManageRoles && !isGuestAccount(user) && hiddenRoleCount > 0 ? `${hiddenRoleCount} more role${hiddenRoleCount === 1 ? '' : 's'} in the member list` : ''
 	].filter(Boolean);
 </script>
 

@@ -10,8 +10,7 @@ import { draftsGoAlong } from './composerDrafts';
 import { guestPlace, whileKeeping } from './guestPlace';
 import { findInvitation, parseInvitation } from './hostInvites';
 import { plainProblem, PlainProblem, type KnownAnswers, type Problem } from './hosting/plainProblem';
-import { moveNotebook } from './notes/db';
-import { accountNotebook, guestNotebook } from './notes/scope';
+import { guestNotesGoAlong } from './notes/guestNotes';
 import { getServerUrl } from './serverUrl';
 import { noAnswer } from './signingIn';
 import { socketManager } from './socketConnection';
@@ -65,7 +64,7 @@ export function keepMyPlace(name: string, password: string, secret?: string): Pr
 		const gone = () => getServerUrl() !== server || authSessionGeneration(server) !== generation;
 		if (gone()) return null;
 		let notesLeft = false;
-		try { await moveNotebook(await guestNotebook(server, account.user.id), accountNotebook(server, account.user.id)); }
+		try { await guestNotesGoAlong(server, account.user.id); }
 		catch (error) { notesLeft = true; console.warn('[guest] the notes on this device stayed behind:', error); }
 		if (gone()) return null;
 

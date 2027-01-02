@@ -340,6 +340,7 @@
     "field_username": "Username or handle",
     "registration_closed": "Registration is closed on this server.",
     "have_account": "Already have an account?",
+    "guest_place_kept": "You kept this place. Sign in with your password.",
     "guest_visit_ended": "The server has ended your guest visit, so you are signed out.",
     "field_guest_name": "Guest display name",
     "footer_note": "Each server is an independent community.",
@@ -7930,7 +7931,6 @@
     "lan_warning": "In the Wi-Fi it uses http, without encryption: others on it could read what you write. It does not open your router.",
     "guest_address": "Another address your friend can reach",
     "guest_hint": "For your own https address or tunnel, or another address of this computer in a network at home.",
-    "expiry_label": "Invitation expires after",
     "create_one_use": "Create one-use invitation",
     "signin_summary": "Sign in as owner to manage invitations",
     "sign_in": "Sign in",
@@ -8083,7 +8083,7 @@
     "only_wifi": "From another house it doesn't work right now. This one works in your Wi-Fi.",
     "making_invitation": "Making the invitation. That can take half a minute.",
     "message": "Come to “{name}” on Wabi!\n\n1. Get Wabi for your computer: {app}\n2. Open it, press “{button}” and paste this whole message.\n\n{terms}\n\n{code}",
-    "message_terms": "{who, select, one {It works for one person} many {It works for {count} people} other {Everybody who has it can join}}{ends, select, then {, until {time}.} other {.}}"
+    "message_terms": "{who, select, one {It works for one person} many {It works for {count} people} other {Everybody who has it can join}}{ends, select, then {, until {time}.} never {. It works forever.} other {.}}"
   },
   "opening_page": {
     "headline": "Your group, under its own roof.",
@@ -11865,6 +11865,13 @@
     "rooms_not_sent": "The invite is ready, but its channels were not saved. Choose them below.",
     "human_left_out": "Human spaces were left out. No AI may enter those."
   },
+  "send_away": {
+    "do": "Send away",
+    "ask": "Send {name} away?",
+    "text": "Their visit ends now, and no place waits for them. What they wrote in the rooms stays. As long as guests are let in here, they can come back as a new guest.",
+    "done": "{name} is gone.",
+    "failed": "That didn't work. Try again in a moment."
+  },
   "guest_place": {
     "line": "You're a guest. If you leave now, your place waits until {time}.",
     "line_closed": "Nobody new can become a member here right now.",
@@ -13149,6 +13156,14 @@
     "people": "{count, plural, one {One person} other {# people}}",
     "no_limit": "No limit",
     "no_limit_hint": "Anybody who gets hold of this link can join, until you take it back.",
+    "no_limit_until": "Anybody who gets hold of this link can join until {time}, unless you take it back first.",
+    "other_number": "Another number…",
+    "own_people": "How many people",
+    "own_days": "How many days",
+    "unit_people": "people",
+    "unit_days": "days",
+    "missing": "No link yet for: {names}. {why}",
+    "make_missing": "Try these again",
     "time_1": "1 hour",
     "time_24": "1 day",
     "time_168": "7 days",
@@ -13183,6 +13198,7 @@
     "who_joined": "Came in with it:",
     "deleted_account": "Deleted account",
     "and_more": "{count, plural, other {and # more}}",
+    "nameless": "{count, plural, one {1 person whose name we don't have} other {# people whose names we don't have}}",
     "copy_again": "Copy again",
     "show": "Show link and code",
     "hide": "Hide link and code",
@@ -13190,7 +13206,8 @@
     "use_again": "Use it again…",
     "keep": "Leave it as it is",
     "from_now": "{time} from now",
-    "more_people": "{count, plural, one {One more} other {# more}}",
+    "still_in": "How many may still come in?",
+    "as_it_is": "As it is: {now}",
     "take_back": "Take back",
     "take_back_ask": "Take back “{name}”?",
     "take_back_text": "The link stops working for good. Whoever has joined already stays.",
