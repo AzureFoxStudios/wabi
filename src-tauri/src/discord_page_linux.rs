@@ -183,8 +183,8 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
         glib::Propagation::Proceed
     });
     view.connect_key_press_event(|_, key| {
-        use gtk::gdk::keys::constants::{space, KP_Enter, Return};
-        if [Return, KP_Enter, space].contains(&key.keyval()) {
+        use gtk::gdk::keys::constants::{KP_Enter, Return};
+        if [Return, KP_Enter].contains(&key.keyval()) {
             LAST.set(Some(Instant::now()));
         }
         glib::Propagation::Proceed
@@ -282,7 +282,11 @@ fn links(view: &WebView) {
                     return false;
                 }
                 decision.ignore();
-                to_browser(&address);
+                // A page can press its links itself.
+                if pressed_within(Duration::from_secs(10)) {
+                    LAST.set(None);
+                    to_browser(&address);
+                }
                 true
             }
             PolicyDecisionType::Response => {

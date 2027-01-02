@@ -46,6 +46,7 @@ mod surface {
     pub fn close() { if in_chromium() { chromium::close() } else { webkit::close() } }
     pub fn again() { if in_chromium() { chromium::again() } else { webkit::again() } }
     pub fn news() -> News { if in_chromium() { chromium::news() } else { webkit::news() } }
+    pub use super::chromium::quit;
 }
 #[cfg(windows)]
 #[path = "discord_page_windows.rs"]
@@ -70,6 +71,9 @@ mod surface {
     pub fn again() {}
     pub fn news() -> super::News { super::News::default() }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) use surface::quit;
 
 /// What the page listens for.
 #[cfg(any(target_os = "linux", windows))]

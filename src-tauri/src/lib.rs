@@ -189,6 +189,8 @@ pub fn run() {
                     {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
+                            #[cfg(target_os = "linux")]
+                            discord_page::quit(&app);
                             hosting::shutdown(app.clone()).await;
                             use tauri::Manager;
                             if let Err(error) = tailcat::stop(&app.state::<tailcat::TailcatState>()) {

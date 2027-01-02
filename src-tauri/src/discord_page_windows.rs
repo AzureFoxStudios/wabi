@@ -316,6 +316,8 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                         args.PermissionKind(&mut kind)?;
                         if kind != COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY {
+                            // Kept, it would count for Discord itself too.
+                            args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
                             args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                             args.SetHandled(true)?;
                         }

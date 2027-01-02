@@ -10,7 +10,7 @@ Linux and Windows. The Mac app doesn't have it yet. A browser and a phone show n
 - What comes out is what any browser shows: the number in the title, that it is up, that somebody pressed a link, a notification that was pressed, a file to save.
 - Nothing goes to a Wabi server and nothing to an AI.
 - It starts when somebody presses it, never by itself.
-- A link that leads out of Discord opens in your browser, one for each press and never without one. Files go to your downloads folder, never over one that is there, and on Linux Wabi says so when one has arrived. On Windows a file somebody posted comes down in your browser.
+- A link that leads out of Discord opens in your browser, never without a press. Files go to your downloads folder, never over one that is there, and on Linux Wabi says so when one has arrived. On Windows a file somebody posted comes down in your browser.
 - It asks before it uses the microphone or the camera, and asks each time what to share of the screen.
 
 ## Two engines on Linux, one on Windows

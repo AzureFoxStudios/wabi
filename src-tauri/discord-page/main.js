@@ -2,7 +2,7 @@
 // window into Wabi's). Nothing of ours runs in the page and nothing is read from it: no preload, no script, no
 // command. What goes out is what any browser shows: that it is up, its title, and where somebody pressed a link.
 // Lines of JSON come in on stdin and go out on stdout. When stdin ends, Wabi is gone or done with it, and so is this.
-const { app, BrowserWindow, Menu, clipboard, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, screen } = require('electron');
 const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
 
@@ -40,7 +40,7 @@ const FREE = ['clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
 /** The clipboard is read for Discord's own "Paste", so only right after somebody pressed something there. Chromium
  * itself would let the page read it at any time once it may. */
 let touched = -Infinity;
-/** The last press of the mouse, or Enter or Space. Other keys are writing. */
+/** The last press of the mouse, or Enter. Other keys are writing. */
 let pressed = -Infinity;
 const since = (time) => performance.now() - time;
 /** One window, or one way out of Discord, for one press. */
@@ -90,7 +90,10 @@ let files = 0;
 function choose(links, look) {
 	const file = join(folder, `pick-${++files}.html`);
 	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- links -->', () => links), { mode: 0o600 });
-	const picker = new BrowserWindow({ ...look, alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
+	// It comes up on the screen where the person is, and goes with them to another workspace.
+	const { x, y, width, height } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+	const picker = new BrowserWindow({ ...look, x: Math.round(x + (width - look.width) / 2), y: Math.round(y + (height - look.height) / 2), alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
+	picker.setVisibleOnAllWorkspaces(true);
 	picker.on('page-title-updated', (event) => event.preventDefault());
 	let up;
 	const isUp = () => { up ??= performance.now(); };
@@ -103,7 +106,9 @@ function choose(links, look) {
 			done(Number(new URL(event.url).pathname.slice(1)));
 			picker.close();
 		});
-		picker.webContents.on('before-input-event', (_, key) => { if (key.key === 'Escape') picker.close(); });
+		picker.webContents.on('before-input-event', (_, key) => {
+			if (key.type === 'keyDown' && key.key === 'Escape' && since(up) > 700) picker.close();
+		});
 		picker.on('closed', () => {
 			rmSync(file, { force: true });
 			done(undefined);
@@ -253,7 +258,7 @@ app.whenReady().then(() => {
 	page.on('before-input-event', (_, key) => {
 		if (key.type !== 'keyDown') return;
 		touched = performance.now();
-		if (!key.isAutoRepeat && (key.key === 'Enter' || key.key === ' ')) pressed = touched;
+		if (!key.isAutoRepeat && key.key === 'Enter') pressed = touched;
 	});
 	page.on('enter-html-full-screen', () => say({ full: true }));
 	page.on('leave-html-full-screen', () => say({ full: false }));

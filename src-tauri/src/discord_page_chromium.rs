@@ -12,6 +12,7 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -68,6 +69,17 @@ thread_local! {
     static TURN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static WATCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static XLIB: Option<xlib::Xlib> = xlib::Xlib::open().inspect_err(|error| log::warn!("No Xlib for Discord's page: {error}")).ok();
+}
+
+/// The helper that runs, or is on its way out.
+static HELPER: Mutex<Option<Arc<Mutex<Child>>>> = Mutex::new(None);
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn helper() -> Option<Arc<Mutex<Child>>> {
+    lock(&HELPER).clone()
 }
 
 /// Never call GTK in here where it may call back.
@@ -353,6 +365,10 @@ const FILES: [(&str, &str); 3] = [
 
 fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
     let words = |error: std::io::Error| error.to_string();
+    // Two at once would be in the same folder, and the second one couldn't read the sign-in.
+    if let Some(old) = helper() {
+        end(&old, 0);
+    }
     let data = app.path().app_data_dir().map_err(|error| error.to_string())?;
     let page = folder(data.join("discord-page"))?;
     for (name, text) in FILES {
@@ -380,6 +396,8 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
         .map_err(words)?;
     let heard = helper.stdout.take().ok_or("the helper has no voice")?;
     let orders = helper.stdin.take();
+    let helper = Arc::new(Mutex::new(helper));
+    *lock(&HELPER) = Some(helper.clone());
     with(|surface| surface.orders = orders);
     std::thread::spawn(move || {
         for line in BufReader::new(heard).lines().map_while(Result::ok) {
@@ -391,7 +409,7 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
                 }
             });
         }
-        end(helper);
+        end(&helper, 30);
         glib::MainContext::default().invoke(move || {
             if current(turn) {
                 with(|surface| (surface.page, surface.orders) = (None, None));
@@ -403,16 +421,31 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-/// It ends by itself when nobody talks to it any more.
-fn end(mut helper: Child) {
-    for _ in 0..30 {
-        if matches!(helper.try_wait(), Ok(Some(_)) | Err(_)) {
+/// It ends by itself when nobody talks to it any more. One that hangs doesn't, and would keep a call and the microphone
+/// with it, so it gets this many tenths of a second.
+fn end(helper: &Mutex<Child>, patience: u32) {
+    for _ in 0..patience {
+        if matches!(lock(helper).try_wait(), Ok(Some(_)) | Err(_)) {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    let mut helper = lock(helper);
     let _ = helper.kill();
     let _ = helper.wait();
+}
+
+/// Wabi quits. Comes back when the helper is gone; never on the main thread.
+pub fn quit(app: &AppHandle) {
+    let Some(helper) = helper() else { return };
+    let _ = app.run_on_main_thread(|| {
+        // Only its orders. Wabi's window may be gone already, and nothing here may touch it any more.
+        if let Some(mut surface) = SURFACE.with(|slot| slot.borrow_mut().take()) {
+            drop(surface.orders.take());
+            std::mem::forget(surface);
+        }
+    });
+    end(&helper, 30);
 }
 
 fn hear(said: Said) {
@@ -662,6 +695,9 @@ pub fn close() {
     if let Some(surface) = SURFACE.with(|slot| slot.borrow_mut().take()) {
         // Its orders end with it, and with them the helper.
         drop(surface.orders);
+        if let Some(helper) = helper() {
+            std::thread::spawn(move || end(&helper, 30));
+        }
         // What has arrived of Chromium stays, and the next time goes on from there.
         if let Some(fetching) = surface.fetching {
             fetching.abort();
@@ -696,6 +732,15 @@ mod tests {
         assert!(region.contains_point(10, 890) && !region.contains_point(20, 905) && !region.contains_point(310, 1015) && region.contains_point(320, 905));
         let whole = Place { cuts: vec![[80.0, 40.0, 1000.0, 700.0]], ..place };
         assert!(uncovered(&whole, 1.5, 1500, 1050).is_empty());
+    }
+
+    #[test]
+    fn a_helper_that_hangs_is_ended_all_the_same() {
+        let hangs = Mutex::new(Command::new("sleep").arg("60").spawn().unwrap());
+        end(&hangs, 2);
+        assert!(lock(&hangs).try_wait().unwrap().is_some());
+        // Once more does nothing.
+        end(&hangs, 0);
     }
 
     #[test]
