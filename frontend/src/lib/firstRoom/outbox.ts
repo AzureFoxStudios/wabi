@@ -16,8 +16,13 @@ const atMost = (work: Promise<unknown>) => Promise.race([
 	work.then(() => {}, (error) => console.warn('[first room] The outbox', error)), new Promise<void>((resolve) => setTimeout(resolve, PATIENCE_MS))
 ]);
 
-export const outboxOf = (channelId: string): Outbox => ({
-	note: (clientMessageId, text, knows) => atMost(queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))),
-	there: (clientMessageId, messageId, timestamp) => atMost(queue().then((db) => db.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), { status: 'synced', as: { messageId, timestamp } }))),
-	back: (clientMessageId) => atMost(queue().then((db) => db.takeMessage(channelId, clientMessageId)))
-});
+export function outboxOf(channelId: string): Outbox {
+	/** One after the other: a slow disk must not write down a message that was taken out again meanwhile. */
+	let last: Promise<unknown> = Promise.resolve();
+	const inTurn = (work: () => Promise<unknown>) => atMost(last = last.then(work, work));
+	return {
+		note: (clientMessageId, text, knows) => inTurn(() => queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))),
+		there: (clientMessageId, messageId, timestamp) => inTurn(() => queue().then((db) => db.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), { status: 'synced', as: { messageId, timestamp } }))),
+		back: (clientMessageId) => inTurn(() => queue().then((db) => db.takeMessage(channelId, clientMessageId)))
+	};
+}

@@ -82,12 +82,13 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 		here.sort((a, b) => Number(!a.id) - Number(!b.id) || a.at - b.at);
 		lines.set([...here]);
 	};
-	function take(message: Written): void {
+	/** `ours`: it is one that was sent from here, if its words say so. */
+	function take(message: Written, ours: boolean): void {
 		last = message.id;
 		if (here.some(({ id }) => id === message.id)) return;
 		const mine = String(message.user_id) === me.id;
 		// The answer got lost and the message did not: it is this one.
-		const sent = mine && [...tried].find((line) => !line.id && line.text === message.content);
+		const sent = ours && [...tried].find((line) => !line.id && line.text === message.content);
 		if (sent) return void arrived(sent, message.id, message.created_at);
 		const hidden = message.is_spoiler || (!mine && HIDDEN.test(message.content));
 		const file = Boolean(message.files?.length || message.gif_url || message.emoji_url);
@@ -113,7 +114,12 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 		if (!answer.ok) throw Object.assign(new Error(`messages: ${answer.status}`), { status: answer.status });
 		const { messages, knows_repeats } = await answer.json() as { messages: Written[]; knows_repeats?: string };
 		knows = knows_repeats || '';
-		for (const message of [...messages].sort((a, b) => a.created_at - b.created_at)) take(message);
+		// Somebody may send the same words twice, and only one of them is here: nothing says which. Then none
+		// counts as arrived. Each finds out by its own answer, and one that waits for the app stays in the outbox.
+		const isNew = messages.filter(({ id, user_id }) => String(user_id) === me.id && !here.some((line) => line.id === id));
+		const waiting = [...tried].filter((line) => !line.id);
+		const ours = new Set(isNew.filter(({ content }) => isNew.filter((one) => one.content === content).length === waiting.filter((line) => line.text === content).length));
+		for (const message of [...messages].sort((a, b) => a.created_at - b.created_at)) take(message, ours.has(message));
 		show();
 		read.set(true);
 	}

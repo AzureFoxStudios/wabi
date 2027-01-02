@@ -183,6 +183,35 @@ test('to a server that does not say that it knows repeats, a message goes once, 
 	}
 });
 
+test('the same words twice, and only the second arrived: the first is not taken for it and stays with the app', async () => {
+	for (const word of ['run 1', '']) {
+		kept.clear();
+		server = room(word);
+		let posts = 0, answer = () => {};
+		const one = talkIn('general', { id: '7', name: 'Mia' }, async (path, method, body) => {
+			if (method !== 'POST') return server.ask(path, method, body);
+			if (++posts <= (word ? 6 : 1)) { if (word) return new Response('', { status: 500 }); throw new TypeError('offline'); }
+			const said = await server.ask(path, method, body);
+			await new Promise<void>((go) => { answer = go; }); // it is in the room, and its answer is still on the way
+			return said;
+		}, outbox, { wait: async () => {}, name: () => `same ${++count}` });
+		one.send('hello');
+		await one.settled();
+		const [first] = kept.keys();
+		one.send('hello');
+		await new Promise((resolve) => setTimeout(resolve));
+		await one.look();
+		expect([...kept.keys()]).toContain(first);
+		answer();
+		await one.settled();
+		await one.look();
+		expect(there()).toEqual(['hello']);
+		expect([...kept.keys()]).toEqual([first]);
+		expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', undefined], ['hello', 'unsure']]);
+		one.stop();
+	}
+});
+
 test('it is written down before it leaves, and nothing leaves before the server has said what it knows', async () => {
 	const order: string[] = [];
 	server.on((_, method) => { order.push(method === 'POST' ? `sent, ${kept.size} kept` : 'read'); return order.length === 1 ? 'lost' : undefined; });
