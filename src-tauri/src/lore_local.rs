@@ -27,13 +27,20 @@ struct Grant {
     server: Url,
     channel: i64,
     identity: String,
+    /// The folder is still linked to this other address. Nothing may be done with it here until the
+    /// person says that both are the same server (`lore_local_adopt`).
+    linked_at: Option<String>,
     gate: Arc<tokio::sync::Mutex<()>>,
 }
 #[derive(Default)]
 pub struct LocalWorkspaceState(Mutex<HashMap<String, Grant>>);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Connection { handle: String, folder: String, identity: String, state: Value }
+pub struct Connection {
+    handle: String, folder: String, identity: String, state: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linked_at: Option<String>,
+}
 #[derive(Serialize)]
 pub struct LocalFile { path: String, hash: String, size: u64 }
 #[derive(Serialize)]
@@ -58,6 +65,7 @@ fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> R
     let grants = state.0.lock().map_err(|_| anyhow!("Workspace registry unavailable"))?;
     let g = grants.get(handle).context("Reconnect this local folder")?;
     if g.window != window.label() { bail!("This window has no access to that local folder"); }
+    if let Some(address) = &g.linked_at { bail!("This folder is still linked to {address}"); }
     Ok(g.clone())
 }
 /// Check every existing component, not just a prefix string. Never traverse symlinks.
@@ -105,19 +113,66 @@ fn assert_local(g: &Grant, path: &str, expected: &Option<String>) -> Result<Path
     if current_hash(&target)? != *expected { bail!("{path} changed locally. Rescan and review it before retrying."); }
     Ok(target)
 }
-fn read_index(g: &Grant) -> Result<Value> {
-    let mut path = checked(&g.root, &format!("{META}/state.json"), true)?;
+/// The address in an identity that differs from another one in nothing but the address: the same
+/// account and the same project there. `None` for everything else.
+fn other_address(stored: &str, wanted: &str) -> Option<String> {
+    let parts = |identity: &str| serde_json::from_str::<(String, String, i64)>(identity).ok();
+    let ((stored, account, project), (wanted, this_account, this_project)) = (parts(stored)?, parts(wanted)?);
+    (stored != wanted && account == this_account && project == this_project).then_some(stored)
+}
+/// The index as it lies in the folder, whoever it belongs to.
+fn stored_index(root: &Path) -> Result<Value> {
+    let mut path = checked(root, &format!("{META}/state.json"), true)?;
     if !path.exists() {
-        let previous = checked(&g.root, &format!("{META}/state.previous.json"), true)?;
+        let previous = checked(root, &format!("{META}/state.previous.json"), true)?;
         if previous.exists() { path = previous; } else { return Ok(Value::Null); }
     }
     let metadata = fs::metadata(&path)?;
     if !metadata.is_file() || metadata.len() > MAX_INDEX { bail!("Workspace index must be a regular file under 8 MiB"); }
-    let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-    if value["version"] != 1 || value["identity"].as_str() != Some(g.identity.as_str()) {
-        bail!("This folder is linked to another account, server, or project. Choose a different folder.");
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+/// The folder's index, and the other address when it is linked to this account and project there.
+fn read_index(root: &Path, identity: &str) -> Result<(Value, Option<String>)> {
+    let value = stored_index(root)?;
+    if value.is_null() { return Ok((value, None)); }
+    let stored = value["identity"].as_str().unwrap_or_default();
+    if value["version"] == 1 {
+        if stored == identity { return Ok((value, None)); }
+        if let Some(address) = other_address(stored, identity) { return Ok((value, Some(address))); }
     }
-    Ok(value)
+    let place = serde_json::from_str::<(String, String, i64)>(stored).map(|(address, _, _)| format!(" at {address}")).unwrap_or_default();
+    bail!("This folder is linked to another project or account{place}. Wabi left it as it is, with everything you changed in it. Open that project to go on with it, or choose another folder for this one.");
+}
+fn write_index(g: &Grant, index: &Value) -> Result<()> {
+    let bytes = serde_json::to_vec(index)?;
+    if bytes.len() as u64 > MAX_INDEX { bail!("Workspace index too large"); }
+    let (temp, mut file) = temp_file(g)?; file.write_all(&bytes)?; file.sync_all()?; drop(file);
+    let target = checked(&g.root, &format!("{META}/state.json"), true)?;
+    // Keep one prior index, not a growing full-index backup on every checkbox click.
+    let previous = checked(&g.root, &format!("{META}/state.previous.json"), true)?;
+    if target.exists() {
+        if previous.exists() { fs::remove_file(&previous)?; }
+        fs::rename(&target, &previous)?;
+    } // If recovering from a previous-only index, retain it until replacement succeeds.
+    if let Err(e) = fs::rename(&temp.0, &target) {
+        if previous.exists() { fs::rename(&previous, &target)?; }
+        return Err(e.into());
+    }
+    Ok(())
+}
+/// Links the folder to this grant's address. What was known and ticked stays, and the index as it
+/// was goes to the backups.
+fn adopt(g: &Grant) -> Result<Value> {
+    let (mut index, other) = read_index(&g.root, &g.identity)?;
+    if other.is_none() { bail!("This folder is not linked to another address any more. Choose it again."); }
+    let backups = checked(&g.root, &format!("{META}/backups"), true)?;
+    fs::create_dir_all(&backups)?;
+    let name = unique();
+    fs::write(backups.join(format!("{name}.json")), serde_json::to_vec(&json!({"originalPath": format!("{META}/state.json"), "backup": name}))?)?;
+    fs::write(backups.join(&name), serde_json::to_vec(&index)?)?;
+    index["identity"] = json!(g.identity);
+    write_index(g, &index)?;
+    Ok(index)
 }
 /// Use a durable backup before replacing a file (including metadata). Never discard local bytes.
 fn replace_with_backup(g: &Grant, target: &Path, temp: Option<&Path>, expected: &Option<String>) -> Result<()> {
@@ -233,18 +288,23 @@ fn link_identity(server_url: &str, channel_id: i64, account_id: &str) -> Result<
 }
 
 /// Register a grant for a folder that has already passed its checks.
-fn open_grant(state: &LocalWorkspaceState, window: &WebviewWindow, server: Url, channel_id: i64, identity: String, root: PathBuf) -> Result<Connection, String> {
+fn open_grant(state: &LocalWorkspaceState, window: &str, server: Url, channel_id: i64, identity: String, root: PathBuf) -> Result<Connection, String> {
     let mut grants = state.0.lock().map_err(|_| "Workspace registry unavailable")?;
+    // A question nobody answered is asked anew.
+    grants.retain(|_, g| g.linked_at.is_none() || g.root != root || g.window != window);
+    let (saved, linked_at) = read_index(&root, &identity).map_err(|e| e.to_string())?;
+    let mut gate = Arc::new(tokio::sync::Mutex::new(()));
     if let Some((handle, existing)) = grants.iter().find(|(_, g)| g.root == root) {
-        if existing.identity != identity || existing.window != window.label() { return Err("This folder is already connected in another project or window".into()); }
-        return Ok(Connection { handle: handle.clone(), folder: root.to_string_lossy().into(), identity, state: read_index(existing).map_err(|e| e.to_string())? });
+        // This window still holds it for the other address; the answer ends that (`lore_local_adopt`).
+        let asks = linked_at.is_some() && (existing.identity == identity || other_address(&existing.identity, &identity).is_some());
+        if existing.window != window || (existing.identity != identity && !asks) { return Err("This folder is already connected in another project or window".into()); }
+        if !asks { return Ok(Connection { handle: handle.clone(), folder: root.to_string_lossy().into(), identity, state: saved, linked_at: None }); }
+        gate = existing.gate.clone();
     }
     if grants.len() >= 128 { return Err("Too many local folder grants. Restart Wabi to release them.".into()); }
-    let g = Grant { root: root.clone(), window: window.label().into(), server, channel: channel_id, identity: identity.clone(), gate: Arc::new(tokio::sync::Mutex::new(())) };
-    let saved = read_index(&g).map_err(|e| e.to_string())?;
     let handle = unique();
-    grants.insert(handle.clone(), g);
-    Ok(Connection { handle, folder: root.to_string_lossy().into(), identity, state: saved })
+    grants.insert(handle.clone(), Grant { root: root.clone(), window: window.into(), server, channel: channel_id, identity: identity.clone(), linked_at: linked_at.clone(), gate });
+    Ok(Connection { handle, folder: root.to_string_lossy().into(), identity, state: saved, linked_at })
 }
 
 /// Folders the person chose, remembered by the desktop app (never by the web page) so that a
@@ -276,6 +336,11 @@ fn remember_entry(list: &mut Vec<Remembered>, identity: &str, root: &Path) {
     list.push(Remembered { identity: identity.to_string(), root: root.to_path_buf() });
     if list.len() > 512 { let excess = list.len() - 512; list.drain(..excess); }
 }
+/// This project's folder, or else the last one of the same account and project at another address.
+fn remembered_for(list: &[Remembered], identity: &str) -> Option<Remembered> {
+    list.iter().find(|entry| entry.identity == identity)
+        .or_else(|| list.iter().rev().find(|entry| other_address(&entry.identity, identity).is_some())).cloned()
+}
 /// A remembered folder is reconnected only when it is still the same real directory and its
 /// own index says it belongs to this server, account and project.
 fn restorable(entry: &Remembered, identity: &str) -> Result<PathBuf> {
@@ -300,7 +365,8 @@ pub async fn lore_local_choose(app: tauri::AppHandle, window: WebviewWindow, sta
     let root = folder.into_path().map_err(|_| "A local filesystem folder is required")?.canonicalize().map_err(|e| e.to_string())?;
     if !root.is_dir() { return Err("Choose a folder".into()); }
     if fs::symlink_metadata(root.join(".wabi-sync.json")).is_ok() { return Err("This folder is linked to automatic wabi-sync. Choose a separate folder for manual staging; do not run both workflows on the same folder.".into()); }
-    let connection = open_grant(&state, &window, server, channel_id, identity.clone(), root.clone())?;
+    let connection = open_grant(&state, window.label(), server, channel_id, identity.clone(), root.clone())?;
+    if connection.linked_at.is_some() { return Ok(Some(connection)); }
     if let Some(file) = remembered_file(&app) {
         let mut list = load_remembered(&file);
         remember_entry(&mut list, &identity, &root);
@@ -311,25 +377,60 @@ pub async fn lore_local_choose(app: tauri::AppHandle, window: WebviewWindow, sta
 
 /// Reconnect the folder this project used last time, without a dialog. `None` when there is
 /// none, or when it no longer passes the checks in `restorable`: then the person chooses again.
+/// A folder of the same account and project at another address comes back with that address, and
+/// stays closed until the person says that both are one server.
 #[tauri::command]
 pub async fn lore_local_restore(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, server_url: String, channel_id: i64, account_id: String) -> Result<Option<Connection>, String> {
     let (server, identity) = link_identity(&server_url, channel_id, &account_id)?;
     let Some(file) = remembered_file(&app) else { return Ok(None); };
-    let Some(entry) = load_remembered(&file).into_iter().find(|entry| entry.identity == identity) else { return Ok(None); };
-    let Ok(root) = restorable(&entry, &identity) else { return Ok(None); };
-    // read_index inside open_grant refuses an index written for another identity.
-    match open_grant(&state, &window, server, channel_id, identity, root) {
+    let Some(entry) = remembered_for(&load_remembered(&file), &identity) else { return Ok(None); };
+    let Ok(root) = restorable(&entry, &entry.identity) else { return Ok(None); };
+    // read_index inside open_grant refuses an index written for another project or account.
+    match open_grant(&state, window.label(), server, channel_id, identity, root) {
         Ok(connection) if !connection.state.is_null() => Ok(Some(connection)),
         _ => Ok(None),
     }
+}
+
+/// The person says that the other address is the same server: the folder belongs to this one now.
+#[tauri::command]
+pub async fn lore_local_adopt(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String) -> Result<Connection, String> {
+    let connection = adopt_grant(&state, window.label(), &handle).await?;
+    if let Some(file) = remembered_file(&app) {
+        let mut list = load_remembered(&file);
+        let root = Path::new(&connection.folder);
+        list.retain(|entry| !(entry.root == root && other_address(&entry.identity, &connection.identity).is_some()));
+        remember_entry(&mut list, &connection.identity, root);
+        if let Err(error) = store_remembered(&file, &list) { eprintln!("[wabi] could not remember the local folder: {error:#}"); }
+    }
+    Ok(connection)
+}
+async fn adopt_grant(state: &LocalWorkspaceState, window: &str, handle: &str) -> Result<Connection, String> {
+    let asked = state.0.lock().map_err(|_| "Workspace registry unavailable")?.get(handle)
+        .filter(|g| g.window == window && g.linked_at.is_some()).cloned().ok_or("Choose the folder again")?;
+    // Something may still be on its way to the other address: its last note comes first.
+    let _guard = asked.gate.lock().await;
+    let job = asked.clone();
+    let index = tauri::async_runtime::spawn_blocking(move || adopt(&job)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let mut grants = state.0.lock().map_err(|_| "Workspace registry unavailable")?;
+    grants.retain(|key, g| key == handle || g.root != asked.root);
+    let root = asked.root.to_string_lossy().into();
+    let identity = asked.identity.clone();
+    grants.insert(handle.into(), Grant { linked_at: None, ..asked.clone() });
+    Ok(Connection { handle: handle.into(), folder: root, identity, state: index, linked_at: None })
 }
 
 /// Stop using this folder for the project: release the grant and forget it for next time.
 /// The folder and its files are not touched.
 #[tauri::command]
 pub async fn lore_local_forget(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String) -> Result<(), String> {
-    let g = grant(&state, &window, &handle).map_err(|e| e.to_string())?;
-    state.0.lock().map_err(|_| "Workspace registry unavailable")?.remove(&handle);
+    let g = {
+        let mut grants = state.0.lock().map_err(|_| "Workspace registry unavailable")?;
+        if grants.get(&handle).is_none_or(|g| g.window != window.label()) { return Err("Reconnect this local folder".into()); }
+        grants.remove(&handle).ok_or("Reconnect this local folder")?
+    };
+    // A question that was answered with no: the folder stays with the other address.
+    if g.linked_at.is_some() { return Ok(()); }
     if let Some(file) = remembered_file(&app) {
         let mut list = load_remembered(&file);
         list.retain(|entry| !(entry.identity == g.identity && entry.root == g.root));
@@ -397,21 +498,7 @@ pub async fn lore_local_save_state(window: WebviewWindow, state: State<'_, Local
     let job = g.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
         if index["version"] != 1 || index["identity"].as_str() != Some(job.identity.as_str()) { bail!("Workspace identity mismatch"); }
-        let bytes = serde_json::to_vec(&index)?;
-        if bytes.len() as u64 > MAX_INDEX { bail!("Workspace index too large"); }
-        let (temp, mut file) = temp_file(&job)?; file.write_all(&bytes)?; file.sync_all()?; drop(file);
-        let target = checked(&job.root, &format!("{META}/state.json"), true)?;
-        // Keep one prior index, not a growing full-index backup on every checkbox click.
-        let previous = checked(&job.root, &format!("{META}/state.previous.json"), true)?;
-        if target.exists() {
-            if previous.exists() { fs::remove_file(&previous)?; }
-            fs::rename(&target, &previous)?;
-        } // If recovering from a previous-only index, retain it until replacement succeeds.
-        if let Err(e) = fs::rename(&temp.0, &target) {
-            if previous.exists() { fs::rename(&previous, &target)?; }
-            return Err(e.into());
-        }
-        Ok(())
+        write_index(&job, &index)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
@@ -668,6 +755,88 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert!(restorable(&Remembered { identity: "mine".into(), root: link.clone() }, "mine").is_err());
         fs::remove_file(link).unwrap(); fs::remove_dir_all(real).unwrap();
+    }
+    const BEFORE: &str = r#"["https://old.example.org/","2",77]"#;
+    fn now() -> (Url, String) { link_identity("https://wabi.example.org", 77, "2").unwrap() }
+    fn open(state: &LocalWorkspaceState, root: &Path) -> Result<Connection, String> {
+        let (server, identity) = now();
+        open_grant(state, "main", server, 77, identity, root.to_path_buf())
+    }
+    /// Every file in the folder with what is in it.
+    fn everything(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut folders = vec![root.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+                if entry.is_dir() { folders.push(entry) } else { found.insert(entry.clone(), fs::read(&entry).unwrap()); }
+            }
+        }
+        found
+    }
+    #[test] fn only_the_address_may_differ() {
+        let (_, here) = now();
+        assert_eq!(other_address(BEFORE, &here).as_deref(), Some("https://old.example.org/"));
+        assert_eq!(other_address(&here, &here), None);
+        for other in [r#"["https://old.example.org/","3",77]"#, r#"["https://old.example.org/","2",78]"#, r#"["https://old.example.org/",2,77]"#, r#"["https://old.example.org/","2"]"#, "mine", ""] {
+            assert_eq!(other_address(other, &here), None, "{other}");
+        }
+    }
+    #[tokio::test]
+    async fn a_folder_from_another_address_stays_closed_until_the_person_says_yes() {
+        let root = linked_folder(BEFORE);
+        let index = root.join(META).join("state.json");
+        let ticked = json!({"version": 1, "identity": BEFORE, "baselines": {"a.txt": {"localHash": "1", "remoteEtag": "1"}}, "staged": {"b.txt": {"path": "b.txt", "localHash": "2", "remoteEtag": null}}});
+        fs::write(&index, serde_json::to_vec(&ticked).unwrap()).unwrap();
+        fs::write(root.join("b.txt"), b"mine").unwrap();
+        let before = everything(&root);
+        let state = LocalWorkspaceState::default();
+        // It was open for the old address in this window, as after a change of server.
+        let (old_server, old) = link_identity("https://old.example.org", 77, "2").unwrap();
+        let held = open_grant(&state, "main", old_server, 77, old, root.clone()).unwrap();
+        assert!(held.linked_at.is_none());
+
+        let asked = open(&state, &root).unwrap();
+        assert_eq!(asked.linked_at.as_deref(), Some("https://old.example.org/"));
+        assert_eq!(asked.state, ticked);
+        assert!(state.0.lock().unwrap()[&asked.handle].linked_at.is_some());
+        // Asking twice leaves one question, and nothing was written.
+        let again = open(&state, &root).unwrap();
+        assert_eq!(state.0.lock().unwrap().len(), 2);
+        assert!(adopt_grant(&state, "main", &asked.handle).await.is_err());
+        assert!(adopt_grant(&state, "detached-1", &again.handle).await.is_err());
+        assert_eq!(everything(&root), before);
+
+        let mine = adopt_grant(&state, "main", &again.handle).await.unwrap();
+        let mut wanted = ticked.clone(); wanted["identity"] = json!(now().1);
+        assert_eq!(mine.state, wanted);
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(), wanted);
+        assert_eq!(fs::read(root.join("b.txt")).unwrap(), b"mine");
+        // The index from before lies in the backups, and the old address holds nothing any more.
+        assert!(everything(&root.join(META).join("backups")).values().any(|bytes| serde_json::from_slice::<Value>(bytes).unwrap() == ticked));
+        assert_eq!(state.0.lock().unwrap().keys().collect::<Vec<_>>(), vec![&mine.handle]);
+        assert!(open(&state, &root).unwrap().linked_at.is_none());
+        // One yes counts once.
+        assert!(adopt_grant(&state, "main", &mine.handle).await.is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn a_folder_of_another_project_or_account_is_refused_and_says_where_it_belongs() {
+        for (stored, place) in [(r#"["https://old.example.org/","3",77]"#, " at https://old.example.org/"), (r#"["https://wabi.example.org/","2",78]"#, " at https://wabi.example.org/"), ("mine", "account. Wabi")] {
+            let root = linked_folder(stored);
+            let before = everything(&root);
+            let error = open(&LocalWorkspaceState::default(), &root).err().unwrap();
+            assert!(error.contains(place), "{error}");
+            assert_eq!(everything(&root), before);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test] fn a_folder_is_remembered_across_addresses_and_this_address_comes_first() {
+        let (_, here) = now();
+        let entry = |identity: &str, root: &str| Remembered { identity: identity.into(), root: root.into() };
+        let mut list = vec![entry(r#"["https://older.example.org/","2",77]"#, "/a"), entry(BEFORE, "/b"), entry(r#"["https://old.example.org/","2",78]"#, "/c")];
+        assert_eq!(remembered_for(&list, &here), Some(entry(BEFORE, "/b")));
+        list.insert(0, entry(&here, "/d"));
+        assert_eq!(remembered_for(&list, &here), Some(entry(&here, "/d")));
+        assert_eq!(remembered_for(&list[3..], &here), None);
     }
     #[test] fn restore_and_choose_share_one_identity_rule() {
         let (_, a) = link_identity("https://wabi.chat/", 12197, "1").unwrap();
