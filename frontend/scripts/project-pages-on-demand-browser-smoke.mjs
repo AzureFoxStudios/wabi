@@ -1,0 +1,125 @@
+// A project opens with its board; its other pages, the table and the dialog of a card come when somebody opens them
+// (src/lib/laterPart.ts). On a weak line such a piece takes its time or gets lost: the page says so, the button
+// brings it, and nothing else of the project stops. It starts an empty server of its own.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { chromium } from 'playwright';
+import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
+
+const server = await emptyServer();
+const base = server.origin;
+const ok = (what) => console.log(`ok  ${what}`);
+async function api(path, token, body) {
+	const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+	const data = await response.json().catch(() => null);
+	assert(response.ok, `${path}: ${response.status} ${JSON.stringify(data)}`);
+	return data;
+}
+const password = randomUUID();
+const { accessToken: token } = await api('/api/auth/register', null, { username: 'Mina', handle: 'mina', password });
+const made = await api('/api/channels', token, { name: 'Market stall', channel_type: 'planning' });
+const room = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.channelId ?? made.channel?.id;
+await api(`/api/projects/${room}/tasks`, token, { operationId: randomUUID(), title: 'Pack the van', status: 'todo', priority: 'medium', description: 'Heavy things first' });
+
+const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
+// Without the offline copy, which has every piece already.
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+const page = await context.newPage();
+page.setDefaultTimeout(15_000);
+const errors = [];
+page.on('pageerror', (error) => errors.push(error.message));
+/** What happens to files of the app that are asked for now. */
+let line = 'good', held = [];
+const files = [];
+await page.route('**/_app/immutable/**', async (route) => {
+	files.push(route.request().url().split('/').at(-1));
+	if (line === 'slow') await new Promise((go) => held.push(go));
+	if (line === 'lost') return route.abort();
+	return route.continue();
+});
+const goOn = () => { line = 'good'; for (const go of held.splice(0)) go(); };
+const board = page.locator('.shared-project-board');
+const tabs = page.locator('.project-tabs');
+const dialog = page.getByRole('dialog').filter({ has: page.locator('#card-description') });
+async function open() {
+	for (let tries = 0; tries < 6 && !(await tabs.isVisible()); tries++) {
+		await page.locator('.channel-sidebar-container').getByText('Market stall', { exact: true }).filter({ visible: true }).first().click();
+		await tabs.waitFor({ timeout: 3000 }).catch(() => {});
+	}
+	await board.locator('.kanban-card').first().waitFor();
+}
+const view = (name) => board.getByRole('button', { name, exact: true });
+
+try {
+	await page.goto(base);
+	await page.locator('input[autocomplete="username"]').first().fill('Mina', { timeout: 60_000 });
+	await page.locator('input[type="password"]').first().fill(password);
+	await page.keyboard.press('Enter');
+	await waitForAppShell(page);
+	await open();
+
+	// Pressed before its dialog could come by itself: the card says that it is on its way, and can be closed.
+	line = 'slow';
+	await board.locator('.card-open').first().click();
+	const waiting = page.getByRole('dialog', { name: 'Edit card' });
+	await waiting.locator('[role="progressbar"]').waitFor();
+	assert.equal(await dialog.count(), 0);
+	await page.keyboard.press('Escape');
+	await waiting.waitFor({ state: 'detached' });
+	await board.locator('.card-open').first().click();
+	await waiting.waitFor();
+	goOn();
+	await dialog.waitFor();
+	assert.equal(await dialog.locator('#card-description').inputValue(), 'Heavy things first');
+	assert.equal(await page.getByRole('dialog').count(), 1, 'the card that waited is still behind the real one');
+	await page.keyboard.press('Escape');
+	await dialog.waitFor({ state: 'detached' });
+	ok('a card whose dialog is still on its way says so, and then opens');
+
+	line = 'lost';
+	await view('Table').click();
+	const again = board.getByRole('button', { name: 'Retry' });
+	await again.waitFor();
+	await view('Cards').click();
+	await board.locator('.kanban-card').first().waitFor();
+	line = 'good';
+	await view('Table').click();
+	await board.getByRole('table').first().waitFor();
+	await view('Cards').click();
+	ok('a table that got lost leaves the cards alone and comes with the next press');
+
+	line = 'lost';
+	await tabs.getByRole('button', { name: 'Calendar', exact: true }).click();
+	const retry = page.locator('.project-content').getByRole('button', { name: 'Retry' });
+	await retry.waitFor();
+	line = 'good';
+	await retry.click();
+	await page.locator('.project-content .pcal').waitFor();
+	await retry.waitFor({ state: 'detached' });
+	ok('a page that got lost comes with the button');
+
+	await page.getByRole('button', { name: 'Search project' }).click();
+	await page.getByRole('dialog').locator('input[type="search"]').waitFor();
+	await page.waitForFunction(() => document.activeElement?.matches('[role="dialog"] input[type="search"]'));
+	await page.keyboard.press('Escape');
+	await page.getByRole('dialog').waitFor({ state: 'detached' });
+	ok('the search opens with the cursor in its field');
+
+	// Seen once, a page is there at once, whatever the line does.
+	await tabs.getByRole('button', { name: 'Board', exact: true }).click();
+	await board.locator('.kanban-card').first().waitFor();
+	line = 'lost';
+	files.length = 0;
+	await tabs.getByRole('button', { name: 'Calendar', exact: true }).click();
+	await page.locator('.project-content .pcal').waitFor();
+	assert.deepEqual(files, []);
+	ok('a page somebody has seen is not fetched again');
+	assert.deepEqual(errors, []);
+} catch (error) {
+	if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/on-demand-failed.png` }).catch(() => {});
+	throw error;
+} finally {
+	await browser.close();
+	await server.stop?.();
+}

@@ -338,7 +338,7 @@
 			notAllowed: $_('spb.no_edit_access')
 		});
 	}
-	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
+	type SendCard = Parameters<ComponentProps<typeof import('./ProjectCardDialog.svelte').default>['onsave']>[1];
 	/** `task` is the card as the window shows it. The list may know a newer one whose texts aren't here yet, and what was
 	 * typed over the older one must not be sent as a change of that. */
 	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {

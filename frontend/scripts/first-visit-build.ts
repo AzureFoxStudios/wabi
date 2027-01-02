@@ -31,7 +31,9 @@ export function doorMessages(): Plugin {
 /** What is on the screen once somebody is signed in, and the page it opens from. */
 const OPENS_WITH_THE_APP = [
 	/\/src\/routes\/\(app\)\/\+(?:layout|error|page)\.svelte$/, /\/src\/routes\/\+(?:layout\.ts|error\.svelte)$/,
-	/\/src\/lib\/components\/(?:LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/
+	/\/src\/lib\/components\/(?:LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/,
+	// A project opens with its board. Its few words come with the app, or the cards would wait for those of every other screen.
+	/\/src\/lib\/components\/ProjectWorkspace\.svelte$/
 ];
 const SET_UP = /\/src\/lib\/firstSteps\/FirstSteps\.svelte$/;
 const isSource = (id: string) => /\/src\/.*\.(?:svelte|ts)$/.test(id) && !/\/node_modules\/|\/src\/lib\/i18n\//.test(id);
