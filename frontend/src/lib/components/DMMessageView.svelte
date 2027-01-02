@@ -45,6 +45,7 @@
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
 	import { filterMessages } from './chat/search';
 	import { createHistoryReader } from '$lib/historyView';
+	import { isSeen } from '$lib/windowing/panelPages';
 	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { holdOwnBox } from '$lib/composerHandoff';
@@ -318,7 +319,7 @@
 	}
 
 	function markVisibleMessagesRead(): void {
-		if (channelId && document.visibilityState === 'visible' && messagesContainer?.getClientRects().length) {
+		if (channelId && isSeen(messagesContainer) && messagesContainer?.getClientRects().length) {
 			markChannelAsRead(channelId);
 		}
 	}

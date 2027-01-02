@@ -2,7 +2,7 @@
 // also when the main window does it, and closing the window asks first. What cannot go along stays, and the window says why.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { startApp } from './signed-in-page.mjs';
+import { startApp, windowsOfTheirOwnPage } from './signed-in-page.mjs';
 
 const app = await startApp(chromium);
 const FILE = { name: 'kiln-plan.txt', mimeType: 'text/plain', buffer: Buffer.from('shelf one') };
@@ -10,7 +10,9 @@ const FILE = { name: 'kiln-plan.txt', mimeType: 'text/plain', buffer: Buffer.fro
 try {
 	const owner = await app.api.register('owner_fixture');
 	assert.equal((await app.api('/channels', { token: owner.token, body: { name: 'handbook', channel_type: 'wiki' } })).status, 200);
-	const page = await app.tab(await app.device(), owner);
+	const device = await app.device();
+	await windowsOfTheirOwnPage(device);
+	const page = await app.tab(device, owner);
 	const dock = page.locator('.right-panel');
 	const field = (place) => place.locator('.composer__input');
 	const channel = await page.evaluate(async () => {

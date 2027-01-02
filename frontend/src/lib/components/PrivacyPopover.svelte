@@ -38,13 +38,14 @@
 		for (let node: Element | null = control; node; node = node.parentElement) {
 			if (node instanceof HTMLDialogElement && node.open && matches(node, ':modal')) return node;
 		}
-		const fullscreen = document.fullscreenElement;
+		const fullscreen = pageOf(control).fullscreenElement;
 		if (fullscreen instanceof HTMLElement && (!control || fullscreen.contains(control))) return fullscreen;
-		return document.body;
+		return pageOf(control).body;
 	}
 </script>
 
 <script lang="ts">
+	import { pageOf, windowOf } from '$lib/windowing/panelPages';
 	import { untrack } from 'svelte';
 	import { portal } from '$lib/actions/portal';
 	import { _ } from '$lib/i18n';
@@ -131,8 +132,7 @@
 
 	function place() {
 		if (!pop) return;
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
+		const { innerWidth: vw, innerHeight: vh } = windowOf(anchor ?? pop);
 		const ceiling = pageTop() + MARGIN;
 		const width = pop.offsetWidth;
 		// The natural height, also while a max-height is limiting it: content + padding + border.
@@ -214,7 +214,7 @@
 			// the app. Hand focus back to the anchor instead; tabbing continues from there.
 			if (event.key !== 'Tab' || !element.contains(event.target as Node)) return;
 			const stops = Array.from(element.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)'));
-			const active = document.activeElement;
+			const active = pageOf(element).activeElement;
 			const leaving = event.shiftKey ? active === element || active === stops[0] : active === stops.at(-1);
 			if (!leaving) return;
 			event.preventDefault();

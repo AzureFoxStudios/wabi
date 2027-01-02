@@ -30,7 +30,7 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
@@ -44,6 +44,8 @@
 		type PrivacyState,
 		type PrivacySubject
 	} from '$lib/privacy/privacyState';
+
+	const isMobile = phoneHere();
 
 	type Variant = 'colophon' | 'chip' | 'popover-trigger';
 	/** Colophon words for the width it has (see the header comment). */

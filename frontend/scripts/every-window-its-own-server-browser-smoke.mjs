@@ -190,7 +190,7 @@ try {
 		]);
 		assert.equal(question, 'beforeunload');
 		await second.waitForTimeout(1500);
-		assert.equal(await panel.evaluate(async () => { let ended; (await import('/src/lib/detachedSession.ts')).detachedEnded.subscribe((why) => { ended = why; })(); return ended; }), null, 'the panel goes on');
+		assert.ok(!panel.isClosed() && await panel.getByText(attic.account).count(), 'the panel goes on');
 		const third = await windowOn(attic);
 		await third.close();
 		await write(second, attic, 'I stay up here');

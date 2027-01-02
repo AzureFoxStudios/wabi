@@ -10,6 +10,7 @@ import { requestPlannerView, type PlannerView } from '$lib/business/plannerView'
 import { chatSearch, chatStageInfo, setChatSearchQuery } from '$lib/components/chat/ChatHeader.svelte';
 import { confirmAction } from '$lib/confirm';
 import { isDetachedWindow } from '$lib/detachedSession';
+import { comeForward } from '$lib/windowing/panelWindows';
 import { resolveDmEntry } from '$lib/dmEntry';
 import { findDmDirectoryUserByUsername } from '$lib/dmUserDirectory';
 import { dmRefusalKey } from '$lib/guestAccount';
@@ -78,7 +79,7 @@ async function openDm(name: string): Promise<() => void> {
 	const result = await resolveDmEntry({ channels: get(channels), target, createDm: createDM });
 	if (result.ok === false) refuse(dmRefusalKey(result.error) ?? 'dm_hub.pending_failed');
 	const { channelId } = result;
-	return isDetachedWindow() ? () => navigate({ view: 'dm', channelId }) : () => dmPanelSignal.set({ channelId, otherUser: target });
+	return isDetachedWindow() ? () => navigate({ view: 'dm', channelId }) : () => { dmPanelSignal.set({ channelId, otherUser: target }); comeForward(); };
 }
 
 function bookmark(name: 'pin' | 'unpin', wanted: string, channelId: string): () => void {

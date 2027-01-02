@@ -10,8 +10,9 @@ const ports:ExportPorts={
         // A window of its own has no right to save; the main window asks for it.
         const {isDetachedWindow,saveThroughMain}=await import('$lib/detachedSession');
         if(isDetachedWindow())return saveThroughMain(input);
-        const {invoke}=await import('@tauri-apps/api/core');
-        return invoke('workspace_export_file',{input});
+        // The save window belongs to the main one. Nobody sees it while that is minimised.
+        const [{overMain},{invoke}]=await Promise.all([import('$lib/windowing/panelWindows'),import('@tauri-apps/api/core')]);
+        return overMain(()=>invoke('workspace_export_file',{input}));
     },
     browser:(name,blob)=>{
         const url=URL.createObjectURL(blob),link=document.createElement('a');

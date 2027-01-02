@@ -9,8 +9,12 @@ import { activeServerUrl, getServerUrl, leavingFor, normalizeServerUrl } from '$
 import { accountTokenSubject } from '$lib/apiRequest';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import { getAuthToken, getStoredDbUserId, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
+import { askBeforeLeaving } from '$lib/askBeforeLeaving';
 import { listenAsMain, tokenMark, type Reply, type ToMain } from './windowLink';
+import { drawWindow } from './panelPage';
+import { goOnIn, pressedWindow } from './panelPages';
 import { keepPlace, type WindowPlace } from './windowPlaces';
+import type { WorkspacePanelManifest } from '$lib/workspacePanels';
 
 interface PanelWindow {
 	id: string;
@@ -18,6 +22,8 @@ interface PanelWindow {
 	server: string;
 	reply: Reply;
 	source: Window | null;
+	/** This page draws it (panelPage.ts), so there is nobody to answer. */
+	drawn?: Window;
 }
 
 const windows = writable<readonly PanelWindow[]>([]);
@@ -65,7 +71,7 @@ export function closePanelWindow(panelId: string): void {
 }
 
 function askToClose(id: string, reply: Reply): void {
-	leaving.add(id);
+	if (!get(windows).find((entry) => entry.id === id)?.drawn) leaving.add(id);
 	reply({ type: 'close' });
 	forget(id);
 }
@@ -112,13 +118,23 @@ async function saveFor(message: Extract<ToMain, { type: 'save' }>, reply: Reply)
 	focusPanelWindow(entry.panelId);
 }
 
+/** Puts a panel back beside the page (layoutStoreRightPanel's `dockPanel`). */
+let beside: (panelId: string) => void = () => {};
+/** Opens a page of the app in this window. */
+let go: (href: string) => unknown = () => {};
+
 /**
  * Answer the windows opened from here for as long as the app runs. `dock` puts a panel back beside
- * the page; `openNotes` shows the notes page, at one note when it is named.
+ * the page; `openNotes` shows the notes page, at one note when it is named; `openPage` follows a link.
  */
-export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (note?: { scopeId: string; noteId: string }) => void): () => void {
+export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (note?: { scopeId: string; noteId: string }) => void, openPage: typeof go = () => {}): () => void {
 	let stop: (() => void) | null = null;
 	let stopped = false;
+	beside = dock;
+	go = openPage;
+	window.addEventListener('wabi:navigate', comeForward);
+	// Long after the start, so that a window is there at once on a bad line too.
+	const ahead = setTimeout(() => void frame().catch(() => undefined), 20_000);
 	void listenAsMain((message, reply, source) => {
 		if (message.type === 'token') {
 			void lend(message.server, message.refused).then((answer) => reply({ type: 'token', request: message.request, ...answer }));
@@ -195,11 +211,15 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 	window.addEventListener('pagehide', leavePage);
 	return () => {
 		stopped = true;
+		clearTimeout(ahead);
 		stop?.();
 		stopEnding();
 		stopMoving();
 		window.removeEventListener('pagehide', leavePage);
+		window.removeEventListener('wabi:navigate', comeForward);
 		leaving.clear();
+		// What this page draws goes with it. Windows with a page of their own find the next one.
+		for (const entry of get(windows)) if (entry.drawn) entry.reply({ type: 'close' });
 		windows.set([]);
 	};
 }
@@ -207,7 +227,31 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 async function showMain(): Promise<void> {
 	if (!isDesktopTauri()) return window.focus();
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
-	await getCurrentWindow().setFocus().catch(() => undefined);
+	const main = getCurrentWindow();
+	// Closed with its X it is only hidden.
+	await main.show().catch(() => undefined);
+	await main.unminimize().catch(() => undefined);
+	await main.setFocus().catch(() => undefined);
+}
+
+/** What opens on the stage is in the main window: it comes forward when that was asked for in a panel's. */
+export function comeForward(): void {
+	if (pressedWindow() !== window) void showMain();
+}
+
+/** For what the app opens over the main window, like its save window: that one comes forward, and afterwards it goes on where it was asked for. */
+export async function overMain<T>(run: () => Promise<T>): Promise<T> {
+	const page = pressedWindow();
+	if (page === window) return run();
+	await showMain();
+	try {
+		return await run();
+	} finally {
+		const entry = get(windows).find((one) => one.drawn === page);
+		// The main window hears that it has the focus again, and only then does the panel's.
+		if (entry && focusPanelWindow(entry.panelId)) await new Promise((done) => { page.addEventListener('focus', done, { once: true }); setTimeout(done, 500); });
+		goOnIn(page);
+	}
 }
 
 /** Whose places these are: of the account signed in here. */
@@ -244,7 +288,40 @@ function followPlace(id: string, panelId: string, server: string): void {
 		}));
 }
 
-/** Open the window itself. Resolves false when the system or the browser refused. */
+/** Something is typed and not sent. Known from the first window on that this page draws. */
+let unsent = (): boolean => false;
+/** Those windows go with this page, and a message that is being written lies nowhere but in it. */
+askBeforeLeaving(() => get(windows).some((entry) => entry.drawn) && unsent());
+
+const frame = async () => (await import('$lib/components/windowing/PanelWindowFrame.svelte')).default;
+
+/**
+ * A window of this page's own: nothing loads, nothing connects again. Resolves false where there is
+ * none to draw in; `openWindow` opens one with a page of its own then. `lift` takes the panel off this page:
+ * it has one copy, and the words typed in the old one are put down for the new.
+ */
+export async function drawPanelWindow(panel: WorkspacePanelManifest, title: string, place: WindowPlace, lift: () => void): Promise<boolean> {
+	const server = getServerUrl(), scope = placeScope(server);
+	let listed = '';
+	const drawn = await drawWindow({
+		title, place, content: frame, onopen: lift,
+		props: (page) => ({ panel, page, ondock: () => { closePanelWindow(panel.id); beside(panel.id); } }),
+		onplace: (now) => keepPlace(scope, panel.id, now),
+		ongone: () => { if (listed) forget(listed); },
+		onlink: (href) => { go(href); void showMain(); }
+	});
+	if (!drawn) return false;
+	if (drawn.gone) return true;
+	listed = drawn.id;
+	void import('./windowDrafts').then(({ hasUnsent }) => { unsent = hasUnsent; }).catch((error) => console.warn('[panelWindows] Will not ask before this page goes:', error));
+	// Whatever the reason (put back, signed out, another server): it closes.
+	const reply: Reply = () => drawn.close();
+	windows.update((all) => [...all, { id: drawn.id, panelId: panel.id, server, reply, source: isDesktopTauri() ? null : drawn.page, drawn: drawn.page }]);
+	if (isDesktopTauri()) followPlace(drawn.id, panel.id, server);
+	return true;
+}
+
+/** Open a window with a page of its own. Resolves false when the system or the browser refused. */
 export async function openWindow(request: PanelWindowRequest): Promise<boolean> {
 	if (isDesktopTauri()) {
 		try {

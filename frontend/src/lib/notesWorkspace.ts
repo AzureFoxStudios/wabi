@@ -1,5 +1,6 @@
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { isDetachedWindow } from '$lib/detachedSession';
+import { comeForward } from '$lib/windowing/panelWindows';
 import { writable } from 'svelte/store';
 
 export const NOTES_ADDON_ID = 'notes';
@@ -16,6 +17,7 @@ function openNotesSurface(target?: { scopeId: string; noteId: string } | Event):
 	}
 	if (note) notesOpenRequest.set({ ...note, sequence: ++sequence });
 	mobileTabQueue.openAddonTab(NOTES_ADDON_ID);
+	comeForward();
 }
 
 export { openNotesSurface };

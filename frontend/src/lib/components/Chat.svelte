@@ -35,7 +35,7 @@
 	import { onSentAway } from '$lib/historyRuns';
 	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { activeVoiceChannel, callMode, isInCall, listeningVoiceChannels } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
 	import { _ } from '$lib/i18n';
@@ -64,6 +64,7 @@
 	import { filterMessages, getChannelHistoryFlags, waitForHistoryIdle } from './chat/search';
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
+	import { isSeen, mainHidden } from '$lib/windowing/panelPages';
 	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
@@ -76,6 +77,8 @@
 	import { meetingRow } from '$lib/meetings/later';
 	import { roomToHopInto } from '$lib/meetings/hopIn';
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
+
+	const isMobile = phoneHere();
 
 	const dispatch = createEventDispatcher();
 	holdOwnBox();
@@ -404,7 +407,7 @@
 	// the newest message marks its own channel read.
 	let companionReadKey = '';
 	$: if (companion && viewChannelId && messages.length && followLatestMessages
-		&& typeof document !== 'undefined' && document.visibilityState === 'visible'
+		&& typeof document !== 'undefined' && isSeen(chatContainer)
 		&& chatContainer?.getClientRects().length) {
 		const readKey = `${viewChannelId}:${latestStored(messages)?.id ?? ''}`;
 		if (readKey !== companionReadKey) {
@@ -415,9 +418,9 @@
 
 	// Opening a channel on the stage is reading it: its count clears, so the badge does not come
 	// back on leaving. The "new" divider stays for this visit and goes when the reader moves on.
-	let pageVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+	let pageVisible = typeof document === 'undefined' || !mainHidden();
 	function notePageVisibility() {
-		pageVisible = document.visibilityState === 'visible';
+		pageVisible = !mainHidden();
 	}
 	$: if (!companion && viewChannelId && pageVisible && ($channelUnreadCounts[viewChannelId] || 0) > 0) {
 		markChannelAsRead(viewChannelId, { keepDivider: true });

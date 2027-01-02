@@ -94,15 +94,16 @@
 		for (let node: Element | null = control; node; node = node.parentElement) {
 			if (node instanceof HTMLDialogElement && node.open && matches(node, ':modal')) return node;
 		}
-		const fullscreen = document.fullscreenElement;
+		const fullscreen = pageOf(control).fullscreenElement;
 		if (fullscreen instanceof HTMLElement && fullscreen.contains(control)) return fullscreen;
-		return document.body;
+		return pageOf(control).body;
 	}
 
 	const popoverSupported = () => typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
 </script>
 
 <script lang="ts">
+	import { pageOf, windowOf } from '$lib/windowing/panelPages';
 	import type { Snippet } from 'svelte';
 	import { pageTop } from '$lib/pageTop';
 	import { escapeIsForAnotherSurface } from './tooltipEscape';
@@ -237,7 +238,7 @@
 	/** Esc closes only the tooltip: the key is consumed so the dialog or menu around it stays. */
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || !open) return;
-		if (escapeIsForAnotherSurface(document.activeElement, target)) return hide();
+		if (escapeIsForAnotherSurface(pageOf(target).activeElement, target)) return hide();
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		dismissed = true;
@@ -360,8 +361,7 @@
 	function place(bubble: HTMLDivElement, control: HTMLElement) {
 		const a = control.getBoundingClientRect();
 		const t = bubble.getBoundingClientRect();
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
+		const { innerWidth: vw, innerHeight: vh } = windowOf(control);
 		// The desktop title bar's own buttons may use its space; everything else stays below it.
 		const bar = pageTop();
 		const ceiling = MARGIN + (a.top < bar ? 0 : bar);

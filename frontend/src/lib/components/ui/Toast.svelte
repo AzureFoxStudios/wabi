@@ -25,6 +25,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { ToastItem, ToastQueue, ToastSnapshot } from '$lib/toast';
+	import { pageOf, windowOf } from '$lib/windowing/panelPages';
 	import Icon from './Icon.svelte';
 	import type { IconName } from './icons';
 
@@ -62,26 +63,28 @@
 	let statusRegion = $state<HTMLDivElement | null>(null);
 	let place = $state<{ bottom: number; left: number; right: number } | null>(null);
 
-	const onScreen = (rect: DOMRect) => rect.width > 0 && rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0;
+	/** The window the host is in now: a panel can have one of its own. */
+	const page = () => pageOf(statusRegion), view = () => windowOf(statusRegion);
+	const onScreen = (rect: DOMRect) => rect.width > 0 && rect.height > 0 && rect.top < view().innerHeight && rect.bottom > 0;
 
 	/**
 	 * Stand-in until surfaces mark their composer: the box drawn around a writing field docked
 	 * at the bottom of the window (its buttons and reply bar), never the whole column above it.
 	 */
 	function composerFrame(usable: (element: Element) => boolean): DOMRect | null {
-		const vh = window.innerHeight;
+		const vh = view().innerHeight;
 		let best: { frame: DOMRect; focused: boolean } | null = null;
-		for (const field of document.querySelectorAll<HTMLElement>(FIELDS)) {
+		for (const field of page().querySelectorAll<HTMLElement>(FIELDS)) {
 			if (!usable(field)) continue;
 			const rect = field.getBoundingClientRect();
 			if (!onScreen(rect) || rect.top < vh * 0.5 || rect.bottom < vh * 0.7 || rect.bottom > vh) continue;
 			let frame = rect;
-			for (let node = field.parentElement; node && node !== document.body; node = node.parentElement) {
+			for (let node = field.parentElement; node && node !== page().body; node = node.parentElement) {
 				const outer = node.getBoundingClientRect();
 				if (outer.top < vh * 0.5 || outer.height > rect.height + 120) break;
 				frame = outer;
 			}
-			const active = document.activeElement;
+			const active = page().activeElement;
 			const focused = Boolean(active && field.contains(active));
 			if (!best || (focused && !best.focused) || (focused === best.focused && frame.width > best.frame.width)) {
 				best = { frame, focused };
@@ -92,14 +95,14 @@
 
 	/** 16px above the highest visible [data-toast-anchor] in the lower half of the window. */
 	function measure() {
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
-		// The host's layer: document.body, or the modal dialog toast.ts moved it into.
-		const layer = statusRegion?.parentElement?.parentElement ?? document.body;
+		const vw = view().innerWidth;
+		const vh = view().innerHeight;
+		// The host's layer: the body, or the modal dialog toast.ts moved it into.
+		const layer = statusRegion?.parentElement?.parentElement ?? page().body;
 		const usable = (element: Element) =>
-			(layer === document.body || layer.contains(element)) && !element.closest('[data-wabi-toasts], [inert]');
+			(layer === page().body || layer.contains(element)) && !element.closest('[data-wabi-toasts], [inert]');
 		let best: DOMRect | null = null;
-		for (const element of document.querySelectorAll('[data-toast-anchor]')) {
+		for (const element of page().querySelectorAll('[data-toast-anchor]')) {
 			if (!usable(element)) continue;
 			const rect = element.getBoundingClientRect();
 			if (!onScreen(rect) || rect.bottom <= vh / 2) continue;

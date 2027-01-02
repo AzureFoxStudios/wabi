@@ -55,6 +55,9 @@ function fresh(address: string): string {
 
 export function startUploadKeeper(root: Document = document): () => void {
 	const view = root.defaultView!;
+	/** A panel's window is drawn by the main one: what is in it was made here or there. */
+	const isA = <K extends 'Element' | 'HTMLImageElement' | 'HTMLSourceElement' | 'HTMLMediaElement'>(node: unknown, kind: K): node is InstanceType<(typeof globalThis)[K]> =>
+		node instanceof view[kind] || (view !== window && node instanceof window[kind]);
 	/** Errors this file raised itself, for the part of the app that shows them. */
 	const passed = new WeakSet<Event>();
 	/** Players somebody pressed play on, whose data did not come. */
@@ -64,9 +67,9 @@ export function startUploadKeeper(root: Document = document): () => void {
 
 	/** A picture or player that shows something keeps its address. */
 	function isShowing(element: Element): boolean {
-		if (element instanceof view.HTMLImageElement) return element.complete && element.naturalWidth > 0;
-		if (element instanceof view.HTMLSourceElement) return !!element.parentElement && isShowing(element.parentElement);
-		if (element instanceof view.HTMLMediaElement) return element.readyState > 0 && !element.error;
+		if (isA(element, 'HTMLImageElement')) return element.complete && element.naturalWidth > 0;
+		if (isA(element, 'HTMLSourceElement')) return !!element.parentElement && isShowing(element.parentElement);
+		if (isA(element, 'HTMLMediaElement')) return element.readyState > 0 && !element.error;
 		return false;
 	}
 
@@ -81,11 +84,11 @@ export function startUploadKeeper(root: Document = document): () => void {
 		if (next === value) return;
 		element.setAttribute(name, next);
 		// A player looks at its <source> once; it does not notice a new address there.
-		if (element instanceof view.HTMLSourceElement) player?.load();
+		if (isA(element, 'HTMLSourceElement')) player?.load();
 	}
 
 	function look(node: Node): void {
-		if (!(node instanceof view.Element)) return;
+		if (!isA(node, 'Element')) return;
 		for (const element of [node, ...Array.from(node.querySelectorAll(SELECTOR))]) {
 			for (const name of ATTRIBUTES) if (element.hasAttribute(name)) update(element, name);
 		}
@@ -124,9 +127,9 @@ export function startUploadKeeper(root: Document = document): () => void {
 
 	function onError(event: Event): void {
 		const target = event.target;
-		if (passed.has(event) || !(target instanceof view.Element)) return;
+		if (passed.has(event) || !isA(target, 'Element')) return;
 		// A player that breaks while it plays reports itself, not its <source>.
-		const element = target instanceof view.HTMLMediaElement && !target.hasAttribute('src')
+		const element = isA(target, 'HTMLMediaElement') && !target.hasAttribute('src')
 			? [...Array.from(target.querySelectorAll('source'))].find((source) => source.src === target.currentSrc) ?? target
 			: target;
 		const player = element.closest('video, audio') as HTMLMediaElement | null;
@@ -159,9 +162,9 @@ export function startUploadKeeper(root: Document = document): () => void {
 
 	/** The empty picture is not what somebody waits for. */
 	const onLoad = (event: Event) => {
-		if (event.target instanceof view.HTMLImageElement && isWaiting(event.target.src)) event.stopImmediatePropagation();
+		if (isA(event.target, 'HTMLImageElement') && isWaiting(event.target.src)) event.stopImmediatePropagation();
 	};
-	const onPlay = (event: Event) => { if (event.target instanceof view.Element) wanted.add(event.target); };
+	const onPlay = (event: Event) => { if (isA(event.target, 'Element')) wanted.add(event.target); };
 	const onPause = (event: Event) => {
 		const player = event.target as HTMLMediaElement;
 		// A player that broke pauses by itself; only a person's pause counts.
@@ -169,7 +172,7 @@ export function startUploadKeeper(root: Document = document): () => void {
 	};
 	/** A link somebody is about to open, or to copy from the browser's menu. */
 	const onPoint = (event: Event) => {
-		const link = event.target instanceof view.Element ? event.target.closest('a[href*="/uploads/"]') : null;
+		const link = isA(event.target, 'Element') ? event.target.closest('a[href*="/uploads/"]') : null;
 		if (link) update(link, 'href');
 	};
 	const onVisible = () => { if (root.visibilityState === 'visible') void tick(); };

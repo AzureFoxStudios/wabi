@@ -21,12 +21,15 @@ pub fn run() {
         .manage(lore_local::detection::LocalDetectionState::default())
         .manage(voice::VoiceState::default())
         .manage(recording::Recordings::default())
+        .manage(pop_out::Announced::default())
         .on_page_load(|webview, payload| {
             use tauri::Manager;
             // A document starting to load means the previous page is gone and
             // cannot stop its own microphone. Calls live in the main window: a
-            // pop-out that opens must not end one.
+            // pop-out that opens must not end one. Panels it drew go with it.
             if ends_native_voice(webview.label(), payload.event()) {
+                #[cfg(not(mobile))]
+                pop_out::close_drawn(webview.app_handle());
                 // Closing streams talks to the audio server; keep that off the main thread.
                 let voice = webview.state::<voice::VoiceState>().inner().clone();
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
@@ -50,6 +53,11 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "linux")]
     linux_window::start_with_gtk_frame(context.config_mut());
+    // `pop_out::main_window` makes it.
+    #[cfg(not(mobile))]
+    for window in context.config_mut().app.windows.iter_mut().filter(|window| window.label == "main") {
+        window.create = false;
+    }
 
     builder
         .setup(|app| {
@@ -60,6 +68,8 @@ pub fn run() {
                     .build(),
             )?;
 
+            #[cfg(not(mobile))]
+            pop_out::main_window(app)?;
             #[cfg(not(mobile))]
             desktop::setup(app)?;
             #[cfg(not(mobile))]
@@ -108,6 +118,7 @@ pub fn run() {
             shell_commands::open_external_url,
             commands::open_model_viewer,
             pop_out::open_panel_window,
+            pop_out::announce_panel_window,
             recording::call_recording_start,
             recording::call_recording_append,
             recording::call_recording_end,

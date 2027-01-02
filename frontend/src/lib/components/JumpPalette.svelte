@@ -33,6 +33,7 @@
 	import { get, type Writable } from 'svelte/store';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { portal } from '$lib/actions/portal';
+	import { pressedPage } from '$lib/windowing/panelPages';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
 	import { _ } from '$lib/i18n';
@@ -374,7 +375,7 @@
 
 	/** The element focus can return to: not the page body, not the palette itself. */
 	function returnable(element: Element | null): HTMLElement | null {
-		if (!(element instanceof HTMLElement) || element === document.body || element.closest('[data-jump-palette]')) return null;
+		if (!(element instanceof HTMLElement) || element.tagName === 'BODY' || element.closest('[data-jump-palette]')) return null;
 		return element;
 	}
 
@@ -553,7 +554,7 @@
 		requestAnimationFrame(() => {
 			if (!get(palette).open || !input?.isConnected) return;
 			const now = document.activeElement;
-			if (now && now !== document.body && layer?.contains(now)) return;
+			if (now && now.tagName !== 'BODY' && layer?.contains(now)) return;
 			input.focus({ preventScroll: true });
 		});
 	}
@@ -767,7 +768,7 @@
 				return keepLooking();
 			}
 			const now = document.activeElement;
-			if (frame >= 2 && now instanceof HTMLElement && now !== document.body && now.isConnected && !now.closest('[data-jump-palette]')) return stop();
+			if (frame >= 2 && now instanceof HTMLElement && now.tagName !== 'BODY' && now.isConnected && !now.closest('[data-jump-palette]')) return stop();
 			if (tryLand(landings.length)) {
 				if (placedRank > 0) {
 					window.addEventListener('keydown', stop, { capture: true, signal: acted.signal });
@@ -903,7 +904,7 @@
 {#if open}
 	<!-- Pointer presses anywhere in the layer keep focus in the field (holdFocus); keys are the field's. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="jump-layer" use:portal data-jump-palette bind:this={layer} onmousedown={holdFocus} onkeydown={onLayerKeydown}>
+	<div class="jump-layer" use:portal={pressedPage().body} data-jump-palette bind:this={layer} onmousedown={holdFocus} onkeydown={onLayerKeydown}>
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="w-scrim jump-scrim" aria-hidden="true" onclick={() => closePalette()}></div>

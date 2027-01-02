@@ -1,3 +1,4 @@
+import '$lib/windowing/panelPages';
 import type { ClientInit, HandleClientError } from '@sveltejs/kit';
 import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';

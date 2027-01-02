@@ -23,11 +23,12 @@ mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => true, isTauriR
 mock.module('@tauri-apps/api/core', () => ({ invoke: (command: string, args: unknown) => { asked.push([command, args]); return answer(); } }));
 mock.module('@tauri-apps/api/event', () => ({ listen, once: listen, emit: async () => {}, emitTo: async (target: unknown, _event: string, payload: unknown) => { sent.push({ target, payload }); } }));
 mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+	show: async () => {}, unminimize: async () => {},
 	setFocus: async () => { asked.push('main forward'); },
 	close: async () => { if (closing.size) for (const run of [...closing]) await run({ preventDefault: () => { asked.push('kept open'); } }); else asked.push('closed'); },
 	onCloseRequested: async (run: (event: { preventDefault(): void }) => Promise<void>) => { closing.add(run); return async () => { closing.delete(run); }; }
 }), Window: { getByLabel: async (label: string) => ({ unminimize: async () => {}, setFocus: async () => { asked.push(`${label} forward`); } }) } }));
-const { openWindow, placeScope, startPanelWindows, isWindowed } = await import('./panelWindows');
+const { drawPanelWindow, openWindow, placeScope, startPanelWindows, isWindowed } = await import('./panelWindows');
 const { lastPlace } = await import('./windowPlaces');
 const { setConfiguredServerUrl } = await import('$lib/serverUrl');
 
@@ -135,4 +136,20 @@ test('closing a window asks while something in it is not sent, and closes it aft
 	await closeSelf();
 	expect(asked).toEqual(['kept open', 'closed']);
 	await stop();
+});
+
+test('where the app has no window for this page to draw in, nothing is taken away, and the caller opens one with a page of its own', async () => {
+	asked.length = 0;
+	answer = async () => { throw 'refused: this system draws them by themselves'; };
+	const place = { width: 460, height: 720 };
+	// The colour of this page goes along, so that the window is not white until it is drawn.
+	const pen = { fillStyle: '', fillRect() {}, getImageData: () => ({ data: pen.fillStyle === 'rgb(22, 26, 29)' ? [22, 26, 29, 255] : [0, 0, 0, 0] }) };
+	const made = { style: {} as Record<string, string>, remove() {}, getContext: () => pen };
+	Object.assign(document, { createElement: () => made, body: { appendChild: () => made } });
+	Object.assign(globalThis, { getComputedStyle: (one: typeof made) => ({ backgroundColor: one.style.backgroundColor === 'var(--w-bg2)' ? 'rgb(22, 26, 29)' : '' }) });
+	let lifted = false;
+	expect(await drawPanelWindow({ id: 'notes', label: 'Notes' } as Parameters<typeof drawPanelWindow>[0], 'Notes · Wabi', place, () => { lifted = true; })).toBe(false);
+	expect(asked).toEqual([['announce_panel_window', { title: 'Notes · Wabi', place, ground: [22, 26, 29] }]]);
+	expect(lifted).toBe(false);
+	expect(isWindowed('notes')).toBe(false);
 });

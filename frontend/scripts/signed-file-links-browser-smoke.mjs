@@ -291,7 +291,7 @@ try {
 	await strict.getByText(`look: ${backend}${files.red.fileUrl}`).first().waitFor();
 	done('"copy link" and sent messages hold the plain address');
 
-	// A window of its own is a page of its own: it borrows the sign-in and asks for its own links.
+	// A window of its own shows them through the links of the page that draws it.
 	const [popup] = await Promise.all([
 		strict.waitForEvent('popup'),
 		strict.evaluate(async (id) => (await import('/src/lib/detachedPanels.ts')).openChannelWindow({ id, name: 'files' }), room)

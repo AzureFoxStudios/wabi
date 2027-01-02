@@ -231,6 +231,7 @@ pub fn perform_action(app: &tauri::AppHandle, action: &str) -> Result<f64, Strin
             let mut level = state.0.lock().map_err(|e| e.to_string())?;
             let next = next_zoom(*level, action);
             window.set_zoom(next).map_err(|e| e.to_string())?;
+            crate::pop_out::zoom_drawn(app, next);
             *level = next;
         }
         "zoom-level" => {}
@@ -238,12 +239,20 @@ pub fn perform_action(app: &tauri::AppHandle, action: &str) -> Result<f64, Strin
             let next = zoom_to(exact).unwrap_or(1.0);
             let mut level = state.0.lock().map_err(|e| e.to_string())?;
             window.set_zoom(next).map_err(|e| e.to_string())?;
+            crate::pop_out::zoom_drawn(app, next);
             *level = next;
         }
         _ => return Err("Unknown desktop action".into()),
     }
     let level = *state.0.lock().map_err(|e| e.to_string())?;
     Ok(level)
+}
+
+/// How large everything is now; 1 is the usual size.
+pub fn zoom(app: &tauri::AppHandle) -> f64 {
+    app.try_state::<DesktopShellState>()
+        .and_then(|state| state.0.lock().ok().map(|level| *level))
+        .unwrap_or(1.0)
 }
 
 pub fn show_main(app: &tauri::AppHandle) {

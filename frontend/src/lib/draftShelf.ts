@@ -19,6 +19,7 @@ import { getStoredDbUserId, onAuthSessionCleared, signInIsRemembered } from './a
 import { groupContext } from './groupAccess';
 import { currentUser } from './presenceIdentity';
 import { normalizeServerUrl } from './serverUrl';
+import { mainHidden } from './windowing/panelPages';
 
 const PREFIX = 'wabi.draft.v1:';
 const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
@@ -289,7 +290,7 @@ function start(): void {
 	each((store, key) => { if ((entryAt(store, key)?.at ?? 0) < old) store.removeItem(key); });
 	window.addEventListener('pagehide', keepDraftsNow);
 	window.addEventListener('storage', onOtherWindow);
-	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepDraftsNow(); });
+	document.addEventListener('visibilitychange', () => { if (mainHidden()) keepDraftsNow(); });
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof window.addEventListener === 'function') start();
 

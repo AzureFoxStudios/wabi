@@ -10,7 +10,7 @@
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import type { User } from '$lib/socket-types';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { closeOnBack } from '$lib/actions/closeOnBack';
 	import { get } from 'svelte/store';
 	import { currentChannel, channels, currentUser } from '$lib/socket';
@@ -74,6 +74,8 @@
 	import ForumScore from './ForumScore.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+
+	const isMobile = phoneHere();
 
 	export let channelId: string | undefined = undefined;
 	export let draftSurface = 'center';

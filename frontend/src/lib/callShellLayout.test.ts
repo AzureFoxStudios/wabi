@@ -114,12 +114,13 @@ describe('the dock More menu (kit)', () => {
 		const icons = fileUrl('./components/ui/icons.ts');
 		const icon = compileTo('Icon.svelte', './components/ui/Icon.svelte', [[/from ['"]\.\/icons['"]/g, icons]]);
 		const layout = join(directory, 'layout.mjs');
-		writeFileSync(layout, 'export const isMobile = { subscribe: (run) => { run(false); return () => {}; } };');
+		writeFileSync(layout, 'export const phoneHere = () => ({ subscribe: (run) => { run(false); return () => {}; } });');
 		const compiled = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
 			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
-			[/from ['"]\$lib\/layoutStoreStates['"]/g, pathToFileURL(layout).href],
+			[/from ['"]\$lib\/windowing\/phoneHere['"]/g, pathToFileURL(layout).href],
+			[/from ['"]\$lib\/windowing\/panelPages['"]/g, fileUrl('./windowing/panelPages.ts')],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ anchorGap } = await import(compiled));

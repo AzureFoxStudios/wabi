@@ -74,7 +74,7 @@
 		import { MODEL_VIEWPORT_ADDON_ID, openModelViewport } from '$lib/modelViewportTab';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import { layoutStore } from '$lib/layoutStore';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { showToast } from '$lib/toast';
 	import { confirmAction } from '$lib/confirm';
 	import { _, currentLocale } from '$lib/i18n';
@@ -142,6 +142,8 @@
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
+
+	const isMobile = phoneHere();
 	export let messages: Message[];
 	export let channelId: string | null = null;
 	export let messageDomScope = '';

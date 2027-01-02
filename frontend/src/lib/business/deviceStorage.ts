@@ -9,6 +9,7 @@ import { hydratePlanner, setPlannerAdmission } from './writeGate';
 import { setPersistFlush, isPersistSuppressed } from './persistGate';
 import * as state from './state';
 import type { BusinessDataSnapshot } from './types';
+import { mainHidden } from '../windowing/panelPages';
 
 export const plannerStorage = writable({ epoch: 0, loaded: false, dirty: false, error: null as string | null, legacy: false, recoveryCount: 0 });
 let owner: PlannerOwner | null = null;
@@ -136,7 +137,7 @@ export function reloadFromStorage(): void {
 	setPersistFlush(changed);
 	connectOwner();
 	window.addEventListener('pagehide', () => { void flushBusinessStorage(); });
-	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : !activePersonal && lookAgain()); });
+	document.addEventListener('visibilitychange', () => { void (mainHidden() ? flushBusinessStorage() : !activePersonal && lookAgain()); });
 	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) lookAgain(); });
 	window.addEventListener('beforeunload', event => {
 		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }

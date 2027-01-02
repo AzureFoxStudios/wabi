@@ -114,7 +114,7 @@
 	import { composerColophons } from './composerPrivacy';
 	import { anyAiHere, roomAiListOf, refreshRoomAis } from '$lib/roomAiPlace';
 	import RoomAiList from './RoomAiList.svelte';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { getLoreBinding, parseLoreChannelId, type LoreChannelBinding } from '$lib/api/lore';
 	import { getAuthToken } from '$lib/authSession';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -164,6 +164,8 @@
 	import type { WorkspaceViewKey } from './types';
 	import { canCarryMark, loadRoomAiSpace, roomAiNotice, type RoomAiSpace } from '$lib/aiSpaceChoice';
 	import { watchAiSpaces } from '$lib/aiSpaceEvents';
+
+	const isMobile = phoneHere();
 
 	let {
 		channelId = '',

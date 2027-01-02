@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageOf, windowOf } from '$lib/windowing/panelPages';
 	import { listedRoles, roleHolders, rolesHeldBy } from '$lib/serverRoles';
 	import { createEventDispatcher } from 'svelte';
 	import { showToast } from '$lib/toast';
@@ -384,7 +385,7 @@
 		if (!anchorElement) return;
 
 		const rect = anchorElement.getBoundingClientRect();
-		const popoutWidth = popoutElement?.offsetWidth || Math.min(360, window.innerWidth - 16);
+		const popoutWidth = popoutElement?.offsetWidth || Math.min(360, windowOf(anchorElement).innerWidth - 16);
 		// Measure the real node after it renders — the fixed 400px guess let
 		// tall popouts run past the viewport bottom with no way to scroll.
 		const popoutHeight = popoutElement?.offsetHeight || 400;
@@ -395,17 +396,17 @@
 		let top = rect.top;
 
 		// If it would overflow right, position to the left
-		if (left + popoutWidth > window.innerWidth - padding) {
+		if (left + popoutWidth > windowOf(anchorElement).innerWidth - padding) {
 			left = rect.left - popoutWidth - padding;
 		}
 
 		// If it would overflow left, center it
 		if (left < padding) {
-			left = Math.max(padding, (window.innerWidth - popoutWidth) / 2);
+			left = Math.max(padding, (windowOf(anchorElement).innerWidth - popoutWidth) / 2);
 		}
 
 		// Vertical positioning - try to align with anchor, but keep in viewport
-		top = Math.max(pageTop() + padding, Math.min(top, window.innerHeight - popoutHeight - padding));
+		top = Math.max(pageTop() + padding, Math.min(top, windowOf(anchorElement).innerHeight - popoutHeight - padding));
 
 		position = { top, left };
 	}
@@ -513,7 +514,7 @@
 		const marker = document.createComment('profile surface');
 		node.parentNode?.insertBefore(marker, node);
 		function update(nextDetached: boolean) {
-			if (nextDetached) document.body.appendChild(node);
+			if (nextDetached) pageOf(node).body.appendChild(node);
 			else marker.parentNode?.insertBefore(node, marker.nextSibling);
 		}
 		update(detached);

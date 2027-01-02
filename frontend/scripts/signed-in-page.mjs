@@ -12,6 +12,12 @@ const PASSWORD = 'Local-fixture-only-3200!';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
 
+/** Panels get windows with a page of their own on this device, as where the main page can't draw in another window. */
+export const windowsOfTheirOwnPage = (context) => context.addInitScript(() => {
+	const open = window.open;
+	window.open = (address, ...rest) => (address === 'about:blank' ? null : open.call(window, address, ...rest));
+});
+
 /** Requests to one server, as any client makes them. */
 export function apiOf(origin) {
 	const api = async (path, { token, method = 'POST', body, headers } = {}) => {

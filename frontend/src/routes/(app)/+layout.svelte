@@ -48,6 +48,7 @@
 	import { askWorkerForNews, goOnAfterStop, pageVersion } from '$lib/pwa/offlineCopy';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
+	import { onEveryPage } from '$lib/windowing/panelPages';
 	import {
 		askForPlace,
 		consumeWabiNavFromLocation,
@@ -220,9 +221,9 @@ function isLocalPreviewHost(): boolean {
 
 	onMount(async () => {
 		startupMark('layout:onMount:start');
-		cleanupUploadKeeper = startUploadKeeper();
-		cleanupEmojiPictures = watchMissingEmojiPictures(document);
-		cleanupInlineMotion = watchInlineMotion(document);
+		cleanupUploadKeeper = onEveryPage(startUploadKeeper);
+		cleanupEmojiPictures = onEveryPage(watchMissingEmojiPictures);
+		cleanupInlineMotion = onEveryPage(watchInlineMotion);
 		if (isShowcaseMode()) { initEmojis(); return; }
 
 		cleanupInstallPrompt = startInstallPromptCapture();

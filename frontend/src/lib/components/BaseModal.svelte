@@ -22,6 +22,7 @@
 
 <script lang="ts">
 	import { modalFocus } from '$lib/actions/modalFocus';
+	import { pressedPage } from '$lib/windowing/panelPages';
 	import { portal } from '$lib/actions/portal';
 	import Icon from './ui/Icon.svelte';
 	import type { Thing } from '$lib/context-menu/openThing';
@@ -73,7 +74,7 @@
 	// `isOpen`), so a dialog opened over a fullscreen element portals into it.
 	let portalTarget: HTMLElement | undefined;
 	$: if (isOpen && typeof document !== 'undefined') {
-		portalTarget = (document.fullscreenElement as HTMLElement | null) ?? document.body;
+		portalTarget = (pressedPage().fullscreenElement as HTMLElement | null) ?? pressedPage().body;
 	}
 
 	function handleScrimClick() {

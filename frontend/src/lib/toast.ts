@@ -22,6 +22,7 @@
  * undoing its own change.
  */
 import { writable, type Readable } from 'svelte/store';
+import { onEveryPage, pressedPage } from './windowing/panelPages';
 
 export type ToastTone = 'info' | 'warning' | 'error';
 
@@ -344,20 +345,21 @@ function isOpenModal(element: Element): element is HTMLDialogElement {
 
 /**
  * Where the host has to live right now: the top-most open modal dialog, or the fullscreen
- * element when it covers that dialog, else document.body.
+ * element when it covers that dialog, else the body. In the window the person is busy in.
  */
 function toastLayer(): HTMLElement {
-	while (openModals.length && !isOpenModal(openModals[openModals.length - 1])) openModals.pop();
-	let modal: HTMLElement | null = openModals[openModals.length - 1] ?? null;
+	const page = pressedPage();
+	for (let at = openModals.length - 1; at >= 0; at--) if (!isOpenModal(openModals[at])) openModals.splice(at, 1);
+	let modal: HTMLElement | null = openModals.filter((one) => one.ownerDocument === page).at(-1) ?? null;
 	if (!modal) {
 		// Opened before the host existed: the last one in document order is usually on top.
-		for (const dialog of document.querySelectorAll('dialog[open]')) if (isOpenModal(dialog)) modal = dialog;
+		for (const dialog of page.querySelectorAll('dialog[open]')) if (isOpenModal(dialog)) modal = dialog;
 	}
-	const fullscreen = document.fullscreenElement;
+	const fullscreen = page.fullscreenElement;
 	if (fullscreen instanceof HTMLElement && !REPLACED.test(fullscreen.tagName)) {
 		if (!modal || (modal !== fullscreen && modal.contains(fullscreen))) return fullscreen;
 	}
-	return modal ?? document.body;
+	return modal ?? page.body;
 }
 
 /** Put the host in the current layer and (re)show it there as a top-layer popover. */
@@ -389,7 +391,7 @@ function relocate(): void {
 function watchLayers(): void {
 	if (watchingLayers || typeof MutationObserver === 'undefined') return;
 	watchingLayers = true;
-	new MutationObserver((records) => {
+	const layers = new MutationObserver((records) => {
 		for (const { target } of records) {
 			if (!(target instanceof HTMLDialogElement)) continue;
 			const index = openModals.indexOf(target);
@@ -397,7 +399,11 @@ function watchLayers(): void {
 			if (isOpenModal(target)) openModals.push(target);
 		}
 		relocate();
-	}).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['open'] });
+	});
+	onEveryPage((page) => {
+		layers.observe(page.documentElement, { subtree: true, attributes: true, attributeFilter: ['open'] });
+		return () => {};
+	});
 	document.addEventListener('fullscreenchange', relocate);
 }
 

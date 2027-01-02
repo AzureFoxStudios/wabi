@@ -38,7 +38,7 @@
 	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { _ } from '$lib/i18n';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { exportPortableNotebook } from '$lib/notes/portable';
 	import { markdownNotebook } from '$lib/notes/markdownImport';
 	import { noteSnippet } from '$lib/notes/snippet';
@@ -60,6 +60,8 @@
 	import { notesOpenRequest } from '$lib/notesWorkspace';
 	import { readerNoteSourceId } from '$lib/notes/readerBridge';
 	import { parseNotebookBackup, serializeNotebookBackup, MAX_NOTEBOOK_BACKUP_BYTES, type NotebookBackup } from '$lib/notes/backup';
+
+	const isMobile = phoneHere();
 
 	let { title = 'Notes', emptyMessage = 'Keep personal notes, links and reminders here.', placeholder = 'Write a note…', showHeader = true, compact = false, contextChannelId, stage }:
 		{ title?: string; emptyMessage?: string; placeholder?: string; showHeader?: boolean; compact?: boolean; contextChannelId?: string;

@@ -16,10 +16,11 @@ export function withoutPhone(query: string): string {
 
 function takePhoneOut(rules: CSSRuleList): void {
 	for (const rule of rules) {
-		if (rule instanceof CSSMediaRule) {
-			const query = rule.media.mediaText;
-			const without = withoutPhone(query);
-			if (without !== query) rule.media.mediaText = without;
+		// Asked by what it has: the rules and elements of another window are not `instanceof` this one's classes.
+		if ('media' in rule && 'cssRules' in rule) {
+			const { media } = rule as CSSMediaRule;
+			const without = withoutPhone(media.mediaText);
+			if (without !== media.mediaText) media.mediaText = without;
 		}
 		if ('cssRules' in rule && (rule.cssRules as CSSRuleList).length) takePhoneOut(rule.cssRules as CSSRuleList);
 	}
@@ -33,9 +34,10 @@ function takePhoneOut(rules: CSSRuleList): void {
  */
 export function neverAPhone(page: Document = document): () => void {
 	const sheet = (owner: Node): void => {
-		if (!(owner instanceof HTMLStyleElement) && !(owner instanceof HTMLLinkElement)) return;
-		if (owner.sheet) takePhoneOut(owner.sheet.cssRules);
-		else if (owner instanceof HTMLLinkElement && owner.rel === 'stylesheet') owner.addEventListener('load', () => sheet(owner), { once: true });
+		if (owner.nodeName !== 'STYLE' && owner.nodeName !== 'LINK') return;
+		const one = owner as HTMLStyleElement | HTMLLinkElement;
+		if (one.sheet) takePhoneOut(one.sheet.cssRules);
+		else if ('rel' in one && one.rel === 'stylesheet') one.addEventListener('load', () => sheet(one), { once: true });
 	};
 	page.querySelectorAll('style, link[rel="stylesheet"]').forEach(sheet);
 	const watch = new MutationObserver((changes) => {

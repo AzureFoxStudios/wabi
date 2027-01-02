@@ -1,8 +1,13 @@
 //! A panel in a window of its own.
 //!
 //! The page has no permission to make windows, because it could then make any.
-//! It asks for this one kind: Wabi's own `/detached` page, under a name and an
-//! address written here. `capabilities/detached.json` says what the new window
+//! It gets two kinds. The usual one is blank and the main page draws in it: the page
+//! says that it opens one (`announce_panel_window`), opens it (`window.open`), and
+//! the main window answers (`main_window`). Such a window is a part of the main page
+//! and can do what that one can; on Linux its calls even arrive as the main window's.
+//! So nothing but that one blank page ever shows in there, and it opens no other.
+//! Where that cannot be, macOS for now, it is Wabi's own `/detached` page, under a
+//! name and an address written here. `capabilities/detached.json` says what that one
 //! may do, and `own_page.rs` which commands it may call.
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
@@ -15,6 +20,8 @@ const MAX_TITLE: usize = 200;
 /// The smallest such a window gets, in the page's own pixels: thinner than a phone, and the page still
 /// has its header, messages and field there (`panel-window-size-browser-smoke.mjs`).
 const SMALLEST: (f64, f64) = (220.0, 200.0);
+/// What the main page draws in. No capability names it: the main page asks for what it needs itself.
+const DRAWN: &str = "drawn-";
 /// About what the system's title bar takes on top of that.
 const TITLE_BAR: f64 = 40.0;
 
@@ -113,11 +120,11 @@ fn window_title(title: &str) -> String {
         .collect()
 }
 
-fn new_label() -> Result<String, String> {
+fn new_label(kind: &str) -> Result<String, String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| format!("Cannot name the new window: {e}"))?;
     Ok(format!(
-        "{POP_OUT}{}",
+        "{kind}{}",
         bytes
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -136,81 +143,15 @@ pub async fn open_panel_window(
     title: String,
     place: Place,
 ) -> Result<String, String> {
-    let url = window.url().map_err(|e| e.to_string())?;
-    if !crate::hosting::local_main_origin(window.label(), &url, cfg!(debug_assertions)) {
-        return Err("Panels are opened from Wabi's local main window".into());
-    }
+    only_from_main(&window)?;
     let (address, title, label) = (
         page_address(&panel, &server)?,
         window_title(&title),
-        new_label()?,
+        new_label(POP_OUT)?,
     );
     #[cfg(not(mobile))]
     {
-        let screens: Vec<Screen> = app
-            .available_monitors()
-            .unwrap_or_default()
-            .iter()
-            .map(Screen::from)
-            .collect();
-        let ((width, height), corner) = fit(place, &screens);
-        let new = tauri::WebviewWindowBuilder::new(
-            &app,
-            &label,
-            tauri::WebviewUrl::App(address.into()),
-        );
-        #[cfg(target_os = "linux")]
-        let bare = crate::linux_window::begins_bare();
-        #[cfg(not(target_os = "linux"))]
-        let bare = false;
-        // Shown when it has its title bar: a window that gets its frame while it is on the screen
-        // grows by the frame's shadow. And when it stands where it was.
-        let later = bare || corner.is_some();
-        let new = new.decorations(!bare).visible(!later);
-        let new = if corner.is_some() { new } else { new.center() };
-        // On Linux this number would count the frame too where the app draws it (`hold_smallest`).
-        #[cfg(not(target_os = "linux"))]
-        let new = new.min_inner_size(SMALLEST.0, SMALLEST.1);
-        let opened = new
-            .title(title)
-            .inner_size(width, height)
-            .focused(true)
-            // Dropped files go to the page, as in the main window (`dragDropEnabled`).
-            .disable_drag_drop_handler()
-            .build()
-            .map_err(|e| e.to_string())?;
-        if let Some((x, y)) = corner {
-            // Wayland lets no program say where its window goes: there it is only as large as it was.
-            let place = tauri::PhysicalPosition::new(x, y);
-            #[cfg(target_os = "linux")]
-            crate::linux_window::hold_place(&opened, place);
-            if let Err(error) = opened.set_position(place) {
-                log::warn!("A panel's window does not stand where it was: {error}");
-            }
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let window = opened.clone();
-            opened
-                .run_on_main_thread(move || {
-                    if let Err(error) = crate::linux_window::hold_smallest(&window, SMALLEST) {
-                        log::warn!("A panel's window has no smallest size: {error}");
-                    }
-                    if let Err(error) = crate::linux_window::show_title_bar(&window) {
-                        log::warn!("A panel's window has no title bar: {error}");
-                    }
-                    if later {
-                        if let Err(error) = window.show() {
-                            log::warn!("A panel's window did not come up: {error}");
-                        }
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        if later {
-            opened.show().map_err(|e| e.to_string())?;
-        }
+        make(&app, &label, tauri::WebviewUrl::App(address.into()), title, place, None)?;
         Ok(label)
     }
     #[cfg(mobile)]
@@ -218,6 +159,210 @@ pub async fn open_panel_window(
         let _ = (app, address, title, label, place);
         Err("Windows of their own are not available on mobile".into())
     }
+}
+
+fn only_from_main(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|e| e.to_string())?;
+    if crate::hosting::local_main_origin(window.label(), &url, cfg!(debug_assertions)) {
+        Ok(())
+    } else {
+        Err("Panels are opened from Wabi's local main window".into())
+    }
+}
+
+/// How long the page may take from saying that it opens a window until it does.
+const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The window the main page has said it opens next. A window that shows a part of
+/// that page is opened by the page itself (`window.open`, `panelPage.ts`), and
+/// comes to `answer`. Which one that is only the page knows, so it says so first.
+#[derive(Default)]
+pub struct Announced(std::sync::Mutex<Option<Next>>);
+
+struct Next {
+    since: std::time::Instant,
+    label: String,
+    title: String,
+    place: Place,
+    ground: Option<[u8; 3]>,
+}
+
+impl Announced {
+    /// Once, and only while it is fresh: any other window a page asks for gets none.
+    fn take(&self, url: &tauri::Url) -> Option<Next> {
+        let next = self.0.lock().ok()?.take()?;
+        (url.as_str() == "about:blank" && next.since.elapsed() < SOON).then_some(next)
+    }
+}
+
+/// The page opens a blank window next and draws a panel in it. Answers with the window's label.
+/// `ground` is the colour the panel stands on: without it the window is white until the first picture.
+/// Refused on macOS: nobody has tried there whether the two pages reach each other.
+#[tauri::command]
+pub fn announce_panel_window(
+    window: tauri::WebviewWindow,
+    announced: tauri::State<'_, Announced>,
+    title: String,
+    place: Place,
+    ground: Option<[u8; 3]>,
+) -> Result<String, String> {
+    only_from_main(&window)?;
+    if cfg!(any(mobile, target_os = "macos")) {
+        return Err("This system draws no window from another page".into());
+    }
+    let label = new_label(DRAWN)?;
+    let next = Next {
+        since: std::time::Instant::now(),
+        label: label.clone(),
+        title: window_title(&title),
+        place,
+        ground,
+    };
+    *announced.0.lock().map_err(|e| e.to_string())? = Some(next);
+    Ok(label)
+}
+
+/// The main window as `tauri.conf.json` describes it. It is made here because only
+/// a window made here can answer a page that asks for another one.
+#[cfg(not(mobile))]
+pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::{webview::NewWindowResponse, Manager};
+    for config in app.config().app.windows.iter().filter(|window| window.label == "main") {
+        let handle = app.handle().clone();
+        let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+        builder
+            .on_new_window(move |url, features| {
+                let Some(next) = handle.state::<Announced>().take(&url) else {
+                    return NewWindowResponse::Deny;
+                };
+                let blank = tauri::WebviewUrl::External(url);
+                match make(&handle, &next.label, blank, next.title, next.place, Some((features, next.ground))) {
+                    Ok(window) => NewWindowResponse::Create { window },
+                    Err(error) => {
+                        log::error!("A panel's window could not be made: {error}");
+                        NewWindowResponse::Deny
+                    }
+                }
+            })
+            .build()?;
+    }
+    Ok(())
+}
+
+/// The main page is gone, loaded again for example, and with it everything it drew.
+#[cfg(not(mobile))]
+pub fn close_drawn(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    for window in app.webview_windows().values().filter(|window| window.label().starts_with(DRAWN)) {
+        if let Err(error) = window.destroy() {
+            log::warn!("A panel's window stays although nobody draws in it: {error}");
+        }
+    }
+}
+
+/// The zoom is the whole app's.
+#[cfg(not(mobile))]
+pub fn zoom_drawn(app: &tauri::AppHandle, level: f64) {
+    use tauri::Manager;
+    for window in app.webview_windows().values().filter(|window| window.label().starts_with(DRAWN)) {
+        if let Err(error) = window.set_zoom(level) {
+            log::warn!("A panel's window keeps its size of text: {error}");
+        }
+    }
+}
+
+#[cfg(not(mobile))]
+fn make(
+    app: &tauri::AppHandle,
+    label: &str,
+    page: tauri::WebviewUrl,
+    title: String,
+    place: Place,
+    opener: Option<(tauri::webview::NewWindowFeatures, Option<[u8; 3]>)>,
+) -> Result<tauri::WebviewWindow, String> {
+    let screens: Vec<Screen> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(Screen::from)
+        .collect();
+    // The page counts in its own pixels, which are larger while it is zoomed in.
+    let zoom = if opener.is_some() { crate::desktop::zoom(app) } else { 1.0 };
+    let place = Place { width: place.width * zoom, height: place.height * zoom, ..place };
+    let ((width, height), corner) = fit(place, &screens);
+    let new = tauri::WebviewWindowBuilder::new(app, label, page);
+    // The page that asked draws in it, so both have to run in one place. It stays blank otherwise.
+    let new = match opener {
+        Some((features, ground)) => {
+            let new = new
+                .window_features(features)
+                .on_navigation(|url| url.as_str() == "about:blank")
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+            match ground {
+                Some([red, green, blue]) => new.background_color(tauri::webview::Color(red, green, blue, 255)),
+                None => new,
+            }
+        }
+        None => new,
+    };
+    #[cfg(target_os = "linux")]
+    let bare = crate::linux_window::begins_bare();
+    #[cfg(not(target_os = "linux"))]
+    let bare = false;
+    // Shown when it has its title bar: a window that gets its frame while it is on the screen
+    // grows by the frame's shadow. And when it stands where it was.
+    let later = bare || corner.is_some();
+    let new = new.decorations(!bare).visible(!later);
+    let new = if corner.is_some() { new } else { new.center() };
+    // On Linux this number would count the frame too where the app draws it (`hold_smallest`).
+    #[cfg(not(target_os = "linux"))]
+    let new = new.min_inner_size(SMALLEST.0, SMALLEST.1);
+    let opened = new
+        .title(title)
+        .inner_size(width, height)
+        .focused(true)
+        // Dropped files go to the page, as in the main window (`dragDropEnabled`).
+        .disable_drag_drop_handler()
+        .build()
+        .map_err(|e| e.to_string())?;
+    if (zoom - 1.0).abs() > f64::EPSILON {
+        if let Err(error) = opened.set_zoom(zoom) {
+            log::warn!("A panel's window has the usual size of text: {error}");
+        }
+    }
+    if let Some((x, y)) = corner {
+        // Wayland lets no program say where its window goes: there it is only as large as it was.
+        let place = tauri::PhysicalPosition::new(x, y);
+        #[cfg(target_os = "linux")]
+        crate::linux_window::hold_place(&opened, place);
+        if let Err(error) = opened.set_position(place) {
+            log::warn!("A panel's window does not stand where it was: {error}");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let window = opened.clone();
+        opened
+            .run_on_main_thread(move || {
+                if let Err(error) = crate::linux_window::hold_smallest(&window, SMALLEST) {
+                    log::warn!("A panel's window has no smallest size: {error}");
+                }
+                if let Err(error) = crate::linux_window::show_title_bar(&window) {
+                    log::warn!("A panel's window has no title bar: {error}");
+                }
+                if later {
+                    if let Err(error) = window.show() {
+                        log::warn!("A panel's window did not come up: {error}");
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    if later {
+        opened.show().map_err(|e| e.to_string())?;
+    }
+    Ok(opened)
 }
 
 #[cfg(test)]
@@ -333,12 +478,43 @@ mod tests {
 
     #[test]
     fn every_window_gets_a_name_of_its_own_that_has_few_rights() {
-        let (one, other) = (new_label().unwrap(), new_label().unwrap());
-        assert_ne!(one, other);
-        assert!(
-            one.starts_with("detached-") && one.len() == "detached-".len() + 32,
-            "{one}"
-        );
+        for kind in [POP_OUT, DRAWN] {
+            let (one, other) = (new_label(kind).unwrap(), new_label(kind).unwrap());
+            assert_ne!(one, other);
+            assert!(one.starts_with(kind) && one.len() == kind.len() + 32, "{one}");
+        }
+        // Nothing is allowed under a drawn one's name.
+        let rights = include_str!("../capabilities/detached.json").to_owned() + include_str!("../capabilities/default.json");
+        assert!(rights.contains("\"detached-*\"") && !rights.contains("drawn"));
+    }
+
+    #[test]
+    fn a_page_gets_the_window_it_said_it_opens_and_no_other() {
+        let blank = Url::parse("about:blank").unwrap();
+        let announced = Announced::default();
+        let say = |since| {
+            *announced.0.lock().unwrap() = Some(Next {
+                since,
+                label: new_label(DRAWN).unwrap(),
+                title: "Wabi".into(),
+                place: place(460.0, 720.0, None),
+                ground: None,
+            });
+        };
+        let now = std::time::Instant::now;
+        assert!(announced.take(&blank).is_none(), "nobody said anything");
+        say(now());
+        assert!(announced.take(&blank).is_some());
+        assert!(announced.take(&blank).is_none(), "one word, one window");
+        for other in ["https://example.com/", "tauri://localhost/detached", "about:srcdoc", "data:text/html,x"] {
+            say(now());
+            assert!(announced.take(&Url::parse(other).unwrap()).is_none(), "{other}");
+            assert!(announced.take(&blank).is_none(), "{other} used it up");
+        }
+        if let Some(before) = now().checked_sub(SOON) {
+            say(before);
+            assert!(announced.take(&blank).is_none(), "said too long ago");
+        }
     }
 
     #[test]
@@ -348,7 +524,7 @@ mod tests {
         };
         assert!(may("main", "tauri://localhost/personal"));
         assert!(!may(
-            &new_label().unwrap(),
+            &new_label(POP_OUT).unwrap(),
             "tauri://localhost/detached?panel=users"
         ));
         assert!(!may("main", "https://example.com/"));

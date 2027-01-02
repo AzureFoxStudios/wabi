@@ -20,8 +20,9 @@
   import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
-  import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
+  import { selectedDmChannelId, dmOtherUser } from '$lib/layoutStoreStates';
   import { belowAtFirst, belowWidth } from '$lib/actions/belowWidth';
+  import { phoneHere } from '$lib/windowing/phoneHere';
   import { followGrowth } from '$lib/actions/followGrowth';
   import { isOwnMessage } from '$lib/messageDelivery';
   import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, socket, updateChannelSettings } from '$lib/socket';
@@ -62,6 +63,7 @@
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
   import { createHistoryReader } from '$lib/historyView';
+  import { isSeen } from '$lib/windowing/panelPages';
   import { showNewest, stillFollows } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
   import { holdOwnBox } from '$lib/composerHandoff';
@@ -182,6 +184,7 @@
     }, 0);
   }
 
+  const isMobile = phoneHere();
   $: phone = $isMobile;
 
   let replyingTo: Message | null = null;
@@ -419,7 +422,7 @@
   }
 
   function markVisibleMessagesRead(): void {
-    if (channelId && document.visibilityState === 'visible' && chatContainer?.getClientRects().length) {
+    if (channelId && isSeen(chatContainer) && chatContainer?.getClientRects().length) {
       markChannelAsRead(channelId);
     }
   }

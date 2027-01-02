@@ -11,7 +11,7 @@
 	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
 	import { isOwnMessage } from '$lib/userLookupStore';
 	import { _ } from '$lib/i18n';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { channelCallPanelOpen, isInCall } from '$lib/callingStateStores';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { pasteTable } from '$lib/tablePaste';
@@ -72,6 +72,8 @@ import type { MediaAlbum } from '$lib/api';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
+
+	const isMobile = phoneHere();
 
 	interface Props {
 		isDMChannel?: boolean;

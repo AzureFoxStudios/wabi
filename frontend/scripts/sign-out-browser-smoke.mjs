@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { emptyServer } from './disposable-server.mjs';
 import { chromium } from 'playwright';
-import { apiOf, startApp } from './signed-in-page.mjs';
+import { apiOf, startApp, windowsOfTheirOwnPage } from './signed-in-page.mjs';
 import { openSettings } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
@@ -197,6 +197,7 @@ try {
 	for (const remember of [true, false]) step(`a chat in a window of its own, ${remember ? 'with a remembered sign-in' : 'with the one the main window lends'}`, async () => {
 		const here = await api.signIn('member_fixture'), somebody = await api.signIn('second_fixture');
 		const context = await app.device();
+		await windowsOfTheirOwnPage(context);
 		const page = await app.tab(context, here, { remember });
 		const { popup, channel } = await channelWindow(page, here);
 		await popup.getByRole('heading', { name: `#${channel.name}`, exact: true }).waitFor();
@@ -217,6 +218,7 @@ try {
 	step('a window left open while the main one changes accounts', async () => {
 		const first = await api.signIn('member_fixture'), second = await api.signIn('second_fixture');
 		const context = await app.device();
+		await windowsOfTheirOwnPage(context);
 		const page = await app.tab(context, first);
 		const { popup } = await channelWindow(page, first);
 		// The sign-in changed where no panels are, so nobody told the window.

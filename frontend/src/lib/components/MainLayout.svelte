@@ -1,5 +1,6 @@
 <!-- frontend/src/lib/components/MainLayout.svelte -->
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import GlanceHost from './GlanceHost.svelte';
 	import { workspaceToolFromTab } from '$lib/workspaces/bridge';
 	import WorkspaceLinkHandler from '$lib/workspaces/WorkspaceLinkHandler.svelte';
@@ -650,7 +651,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
-	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
+	onMount(() => startPanelWindows(dockPanel, openNotesSurface, goto));
 	onMount(() => {
 		let target: string | null = null;
 		try { target = sessionStorage.getItem('wabi.pendingActivityServer'); }

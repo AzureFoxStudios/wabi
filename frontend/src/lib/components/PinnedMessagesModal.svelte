@@ -14,6 +14,7 @@
 	import { isRun, rowsAt } from '$lib/historyRuns';
 	import { showMessage } from '$lib/messagePagination';
 	import { _ } from '$lib/i18n';
+	import { findEverywhere } from '$lib/windowing/panelPages';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 
@@ -45,7 +46,7 @@
 		setTimeout(() => {
 			if (isRun(historyKey)) showMessage(historyKey, messageId);
 			// A live chat has no pages: what there is of it is on screen.
-			else if (historyKey) [...document.querySelectorAll<HTMLElement>('.dm-conversation [data-message-id], .dm-message-view [data-message-id]')].find((row) => row.dataset.messageId === messageId)?.scrollIntoView({ block: 'center' });
+			else if (historyKey) findEverywhere('.dm-conversation [data-message-id], .dm-message-view [data-message-id]').find((row) => row.dataset.messageId === messageId)?.scrollIntoView({ block: 'center' });
 			else openMessage(channelId, messageId);
 		}, 100);
 	}

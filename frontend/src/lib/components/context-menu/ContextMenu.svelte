@@ -253,10 +253,13 @@
 
 <script lang="ts">
 	import { createEventDispatcher, flushSync, onDestroy, tick } from 'svelte';
+	import { pressedPage, windowOf } from '$lib/windowing/panelPages';
 	import { portal } from '$lib/actions/portal';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { isMobile } from '$lib/layoutStoreStates';
+	import { phoneHere } from '$lib/windowing/phoneHere';
 	import { pageTop } from '$lib/pageTop';
+
+	const isMobile = phoneHere();
 
 	export let open = false;
 	export let x = 0;
@@ -322,16 +325,20 @@
 		void schedulePlace();
 	}
 
+	/** Where it was opened: the main window, or a panel's own. */
+	let page = typeof document === 'undefined' ? (null as never) : document;
+
 	function handleOpenChange(isOpen: boolean) {
 		if (isOpen === wasOpen) return;
 		wasOpen = isOpen;
 		if (typeof window === 'undefined') return;
 		if (isOpen) {
-			opener = returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+			page = pressedPage();
+			opener = returnFocus ?? (page.activeElement as HTMLElement | null);
 			// A browser without popovers takes the selector for a mistake.
 			const above = over?.closest<HTMLElement>(popovers ? '[popover]:popover-open, dialog[open]' : 'dialog[open]') ?? null;
 			inTopLayer = !!above;
-			portalTarget = above ?? (document.fullscreenElement as HTMLElement | null) ?? document.body;
+			portalTarget = above ?? (page.fullscreenElement as HTMLElement | null) ?? page.body;
 			stopWatching = isMobile.subscribe((phone) => {
 				sheetMode = phone;
 				placed = false;
@@ -366,8 +373,7 @@
 
 	function place() {
 		if (!open || sheetMode || !menuElement) return;
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
+		const { innerWidth: vw, innerHeight: vh } = windowOf(menuElement);
 		const ceiling = pageTop() + MARGIN;
 		const room = Math.max(0, vh - MARGIN - ceiling);
 		const width = menuElement.offsetWidth;
@@ -434,7 +440,7 @@
 			focusedIndex = -1;
 			menuElement.focus({ preventScroll: true });
 		}
-		return menuElement.contains(document.activeElement);
+		return menuElement.contains(page.activeElement);
 	}
 
 	async function focusInitial() {
@@ -486,8 +492,8 @@
 			closeMenu(false);
 			// Selecting a row removes the focused element; give focus back unless the action moved it.
 			queueMicrotask(() => {
-				const active = document.activeElement;
-				if ((!active || active === document.body) && back?.isConnected) back.focus({ preventScroll: true });
+				const active = page.activeElement;
+				if ((!active || active === page.body) && back?.isConnected) back.focus({ preventScroll: true });
 			});
 		}
 		if (result && typeof (result as Promise<void>).catch === 'function') {
@@ -538,9 +544,9 @@
 	 */
 	function handleMenuKeydown(event: KeyboardEvent) {
 		if (!open || !menuElement) return;
-		const active = document.activeElement;
+		const active = page.activeElement;
 		const inMenu = !!active && menuElement.contains(active);
-		const atOpener = !active || active === document.body || active === opener || active === returnFocus;
+		const atOpener = !active || active === page.body || active === opener || active === returnFocus;
 		if (event.key === 'Escape') {
 			event.preventDefault();
 			event.stopImmediatePropagation();

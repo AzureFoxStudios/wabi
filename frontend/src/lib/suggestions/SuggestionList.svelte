@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { windowOf } from '$lib/windowing/panelPages';
 	import { followField } from './placement';
 	import EmojiPicture from '$lib/components/emoji/EmojiPicture.svelte';
 	import { consumeKey, popupPlacement, revealOption, suggestionKey, type SuggestionKind, type SuggestionRow } from './navigation';
@@ -74,7 +75,7 @@
 			node.style.width = width + 'px';
 			node.style.left = left + 'px';
 			node.style.top = down ? edge + 'px' : 'auto';
-			node.style.bottom = down ? 'auto' : (window.innerHeight - edge) + 'px';
+			node.style.bottom = down ? 'auto' : (windowOf(host).innerHeight - edge) + 'px';
 			node.style.maxHeight = height + 'px';
 		});
 		const outside = (e: Event) => {

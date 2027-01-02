@@ -1,17 +1,19 @@
+import { windowOf } from '$lib/windowing/panelPages';
+
 interface Viewport { left: number; top: number; width: number; height: number }
 
-function screenBounds(): Viewport {
-	const view = window.visualViewport;
+function screenBounds(node: Node): Viewport {
+	const page = windowOf(node), view = page.visualViewport;
 	return {
 		left: view?.offsetLeft ?? 0, top: view?.offsetTop ?? 0,
-		width: view?.width ?? window.innerWidth, height: view?.height ?? window.innerHeight
+		width: view?.width ?? page.innerWidth, height: view?.height ?? page.innerHeight
 	};
 }
 
 /** A top-layer panel stays clear of clipping parents, the phone keyboard and pinch zoom. */
 export function followField(node: HTMLElement, host: HTMLElement, place: (screen: Viewport) => void) {
-	const viewport = window.visualViewport;
-	const update = () => { if (host.isConnected) place(screenBounds()); };
+	const viewport = windowOf(host).visualViewport;
+	const update = () => { if (host.isConnected) place(screenBounds(host)); };
 	const moved = (event: Event) => {
 		if (!(event.target instanceof Node) || !node.contains(event.target)) update();
 	};

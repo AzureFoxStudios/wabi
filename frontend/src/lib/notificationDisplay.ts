@@ -23,6 +23,7 @@ import {
 	getCallRingtoneVolume
 } from './notificationSettings';
 import { playNotificationSound as playNotificationSoundAudio, playCallRingtone as playCallRingtoneAudio } from './notificationAudio';
+import { mainHidden } from './windowing/panelPages';
 
 interface SimpleNotification {
 	title: string;
@@ -127,7 +128,7 @@ export function showNotification(
 	const isMention = options?.isMention ?? false;
 	const isCurrentChannelActive = options?.isCurrentChannelActive ?? false;
 	const forceDesktop = options?.forceDesktop === true;
-	const shouldPlaySound = forceDesktop || document.hidden || !isCurrentChannelActive || isMention;
+	const shouldPlaySound = forceDesktop || mainHidden() || !isCurrentChannelActive || isMention;
 
 	// Installed Tauri clients use the native notification plugin. Do not touch
 	// the browser Notification global first: Android/iOS WebViews are not normal
@@ -141,7 +142,7 @@ export function showNotification(
 		playNotificationSoundAudio(getNotificationSound(), getNotificationVolume());
 	}
 
-	if (!document.hidden && !forceDesktop) {
+	if (!mainHidden() && !forceDesktop) {
 		console.log('Page is visible, skipping system notification');
 		return;
 	}

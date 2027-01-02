@@ -56,6 +56,7 @@ try {
 	await app.picture(chat, 'window-460');
 
 	await app.resize(chat, { width: 220, height: 200 });
+	await chat.waitForFunction(() => { const list = document.querySelector('.messages'); return list.scrollHeight > list.clientHeight && list.scrollHeight - list.scrollTop - list.clientHeight < 3; });
 	await app.picture(chat, 'window-220-200');
 	const box = (selector) => chat.locator(selector).first().evaluate((one) => { const { left, top, right, bottom, width, height } = one.getBoundingClientRect(); return { left, top, right, bottom, width, height }; });
 	assert.deepEqual(await keys(), all, 'the field keeps its keys');

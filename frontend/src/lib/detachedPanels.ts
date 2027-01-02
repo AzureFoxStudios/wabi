@@ -1,6 +1,7 @@
 /**
- * Move a companion panel into a window of its own: a desktop window, or a pop-up on the web. The
- * window shows /detached, which reads its panel from the address (readDetachedPanel).
+ * Move a companion panel into a window of its own: a desktop window, or a pop-up on the web. This page
+ * draws it there. Where that cannot be (macOS, a browser that keeps windows apart) the window shows
+ * /detached, a whole page that reads its panel from the address (readDetachedPanel).
  */
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
@@ -13,7 +14,7 @@ import { isDesktopTauri, isMobileTauri } from './tauri-platform';
 import type { Channel } from './socket-types';
 import { windowsEnabled } from './motion/animationQuality';
 import { toast } from './toast';
-import { focusPanelWindow, openWindow, placeScope } from './windowing/panelWindows';
+import { drawPanelWindow, focusPanelWindow, openWindow, placeScope } from './windowing/panelWindows';
 import { lastPlace, type WindowPlace } from './windowing/windowPlaces';
 import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './workspacePanels';
 
@@ -43,19 +44,16 @@ async function open(panel: WorkspacePanelManifest): Promise<boolean> {
 	if (!canOpenInWindow(panel)) return false;
 	if (focusPanelWindow(panel.id)) return true;
 	const server = getServerUrl();
-	const opened = await openWindow({
-		panel: panel.id,
-		server,
-		title: `${panel.label} · ${brandName}`,
-		place: lastPlace(placeScope(server), panel.id) ?? firstPlace(panel)
-	});
-	if (!opened) {
-		toast(get(_)('panels.window_failed'), { tone: 'error' });
-		return false;
-	}
+	const title = `${panel.label} · ${brandName}`, place = lastPlace(placeScope(server), panel.id) ?? firstPlace(panel);
 	// Only once it is open: a refused window must not cost the person their panel.
-	liftPanel(panel.id);
-	return true;
+	const lift = (): void => liftPanel(panel.id);
+	if (await drawPanelWindow(panel, title, place, lift)) return true;
+	if (await openWindow({ panel: panel.id, server, title, place })) {
+		lift();
+		return true;
+	}
+	toast(get(_)('panels.window_failed'), { tone: 'error' });
+	return false;
 }
 
 export async function openPanelWindow(panelId: string): Promise<boolean> {

@@ -17,6 +17,7 @@ import { askForPlace } from './pwa/deepLink';
 import { toast } from './toast';
 import { followUnsentMessages, whenNotSent } from './unsentMessages';
 import { userLookup } from './userLookupStore';
+import { findEverywhere, pageOf } from './windowing/panelPages';
 
 /** One way per place, so that five messages into one room are one toast. */
 const ways = new Map<string, () => void>();
@@ -53,9 +54,9 @@ export function roomOfUnsent(channelId: string, messageId?: string): { name: str
 
 /** The end of a message is on the screen and nothing lies over it: there it says itself what became of it, or of its edit. */
 const inSight = (messageId: string): boolean => typeof document !== 'undefined' &&
-	[...document.querySelectorAll(`[data-message-id="${CSS.escape(messageId)}"]`)].some((row) => {
+	findEverywhere(`[data-message-id="${CSS.escape(messageId)}"]`).some((row) => {
 		const { left, right, bottom } = row.getBoundingClientRect();
-		return row.contains(document.elementFromPoint((left + right) / 2, bottom - 2));
+		return row.contains(pageOf(row).elementFromPoint((left + right) / 2, bottom - 2));
 	});
 
 export async function sayNotSent(channelId: string, messageId: string, reason: string | null): Promise<void> {

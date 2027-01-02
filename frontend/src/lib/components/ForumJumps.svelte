@@ -5,6 +5,7 @@
 	import type { ForumPost } from '$lib/forumStore';
 	import { forumLanding, forumReadUpTo, markForumRead } from '$lib/forumRead';
 	import Icon from './ui/Icon.svelte';
+	import { isSeen } from '$lib/windowing/panelPages';
 
 	interface Props {
 		scroller: HTMLElement;
@@ -41,7 +42,7 @@
 		const newest = Math.max(...[starter, ...replies].filter((post) => shown.has(post.post_id)).map((post) => post.created_at_micros));
 		if (!Number.isFinite(newest)) return;
 		seen = Math.max(seen === Infinity ? 0 : seen, newest);
-		if (document.visibilityState === 'visible') markForumRead(account, threadId, newest);
+		if (isSeen(scroller)) markForumRead(account, threadId, newest);
 	}
 	function next(): void {
 		const post = posts().find((one) => topOf(one) > AIR + NEAR);

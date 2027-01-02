@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Real Linux app: a chat opens in a desktop window of its own, signed in without asking, writes,
-// saves a file, goes back beside the page, and stops when the main window signs out. After that, wrong
-// passwords: the app says how long to wait.
+// Real Linux app: a chat opens in a desktop window of its own, drawn by the main one, writes, saves a
+// file, goes back beside the page, and goes when the main window signs out. After that, wrong passwords:
+// the app says how long to wait.
 //
 // Build with the sidecars staged (BUILD-NATIVE.md):
 //   cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --bin wabi-desktop
@@ -58,15 +58,11 @@ async function waitFor(ready, what, timeout = 20_000) {
   }
   throw new Error(`Timed out: ${what}${last ? ` (${last.message.slice(0, 200)})` : ''}`);
 }
-/** Click the first shown control of a kind whose words or name match. */
+/** Press the first shown control of a kind whose words or name match. What opens comes up in the window that was pressed. */
 const press = (selector, words) => waitFor(() => execute(`
   const found = [...document.querySelectorAll(arguments[0])].find((one) => new RegExp(arguments[1], 'i').test(one.getAttribute('aria-label') || one.textContent.trim()) && one.getBoundingClientRect().height && !one.disabled);
-  found?.click(); return Boolean(found)`, selector, words), `${selector} "${words}"`);
+  found?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); found?.click(); return Boolean(found)`, selector, words), `${selector} "${words}"`);
 const textShown = (words, timeout) => waitFor(() => execute('return document.body.innerText.includes(arguments[0])', words), `the words "${words}"`, timeout);
-async function type(selector, text) {
-  const element = await request('POST', `/session/${session}/element`, { using: 'css selector', value: selector });
-  await request('POST', `/session/${session}/element/${Object.values(element)[0]}/value`, { text });
-}
 async function picture(name) {
   if (!pictures) return;
   await mkdir(pictures, { recursive: true });
@@ -135,11 +131,19 @@ try {
   await show(popout);
   await waitFor(() => execute('return document.querySelector(".detached__body .composer__input")?.getBoundingClientRect().height > 0'), 'the chat in the new window', 30_000);
   assert.equal(await execute('return document.querySelectorAll("input[type=password]").length'), 0);
-  step('a chat opens in a window of its own, already signed in');
+  assert.equal(await execute('return location.href'), 'about:blank');
+  step('a chat opens in a window of its own, drawn by the main one');
   const open = (await handles()).length;
-  assert.match(await nativeCall('open_panel_window', { panel: 'users', server: 'http://127.0.0.1:1', title: 'x', place: { width: 460, height: 720 } }), /^refused: /);
+  // It is a part of the main page and can do what that one can, so no other page may get in there.
+  for (const other of ['https://example.com/', 'tauri://localhost/detached', 'data:text/html,other']) {
+    await execute('location.href = arguments[0]', other);
+    await sleep(700);
+    assert.equal(await execute('return location.href'), 'about:blank', other);
+  }
+  for (const other of ['https://example.com/', 'about:blank']) assert.equal(await execute('return Boolean(window.open(arguments[0]))', other), false, other);
   assert.equal((await handles()).length, open);
-  step('that window cannot open another one');
+  assert.equal(await execute('return document.querySelectorAll(".detached__body .composer__input").length'), 1);
+  step('that window shows no other page and opens none');
   const xdotool = (...words) => execFileSync('xdotool', words, { encoding: 'utf8' }).trim();
   const frame = () => xdotool('search', '--onlyvisible', '--name', '^#?general').split('\n').at(-1);
   const pageSize = (width, height, what) => waitFor(async () => (await execute('return `${innerWidth} ${innerHeight}`')) === `${width} ${height}`, what);
@@ -154,15 +158,19 @@ try {
   await sleep(1000);
   const stood = corner();
   step('it opens 460 wide and goes down to 220 by 200');
-  await type('.composer__input', 'written in its own window\uE007');
+  // On the keyboard: the driver finds nothing in there that the main page made.
+  await execute('document.querySelector(".composer__input").focus()');
+  xdotool('windowfocus', frame());
+  await sleep(500);
+  xdotool('type', '--delay', '30', 'written in its own window');
+  xdotool('key', 'Return');
   await waitFor(() => execute('return [...document.querySelectorAll(".message")].some((one) => one.textContent.includes("written in its own window"))'), 'the message in the new window');
   await picture('chat-window');
   await show(main);
   await textShown('written in its own window');
   step('what is written there arrives in the main window');
 
-  await show(popout);
-  assert.match(await nativeCall('workspace_export_file', { input: { protocol: 1, suggestedName: 'kept by hand.txt', bytesBase64: '', byteLength: 0 } }), /^refused: /);
+  // What is pressed in there runs in the main page, where the driver is now.
   await pressSave('words to keep, สวัสดี');
   await answerSave('Escape');
   await sleep(1000);
@@ -170,11 +178,12 @@ try {
   assert.doesNotMatch(await execute('return document.body.innerText'), /could not be saved|couldn’t be saved/i);
   await pressSave('words to keep, สวัสดี');
   await answerSave('Return');
+  await show(popout);
   await textShown('The file is saved.');
   await picture('chat-window-saved');
   const [file] = await saved();
   assert.equal(await readFile(file, 'utf8'), 'words to keep, สวัสดี');
-  step('a save there opens the save window of the app; the window itself may still not save');
+  step('a save there opens the save window of the app');
 
   await press('button', 'beside');
   await gone(popout);
@@ -196,13 +205,8 @@ try {
   await press('.settings-signout', '');
   await press('[role=alertdialog] button', '^Sign out$');
   await waitFor(() => execute('return Boolean(document.querySelector("input[type=password]"))'), 'the sign-in page', 60_000);
-  await show(popout);
-  await waitFor(() => execute('return Boolean(document.querySelector(".detached__stop"))'), 'the stopped window', 30_000);
-  assert.equal(await execute('return document.querySelectorAll(".composer__input").length'), 0);
-  await picture('stopped-window');
-  await press('.detached__stop button', '^Close');
   await gone(popout);
-  step('signing out stops the window too, which says so and can be closed');
+  step('signing out closes the window too');
 
   await show(main);
   const said = async () => (await execute('return document.body.innerText')).match(/Too many wrong passwords were tried here\. Wait [^.]+, then try again\./)?.[0];
