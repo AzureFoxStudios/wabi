@@ -23,6 +23,11 @@
       "reason": "SSRF guard design: link-local range and the well-known cloud metadata address."
     },
     {
+      "path": "frontend/scripts/first-steps-browser-smoke.mjs",
+      "values": ["10.0.0.5"],
+      "reason": "The browser check maps this example address to 127.0.0.1. The set-up of a new server only gives an invitation link over plain http at a home network's own address, so a documentation range would get none. No real host."
+    },
+    {
       "path": "frontend/scripts/invitation-weak-signal-browser-smoke.mjs",
       "values": ["192.168.1.23"],
       "reason": "The browser check maps this example address to 127.0.0.1. An invitation over plain http only counts on a home network's own address, so a documentation range would be refused. No real host."

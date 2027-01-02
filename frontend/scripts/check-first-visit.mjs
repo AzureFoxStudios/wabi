@@ -19,7 +19,8 @@ const LIMITS = {
 	'invitation': { files: 16, kB: 140 },
 	// They write here while the app is still on its way (src/lib/firstRoom).
 	'small room, on top': { files: 8, kB: 25 },
-	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
+	'a page of its own, on top (the largest)': { files: 12, kB: 90 },
+	'the set-up of a new server, on top': { files: 14, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
 const OWN_PAGES = /\/src\/routes\/\(app\)\/(?:opening|host|privacy|terms|connect-ai)\//;
@@ -51,6 +52,10 @@ const invitation = withImports([...named, ...visit.join.map(plain)]);
 const room = new Set([...withImports(visit.room.map(plain))].filter((file) => !invitation.has(file)));
 const groups = { 'sign-in page': door, 'app after sign-in, on top': app, invitation, 'small room, on top': room };
 const frame = withImports(named), layout = withImports([...named, ...holding(/\/src\/routes\/\(app\)\/\+(?:layout|error)\.svelte$/)]);
+const setUp = holding(/\/src\/lib\/firstSteps\/(?:(?:FirstSteps|Building|Ready)\.svelte|build\.ts)$/);
+groups['the set-up of a new server, on top'] = new Set([...withImports(setUp)].filter((file) => !door.has(file)));
+if (setUp.length < 4) problems.push('The files of a new server\'s set-up (src/lib/firstSteps) are gone or in one piece: this check no longer finds what it should measure.');
+if (setUp.some((file) => door.has(file))) problems.push('The sign-in page of everybody loads the set-up of a new server.');
 for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
 	const files = withImports([chunk.file]);
 	if (![...files].some((file) => chunks.get(file)?.modules.some((id) => OWN_PAGES.test(id)))) continue;
@@ -79,6 +84,7 @@ if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/li
 for (const [what, module, instead] of [
 	['what shared documents need (yjs)', /\/node_modules\/yjs\//, 'The app reads references with src/lib/workspaces/anchorLinks.ts.'],
 	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
+	['the plan of a new server\'s set-up', /\/src\/lib\/firstSteps\/plan\.ts$/, 'src/lib/firstSteps/Unfinished.svelte brings it for an owner who isn\'t done.'],
 	['what reads and plays shaders', /\/src\/lib\/shaders\/(?:readShader|shaderPlayer)\.ts$/, 'src/lib/shaders/play.ts comes with the press on play; the app only knows shaderFile.ts.'],
 	['what reads and shows the graph of a shader', /\/src\/lib\/(?:shaders\/graph\/(?:readGraph|nodes|place)\.ts|components\/shaders\/GraphView\.svelte)$/, 'play.ts and ShaderView.svelte bring it when somebody opens a graph.'],
 	['the card of a shader', /\/src\/lib\/components\/shaders\/ShaderView\.svelte$/, 'MessageFileContent.svelte and GalleryLightbox.svelte import it where they show one.'],
