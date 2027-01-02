@@ -4800,7 +4800,22 @@
     "pin_tile": "Pin tile",
     "unpin_tile": "Unpin tile",
     "speaking": "Speaking",
-    "disconnected": "Disconnected"
+    "disconnected": "Disconnected",
+    "make_biggest": "Make biggest",
+    "make_smaller": "Make smaller again",
+    "fill_window": "Fill the window",
+    "leave_window": "Show all pictures",
+    "show_all": "Show all of the picture",
+    "fill_tile": "Fill the tile",
+    "same_size": "All the same size",
+    "move": "Move",
+    "biggest": "biggest",
+    "second": "second",
+    "third": "third",
+    "more": "+{n}",
+    "camera": "Camera",
+    "screen": "Screen",
+    "person": "In the call"
   },
   "lore_diff": {
     "unified": "Unified",

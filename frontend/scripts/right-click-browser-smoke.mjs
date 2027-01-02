@@ -33,7 +33,7 @@ const MENUS = {
 	sheet: ['Rename sheet', 'Move right', '-', 'Remove sheet'],
 	cell: ['Cut', 'Copy', '-', 'Insert row above', 'Insert row below', 'Insert column left', 'Insert column right', '-', 'Merge cells', 'Fill down', 'Clear contents', '-', 'Delete row', 'Delete column'],
 	chart: ['Swap rows and columns', '-', 'Another kind of chart:', 'Bar chart', 'Line chart', 'Pie chart', '-', 'Remove chart'],
-	call_tile: ['Pin tile', 'View profile'],
+	call_tile: ['Make biggest', 'Fill the window', 'Move', 'View profile'],
 	link: ['Open', '-', 'Copy link'],
 	gif: ['Send', 'Open in a new tab', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],

@@ -29,9 +29,9 @@ test('a picture that stands still, whichever way it comes', () => {
 
 const stream = {} as MediaStream;
 const tile = (id: string, extra: object = {}) => ({ id: `avatar:${id}`, participantId: id, label: id, kind: 'avatar', stream, isLocal: false, isMuted: false, ...extra });
-const stage = (tiles: object[], layoutTemplate: string, heroIds: string[] = []): string =>
+const stage = (tiles: object[], _layoutTemplate = 'grid', _heroIds: string[] = []): string =>
 	render(Grid as never, { props: {
-		orderedTiles: tiles, heroIds, layoutTemplate, pinnedTileIds: [], isSpeaking: () => false, onPin() {},
+		callId: 'test-call', orderedTiles: tiles, isSpeaking: () => false,
 		personOf: () => ({ avatarUrl: null, color: undefined, initial: 'N' }), presenterOverlayVisible: false, activePresenterOverlayTileId: '',
 		presenterOverlayTool: 'pen', presenterOverlayColor: '', presenterOverlayStrokeWidth: 1, presenterOverlayElementsByTile: {},
 		onPresenterOverlayChange() {}, onPresenterOverlayActivate() {}

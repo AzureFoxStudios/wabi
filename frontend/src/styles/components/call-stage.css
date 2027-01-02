@@ -17,6 +17,17 @@
 	color: var(--w-text);
 }
 
+.cstage--media {
+	height: 100%;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.cstage--media .cstage-body {
+	flex: 1;
+	min-height: 0;
+}
+
 /* ---------- the audio room ---------- */
 .cstage-room {
 	flex: 1;

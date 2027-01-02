@@ -527,7 +527,7 @@
 	font: var(--w-t-small);
 }
 
-/* The stage between the header and the dock; it scrolls rather than slide under the dock. */
+/* The stage between the header and the dock. Tiles fill it; the audio room may still scroll. */
 .call-room > .call-stage {
 	position: relative;
 	flex: 1;
@@ -537,8 +537,13 @@
 	box-sizing: border-box;
 }
 
+.call-room > .call-stage:has(.call-tiles) {
+	overflow: hidden;
+}
+
 /* CallStage has its own gutters; a DM or group call's stage takes them here. */
 .call-room > .call-stage--grid {
+	height: 100%;
 	padding-inline: var(--w-gutter);
 	container-type: inline-size;
 }

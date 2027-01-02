@@ -83,6 +83,8 @@ export interface CallRecordingSnapshot {
 	pictureNotes: Map<string, PictureNote>;
 	/** What this device sends over the server itself. */
 	localVideo: Map<'camera' | 'screen', MediaStream>;
+	/** What this person picked in the call, the last one first. */
+	picks?: string[];
 }
 
 export interface CallRecordingStartOptions {

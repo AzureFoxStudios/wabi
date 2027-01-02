@@ -140,7 +140,7 @@ try {
 			const tile = ann.page.locator('.media-tile').filter({ hasText: bob.name });
 			await tile.locator('.thing-dots').click();
 			const menu = ann.page.locator('[role=menu]');
-			assert.deepEqual(await menu.locator('[role^=menuitem]').allInnerTexts(), ['Pin tile', 'View profile']);
+			assert.deepEqual(await menu.locator('[role^=menuitem]').allInnerTexts(), ['Make biggest', 'Fill the window', 'Show all of the picture', 'Move', 'View profile']);
 			await menu.getByRole('menuitem', { name: 'View profile' }).click();
 			const profile = ann.page.locator('.profile-panel').filter({ hasText: bob.name }).first();
 			await profile.waitFor();

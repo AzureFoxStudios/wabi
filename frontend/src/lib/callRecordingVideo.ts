@@ -4,7 +4,6 @@
  */
 
 import {
-	buildActiveSpeakerLevels,
 	buildParticipants,
 	buildRenderTiles,
 	buildWabidbAwareParticipants,
@@ -14,7 +13,8 @@ import {
 	type RenderTile,
 	type ShareMedia
 } from './callRenderModel';
-import { computeCallLayout, DEFAULT_ACTIVE_SPEAKER_STATE, type ActiveSpeakerState } from './callLayoutManager';
+import { pictureIn, type CallTile, type TileArrangement } from './callTiles';
+import { arrangeCall, loadMemory, type TileMemory } from './callTileOrder';
 import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote, TileRect } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
 import { putStream } from './mediaStreamBinding';
@@ -65,11 +65,12 @@ export class RecordingVideoComposer {
 	private readonly width: number;
 	private readonly height: number;
 	private readonly frameRate: number;
-	private activeSpeakerState: ActiveSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
 	private stopClock: (() => void) | null = null;
 	private orderedTiles: RenderTile[] = [];
-	private heroTileIds: string[] = [];
 	private notes = new Map<string, PictureNote>();
+	private memory: TileMemory = loadMemory('');
+	private lastArrangement: TileArrangement | null = null;
+	private sessionId = '';
 
 	constructor(preset: CallRecordingPresetConfig) {
 		this.width = preset.width;
@@ -94,35 +95,9 @@ export class RecordingVideoComposer {
 
 	sync(snapshot: CallRecordingSnapshot): void {
 		const { participants, shares } = whoIsInThePicture(snapshot);
-		const renderTiles = buildRenderTiles(participants, shares);
-		const tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
-		const activeSpeakerLevels = buildActiveSpeakerLevels(
-			participants,
-			snapshot.activeCalls,
-			snapshot.isLocalSpeaking,
-			snapshot.isMuted,
-			false,
-			snapshot.speaking
-		);
-		const layoutResult = computeCallLayout({
-			participants: participants.map((participant) => ({
-				id: participant.id,
-				hasVideo: participant.hasVideo
-			})),
-			shares: shares.map((share) => ({
-				id: share.id,
-				participantId: share.participantId
-			})),
-			pins: [],
-			activeSpeakerLevels,
-			nowMs: Date.now(),
-			activeSpeakerState: this.activeSpeakerState
-		});
-		this.activeSpeakerState = layoutResult.nextActiveSpeakerState;
-		this.heroTileIds = [...layoutResult.heroIds];
-		this.orderedTiles = layoutResult.tileIds
-			.map((tileId) => tileById.get(tileId))
-			.filter((tile): tile is RenderTile => Boolean(tile));
+		this.orderedTiles = buildRenderTiles(participants, shares);
+		this.sessionId = snapshot.sessionIds[0] ?? '';
+		this.memory = snapshot.picks ? { ...loadMemory(this.sessionId), picked: snapshot.picks } : loadMemory(this.sessionId);
 		this.notes = new Map(this.orderedTiles.flatMap((tile) => { const note = noteAt(tile, snapshot); return note ? [[tile.id, note] as const] : []; }));
 		this.syncVideoElements();
 	}
@@ -165,8 +140,29 @@ export class RecordingVideoComposer {
 	}
 
 	private computeRects(): TileRect[] {
-		const heroes = new Set(this.heroTileIds);
-		return placeTiles(this.orderedTiles.filter((tile) => heroes.has(tile.id)), this.orderedTiles.filter((tile) => !heroes.has(tile.id)), this.width, this.height);
+		const byId = new Map(this.orderedTiles.map((tile) => [tile.id, tile]));
+		const tiles: CallTile[] = this.orderedTiles.map((tile) => {
+			const video = this.videoElements.get(tile.id);
+			const aspect = video && video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : undefined;
+			return {
+				id: tile.id,
+				kind: tile.kind === 'screen' ? 'screen' : tile.kind === 'video' ? 'camera' : 'person',
+				aspect,
+				whole: tile.kind === 'screen' || this.memory.whole.includes(tile.id)
+			};
+		});
+		const { arrangement } = arrangeCall(tiles, this.memory, { width: this.width, height: this.height, gap: 12 }, this.lastArrangement);
+		this.lastArrangement = arrangement;
+		const rects: TileRect[] = [];
+		for (const place of arrangement.tiles) {
+			const tile = byId.get(place.id);
+			if (tile) rects.push({ tile, x: place.x, y: place.y, width: place.width, height: place.height });
+		}
+		if (arrangement.more) {
+			const first = byId.get(arrangement.more.ids[0]);
+			if (first) rects.push({ tile: { ...first, label: `+${arrangement.more.ids.length}` }, ...arrangement.more.rect });
+		}
+		return rects;
 	}
 
 	private drawFrame(): void {
@@ -210,7 +206,13 @@ export class RecordingVideoComposer {
 
 		const video = this.videoElements.get(tile.id), note = this.notes.get(tile.id);
 		if (!note?.blank && video && video.readyState >= 2) {
-			this.drawVideo(video, x, y, width, height, tile.kind === 'screen' ? 'contain' : 'cover');
+			const whole = tile.kind === 'screen' || this.memory.whole.includes(tile.id);
+			this.drawVideo(video, x, y, width, height, whole ? 'contain' : 'cover', {
+				id: tile.id,
+				kind: tile.kind === 'screen' ? 'screen' : 'camera',
+				aspect: video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : undefined,
+				whole
+			});
 		} else {
 			this.drawAvatarCard(tile, x, y, width, height);
 		}
@@ -225,12 +227,32 @@ export class RecordingVideoComposer {
 		y: number,
 		width: number,
 		height: number,
-		fit: 'cover' | 'contain'
+		fit: 'cover' | 'contain',
+		tile?: CallTile
 	): void {
 		const ctx = this.context;
 		const sourceWidth = video.videoWidth || width;
 		const sourceHeight = video.videoHeight || height;
 		const sourceRatio = sourceWidth / sourceHeight;
+		if (tile && fit === 'cover') {
+			const seen = pictureIn(tile, { width, height });
+			const destRatio = seen.width / seen.height;
+			let drawWidth = seen.width, drawHeight = seen.height, drawX = x + seen.x, drawY = y + seen.y;
+			if (sourceRatio > destRatio) {
+				drawWidth = seen.height * sourceRatio;
+				drawX = x + seen.x - (drawWidth - seen.width) / 2;
+			} else {
+				drawHeight = seen.width / sourceRatio;
+				drawY = y + seen.y - (drawHeight - seen.height) / 2;
+			}
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(x + seen.x, y + seen.y, seen.width, seen.height);
+			ctx.clip();
+			ctx.drawImage(video, drawX, drawY, drawWidth, drawHeight);
+			ctx.restore();
+			return;
+		}
 		const destRatio = width / height;
 		let drawWidth = width;
 		let drawHeight = height;
@@ -316,19 +338,16 @@ export class RecordingVideoComposer {
 	}
 }
 
-const GAP = 12;
-
-/** One or two big pictures with the others in a strip below, or all of them in a grid. Everybody is in the picture, however many they are. */
-export function placeTiles(heroes: RenderTile[], others: RenderTile[], width: number, height: number): TileRect[] {
-	if (heroes.length === 0 || heroes.length > 2) return grid([...heroes, ...others], Math.ceil(Math.sqrt(heroes.length + others.length)), 0, 0, width, height);
-	if (others.length === 0) return grid(heroes, heroes.length, 0, 0, width, height);
-	const columns = Math.min(others.length, Math.floor((width + GAP) / (160 + GAP))), rows = Math.ceil(others.length / columns);
-	const strip = Math.min(Math.floor(height * 0.5), Math.floor(height * (heroes.length === 1 ? 0.22 : 0.26)) * rows);
-	return [...grid(heroes, heroes.length, 0, 0, width, height - strip - GAP), ...grid(others, columns, 0, height - strip, width, strip)];
-}
-
-function grid(tiles: RenderTile[], columns: number, left: number, top: number, width: number, height: number): TileRect[] {
-	const rows = Math.ceil(tiles.length / columns);
-	const w = Math.floor((width - GAP * (columns - 1)) / columns), h = Math.floor((height - GAP * (rows - 1)) / rows);
-	return tiles.map((tile, i) => ({ tile, x: left + (i % columns) * (w + GAP), y: top + Math.floor(i / columns) * (h + GAP), width: w, height: h }));
+/** The same arrangement as the call itself, with the picks of whoever records. */
+export function placeTiles(tiles: RenderTile[], width: number, height: number, picked: readonly string[] = []): TileRect[] {
+	const arithmetic: CallTile[] = tiles.map((tile) => ({
+		id: tile.id,
+		kind: tile.kind === 'screen' ? 'screen' : tile.kind === 'video' ? 'camera' : 'person'
+	}));
+	const { arrangement } = arrangeCall(arithmetic, { picked: [...picked], order: [], whole: [], filled: null, gone: {} }, { width, height, gap: 12 });
+	const byId = new Map(tiles.map((tile) => [tile.id, tile]));
+	return arrangement.tiles.flatMap((place) => {
+		const tile = byId.get(place.id);
+		return tile ? [{ tile, x: place.x, y: place.y, width: place.width, height: place.height }] : [];
+	});
 }

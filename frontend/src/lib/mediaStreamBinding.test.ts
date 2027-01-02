@@ -88,7 +88,7 @@ describe('putting a call stream on a player', () => {
 	test('no call surface sets a player without comparing first', () => {
 		const dir = join(import.meta.dir, 'components');
 		const behindItsBack = /\.(srcObject|muted)\s*=[^=]/; // muted by hand it would sleep in the Linux app again
-		for (const name of ['CallModal.svelte', 'CallParticipantTile.svelte', 'VoiceLiveStrip.svelte']) {
+		for (const name of ['CallModal.svelte', 'CallParticipantTile.svelte', 'CallTiles.svelte', 'VoiceLiveStrip.svelte']) {
 			const source = readFileSync(join(dir, name), 'utf8');
 			expect(source).toContain("import { bindMediaStream } from '$lib/mediaStreamBinding'");
 			expect(source).not.toMatch(behindItsBack);

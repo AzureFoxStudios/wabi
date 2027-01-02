@@ -12,6 +12,7 @@ import { wabidbPictureTrouble } from './pictureTrouble';
 import { nothingToSee, PICTURE_WORDS } from './callingVideoState';
 import { _ } from './i18n';
 import type { CallRecordingSnapshot, PictureNote } from './callRecordingTypes';
+import { loadMemory } from './callTileOrder';
 import type { RecordedCall } from './callRecorder';
 
 /** Everything that changes who or what is in the picture and in the mix. */
@@ -83,7 +84,8 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		myName: me?.username ?? '',
 		remoteVideo,
 		pictureNotes,
-		localVideo
+		localVideo,
+		picks: sessionIds.map((id) => loadMemory(id).picked).find((picked) => picked.length) ?? []
 	};
 }
 

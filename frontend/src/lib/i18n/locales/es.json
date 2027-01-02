@@ -4800,7 +4800,22 @@
     "pin_tile": "Fijar mosaico",
     "unpin_tile": "Desfijar mosaico",
     "speaking": "Hablando",
-    "disconnected": "Desconectado"
+    "disconnected": "Desconectado",
+    "make_biggest": "Hacer más grande",
+    "make_smaller": "Volver a hacerlo más pequeño",
+    "fill_window": "Llenar la ventana",
+    "leave_window": "Mostrar todas las imágenes",
+    "show_all": "Mostrar toda la imagen",
+    "fill_tile": "Llenar el mosaico",
+    "same_size": "Todas del mismo tamaño",
+    "move": "Mover",
+    "biggest": "la más grande",
+    "second": "la segunda",
+    "third": "la tercera",
+    "more": "+{n}",
+    "camera": "Cámara",
+    "screen": "Pantalla",
+    "person": "En la llamada"
   },
   "lore_diff": {
     "unified": "Unificada",

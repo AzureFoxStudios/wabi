@@ -5,16 +5,16 @@
 	 *
 	 * Audio only: a calm room, a centred grid of 88px stamps with names, speaking rings, mic-off
 	 * and listening marks and a word under each (at most four rows, then "and N more").
-	 * With video or a shared screen: 16:9 tiles on --w-sink, and the people as a compact row.
+	 * With video or a shared screen: every picture is a tile, and everybody is in sight.
 	 * With spatial hearing on, "Arrange seats" (the call header's Call options) opens a seat map
 	 * that places each voice in 3D audio space (personal layout, persisted per call;
 	 * auto-circle is the default seating).
 	 *
-	 * Replaces CallParticipantGrid for channel mode only; DM calls keep the legacy grid.
+	 * Voice rooms and, through CallParticipantGrid, private and group calls share CallTiles.
 	 */
 	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
-	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
-	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
+	import { PICTURE_WORDS } from '$lib/callingVideoState';
 	import { cameraFacing, localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
@@ -31,7 +31,7 @@
 	import { callThing } from '$lib/context-menu/callThing';
 	import { thing } from '$lib/context-menu/thing';
 	import Icon from './ui/Icon.svelte';
-	import VideoSink from './VideoSink.svelte';
+	import CallTiles, { type ShownTile } from './CallTiles.svelte';
 
 	const STATE_WORDS = { Speaking: 'call_tile.speaking', Muted: 'call_stage.muted', Listening: 'call_stage.listening' } as const;
 
@@ -127,6 +127,85 @@
 
 	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
 	let hasMedia = $derived(screenEntries.length > 0 || cameraEntries.length > 0 || Boolean(localCamera));
+	let stageTiles = $derived.by((): ShownTile[] => {
+		const own = typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id;
+		const cameras = new Set(cameraEntries.map(([key]) => streamOwner(key)));
+		if (localCamera) cameras.add(own ?? 'local');
+		const list: ShownTile[] = [];
+		for (const share of screenEntries) {
+			const who = personOf(share.ownerId);
+			list.push({
+				id: `share:${share.isLocal ? 'local' : share.ownerId}`,
+				kind: 'screen',
+				name: share.label,
+				userId: share.isLocal ? 'local' : share.ownerId,
+				stream: share.stream,
+				isLocal: share.isLocal,
+				speaking: participants.some((p) => p.userId === share.ownerId && p.isSpeaking),
+				trouble: troubles?.get(share.isLocal ? 'own:screen' : `${share.ownerId}:screen`) ?? null,
+				avatarUrl: who?.avatarUrl ?? null,
+				color: who?.color,
+				initial: stampInitial(who?.username || share.label)
+			});
+		}
+		if (localCamera) {
+			const who = personOf('local');
+			list.push({
+				id: 'video:local',
+				kind: 'camera',
+				name: $_('call_stage.you'),
+				userId: 'local',
+				stream: localCamera,
+				isLocal: true,
+				mirror: $cameraFacing !== 'environment',
+				speaking: Boolean(who?.isSpeaking),
+				muted: Boolean(who?.isMuted),
+				listenOnly: Boolean(who?.isListenOnly),
+				trouble: troubles?.get('own:camera') ?? null,
+				avatarUrl: who?.avatarUrl ?? null,
+				color: who?.color,
+				initial: stampInitial(who?.username || 'You')
+			});
+		}
+		for (const [key, stream] of cameraEntries) {
+			const userId = streamOwner(key);
+			const who = participants.find((p) => p.userId === userId);
+			list.push({
+				id: `video:${userId}`,
+				kind: 'camera',
+				name: who?.username || userId,
+				userId,
+				stream,
+				isLocal: false,
+				speaking: Boolean(who?.isSpeaking),
+				muted: Boolean(who?.isMuted),
+				listenOnly: Boolean(who?.isListenOnly),
+				trouble: troubles?.get(`${userId}:camera`) ?? null,
+				avatarUrl: who?.avatarUrl ?? null,
+				color: who?.color ?? '',
+				initial: stampInitial(who?.username || userId)
+			});
+		}
+		for (const p of participants) {
+			if (cameras.has(p.userId) || (p.userId === own && localCamera)) continue;
+			list.push({
+				id: `avatar:${p.userId}`,
+				kind: 'person',
+				name: p.username || p.userId,
+				userId: p.userId,
+				stream: null,
+				isLocal: p.userId === own,
+				speaking: p.isSpeaking,
+				muted: p.isMuted,
+				listenOnly: p.isListenOnly,
+				trouble: troubles?.get(`${p.userId}:camera`) ?? null,
+				avatarUrl: p.avatarUrl,
+				color: p.color,
+				initial: stampInitial(p.username || p.userId)
+			});
+		}
+		return list;
+	});
 	let roomWidth = $state(0);
 	// Phone-width stages use 104px cells 16px apart (call-stage.css, @container stage < 600px).
 	let narrowRoom = $derived(roomWidth > 0 && roomWidth < 568);
@@ -234,21 +313,6 @@
 </script>
 <svelte:window onpointerdown={dismissSeats} onkeydown={event => { if (seatsOpen && event.key === 'Escape') { event.preventDefault(); seatsOpen = false; } }} />
 
-<!-- Whose picture it would be, in its place while there is none. -->
-{#snippet nobody(who?: { userId: string; username: string; avatarUrl: string | null; color: string })}
-	<span class="cstage-nobody">
-		{#if who}
-			<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(who.avatarUrl)} style={$inkFor(who.color)}>
-				{#if who.avatarUrl}<img class="cstage-stamp__img" src={mediaUrl(who.avatarUrl)} alt="" />
-				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(who.username || who.userId)}</span>{/if}
-			</span>
-		{/if}
-	</span>
-{/snippet}
-{#snippet words(trouble?: PictureTrouble)}
-	{#if trouble}<span class="cstage-tile-why">{$_(PICTURE_WORDS[trouble])}</span>{/if}
-{/snippet}
-
 <div class="cstage" class:cstage--media={hasMedia}>
 	{#if !hasMedia}
 		<!-- The audio room: who is here, who is talking, who is muted or only listening. -->
@@ -294,65 +358,8 @@
 			</ul>
 		</div>
 	{:else}
-		<ul class="cstage-roster" aria-label={$_('call_stage.people_label')}>
-			{#each participants as p (p.userId)}
-				<li class="cstage-chip" class:speaking={p.isSpeaking && !p.isMuted} class:listening={p.isListenOnly} use:thing={callThing({ title: p.username || p.userId, userId: p.userId })}>
-					<span class="cstage-chip__stamp" style={$inkFor(p.color)}>
-						{#if p.avatarUrl}
-							<img src={mediaUrl(p.avatarUrl)} alt="" />
-						{:else}
-							<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
-						{/if}
-					</span>
-					<span class="cstage-chip__name">{p.username || p.userId}</span>
-					{#if p.isMuted}
-						<Icon name="micOff" size={14} label={$_('call_stage.muted')} />
-					{:else if p.isListenOnly}
-						<Icon name="headphones" size={14} label={$_('call_stage.listening')} />
-					{/if}
-				</li>
-			{/each}
-		</ul>
-
 		<div class="cstage-body">
-			{#if screenEntries.length > 0}
-				<div class="cstage-hero">
-					{#each screenEntries as share (share.key)}
-						{@const trouble = troubles?.get(share.isLocal ? 'own:screen' : `${share.ownerId}:screen`)}
-						{@const menu = callThing({ title: share.label, userId: share.isLocal ? 'local' : share.ownerId })}
-						<div use:thing={menu} class="cstage-hero-item" class:own={share.isLocal} class:speaking={participants.some(p => p.userId === share.ownerId && p.isSpeaking)}>
-							{#if nothingToSee(trouble)}{@render nobody(personOf(share.ownerId))}{:else}<VideoSink stream={share.stream} />{/if}
-							<span class="cstage-tile-label"><Icon name="monitor" size={12} /><span>{share.label}</span>{@render words(trouble)}</span>
-							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
-						</div>
-					{/each}
-				</div>
-			{/if}
-
-			{#if localCamera || cameraEntries.length > 0}
-				<div class="cstage-tiles" class:has-hero={screenEntries.length > 0}>
-					{#if localCamera}
-						{@const trouble = troubles?.get('own:camera')}
-						{@const menu = callThing({ title: $_('call_stage.you'), userId: 'local' })}
-						<div use:thing={menu} class="cstage-tile cstage-tile-local">
-							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror={$cameraFacing !== 'environment'} />{/if}
-							<span class="cstage-tile-label"><span>{$_('call_stage.you')}</span>{@render words(trouble)}</span>
-							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
-						</div>
-					{/if}
-					{#each cameraEntries as [key, stream] (key)}
-						{@const userId = streamOwner(key)}
-						{@const who = participants.find((p) => p.userId === userId)}
-						{@const trouble = troubles?.get(`${userId}:camera`)}
-						{@const menu = callThing({ title: who?.username || userId, userId })}
-						<div use:thing={menu} class="cstage-tile" class:speaking={who?.isSpeaking}>
-							{#if nothingToSee(trouble)}{@render nobody(who)}{:else}<VideoSink {stream} />{/if}
-							<span class="cstage-tile-label"><span>{who?.username || userId}</span>{@render words(trouble)}</span>
-							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
-						</div>
-					{/each}
-				</div>
-			{/if}
+			<CallTiles callId={session.id} tiles={stageTiles} />
 		</div>
 	{/if}
 

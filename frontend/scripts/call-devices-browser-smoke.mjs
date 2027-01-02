@@ -194,23 +194,22 @@ try {
 		const pia = await person('devices_pia_small', { viewport: { width: 390, height: 780 }, touch: true });
 		await lab.connect(ben, pia, true);
 		await pia.sees(ben, { camera: 'moving' }, 'in a video call');
-		const own = pia.page.locator('.strip .media-tile');
+		const own = pia.page.locator('.media-tile').filter({ hasText: 'You' });
 		await own.waitFor();
-		const { keys, name, box } = await own.evaluate((tile) => {
+		const { name, box } = await own.evaluate((tile) => {
 			const place = (one) => one.getBoundingClientRect().toJSON();
-			return { keys: [...tile.querySelectorAll('button')].map(place).filter(({ width }) => width), name: place(tile.querySelector('.name')), box: place(tile) };
+			return { name: place(tile.querySelector('.name')), box: place(tile) };
 		});
-		assert.equal(keys.length, 1, JSON.stringify(keys));
-		assert.ok(keys[0].width >= 44 && keys[0].height >= 44, `large enough for a finger: ${JSON.stringify(keys[0])}`);
-		assert.ok(keys[0].bottom <= name.top + 1, `the key ends at ${keys[0].bottom}, the name begins at ${name.top}`);
+		assert.ok(box.width >= 44 && box.height >= 44, `large enough for a finger: ${JSON.stringify(box)}`);
+		assert.ok(name.bottom <= box.bottom + 1, `the name stays on the tile`);
 		const finger = await pia.page.context().newCDPSession(pia.page);
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + 24 }] });
-		await pia.page.getByRole('menuitem', { name: 'Pin tile' }).waitFor();
+		await pia.page.getByRole('menuitem', { name: 'Make biggest' }).waitFor();
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 		await pia.page.keyboard.press('Escape');
-		const which = await own.getAttribute('data-tile-id');
-		await own.getByRole('button', { name: 'Pin tile' }).tap();
-		await pia.page.locator(`.heroes [data-tile-id="${which}"]`).waitFor();
+		const before = (await own.boundingBox()).width;
+		await own.tap();
+		await until('the tapped picture is the biggest', async () => (await own.boundingBox()).width > before + 8);
 		await pia.hangUp(); await lab.ended(ben, pia);
 	});
 	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {

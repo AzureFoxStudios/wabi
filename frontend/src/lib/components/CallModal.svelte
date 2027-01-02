@@ -62,22 +62,13 @@
 	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
-	import {
-		computeCallLayout,
-		DEFAULT_ACTIVE_SPEAKER_STATE,
-		tileOwnerParticipantId,
-		type ActiveSpeakerState
-	} from '$lib/callLayoutManager';
+	import { tileOwnerParticipantId } from '$lib/callLayoutManager';
 	import {
 		formatRecordingElapsed,
 		formatRecordingPresenceCopy,
-		isSameIdList,
-		isSameSpeakerState,
-		sanitizePinnedIds,
 		debugSeatStyle
 	} from './callModalHelpers';
 	import {
-		buildActiveSpeakerLevels,
 		buildParticipants,
 		buildRenderTiles,
 		buildWabidbAwareParticipants,
@@ -138,7 +129,7 @@
 		recordingReadout,
 		shownConnectionState
 	} from '$lib/callShell';
-	import { onDestroy, onMount, afterUpdate } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 
 	type CallViewportMode = 'embedded' | 'focus' | 'docked';
 
@@ -153,8 +144,6 @@
 	let lastRingtoneToken: string | null = null;
 	let callViewportMode: CallViewportMode = 'docked';
 	let hatchOpen = false;
-	let pinnedTileIds: string[] = [];
-	let activeSpeakerState: ActiveSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
 	let wasInCall = false;
 	let wasChannelPanelOpen = false;
 	let ringingMenuOpen = false;
@@ -325,7 +314,6 @@
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 	$: straightCameras = $activeGroupCall ? renderTiles.filter((tile) => straightWay(tile, $wabidbRemoteVideoStreams) === 'open').map((tile) => videoStreamKey(tile.participantId)) : [];
 	$: captureAvailable = shares.length > 0;
-	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
 	$: selfStableUserId =
 		typeof $currentUser?.dbUserId === 'number'
 			? `user-${$currentUser.dbUserId}`
@@ -372,40 +360,9 @@
 		activeRecordingCount > 0 ? formatRecordingPresenceCopy(activeScopeRecordingParticipants, selfStableUserId) : ''
 	);
 
-	$: {
-		const nextPins = sanitizePinnedIds(pinnedTileIds, tileById);
-		if (!isSameIdList(nextPins, pinnedTileIds)) {
-			pinnedTileIds = nextPins;
-		}
-	}
-
-	$: layoutResult = computeCallLayout({
-		participants: participants.map((participant) => ({
-			id: participant.id,
-			hasVideo: participant.hasVideo
-		})),
-		shares: shares.map((share) => ({
-			id: share.id,
-			participantId: share.participantId
-		})),
-		pins: pinnedTileIds,
-		activeSpeakerLevels,
-		nowMs: Date.now(),
-		activeSpeakerState
-	});
-
-	afterUpdate(() => {
-		if (!isSameSpeakerState(activeSpeakerState, layoutResult.nextActiveSpeakerState)) {
-			activeSpeakerState = layoutResult.nextActiveSpeakerState;
-		}
-	});
-
-	$: orderedTiles = layoutResult.tileIds
-		.map((tileId) => tileById.get(tileId))
-		.filter((tile): tile is RenderTile => Boolean(tile));
+	$: orderedTiles = renderTiles;
 	$: presenterOverlayAvailable = orderedTiles.some((tile) => tile.kind === 'screen');
 	$: presenterOverlayPreferredTileId =
-		layoutResult.heroIds.find((tileId) => tileById.get(tileId)?.kind === 'screen') ||
 		orderedTiles.find((tile) => tile.kind === 'screen')?.id ||
 		'';
 	$: if (!presenterOverlayAvailable) {
@@ -445,8 +402,6 @@
 			// opens (autoOpenChannelCallPanel) — do NOT force it closed here.
 			callViewportMode = 'docked';
 			hatchOpen = false;
-			pinnedTileIds = [];
-			activeSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
 			presenterOverlayVisible = false;
 			presenterOverlayTool = 'pen';
 			presenterOverlayColor = PRESENTER_OVERLAY_COLORS[0];
@@ -460,8 +415,6 @@
 		if (!$isInCall && wasInCall) {
 			callViewportMode = 'docked';
 			hatchOpen = false;
-			pinnedTileIds = [];
-			activeSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
 			presenterOverlayVisible = false;
 			presenterOverlayTool = 'pen';
 			presenterOverlayColor = PRESENTER_OVERLAY_COLORS[0];
@@ -568,7 +521,6 @@
 			endCall($socket || getSocket());
 		}
 		hatchOpen = false;
-		pinnedTileIds = [];
 	}
 
 	function handleToggleMute() {
@@ -651,9 +603,8 @@
 	function findScreenCaptureVideo(): HTMLVideoElement | null {
 		if (!callStageElement) return null;
 		return (
-			callStageElement.querySelector('.media-tile.hero video.tile-video.contain') ||
-			callStageElement.querySelector('video.tile-video.contain') ||
-			callStageElement.querySelector('.cstage-hero-item video') // a voice room, see CallStage
+			callStageElement.querySelector('.media-tile[data-kind="screen"] video') ||
+			callStageElement.querySelector('video.tile-video.contain')
 		) as HTMLVideoElement | null;
 	}
 
@@ -1004,23 +955,6 @@
 	$: if ($isInCall && showSpatialDebugOverlay) startRelayDiagPolling();
 	$: if (!$isInCall || !showSpatialDebugOverlay) stopRelayDiagPolling();
 
-	function togglePin(tileId: string): void {
-		if (pinnedTileIds.includes(tileId)) {
-			pinnedTileIds = pinnedTileIds.filter((id) => id !== tileId);
-			return;
-		}
-		if (pinnedTileIds.length < 2) {
-			pinnedTileIds = [...pinnedTileIds, tileId];
-			return;
-		}
-		// Future hook: allow explicit pin-slot selection instead of evicting oldest.
-		pinnedTileIds = [pinnedTileIds[1], tileId];
-	}
-
-	function isTilePinned(tileId: string): boolean {
-		return pinnedTileIds.includes(tileId);
-	}
-
 	function isTileSpeaking(tile: RenderTile): boolean {
 		if ($isDeafened) return false;
 		if (tile.isLocal) return $isLocalSpeaking && !$isMuted;
@@ -1297,12 +1231,10 @@
 					/>
 				{:else}
 				<CallParticipantGrid
+					callId={$mediaViewSessionId ?? ''}
 					{orderedTiles}
-					layoutTemplate={layoutResult.template}
-					{pinnedTileIds}
 					isSpeaking={isTileSpeaking}
 					{personOf}
-					onPin={togglePin}
 					{presenterOverlayVisible}
 					{activePresenterOverlayTileId}
 					{presenterOverlayTool}
@@ -1311,7 +1243,6 @@
 					presenterOverlayElementsByTile={presenterOverlayElementsByTile}
 					onPresenterOverlayChange={(tileId, elements) => setPresenterOverlayElements(tileId, elements)}
 					onPresenterOverlayActivate={(tileId) => activatePresenterOverlayTile(tileId)}
-					heroIds={layoutResult.heroIds}
 				/>
 				{/if}
 				{#if isDevBuild && showSpatialDebugOverlay && $isInCall}

@@ -184,6 +184,7 @@ describe('svelte5 reactivity contract — Phase 2-4 calling surfaces (runes)', (
 	const runesDir = join(here, 'components');
 	const runesComponents = [
 		'CallStage.svelte',
+		'CallTiles.svelte',
 		'VoiceView.svelte',
 		'CallsPanel.svelte',
 		'VideoSink.svelte'
