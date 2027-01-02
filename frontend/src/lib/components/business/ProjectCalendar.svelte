@@ -212,8 +212,12 @@
 		const saved = await setDate(card, noonOf(day));
 		if (saved) toast($_('project_calendar.moved', { values: { title: card.title, date: shortDate.format(day) } }), {
 			action: $_('project_detail.undo'),
-			// The card as it is by then: somebody may have changed something else on it meanwhile.
-			onAction: () => void setDate(all.find((item) => item.taskId === card.taskId) ?? saved, before)
+			// The card as it is by then: somebody may have changed something else on it meanwhile. Or its day: that one stays.
+			onAction: () => {
+				const now = all.find((item) => item.taskId === card.taskId) ?? saved;
+				if (now.dueDateMillis === saved.dueDateMillis) void setDate(now, before);
+				else toast($_('project_calendar.move_conflict', { values: { title: card.title } }), { tone: 'error' });
+			}
 		});
 	}
 </script>

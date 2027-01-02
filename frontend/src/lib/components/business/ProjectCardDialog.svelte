@@ -86,7 +86,7 @@
 			decisionQuestion: () => [$_('spb.the_question'), theirs.decisionQuestion],
 			decisionFallback: () => [$_('spb.if_nobody'), theirs.decisionFallback],
 			decisionDeadline: () => [$_('spb.answer_by'), theirs.decisionDeadline],
-			checklist: () => [$_('office.editor.block_checklist'), theirs.checklist.map((item) => item.title).join(' · ')],
+			checklist: () => [$_('office.editor.block_checklist'), theirs.checklist.map((item) => (item.done ? `✓ ${item.title}` : item.title)).join(' · ')],
 			relatedTaskIds: () => [$_('spb.linked'), linked(theirs.relatedTaskIds)],
 			waitsOnTaskIds: () => [$_('pflow.waits_on'), linked(theirs.waitsOnTaskIds)]
 		};

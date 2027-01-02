@@ -142,18 +142,61 @@ export function draftChanged(draft: CardDraft, opened: CardDraft): boolean {
 	return JSON.stringify(draft) !== JSON.stringify(opened);
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A checklist two people changed at once, point by point: a tick of theirs stays next to a new point of mine.
+ * `clash` says that both wrote something else at the same point, or that one took away what the other changed.
+ */
+export function mergeChecklist(opened: ChecklistItem[], mine: ChecklistItem[], theirs: ChecklistItem[]): { list: ChecklistItem[]; clash: boolean } {
+	const by = (list: ChecklistItem[]) => new Map(list.map((item) => [item.id, item]));
+	const [was, here, there] = [by(opened), by(mine), by(theirs)];
+	let clash = false;
+	const merged = (id: string): ChecklistItem[] => {
+		const [old, my, their] = [was.get(id), here.get(id), there.get(id)];
+		if (!my || !their) {
+			const left = my ?? their!;
+			if (!old) return [left]; // new, from one of the two
+			if (same(left, old)) return []; // taken away by the other one
+			clash = true;
+			return [left];
+		}
+		const title = my.title === old?.title ? their.title : my.title;
+		if (title !== their.title && their.title !== old?.title) clash = true;
+		return [{ ...their, title, done: my.done === old?.done ? their.done : my.done }];
+	};
+	// Whoever moved points decides about the order, this person first. What only the other one has goes behind the point it stood behind.
+	const kept = mine.filter((item) => was.has(item.id)).map((item) => item.id);
+	const unmoved = same(kept, opened.filter((item) => here.has(item.id)).map((item) => item.id));
+	const [first, second] = unmoved ? [theirs, mine] : [mine, theirs];
+	const order = first.map((item) => item.id);
+	second.forEach((item, at) => {
+		if (!order.includes(item.id)) order.splice(at ? order.indexOf(second[at - 1].id) + 1 : 0, 0, item.id);
+	});
+	return { list: order.flatMap(merged), clash };
+}
+
+const DECISION = ['needsDecision', 'decisionQuestion', 'decisionFallback', 'decisionDeadline'] as const;
+
 /**
  * Somebody saved the card while it was open here. What only they changed is taken over, what only this
  * person changed stays, and where both changed the same field this person's text stays and `both` names
  * the field, so that saving never takes away something nobody has seen.
  */
 export function mergeCardDraft(opened: CardDraft, draft: CardDraft, theirs: CardDraft): { draft: CardDraft; both: (keyof CardDraft)[] } {
-	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 	const merged = { ...draft } as Record<keyof CardDraft, unknown>, both: (keyof CardDraft)[] = [];
+	// One of the two took the question away and the other one worked on it: those fields mean nothing one by one.
+	const split = draft.needsDecision !== theirs.needsDecision && [draft, theirs].every((one) => DECISION.some((key) => !same(one[key], opened[key])));
+	if (split) both.push('needsDecision');
 	for (const key of Object.keys(theirs) as (keyof CardDraft)[]) {
+		if (split && (DECISION as readonly string[]).includes(key)) continue;
 		if (same(theirs[key], opened[key]) || same(theirs[key], draft[key])) continue;
 		if (same(draft[key], opened[key])) merged[key] = theirs[key];
-		else both.push(key);
+		else if (key === 'checklist') {
+			const { list, clash } = mergeChecklist(opened.checklist, draft.checklist, theirs.checklist);
+			merged.checklist = list;
+			if (clash) both.push(key);
+		} else both.push(key);
 	}
 	return { draft: merged as unknown as CardDraft, both };
 }
