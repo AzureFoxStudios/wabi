@@ -184,14 +184,18 @@ pub(super) async fn judge_review(State(state): State<Arc<AppState>>, auth: AuthU
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Withdraw {
     expected_revision: u64,
+    /// Said when the work was taken over instead of taken back.
+    #[serde(default)]
+    went_in_with: Option<String>,
 }
 
 pub(super) async fn withdraw_review(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, id)): Path<(String, String)>, Json(body): Json<Withdraw>) -> Result<Json<Value>> {
     if auth.is_guest {
         return Err(AppError::Forbidden(JUDGING_OF_PEOPLE.into()));
     }
+    let with = body.went_in_with.map(|with| text(&with, "What it went in with", 200, true)).transpose()?;
     write(state, auth, channel_id, "review_withdrawn", id.clone(), move |state, auth, room| async move {
-        state.wdb.withdraw_project_review(&room, &id, body.expected_revision, auth.user_id as u64, auth.is_bot).await.map_err(write_error)
+        state.wdb.withdraw_project_review(&room, &id, body.expected_revision, with, auth.user_id as u64, auth.is_bot).await.map_err(write_error)
     })
     .await
 }

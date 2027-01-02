@@ -32,6 +32,7 @@
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { stampInitial } from './userPopoutModel';
 	import Icon from './ui/Icon.svelte';
 	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
 
@@ -88,7 +89,7 @@
 		return {
 			userId: member.userId,
 			name,
-			initial: (name.trim().charAt(0) || '?').toUpperCase(),
+			initial: stampInitial(name),
 			picture: member.profilePicture ? mediaUrl(member.profilePicture) : null,
 			ink: $inkFor(memberColors.get(member.userId)),
 			speaking: Boolean(member.isSpeaking) || $speakingUsers.has(member.userId)
@@ -167,7 +168,7 @@
 							aria-valuetext={silenced ? $_('cp.silenced_value', { values: { volume: session.volume } }) : `${session.volume}%`}
 						/>
 						<span class="calls-row__level" aria-hidden="true">{silenced ? $_('audio_settings.off') : `${session.volume}%`}</span>
-						<button type="button" class="w-btn w-btn--danger w-btn--sm" aria-label={`${t('calls.leave')} ${room}`} onclick={() => leaveCall(session, room)}>
+						<button type="button" class="w-btn w-btn--danger w-btn--sm" data-leaves={session.id} aria-label={`${t('calls.leave')} ${room}`} onclick={() => leaveCall(session, room)}>
 							{t('calls.leave')}
 						</button>
 					</div>

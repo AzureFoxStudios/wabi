@@ -92,7 +92,7 @@ test('a page being edited is not replaced, and saving still finds out it was out
 		return json({}, sent.expectedUpdatedAtMicros === pages[0].updatedAtMicros ? 200 : 409);
 	};
 	const shown = get(w.wikiPagesStore)[0];
-	expect(await w.updateWikiPage('wiki', 'soil', { expectedUpdatedAtMicros: shown.updatedAtMicros, body: 'Mine' })).toBeNull();
+	expect(await w.updateWikiPage('wiki', 'soil', { expectedUpdatedAtMicros: shown.updatedAtMicros, title: shown.title, body: 'Mine' })).toBeNull();
 	expect(sent.expectedUpdatedAtMicros).toBe(1);
 	expect(get(w.wikiErrorStore)).toContain('Your draft is still here');
 

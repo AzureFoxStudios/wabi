@@ -72,13 +72,11 @@ fn config(root: &Path) -> ServerConfig {
 }
 
 async fn call(app: &Router, method: &str, path: &str, body: &str) -> (StatusCode, Value) {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .header("x-operator-secret", SECRET)
-        .body(Body::from(body.to_string()))
-        .unwrap();
+    let mut request = Request::builder().method(method).uri(path).header("x-operator-secret", SECRET);
+    if !body.is_empty() {
+        request = request.header("content-type", "application/json");
+    }
+    let mut request = request.body(Body::from(body.to_string())).unwrap();
     request
         .extensions_mut()
         .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));

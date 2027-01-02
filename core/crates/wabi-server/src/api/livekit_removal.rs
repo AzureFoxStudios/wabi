@@ -488,7 +488,13 @@ impl LivekitRemovals {
     /// under the read guard, so its time is then clearly before or after this one.
     pub fn credentials_changed(&self, operation: &Operation) {
         if let Some(scope) = scope_for(operation) {
-            self.signed_out(scope, chrono::Utc::now().timestamp());
+            let now = chrono::Utc::now().timestamp();
+            // With sign-ins ended up to a time, whoever came into a call after it stays there.
+            let cutoff_at = match operation {
+                Operation::GlobalFloor { epoch } => now.min(i64::try_from(*epoch).unwrap_or(i64::MAX)),
+                _ => now,
+            };
+            self.signed_out(scope, cutoff_at);
         }
     }
 
@@ -525,8 +531,10 @@ impl LivekitRemovals {
         let mut payloads = Vec::new();
         let mut lost = 0;
         for people in &people {
-            let theirs: Vec<&Device> =
-                devices.iter().filter(|device| people.include(&device.identity)).collect();
+            let theirs: Vec<&Device> = devices
+                .iter()
+                .filter(|device| people.include(&device.identity) && device.handed_out_at <= people.cutoff_at)
+                .collect();
             let (reachable, unreachable) = self.reachable(with_known_rooms(open.clone(), &theirs)).await;
             lost = lost.max(unreachable);
             for (node_id, rooms) in reachable {

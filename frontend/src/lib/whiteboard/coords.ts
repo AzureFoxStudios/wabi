@@ -2,7 +2,7 @@ import type { WhiteboardViewport } from './boardTypes';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement, Point } from './elementTypes';
 import { sortWhiteboardLayers } from './layers';
-import { distToFlowCurve, flowCurveOf, flowCurvePoint, flowLinkLabelHalfWidth, isFlowLink, placeFlowLinks } from './flowMap';
+import { distToFlowCurve, flowCurveOf, flowLabelSpot, flowLinkLabelHalfWidth, isFlowLink, onFlowSign, placeFlowLinks } from './flowMap';
 
 // ---------------------------------------------------------------------------
 // Viewport transforms
@@ -116,20 +116,21 @@ export function hitTestElement(el: BoardElement, px: number, py: number, toleran
 	if (el.type === 'flow-link') {
 		const curve = flowCurveOf(el);
 		if (!curve) return false;
-		const mid = flowCurvePoint(curve, 0.5);
-		if (Math.abs(px - mid.x) <= flowLinkLabelHalfWidth(el) + tolerance && Math.abs(py - mid.y) <= 11 + tolerance) return true;
+		const half = flowLinkLabelHalfWidth(el), words = flowLabelSpot(curve, half);
+		if (half && Math.abs(px - words.x) <= half + tolerance && Math.abs(py - words.y) <= 8 + tolerance) return true;
 		return distToFlowCurve(curve, px, py) <= tolerance;
 	}
 
 	// For shapes with fill, test their box
 	const bbox = boxOf(el), angle = angleOf(el);
 	if (angle) ({ x: px, y: py } = turned({ x: px, y: py }, middleOf(bbox), -angle));
-	const pad = tolerance;
+	// The name of a flow part stands partly outside its box, and it is as good to press as the sign.
+	const pad = tolerance, high = pad + (el.type === 'flow-node' ? 14 : 0);
 	return (
 		px >= bbox.x - pad &&
 		px <= bbox.x + bbox.width + pad &&
-		py >= bbox.y - pad &&
-		py <= bbox.y + bbox.height + pad
+		py >= bbox.y - high &&
+		py <= bbox.y + bbox.height + high
 	);
 }
 
@@ -143,8 +144,10 @@ export function pickElement(
 	let best: BoardElement | null = null;
 	let bestLayer = -1, bestZ = -Infinity;
 	const sorted = sortWhiteboardLayers(layers);
+	const onSign = onFlowSign(elements, px, py);
 	for (const el of placeFlowLinks(elements)) {
-		if (el.locked) continue;
+		// From far away the ends of a link reach over the signs it joins, and nobody could get hold of those.
+		if (el.locked || (onSign && isFlowLink(el))) continue;
 		const at = sorted.findIndex((candidate) => candidate.id === el.layerId), layer = sorted[at];
 		if (layer && (layer.visible === false || layer.lockPosition || layer.lockPixels || layer.locked)) continue;
 		// What lies on top is what one sees there: first the layer counts, then the place in it.

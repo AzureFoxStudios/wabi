@@ -187,9 +187,8 @@ export function callStateWord(view: CallStateView, t?: CallCopy): string {
 	return view.labelKey && t ? t(view.labelKey) : view.label;
 }
 
-function roomsWord(count: number, t: CallCopy): string {
-	return t(count === 1 ? 'calls.summary_rooms_one' : 'calls.summary_rooms_many', { count });
-}
+const counted = (count: number, one: string, many: string, t: CallCopy): string => t(count === 1 ? one : many, { count });
+const roomsWord = (count: number, t: CallCopy): string => counted(count, 'calls.summary_rooms_one', 'calls.summary_rooms_many', t);
 
 /** The calls your mic goes to (not the ones that lost their connection). */
 export function micSessions<T extends Pick<CallSession, 'focus' | 'direction' | 'lifecycle'>>(
@@ -223,17 +222,17 @@ export function callsSummary(
 	const calls = sessions.length - rooms;
 	const parts: string[] = [];
 	if (rooms > 0) {
-		parts.push(opts.roomCount > rooms ? `In ${rooms} of ${opts.roomCount} rooms` : rooms === 1 ? 'In 1 room' : `In ${rooms} rooms`);
+		parts.push(opts.roomCount > rooms ? opts.t('calls.summary_in_of', { rooms, count: opts.roomCount }) : counted(rooms, 'calls.summary_in_one', 'calls.summary_in_many', opts.t));
 	}
-	if (calls > 0) parts.push(calls === 1 ? '1 call' : `${calls} calls`);
+	if (calls > 0) parts.push(counted(calls, 'calls.summary_calls_one', 'calls.summary_calls_many', opts.t));
 	const mic = micSessions(sessions, opts.audio);
 	if (mic.length > 1) {
-		parts.push(mic.every((session) => session.kind === 'channel') ? `mic in all ${mic.length} rooms` : `mic in all ${mic.length} calls`);
+		parts.push(opts.t(mic.every((session) => session.kind === 'channel') ? 'calls.summary_mic_all_rooms' : 'calls.summary_mic_all_calls', { count: mic.length }));
 	} else if (mic.length === 1) {
 		const [only] = mic;
-		parts.push(only.kind === 'direct' ? `mic in the call with ${opts.nameOf(only)}` : opts.t('calls.summary_mic_in', { room: opts.nameOf(only) }));
+		parts.push(only.kind === 'direct' ? opts.t('calls.summary_mic_with', { name: opts.nameOf(only) }) : opts.t('calls.summary_mic_in', { room: opts.nameOf(only) }));
 	} else {
-		parts.push('listening only');
+		parts.push(opts.t('calls.summary_listening_only'));
 	}
 	return parts.join(' · ');
 }
@@ -259,22 +258,22 @@ export function voiceStatusLine(sessions: readonly CallSession[], opts: CallAudi
 	const mic = micSessions(rooms, opts);
 	const named = (mic.length === 1 ? mic[0] : null) ?? rooms.find((room) => room.focus === 'focused') ?? byJoin[0];
 	const pending = rooms.some((room) => room.lifecycle === 'joining' || room.lifecycle === 'reconnecting');
-	if (pending) return { session: named, line: 'Connecting…', pending };
-	if (rooms.some((room) => room.lifecycle === 'failed')) return { session: named, line: 'Connection trouble', pending };
+	if (pending) return { session: named, line: opts.t('connection_badge.connecting'), pending };
+	if (rooms.some((room) => room.lifecycle === 'failed')) return { session: named, line: opts.t('calls.trouble'), pending };
 	if (mic.length > 1) {
-		return { session: named, line: opts.micMuted ? 'Muted · mic in all rooms I hear' : 'Mic in all rooms I hear', pending };
+		return { session: named, line: opts.t(opts.micMuted ? 'calls.muted_mic_everywhere' : 'calls.mic_everywhere'), pending };
 	}
 	if (mic.length === 0) {
 		const heard = rooms.filter((room) => !sessionSilenced(room)).length;
 		if (opts.deafened || heard === 0) {
-			const head = opts.deafened ? 'Deafened' : opts.t('calls.silent');
+			const head = opts.t(opts.deafened ? 'calls.deafened' : 'calls.silent');
 			return { session: named, line: rooms.length > 1 ? `${head} · ${roomsWord(rooms.length, opts.t)}` : head, pending };
 		}
 		// Count only the rooms you hear, as the mic-room line does; silenced rooms are named apart.
 		const silent = rooms.length - heard;
 		let line = opts.t('sidebar.listening');
 		if (rooms.length > 1) line += ` · ${roomsWord(heard, opts.t)}`;
-		if (silent > 0) line += ` · ${silent} silent`;
+		if (silent > 0) line += ` · ${opts.t('calls.silent_count', { count: silent })}`;
 		return { session: named, line, pending };
 	}
 	const head = opts.micMuted ? opts.t('calls.muted') : opts.t('sidebar.mic_here');
@@ -283,9 +282,9 @@ export function voiceStatusLine(sessions: readonly CallSession[], opts: CallAudi
 	// "listening to N more" counts only the rooms you hear: a silenced room is not listened to.
 	const heard = opts.deafened ? 0 : others.filter((room) => !sessionSilenced(room)).length;
 	let tail: string;
-	if (opts.deafened) tail = others.length === 1 ? '1 more room' : `${others.length} more rooms`;
+	if (opts.deafened) tail = counted(others.length, 'calls.more_rooms_one', 'calls.more_rooms_many', opts.t);
 	else if (heard > 0) tail = opts.t('sidebar.listening_more', { count: heard });
-	else tail = others.length === 1 ? '1 silent room' : `${others.length} silent rooms`;
+	else tail = counted(others.length, 'calls.silent_rooms_one', 'calls.silent_rooms_many', opts.t);
 	return { session: named, line: `${head} · ${tail}`, pending };
 }
 

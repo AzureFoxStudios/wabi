@@ -30,8 +30,10 @@
 
   // Start camera
   let starting = false;
+  /** The room was left with this open. `isOpen` keeps saying yes then. */
+  let gone = false;
   async function startCamera() {
-    if (starting || stream) return;
+    if (starting || stream || gone) return;
     starting = true;
     try {
       error = null;
@@ -45,7 +47,7 @@
         }
       });
       // Closed while the browser was still asking: the camera goes straight back off.
-      if (!isOpen) {
+      if (!isOpen || gone) {
         stopCamera();
         return;
       }
@@ -184,7 +186,7 @@
     }, 100);
   }
 
-  onDestroy(cleanup);
+  onDestroy(() => { gone = true; cleanup(); });
 </script>
 
 <svelte:window on:keydown={handleKeydown} />

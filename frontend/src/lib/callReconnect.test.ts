@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureWebSocket, ME, connect, letGo, liveTracks, lose, pass, reconnect, settle, signIn, speak, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
 const { callSessionManager } = await import('./callSessionManager');
 const { callOfflineNotice } = await import('./callingStateStores');
 const { callSocketInitialized } = await import('./callSocketLifecycle');
+const { leaveVoiceChannel } = await import('./socket');
 
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(async () => {
 	calling.cleanupAllConnections();
 	await disconnectWabidbCall();
+	signIn();
 	await reconnect(); // takes what a test has left to be said
 	FixturePeer.all = [];
 	jest.useRealTimers();
@@ -61,16 +63,49 @@ describe('the caller gives up', () => {
 		expect(socket.sent.map(([event]) => event).filter(event => /call-(initiate|cancel|end)/.test(event))).toEqual(['call-cancel', 'call-end', 'call-initiate']);
 	});
 
-	test('another server hears nothing of it, and nobody hears it much later', async () => {
-		for (const [minutes, uri] of [[0, 'https://two.example'], [2, undefined]] as const) {
+	test('another server hears nothing of it, nor does anybody from the next person on this page, or much later', async () => {
+		for (const [minutes, account, server] of [[0, ME, 'https://two.example'], [0, 2], [2]] as const) {
 			const before = connect();
 			await ring(before);
 			lose(before);
 			calling.cancelOutgoingCall(before as never);
 			await pass(minutes * 60);
-			expect((await reconnect(uri)).all('call-cancel')).toEqual([]);
+			signIn(account, server);
+			expect((await reconnect(server)).all('call-cancel')).toEqual([]);
+			signIn();
 			await reconnect(); // whatever is left of it goes here
 		}
+	});
+});
+
+describe('the app has let go of a dead connection, and has not made the next one yet', () => {
+	const here = () => [get(calling.isInCall), liveTracks('audio'), callSessionManager.list()], nothing = [false, 0, []];
+
+	test('whoever hangs up is out at once, and the other side hears it with the next connection', async () => {
+		const before = connect();
+		await calling.answerCall(before as never, 'user-2', false, { localDisplayName: 'Me' });
+		letGo(before);
+		calling.endCall(null);
+		expect(here()).toEqual(nothing);
+		expect((await reconnect()).all('call-end')).toEqual([{ participants: ['user-2'] }]);
+	});
+
+	test('the same for whoever gives up', async () => {
+		const before = connect();
+		await ring(before);
+		letGo(before);
+		calling.cancelOutgoingCall(null);
+		expect([get(calling.outgoingCall), here()]).toEqual([null, nothing]);
+		expect((await reconnect()).all('call-cancel')).toEqual([{ targetUserId: 'user-2' }]);
+	});
+
+	test('whoever leaves a voice room is out of it, and the next connection does not bring them back', async () => {
+		const before = connect();
+		await calling.joinVoiceChannel(before as never, 'room');
+		letGo(before);
+		await leaveVoiceChannel('room');
+		expect(here()).toEqual(nothing);
+		expect((await reconnect()).all('voice-channel-join')).toEqual([]);
 	});
 });
 

@@ -59,9 +59,9 @@ pub struct ComposedIndexCache {
     pub policy: serde_json::Value,
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
-    pub body: Vec<u8>,
+    pub body: String,
     /// The page of `/` where the community has an address of its own: the same without a name on it.
-    pub opening: Option<Vec<u8>>,
+    pub opening: Option<String>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -245,6 +245,14 @@ pub struct AppState {
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
     pub document_budget: crate::writing_limits::WritingBudget,
+    pub whole_document_budget: crate::writing_limits::WritingBudget,
+    pub taking_back_budget: crate::writing_limits::WritingBudget,
+    pub settings_budget: crate::writing_limits::WritingBudget,
+    pub signal_budget: crate::writing_limits::WritingBudget,
+    pub message_budget: crate::writing_limits::WritingBudget,
+    pub key_budget: crate::writing_limits::WritingBudget,
+    pub unsent_answers: crate::unsent_answers::UnsentAnswers,
+    pub live_accounts: crate::live_accounts::LiveAccounts,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -903,8 +911,16 @@ impl AppState {
             owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
-            writing_budget: Default::default(),
-            document_budget: Default::default(),
+            writing_budget: crate::writing_limits::WritingBudget::named("writing in an hour"),
+            document_budget: crate::writing_limits::WritingBudget::named("shared files in an hour"),
+            whole_document_budget: crate::writing_limits::WritingBudget::named("shared files stored whole in an hour"),
+            taking_back_budget: crate::writing_limits::WritingBudget::named("taking back access to shared files in an hour"),
+            settings_budget: crate::writing_limits::WritingBudget::named("settings and profile in an hour"),
+            signal_budget: crate::writing_limits::WritingBudget::named("signals in calls in an hour"),
+            message_budget: crate::writing_limits::WritingBudget::named("messages and keys in an hour"),
+            key_budget: crate::writing_limits::WritingBudget::named("new keys in an hour"),
+            unsent_answers: Default::default(),
+            live_accounts: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
@@ -1738,6 +1754,14 @@ impl AppState {
 
     pub async fn revoke_all_tokens(&self) -> wabidb::error::Result<()> {
         self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
+    }
+
+    /// End what was signed in before this moment (unix seconds) and nothing else. Does not go
+    /// past the accounts' own cutoffs as the one above does: those would take newer sign-ins along.
+    pub async fn revoke_tokens_before(&self, before: u64) -> wabidb::error::Result<()> {
+        use wabidb::projections::auth_revocations::Operation;
+        // An earlier sign-out that reaches further stays as it is.
+        self.update_revocations(move |guard| (before > guard.epoch).then_some(Operation::GlobalFloor { epoch: before })).await
     }
 
     /// `is_token_revoked` for the whole of a session, refresh or step-up token,

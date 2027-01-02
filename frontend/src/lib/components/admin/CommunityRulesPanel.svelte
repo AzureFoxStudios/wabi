@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onMount } from 'svelte';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 
@@ -55,7 +56,7 @@
 	onMount(() => { void refresh(); });
 </script>
 
-<details class="sc-panel rules-editor" open={startOpen}>
+<details class="sc-panel rules-editor" use:opensWhen={startOpen}>
 	<summary><strong>{$_('crp.title')}</strong><span>{$_('crp.summary_hint')}</span></summary>
 	{#if error}<p class="sc-error" role="alert">{error}</p>{/if}
 	{#if loading}<p>{$_('crp.loading')}</p>{:else if published === null}<div class="actions"><button type="button" class="w-btn w-btn--sm" onclick={refresh}>{$_('common.retry')}</button></div>{:else}
