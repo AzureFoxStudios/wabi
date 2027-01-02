@@ -7,10 +7,10 @@ import { waitForAppShell } from './smoke-shell.mjs';
 
 const PASSWORD = 'Disposable-Pictures-2026!';
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `name` starts the names of its screenshots. */
-export async function pictureRooms(chromium, name) {
+/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `name` starts the names of its screenshots, and `args` are for the browser. */
+export async function pictureRooms(chromium, name, args = []) {
 	const { origin, stop } = await emptyServer();
-	const browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
+	const browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH, args });
 	const errors = [], refused = [];
 	const folder = process.env.WABI_SMOKE_SCREENSHOTS;
 	if (folder) await mkdir(folder, { recursive: true });

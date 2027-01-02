@@ -312,6 +312,36 @@ try {
 		await follow(false);
 	});
 
+	await step('an unread number on another server\'s picture goes up', async () => {
+		const follow = (on) => runInPage(first, async ({ origin, roomId, on }) => {
+			const { followChannel, unfollowChannel } = await import('/src/lib/following.ts');
+			(on ? followChannel : unfollowChannel)(roomId, origin);
+		}, { origin: attic.origin, roomId: attic.roomId, on });
+		await follow(true);
+		await first.reload();
+		await sees(first, harbour);
+		const pill = first.locator('.server-pill[aria-label^="Attic"]');
+		await pill.waitFor();
+		// The first poll only takes the last words; a later one counts what is new.
+		await until('the followed channel on Attic', async () => first.evaluate(async ({ origin, roomId }) => {
+			let all = [];
+			(await import('/src/lib/followingSnapshots.ts')).followedChannelSnapshots.subscribe((now) => { all = now; })();
+			return all.some((one) => one.serverUrl === origin && one.channelId === roomId && one.lastMessageId);
+		}, { origin: attic.origin, roomId: attic.roomId }), 90_000);
+		const before = await pill.getAttribute('aria-label');
+		// The window is signed in on Attic as its owner: a message of that owner would not count as unread.
+		const peer = await attic.api.register('boxes_friend');
+		assert.equal((await attic.api(`/channels/${attic.roomId}/join`, { token: peer.token, body: {} })).status, 200);
+		const { status } = await attic.api('/messages', { token: peer.token, body: { channel_id: attic.roomId, content: 'unread on the other server' } });
+		assert.ok(status < 300, `the message was written: ${status}`);
+		// Followed channels on another server are asked about every 45 seconds.
+		await until('the unread number on Attic', async () => {
+			const label = await pill.getAttribute('aria-label');
+			return Boolean(label && /unread/.test(label) && label !== before);
+		}, 90_000);
+		await follow(false);
+	});
+
 	await step('a new window starts where somebody last was', async () => {
 		const third = await windowOn(attic);
 		await third.close();

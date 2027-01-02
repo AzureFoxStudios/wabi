@@ -6,7 +6,7 @@ import { guessGalleryMediaKind } from './galleryFilter';
  */
 type Named = { attachmentName: string; attachmentMime: string | null };
 
-const END = /\.[a-z0-9]{2,5}$/i;
+const END = /\.[a-z0-9]{2,8}$/i;
 /** Only an end that says what the file really is: a picture somebody calls "Poster.pdf" has none. */
 const endOf = (work: Named) => {
 	const said = guessGalleryMediaKind(null, work.attachmentName);

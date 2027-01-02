@@ -5,11 +5,10 @@ import { getAuthToken } from '$lib/authSession';
 import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { isFailedModuleLoad } from '$lib/failedScreenLoad';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
-import { installOutsideLinks } from '$lib/outsideLinks';
 import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
 import { noServerYet } from '$lib/serverUrl';
 import { installTunnelDoor } from '$lib/tunnelDoor';
-import { installShowcaseBoundary } from '$lib/showcase/boundary';
+import { isShowcaseMode } from '$lib/showcase/mode';
 
 // The start screen does not wait for the app's stylesheets (src/app.html), so everything behind it has to.
 export const init: ClientInit = async () => {
@@ -22,18 +21,20 @@ export const handleError: HandleClientError = ({ error }) => {
 	if (isFailedModuleLoad(error) && window.__wabiLostFile?.()) return new Promise<never>(() => {});
 };
 
+// What only the desktop app, the Android app or the showcase needs is loaded there and nowhere else: this file
+// comes with every page, an invitation on one bar of signal too.
 // SvelteKit awaits native remember-me credentials before session bootstrap.
 async function begin(): Promise<void> {
 	window.dispatchEvent(new CustomEvent('wabi:boot-gate', { detail: { gate: 'shell' } }));
-	installShowcaseBoundary();
+	if (isShowcaseMode()) (await import('$lib/showcase/boundary')).installShowcaseBoundary();
 	if (isDesktopTauri()) {
-		installOutsideLinks();
+		(await import('$lib/outsideLinks')).installOutsideLinks();
 		// First of all requests: over private access none gets through without the key.
 		const { invoke } = await import('@tauri-apps/api/core');
 		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow());
 	} else if (getTauriPlatform() === 'android') {
 		// Its window lets no other site in (own_page.rs): a link there would do nothing.
-		installOutsideLinks();
+		(await import('$lib/outsideLinks')).installOutsideLinks();
 	}
 	if (isDetachedWindow()) {
 		// A window opened from the main one borrows its session (detachedSession.ts); never read or renew it here.

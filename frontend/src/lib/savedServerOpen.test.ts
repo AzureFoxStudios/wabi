@@ -3,7 +3,7 @@ import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 // The real module pulls in the whole add-on registry; only its two metadata reads matter here.
-mock.module('./api', () => ({ getPublicFrontendAppMetadata: async () => null, getLaunchPageConfigFrom: async () => null }));
+mock.module('./api/config', () => ({ getPublicFrontendAppMetadata: async () => null, getLaunchPageConfigFrom: async () => null }));
 let pathname = '/';
 const went: string[] = [];
 const storage = new Map<string, string>();

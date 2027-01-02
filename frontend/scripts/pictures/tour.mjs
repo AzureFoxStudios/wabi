@@ -165,8 +165,9 @@ try {
 			if (theme) await context.addInitScript((theme) => localStorage.setItem('wabi-theme', JSON.stringify({ theme_id: theme, custom_theme: null })), theme);
 			try {
 				const page = patient(await app.tab(context, person, options));
+				// Not for a guest: loading the page again ends their visit.
 				const again = async () => { await page.goto(address); await page.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 }); await settle(page, { say: () => {} }); };
-				await walk({ page, open: screensOf(page, world, who), stop: stopsOf(size, page, again), phone: size === 'phone', world, address });
+				await walk({ page, open: screensOf(page, world, who), stop: stopsOf(size, page, options.guest ? undefined : again), phone: size === 'phone', world, address });
 			} finally { await context.close(); }
 		};
 		for (const size of Object.keys(SIZES)) {
