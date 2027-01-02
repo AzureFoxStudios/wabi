@@ -116,8 +116,15 @@ try {
 	});
 	await check('it is still there after a reload, and nothing covers it', async () => {
 		await page.reload();
+		await page.evaluate(() => {
+			window.__under = 0;
+			const look = () => { const [strip, middle] = ['.rail', '.main-content'].map((one) => document.querySelector(one)?.getBoundingClientRect()); if (strip && middle) window.__under = Math.max(window.__under, middle.right - strip.left); requestAnimationFrame(look); };
+			look();
+		});
 		const seen = await railDuring(page, async () => { await waitForAppShell(page); await page.locator('.server-rail').waitFor(); });
 		assert.deepEqual(seen.filter((left) => left !== -1), [WIDTH - 84], 'it starts on its side');
+		const under = await page.evaluate(() => window.__under);
+		assert.ok(under <= 1, `the page never lies under the strip while it starts: ${under}`);
 		const at = await frame(page);
 		assert.ok(near(at.rail.right, WIDTH) && near(at.strip.right, at.rail.left) && near(at.page.right, at.edge), JSON.stringify(at));
 		assert.ok(await free(page), 'nothing covers it');

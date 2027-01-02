@@ -81,14 +81,21 @@
 	order: 5;
 }
 /* On the side of the stubs it still keeps the very edge of the window, whatever opens beside it: the strip and its
-   panel stand inside it, and the row (.rail-on) leaves room for all three. */
+   panel stand inside it. Its place in the row stays, empty: so the page makes room at once, and doesn't glide there
+   under the strip as it does for a panel (.rail-on). */
 .app-container.servers-outside .server-rail-container {
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: 0;
+	position: static;
+	width: var(--w-servers-left, 0px);
 }
 .app-container.servers-outside.servers-right .server-rail-container {
+	width: var(--w-servers-right, 0px);
+}
+.app-container.servers-outside .server-rail-container .server-rail {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+.app-container.servers-outside.servers-right .server-rail-container .server-rail {
 	right: 0;
 	left: auto;
 }
@@ -128,13 +135,13 @@
    companion makes room beside the stage (no overlap); a peek floats over it. MainLayout sets
    --w-dock-w on .app-container from dockClamp.ts, so a pin never leaves the stage under 600px. */
 .app-container.rail-on {
-	padding-right: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px) + var(--w-servers-right, 0px));
+	padding-right: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px));
 	box-sizing: border-box;
 	transition: padding var(--w-dur-3) var(--w-ease);
 }
 .app-container.rail-on.rail-left {
 	padding-right: 0;
-	padding-left: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px) + var(--w-servers-left, 0px));
+	padding-left: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px));
 }
 .app-container.resizing.rail-on { transition: none; }
 
