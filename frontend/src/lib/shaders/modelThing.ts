@@ -4,8 +4,8 @@ import { loadObjLoader, loadStlLoader, loadThree, readGltf } from '$lib/threeEng
 import type { Trouble } from './plan';
 import { cross, type Mesh } from './things';
 
-/** More than this is no fun to wait for, and too much for a small graphics card. */
-const MOST_BYTES = 100e6, MOST_CORNERS = 1_500_000;
+/** More than this is no fun to wait for, and too much for a small graphics card. Half a million corners hold the page for about a second. */
+const MOST_BYTES = 100e6, MOST_CORNERS = 600_000;
 
 export class NoModel extends Error {
 	constructor(readonly why: Trouble['why']) { super(why); }
