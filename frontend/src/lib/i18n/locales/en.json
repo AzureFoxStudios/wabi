@@ -12319,6 +12319,9 @@
     "unconfirmed_gone": "One of your messages may not have arrived.",
     "edit_not_saved_in": "Your edit in {room} was not saved. {reason}",
     "edit_discarded": "Edit discarded.",
+    "poll_locked": "People have already voted, so only the question and the end can change.",
+    "poll_gone": "This message isn't here any more, so nothing was saved.",
+    "poll_votes_there": "People already put numbers under this message, so it can't become a poll.",
     "not_deleted": "The message was not deleted. {reason}",
     "why_access_denied": "You can't write in this room.",
     "why_authentication_required": "You are signed out. Sign in, then try again.",
@@ -13973,7 +13976,6 @@
     "ends_on": "Ends {when}",
     "who_sees": "Everybody sees who voted for what.",
     "need_answers": "A poll needs a question and at least two answers.",
-    "locked": "People have already voted, so only the question and the end can change.",
     "send": "Send poll",
     "end_now": "End now",
     "show_results": "Show results",
@@ -13992,8 +13994,6 @@
     "filter_broke": "Your word filter takes out too much, so this is no poll any more. Change the words.",
     "over": "This poll has ended, so your vote doesn't count.",
     "waits": "Your vote goes out when you're connected again.",
-    "gone": "This message isn't here any more, so nothing was saved.",
-    "votes_there": "People already put numbers under this message, so it can't become a poll.",
     "vote_failed": "Your vote didn't go out. Try again."
   },
   "first_steps": {

@@ -46,6 +46,7 @@ test('without its message, as in the Reader, it tells nothing about votes and ta
 test('nobody votes without the right to, in a second poll of a message, or after the end', () => {
 	channelMessages.set({ hall: [asked()] });
 	expect(pressed(card())).toHaveLength(2);
+	expect(card()).toContain(en.poll.who_sees);
 	expect(pressed(card({ canVote: false }))).toEqual([]);
 	expect(card({ canVote: false })).toContain(en.poll.voted_one);
 	expect(pressed(card({ first: false }))).toEqual([]);

@@ -737,7 +737,7 @@ test('once somebody has voted, no editor changes the answers of a poll', async (
 	const line = await openPage([mine('m1', DINNER, { reactions: VOTED })]);
 	for (const next of [DINNER.replace('Soup\n- Bread', 'Bread\n- Soup'), DINNER.replace('- Bread', '- Bread\n- Cake'), DINNER.replace('one answer', 'several answers'), 'Never mind']) {
 		expect(await editMessage('hall', 'm1', next)).toBe(false);
-		expect(told()).toEqual([en.poll.locked]);
+		expect(told()).toEqual([en.delivery.poll_locked]);
 		toasts.clear();
 	}
 	expect([edits(line), row('m1')?.text]).toEqual([[], DINNER]);
@@ -751,7 +751,7 @@ test('without a vote the answers may change, and numbers that people put there b
 	const line = await openPage([mine('m1', DINNER, { reactions: { '1F44D': ['user-9'] } }), mine('m2', 'Soup?', { reactions: VOTED })]);
 	expect(await editMessage('hall', 'm1', DINNER.replace('Soup', 'Stew'))).toBe(true);
 	expect(await editMessage('hall', 'm2', DINNER)).toBe(false);
-	expect(told()).toEqual([en.poll.votes_there]);
+	expect(told()).toEqual([en.delivery.poll_votes_there]);
 	expect(edits(line)).toHaveLength(1);
 });
 

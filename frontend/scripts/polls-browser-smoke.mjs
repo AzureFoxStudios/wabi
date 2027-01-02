@@ -13,6 +13,7 @@ import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { personOnline } from './history-pages.mjs';
+import { waitForState } from './office-state-wait.mjs';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
 
 const shots = process.env.WABI_E2E_SHOTS ?? await mkdtemp(`${tmpdir()}/wabi-polls-shots-`);
@@ -235,7 +236,7 @@ await part('the form makes a poll, /poll keeps the question, and the author can 
 	const answers = page.locator('.poll-form input.w-field');
 	await answers.nth(1).fill('Mira');
 	await answers.nth(2).fill('Jonas');
-	await page.screenshot({ path: `${shots}/form.jpg`, type: 'jpeg', quality: 70 });
+	await page.screenshot({ path: `${shots}/form.jpg`, type: 'jpeg', quality: 70, animations: 'disabled' });
 	await page.getByRole('button', { name: 'Send poll' }).click();
 	const cake = page.locator('.poll').filter({ hasText: 'Who brings the cake?' });
 	await cake.waitFor();
@@ -353,7 +354,7 @@ const scrollUpTo = async (who, locator) => {
 	await locator.first().scrollIntoViewIfNeeded();
 };
 const menuOf = async (who, text, item) => {
-	await messageOf(who, text).getByText(text).first().click({ button: 'right' });
+	await messageOf(who, text).getByText(text).filter({ visible: true }).first().click({ button: 'right' });
 	await who.getByRole('menuitem', { name: item, exact: true }).click();
 };
 const toast = (who, text) => who.getByText(text).first().waitFor();
@@ -426,7 +427,7 @@ await part('a vote without a line waits on the card, and goes out once', async (
 	await poll.waitFor();
 	await page.context().setOffline(true);
 	await page.evaluate(async () => (await import('/src/lib/socketConnection.ts')).getSocket()?.io.engine.close());
-	await page.waitForFunction(async () => { let on; (await import('/src/lib/socketConnectionState.ts')).connected.subscribe((now) => { on = now; })(); return !on; });
+	await waitForState(page, async () => { let on; (await import('/src/lib/socketConnectionState.ts')).connected.subscribe((now) => { on = now; })(); return !on; });
 	await pressAtOnce(poll, ['Salad', 'Pie']);
 	await poll.getByText("Your vote goes out when you're connected again.").waitFor();
 	assert.deepEqual(await picked(poll), ['Pie']);
@@ -458,7 +459,7 @@ await part('the answers lock while the form is open, as soon as somebody votes',
 	await otherPage.locator('.poll-form').getByText('People have already voted').waitFor();
 	assert.deepEqual([await fields.nth(1).inputValue(), await fields.nth(1).isDisabled()], ['Fiddle', true]);
 	await fields.nth(0).fill('Which music tonight?');
-	await otherPage.screenshot({ path: `${shots}/form-locked.jpg`, type: 'jpeg', quality: 70 });
+	await otherPage.screenshot({ path: `${shots}/form-locked.jpg`, type: 'jpeg', quality: 70, animations: 'disabled' });
 	await otherPage.getByRole('button', { name: 'Save' }).click();
 	const after = pollBy(otherPage, 'Which music tonight?');
 	await after.waitFor();
@@ -521,7 +522,7 @@ await part('cancelled and opened again, the form has the question and the answer
 await part('a forwarded poll is a quote without votes', async () => {
 	await menuOf(page, 'Say today:', 'Forward');
 	const dialog = page.getByRole('dialog', { name: 'Forward message' });
-	await dialog.locator('.row').filter({ hasText: 'garden' }).click();
+	await dialog.locator('.row').filter({ hasText: /garden(?!er)/ }).click();
 	await dialog.getByRole('button', { name: 'Forward', exact: true }).click();
 	await dialog.waitFor({ state: 'detached' });
 	await go(page, chat);
@@ -541,6 +542,7 @@ await part('a post in an announcement room shows its poll below what it opens wi
 	await page.locator('.post').screenshot({ path: `${shots}/announcement.jpg`, type: 'jpeg', quality: 70 });
 	await page.locator('.post').getByRole('button', { name: /Read it all/ }).click();
 	const inReader = page.locator('.reader-document-body .poll').filter({ hasText: 'Who brings the cart?' });
+	await page.locator('.reader-document-body .poll-place').first().scrollIntoViewIfNeeded();
 	await inReader.waitFor();
 	assert.doesNotMatch(await inReader.innerText(), /voted|Show results/);
 	await page.screenshot({ path: `${shots}/reader.jpg`, type: 'jpeg', quality: 70 });
@@ -662,6 +664,15 @@ await part('phone width', async () => {
 	const box = await card().boundingBox();
 	assert(box && box.width <= 320, `card is ${box?.width} wide`);
 	assert(box.y >= 0, `card top is ${box.y}`);
+});
+await part('the form fits a phone', async () => {
+	await page.evaluate((id) => { void import('/src/lib/polls/make.ts').then(({ openPollMaker }) => openPollMaker({ channelId: id })); }, chat);
+	const form = page.locator('.poll-form');
+	await form.waitFor();
+	await page.screenshot({ path: `${shots}/form-phone.jpg`, type: 'jpeg', quality: 70, animations: 'disabled' });
+	const edges = await form.evaluate((el) => [...el.querySelectorAll('input, select, button')].map((one) => one.getBoundingClientRect()).flatMap(({ left, right }) => [left, right]));
+	assert(Math.min(...edges) >= 12 && Math.max(...edges) <= 308, `the fields go from ${Math.min(...edges)} to ${Math.max(...edges)}`);
+	await page.getByRole('button', { name: 'Cancel' }).click();
 });
 await part('a long question and long answers fit 320 px, in Thai too', async () => {
 	await api('/api/messages', owner.accessToken, { channel_id: chat, content: '```poll\nคำถามที่ยาวมากสำหรับจอแคบของโทรศัพท์เพื่อดูว่าข้อความไม่ล้นออกไป\n- คำตอบที่ยาวมากเช่นกันและต้องตัดบรรทัดได้โดยไม่ดันหน้าออกด้านข้าง\n- อีกคำตอบหนึ่งที่ยาวพอสมควรเหมือนกัน\n```' });

@@ -15,7 +15,7 @@ export function firstFields(poll: Poll | null, asked: string, kept?: Partial<Pol
 }
 
 /** Why something is no poll, as a word of `poll.`. */
-export type NoPoll = 'need_answers' | 'odd_question' | 'filter_broke' | 'gone';
+export type NoPoll = 'need_answers' | 'odd_question' | 'filter_broke';
 
 /** The poll these fields make. What is not read back as it was typed would stay plain text in the chat. */
 export function pollOf(fields: Pick<PollDraft, 'question' | 'answers' | 'one'>, ends: string | null): Poll | NoPoll {

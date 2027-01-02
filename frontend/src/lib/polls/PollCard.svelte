@@ -88,8 +88,8 @@
 {#if poll && tally}
 	<article class="poll" class:ended class:calm aria-label={poll.question}>
 		<h3 class="poll__question">{poll.question}</h3>
-		<p class="poll__seen">{$_('poll.who_sees')}</p>
-		<p class="poll__hint" id="poll-hint-{messageId}">{groupHint}</p>
+		{#if counts}<div class="poll__seen">{$_('poll.who_sees')}</div>{/if}
+		<div class="poll__hint" id="poll-hint-{messageId}">{groupHint}</div>
 		<div class="poll__answers" role="group" aria-label={poll.question} aria-describedby="poll-hint-{messageId}">
 			{#each poll.answers as answer, index (index)}
 				{@const count = tally.counts[index]}
@@ -131,14 +131,14 @@
 								</span>
 							{/each}
 						</button>
-						{#if namesFor === index}<p class="poll__names">{names(index)}</p>{/if}
+						{#if namesFor === index}<div class="poll__names">{names(index)}</div>{/if}
 					{/if}
 				</div>
 			{/each}
 		</div>
-		{#if wanted && !$connected}<p class="poll__waits" role="status">{$_('poll.waits')}</p>{/if}
+		{#if wanted && !$connected}<div class="poll__waits" role="status">{$_('poll.waits')}</div>{/if}
 		{#if !quoted && live.first && (counts || poll.ends)}
-			<p class="poll__foot">
+			<div class="poll__foot">
 				{#if counts}<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>{/if}
 				{#if counts && !showBars}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (revealed = true)}>{$_('poll.show_results')}</button>{/if}
 				{#if ended}
@@ -149,7 +149,7 @@
 				{#if own && !ended && ready}
 					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={edit}>{$_('poll.change')}</button>
 				{/if}
-			</p>
+			</div>
 		{/if}
 	</article>
 {/if}
@@ -169,11 +169,12 @@
 		font: var(--w-t-title);
 		color: var(--w-text);
 	}
+	/* No <p> in here: in a message the chat's own style for paragraphs would win. */
 	.poll__seen, .poll__hint {
-		margin: 0.2rem 0 0.35rem;
 		color: var(--w-mute);
 		font-size: calc(12px * var(--w-fs));
 	}
+	.poll__hint { margin-bottom: 0.5rem; }
 	.poll__answers { display: grid; gap: 0.4rem; }
 	.poll__row { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 0.45rem; align-items: center; }
 	.poll__choice {
@@ -236,8 +237,7 @@
 		background: color-mix(in srgb, var(--w-text) 16%, var(--w-lift));
 		border: var(--w-bw) solid var(--w-line);
 		color: var(--w-text);
-		font-size: 11px;
-		font-weight: 600;
+		font: 600 11px/1 var(--w-sans, sans-serif);
 		display: grid;
 		place-items: center;
 	}

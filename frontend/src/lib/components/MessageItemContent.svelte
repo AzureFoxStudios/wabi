@@ -339,7 +339,7 @@
 			<MessageEditForm
 				messageId={message.id}
 				{editText}
-				note={pollIn(message.text) && votedOn(message.reactions) ? $_('poll.locked') : ''}
+				note={pollIn(message.text) && votedOn(message.reactions) ? $_('delivery.poll_locked') : ''}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
 			/>

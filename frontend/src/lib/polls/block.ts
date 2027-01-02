@@ -320,7 +320,7 @@ export const votedOn = (reactions: Record<string, string[]> | null | undefined):
 	Object.entries(reactions ?? {}).some(([id, people]) => people.length > 0 && isPollVote(id));
 
 /**
- * Why new words cannot take the place of a message, as a word of `poll.`; null when they can. A vote is only
+ * Why new words cannot take the place of a message, as the end of `delivery.poll_…`; null when they can. A vote is only
  * a number, so once there is one it would count for whatever stands at that number now.
  */
 export function editBreaksPoll(there: { text?: string | null; reactions?: Record<string, string[]> | null } | undefined, next: string): 'locked' | 'votes_there' | 'gone' | null {

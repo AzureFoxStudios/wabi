@@ -291,7 +291,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	if (newText.length > MOST_CHARACTERS && [...newText].length > MOST_CHARACTERS) return no(editRefusalText({ code: 'message_too_long' }));
 	if (!byItself) {
 		const why = editBreaksPoll(findRow(get(channelMessages), channelId, messageId), newText);
-		if (why) return no(get(_)(`poll.${why}`));
+		if (why) return no(get(_)(`delivery.poll_${why}`));
 	}
 	const sameSession = _sameSession();
 	/** The people it is written for, as they are now. */

@@ -93,6 +93,7 @@
 
 	/** Says why not. */
 	const no = (why: NoPoll): void => { error = $_(`poll.${why}`); };
+	const gone = (): void => { error = $_('delivery.poll_gone'); };
 
 	async function send(): Promise<void> {
 		const typed = pollOf({ question, answers, one }, endValue());
@@ -101,13 +102,13 @@
 		error = '';
 		try {
 			const now = editing ? findRow(get(channelMessages), channelId, messageId) : undefined;
-			if (editing && !now) return no('gone');
+			if (editing && !now) return gone();
 			const next = filterPoll(now ? lockedTo(now, typed) : typed, votedOn(now?.reactions), (words) => filterOutgoing(words));
 			if (next === null) return;
 			if (typeof next === 'string') return no(next);
 			if (editing) {
 				const words = changedWords(now, next);
-				if (words === null) return no('gone');
+				if (words === null) return gone();
 				if (!(await editMessage(channelId, messageId, words))) return;
 			} else {
 				const sent = await sendMessage(channelId, asBlock(next), 'text', replyTo ? { replyTo } : {});
@@ -129,7 +130,7 @@
 			const now = findRow(get(channelMessages), channelId, messageId);
 			const current = pollIn(now?.text ?? '');
 			const words = current && changedWords(now, endedNow(current));
-			if (!words) return no('gone');
+			if (!words) return gone();
 			if (await editMessage(channelId, messageId, words)) onclose();
 		} finally {
 			busy = false;
@@ -145,7 +146,7 @@
 	}
 </script>
 
-<BaseModal isOpen title={editing ? $_('poll.change') : $_('poll.new')} onClose={close} size="sm">
+<BaseModal isOpen title={editing ? $_('poll.change') : $_('poll.new')} onClose={close} size="sm" padded>
 	<form class="poll-form" use:holdForm onsubmit={(event) => { event.preventDefault(); void send(); }}>
 		<label class="poll-form__label" for="poll-question">{$_('poll.question')}</label>
 		<input id="poll-question" class="w-field" maxlength={QUESTION_MAX} value={question} oninput={(event) => (question = event.currentTarget.value.slice(0, QUESTION_MAX))} />
@@ -162,7 +163,7 @@
 				onkeydown={(event) => void next(index, event)}
 			/>
 		{/each}
-		{#if locked}<p class="poll-form__why">{$_('poll.locked')}</p>{/if}
+		{#if locked}<p class="poll-form__why">{$_('delivery.poll_locked')}</p>{/if}
 
 		<Segmented
 			label={$_('poll.how_many')}
@@ -196,7 +197,7 @@
 </BaseModal>
 
 <style>
-	.poll-form { display: grid; gap: 0.45rem; min-width: min(22rem, 86vw); }
+	.poll-form { display: grid; gap: 0.45rem; padding-bottom: 20px; }
 	.poll-form__label { margin: 0.25rem 0 0; color: var(--w-mute); font-size: calc(12px * var(--w-fs)); }
 	.poll-form__why { margin: 0.2rem 0 0; color: var(--w-mute); font-size: calc(12px * var(--w-fs)); }
 	.poll-form__error { margin: 0; color: var(--w-danger); }

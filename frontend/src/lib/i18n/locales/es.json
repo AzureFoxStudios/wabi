@@ -12319,6 +12319,9 @@
     "unconfirmed_gone": "Puede que uno de tus mensajes no haya llegado.",
     "edit_not_saved_in": "No se guardó tu cambio en {room}. {reason}",
     "edit_discarded": "Cambio descartado.",
+    "poll_locked": "Ya hay votos, así que solo pueden cambiar la pregunta y el final.",
+    "poll_gone": "Este mensaje ya no está aquí, así que no se guardó nada.",
+    "poll_votes_there": "Ya hay números puestos en este mensaje, así que no puede convertirse en una encuesta.",
     "not_deleted": "No se borró el mensaje. {reason}",
     "why_access_denied": "No puedes escribir en esta sala.",
     "why_authentication_required": "Tu sesión está cerrada. Inicia sesión e inténtalo otra vez.",
@@ -13973,7 +13976,6 @@
     "ends_on": "Termina {when}",
     "who_sees": "Todos ven quién votó qué.",
     "need_answers": "Una encuesta necesita una pregunta y al menos dos respuestas.",
-    "locked": "Ya hay votos, así que solo pueden cambiar la pregunta y el final.",
     "send": "Enviar encuesta",
     "end_now": "Terminar ahora",
     "show_results": "Mostrar resultados",
@@ -13992,8 +13994,6 @@
     "filter_broke": "Tu filtro de palabras quita demasiado y esto ya no es una encuesta. Cambia las palabras.",
     "over": "Esta encuesta ha terminado, así que tu voto no cuenta.",
     "waits": "Tu voto saldrá cuando vuelvas a tener conexión.",
-    "gone": "Este mensaje ya no está aquí, así que no se guardó nada.",
-    "votes_there": "Ya hay números puestos en este mensaje, así que no puede convertirse en una encuesta.",
     "vote_failed": "Tu voto no salió. Inténtalo de nuevo."
   },
   "first_steps": {
