@@ -41,7 +41,6 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/callBackgroundSupport.ts: media session', why: 'It names the call and has no picture.' },
 	{ where: 'lib/components/GlanceHost.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/LinkPreview.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
-	{ where: 'lib/components/map/MapViewportDetails.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/ModelViewportTab.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/SpotifyControlsEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/YouTubeWatchEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
@@ -52,21 +51,24 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/effects/CRTPostProcess.svelte: style property', why: 'It names a filter in the page itself (#); the picture that filter reads is drawn there, as data:.' },
 	{ where: 'lib/effects/importEffect.ts: import', why: 'A file the person picked, as a blob: address.' },
+	{ where: 'lib/components/ServerSwitcherPanel.svelte: page', why: 'In the app an invitation opens on a page of the app itself, in a browser, which has no tunnel, on the page of its own server.' },
+	{ where: 'lib/addons/server-map/map/MapVectorStage.svelte: page', why: 'geo:, for the map app of an Android phone; the desktop app does not offer it.' },
 	{ where: 'lib/desktopHosting.ts: page', why: ownPage },
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },
 	{ where: 'lib/styleNonce.ts: style sheet', why: 'It marks the style elements of the app; it writes no address.' },
 	{ where: 'lib/workspaces/present/files.ts: style sheet', why: 'The print page, with its pictures inside it as data:.' },
 	{ where: 'lib/workspaces/present/sceneExport.ts: style by', why: 'Sizes and colours; its pictures are loaded with an img.' },
+	{ where: 'lib/callRecordingVideo.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/pictureClock.ts: worker', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
-	{ where: 'routes/business/+page.svelte: page', why: ownPage },
-	{ where: 'routes/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
-	{ where: 'routes/opening/+page.svelte: page', why: 'Only in a browser, which has no tunnel: somebody typed where to go.' },
-	{ where: 'routes/personal/+page.svelte: page', why: ownPage },
-	{ where: 'routes/showcase/+page.svelte: page', why: ownPage },
-	{ where: 'routes/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
+	{ where: 'routes/(app)/business/+page.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
+	{ where: 'routes/(app)/opening/+page.svelte: page', why: 'Only in a browser, which has no tunnel: somebody typed where to go.' },
+	{ where: 'routes/(app)/personal/+page.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/showcase/+page.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
 ];
 
 /** The requests of a worker leave without the page, so each worker that loads is named. */
@@ -77,7 +79,7 @@ const WORKERS_THAT_LOAD: Record<string, string> = {
 async function sources(): Promise<[string, string][]> {
 	const all: [string, string][] = [];
 	for await (const path of new Glob('**/*.{ts,js,svelte,html}').scan(SRC)) {
-		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/__|\.d\.ts$/.test(path)) continue;
+		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/\(app\)\/__|\.d\.ts$/.test(path)) continue;
 		const text = await Bun.file(SRC + path).text();
 		all.push([path, withoutComments(text)]);
 	}

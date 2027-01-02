@@ -1,8 +1,8 @@
-/** A slow line drops a file now and then: asked for again before anybody is told. */
+/** A slow line drops a file or an answer now and then: asked for again before anybody is told. */
 export async function withRetries<Result>(load: () => Promise<Result>, pauses = [1000, 3000]): Promise<Result> {
 	for (const pause of pauses) {
 		try { return await load(); }
-		catch (error) { console.warn('[App] A file did not arrive, trying again:', error); }
+		catch (error) { console.warn('[App] Something did not arrive, trying again:', error); }
 		await new Promise((resolve) => setTimeout(resolve, pause));
 	}
 	return load();

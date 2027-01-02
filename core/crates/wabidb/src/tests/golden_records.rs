@@ -35,7 +35,7 @@ fn converted<T: PartialEq + Debug>(
 }
 
 use crate::domain::{Emote, UserLayout, Webhook, WhiteboardDoc};
-use crate::import::old_messages::{self, OldMessage};
+use crate::import::layout_one::messages::{self as layout_1, OldMessage};
 use crate::projections::{
     album_items::{self, AlbumItemRecord},
     albums::{self, AlbumRecord},
@@ -774,22 +774,22 @@ fn golden_payment_delete_key() {
 
 #[test]
 fn golden_message_record() {
-    converted(MESSAGE_LEGACY, b"MESG", &message(), old_messages::encode, old_messages::decode);
+    converted(MESSAGE_LEGACY, b"MESG", &message(), layout_1::encode, layout_1::decode);
 }
 
 /// A message without any version-2 detail keeps its version-1 bytes, both ways.
 #[test]
 fn golden_message_record_v1() {
-    assert_eq!(hex::encode(old_messages::encode(&message())), MESSAGE_V1);
-    assert_eq!(old_messages::decode(&bytes(MESSAGE_V1)).unwrap(), message());
+    assert_eq!(hex::encode(layout_1::encode(&message())), MESSAGE_V1);
+    assert_eq!(layout_1::decode(&bytes(MESSAGE_V1)).unwrap(), message());
 }
 
 /// Version 2 is version 1 with the details appended, under version byte 2.
 #[test]
 fn golden_message_record_v2() {
-    let encoded = old_messages::encode(&message_with_extras());
+    let encoded = layout_1::encode(&message_with_extras());
     assert_eq!(hex::encode(&encoded), MESSAGE_V2);
-    assert_eq!(old_messages::decode(&encoded).unwrap(), message_with_extras());
+    assert_eq!(layout_1::decode(&encoded).unwrap(), message_with_extras());
     let v1_payload = &MESSAGE_V1[crate::format::versioned::HEADER_LEN * 2..];
     assert!(MESSAGE_V2[crate::format::versioned::HEADER_LEN * 2..].starts_with(v1_payload));
 }
@@ -801,8 +801,21 @@ fn golden_user_record() {
 
 #[test]
 fn golden_message_record_v0() {
-    let decoded = old_messages::decode(&bytes(MESSAGE_V0_LEGACY)).unwrap();
+    let decoded = layout_1::decode(&bytes(MESSAGE_V0_LEGACY)).unwrap();
     assert_eq!(decoded, message_v0_decoded());
+}
+
+/// In the last two weeks of July 2026 a message had one field more than that, and not yet files.
+#[test]
+fn golden_message_record_from_before_files() {
+    for (last, is_spoiler) in [("00", false), ("01", true)] {
+        let decoded = layout_1::decode(&bytes(&format!("{MESSAGE_V0_LEGACY}{last}"))).unwrap();
+        assert_eq!(decoded, OldMessage { is_spoiler, ..message_v0_decoded() });
+    }
+    // With files, without any: what the records have that were the last ones without a version.
+    assert!(layout_1::decode(&bytes(&format!("{MESSAGE_V0_LEGACY}0000"))).is_ok());
+    // No version ever wrote that.
+    layout_1::decode(&bytes(&format!("{MESSAGE_V0_LEGACY}000000"))).unwrap_err();
 }
 
 #[test]
@@ -847,7 +860,7 @@ fn every_durable_record_is_versioned() {
         ("PaymentUserBlockRecord", payment_user_block().encode()),
         ("PaymentDeleteKey", payment_delete_key().encode()),
         // For the way back only.
-        ("OldMessage", old_messages::encode(&message())),
+        ("OldMessage", layout_1::encode(&message())),
         ("UserRecord", users::encode_record(&user())),
         ("ForumVoteRecord", forum::encode_voter(&forum_voter())),
         ("forum_post_voted", forum::encode_vote(&forum_vote())),

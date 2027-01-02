@@ -13,7 +13,7 @@ a path are in `core/crates/wabidb/src`.
 |---|---|---|
 | **The database** (`wabidb/wabi.sqlite3`) | the server | Accounts, rooms, messages, forum, wiki, projects, albums, payments, sign-outs: what people share. |
 | **Files beside it** | the server | Uploads, settings, keys, Lore. The list is in [INSTANCE_RECOVERY_INVENTORY.md](INSTANCE_RECOVERY_INVENTORY.md). |
-| **The browser** (IndexedDB) | each person | Settings, messages that wait to be sent, and what somebody chose to keep. It does not make the server optional. |
+| **The browser** (IndexedDB) | each person | Settings, what somebody wrote until the server has it or they take it away, the ids of messages they deleted until the server has answered, and what somebody chose to keep. It does not make the server optional. |
 
 There is no database server to install. The engine is a part of `wabi-server`, and
 SQLite is a part of the engine. The data folder must be on a disk of the same computer:

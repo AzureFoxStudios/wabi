@@ -9,6 +9,8 @@ on:
       - 'src-tauri/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/make-android-key.sh'
+      - 'scripts/sign-android-apk.sh'
       - '.github/workflows/mobile-native-build.yml'
   # On a pull request only for what the native part is built from. A change of the page gets its
   # APK on main, and frontend-checks.yml builds the same page on every pull request.
@@ -19,6 +21,8 @@ on:
       - 'package-lock.json'
       - 'frontend/package.json'
       - 'frontend/package-lock.json'
+      - 'scripts/make-android-key.sh'
+      - 'scripts/sign-android-apk.sh'
       - '.github/workflows/mobile-native-build.yml'
   workflow_dispatch:
 
@@ -186,6 +190,21 @@ jobs:
           done
           [ -z "$MISSING" ] || { echo "::error::The APK does not ask for:$MISSING"; exit 1; }
 
+      # The real key never gets into this job. That signing works is tried with one that is made for it and thrown away.
+      - name: Check that the APK can be signed
+        shell: bash
+        env:
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          set -euo pipefail
+          echo 'Only a trial, with a key that is thrown away again:'
+          KEY="$RUNNER_TEMP/throw-away-key"
+          scripts/make-android-key.sh --only-files "$KEY"
+          export WABI_ANDROID_KEY="$(openssl base64 -A -in "$KEY/wabi-android.p12")" WABI_ANDROID_KEY_PASSWORD="$(cat "$KEY/password.txt")"
+          export WABI_ANDROID_CERT_SHA256="$(cat "$KEY/fingerprint.txt")"
+          GITHUB_STEP_SUMMARY='' scripts/sign-android-apk.sh "$APK" "$RUNNER_TEMP/signed.apk"
+          rm -r "$KEY" "$RUNNER_TEMP/signed.apk"
+
       - name: Upload Android APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -195,27 +214,41 @@ jobs:
           retention-days: 14
 
   # Keep one current APK at a fixed address on the rolling `dev` pre-release,
-  # next to the desktop development builds.
+  # next to the desktop development builds. It is signed with the key that lasts as soon as GitHub
+  # has it (scripts/make-android-key.sh): then a new one installs over the old one. A run started by hand
+  # on main publishes too: right after the key was made, nobody has to wait for the next change.
   publish-dev-apk:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main'
     needs: [android-aarch64]
     runs-on: ubuntu-latest
+    # Only here is the key, and GitHub lets no other branch than main in.
+    environment: android-signing
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: wabi-android-aarch64-debug
           path: apk
+      - name: Sign the APK, and say with which key
+        env:
+          WABI_ANDROID_KEY: ${{ secrets.WABI_ANDROID_KEY }}
+          WABI_ANDROID_KEY_PASSWORD: ${{ secrets.WABI_ANDROID_KEY_PASSWORD }}
+          WABI_ANDROID_CERT_SHA256: ${{ vars.WABI_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK="$(find apk -type f -name '*.apk' | head -n 1)"
+          test -n "$APK"
+          scripts/sign-android-apk.sh "$APK" Wabi-android-arm64-debug.apk
       - name: Publish the development APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          APK="$(find apk -type f -name '*.apk' | head -n 1)"
-          test -n "$APK"
-          cp "$APK" Wabi-android-arm64-debug.apk
           if ! gh release view dev >/dev/null 2>&1; then
             gh release create dev --prerelease --target "$GITHUB_SHA" --title 'Wabi development builds' \
               --notes 'Rolling build of main for testers. Replaced on every push; not a release.'

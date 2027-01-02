@@ -228,7 +228,7 @@ pub fn fingerprint(file: &Path) -> Result<ProjectionContentFingerprint> {
     tables(file)?.content_fingerprint()
 }
 
-fn look<T>(data_dir: &Path, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+fn look<T>(data_dir: &Path, work: impl Fn(&Connection) -> Result<T>) -> Result<T> {
     store::at_one_moment(&there(data_dir)?, work)
 }
 
@@ -338,6 +338,55 @@ mod tests {
         drop(engine);
         drop(open(dir.path()).await);
         assert!(!path.exists());
+    }
+
+    /// The commands of `wabidb-cli`: on the data of a running server, and on a copy
+    /// of it on a disk that can only be read.
+    #[tokio::test]
+    async fn looking_from_outside_leaves_nothing_behind() {
+        let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let engine = open(dir.path()).await;
+        for id in ["m-1", "m-2"] {
+            let sent = created(&record("ch_a", id));
+            engine.run_command(command(vec![sent])).await.unwrap();
+        }
+        let look = |copy: &str| {
+            assert_eq!(problems(dir.path()).unwrap(), Vec::<String>::new());
+            assert_eq!(unreadable(dir.path()).unwrap(), Vec::<String>::new());
+            assert_eq!(contents(dir.path()).unwrap().newest_change, 2);
+            assert_eq!(super::copy(dir.path(), &out.path().join(copy)).unwrap(), 2);
+        };
+        look("while it runs");
+        drop(engine);
+        let before = listing(dir.path());
+        #[cfg(unix)]
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        #[cfg(unix)]
+        mode(0o500);
+        look("afterwards");
+        #[cfg(unix)]
+        mode(0o700);
+        assert_eq!(listing(dir.path()), before);
+        assert_eq!(listing(out.path()).len(), 2);
+    }
+
+    /// What was read as if nobody used it is read again when a server came in between.
+    #[tokio::test]
+    async fn a_server_that_starts_meanwhile_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()).await);
+        let path = store::path_in(dir.path());
+        let looks = std::cell::Cell::new(0);
+        let look = |sql: &Connection| {
+            looks.set(looks.get() + 1);
+            std::fs::File::create_new(store::log_of(&path)).ok();
+            schema::read_seq(sql)
+        };
+        assert_eq!(store::at_one_moment(&path, look).unwrap(), 0);
+        assert_eq!(looks.get(), 2);
     }
 
     #[test]

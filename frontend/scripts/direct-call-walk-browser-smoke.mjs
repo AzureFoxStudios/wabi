@@ -5,12 +5,14 @@
 //   node scripts/direct-call-walk-browser-smoke.mjs
 // WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
 const lab = await startCallLab(chromium, { mode });
-const { step, person, state, quiet, ringing, decline, reconnects, silenced, end } = callWalk(lab, mode);
+const { step, person, state, quiet, ringing, decline, reconnects, between, silenced, end } = callWalk(lab, mode);
 /** Another tab of the same person, signed in the same way. */
 const secondTab = (one) => person(one.name, { account: one.account });
 
@@ -44,6 +46,49 @@ try {
 		await ann.sees(bob, { sound: true }, 'after the busy call'); await bob.sees(ann, { sound: true }, 'after the busy call');
 		await lab.ended(eve);
 	});
+	await step('on a phone: the room keeps its message box while the call is small, and none of the two lies on the other', async () => {
+		const { page } = ann, wide = page.viewportSize(), phone = { width: 390, height: 664 };
+		const box = page.locator('.chat-container textarea.composer__input'), bar = page.locator('.docked-bar'), said = page.locator('.chat-container .message');
+		const picture = async (name) => { if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: join(process.env.WABI_SMOKE_SCREENSHOTS, `${name}.png`) }); };
+		const inOrder = async (when) => {
+			await bar.waitFor(); await box.waitFor();
+			await until(`from top to bottom the newest message, the message box and the call, ${when}`, async () => {
+				const [newest, field, call] = await Promise.all([said.last(), page.locator('.chat-container .composer'), bar].map((one) => one.boundingBox()));
+				return (newest.y + newest.height <= field.y + 1 && field.y + field.height <= call.y + 1 && call.y + call.height <= phone.height + 1) || { newest, field, call };
+			});
+		};
+		await page.setViewportSize(phone);
+		await page.evaluate(async () => {
+			let rooms; (await import('/src/lib/channelStore.ts')).channels.subscribe((all) => { rooms = all; })();
+			await (await import('/src/lib/channelNavigation.ts')).openChannel(rooms.find(({ type }) => type === 'text').id);
+		});
+		await bar.waitFor();
+		await box.fill(`and this goes to the room${'\nline by line'.repeat(30)}`); await box.press('Enter');
+		await said.filter({ hasText: 'and this goes to the room' }).waitFor();
+		await inOrder('with the call small');
+		await picture('phone-small-call');
+		// Then the call comes up over the room, as it does for a shared screen, while a picture goes up and ann writes.
+		let goOn; const held = new Promise((resolve) => { goOn = resolve; });
+		await page.route(/\/upload\/resumable\/chunk/, async (route) => { await held; await route.continue(); });
+		await page.locator('.chat-container [data-media-input]').setInputFiles(fileURLToPath(new URL('../test/fixtures/place/photo.png', import.meta.url)));
+		await page.locator('.chat-container .composer__send--ready').click();
+		await box.fill('half a wor');
+		const field = await box.elementHandle();
+		await ann.press('openChannelCallPanel');
+		await box.waitFor({ state: 'hidden' });
+		assert.ok(await field.evaluate((one) => document.activeElement !== one), 'the field under the call lets go of the cursor');
+		await picture('phone-open-call');
+		goOn();
+		await said.filter({ has: page.locator('img[alt="photo.png"]') }).waitFor({ state: 'attached' });
+		await ann.press('dismissChannelCallPanel');
+		await inOrder('after the call was open');
+		assert.ok(await box.evaluate((now, before) => now === before && now.value === 'half a wor', field), 'the same field with the same words');
+		await bar.getByRole('button', { name: 'Open' }).click();
+		await box.waitFor({ state: 'hidden' });
+		await ann.press('dismissChannelCallPanel');
+		await page.setViewportSize(wide);
+		await ann.sees(bob, { sound: true }, 'after all that');
+	});
 	await step('mute: no sound arrives, and it comes back', async () => {
 		await ann.press('toggleMute');
 		await bob.sees(ann, { sound: false }, 'while ann is muted'); await ann.sees(bob, { sound: true }, 'while ann is muted');
@@ -68,13 +113,31 @@ try {
 		await ann.device('audioinput');
 		await bob.sees(ann, { sound: true }, 'with another microphone');
 		await ann.camera(); await bob.sees(ann, { camera: 'moving' }, 'with the first camera');
-		await ann.device('videoinput');
+		const picked = await ann.device('videoinput');
 		await ann.camera(); await ann.camera();
 		await bob.sees(ann, { camera: 'moving', sound: true }, 'with another camera');
+		const sent = await ann.page.evaluate(async () => {
+			let throughServer; (await import('/src/lib/callingVideoState.ts')).selectedLocalVideo.subscribe((streams) => { throughServer = streams.get('camera')?.getVideoTracks() ?? []; })();
+			const tracks = [...window.__peers.flatMap((pc) => pc.getSenders()).map(({ track }) => track), ...throughServer];
+			return tracks.filter((track) => track?.kind === 'video' && track.readyState === 'live').map((track) => track.getSettings().deviceId);
+		});
+		assert.deepEqual(sent, [picked], 'the camera that was picked');
 	});
 	await step('hanging up, each side', async () => {
 		await bob.hangUp(); await lab.ended(ann, bob);
 		await lab.connect(bob, ann); await bob.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('for a moment the app has no connection at all: giving up, declining and hanging up count at once', async () => {
+		const gone = (one, why) => state(one, { inCall: false, session: null, incoming: null, outgoing: null, microphone: 0 }, why);
+		await ann.ring(bob); await ringing(bob, ann);
+		await between(ann, '.incoming-call-modal .reject-btn'); await gone(ann, 'after giving up');
+		await lab.ended(ann); await quiet(bob, 'after ann gave up'); await ann.ready();
+		await ann.ring(bob); await ringing(bob, ann);
+		await between(bob, '.incoming-call-modal .reject-btn'); await gone(bob, 'after declining');
+		await bob.ready(); await lab.ended(ann); await quiet(bob, 'after declining, with a connection again');
+		await lab.connect(ann, bob);
+		await between(ann, '.docked-leave, .call-dock [data-call-leave]'); await gone(ann, 'after hanging up');
+		await lab.ended(ann, bob); await ann.ready();
 	});
 	await step('both ring each other at the same moment: nobody is stuck', async () => {
 		// Both are told, or the slower one sees the other's ring in place of the own call and can answer it.
@@ -109,7 +172,8 @@ try {
 		await ann.sees(bob, { sound: true }, 'after bob answered'); await bob.sees(ann, { sound: true }, 'after bob answered');
 		await ann.hangUp(); await lab.ended(ann, bob);
 	});
-	await step('hanging up in the middle of an agreement: the next call connects', async () => {
+	// Through the server there is no such agreement.
+	if (mode !== 'wabidb') await step('hanging up in the middle of an agreement: the next call connects', async () => {
 		// The browser never finishes a step on a connection that is closed under it.
 		for (const [one, other, during] of [[ann, bob, 'setLocalDescription'], [bob, ann, 'setRemoteDescription']]) {
 			await one.page.evaluate(async (during) => {
@@ -168,6 +232,38 @@ try {
 			await (call === 1 ? ann : bob).hangUp(); await lab.ended(ann, bob);
 			for (const one of [ann, bob]) await until(`${one.name} has closed every connection`, () => one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
 		}
+	});
+	await step('a video call shows its pictures on both sides by itself, and stays folded for whoever folds it', async () => {
+		const pictureOf = (other, why) => (one) => until(`${one.name} sees ${other.name} without opening the call, ${why}`, async () => {
+			const { people } = await one.screen({ open: false });
+			return people.some((shown) => shown.name === other.name && shown.moves) || people;
+		});
+		await lab.connect(ann, bob, true);
+		await pictureOf(bob, 'who called')(ann); await pictureOf(ann, 'who answered')(bob);
+		await ann.page.getByRole('button', { name: 'Minimize call' }).click();
+		await bob.camera(); await bob.camera();
+		await ann.sees(bob, { camera: 'moving' }, 'after his camera was off and on');
+		assert.deepEqual((await ann.screen({ open: false })).people, [], 'ann folded the call, and it came up again');
+		await ann.hangUp(); await lab.ended(ann, bob);
+		await lab.connect(ann, bob); await ann.camera();
+		await bob.sees(ann, { camera: 'moving' }, 'in a call that began without pictures');
+		for (const one of [ann, bob]) assert.deepEqual((await one.screen({ open: false })).people, [], `a call without pictures came up over what ${one.name} was reading`);
+		await ann.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('the connection breaks while a screen is shared: one press shows it again', async () => {
+		const again = ann.page.getByRole('button', { name: 'Share again' });
+		// Another tab keeps ann present, as her old connection does until the server notices.
+		const tab = await secondTab(ann);
+		await lab.connect(ann, bob);
+		await ann.call('startScreenShare');
+		await bob.sees(ann, { screen: true, sound: true }, 'at first');
+		assert.equal(await again.count(), 0, 'offered while the screen is shown');
+		await reconnects(ann);
+		await bob.sees(ann, { screen: false, screenShown: false, sound: true }, 'after the connection broke: not its last picture either');
+		await again.click();
+		await bob.sees(ann, { screen: true, sound: true }, 'after "Share again"');
+		await again.waitFor({ state: 'detached' });
+		await ann.hangUp(); await lab.ended(ann, bob); await tab.context.close();
 	});
 	await step('the server restarts while it rings: the ringing stops', async () => {
 		await ann.ring(bob); await ringing(bob, ann);

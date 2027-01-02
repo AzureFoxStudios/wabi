@@ -59,6 +59,9 @@ export class RelayAudioCapture {
 	private before: Capture | null = null;
 	constructor(private readonly createRecorder: RecorderFactory = config => new OpusRecorder(config)) {}
 
+	/** It goes out here, or begins to. */
+	get runs(): boolean { return this.current !== null; }
+
 	/** `inAPause`: another shape waits until nobody speaks. A thin voice needs a longer reserve at the other end, and there nobody hears it grow. */
 	start(ctx: AudioContext, track: MediaStreamTrack, emit: Emit, shape: VoiceShape = 'full', inAPause = false): Promise<void> {
 		const running = this.current;

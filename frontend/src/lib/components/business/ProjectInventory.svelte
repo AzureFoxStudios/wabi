@@ -15,8 +15,9 @@
 	import { SEARCH_FROM, inventoryProjects, isPastDue, progressWords, projectStatus, projectSummary } from '$lib/business/plannerProjects';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
-	let { onSelect, onCreate, isReadOnly = false }: { onSelect: (project: Project) => void; onCreate: () => void; isReadOnly?: boolean } = $props();
+	let { onSelect, onCreate, projectMenu, isReadOnly = false }: { projectMenu: (project: Project) => Thing; onSelect: (project: Project) => void; onCreate: () => void; isReadOnly?: boolean } = $props();
 
 	const uid = $props.id();
 	let search = $state('');
@@ -60,7 +61,7 @@
 				{@const summary = projectSummary($projects, $todos, project.id)}
 				{@const status = projectStatus(project.status)}
 				<li>
-					<article class="pj-card" aria-labelledby={`${uid}-${project.id}`}>
+					<article class="pj-card" use:thing={projectMenu(project)} aria-labelledby={`${uid}-${project.id}`}>
 						<div class="pj-card__top">
 							<span class="pj-dot" style:--project={project.color} aria-hidden="true"></span>
 							<h3 class="pj-card__name" id={`${uid}-${project.id}`}>

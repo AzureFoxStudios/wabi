@@ -5,7 +5,7 @@ They are kept so that a later session can continue the work the same way.
 They are not part of the product and nothing imports them.
 
 Where the work stands, every decision and what is left: `docs/plans/2026-12-12-authorization-build-handover.md`.
-The task list they read: `../results/round8-build-order.json`.
+The task list they read: `../results/round8-build-order.json`. Some scripts also read files that moved to the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive/docs/audits/evidence/2026-12-authz/results) in January 2027; get those from there first.
 After changing it, run `python3 -m unittest scripts/tests/test_authorization_build_records.py`: it fails while a built task is still queued, or while the task list, the decisions file or the handover says something else.
 
 | File | What it is |

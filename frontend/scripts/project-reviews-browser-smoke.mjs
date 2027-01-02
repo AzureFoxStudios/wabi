@@ -147,12 +147,20 @@ try {
 	await hana.screenshot({ path: `${shots}/4-approved.png` });
 	ok('a person asks for changes, the AI brings it back, and the person approves the new round');
 
+	const agreed = (await api(`${project}/reviews`, owner)).reviews.find((one) => one.reviewId === brought.reviewId);
+	await api(`${project}/reviews/${brought.reviewId}/withdraw`, maker, { expectedRevision: agreed.revision, wentInWith: 'commit 1a2b3c4' });
+	await hana.getByRole('button', { name: /^Closed 1/ }).click();
+	await list.getByText('Went in with commit 1a2b3c4').waitFor();
+	assert.equal(await list.getByRole('button', { name: 'Approve' }).count(), 0);
+	await hana.screenshot({ path: `${shots}/5-went-in.png` });
+	ok('the AI says with what the work went in, and nobody has to look any more');
+
 	const phone = await open('milo', { width: 390, height: 844 });
 	await view(phone, 'Catch up');
 	await phone.locator('.briefing').getByText('Colour of the kitchen wall').click();
 	await phone.locator('.review .pair img').first().waitFor();
 	await fits(phone, '.reviews');
-	await phone.screenshot({ path: `${shots}/5-phone.png` });
+	await phone.screenshot({ path: `${shots}/6-phone.png` });
 	ok('Catch up leads to what waits for a look, also on a phone');
 
 	assert.deepEqual(errors, []);

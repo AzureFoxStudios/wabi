@@ -11,7 +11,7 @@ use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::{keep_times, reactions};
 use crate::projections::upload_uses::{address_ends_in, Names};
-use crate::store::messages::{self as rows, flag, Found, Span, Stored};
+use crate::store::messages::{self as rows, flag, Found, Most, Span, Stored};
 use crate::store::ProjectionState;
 use rusqlite::Connection;
 use serde::de::DeserializeOwned;
@@ -161,6 +161,12 @@ impl MessageRecord {
         }
     }
 
+    /// How many bytes it takes in the database, but for its ids and times.
+    pub fn stored_bytes(self) -> usize {
+        let stored = self.to_store(None);
+        stored.body.len() + stored.rest.map_or(0, |rest| rest.len())
+    }
+
     /// Everything in which the address of a file can stand, but the list of files.
     fn texts(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.encrypted_body_ref)
@@ -196,6 +202,29 @@ impl From<MessageRecord> for crate::domain::Message {
                 })
                 .collect(),
             extras: r.extras,
+        }
+    }
+}
+
+impl From<crate::domain::Message> for MessageRecord {
+    fn from(message: crate::domain::Message) -> Self {
+        let file = |file: crate::domain::FileAttachmentRecord| FileAttachmentRecord {
+            file_url: file.file_url,
+            file_name: file.file_name,
+            file_size: file.file_size,
+        };
+        Self {
+            message_id: message.message_id,
+            channel_id: message.channel_id,
+            author_user_id: message.author_user_id,
+            author_device_id: message.author_device_id,
+            created_at_micros: message.created_at_micros,
+            encrypted_body_ref: message.content,
+            edited_at_micros: message.edited_at_micros,
+            is_deleted: message.is_deleted,
+            is_spoiler: message.is_spoiler,
+            files: message.files.into_iter().map(file).collect(),
+            extras: message.extras,
         }
     }
 }
@@ -413,10 +442,10 @@ fn clear(state: &ProjectionState, room: &str, seq: u64, clear: Cleared) -> Resul
     let mut gone = Vec::new();
     state.erase(|sql| {
         let Some(room) = rows::room(sql, room)? else { return Ok(0) };
-        let oldest = rows::page(sql, room, false, MOST_AT_ONCE)?;
-        let Some(last) = oldest.last() else { return Ok(0) };
-        rows::delete(sql, room.up_to(last.n), clear.at_micros, seq, DeletedBy::RoomCleared as i64)?;
-        gone.extend(oldest.into_iter().map(|message| message.id));
+        let oldest = rows::oldest(sql, room, MOST_AT_ONCE)?;
+        let Some((last, ..)) = oldest.last() else { return Ok(0) };
+        rows::delete(sql, room.up_to(*last), clear.at_micros, seq, DeletedBy::RoomCleared as i64)?;
+        gone.extend(oldest.into_iter().map(|(_, id, _)| id));
         Ok(gone.len())
     })?;
     gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))
@@ -483,7 +512,19 @@ impl MessagesProjection {
         from: MessagePageCursor<'_>,
         limit: usize,
     ) -> Result<MessagePage> {
-        let mut found = state.read(|sql| {
+        Self::list_messages_within(state, room, from, limit, usize::MAX)
+    }
+
+    /// A page that also ends where an answer with its messages would take more than
+    /// `bytes`, but not before the first one: the ones next to where it begins are on it.
+    pub fn list_messages_within(
+        state: &ProjectionState,
+        room: &str,
+        from: MessagePageCursor<'_>,
+        messages: usize,
+        bytes: usize,
+    ) -> Result<MessagePage> {
+        let (mut found, has_more) = state.read(|sql| {
             let span = rows::room(sql, room)?;
             let place = |message_id: &str| -> Result<(Span, i64)> {
                 let found = match span {
@@ -500,20 +541,19 @@ impl MessagesProjection {
                 MessagePageCursor::Before(id) => (place(id).map(|(span, n)| Some(span.before(n)))?, true),
                 MessagePageCursor::After(id) => (place(id).map(|(span, n)| Some(span.after(n)))?, false),
             };
-            // One more than asked for says whether there are more.
-            span.map_or(Ok(Vec::new()), |span| rows::page(sql, span, down, limit.saturating_add(1)))
+            span.map_or(Ok(Default::default()), |span| rows::page(sql, span, down, Most { messages, bytes }))
         })?;
-        let has_more = found.len() > limit;
-        found.truncate(limit);
         if !matches!(from, MessagePageCursor::After(_)) {
             found.reverse();
         }
         Ok(MessagePage { messages: listed(room, found), has_more })
     }
 
-    /// The newest pinned messages of a room, in the order in which they were sent.
-    pub fn pinned_messages(state: &ProjectionState, room: &str, most: usize) -> Result<Vec<MessageRecord>> {
-        let mut found = in_room(state, room, |sql, span| rows::pinned(sql, span, most))?;
+    /// The newest pinned messages of a room, in the order in which they were sent: as many
+    /// as `list_messages_within` puts on a page.
+    pub fn pinned_messages(state: &ProjectionState, room: &str, messages: usize, bytes: usize) -> Result<Vec<MessageRecord>> {
+        let most = Most { messages, bytes };
+        let mut found = in_room(state, room, |sql, span| rows::pinned(sql, span, most).map(|(found, _)| found))?;
         found.reverse();
         Ok(listed(room, found))
     }
@@ -521,8 +561,8 @@ impl MessagesProjection {
     /// The ids of those among the first `look_at` messages of a room that were made
     /// before this moment.
     pub fn first_made_before(state: &ProjectionState, room: &str, micros: i64, look_at: usize) -> Result<Vec<String>> {
-        let first = in_room(state, room, |sql, span| rows::page(sql, span, false, look_at))?;
-        Ok(first.into_iter().filter(|message| message.created < micros).map(|message| message.id).collect())
+        let first = state.read(|sql| rows::room(sql, room)?.map_or(Ok(Vec::new()), |span| rows::oldest(sql, span, look_at)))?;
+        Ok(first.into_iter().filter(|(_, _, made)| *made < micros).map(|(_, id, _)| id).collect())
     }
 
     /// Messages whose time is over, the longest overdue first and not more than
@@ -920,7 +960,7 @@ mod tests {
             apply(&state, 10 + n, pinned("room", &format!("m{n}"), n != 2)).unwrap();
         }
         let pins = |room: &str, most| {
-            ids(&MessagesProjection::pinned_messages(&state, room, most).unwrap()).join(" ")
+            ids(&MessagesProjection::pinned_messages(&state, room, most, usize::MAX).unwrap()).join(" ")
         };
         assert_eq!(pins("room", 100), "m1 m3 m4 m5");
         assert_eq!(pins("room", 2), "m4 m5");

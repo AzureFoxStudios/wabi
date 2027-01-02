@@ -20,6 +20,17 @@ describe('day rules', () => {
 		expect(marks[2].day?.full).toBe('Monday 21 September 2026');
 	});
 
+	test('a message that was not sent stands last and opens no day that is over', () => {
+		const rows = [
+			{ id: 'a', user: 'nora', timestamp: at(2026, 9, 20, 22) },
+			{ id: 'b', user: 'nora', timestamp: at(2026, 9, 21, 9) },
+			{ id: 'optimistic:1', user: 'mira', timestamp: at(2026, 9, 19, 9) },
+			{ id: 'optimistic:2', user: 'mira', timestamp: at(2026, 9, 21, 9, 5) }
+		];
+		const marks = computeStreamMarks(rows, { now: NOW, words });
+		expect(marks.map((mark) => mark.day?.relative ?? null)).toEqual(['Yesterday', 'Today', null, null]);
+	});
+
 	test('grouping always breaks at a day boundary, even within the group window', () => {
 		const rows = [
 			{ id: 'a', user: 'theo', timestamp: at(2026, 9, 20, 23, 59) },

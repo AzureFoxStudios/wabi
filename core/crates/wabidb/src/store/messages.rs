@@ -153,6 +153,23 @@ pub(crate) struct Stored {
     pub rest: Option<String>,
 }
 
+impl Stored {
+    /// What it takes in an answer, roughly. A control character is written as six bytes there,
+    /// and in `rest` it is already.
+    fn weight(&self) -> usize {
+        let control = self.body.bytes().filter(|byte| *byte < b' ').count();
+        300 + self.body.len() + 5 * control + self.rest.as_ref().map_or(0, String::len)
+    }
+}
+
+/// How much a caller takes of a page. The first message is on it, however large it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Most {
+    pub messages: usize,
+    /// Of an answer with them.
+    pub bytes: usize,
+}
+
 /// What stays of a deleted one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Deleted {
@@ -454,25 +471,45 @@ pub(crate) fn find_in(sql: &Connection, room: Span, message_id: &str) -> Result<
     Ok(all(sql, line!("WHERE id = ?1 AND n BETWEEN ?2 AND ?3 LIMIT 1"), which, deleted)?.pop().map(Found::Deleted))
 }
 
-/// Messages of a span in the order in which they were saved, the newest first
-/// when `down`, and not more than `most`.
-pub(crate) fn page(sql: &Connection, span: Span, down: bool, most: usize) -> Result<Vec<Stored>> {
+/// As much of a span as a caller takes, and whether there is more. The messages are read one
+/// after the other, so large ones are not all in memory first.
+fn part(sql: &Connection, text: &str, span: Span, most: Most) -> Result<(Vec<Stored>, bool)> {
+    let (mut found, mut bytes, mut more) = (Vec::new(), 0, false);
+    // One more than is taken says that there are more.
+    let values = params![span.from, span.to, at_most(most.messages.saturating_add(1))];
+    walk(sql, text, values, stored, |message| {
+        bytes += message.weight();
+        more = found.len() == most.messages || (bytes > most.bytes && !found.is_empty());
+        if !more {
+            found.push(message);
+        }
+        Ok(!more)
+    })?;
+    Ok((found, more))
+}
+
+/// Messages of a span in the order in which they were saved, the newest first when
+/// `down`.
+pub(crate) fn page(sql: &Connection, span: Span, down: bool, most: Most) -> Result<(Vec<Stored>, bool)> {
     let text = if down {
         message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3")
     } else {
         message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n LIMIT ?3")
     };
-    all(sql, text, params![span.from, span.to, at_most(most)], stored)
+    part(sql, text, span, most)
 }
 
-/// The pinned messages of a room, the newest first, not more than `most`.
-pub(crate) fn pinned(sql: &Connection, room: Span, most: usize) -> Result<Vec<Stored>> {
-    all(
-        sql,
-        message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3"),
-        params![room.from, room.to, at_most(most)],
-        stored,
-    )
+/// The pinned messages of a room, the newest first.
+pub(crate) fn pinned(sql: &Connection, room: Span, most: Most) -> Result<(Vec<Stored>, bool)> {
+    let text = message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3");
+    part(sql, text, room, most)
+}
+
+/// The first messages of a room, without what is in them: the number and the id of each, and
+/// when it was made.
+pub(crate) fn oldest(sql: &Connection, room: Span, most: usize) -> Result<Vec<(i64, String, i64)>> {
+    let text = "SELECT n, id, created FROM messages WHERE n BETWEEN ?1 AND ?2 ORDER BY n LIMIT ?3";
+    all(sql, text, params![room.from, room.to, at_most(most)], |row| Ok((row.get(0)?, id(row, 1)?, row.get(2)?)))
 }
 
 /// The first messages of a room that were made in this time, both ends included,
@@ -564,6 +601,10 @@ mod tests {
         found.into_iter().map(|message| message.id).collect()
     }
 
+    fn page_of(sql: &Connection, span: Span, down: bool, messages: usize) -> Vec<String> {
+        ids(page(sql, span, down, Most { messages, bytes: usize::MAX }).unwrap().0)
+    }
+
     #[test]
     fn the_usual_id_takes_sixteen_bytes_and_every_id_comes_back() {
         let sql = tables();
@@ -595,7 +636,7 @@ mod tests {
         let send = |room: &str, id: &str| place(add(&sql, room, &message(id, "")).unwrap());
         assert_eq!([send("a", "1"), send("b", "2"), send("a", "3"), send("a", "4"), send("b", "5")], [1, 1, 2, 3, 2]);
         let room = room(&sql, "a").unwrap().unwrap();
-        assert_eq!(ids(page(&sql, room, false, 9).unwrap()), ["1", "3", "4"]);
+        assert_eq!(page_of(&sql, room, false, 9), ["1", "3", "4"]);
         // The last ones go, then all of them, then also the lines.
         let Some(Found::There(last)) = find_in(&sql, room, "4").unwrap() else { panic!() };
         assert_eq!(delete(&sql, Span::of(last.n), 5, 9, 3).unwrap(), 1);
@@ -621,10 +662,35 @@ mod tests {
             }
             let at = find_in(&sql, room, "5").unwrap().unwrap();
             assert_eq!((at.n(), matches!(at, Found::Deleted(_))), (five, deleted));
-            assert_eq!(ids(page(&sql, room.before(five), true, 2).unwrap()), ["3", "2"]);
-            assert_eq!(ids(page(&sql, room.after(five), false, 9).unwrap()), ["6", "7", "8"]);
+            assert_eq!(page_of(&sql, room.before(five), true, 2), ["3", "2"]);
+            assert_eq!(page_of(&sql, room.after(five), false, 9), ["6", "7", "8"]);
         }
         assert_eq!(find_in(&sql, room, "4").unwrap(), None, "it is in another room");
+    }
+
+    #[test]
+    fn a_page_ends_at_a_number_of_messages_or_of_bytes_and_says_that_there_are_more() {
+        let sql = tables();
+        for n in 0..6 {
+            let mut sent = message(&format!("{n}"), &"a".repeat(700));
+            sent.flags = flag::PINNED;
+            add(&sql, "room", &sent).unwrap();
+        }
+        let room = room(&sql, "room").unwrap().unwrap();
+        let down = |messages, bytes| {
+            let (found, more) = page(&sql, room, true, Most { messages, bytes }).unwrap();
+            assert_eq!((found.clone(), more), pinned(&sql, room, Most { messages, bytes }).unwrap());
+            (ids(found).concat(), more)
+        };
+        assert_eq!(down(9, usize::MAX), ("543210".into(), false));
+        assert_eq!(down(6, 6_000), ("543210".into(), false), "all of them, to the last byte");
+        assert_eq!(down(5, 6_000), ("54321".into(), true));
+        assert_eq!(down(9, 5_999), ("54321".into(), true));
+        assert_eq!(down(9, 1), ("5".into(), true), "one is always there");
+        assert_eq!(down(0, 1), (String::new(), true));
+        // What is written as more bytes counts as more.
+        let weigh = |body: &str, rest: Option<&str>| Stored { rest: rest.map(Into::into), ..message("m", body) }.weight();
+        assert_eq!([weigh("ab", None), weigh("a\n", None), weigh("ภ", None), weigh("ab", Some("{}"))], [302, 307, 303, 304]);
     }
 
     #[test]

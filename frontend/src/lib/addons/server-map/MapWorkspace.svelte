@@ -7,6 +7,7 @@
 	import { currentUser } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import {
 		buildMapEmbedUrl,
 		buildMapExternalUrl,
@@ -22,6 +23,7 @@
 		setMapPoiDisplayPreference
 	} from '$lib/mapDisplayPreferences';
 	import {
+		buildDraftValidationIssues,
 		createEmptyPlaceDraft,
 		createEmptyMapLayerDraft,
 		createEmptyPoiDraft,
@@ -29,8 +31,6 @@
 		deletePlace,
 		loadPlaceRegistry,
 		placeRegistry,
-		placeRegistryLoading,
-		placeRegistryLoaded,
 		resolvePlaceAssetUrl,
 		savePlaceDraft,
 		type PlaceDraft,
@@ -40,7 +40,6 @@
 	} from '$lib/placeRegistry';
 	import {
 		buildDraftPreview,
-		buildDraftValidationIssues,
 		clampNormalized,
 		formatMapPlaceMeta,
 		normalizeKey,
@@ -50,9 +49,13 @@
 
 	import { matchingPlaces } from '$lib/placeMatches';
 	import MapPlaceSidebar from './map/MapPlaceSidebar.svelte';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { placeThing } from './map/placeThing';
 	import MapCompactToolbar from './map/MapCompactToolbar.svelte';
 	import MapPlaceHeader from './map/MapPlaceHeader.svelte';
-	import MapEmptyStage from './map/MapEmptyStage.svelte';
+	import MapVectorStage from './map/MapVectorStage.svelte';
+	import { SERVER_KEEPS_PLACES } from '$lib/placeStore';
 	import MapViewportDetails from './map/MapViewportDetails.svelte';
 
 	export let variant: 'compact' | 'full' | 'detached' = 'full';
@@ -127,7 +130,7 @@
 	$: isCompactLayout = variant === 'compact';
 	$: compactPlaceSuggestions = isCompactLayout && normalizedQuery ? visiblePlaces.slice(0, 12) : [];
 	$: canManagePlaces =
-		!preview && variant !== 'compact' &&
+		SERVER_KEEPS_PLACES && !preview && variant !== 'compact' &&
 		($currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin');
 	$: draftPreviewPlace = buildDraftPreview(placeDraft, editorMode !== 'view');
 	$: stagePlace = editorMode === 'view' ? activePlace : draftPreviewPlace;
@@ -534,13 +537,29 @@
 		seedEditorFromPlace(activePlace);
 	}
 
+	/** Editing and deleting work on the place that is open: from the list it is opened first. */
+	let placeMenu: (place: PlaceRecord) => Thing;
+	$: placeMenu = (place) => placeThing(place, {
+		open: () => selectPlace(place),
+		...(canManagePlaces ? {
+			edit: () => onPlace(place, beginEditingCurrentPlace),
+			remove: () => onPlace(place, deleteCurrentPlaceRecord)
+		} : {})
+	});
+
+	async function onPlace(place: PlaceRecord | undefined, act: () => Promise<void>): Promise<void> {
+		if (place && place.id !== activePlace?.id) await selectPlace(place);
+		await tick();
+		if (!place || activePlace?.id === place.id) await act();
+	}
+
 	async function startQuickMapUpload(): Promise<void> {
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;
@@ -556,9 +575,9 @@
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;
@@ -772,8 +791,7 @@
 	}
 
 	async function uploadMapImage(file: File): Promise<void> {
-		const token = getAuthToken();
-		if (!token) {
+		if (!getAuthToken()) {
 			loadError = $_('map.err_login_upload');
 			return;
 		}
@@ -781,11 +799,11 @@
 		loadError = '';
 		try {
 			const formData = new FormData();
-			formData.append('file', file);
+			formData.append('file', await withoutPlace(file));
 			const response = await fetch(`${getServerUrl()}/api/upload`, {
 				method: 'POST',
 				headers: {
-					Authorization: `Bearer ${token}`
+					Authorization: `Bearer ${getAuthToken()}`
 				},
 				body: formData
 			});
@@ -830,7 +848,7 @@
 <svelte:window on:mousemove={handleWindowMouseMove} on:mouseup={handleWindowMouseUp} />
 
 <div class="map-workspace {variant}" class:map-first={editorMode === 'view' && !isCompactLayout}>
-	{#if !isCompactLayout}
+	{#if !isCompactLayout && ($placeRegistry.length || SERVER_KEEPS_PLACES)}
 	<button class="w-btn places-toggle" type="button" aria-expanded={placesOpen} on:click={() => placesOpen = !placesOpen}>{$_('map.places')} {visiblePlaces.length ? `(${visiblePlaces.length})` : ''}</button>
 	<div class="places-flyout" class:places-open={placesOpen || editorMode !== 'view'}>
 	<MapPlaceSidebar
@@ -846,14 +864,15 @@
 		on:refresh={() => void hydrateWorkspace()}
 		on:searchChange={(event) => (searchQuery = event.detail)}
 		on:newPlace={beginNewPlace}
-		on:editPlace={beginEditingCurrentPlace}
+		on:editPlace={(event) => void onPlace(event.detail, beginEditingCurrentPlace)}
+		{placeMenu}
 		on:selectPlace={(event) => void selectPlace(event.detail)}
 	/>
 	</div>
 	{/if}
 
 	<div class="map-stage">
-		{#if isCompactLayout}
+		{#if isCompactLayout && $placeRegistry.length}
 			<MapCompactToolbar
 				bind:searchQuery
 				{compactPlaceSuggestions}
@@ -864,6 +883,7 @@
 		{#if stagePlace}
 			{#if !isCompactLayout}
 				<MapPlaceHeader
+					menu={editorMode === 'view' ? openedThing(placeMenu(stagePlace)) : null}
 					{stagePlace}
 					{stageMapLayers}
 					{allStagePois}
@@ -896,6 +916,7 @@
 						<span>{$_((stageMapLayers.length || (stagePlace.mapImageUrl ? 1 : 0)) === 1 ? 'map.layers_one' : 'map.layers_other', { values: { count: stageMapLayers.length || (stagePlace.mapImageUrl ? 1 : 0) } })}{#if allStagePois.length > 0} | {$_(allStagePois.length === 1 ? 'map.pois_one' : 'map.pois_other', { values: { count: allStagePois.length } })}{/if}</span>
 					</div>
 					<div class="compact-stage-controls">
+						{#if editorMode === 'view'}<ThingDots thing={openedThing(placeMenu(stagePlace))} />{/if}
 						{#if stageMapLayers.length > 1}
 							<label class="display-mode-field compact-display-mode-field">
 								<span>{$_('message_content.layer_label')}</span>
@@ -938,6 +959,7 @@
 						{mapPanY}
 						{viewRotation}
 						{isCompactLayout}
+						glance={preview}
 						bind:customMapViewport
 						on:selectPoi={(event) => selectPoi(event.detail)}
 						on:viewportClick={(event) => handleViewportClick(event.detail)}
@@ -1100,7 +1122,7 @@
 							</MapViewportDetails>
 					</div>
 			{:else}
-			<MapEmptyStage {isCompactLayout} {canManagePlaces} placesAvailable={$placeRegistryLoaded} placesLoading={loading || $placeRegistryLoading} on:retry={() => void hydrateWorkspace()} on:newPlace={beginNewPlace} />
+			<MapVectorStage glance={preview} />
 		{/if}
 	</div>
 </div>

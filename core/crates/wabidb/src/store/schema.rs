@@ -13,7 +13,7 @@ const APPLICATION_ID: i64 = 0x5741_4249;
 /// build opens files up to its own number and brings older ones up to it; a file
 /// of a newer build is refused and not touched.
 ///
-/// 1: messages as the versions with a log had them (`import::old_messages`).
+/// 1: messages as the versions with a log had them (`import::layout_one`).
 /// 2: each message is one row (`messages`).
 pub(crate) const SCHEMA_VERSION: i64 = 2;
 
@@ -111,7 +111,7 @@ pub(crate) struct ReadSql {
 }
 
 impl ReadSql {
-    pub(super) fn new(table: &str, key: &str, value: &str) -> Self {
+    pub(crate) fn new(table: &str, key: &str, value: &str) -> Self {
         let walk = |rest: &str| {
             format!("SELECT {key}, {value} FROM \"{table}\" WHERE {key} >= ?1{rest}").into_boxed_str()
         };
@@ -208,15 +208,19 @@ pub(crate) fn layout_of(sql: &Connection) -> Result<i64> {
 /// Fill a new file. All in one transaction: a start that is cut off leaves an
 /// empty file, which the next one fills.
 pub(super) fn create(sql: &Connection) -> Result<()> {
+    create_as(sql, &[TABLES, messages::TABLES].concat(), SCHEMA_VERSION)
+}
+
+/// The same with the tables of a layout.
+pub(super) fn create_as(sql: &Connection, tables: &str, layout: i64) -> Result<()> {
     let mark: [u8; 16] = rand::random();
     let fill = || -> rusqlite::Result<()> {
         sql.execute_batch("BEGIN IMMEDIATE")?;
-        sql.execute_batch(TABLES)?;
-        sql.execute_batch(messages::TABLES)?;
+        sql.execute_batch(tables)?;
         write_about(sql, "seq", 0i64)?;
         write_about(sql, "mark", mark.as_slice())?;
         sql.pragma_update(None, "application_id", APPLICATION_ID)?;
-        sql.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        sql.pragma_update(None, "user_version", layout)?;
         sql.execute_batch("COMMIT")
     };
     fill().map_err(|error| {

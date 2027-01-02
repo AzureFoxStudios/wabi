@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { loreFileLink } from '$lib/context-menu/thingLinks';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { getAuthToken } from '$lib/authSession';
@@ -47,6 +49,7 @@
 			<button
 				type="button"
 				class="lore-ref-chip"
+				use:thing={{ kind: 'file', title: chipLabel(ref), actions: () => ({ open: () => open(ref), href: loreFileLink(ref.channelId, ref.path) }) }}
 				disabled={busy}
 				title={$_('lore_ref.open', { values: { path: `${ref.path}${ref.startLine ? `:${ref.startLine}` : ''}` } })}
 				on:click={() => open(ref)}

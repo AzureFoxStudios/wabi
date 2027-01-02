@@ -102,4 +102,13 @@ describe('putting unconfirmed changes back on the board of the server', () => {
 		const later = noteOwn(one, board([at(0, { text: 'mine' })]), board([at(0, { text: 'mine' }), { ...at(1), id: 'b' }]), 2);
 		expect([...confirmOwn(later, board([at(0, { text: 'mine' })]), 1).keys()]).toEqual(['elements:b']);
 	});
+
+	test('what somebody else erased while it was changed here is nothing new, but what came back here is', () => {
+		const sent = tellOwn(noteOwn(none, board([]), board([{ ...at(0), id: 'b' }]), 1), board([{ ...at(0), id: 'b' }]), 1);
+		const changed = confirmOwn(noteOwn(sent, board([at(0)]), board([at(3)]), 2), board([{ ...at(0), id: 'b' } as Any]), 1);
+		expect(merge(changed, board([at(3)]), board([])).elements).toEqual([]);
+		const erased = tellOwn(noteOwn(none, board([at(0)]), board([]), 1), board([]), 1);
+		const back = confirmOwn(noteOwn(erased, board([]), board([at(0)]), 2), board([]), 1);
+		expect(merge(back, board([at(0)]), board([])).elements).toEqual([at(0)] as Any);
+	});
 });

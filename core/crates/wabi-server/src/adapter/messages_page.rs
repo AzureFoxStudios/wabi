@@ -1,26 +1,57 @@
 use super::WdbAdapter;
 use wabidb::{
     domain::Message,
-    error::Result,
-    projections::messages::{MessagePageCursor, MessagesProjection},
+    error::{Result, WabiError},
+    projections::messages::{MessagePage, MessagePageCursor, MessagesProjection},
 };
 
+/// What a page of messages takes at most. A usual one has a few thousand bytes; the largest message
+/// is half of this.
+pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
+
+fn told(page: MessagePage) -> (Vec<Message>, bool) {
+    (page.messages.into_iter().map(Message::from).collect(), page.has_more)
+}
+
 impl WdbAdapter {
-    /// One durable page in chronological order, with a directional continuation
-    /// flag. The projection verifies that any cursor belongs to this channel.
+    /// One page of a room in chronological order, and whether there are more messages in the
+    /// direction that was asked for. The cursor must be a message of this room.
     pub async fn list_messages_page(
         &self,
         channel_id: &str,
         cursor: MessagePageCursor<'_>,
         limit: usize,
     ) -> Result<(Vec<Message>, bool)> {
-        let page = MessagesProjection::list_messages_page(
-            &self.engine.projection_state(),
-            channel_id,
-            cursor,
-            limit,
-        )?;
-        Ok((page.messages.into_iter().map(Message::from).collect(), page.has_more))
+        MessagesProjection::list_messages_page(self.engine.projection_state(), channel_id, cursor, limit).map(told)
+    }
+
+    /// `list_messages_page` that ends where the messages would take more than `most` bytes, but not
+    /// before the first one: the ones next to the cursor are in it, and the flag says that there
+    /// are more.
+    pub async fn list_messages_within(&self, channel_id: &str, cursor: MessagePageCursor<'_>, limit: usize, most: usize) -> Result<(Vec<Message>, bool)> {
+        MessagesProjection::list_messages_within(self.engine.projection_state(), channel_id, cursor, limit, most).map(told)
+    }
+
+    /// The newest messages of a room, oldest first, for who needs only some of each: what `keep`
+    /// makes of them is in memory together, and not the messages.
+    pub async fn latest_messages<T>(&self, channel_id: &str, limit: usize, mut keep: impl FnMut(Message) -> T) -> Result<Vec<T>> {
+        let mut kept = Vec::new();
+        let mut before: Option<String> = None;
+        while kept.len() < limit {
+            let cursor = before.as_deref().map_or(MessagePageCursor::Latest, MessagePageCursor::Before);
+            let (page, more) = match self.list_messages_within(channel_id, cursor, limit - kept.len(), PAGE_BYTES).await {
+                // The message to read on from was removed for good meanwhile.
+                Err(WabiError::Validation { .. }) if before.is_some() => break,
+                page => page?,
+            };
+            before = page.first().map(|message| message.message_id.clone());
+            kept.extend(page.into_iter().rev().map(&mut keep));
+            if !more || before.is_none() {
+                break;
+            }
+        }
+        kept.reverse();
+        Ok(kept)
     }
 
     /// When the last message of a room was made. `None`: the room is empty. A message that
@@ -29,9 +60,10 @@ impl WdbAdapter {
         MessagesProjection::last_made(self.engine.projection_state(), channel_id)
     }
 
-    /// The pinned messages of a room, oldest first, the newest hundred of them.
+    /// The pinned messages of a room, oldest first, the newest hundred of them, or as many as two
+    /// pages hold.
     pub async fn pinned_messages(&self, channel_id: &str) -> Result<Vec<Message>> {
-        let found = MessagesProjection::pinned_messages(self.engine.projection_state(), channel_id, 100)?;
+        let found = MessagesProjection::pinned_messages(self.engine.projection_state(), channel_id, 100, 2 * PAGE_BYTES)?;
         Ok(found.into_iter().map(Message::from).collect())
     }
 }

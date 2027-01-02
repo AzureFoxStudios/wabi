@@ -45,8 +45,9 @@
 		if (!me) { sharedIntoRoom.set(null); elsewhere = new Set(); checked = null; return; }
 		const waiting = items, account = me;
 		untrack(() => {
-			const { mine, others } = claimShared(waiting, account);
-			if (others.length) { items = mine; for (const item of others) forget(item.id); sayLost(); }
+			const { mine, others, waiting: forAnotherServer } = claimShared(waiting, account);
+			if (others.length || forAnotherServer.length) items = mine;
+			if (others.length) { for (const item of others) forget(item.id); sayLost(); }
 			checked = account;
 		});
 	});

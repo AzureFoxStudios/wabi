@@ -3,9 +3,11 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import type { FileAttachment, Message } from '$lib/socket';
 import { openReaderPost } from '$lib/readerWorkspace';
+import type { KeepReason } from '$lib/privacy/contentEgress';
 import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
 import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 import { isEncryptedAttachment, isImage } from '$lib/components/message/messageItemUtils';
+import { quotedWords } from '$lib/messageQuote';
 import { pictureWords, readPost } from './postParts';
 
 export interface PostPicture {
@@ -42,7 +44,7 @@ export function postWords(message: Message, text: string): string {
 	return text;
 }
 
-export function openPostInReader(message: Message, text: string, room: { id: string; label: string; kind?: string }, options: { keepOnDevice?: boolean; pictures?: readonly PostPicture[] } = {}): void {
+export function openPostInReader(message: Message, text: string, room: { id: string; label: string; kind?: string }, options: { keepReason?: KeepReason | null; pictures?: readonly PostPicture[] } = {}): void {
 	const say = get(_);
 	const madeUp = (place: string) => place
 		? say('lmp.reader_title_ctx', { values: { user: message.user, context: place } })
@@ -50,15 +52,16 @@ export function openPostInReader(message: Message, text: string, room: { id: str
 	// The stored name of a direct chat is "DM with …" as its first writer sees it, and a group is no #room.
 	const place = room.kind === 'dm' ? '' : room.kind === 'group' ? room.label.replace(/^#/, '') : room.label;
 	openReaderPost({
-		title: readPost(text).title || madeUp(place),
+		title: quotedWords(readPost(text).title) || madeUp(place),
 		// Notes, bookmarks and the place in the text were saved under this name before posts had their own title.
 		// A place counts the paragraphs, so one from before then can be a few of them off.
 		keyTitle: madeUp(room.label),
 		content: text,
 		messageId: String(message.id),
-		remoteMedia: !options.keepOnDevice,
+		remoteMedia: !options.keepReason,
 		post: {
 			author: message.user, at: Number(new Date(message.timestamp)), roomId: room.id, room: place, messageId: String(message.id),
+			...(options.keepReason ? { kept: options.keepReason } : {}),
 			pictures: [...(options.pictures ?? [])]
 		}
 	});

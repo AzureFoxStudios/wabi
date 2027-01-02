@@ -14,6 +14,7 @@ const something = value => value !== undefined;
 const bySelf = [
 	rule('the time of the answer', 'none needed', /./, /^body\.(observedAt|timestamp|serverNowMicros|nowMicros|asOfMicros|sinceMicros|countingSince|extra\.health\.sampledAt|serverNow)$/, { now: something, was: something }),
 	rule('memory, processor and network counters', 'none needed', /^\/api\/admin\/(network-health|runtime-guardrails|stats)$/, /^body\.(<id>|processMemoryBytes|processCpuPercent|sampleSeconds|httpRequestsTotal|activeSockets|interfaces\.|uptimeSeconds|guardrails\.(cpu|memory|uptimeSeconds)|extra\.health\.)/),
+	rule('every run of the server has a name of its own', 'none needed', /^live$/, /^init\.knowsRepeats$/, { now: something, was: something }),
 	rule('a list without a fixed order; every entry is compared by itself', 'none needed', /^\/api\/(admin\/(uploads|stats)|server-center\/storage|bot\/(list|ais))/, /\(in this order\)$/),
 	rule('a computer with coding sessions counts as connected for a while after it was heard', 'none needed', /^\/api\/projects\/<room>\/workroom$/, /^body\.computers\.#\.connected$/, { was: value => value === true, now: value => value === false })
 ];

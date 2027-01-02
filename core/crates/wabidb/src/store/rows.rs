@@ -36,7 +36,7 @@ impl Table {
 }
 
 /// The value one key has.
-pub(super) fn value(sql: &Connection, read: &ReadSql, key: &[u8]) -> Result<Option<Vec<u8>>> {
+pub(crate) fn value(sql: &Connection, read: &ReadSql, key: &[u8]) -> Result<Option<Vec<u8>>> {
     sql.prepare_cached(&read.get)
         .and_then(|mut statement| statement.query_row(params![key], |row| row.get(0)).optional())
         .map_err(sql_error)
@@ -54,7 +54,7 @@ pub(super) fn keys(sql: &Connection, read: &ReadSql, from: &[u8], to: Option<&[u
     found.and_then(Iterator::collect).map_err(sql_error)
 }
 
-pub(super) fn number_of_rows(sql: &Connection, read: &ReadSql) -> Result<u64> {
+pub(crate) fn number_of_rows(sql: &Connection, read: &ReadSql) -> Result<u64> {
     sql.prepare_cached(&read.count)
         .and_then(|mut statement| statement.query_row([], |row| row.get::<_, i64>(0)))
         .map(|rows| rows as u64)
@@ -66,7 +66,7 @@ pub(super) fn number_of_rows(sql: &Connection, read: &ReadSql) -> Result<u64> {
 ///
 /// `each` runs in the middle of the statement: it must not come back to the
 /// tables. Whoever wants that reads with `ProjectionState`.
-pub(super) fn walk(
+pub(crate) fn walk(
     sql: &Connection,
     read: &ReadSql,
     from: &[u8],
@@ -122,9 +122,9 @@ pub(crate) fn put_channel(sql: &Connection, key: &[u8], record: &[u8]) -> Result
     )
 }
 
-/// Remove a channel. Returns the number of rows removed.
-pub(crate) fn delete_channel(sql: &Connection, key: &[u8]) -> Result<usize> {
-    delete(sql, "DELETE FROM channels WHERE key = ?1", params![key])
+/// Remove the row with a key. Returns the number of rows removed.
+pub(super) fn delete_row(sql: &Connection, table: Table, key: &[u8]) -> Result<usize> {
+    delete(sql, &format!("DELETE FROM {} WHERE key = ?1", table.name()), params![key])
 }
 
 /// Insert or replace a channel member. `user_id` is the account number the
@@ -157,11 +157,6 @@ pub(crate) fn scan_members_of_user(
         }
     }
     Ok(())
-}
-
-/// Remove a channel member. Returns the number of rows removed.
-pub(crate) fn delete_channel_member(sql: &Connection, key: &[u8]) -> Result<usize> {
-    delete(sql, "DELETE FROM channel_members WHERE key = ?1", params![key])
 }
 
 /// Insert or replace the number of the latest change of a channel's members.

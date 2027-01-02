@@ -379,6 +379,8 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     if host.child.is_some() {
         return Ok(());
     }
+    // Somebody pressed Stop while a backup was copied: do not start it only to stop it.
+    app.state::<HostState>().go_on()?;
     let root = root(app)?;
     let executable = binary(app)?;
     if host.lease.is_none() {
@@ -495,16 +497,34 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         Ok(())
     }.await;
     if result.is_err() {
-        let _ = stop(host).await;
+        if let Err(error) = stop(host).await {
+            host.error = Some(error);
+        }
     }
     result
 }
 async fn start(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
+    host.error = None;
     let result = start_inner(app, host, lan).await;
-    if let Err(error) = &result {
-        host.error = (error != STOPPED_MEANWHILE).then(|| error.clone());
-    }
+    note_failure(host, &result);
     result
+}
+/// Keeps why a start failed, for the page. That somebody stopped it is no failure, and what
+/// went wrong with the stop itself is there already.
+fn note_failure(host: &mut Host, start: &Result<()>) {
+    if let Err(error) = start {
+        if error != STOPPED_MEANWHILE {
+            host.error = Some(error.clone());
+        }
+    }
+}
+/// The start after a backup. Whoever pressed Stop meanwhile gets the community closed and
+/// still hears that the backup is there.
+fn backed_up(start: Result<()>) -> Result<()> {
+    match start {
+        Err(error) if error == STOPPED_MEANWHILE => Ok(()),
+        other => other,
+    }
 }
 async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     check_exit(host)?;
@@ -571,7 +591,12 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
         server_id: settings.map(|s| s.server_id),
         community_name,
         log_directory: root.join("logs").display().to_string(),
-        older_files: host.child.as_ref().and_then(|_| host.older_files.get().cloned()),
+        // Somebody can have deleted them since the server said it.
+        older_files: host
+            .child
+            .as_ref()
+            .and_then(|_| host.older_files.get().cloned())
+            .filter(|_| root.join("data/wabidb/before-sqlite").exists()),
     })
 }
 
@@ -766,7 +791,7 @@ pub async fn host_backup(
         .await
         .map_err(|e| e.to_string())?;
     let restart = if resume {
-        start(&app, &mut host, lan).await
+        backed_up(start(&app, &mut host, lan).await)
     } else {
         Ok(())
     };
@@ -852,8 +877,8 @@ pub async fn shutdown(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        address, authority_command, authority_cors_origins, host_cors_origins, keep_why, listen, local_main_origin,
-        pass_on, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
+        address, authority_command, authority_cors_origins, backed_up, host_cors_origins, keep_why, listen,
+        local_main_origin, note_failure, pass_on, Host, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
     };
     use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, sync::OnceLock, time::Duration};
 
@@ -948,6 +973,25 @@ mod tests {
         let mut command = Command::new("wabi-server");
         pass_on(&mut command, |_| None);
         assert_eq!(command.get_envs().count(), 0, "{PASSED_ON:?}");
+    }
+
+    #[test]
+    fn a_stop_during_a_backup_does_not_hide_the_backup() {
+        assert_eq!(backed_up(Err(STOPPED_MEANWHILE.into())), Ok(()));
+        assert_eq!(backed_up(Ok(())), Ok(()));
+        assert!(backed_up(Err("Authority did not become ready".into())).is_err());
+    }
+
+    #[test]
+    fn what_went_wrong_with_a_stop_is_kept() {
+        let mut host = Host::default();
+        note_failure(&mut host, &Err(STOPPED_MEANWHILE.into()));
+        assert_eq!(host.error, None, "whoever stopped it knows");
+        host.error = Some("The server needed a forced stop.".into());
+        note_failure(&mut host, &Err(STOPPED_MEANWHILE.into()));
+        assert_eq!(host.error.as_deref(), Some("The server needed a forced stop."));
+        note_failure(&mut host, &Err("Authority did not become ready".into()));
+        assert_eq!(host.error.as_deref(), Some("Authority did not become ready"));
     }
 
     #[test]

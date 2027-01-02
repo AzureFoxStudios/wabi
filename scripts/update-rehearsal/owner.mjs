@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { Person } from './client.mjs';
 import { idOf } from './fill.mjs';
-import { copyHome, open, start, stop } from './server.mjs';
+import { aboutTheMove, copyHome, open, start, stop } from './server.mjs';
 import { goBackToTheLog } from './stored.mjs';
 
 const NEW_PASSWORD = 'Recovered-Made-Up-2026!';
@@ -63,12 +63,17 @@ export async function asLeftByNew(world, server) {
 	return wrong;
 }
 
-export async function rehearseOwner({ root, older, newer, say, report, spoil }) {
+/** `spoil` is done before the new version has the data, or with `moved` afterwards. */
+export async function rehearseOwner({ root, older, newer, say, report, spoil, moved }) {
 	const home = join(root, 'owner'), tell = (title, wrong) => { say(`${title}: ${wrong.length ? `${wrong.length} things are wrong` : 'as it has to be'}`); for (const line of wrong) { console.log(`    NOT AS IT HAS TO BE: ${line}`); report.findings.push({ title, line }); } };
 	const world = await fillOwner(older, home);
+	if (moved) await stop(await start(newer, home));
 	if (spoil) say(`SPOILED ON PURPOSE: ${await spoil(home, world)}`);
 	let server = await start(newer, home);
-	tell('the owner after the update', await asLeftByOld(world, server));
+	const wrong = await asLeftByOld(world, server), move = await aboutTheMove(server, spoil ? 30 : 0);
+	if (spoil) report.move = move;
+	else if (move) wrong.push(move);
+	tell('the owner after the update', wrong);
 	const later = await useOwner(world, server);
 	await stop(server);
 	const kept = await copyHome(home, join(root, 'owner-kept'));

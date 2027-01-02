@@ -7,13 +7,16 @@
 	import { dayKey, dueDay } from '$lib/business/plannerCalendar';
 	import { weekOf, isLate } from '$lib/business/projectCalendar';
 	import { projectColumns } from '$lib/business/projectColumns';
+	import { thing } from '$lib/context-menu/thing';
+	import type { Thing } from '$lib/context-menu/openThing';
 	import BaseModal from '../BaseModal.svelte';
 
-	let { rows, query, week, all, lens, timeline, who, open, claim, canClaim, saving }: {
+	let { rows, query, week, all, lens, timeline, who, open, claim, canClaim, saving, cardMenu }: {
 		/** What the toolbar's group and filter field leave. */
 		rows: ProjectCard[]; query: string; week: Date; all: ProjectCard[]; lens: Lens; timeline: boolean;
 		who: (id: number) => string; open: (id: string) => void;
 		claim: (card: ProjectCard) => void; canClaim: (card: ProjectCard) => boolean; saving: boolean;
+		cardMenu: (card: ProjectCard) => Thing;
 	} = $props();
 
 	let picked = $state('');
@@ -112,7 +115,7 @@
 				<tbody>
 					{#each rows as card, index (card.taskId)}
 						{@const due = card.dueDateMillis == null ? null : dueDay(card.dueDateMillis)}
-						<tr class:selected={current === card && !narrow} style:--mark={ink(lens.mode, groupKey(card, lens.mode))}>
+						<tr use:thing={cardMenu(card)} class:selected={current === card && !narrow} style:--mark={ink(lens.mode, groupKey(card, lens.mode))}>
 							<td>
 								<button type="button" class="pick" aria-pressed={!narrow ? current === card : undefined}
 									aria-haspopup={narrow ? 'dialog' : undefined} onclick={() => select(card)} onkeydown={(event) => move(event, index)}>

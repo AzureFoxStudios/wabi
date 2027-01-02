@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { mediaUrl } from '$lib/mediaUrl';
+	import ProfileMedia from './ProfileMedia.svelte';
+	import { stampInitial } from './userPopoutModel';
 	type CallerInfo = {
 		username: string;
 		isVideoCall: boolean;
@@ -8,6 +11,8 @@
 	};
 
 	export let caller: CallerInfo;
+	/** Their profile picture, if they have one. */
+	export let picture: string | null | undefined = null;
 	export let groupCallRingingTargets: Array<{ stableUserId: string; username: string }>;
 	export let scope: 'group' | 'direct';
 	export let onAnswer: () => void;
@@ -18,7 +23,7 @@
 <div class="call-modal-overlay" role="dialog" aria-modal="true" tabindex="-1">
 	<div class="incoming-call-modal">
 		<div class="caller-info">
-			<div class="caller-avatar">{caller.username.charAt(0).toUpperCase()}</div>
+			<div class="caller-avatar">{#if picture}<ProfileMedia src={mediaUrl(picture)} decorative />{:else}{stampInitial(caller.username)}{/if}</div>
 			<h2>{caller.username}</h2>
 			<p class="call-type">{caller.isVideoCall ? $_('chat.dm.video') : $_('sidebar.voice')} {caller.channelId ? $_('incoming_call.group_call') : $_('chat.dm.call')}</p>
 			{#if caller.channelName}

@@ -300,6 +300,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'profile', part: 'about', label: 'About me', keywords: ['bio', 'description'] },
 	{ tab: 'profile', part: 'account', label: 'Password', keywords: ['change password', 'account', 'sign in'] },
 	{ tab: 'privacy', part: 'messages', label: 'Privacy & security', keywords: ['encryption', 'server-readable', 'who can read', 'privacy'] },
+	{ tab: 'privacy', part: 'files', label: 'Take the place out of photos I send', keywords: ['location', 'gps', 'exif', 'metadata', 'photo', 'video', 'camera'] },
 	{ tab: 'privacy', part: 'files', label: 'Add to gallery from private conversations', keywords: ['gallery', 'dm', 'private', 'encrypted', 'images'] },
 	{ tab: 'privacy', part: 'files', label: 'Direct file offers', keywords: ['file', 'transfer', 'send file', 'friends', 'peer to peer'] },
 	{ tab: 'privacy', part: 'device', label: 'Directions GPS', keywords: ['location', 'gps', 'directions'] },

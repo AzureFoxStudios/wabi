@@ -66,3 +66,9 @@ export function changePictures(files) {
 		.flatMap((entry) => readdirSync(new URL(`${entry.name}/`, notes)).filter((name) => /\.(?:webp|png|jpg)$/.test(name)));
 	return files.filter((file) => names.some((name) => builtFrom(file, name)));
 }
+
+/** The pictures in the story on the opening page (src/lib/opening): whoever has the app has read it. */
+export function openingPictures(files) {
+	const names = readdirSync(new URL('../src/lib/opening/pictures/', import.meta.url));
+	return files.filter((file) => names.some((name) => builtFrom(file, name)));
+}

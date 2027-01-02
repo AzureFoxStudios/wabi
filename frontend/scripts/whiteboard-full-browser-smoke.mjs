@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const store = '/src/lib/whiteboard/boardStore.ts';
@@ -59,7 +59,6 @@ try {
 	const [owner, member] = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const ann = await app.tab(await app.device({ deviceScaleFactor: 1 }), owner);
 	const ben = await app.tab(await app.device({ deviceScaleFactor: 1, viewport: { width: 390, height: 780 } }), member);
-	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) {
 		await openWorkspace(page, WORKSPACES.whiteboard);
 		await page.locator('.whiteboard-stage').waitFor();

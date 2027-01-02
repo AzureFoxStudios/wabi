@@ -7,10 +7,11 @@ use wabidb::engine::wabi_store::WabiStore;
 use wabidb::error::{Result, WabiError};
 use wabidb::projections::messages::{self, FileAttachmentRecord, MessageExtras, MessageRecord};
 
-/// A new message id: `msg_` and 32 hex digits, of which the first say when it
-/// was made. So the ids of new messages come after all others, and the list of
-/// ids in the database grows at its end instead of all over.
-fn new_message_id() -> String {
+/// A new message id: `msg_` and 32 hex digits, of which the first twelve say when
+/// it was made. So the ids of new messages come after all others, and the list of
+/// ids in the database grows at its end instead of all over. `message_repeats.rs`
+/// makes them in the same order.
+pub(crate) fn new_message_id() -> String {
     format!("msg_{}", uuid::Uuid::now_v7().simple())
 }
 
@@ -60,7 +61,9 @@ impl WdbAdapter {
     }
 
     /// Store a message with everything a reader sees: text, files and the
-    /// reply, GIF, emoji and marked references in `extras`.
+    /// reply, GIF, emoji and marked references in `extras`. `message_id` is
+    /// a new one from the caller (`message_repeats.rs`). Returns it with the
+    /// time that was stored, in microseconds.
     pub async fn send_message_with_extras(
         &self,
         channel_id: &str,
@@ -69,10 +72,11 @@ impl WdbAdapter {
         is_spoiler: bool,
         files: &[FileAttachmentRecord],
         extras: MessageExtras,
-    ) -> Result<String> {
-        let (message_id, saving) = self.hand_over_message(channel_id, user_id, content, is_spoiler, files, extras).await?;
+        message_id: String,
+    ) -> Result<(String, i64)> {
+        let (message_id, created_at_micros, saving) = self.hand_over_message(channel_id, user_id, content, is_spoiler, files, extras, message_id).await?;
         saving.saved().await?;
-        Ok(message_id)
+        Ok((message_id, created_at_micros))
     }
 
     /// Whether a new message of this room gets a time after the last stored one
@@ -83,6 +87,7 @@ impl WdbAdapter {
 
     /// `send_message_with_extras`, but back as soon as the message has its place in
     /// the line. The messages of a room are stored in the order they get it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hand_over_message(
         &self,
         channel_id: &str,
@@ -91,7 +96,8 @@ impl WdbAdapter {
         is_spoiler: bool,
         files: &[FileAttachmentRecord],
         extras: MessageExtras,
-    ) -> Result<(String, Saving<'_>)> {
+        message_id: String,
+    ) -> Result<(String, i64, Saving<'_>)> {
         self.require_local_room_owner(channel_id, "send_message")?;
         // Ahead of the clock only in a DM deleted while the clock was wrong
         // (`now_in`); there each message still comes after the last.
@@ -101,7 +107,7 @@ impl WdbAdapter {
             created_at_micros = created_at_micros.max(last.saturating_add(1000));
         }
         let message = MessageRecord {
-            message_id: new_message_id(),
+            message_id,
             channel_id: channel_id.to_string(),
             author_user_id: user_id,
             created_at_micros,
@@ -114,7 +120,7 @@ impl WdbAdapter {
         let EventToWrite { stream_id: room, event_type, payload } = messages::created(&message);
         let owner = self.room_owner_precondition(&room, "send_message")?;
         let saving = self.hand_over(user_id, "send_message", room, &event_type, payload, true, Some(owner)).await?;
-        Ok((message.message_id, saving))
+        Ok((message.message_id, created_at_micros, saving))
     }
 
     /// Pin a stored message, or take its pin off. Returns the new state, or

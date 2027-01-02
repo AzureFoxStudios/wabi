@@ -216,6 +216,9 @@ export function applyAccessibilitySettings(settings: AccessibilitySettings): voi
 	root.style.setProperty('--app-saturation', String(currentSettings.saturation));
 	root.style.setProperty('--app-contrast', String(currentSettings.contrast));
 	root.setAttribute('data-reduce-motion', currentSettings.reducedMotion ? 'true' : 'false');
+	// Most of the app reads this one. It has to be there after a reload too, not only once the switch was pressed.
+	if (currentSettings.reducedMotion) root.setAttribute('data-motion', 'reduce');
+	else root.removeAttribute('data-motion');
 	root.setAttribute('data-role-color-mode', currentSettings.roleColorMode);
 	root.setAttribute('data-color-assist', currentSettings.colorAssistEnabled ? 'true' : 'false');
 	root.setAttribute('data-own-messages-right', currentSettings.ownMessagesOnRight ? 'true' : 'false');

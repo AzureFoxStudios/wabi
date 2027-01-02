@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, tracks, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, tracks, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
+const { brokenShare } = await import('./callingScreenShare');
 const { groupMembership } = await import('./groupAccess');
-const { disconnectWabidbCall } = await import('./callingWabidb');
+const { disconnectWabidbCall, serverWay } = await import('./callingWabidb');
+const { callSessionManager } = await import('./callSessionManager');
 
 afterEach(async () => {
 	jest.useRealTimers();
@@ -42,6 +44,15 @@ describe('a screen shown from browser to browser in a voice room', () => {
 		expect(open(shown.get('user-3'))).toEqual([true, true]);
 		expect(get(calling.isSharing)).toBe(true);
 	});
+
+	test('the way to one of them fails for good: it is closed, and for the others nothing ends', async () => {
+		const socket = connect();
+		await calling.joinVoiceChannel(socket as never, 'room');
+		const ways = [...(await share(socket, 'room', ['user-2', 'user-3'])).values()].map(([mine]) => mine);
+		for (const way of ways) way.becomes('connected');
+		ways[0].becomes('failed');
+		expect([open(ways), get(calling.isSharing), get(brokenShare)]).toEqual([[false, true], true, null]);
+	});
 });
 
 /** Every way into a call from a voice room. */
@@ -63,14 +74,19 @@ const ways: Record<string, (socket: FixtureSocket, video?: boolean) => Promise<v
 		await starting;
 	}
 };
-/** In a voice room, with a group that can be called. */
-async function room(): Promise<FixtureSocket> {
+/** With a group that can be called. */
+function online(): FixtureSocket {
 	const socket = connect();
 	groupMembership.beginConnection();
 	const realm = groupMembership.realm()!;
 	groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
 	groupMembership.finishInit(realm);
-	await calling.joinVoiceChannel(socket as never, 'room');
+	return socket;
+}
+/** In a voice room, or only listening to it. */
+async function room(listenOnly = false): Promise<FixtureSocket> {
+	const socket = online();
+	await calling.joinVoiceChannel(socket as never, 'room', { listenOnly });
 	return socket;
 }
 /** Where one page of sound from the microphone goes. */
@@ -115,6 +131,42 @@ describe('a call taken from a voice room', () => {
 		});
 	}
 
+	test('a screen that somebody shows in the room is still there after the call', async () => {
+		const socket = await room();
+		await calling.handleScreenShareOffer(socket as never, 'user-3', 'Sam', { type: 'offer', sdp: '' }, 'room', 'theirs');
+		const track = new FixtureTrack('video');
+		(FixturePeer.all.at(-1) as unknown as RTCPeerConnection).ontrack!({ track, streams: [new MediaStream([track as never])] } as never);
+		const shown = () => get(calling.screenShares).map(({ userId }) => userId);
+		expect(shown()).toEqual(['user-3']);
+		await ways['a call I make'](socket);
+		calling.endCall(socket as never);
+		expect(shown()).toEqual(['user-3']);
+		track.stop();
+	});
+
+	test('a group call that nobody takes is over with the last no, and one that somebody took goes on', async () => {
+		const socket = await room();
+		const no = (stableUserId: string) => calling.handleGroupCallInviteCleared({ channelId: 'group', stableUserId });
+		const now = () => ({ rings: get(calling.outgoingCall)?.status, calls: callSessionManager.list().map(({ id }) => id) });
+		const call = async () => {
+			const starting = calling.startGroupCall(socket as never, 'group', 'Group', false, { invitees: ['user-2', 'user-3'].map(stableUserId => ({ stableUserId, username: stableUserId })) });
+			await settle();
+			socket.receive('group-call-started', { ...socket.all('call-initiate').at(-1), established: false });
+			await starting;
+		};
+		await call();
+		no('user-2');
+		expect(now()).toEqual({ rings: 'ringing', calls: ['room'] });
+		no('user-3');
+		expect(now()).toEqual({ rings: undefined, calls: ['room'] });
+		expect(await heardIn(socket)).toEqual(['channel:room']);
+
+		await call();
+		await calling.handleGroupCallParticipantJoined(socket as never, { channelId: 'group', userId: 'user-2', username: 'Ann', stableUserId: 'user-2' });
+		no('user-3');
+		expect(now()).toEqual({ rings: undefined, calls: ['room', 'group'] });
+	});
+
 	test('a group call whose camera is unplugged while nothing is connected: it is off, and the button says so', async () => {
 		const socket = await room();
 		await ways['a group call'](socket, true);
@@ -136,6 +188,35 @@ describe('a call taken from a voice room', () => {
 		await pass(12);
 		expect(socket.all('join-wabidb-call').slice(joins)).toEqual([]);
 		expect(await heardIn(socket)).not.toContain('dm:user-1:user-2');
+	});
+});
+
+describe('a call, and a room this person only listens to', () => {
+	const listens = (socket: FixtureSocket) => calling.joinVoiceChannel(socket as never, 'room', { listenOnly: true });
+	/** What is on screen, whether the room is still heard, and how often the server was told that this person has left it. */
+	const now = (socket: FixtureSocket) => ({ rooms: get(calling.listeningVoiceChannels), calls: callSessionManager.list().map(({ id }) => id), mode: get(calling.callMode), on: get(calling.isInCall),
+		heard: Boolean(serverWay('room')), left: socket.all('voice-channel-unsubscribe').length });
+	const goesOn = { rooms: ['room'], calls: ['room'], mode: 'channel' as const, on: true, heard: true, left: 0 };
+
+	for (const [what, begin] of Object.entries(ways)) for (const before of [true, false]) {
+		test(`${what}: whoever has listened ${before ? 'from before it' : 'since it began'} goes on after it`, async () => {
+			const socket = online();
+			if (before) await listens(socket);
+			await begin(socket);
+			if (!before) await listens(socket);
+			calling.endCall(socket as never);
+			await settle();
+			expect(now(socket)).toEqual(goesOn);
+			expect(await heardIn(socket)).toEqual([]); // and nobody there hears this person
+		});
+	}
+
+	test('the other one hangs up: it goes on as well', async () => {
+		const socket = await room(true);
+		await ways['a call I answer'](socket);
+		calling.handleRemoteDirectCallEnded('user-2');
+		await settle();
+		expect(now(socket)).toEqual(goesOn);
 	});
 });
 
@@ -165,15 +246,17 @@ describe('the own mute in a voice room, and a call taken from it', () => {
 		});
 	}
 
-	test('somebody whose voice goes to every room stays muted in this one during the call', async () => {
-		const socket = await room();
-		calling.toggleMute();
+	for (const listenOnly of [false, true]) test(`somebody whose voice goes to every room stays muted in ${listenOnly ? 'one they only listen to' : 'this one'} during the call, and after it`, async () => {
 		calling.voiceTransmitMode.set('all-listening');
+		const socket = await room(listenOnly);
+		calling.toggleMute();
 		await ways['a call I make'](socket);
 		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
 		// Pressed twice in the call: that is about the call.
 		calling.toggleMute(); calling.toggleMute();
 		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
+		calling.endCall(socket as never);
+		expect([get(calling.isMuted), told(socket), await heardIn(socket)]).toEqual([true, true, []]);
 	});
 
 	test('a call that fails while it is answered gives the mute and the room back', async () => {
