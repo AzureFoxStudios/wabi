@@ -120,6 +120,8 @@ async function check(name, action) {
   catch(error) {report.assertions.push({name,status:'FAIL',error:error.stack});await shot(`failure-${report.assertions.length}`);}
   await save(); console.log(`${report.assertions.at(-1).status}: ${name}${report.assertions.at(-1).error ? `\n${report.assertions.at(-1).error}` : ''}`);
 }
+/** With words in it: the place where the app announces short messages is always there, and empty. */
+const warnings = () => page.getByRole('alert').filter({hasText:/\S/});
 const button = name => page.getByRole('button',{name,exact:true});
 const title = name => page.getByRole('heading',{name,exact:true}).waitFor();
 const LINK=`http://192.168.1.25:43129/join#invite=${'ab'.repeat(32)}`;
@@ -359,20 +361,20 @@ try {
     const stops=calls('host_stop');slowStart=()=>{};
     await button('I know, get on with it').click();await page.getByRole('status').filter({hasText:'can take several minutes'}).waitFor();
     await button('Stop').click();await page.waitForFunction(()=>!document.querySelector('main button:disabled'));
-    assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);assert.equal(await page.getByText('can take several minutes').count(),0);
+    assert.equal(calls('host_stop'),stops+1);assert.equal(await warnings().count(),0);assert.equal(await page.getByText('can take several minutes').count(),0);
     await title("Your friends can't get in yet");await button('I know, get on with it').click();await opened();
   });
   await check('The place opens by itself at the start, that takes long, and there is a way out of it',async()=>{
     switchedOff();slowBegin=()=>{};const stops=calls('host_stop');await page.goto('about:blank');await page.goto(origin+'/host');
     const slow=page.getByRole('status').filter({hasText:'can take several minutes'});await slow.waitFor();await shot('22-begins-slowly');
-    await slow.getByRole('button',{name:'Stop',exact:true}).click();await title("Your friends can't get in yet");assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
+    await slow.getByRole('button',{name:'Stop',exact:true}).click();await title("Your friends can't get in yet");assert.equal(calls('host_stop'),stops+1);assert.equal(await warnings().count(),0);
     Object.assign(host,{running:true,ready:true,setupRequired:false});
   });
   await check('The Wi-Fi and a backup start the server again too, and that can be stopped as well',async()=>{
     const stopIt=async()=>{
       const stops=calls('host_stop'),slow=page.getByRole('status').filter({hasText:'can take several minutes'});
       await slow.getByRole('button',{name:'Stop',exact:true}).click();await slow.waitFor({state:'detached'});
-      assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
+      assert.equal(calls('host_stop'),stops+1);assert.equal(await warnings().count(),0);
       Object.assign(host,{running:true,ready:true,setupRequired:false,error:null});
     };
     await settings();await button('Open it to the Wi-Fi').click();await title('Let your friends in?');
@@ -384,7 +386,7 @@ try {
     await stop.click();await says.waitFor();stops+=1;
     await stopArrived;assert.equal(calls('host_stop'),stops+1);assert.equal(await line.getByRole('button').count(),0);
     copied();stopWaitsFor=null;await line.waitFor({state:'detached'});
-    await page.getByRole('status').filter({hasText:'Snapshot saved'}).waitFor();assert.equal(await page.getByRole('alert').count(),0);
+    await page.getByRole('status').filter({hasText:'Snapshot saved'}).waitFor();assert.equal(await warnings().count(),0);
     assert.equal(host.running,false);await page.getByText('Closed',{exact:true}).waitFor();
     Object.assign(host,{running:true,ready:true,setupRequired:false,error:null,backupIds:[]});
   });
@@ -454,7 +456,7 @@ try {
   await check('From another house: paste the message, a name, a password, and in; the invitation\'s key is gone afterwards',async()=>{
     addressTries=0;deafOwnDoor=2;deafVisit=2;const started=Date.now();
     await paste(`Come to "Far friends" on Wabi! 1. Get Wabi: https://github.com/AzureFoxStudios/wabi/releases/tag/dev 2. Open it${FAR}`);
-    assert.equal(await page.getByRole('alert').filter({hasText:/\S/}).count(),0,'a first silence is no answer');
+    assert.equal(await warnings().count(),0,'a first silence is no answer');
     assert.equal(new URL(page.url()).hash,'');assert.deepEqual(tunnels.at(-1),{name:'tailcat_visit',address:DOOR.address,pipePort:3003,key:DOOR.key});
     await page.getByText('This place is new on this computer.',{exact:true}).waitFor();assert.doesNotMatch(await page.locator('main').innerText(),/127\.0\.0\.1|this Wi-Fi|tunnel|relay/i);await plainWords();await page.getByText('Already have an account here? Sign in').waitFor();await shot('15-far-join');
     await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();await opened();
