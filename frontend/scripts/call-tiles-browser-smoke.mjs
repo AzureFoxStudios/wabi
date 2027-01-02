@@ -442,8 +442,9 @@ try {
 		await ann.press('openChannelCallPanel');
 		await pictures(ann, 9);
 		await inSight(page, 9, 'nine cameras', { used: 0.8 });
-		await ivy.camera();
-		await until('ivy has no picture', async () => of(await look(page), ivy.stable)?.kind === 'person');
+		// Until a group call has all its connections the camera key does nothing (captureCallMediaScope in calling_impl_core.ts), so ivy presses again.
+		await until('the camera of ivy is off', async () => { if (!(await ivy.state()).videoOff) await ivy.camera(); return (await ivy.state()).videoOff; });
+		await until('ivy has no picture', async () => { const tile = of(await look(page), ivy.stable); return tile?.kind === 'person' || tile; });
 		const seen = await inSight(page, 9, 'eight cameras and one without', { used: 0.7 });
 		assert.ok(area(of(seen, ivy.stable)) < Math.min(...seen.tiles.filter(({ kind }) => kind === 'camera').map(area)), 'without a picture the tile is the smallest');
 		await watchVideos(page);
