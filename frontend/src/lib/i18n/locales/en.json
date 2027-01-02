@@ -4901,7 +4901,8 @@
     "sign_in_first": "Sign in first",
     "sign_in_references": "Saved payment references need a registered account.",
     "sign_in_history": "Your payment history needs a registered account.",
-    "sign_in_requests": "Payment requests need a registered account."
+    "sign_in_requests": "Payment requests need a registered account.",
+    "rail_density_app": "How much of the strip with your servers shows. In this app it's there once \"Pin server rail\" is on, under Desktop app."
   },
   "mv": {
     "display": "Display",
@@ -6562,7 +6563,7 @@
     "saturation": "Saturation",
     "contrast": "Contrast",
     "name_colors": "Name colors",
-    "name_colors_desc": "How role colors show on people's names.",
+    "name_colors_desc": "Everybody has a color of their own. It shows on their name, as a dot beside it, or not at all.",
     "name_colored": "Colored name",
     "name_dot": "Dot only",
     "off": "Off",

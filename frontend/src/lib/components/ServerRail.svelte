@@ -1,5 +1,6 @@
 <!--
-	Saved-servers rail (design contract §8.1): shown left of the sidebar only while more than one
+	Saved-servers rail (design contract §8.1): shown beside the sidebar, or on the side of the window
+	chosen in Settings › Layout & panels, only while more than one
 	server is saved. Roles and kit only.
 
 	- A tile is the server's icon, or its serif initial on a stamp in the server's own colour, with
@@ -19,8 +20,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { inkLogo } from '$lib/actions/inkLogo';
-	import { createEventDispatcher, onDestroy } from 'svelte';
-	import { desktopServerRailWidth } from '$lib/serverSwitcherLayout';
+	import { createEventDispatcher } from 'svelte';
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -66,11 +66,6 @@
 	let openFolderId: string | null = null;
 	let folderAnchor: MenuAnchor | null = null;
 	let brokenImageUrls = new Set<string>();
-	let renderedWidth = 0;
-
-	// The switcher sits beside the rail; a hidden rail takes no room.
-	$: desktopServerRailWidth.set(renderedWidth);
-	onDestroy(() => desktopServerRailWidth.set(0));
 
 	$: openFolder =
 		$savedServerRailItems.find(
@@ -241,7 +236,7 @@
 	{/if}
 {/snippet}
 
-<aside class="server-rail" class:density-full={$railDensity === 'full'} class:density-icons-only={$railDensity === 'icons-only'} class:density-hidden={$railDensity === 'hidden'} class:rail-right={$railEdge === 'right'} aria-label={$_('rail.saved_servers')} bind:offsetWidth={renderedWidth}>
+<aside class="server-rail" class:density-full={$railDensity === 'full'} class:density-icons-only={$railDensity === 'icons-only'} class:density-hidden={$railDensity === 'hidden'} class:rail-right={$railEdge === 'right'} aria-label={$_('rail.saved_servers')}>
 	<div class="rail-list">
 		{#each $savedServerRailItems as item (item.id)}
 			{@const folder = item.kind === 'folder' ? item.folder : null}

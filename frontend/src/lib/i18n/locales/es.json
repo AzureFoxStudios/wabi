@@ -4901,7 +4901,8 @@
     "sign_in_first": "Inicia sesión primero",
     "sign_in_references": "Las referencias de pago guardadas necesitan una cuenta registrada.",
     "sign_in_history": "El historial de pagos necesita una cuenta registrada.",
-    "sign_in_requests": "Las solicitudes de pago necesitan una cuenta registrada."
+    "sign_in_requests": "Las solicitudes de pago necesitan una cuenta registrada.",
+    "rail_density_app": "Cuánto se ve de la barra con tus servidores. En esta app aparece cuando activas «Fijar barra de servidores», en App de escritorio."
   },
   "mv": {
     "display": "Pantalla",
@@ -6562,7 +6563,7 @@
     "saturation": "Saturación",
     "contrast": "Contraste",
     "name_colors": "Colores de nombre",
-    "name_colors_desc": "Cómo se muestran los colores de rol en los nombres de las personas.",
+    "name_colors_desc": "Cada persona tiene su propio color. Se ve en su nombre, como un punto al lado, o no se ve.",
     "name_colored": "Nombre en color",
     "name_dot": "Solo punto",
     "off": "Desactivado",

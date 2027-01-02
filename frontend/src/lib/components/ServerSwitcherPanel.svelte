@@ -30,8 +30,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
-	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
-	import { railEdge } from '$lib/layoutStoreStates';
+	import { switcherPanelGeometry } from '$lib/serverSwitcherLayout';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -59,6 +58,8 @@
 
 	export let mobile = false;
 	export let dockSide: 'left' | 'right' = 'left';
+	/** How far in from that edge of the window it starts: beside the server rail, not on top of it. */
+	export let inset = 0;
 	/** How often somebody asked to join or create: each time that part stands on top, ready to type in. */
 	export let joinOrCreate = 0;
 
@@ -146,7 +147,7 @@
 	// The panel places itself: beside the server rail, at the sidebar's own width with a usable
 	// floor (lib/serverSwitcherLayout.ts). It does not rely on how MainLayout sizes the overlay
 	// element around it; the rest of that overlay lets the pointer through.
-	$: geometry = switcherPanelGeometry($layoutStore.channelSidebarWidth, dockSide === $railEdge ? $desktopServerRailWidth : 0);
+	$: geometry = switcherPanelGeometry($layoutStore.channelSidebarWidth, inset);
 
 	function close(): void {
 		dispatch('close');

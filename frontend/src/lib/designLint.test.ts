@@ -41,7 +41,7 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/chat-core.css': { rgb: 2, legacy: 13 },
 	'styles/components/chat-mobile.css': { rgb: 1, legacy: 7, named: 1, frost: 2 },
 	'styles/components/controls.css': { legacy: 2 },
-	'styles/components/main-layout-part1.css': { hex: 3, rgb: 4, legacy: 10, named: 1 },
+	'styles/components/main-layout-part1.css': { hex: 3, rgb: 3, legacy: 10, named: 1 },
 	'styles/components/ml-directions.css': { legacy: 10 },
 	'styles/components/ml-mobile.css': { legacy: 7 },
 	'styles/components/ml-translated.css': { legacy: 1 },

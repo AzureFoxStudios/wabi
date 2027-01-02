@@ -81,6 +81,19 @@ describe('Search settings', () => {
 		}).map((entry) => `${entry.tab}: ${entry.label}`);
 		expect(missing).toEqual([]);
 	});
+
+	test('a result looks for the very words the row is drawn with, whatever the language', () => {
+		const other = SETTINGS_SEARCH_INDEX.filter((entry) => !entry.labelKey.startsWith('settings.tabs.')
+			&& !pageSources[entry.tab].some((path) => read(path).includes(entry.labelKey))).map((entry) => `${entry.tab}: ${entry.labelKey}`)
+			// The Keyboard page is read through the catalog above.
+			.filter((entry) => !entry.startsWith('keyboard:'));
+		expect(other).toEqual([]);
+	});
+
+	test('what Settings asks and says itself is translated', () => {
+		expect(settings).not.toMatch(/(title|body|confirm): '[A-Z]/);
+		expect(settings).not.toMatch(/(Status|Note|Message) = '[A-Z]/);
+	});
 });
 
 describe('long pages come in parts, and long lists fold', () => {

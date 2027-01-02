@@ -294,7 +294,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	} satisfies FrameParts;
 	$: scrim = stageInsets(frameParts);
 	$: peekInset = scrim[frameParts.stubs.side];
-	$: gripInset = channelsInset({ ...frameParts, stubs: { ...frameParts.stubs, width: dockRail + (dockPinned ? dock.width : 0) } });
+	$: withPanel = { ...frameParts, stubs: { ...frameParts.stubs, width: dockRail + (dockPinned ? dock.width : 0) } };
+	$: gripInset = channelsInset(withPanel);
 
 	// Under a held peek's scrim the covered stage (masthead, surface, voice strip) is out of
 	// reach for the pointer, so it is inert for the keyboard too. The covered parts stay direct
@@ -1661,9 +1662,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			class="server-switcher-overlay"
 			class:mobile={$layoutStore.isMobile}
 			class:dock-right={!$layoutStore.isMobile && switcherSide === 'right'}
-			style:width={!$layoutStore.isMobile ? `${desktopServerRailOffset + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
+			style:width={!$layoutStore.isMobile ? `${channelsInset(withPanel, switcherSide) + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
 		>
-			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={switcherSide} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
+			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={switcherSide} inset={channelsInset(withPanel, switcherSide)} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
 		</div>
 	{/if}
 

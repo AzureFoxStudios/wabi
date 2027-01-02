@@ -28,6 +28,8 @@ import {
 import { searchLongLists } from './settingsLongLists';
 import { pageSearch, takePageSearch } from './settingsParts';
 import { THEMES } from '../../theme/themes';
+import es from '../../i18n/locales/es.json';
+import th from '../../i18n/locales/th.json';
 import { get } from 'svelte/store';
 import { ICONS } from '../ui/icons';
 
@@ -277,6 +279,39 @@ describe('search settings', () => {
 	test('admin-only results are hidden from members', () => {
 		expect(searchSettings('dashboard', false)).toEqual([]);
 		expect(searchSettings('dashboard', true)[0]).toMatchObject({ tab: 'admin' });
+	});
+
+	const everybody = { desktopApp: true, canKeepAi: true };
+	const catalogs = { en, es, th } as unknown as Record<string, Record<string, unknown>>;
+	const wordsIn = (language: string) => (key: string) => {
+		const found = key.split('.').reduce<unknown>((node, step) => (node as Record<string, unknown> | undefined)?.[step], catalogs[language]);
+		return typeof found === 'string' ? found : key;
+	};
+
+	test('each row is found by the words on its page, in every language, and the result carries those words', () => {
+		for (const language of Object.keys(catalogs)) {
+			const words = wordsIn(language);
+			for (const entry of SETTINGS_SEARCH_INDEX) {
+				const shown = words(entry.labelKey);
+				expect(shown, `${language} ${entry.label}`).not.toBe(entry.labelKey);
+				if (language === 'en') expect(shown.toLowerCase()).toBe(entry.label.toLowerCase());
+				const found = searchSettings(shown, true, 99, everybody, words);
+				expect(found.some((result) => result.tab === entry.tab && result.label === shown), `${language} ${shown}`).toBe(true);
+			}
+		}
+	});
+
+	test('the English words still find it in another language', () => {
+		expect(searchSettings('reduce motion', false, 8, {}, wordsIn('es'))[0]).toMatchObject({ label: es.settings.appearance.reduce_motion, pageLabel: es.settings.tabs.appearance });
+		expect(searchSettings('dark mode', false, 8, {}, wordsIn('th'))[0]).toMatchObject({ tab: 'appearance', label: th.settings.appearance.theme });
+	});
+
+	test('a phone is not sent to rows that only a computer has', () => {
+		for (const entry of SETTINGS_SEARCH_INDEX.filter((entry) => entry.computer)) {
+			expect(searchSettings(entry.label, false).map((result) => result.label)).toContain(entry.label);
+			expect(searchSettings(entry.label, false, 8, { phone: true }).map((result) => result.label)).not.toContain(entry.label);
+		}
+		expect(searchSettings('server rail', false, 8, { phone: true })).toEqual([]);
 	});
 
 	test('an empty query finds nothing; results are capped', () => {

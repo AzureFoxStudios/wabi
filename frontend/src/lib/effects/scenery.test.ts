@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import type { AmbientEffect } from './types';
 import { LongcatEffect } from './built-in/longcat';
+import { SynapseEffect } from './built-in/synapse';
 import { SpireEffect } from './built-in/spire';
 import { WarpEffect } from './built-in/warp';
 
@@ -45,4 +46,16 @@ describe('a moving background and the picture behind it', () => {
 		expect(points.length).toBeGreaterThan(1000);
 		expect(points.every(([x, y]) => x >= 0 && x <= W && y >= 0 && y <= H)).toBe(true);
 	});
+});
+
+test('the grid of Synapse fits the window on a dense screen', () => {
+	// The host has made the canvas twice as fine and scales the drawing itself.
+	const xs: number[] = [], note = (x: number) => void xs.push(x);
+	const context = { canvas: { width: 2 * W, height: 2 * H }, clearRect() {}, beginPath() {}, stroke() {}, fill() {}, moveTo: note, lineTo: note, arc: note };
+	const effect = new SynapseEffect();
+	effect.init({ width: 2 * W, height: 2 * H, clientWidth: W, clientHeight: H, getContext: () => context } as unknown as HTMLCanvasElement, effect.defaultConfig);
+	effect.render(16, effect.defaultConfig);
+	effect.destroy();
+	expect(Math.max(...xs)).toBeLessThan(W);
+	expect(Math.max(...xs)).toBeGreaterThan(W / 2);
 });

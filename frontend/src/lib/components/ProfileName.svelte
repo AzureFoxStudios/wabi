@@ -18,10 +18,11 @@
 	// Any color identityInk can read (#rgb, #rrggbb, rgb()) is inked; the result is a computed hex, so the user's
 	// string never reaches the style attribute. Anything else (a CSS variable, a gradient) inherits the row's text.
 	const ink = $derived((theme && color ? identityInk(color, theme) : $identityFor(color))?.ink ?? '');
-	const textStyle = $derived((ink ? `--ink:${ink};color:var(--ink);` : '') + (!preview && $sharedNameFont ? safeNameStyle($sharedNameFont as EditableUsernameFont) : safeNameStyle(font, showName)));
+	// On the name, as a dot beside it or not at all: "Name colors" in Settings › Accessibility. A preview shows what others get.
+	const textStyle = $derived((ink && preview ? 'color:var(--ink);' : '') + (!preview && $sharedNameFont ? safeNameStyle($sharedNameFont as EditableUsernameFont) : safeNameStyle(font, showName)));
 </script>
 
-<span class="profile-nameplate" class:decorated={showPlate && !!design} style={showPlate ? nameDesignPlateStyle(design) : ''}>
+<span class="profile-nameplate" class:decorated={showPlate && !!design} class:inked={!!ink && !preview} style={(ink ? `--ink:${ink};` : '') + (showPlate ? nameDesignPlateStyle(design) : '')}>
 	<span class="profile-name-text" class:shimmer={showName && design?.effect === 'shimmer' && $profileMotionAllowed} style={textStyle}>{username}</span>
 </span>
 
@@ -29,6 +30,9 @@
 	.profile-nameplate { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; vertical-align: middle; }
 	.profile-nameplate.decorated { padding: 0.1em 0.45em; border-radius: var(--radius-sm); }
 	.profile-name-text { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.inked .profile-name-text { color: var(--ink); }
+	:global(:root:is([data-role-color-mode='dot'], [data-role-color-mode='off'])) .inked .profile-name-text { color: inherit; }
+	:global(:root[data-role-color-mode='dot']) .inked::before { content: ''; flex: none; width: 6px; height: 6px; margin-inline-end: 0.4em; border-radius: 50%; background: var(--ink); }
 	.shimmer { background-size: 200% 100%; animation: shimmer var(--profile-shimmer-seconds, 8s) linear infinite; }
 	@keyframes shimmer { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
 	@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }

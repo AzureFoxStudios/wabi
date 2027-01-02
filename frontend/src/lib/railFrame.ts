@@ -23,7 +23,10 @@ export function stageInsets(parts: FrameParts): Record<FrameSide, number> {
 	return inset;
 }
 
-/** How far in from its own edge of the window the channel list begins: its grip is measured from there. */
-export function channelsInset({ rail, channels, stubs }: FrameParts): number {
-	return [rail, stubs].reduce((sum, part) => sum + (part.side === channels.side ? part.width : 0), 0);
+/**
+ * How far in from an edge of the window the channel list begins, or would begin: past the strip of stubs and then
+ * the server rail. Its grip is measured from there, and the list of servers opens there.
+ */
+export function channelsInset({ rail, channels, stubs }: FrameParts, side: FrameSide = channels.side): number {
+	return [rail, stubs].reduce((sum, part) => sum + (part.side === side ? part.width : 0), 0);
 }

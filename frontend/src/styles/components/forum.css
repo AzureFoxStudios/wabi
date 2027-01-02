@@ -962,6 +962,20 @@ button.forum-tile-open:hover {
 	color: var(--ink, var(--w-text));
 	font: var(--w-t-label);
 }
+/* "Name colors" (Settings › Accessibility), as ProfileName.svelte does it: a dot beside the name, or none at all. */
+:root:is([data-role-color-mode='dot'], [data-role-color-mode='off']) :is(.forum-byline-name, .forum-reply-author) {
+	color: var(--w-text);
+}
+:root[data-role-color-mode='dot'] :is(.forum-byline-name, .forum-reply-author)::before {
+	content: '';
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-inline-end: 0.4em;
+	border-radius: 50%;
+	background: var(--ink, transparent);
+	vertical-align: middle;
+}
 .forum-byline-time {
 	color: var(--w-faint);
 	font: var(--w-t-mono);

@@ -7,7 +7,7 @@ import { gradientOf, panelColorCss, readGradient } from './panelColors';
 import { contrastRatio, deriveRoles, luminance, mixHex, toHex } from './roles';
 import { themeRecord } from './themeRecord';
 import { THEMES } from './themes';
-import { setAmbientState, setScenery, themeStore, wornCustomTheme } from './themeStore';
+import { resolveEffectiveBackgroundImage, setAmbientState, setScenery, themeStore, wornCustomTheme } from './themeStore';
 import type { CustomTheme } from '../../types/theme';
 import type { Theme } from './themeTypes';
 
@@ -54,6 +54,24 @@ describe('panel colors', () => {
 				expect(contrastRatio(role(text, name), bg)).toBeGreaterThanOrEqual(4.5);
 			}
 		}
+	});
+
+	test('older parts of the panel get text as readable as the newer ones, on a color in the middle too', () => {
+		for (const bg of ['#a0a0a0', '#808080', '#c08030', '#f4e9d8', '#23314a']) {
+			const text = css(bg);
+			expect(contrastRatio(role(text, '--text-primary'), bg), bg).toBeGreaterThanOrEqual(4.5);
+			expect(luminance(role(text, '--text-primary')) > 0.5, bg).toBe(luminance(role(text, '--w-text')) > 0.5);
+		}
+	});
+
+	test('a color written with its see-through part is the same color', () => {
+		for (const bg of ['#ffffffff', '#fffc', '#FFFFFF80']) {
+			expect(role(css(bg), '--surface-base'), bg).toBe('#ffffff');
+			expect(luminance(role(css(bg), '--text-primary')), bg).toBeLessThan(0.1);
+			expect(readGradient(bg).from, bg).toBe('#ffffff');
+		}
+		expect(css('#12345')).toBe('');
+		expect(css('#1234567')).toBe('');
 	});
 
 	test('the right panel paints itself, and glyphs in the signature color stay visible', () => {
@@ -221,4 +239,13 @@ test('a save carries the whole record, because the server replaces it whole', ()
 		theme_id: 'light', custom_theme: null, theme_ambient: ambient,
 		uniform_font_enabled: 1, uniform_font_family: 'Georgia', uniform_font_size: '1em', uniform_font_weight: '600', uniform_font_style: 'normal'
 	});
+});
+
+test('a picture an older version kept inside the theme goes when somebody removes it; the theme stays on', () => {
+	themeStore.setCustomTheme({ ...paper, backgroundImage: { url: '/uploads/old.png' } } as CustomTheme);
+	expect(resolveEffectiveBackgroundImage(null, wornCustomTheme(get(themeStore)))?.url).toBe('/uploads/old.png');
+	themeStore.dropCustomBackground();
+	expect(resolveEffectiveBackgroundImage(null, wornCustomTheme(get(themeStore)))).toBeNull();
+	expect(get(themeStore)).toMatchObject({ themeId: 'custom', customTheme: paper });
+	themeStore.reset();
 });

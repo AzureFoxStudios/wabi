@@ -238,11 +238,7 @@ export function updateAccessibilitySettings(partial: Partial<AccessibilitySettin
 }
 
 export function resolveUserDisplayColor(roleColor: string | undefined, userColor: string | undefined): string {
-	const fallbackColor = userColor || 'var(--status-offline)';
-	if (currentSettings.roleColorMode === 'off' || currentSettings.roleColorMode === 'dot') {
-		return fallbackColor;
-	}
-	return roleColor || fallbackColor;
+	return roleColor || userColor || 'var(--status-offline)';
 }
 
 export function initializeAccessibilitySettings(): void {

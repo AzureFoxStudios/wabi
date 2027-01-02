@@ -26,6 +26,8 @@
 	import { getOpeningSurface, setOpeningSurface, type OpeningSurface } from '$lib/openingSurface';
 	import { loadRailLayout, setRailDensity, setRailSide } from '$lib/railLayout';
 	import { railPeekKey, type RailPeekKey } from '$lib/railPrefs';
+	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
+	import { isDesktopTauri } from '$lib/tauri-platform';
 	import { dockLimitOptions, layoutScopeHint } from './settingsFrame';
 
 	/** Signed in to an account (Settings knows): some choices here are saved to it. */
@@ -35,6 +37,8 @@
 	let nativeApp = false;
 	let openingSurface: OpeningSurface = 'last-channel';
 
+	/** The desktop app keeps the servers in its menu, and shows the rail only when it's pinned. */
+	$: railNotPinned = nativeApp && isDesktopTauri() && !$desktopServerRailPinned;
 	$: scopeHint = layoutScopeHint(signedIn, nativeApp, $t);
 
 	onMount(() => {
@@ -155,7 +159,7 @@
 			<div class="w-srow">
 				<div class="w-srow__text">
 					<p class="w-srow__label" id="layout-rail-density">{$t('appset.rail_density')}</p>
-					<p class="w-srow__hint">{$t('appset.rail_density_hint')}</p>
+					<p class="w-srow__hint">{$t(railNotPinned ? 'appset.rail_density_app' : 'appset.rail_density_hint')}</p>
 				</div>
 				<div class="w-srow__control">
 					<Segmented

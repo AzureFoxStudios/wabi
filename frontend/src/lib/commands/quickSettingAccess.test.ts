@@ -36,7 +36,7 @@ mock.module('$lib/notificationSwitch', () => ({
 
 const layoutStates = { navDock: writable('left'), railDensity: writable('full') };
 mock.module('$lib/layoutStore', () => ({ layoutStore: { setNavDock: (side: string) => layoutStates.navDock.set(side) } }));
-mock.module('$lib/railLayout', () => ({ setRailDensity: (value: string) => done.push(`rail ${value}`) }));
+mock.module('$lib/railLayout', () => ({ setRailDensity: (value: string) => { layoutStates.railDensity.set(value); done.push(`rail ${value}`); } }));
 mock.module('$lib/layoutStoreStates', () => layoutStates);
 
 const { quickAccess } = await import('./quickSettingAccess');
