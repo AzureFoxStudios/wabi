@@ -11,10 +11,13 @@ const known: Record<string, object> = {
 	'dm-mira': READY,
 	'dm-waits': { ...READY, pendingDefault: true },
 	'dm-new-keys': { ...READY, enabled: true, needsRekey: true },
+	'dm-no-key': { ...READY, enabled: true },
+	// What a full browser keeps of it: that it is encrypted, and no list of devices.
+	'dm-sealed': { ...READY, enabled: true, devices: [] },
 	'dm-they-chose': { ...READY, serverReadableSelected: true, serverReadableAllowedByMe: false }
 };
 const e2ee = await import('$lib/e2ee');
-mock.module('$lib/e2ee', () => ({ ...e2ee, e2eeClientRealmKey: () => 'here', storedE2eeRoomStatus: (id: string) => known[id] ?? null }));
+mock.module('$lib/e2ee', () => ({ ...e2ee, e2eeClientRealmKey: () => 'here', storedE2eeRoomStatus: (id: string) => known[id] ?? null, hasRoomKey: (id: string) => id === 'dm-sealed' }));
 const { render } = await import('svelte/server');
 const { composerDrafts, draftOf } = await import('$lib/composerDraftState');
 const { default: TrayConversation } = await import('./TrayConversation.svelte');
@@ -24,12 +27,14 @@ const field = (channelId: string) => /<input[^>]*>/.exec(tray(channelId))?.[0] ?
 beforeAll(async () => { await openPage(); });
 
 test('sending waits while nobody can say who reads it, and where the conversation is not ready', () => {
-	for (const shut of ['dm-unknown', 'dm-waits', 'dm-new-keys', 'dm-they-chose']) {
+	for (const shut of ['dm-unknown', 'dm-waits', 'dm-new-keys', 'dm-no-key', 'dm-they-chose']) {
 		expect(field(shut)).toBeNull();
 		expect(tray(shut)).toContain(en.qrp.paused);
 	}
 	expect(field('dm-kai')).toContain('maxlength="20000"');
 	expect(tray('dm-kai')).not.toContain(en.qrp.paused);
+	// Encrypted, and this device holds its key: open, also without a line.
+	expect(field('dm-sealed')).not.toBeNull();
 });
 
 test('what was typed for one person does not stand there for the next', () => {

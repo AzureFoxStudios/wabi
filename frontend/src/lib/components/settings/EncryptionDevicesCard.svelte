@@ -10,11 +10,11 @@
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { listMyE2eeDevices, removeMyE2eeDevice, renameThisE2eeDevice, type MyE2eeDevice } from '$lib/e2ee';
-	import { STALE_AFTER_DAYS, lastSeenWords, staleDevices } from '$lib/e2eeDevices';
+	import { MAX_DEVICES, STALE_AFTER_DAYS, lastSeenWords, staleDevices } from '$lib/e2eeDevices';
+	import { askForKeyAgain } from '$lib/dm/dmE2eeState';
+	import { E2eeElsewhereError } from '$lib/e2eeSendFailure';
 	import { _ } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
-
-	const DEVICE_LIMIT = 8;
 
 	let devices = $state<MyE2eeDevice[]>([]);
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
@@ -29,15 +29,18 @@
 
 	const stale = $derived(staleDevices(devices));
 	const others = $derived(devices.filter((device) => !device.current));
+	// Somebody came to make room: what was not opened for the longest stands first.
+	const noPlace = $derived(devices.length >= MAX_DEVICES && others.length === devices.length);
+	const listed = $derived(noPlace ? [...devices].reverse() : devices);
 
 	async function refresh() {
 		const run = ++sequence;
 		phase = 'loading';
-		failure = '';
 		try {
 			const next = await listMyE2eeDevices();
 			if (run !== sequence) return;
 			devices = next;
+			confirmId = ''; // it was asked about the list from before
 			phase = 'ready';
 		} catch (error) {
 			if (run !== sequence) return;
@@ -47,7 +50,7 @@
 	}
 
 	$effect(() => {
-		if (scope !== $activeServerUrl) { scope = $activeServerUrl; confirmId = ''; editing = false; notice = ''; void refresh(); }
+		if (scope !== $activeServerUrl) { scope = $activeServerUrl; confirmId = ''; editing = false; notice = ''; failure = ''; void refresh(); }
 	});
 	onMount(() => () => { sequence++; });
 
@@ -70,9 +73,10 @@
 				? $_('device_keys.removed_some', { values: { done: removed, count: targets.length } })
 				: $_('device_keys.remove_failed');
 		} finally {
-			busyId = '';
 			confirmId = '';
+			if (removed) await askForKeyAgain(others.length === devices.length).catch((error) => console.warn('[e2ee] no key yet:', error));
 			await refresh();
+			busyId = '';
 		}
 	}
 
@@ -92,7 +96,7 @@
 			await refresh();
 		} catch (error) {
 			console.warn('[e2ee] device rename failed:', error);
-			failure = $_('device_keys.rename_failed');
+			if (!(error instanceof E2eeElsewhereError)) failure = $_('device_keys.rename_failed');
 		} finally {
 			busyId = '';
 		}
@@ -102,7 +106,7 @@
 <section class="settings-block" aria-labelledby="privacy-device-keys">
 	<h3 class="settings-block__title" id="privacy-device-keys">{$_('device_keys.title')}</h3>
 	<p class="settings-block__hint">
-		{$_('device_keys.about', { values: { count: DEVICE_LIMIT } })}
+		{$_('device_keys.about', { values: { count: MAX_DEVICES } })}
 	</p>
 
 	{#if phase === 'loading' && !devices.length}
@@ -118,8 +122,15 @@
 	{:else if !devices.length}
 		<p class="settings-block__hint">{$_('device_keys.none')}</p>
 	{:else}
+		{#if noPlace}
+			<div class="w-notice" role="status">
+				<Icon name="alert" size={16} />
+				<p class="w-notice__title">{$_('device_keys.full_title')}</p>
+				<p class="w-notice__text">{$_('device_keys.list_full', { values: { count: MAX_DEVICES } })}</p>
+			</div>
+		{/if}
 		<div class="w-srows device-keys" aria-busy={phase === 'loading'}>
-			{#each devices as device (device.deviceId)}
+			{#each listed as device (device.deviceId)}
 				<div class="w-srow">
 					<div class="w-srow__text">
 						{#if device.current && editing}

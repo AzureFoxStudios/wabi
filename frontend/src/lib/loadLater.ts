@@ -1,15 +1,9 @@
 // Parts that come when somebody needs them, not with the app: what draws formulas, and the colors of code. People can
 // read on without them, so what got lost on the way is asked for again, and nobody is told.
+import { pauseOrOnline } from './withRetries';
 import { withoutNotice } from './failedScreenLoad';
 
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 60_000];
-
-/** That long, or until the connection is back. */
-const pauseOrOnline = (ms: number) => new Promise<void>((go) => {
-	const goOn = () => { clearTimeout(timer); removeEventListener('online', goOn); go(); };
-	const timer = setTimeout(goOn, ms);
-	addEventListener('online', goOn);
-});
 
 /** Asks until it is there, or until nobody wants it any more: then the answer is null. */
 export async function askUntilThere<T>(ask: () => Promise<T>, wanted: () => boolean, pause: (ms: number) => Promise<void> = pauseOrOnline): Promise<T | null> {

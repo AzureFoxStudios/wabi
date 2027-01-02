@@ -16,7 +16,8 @@
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
-	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, deviceHasKey, e2eeStatusRevision, ensureE2eeStatus, keyIsNewHere, refreshE2eeStatus, timesToLook, whyNoKeyHere } from '$lib/dm/dmE2eeState';
+	import { hasRoomKey } from '$lib/e2ee';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { inFewWords, type FewWords } from '$lib/inFewWords';
@@ -24,6 +25,7 @@
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentUser } from '$lib/presenceStore';
 	import type { Message, User } from '$lib/socket-types';
+	import { connected } from '$lib/socketConnectionState';
 	import { showToast, toast } from '$lib/toast';
 	import { unsentActs } from '$lib/unsentActions';
 	import { isOwnMessage } from '$lib/userLookupStore';
@@ -43,11 +45,40 @@
 	// Who can read this conversation, and whether it can take a message now: the same rules as in the
 	// conversation itself. Until that is known, sending waits.
 	let policy = $derived.by(() => { void $e2eeStatusRevision; return cachedE2eeStatus(id); });
-	let canSend = $derived(!dmSendGate(policy) && !(policy?.enabled && whyNoKeyHere($e2eeStatusRevision)));
+	// An encrypted one takes a message only where this device can seal it: it holds the key of the conversation, which is known
+	// without a line too, or it asked for one of its own and got it. Until then this stays shut, as it does after a refusal.
+	let sealed = $derived(Boolean(policy?.enabled));
+	let refused = $derived(Boolean(whyNoKeyHere($e2eeStatusRevision)));
+	let hasKey = $state(false);
+	let keyWaits = $derived(Boolean(policy?.enabled) && !refused && (keyIsNewHere(id, $e2eeStatusRevision) || !(hasKey || hasRoomKey(id, policy!))));
+	let canSend = $derived(!dmSendGate(policy) && !(sealed && refused) && !keyWaits);
 	let channelType = $derived($channels.find((channel) => channel.id === id)?.type || 'dm');
 	// Asked again each time this opens, so a conversation that became ready is not held.
 	onMount(() => { if (policy) void refreshE2eeStatus(id).catch((error) => console.warn('[tray] conversation status unavailable', error)); });
-	$effect(() => { if (!policy) ensureE2eeStatus(id); });
+	$effect(() => { if (!policy || keyIsNewHere(id, $e2eeStatusRevision)) ensureE2eeStatus(id); });
+
+	// The key: asked for as soon as it turns out that this is encrypted, and when the line is back, because a place can have come
+	// free meanwhile. Without an answer it is asked for again, as often as in the conversation itself.
+	const looks = timesToLook();
+	let asking = 0, unanswered = false;
+	async function askForKey(): Promise<void> {
+		asking += 1;
+		try {
+			const has = await deviceHasKey();
+			unanswered = false;
+			// What was known of the conversation can be from before this key.
+			if (has && keyWaits) await refreshE2eeStatus(id);
+			hasKey = has;
+		} catch (error) {
+			unanswered = true;
+			console.warn('[tray] no answer about the key yet', error);
+		} finally { asking -= 1; }
+	}
+	$effect(() => { if (sealed && $connected) untrack(() => { looks.again(); void askForKey(); }); });
+	onMount(() => {
+		const poll = setInterval(() => { if (sealed && (keyWaits || (refused && unanswered)) && !asking && looks.due()) void askForKey(); }, 5000);
+		return () => clearInterval(poll);
+	});
 
 	const draft = composerDrafts.open(id, captureGroupAccess(id), 'tray');
 	let text = $state(draft.initial?.text ?? '');

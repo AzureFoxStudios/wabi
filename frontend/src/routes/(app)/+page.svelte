@@ -50,7 +50,7 @@
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
-	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
+	import { _, currentLocale, loadAppMessages, loadLaterMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { animationQuality } from '$lib/motion/animationQuality';
@@ -123,7 +123,7 @@
 	$: if (loggedIn) stopJudging?.();
 	// Signed in, the messages come right after the connection. The files of the app may have been on the device.
 	let lineTimer: ReturnType<typeof setTimeout> | undefined;
-	$: if (loggedIn && LayoutRouterCmp && $connected) lineTimer ??= setTimeout(lineIsFree, 5000);
+	$: if (loggedIn && LayoutRouterCmp && $connected) lineTimer ??= setTimeout(() => { loadLaterMessages(); lineIsFree(); }, 5000);
 	onDestroy(() => { clearTimeout(lineTimer); stopJudging?.(); lineIsFree(); });
 	let appTries = 0;
 
@@ -146,7 +146,7 @@
 				// All at once: each of these waiting for the one before cost seconds on a slow line.
 				.then(() => Promise.all([
 					withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
-					withRetries(loadAllMessages)
+					withRetries(loadAppMessages)
 				]))
 				.then(([m]) => {
 					LayoutRouterCmp = m.default;

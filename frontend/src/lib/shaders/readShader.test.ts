@@ -15,7 +15,7 @@ const one = (uniform: string) => knobs(uniform)[0] as Knob & { min: number; max:
 
 describe('which files are shaders', () => {
 	test('by the end of their names', () => {
-		for (const name of ['a.glsl', 'B.FRAG', 'c.fs', 'my.flag.gdshader', ' d.glsl ']) expect(isShaderFile(name)).toBe(true);
+		for (const name of ['a.glsl', 'B.FRAG', 'c.fs', 'my.flag.gdshader', 'lamp.tres', ' d.glsl ']) expect(isShaderFile(name)).toBe(true);
 		for (const name of ['a.gdshaderinc', 'glsl', 'a.glsl.txt', 'a.js', '', null, undefined]) expect(isShaderFile(name)).toBe(false);
 		expect(shaderExtension('A.GdShader')).toBe('gdshader');
 	});

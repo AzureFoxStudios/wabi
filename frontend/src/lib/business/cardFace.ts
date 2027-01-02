@@ -6,7 +6,7 @@
  * that waits for another card, for one) is one more entry in the list; the card draws what it is given.
  */
 import { calendarDay, isClosedStatus } from './plannerBoard';
-import type { ProjectCard } from './sharedCards';
+import { stepsOf, type ProjectCard, type ShortCard } from './sharedCards';
 
 export type CardSignal = {
 	id: string;
@@ -23,7 +23,7 @@ export type CardFace = { signals: CardSignal[]; steps: { done: number; total: nu
 export type CardFaceWords = { blocked: string; decision: string; answerBy: (date: string) => string };
 
 /** Finished and set-aside cards say nothing here: an old obstacle is no news. */
-export function cardFace(card: Pick<ProjectCard, 'status' | 'checklist' | 'blockedReason' | 'decision'>, words: CardFaceWords, locale?: string): CardFace {
+export function cardFace(card: Pick<ProjectCard, 'status' | 'blockedReason' | 'decision'> & (Pick<ProjectCard, 'checklist'> | Pick<ShortCard, 'short'>), words: CardFaceWords, locale?: string): CardFace {
 	if (isClosedStatus(card.status)) return { signals: [], steps: null };
 	const signals: CardSignal[] = [];
 	const reason = card.blockedReason?.trim();
@@ -33,6 +33,5 @@ export function cardFace(card: Pick<ProjectCard, 'status' | 'checklist' | 'block
 		const date = by == null ? '' : new Date(calendarDay(by)).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 		signals.push({ id: 'decision', tone: 'accent', word: words.decision, text: card.decision.question, ...(date ? { when: words.answerBy(date) } : {}) });
 	}
-	const list = card.checklist ?? [];
-	return { signals, steps: list.length ? { done: list.filter((item) => item.done).length, total: list.length } : null };
+	return { signals, steps: stepsOf(card) };
 }

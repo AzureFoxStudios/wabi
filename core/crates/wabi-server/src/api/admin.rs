@@ -567,6 +567,21 @@ pub(crate) fn save_bootstrap_community_name(data_dir: &str, name: &str) -> anyho
     store.set("frontend_app_metadata".into(), metadata)
 }
 
+/// Who may join a server that is being claimed, saved under the same setup lock
+/// and before its owner's account exists.
+pub(crate) fn save_first_auth_policy(data_dir: &str, policy: &AuthPolicy) -> anyhow::Result<()> {
+    PolicyStore::load(PathBuf::from(data_dir).join("admin_policies.json"))
+        .set("auth_policy".into(), serde_json::to_value(policy)?)
+}
+
+/// What nobody may save: a way to join that this server does not have.
+pub(crate) fn check_auth_policy(policy: &AuthPolicy) -> std::result::Result<(), &'static str> {
+    if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
+        return Err("Email verification is not implemented; choose open, invite, or closed admission");
+    }
+    Ok(())
+}
+
 struct PolicyStore {
     path: PathBuf,
 }
@@ -2321,8 +2336,8 @@ async fn save_policy(
             Ok(policy) => policy,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, "Invalid admission policy"),
         };
-        if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
-            return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
+        if let Err(reason) = check_auth_policy(&policy) {
+            return json_error(StatusCode::BAD_REQUEST, reason);
         }
     }
     // Owner's answer G1. Asked before the settings lock: no lock is taken under it.

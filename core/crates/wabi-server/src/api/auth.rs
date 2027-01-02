@@ -145,6 +145,11 @@ struct RegisterRequest {
     /// It counts for the starter rooms and for every room made later.
     #[serde(rename = "defaultRetention")]
     default_retention: Option<String>,
+    /// During owner setup: who may join from now on, as in Admin › Who can join.
+    /// Saved before the account is there. Without it a new server is open to
+    /// everybody until the owner's next request.
+    #[serde(rename = "whoCanJoin")]
+    who_can_join: Option<super::admin::AuthPolicy>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -476,6 +481,12 @@ async fn handle_register(
             return Err(AppError::BadRequest("Unknown default retention value".into()));
         }
     }
+    if let Some(policy) = &req.who_can_join {
+        if _setup_guard.is_none() {
+            return Err(AppError::BadRequest("Who may join is only chosen here during owner setup".into()));
+        }
+        super::admin::check_auth_policy(policy).map_err(|reason| AppError::BadRequest(reason.into()))?;
+    }
 
     let mut group_key = None;
     if _setup_guard.is_none() {
@@ -527,6 +538,11 @@ async fn handle_register(
     refuse_taken_names(&state, &[(&username, "Username"), (&handle, "Handle")]).await?;
 
     redeem(&state, req.invite_token.as_deref(), invitation.as_deref())?;
+
+    if let Some(policy) = &req.who_can_join {
+        super::admin::save_first_auth_policy(&state.config.data_dir, policy)
+            .map_err(|error| AppError::Internal(format!("Cannot save who may join: {error}")))?;
+    }
 
     if let Some(name) = req.community_name.as_deref() {
         super::admin::save_bootstrap_community_name(&state.config.data_dir, name.trim())
@@ -1834,7 +1850,7 @@ mod tests {
             assert!(matches!(handle_register(State(state.clone()), Default::default(),
                 ConnectInfo("127.0.0.1:12345".parse().unwrap()), Json(RegisterRequest {
                     username: "never-created".into(), email: None, password: new_password,
-                    handle: None, invite_token: None, community_name: None, starter_channels: None, default_retention: None,
+                    handle: None, invite_token: None, community_name: None, starter_channels: None, default_retention: None, who_can_join: None,
                 })).await, Err(AppError::BadRequest(_))));
         }
         assert_eq!(state.wdb.get_user(uid as u64).await.unwrap().unwrap().password_hash, legacy_hash);
@@ -1925,7 +1941,7 @@ mod tests {
                 handle_register(State(state), Default::default(),
                     ConnectInfo("127.0.0.1:12345".parse().unwrap()), Json(RegisterRequest {
                         username: "racer2".into(), email: None, password: "racer-password-1".into(),
-                        handle: None, invite_token: Some(token), community_name: None, starter_channels: None, default_retention: None,
+                        handle: None, invite_token: Some(token), community_name: None, starter_channels: None, default_retention: None, who_can_join: None,
                     })).await
             }
         });
@@ -2282,7 +2298,7 @@ mod tests {
             handle: Some("theftuser".into()),
             invite_token: None,
             community_name: None,
-            starter_channels: None, default_retention: None,
+            starter_channels: None, default_retention: None, who_can_join: None,
         };
         let resp = handle_register(
             State(state.clone()),
@@ -2350,7 +2366,7 @@ mod tests {
                 handle: Some(name.into()),
                 invite_token: None,
                 community_name: None,
-                starter_channels: None, default_retention: None,
+                starter_channels: None, default_retention: None, who_can_join: None,
             }),
         )
         .await

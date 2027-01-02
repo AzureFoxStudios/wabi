@@ -24,20 +24,20 @@ export interface SetupPreview {
 	warnings: SetupRemark[];
 	running: SetupRun | null;
 }
-export interface SetupStatus { running: SetupRun | null; working: boolean; closedRooms: number }
+export interface SetupStatus { running: SetupRun | null; working: boolean; closedRooms: number; /** The last ones that were finished, by what their preview was called. */ finished?: { digest?: string }[] }
 
 /** What the server said no to. `problems` names each place in the blueprint. */
 export class SetupError extends Error {
 	constructor(message: string, readonly status: number, readonly problems: SetupRemark[] = []) { super(message); }
 }
 
-async function call<T>(server: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(server: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	await ensureFreshAccessToken(server);
 	const token = getAuthToken(server);
 	const response = await fetch(`${getApiBaseFor(server)}/api/server-center/community-setup${path}`, {
 		method: body === undefined ? 'GET' : 'POST',
 		headers: { Authorization: `Bearer ${token ?? ''}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-		credentials: 'include',
+		credentials: 'include', signal,
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
 	const isJson = /\bjson\b/i.test(response.headers.get('content-type') ?? '');
@@ -48,9 +48,9 @@ async function call<T>(server: string, path: string, body?: unknown): Promise<T>
 	return answer as T;
 }
 
-export const setupStatus = (server: string) => call<SetupStatus>(server, '');
+export const setupStatus = (server: string, signal?: AbortSignal) => call<SetupStatus>(server, '', undefined, signal);
 /** The blueprint goes as it is: the server reads forms, files and AI answers the same way. */
-export const previewSetup = (server: string, blueprint: unknown) => call<SetupPreview>(server, '/preview', { blueprint });
-export const applySetup = (server: string, blueprint: Blueprint, digest: string) => call<{ finished: { rooms: number; roles: number } }>(server, '/apply', { blueprint, digest });
-export const resumeSetup = (server: string) => call<{ finished: { rooms: number; roles: number } }>(server, '/resume', {});
-export const abandonSetup = (server: string) => call<{ removed: number; left: number }>(server, '/abandon', {});
+export const previewSetup = (server: string, blueprint: unknown, signal?: AbortSignal) => call<SetupPreview>(server, '/preview', { blueprint }, signal);
+export const applySetup = (server: string, blueprint: Blueprint, digest: string, signal?: AbortSignal) => call<{ finished: { rooms: number; roles: number } }>(server, '/apply', { blueprint, digest }, signal);
+export const resumeSetup = (server: string, signal?: AbortSignal) => call<{ finished: { rooms: number; roles: number } }>(server, '/resume', {}, signal);
+export const abandonSetup = (server: string, signal?: AbortSignal) => call<{ removed: number; left: number }>(server, '/abandon', {}, signal);
