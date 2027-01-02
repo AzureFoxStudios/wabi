@@ -1,8 +1,10 @@
 //! Groups, their keys, notes and devices for encryption: how much of them one account makes.
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use wabidb::{engine::wabi_store::WabiStore, projections::channel_members::ChannelMembersProjection};
+use wabidb::{engine::wabi_store::WabiStore, projections::{channel_members::ChannelMembersProjection, server_notes::ENCRYPTION_DEVICES}};
 
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
 #[path = "fixtures/private_chat_server.rs"]
@@ -94,26 +96,26 @@ async fn an_account_adds_so_many_devices_in_an_hour() {
     fine(device(&s, s.ben, "device-20").await);
 
     // An hour later there is room again, and a device that is there can always say so.
-    let file = s.file("e2ee_state.json");
-    let mut stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    for device in stored["devices"].as_array_mut().unwrap() {
+    let anna = s.anna.to_string();
+    let stored = || serde_json::from_str::<Vec<Value>>(&saved_notes::read_note(&s.state, ENCRYPTION_DEVICES, &anna).unwrap()).unwrap();
+    let mut devices = stored();
+    for device in &mut devices {
         device["createdAt"] = json!("2026-01-01T00:00:00+00:00");
     }
-    std::fs::write(&file, stored.to_string()).unwrap();
+    saved_notes::write_note(&s.state, ENCRYPTION_DEVICES, &anna, json!(devices)).await;
     let (encryption, signing) = (key(), key());
     let same = json!({"deviceId": "device-21", "encryptionPublicKey": encryption, "signingPublicKey": signing});
     fine(s.call("POST", "/e2ee/devices", s.anna, same.clone()).await);
-    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let saved = s.state.wdb.engine().applied_commit_seq();
     for _ in 0..30 {
         fine(s.call("POST", "/e2ee/devices", s.anna, same.clone()).await);
         fine(s.call("DELETE", "/e2ee/devices/device-0", s.anna, Value::Null).await);
     }
     // Neither says anything new, so nothing is saved for it. An hour later the device is seen again.
-    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written);
-    let mut stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    let last = stored["devices"].as_array_mut().unwrap().last_mut().unwrap();
-    last["lastSeenAt"] = json!("2026-01-01T00:00:00+00:00");
-    std::fs::write(&file, stored.to_string()).unwrap();
+    assert_eq!(s.state.wdb.engine().applied_commit_seq(), saved);
+    let mut devices = stored();
+    devices.iter_mut().find(|device| device["deviceId"] == "device-21").unwrap()["lastSeenAt"] = json!("2026-01-01T00:00:00+00:00");
+    saved_notes::write_note(&s.state, ENCRYPTION_DEVICES, &anna, json!(devices)).await;
     let seen = fine(s.call("POST", "/e2ee/devices", s.anna, same).await);
     assert!(!seen["device"]["lastSeenAt"].as_str().unwrap().starts_with("2026-01-01"), "{seen}");
 }
