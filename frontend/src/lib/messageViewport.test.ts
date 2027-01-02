@@ -21,13 +21,18 @@ describe('conversation viewport following', () => {
 });
 
 describe('the newest message is followed until the reader goes up', () => {
-	/** A conversation in a window 400 high. Like in a browser it cannot be scrolled past its end. */
-	function conversation(scrollHeight: number) {
+	/**
+	 * A conversation in a window 400 high. Like in a browser it cannot be scrolled past its end, and when it
+	 * gets shorter the window stays at the new end, also when the conversation grows again afterwards.
+	 */
+	function conversation(height: number) {
 		let top = 0;
-		const end = () => Math.max(0, list.scrollHeight - list.clientHeight);
+		const end = () => Math.max(0, height - list.clientHeight);
 		const list = {
-			scrollHeight, clientHeight: 400,
-			get scrollTop() { return Math.min(top, end()); },
+			clientHeight: 400,
+			get scrollHeight() { return height; },
+			set scrollHeight(to: number) { height = to; top = Math.min(top, end()); },
+			get scrollTop() { return top; },
 			set scrollTop(to: number) { top = Math.max(0, Math.min(to, end())); }
 		};
 		return list;
@@ -56,6 +61,11 @@ describe('the newest message is followed until the reader goes up', () => {
 		const list = opened(5000);
 		list.scrollHeight = 1500;
 		expect(stillFollows(list, true)).toBe(true);
+		// A picture gets its height right after: the window stands where it stood, nobody has gone up.
+		list.scrollHeight = 2200;
+		expect(list.scrollTop).toBe(1100);
+		expect(stillFollows(list, true)).toBe(true);
+		showNewest(list as unknown as HTMLElement);
 		list.scrollTop -= 200;
 		expect(stillFollows(list, true)).toBe(false);
 	});
