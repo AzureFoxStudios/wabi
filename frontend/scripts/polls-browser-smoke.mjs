@@ -145,43 +145,21 @@ const signIn = async (who, name) => {
 const go = (who, id) => who.evaluate(async (id) => (await import('/src/lib/channelNavigation.ts')).openChannel(id), id);
 const card = (who = page) => who.locator('.poll').filter({ hasText: 'When do we play tonight?' }).first();
 const pick = (who, name) => who.locator('.poll__choice[aria-pressed]').filter({ hasText: name });
-const findPoll = async (who, text) => {
-	const poll = who.locator('.poll').filter({ hasText: text }).first();
-	const scroller = who.locator('.messages').first();
-	for (let i = 0; i < 28; i++) {
-		if (await poll.count()) {
-			await poll.scrollIntoViewIfNeeded().catch(() => {});
-			if (await poll.isVisible().catch(() => false)) return poll;
-		}
-		if (await scroller.count()) {
-			await scroller.evaluate((el, step) => {
-				el.scrollTop = Math.max(0, Math.min(el.scrollHeight, el.scrollTop + step));
-			}, i < 18 ? -Math.round((await scroller.evaluate((el) => el.clientHeight)) * 0.75) : Math.round((await scroller.evaluate((el) => el.clientHeight)) * 0.75));
-		}
-		await who.waitForTimeout(120);
-	}
-	await poll.waitFor();
-	await poll.scrollIntoViewIfNeeded();
-	return poll;
-};
+/** Goes up through the room and down again until it is there: a card is only drawn when somebody comes near. */
 const findHas = async (who, locator) => {
-	const scroller = who.locator('.messages').first();
-	for (let i = 0; i < 28; i++) {
-		if (await locator.count()) {
-			await locator.first().scrollIntoViewIfNeeded().catch(() => {});
-			if (await locator.first().isVisible().catch(() => false)) return locator.first();
+	await who.locator('.messages .message').first().waitFor();
+	const scroller = who.locator('.messages').first(), one = locator.first();
+	for (let step = 0, until = Date.now() + PATIENCE; Date.now() < until; step++) {
+		if (await one.count()) {
+			await one.scrollIntoViewIfNeeded().catch(() => {});
+			if (await one.isVisible().catch(() => false)) return one;
 		}
-		if (await scroller.count()) {
-			const height = await scroller.evaluate((el) => el.clientHeight);
-			await scroller.evaluate((el, step) => {
-				el.scrollTop = Math.max(0, Math.min(el.scrollHeight, el.scrollTop + step));
-			}, i < 18 ? -Math.round(height * 0.75) : Math.round(height * 0.75));
-		}
+		await scroller.evaluate((el, way) => { el.scrollTop += way * 0.75 * el.clientHeight; }, step % 36 < 18 ? -1 : 1);
 		await who.waitForTimeout(120);
 	}
-	await locator.first().waitFor();
-	return locator.first();
+	throw new Error(`nowhere in the room: ${locator}`);
 };
+const findPoll = (who, text) => findHas(who, who.locator('.poll').filter({ hasText: text }));
 const see = async (who) => { await who.scrollIntoViewIfNeeded(); return who; };
 
 await signIn(page, 'beekeeper');
