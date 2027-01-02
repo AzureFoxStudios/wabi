@@ -34,7 +34,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 
 ## What runs where (2 January 2027)
 
-- **Live on the owner's server:** `14152a2ac`, since 1 January 2027 at 17:15 UTC. That was the head of `main` at the time.
+- **Live on the owner's server:** `f6d957fe1`, since 2 January 2027 at 03:05 UTC. `main` had only two changes to checks after it at the time.
 - **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no camera, plays no videos from an iPhone and other videos from phones without their sound; take the `.deb` or the `.rpm` where one of them fits.
 - **Open pull requests are not in here.** What they bring gets written down after they are live.
 - **Known trouble in calls:** a weak line leaves out pictures on purpose, and the app says so. The Linux app can't record calls, and on Linux Mint it can't share the screen. Some videos from phones play there only after installing the system's codecs. Use headphones with it, because it takes no echo out.
@@ -44,7 +44,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 - **New on 2 January 2027** (pull request 623, which holds 553, 606, 608, 610, 614 to 617, 621, 622 and the work on calls):
   - **Calls:** in a direct call on a weak line the cameras pause and the voices stay, as in calls over the server. In a group call each voice goes out once instead of twice, so half a minute after the signal drops to one bar the voices are about a second late instead of up to ten, as long as no camera is on; everybody in the call needs this version for that. Leave and hang up work at once. Another microphone, speaker or camera counts in the middle of a call (not in LiveKit rooms), and a phone can turn its camera around. With cameras on, a group call whose line suddenly drops to one bar still goes silent for a minute or more, and three others who talk at once don't fit into one bar. Measured with real browsers, made-up devices and made-up lines.
   - **Linux app:** records voice messages on Mint and Ubuntu. The AppImage has a microphone and sound, and plays most videos.
-  - **Flow maps** can be written as text in any channel and are played where they stand. [More](#flow-maps-in-any-channel--in-main-not-tried-on-a-real-phone).
+  - **Flow maps** can be written as text in any channel and are played where they stand. [More](#flow-maps-in-any-channel--live-not-tried-on-a-real-phone).
   - **AIs** can send any kind of file a person can, with limits of their own, and call rooms by their names. Small models get a short list of tools. [AI connections](features/AI_CONNECTIONS.md).
   - **T3 Code chats:** you can write into them from Wabi, once that is allowed on the computer itself. Not tried with a real T3 Code.
   - **Gallery:** a covered picture loads nothing before somebody presses on it.
@@ -437,7 +437,7 @@ A new whiteboard tool draws how something flows: sources, stores, steps, exits a
 - An older app keeps the parts of a map but does not draw them, and somebody using it can still select or erase what they cannot see. Accepted by the owner on 2026-12-28: update the app; undo brings erased parts back.
 - Tested with unit tests, one server contract test and a two-person browser check (`frontend/scripts/flow-map-browser-smoke.mjs`), which also covers a phone-sized screen, reduced motion, the keyboard and a view-only person. Not tried on a real phone or in the desktop app.
 
-## Flow maps in any channel — in `main`, not tried on a real phone
+## Flow maps in any channel — live, not tried on a real phone
 
 A flow map can also be written as text: a code block with the language `flow`. It plays in channels, announcements, direct messages, groups, forum posts, wiki pages, the Reader, notes, Lore documents and the journal. It is ordinary text on the server, so nothing about storage, encryption, search or permissions changed, and an older app or the terminal shows the lines.
 
