@@ -13,12 +13,12 @@ Object.assign(globalThis, { localStorage: {
 	setItem: (key: string, value: string) => { store.set(key, value); },
 	removeItem: (key: string) => { store.delete(key); }
 } });
-let account = 1, dismissed = 0;
+let account = 1, dismissed = 0, signedIn = true;
 const signedOut = new Set<() => void>();
 mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/authSession', () => ({
 	keyOfAccount: () => null, onAuthSessionCleared: (then: () => void) => { signedOut.add(then); return () => { signedOut.delete(then); }; },
-	getAuthToken: () => `e30.${Buffer.from(JSON.stringify({ sub: account })).toString('base64url')}.sig`
+	getAuthToken: () => signedIn ? `e30.${Buffer.from(JSON.stringify({ sub: account })).toString('base64url')}.sig` : null
 }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
@@ -44,7 +44,7 @@ globalThis.fetch = (async (url: string, options?: RequestInit) => {
 const { ensureE2eeDeviceRegistered, renameThisE2eeDevice } = await import('./e2ee');
 const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
 const added = async (beside: number) => { account += 1; others = beside; await ensureE2eeDeviceRegistered(); await settled(); };
-beforeEach(() => { said.length = 0; asked = []; seen = 'now'; onPost = onList = null; listFails = refuse = false; });
+beforeEach(() => { said.length = 0; asked = []; seen = 'now'; onPost = onList = null; listFails = refuse = false; signedIn = true; });
 
 test('only the last places are worth a word, and the very last one says so', async () => {
 	await added(5);
@@ -90,6 +90,17 @@ test('it says nothing where this device is not in the list, and goes when somebo
 	const before = dismissed;
 	for (const then of [...signedOut]) then();
 	expect([said.length, dismissed > before]).toEqual([1, true]);
+});
+
+test('whoever signs out while the list is on its way hears it at the next start', async () => {
+	onList = () => { signedIn = false; };
+	await added(7);
+	expect([said, store.has(`wabi:e2ee-place-told:v1:${SERVER}|${account}`)]).toEqual([[], false]);
+	onList = null;
+	signedIn = true;
+	await renameThisE2eeDevice('Laptop');
+	await settled();
+	expect(said).toHaveLength(1);
 });
 
 test('a removed device starts over only for the account it belongs to', async () => {

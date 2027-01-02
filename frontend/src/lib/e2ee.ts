@@ -9,7 +9,7 @@ import { connected, socket } from '$lib/socketConnectionState';
 import { serverKnowsRepeats } from '$lib/messageDelivery';
 import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
-import { E2eeUnansweredError } from './e2eeSendFailure';
+import { E2eeElsewhereError, E2eeUnansweredError } from './e2eeSendFailure';
 import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/src';
 
 import { E2EE_MESSAGE_PREFIX, forgetE2eeRead, markE2eeObserved, rememberE2eeRead, sealedFields } from './e2eeEnvelope';
@@ -183,6 +183,13 @@ function realm(): { server: string; token: string; userId: number; key: string }
 /** A status cache must never cross servers or signed-in accounts. */
 export function e2eeClientRealmKey(): string { return realm().key; }
 
+const isAt = (account: string): boolean => { try { return realm().key === account; } catch { return false; } };
+/**
+ * The window may have moved on to another account while something was on its way. So whoever waits for anything takes the
+ * account before it waits, hands it on, and nothing is written, sent or given back once somebody else is signed in.
+ */
+function stillAt(account: string): void { if (!isAt(account)) throw new E2eeElsewhereError(); }
+
 function safeLocalGet(key: string): string | null {
 	try { return localStorage.getItem(key); } catch { return null; }
 }
@@ -211,7 +218,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 	const request = async (): Promise<Response> => {
 		const token = getAuthToken(r.server) || getAuthToken();
 		if (!token) throw new Error('Your session expired. Sign in again before using E2EE.');
-		if (decodeJwtUserId(token) !== r.userId) throw new Error('This request is from somebody else.');
+		stillAt(r.key);
 		return fetch(`${r.server}${path}`, {
 			// Safari before 16 has no such clock. There a request waits for as long as it takes.
 			signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
@@ -232,34 +239,35 @@ async function responseJson(response: Response): Promise<any> {
 	throw new Error(value?.error || `E2EE request failed (${response.status}).`);
 }
 
-function deviceStorageKey(): string { return `wabi:e2ee-device:v${DEVICE_VERSION}:${realm().key}`; }
-function wrapSecretKey(): string { return `wabi:e2ee-wrap-secret:v1:${realm().key}`; }
-function roomKeyStorageKey(channelId: string, epoch: number): string { return `wabi:e2ee-room-key:v1:${realm().key}:${channelId}:${epoch}`; }
+function deviceStorageKey(account: string): string { return `wabi:e2ee-device:v${DEVICE_VERSION}:${account}`; }
+function wrapSecretKey(account: string): string { return `wabi:e2ee-wrap-secret:v1:${account}`; }
+function roomKeyStorageKey(account: string, channelId: string, epoch: number): string { return `wabi:e2ee-room-key:v1:${account}:${channelId}:${epoch}`; }
 function roomStatusStorageKey(channelId: string): string { return `wabi:e2ee-room-status:v1:${realm().key}:${channelId}`; }
-function pinStorageKey(userId: number, deviceId: string): string { return `wabi:e2ee-pin:v1:${realm().key}:${userId}:${deviceId}`; }
+function pinStorageKey(account: string, userId: number, deviceId: string): string { return `wabi:e2ee-pin:v1:${account}:${userId}:${deviceId}`; }
 
-function getOrCreateWrapSecret(): Uint8Array {
-	const key = wrapSecretKey();
+function getOrCreateWrapSecret(account: string): Uint8Array {
+	const key = wrapSecretKey(account);
 	const existing = safeLocalGet(key);
 	if (existing) return base64ToBytes(existing);
 	const bytes = crypto.getRandomValues(new Uint8Array(32));
+	stillAt(account);
 	safeLocalSet(key, bytesToBase64(bytes));
 	return bytes;
 }
 
-async function localWrapKey(): Promise<CryptoKey> {
-	return requireCrypto().importKey('raw', getOrCreateWrapSecret(), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+async function localWrapKey(account: string): Promise<CryptoKey> {
+	return requireCrypto().importKey('raw', getOrCreateWrapSecret(account), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-async function wrapLocalBytes(bytes: Uint8Array): Promise<WrappedLocalBytes> {
+async function wrapLocalBytes(account: string, bytes: Uint8Array): Promise<WrappedLocalBytes> {
 	const iv = crypto.getRandomValues(new Uint8Array(12));
-	const ciphertext = await requireCrypto().encrypt({ name: 'AES-GCM', iv }, await localWrapKey(), bytes);
+	const ciphertext = await requireCrypto().encrypt({ name: 'AES-GCM', iv }, await localWrapKey(account), bytes);
 	return { iv: bytesToBase64(iv), ciphertext: bytesToBase64(new Uint8Array(ciphertext)) };
 }
 
-async function unwrapLocalBytes(value: WrappedLocalBytes): Promise<Uint8Array> {
+async function unwrapLocalBytes(account: string, value: WrappedLocalBytes): Promise<Uint8Array> {
 	const clear = await requireCrypto().decrypt(
-		{ name: 'AES-GCM', iv: base64ToBytes(value.iv) }, await localWrapKey(), base64ToBytes(value.ciphertext)
+		{ name: 'AES-GCM', iv: base64ToBytes(value.iv) }, await localWrapKey(account), base64ToBytes(value.ciphertext)
 	);
 	return new Uint8Array(clear);
 }
@@ -269,7 +277,7 @@ function defaultDeviceLabel(): string {
 	return describeDevice(navigator.userAgent || '', navigator.platform || '', Boolean((globalThis as any).__TAURI_INTERNALS__));
 }
 
-async function createIdentity(): Promise<StoredDeviceIdentity> {
+async function createIdentity(account: string): Promise<StoredDeviceIdentity> {
 	const subtle = requireCrypto();
 	const encryption = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
 	const signing = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
@@ -283,29 +291,30 @@ async function createIdentity(): Promise<StoredDeviceIdentity> {
 		label: defaultDeviceLabel(),
 		encryptionPublicKey: bytesToBase64(encryptionPublic),
 		signingPublicKey: bytesToBase64(signingPublic),
-		encryptionPrivateKey: await wrapLocalBytes(encryptionPrivate),
-		signingPrivateKey: await wrapLocalBytes(signingPrivate),
+		encryptionPrivateKey: await wrapLocalBytes(account, encryptionPrivate),
+		signingPrivateKey: await wrapLocalBytes(account, signingPrivate),
 		createdAt: new Date().toISOString(),
 	};
 }
 
-async function loadLocalIdentity(): Promise<LocalIdentity> {
-	const key = deviceStorageKey();
+async function loadLocalIdentity(account: string): Promise<LocalIdentity> {
+	const key = deviceStorageKey(account);
 	let stored: StoredDeviceIdentity | null = null;
 	const raw = safeLocalGet(key);
 	if (raw) {
 		try { stored = JSON.parse(raw); } catch { stored = null; }
 	}
 	if (!stored || stored.v !== 1 || !stored.deviceId) {
-		stored = await createIdentity();
+		stored = await createIdentity(account);
+		stillAt(account);
 		safeLocalSet(key, JSON.stringify(stored));
 	}
 	const subtle = requireCrypto();
 	const encryptionPrivateKey = await subtle.importKey(
-		'pkcs8', await unwrapLocalBytes(stored.encryptionPrivateKey), { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']
+		'pkcs8', await unwrapLocalBytes(account, stored.encryptionPrivateKey), { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']
 	);
 	const signingPrivateKey = await subtle.importKey(
-		'pkcs8', await unwrapLocalBytes(stored.signingPrivateKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']
+		'pkcs8', await unwrapLocalBytes(account, stored.signingPrivateKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']
 	);
 	return {
 		deviceId: stored.deviceId,
@@ -333,14 +342,8 @@ async function postDevice(identity: LocalIdentity): Promise<Response> {
 	});
 }
 
-/** The window may have moved on to another account while an answer was on its way. Nothing of the first one is written or sent for the second. */
-function stillAt(account: string): void {
-	if (e2eeClientRealmKey() !== account) throw new Error('This answer is for somebody else.');
-}
-
-async function registerCurrentDevice(): Promise<LocalIdentity> {
-	const account = e2eeClientRealmKey();
-	let identity = await loadLocalIdentity();
+async function registerCurrentDevice(account: string): Promise<LocalIdentity> {
+	let identity = await loadLocalIdentity(account);
 	stillAt(account);
 	let response = await postDevice(identity);
 	stillAt(account);
@@ -349,16 +352,17 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 		// device list, on this or another device), or its id is held with other keys. It never
 		// restores one silently, so this device starts over with a new identity under a new id.
 		// Room keys already cached here stay; new ones arrive at the next key update.
-		const previous = JSON.parse(safeLocalGet(deviceStorageKey()) || 'null') as StoredDeviceIdentity | null;
-		const fresh = await createIdentity();
+		const previous = JSON.parse(safeLocalGet(deviceStorageKey(account)) || 'null') as StoredDeviceIdentity | null;
+		const fresh = await createIdentity(account);
 		stillAt(account);
 		if (previous?.label) fresh.label = previous.label;
-		safeLocalSet(deviceStorageKey(), JSON.stringify(fresh));
-		identity = await loadLocalIdentity();
+		safeLocalSet(deviceStorageKey(account), JSON.stringify(fresh));
+		identity = await loadLocalIdentity(account);
 		stillAt(account);
 		response = await postDevice(identity);
 	}
 	const device = (await responseJson(response))?.device;
+	stillAt(account);
 	// New here: whoever takes one of the last places hears it. An older device was seen later than it was added.
 	if (device?.createdAt && device.createdAt === device.lastSeenAt) {
 		// Not fetched when it is needed: it would bring the app's own file along while somebody signs in, and a start that loses that one never opens.
@@ -367,13 +371,13 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 	return identity;
 }
 
-export async function ensureE2eeDeviceRegistered(): Promise<LocalIdentity> {
-	const key = e2eeClientRealmKey();
+export async function ensureE2eeDeviceRegistered(key = e2eeClientRealmKey()): Promise<LocalIdentity> {
+	stillAt(key);
 	const recent = deviceRegistrationSuccess.get(key);
 	if (recent && recent.until > Date.now()) return recent.identity;
 	const existing = deviceRegistrationInFlight.get(key);
 	if (existing) return existing;
-	const pending = registerCurrentDevice();
+	const pending = registerCurrentDevice(key);
 	deviceRegistrationInFlight.set(key, pending);
 	try {
 		const identity = await pending;
@@ -383,18 +387,27 @@ export async function ensureE2eeDeviceRegistered(): Promise<LocalIdentity> {
 	finally { if (deviceRegistrationInFlight.get(key) === pending) deviceRegistrationInFlight.delete(key); }
 }
 
+const lists = (status: E2eeRoomStatus, mine: Pick<StoredDeviceIdentity, 'deviceId' | 'encryptionPublicKey' | 'signingPublicKey'>): boolean =>
+	status.devices.some((device) => device.deviceId === mine.deviceId && !device.revokedAt &&
+		device.encryptionPublicKey === mine.encryptionPublicKey && device.signingPublicKey === mine.signingPublicKey);
+
+/** Whether a conversation's list of devices has this one, with exactly the keys it holds. Without that nothing can be sealed there. */
+export function hasThisDevice(status: E2eeRoomStatus): boolean {
+	try { return lists(status, JSON.parse(safeLocalGet(deviceStorageKey(e2eeClientRealmKey()))!)); } catch { return false; }
+}
+
 /**
- * The identity this device seals and opens with in a conversation. Where the list of its devices has this one,
- * with exactly these keys, the server has nothing to add: that saves a request for every message, and it works
- * without a line. The server looks at the device again when the message arrives.
+ * The identity this device seals and opens with in a conversation. Where the list of its devices has this one, the
+ * server has nothing to add: that saves a request for every message, and it works without a line. The server looks
+ * at the device again when the message arrives.
  */
-async function identityIn(status: E2eeRoomStatus): Promise<LocalIdentity> {
-	if (storedDeviceExists()) {
-		const mine = await loadLocalIdentity();
-		if (status.devices.some((device) => device.deviceId === mine.deviceId && !device.revokedAt &&
-			device.encryptionPublicKey === mine.encryptionPublicKey && device.signingPublicKey === mine.signingPublicKey)) return mine;
+async function identityIn(status: E2eeRoomStatus, account: string): Promise<LocalIdentity> {
+	if (storedDeviceExists(account)) {
+		const mine = await loadLocalIdentity(account);
+		stillAt(account);
+		if (lists(status, mine)) return mine;
 	}
-	return ensureE2eeDeviceRegistered();
+	return ensureE2eeDeviceRegistered(account);
 }
 
 export async function allowServerReadableRoom(channelId: string): Promise<void> {
@@ -412,9 +425,9 @@ export async function setAlbumsAgreement(channelId: string, agree: boolean): Pro
 
 export type MyE2eeDevice = E2eeDeviceBundle & { fingerprint: string; current: boolean };
 
-/** The id of the key this browser or app holds for the signed-in account, without creating one. */
-function storedDeviceId(): string {
-	try { return String(JSON.parse(safeLocalGet(deviceStorageKey()) || '{}')?.deviceId || ''); } catch { return ''; }
+/** The id of the key this browser or app holds for an account, without creating one. */
+function storedDeviceId(account: string): string {
+	try { return String(JSON.parse(safeLocalGet(deviceStorageKey(account)) || '{}')?.deviceId || ''); } catch { return ''; }
 }
 
 /**
@@ -423,8 +436,8 @@ function storedDeviceId(): string {
  * its own key, so an account collects them; this is where they can be told apart and removed.
  */
 export async function listMyE2eeDevices(): Promise<MyE2eeDevice[]> {
+	const mine = storedDeviceId(e2eeClientRealmKey());
 	const body = await responseJson(await authorizedFetch('/api/e2ee/devices'));
-	const mine = storedDeviceId();
 	const devices = (Array.isArray(body?.devices) ? body.devices : []) as E2eeDeviceBundle[];
 	const listed = await Promise.all(devices.filter((device) => !device.revokedAt).map(async (device) => ({
 		// On plain http there are no tools to work it out; the list is still worth seeing.
@@ -439,20 +452,22 @@ export async function listMyE2eeDevices(): Promise<MyE2eeDevice[]> {
  * that device makes a new key the next time it opens Wabi.
  */
 export async function removeMyE2eeDevice(deviceId: string): Promise<void> {
+	const account = e2eeClientRealmKey();
 	await responseJson(await authorizedFetch(`/api/e2ee/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }));
-	if (deviceId === storedDeviceId()) deviceRegistrationSuccess.delete(e2eeClientRealmKey());
+	if (deviceId === storedDeviceId(account)) deviceRegistrationSuccess.delete(account);
 }
 
 /** Name the key held here, so it can be recognised in the list from another device. */
 export async function renameThisE2eeDevice(label: string): Promise<void> {
 	const clean = label.trim().slice(0, 80);
 	if (!clean) throw new Error('Give this device a name.');
-	const key = deviceStorageKey();
+	const account = e2eeClientRealmKey();
+	const key = deviceStorageKey(account);
 	const stored = JSON.parse(safeLocalGet(key) || 'null') as StoredDeviceIdentity | null;
 	if (!stored?.deviceId) throw new Error('This device has no encryption key yet.');
 	safeLocalSet(key, JSON.stringify({ ...stored, label: clean }));
-	deviceRegistrationSuccess.delete(e2eeClientRealmKey());
-	await registerCurrentDevice();
+	deviceRegistrationSuccess.delete(account);
+	await registerCurrentDevice(account);
 }
 
 export async function fingerprintDevice(device: Pick<E2eeDeviceBundle, 'encryptionPublicKey' | 'signingPublicKey'>): Promise<string> {
@@ -478,12 +493,12 @@ const DIRECT_LINK_DOMAIN = 'wabi-direct-link-v1|';
 
 export type DirectLinkVerdict = 'ok' | 'unknown-device' | 'bad-signature';
 
-function storedDeviceExists(): boolean {
-	return Boolean(safeLocalGet(deviceStorageKey()));
+function storedDeviceExists(account: string): boolean {
+	return Boolean(safeLocalGet(deviceStorageKey(account)));
 }
 
-function pinnedDeviceKeys(userId: number, deviceId: string): { encryptionPublicKey: string; signingPublicKey: string } | null {
-	const raw = safeLocalGet(pinStorageKey(userId, deviceId));
+function pinnedDeviceKeys(account: string, userId: number, deviceId: string): { encryptionPublicKey: string; signingPublicKey: string } | null {
+	const raw = safeLocalGet(pinStorageKey(account, userId, deviceId));
 	if (!raw) return null;
 	try {
 		const value = JSON.parse(raw);
@@ -499,21 +514,23 @@ function pinnedDeviceKeys(userId: number, deviceId: string): { encryptionPublicK
  * has nothing the other side pinned, so it cannot vouch for a code.
  */
 export async function directLinkLocalDevice(): Promise<{ userId: number; deviceId: string; fingerprint: string } | null> {
-	if (!storedDeviceExists()) return null;
-	const identity = await loadLocalIdentity();
-	return { userId: realm().userId, deviceId: identity.deviceId, fingerprint: await fingerprintDevice(identity) };
+	const { key: account, userId } = realm();
+	if (!storedDeviceExists(account)) return null;
+	const identity = await loadLocalIdentity(account);
+	return { userId, deviceId: identity.deviceId, fingerprint: await fingerprintDevice(identity) };
 }
 
 /** Sign one direct-link payload string with this device's existing signing key. */
 export async function signDirectLinkPayload(payload: string): Promise<string> {
-	if (!storedDeviceExists()) throw new Error('This device has no encryption identity.');
-	const identity = await loadLocalIdentity();
+	const account = e2eeClientRealmKey();
+	if (!storedDeviceExists(account)) throw new Error('This device has no encryption identity.');
+	const identity = await loadLocalIdentity(account);
 	return sign(identity.signingPrivateKey, DIRECT_LINK_DOMAIN + payload);
 }
 
 /** Check a direct-link signature against the key this device pinned for that person's device. */
 export async function verifyDirectLinkPayload(userId: number, deviceId: string, payload: string, signature: string): Promise<DirectLinkVerdict> {
-	const device = pinnedDeviceKeys(userId, deviceId);
+	const device = pinnedDeviceKeys(e2eeClientRealmKey(), userId, deviceId);
 	if (!device) return 'unknown-device';
 	try {
 		return await verify(device.signingPublicKey, DIRECT_LINK_DOMAIN + payload, signature) ? 'ok' : 'bad-signature';
@@ -524,12 +541,12 @@ export async function verifyDirectLinkPayload(userId: number, deviceId: string, 
 
 /** The fingerprint of a device this device pinned, for people to compare; null if never pinned. */
 export async function pinnedDeviceFingerprint(userId: number, deviceId: string): Promise<string | null> {
-	const device = pinnedDeviceKeys(userId, deviceId);
+	const device = pinnedDeviceKeys(e2eeClientRealmKey(), userId, deviceId);
 	return device ? fingerprintDevice(device) : null;
 }
 
-async function pinDevice(device: E2eeDeviceBundle, allowNew: boolean): Promise<void> {
-	const key = pinStorageKey(device.userId, device.deviceId);
+async function pinDevice(account: string, device: E2eeDeviceBundle, allowNew: boolean): Promise<void> {
+	const key = pinStorageKey(account, device.userId, device.deviceId);
 	const raw = safeLocalGet(key);
 	if (raw) {
 		const stored = JSON.parse(raw) as { encryptionPublicKey: string; signingPublicKey: string };
@@ -545,13 +562,14 @@ async function pinDevice(device: E2eeDeviceBundle, allowNew: boolean): Promise<v
 			userId: device.userId, deviceId: device.deviceId, label: device.label, fingerprint: await fingerprintDevice(device),
 		}]);
 	}
+	stillAt(account);
 	safeLocalSet(key, JSON.stringify({ encryptionPublicKey: device.encryptionPublicKey, signingPublicKey: device.signingPublicKey }));
 }
 
-async function pinDevices(devices: E2eeDeviceBundle[], allowNew: boolean): Promise<void> {
+async function pinDevices(account: string, devices: E2eeDeviceBundle[], allowNew: boolean): Promise<void> {
 	const unknown: E2eeTrustError['devices'] = [];
 	for (const device of devices) {
-		try { await pinDevice(device, allowNew); }
+		try { await pinDevice(account, device, allowNew); }
 		catch (error) {
 			if (error instanceof E2eeTrustError) unknown.push(...error.devices);
 			else throw error;
@@ -641,6 +659,7 @@ const newest = new Map<string, number>();
  * `allowCached`: without an answer this device goes by what it knows, or, with `sealed`, by nothing but a known "encrypted".
  */
 async function askForRoomStatus(channelId: string, allowCached: boolean | 'sealed', counts = () => true): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
 	const key = roomStatusStorageKey(channelId);
 	const turn = ++questions;
 	const over = line();
@@ -650,7 +669,7 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		code = response.status;
 		const status = await responseJson(response) as E2eeRoomStatus;
 		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
-		if (roomStatusStorageKey(channelId) !== key) throw new Error('This answer is for somebody else.');
+		stillAt(account);
 		if (!status.enabled && !counts()) return status;
 		const known = cachedRoomStatus(channelId);
 		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return known;
@@ -662,7 +681,8 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		}
 		return now;
 	} catch (error) {
-		const cached = allowCached && roomStatusStorageKey(channelId) === key ? cachedRoomStatus(channelId) : null;
+		stillAt(account);
+		const cached = allowCached ? cachedRoomStatus(channelId) : null;
 		// From 502 on somebody else speaks, for a Wabi that is just starting again or cannot be reached.
 		const answered = code > 0 && code < 502;
 		// Without a line this device goes by what it knows. An answer that is of no use can hide that
@@ -680,6 +700,7 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
  * The attempt that turns it on asks `itself` and does not wait for its own end.
  */
 async function askHowItIs(channelId: string, allowCached: boolean | 'sealed', itself = false): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
 	const key = roomStatusStorageKey(channelId);
 	for (;;) {
 		const before = forgotten.get(key);
@@ -689,6 +710,7 @@ async function askHowItIs(channelId: string, allowCached: boolean | 'sealed', it
 		const status = await askForRoomStatus(channelId, allowCached, counts);
 		if (status.enabled || counts()) return status;
 		if (!itself) await turnedOn(key);
+		stillAt(account);
 	}
 }
 
@@ -711,6 +733,7 @@ export async function askStanding(channelId: string): Promise<void> {
 
 /** Ask for the status, but go by what this device knows when no answer comes in time. `allowCached`: see askForRoomStatus. */
 async function roomStatusWithin(channelId: string, patience: number, allowCached: true | 'sealed' = true): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, reject) => {
 		timer = setTimeout(() => reject(new E2eeUnansweredError(new Error('Room status did not arrive in time.'))), patience);
@@ -718,6 +741,7 @@ async function roomStatusWithin(channelId: string, patience: number, allowCached
 	try {
 		return await Promise.race([getE2eeRoomStatus(channelId, allowCached), late]);
 	} catch (error) {
+		stillAt(account);
 		const cached = cachedRoomStatus(channelId);
 		if (cached && (cached.enabled || allowCached === true)) return cached;
 		throw error;
@@ -823,15 +847,17 @@ async function wrapRoomKey(
 	return { ...unsigned, signature: await sign(identity.signingPrivateKey, roomKeyCanonical(channelId, epoch, revision, unsigned)) };
 }
 
-async function cacheRoomKey(channelId: string, epoch: number, roomKey: Uint8Array): Promise<void> {
+async function cacheRoomKey(account: string, channelId: string, epoch: number, roomKey: Uint8Array): Promise<void> {
 	// The server keeps a sealed copy for this device, so without room for it here it is fetched again next time.
-	keep(roomKeyStorageKey(channelId, epoch), JSON.stringify(await wrapLocalBytes(roomKey)));
+	const sealed = JSON.stringify(await wrapLocalBytes(account, roomKey));
+	stillAt(account);
+	keep(roomKeyStorageKey(account, channelId, epoch), sealed);
 }
 
-async function cachedRoomKey(channelId: string, epoch: number): Promise<Uint8Array | null> {
-	const raw = kept(roomKeyStorageKey(channelId, epoch));
+async function cachedRoomKey(account: string, channelId: string, epoch: number): Promise<Uint8Array | null> {
+	const raw = kept(roomKeyStorageKey(account, channelId, epoch));
 	if (!raw) return null;
-	try { return await unwrapLocalBytes(JSON.parse(raw)); } catch { return null; }
+	try { return await unwrapLocalBytes(account, JSON.parse(raw)); } catch { return null; }
 }
 
 function normalizeMessageUserId(value: string | undefined): number {
@@ -841,20 +867,20 @@ function normalizeMessageUserId(value: string | undefined): number {
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
-async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoomStatus): Promise<Uint8Array> {
-	const account = e2eeClientRealmKey();
-	const cached = await cachedRoomKey(channelId, epoch);
+async function currentRoomKey(account: string, channelId: string, epoch: number, status?: E2eeRoomStatus): Promise<Uint8Array> {
+	const cached = await cachedRoomKey(account, channelId, epoch);
+	stillAt(account);
 	if (cached) return cached;
 	const room = status ?? await getE2eeRoomStatus(channelId);
 	if (!room.enabled || room.epoch !== epoch) {
 		throw new E2eeNoKeyError('This device does not have the historical E2EE key for that message epoch.');
 	}
-	const identity = await identityIn(room);
+	const identity = await identityIn(room, account);
 	const envelope = room.keyEnvelopes.find((entry) => entry.recipientDeviceId === identity.deviceId);
 	if (!envelope) throw new E2eeNoKeyError('This device was not a recipient of the current E2EE room key. Rekey the room from a participant device.');
 	const sender = room.devices.find((device) => device.deviceId === envelope.senderDeviceId);
 	if (!sender) throw new Error('The E2EE room-key sender device is no longer available for verification.');
-	await pinDevice(sender, true);
+	await pinDevice(account, sender, true);
 	const unsigned = { ...envelope } as WrappedRoomKey;
 	const signature = unsigned.signature;
 	delete (unsigned as any).signature;
@@ -872,34 +898,34 @@ async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoo
 	);
 	const keyBytes = new Uint8Array(clear);
 	if (keyBytes.length !== 32) throw new Error('Invalid E2EE room key length.');
-	stillAt(account);
-	await cacheRoomKey(channelId, epoch, keyBytes);
+	await cacheRoomKey(account, channelId, epoch, keyBytes);
 	return keyBytes;
 }
 
-async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epoch: number, roomKey: Uint8Array, allowNewDevices: boolean, withoutAiAccounts: number[]) {
+async function buildRoomEnvelopes(account: string, channelId: string, status: E2eeRoomStatus, epoch: number, roomKey: Uint8Array, allowNewDevices: boolean, withoutAiAccounts: number[]) {
 	const missing = status.missingUserIds.filter((id) => !withoutAiAccounts.includes(id));
 	if (missing.length) {
 		throw new Error(`Every participant must open an updated Wabi client before E2EE can start. Missing E2EE devices for user IDs: ${missing.join(', ')}`);
 	}
-	await pinDevices(status.devices, allowNewDevices);
-	const identity = await ensureE2eeDeviceRegistered();
+	await pinDevices(account, status.devices, allowNewDevices);
+	const identity = await ensureE2eeDeviceRegistered(account);
 	return Promise.all(status.devices.map((device) => wrapRoomKey(
 		channelId, epoch, status.currentMembershipRevision, roomKey, device, identity,
 	)));
 }
 
-async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
-	const account = e2eeClientRealmKey();
-	const identity = await ensureE2eeDeviceRegistered();
+async function setRoom(account: string, channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
+	const identity = await ensureE2eeDeviceRegistered(account);
+	stillAt(account);
 	const status = await askHowItIs(channelId, false, true);
+	stillAt(account);
 	if (status.enabled && !rekey && !status.needsRekey) return status;
 	// The server would turn it on all the same, and there is no way back.
 	if (byItself && status.serverReadableSelected) return status;
 	if (!status.enabled && rekey) throw new Error('E2EE is not enabled in this conversation.');
 	const epoch = rekey ? status.epoch + 1 : 1;
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
-	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
+	const envelopes = await buildRoomEnvelopes(account, channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
 	const endpoint = rekey ? 'rekey' : 'enable';
 	stillAt(account);
 	// From here on only the server knows whether the conversation is still readable: the answer can get lost.
@@ -915,8 +941,7 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 			...(rekey ? {} : { withoutAiAccountUserIds: withoutAiAccounts }),
 		})
 	}));
-	stillAt(account);
-	await cacheRoomKey(channelId, epoch, roomKey);
+	await cacheRoomKey(account, channelId, epoch, roomKey);
 	stillAt(account);
 	// It is on. That stays known here, whatever becomes of the last question, or of one from before.
 	newest.set(roomStatusStorageKey(channelId), ++questions);
@@ -942,9 +967,10 @@ async function turnedOn(key: string): Promise<void> {
  * What starts `byItself` leaves a conversation alone where somebody chose server-readable messages.
  */
 export async function enableE2eeRoom(channelId: string, withoutAiAccounts: number[] = [], { byItself = false } = {}): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
 	const key = roomStatusStorageKey(channelId);
 	// One after the other: the second one finds it done.
-	const attempt = Promise.resolve(turningOn.get(key)).then(() => setRoom(channelId, false, true, withoutAiAccounts, byItself));
+	const attempt = Promise.resolve(turningOn.get(key)).then(() => setRoom(account, channelId, false, true, withoutAiAccounts, byItself));
 	const through = attempt.catch(() => {});
 	turningOn.set(key, through);
 	try { return await attempt; }
@@ -953,7 +979,7 @@ export async function enableE2eeRoom(channelId: string, withoutAiAccounts: numbe
 
 /** Rekey refuses newly introduced device identities unless the caller explicitly approves them. */
 export async function rekeyE2eeRoom(channelId: string, allowNewDevices = false): Promise<E2eeRoomStatus> {
-	return setRoom(channelId, true, allowNewDevices);
+	return setRoom(e2eeClientRealmKey(), channelId, true, allowNewDevices);
 }
 
 export async function getE2eeSecuritySummary(channelId: string): Promise<{ status: E2eeRoomStatus; devices: Array<E2eeDeviceBundle & { fingerprint: string }> }> {
@@ -978,8 +1004,11 @@ function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: stri
 export async function encryptMessageForChannel(
 	channelId: string, text: string, type: string, options: Record<string, unknown> = {}, canWait = false,
 ): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number; membershipRevision: string }> {
+	const account = e2eeClientRealmKey();
 	await turnedOn(roomStatusStorageKey(channelId));
+	stillAt(account);
 	let status = await roomStatusForSealing(channelId, canWait);
+	stillAt(account);
 	if (!status.enabled) {
 		// With every device ready it starts when somebody opens the conversation (dm/dmE2eeState.ts). Forwarding and sharing do not open it.
 		if (status.pendingDefault) throw new Error(status.missingUserIds.length ? 'Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.' : 'Encryption is pending. It starts when this conversation is opened.');
@@ -990,8 +1019,8 @@ export async function encryptMessageForChannel(
 	// that appeared since the view last looked must not fail the send when the member chose to
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
-	const identity = await identityIn(status);
-	const roomKeyBytes = await currentRoomKey(channelId, status.epoch, status);
+	const identity = await identityIn(status, account);
+	const roomKeyBytes = await currentRoomKey(account, channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 	const payload: E2eePayload = { v: 1, text, type, options: sealedFields(options) };
 	const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -1009,6 +1038,7 @@ export async function encryptMessageForChannel(
 		ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
 	};
 	const envelope: E2eeMessageEnvelope = { ...unsigned, signature: await sign(identity.signingPrivateKey, messageCanonical(unsigned)) };
+	stillAt(account);
 	const refs = opaqueFileRefs(options);
 	return {
 		wireText: E2EE_MESSAGE_PREFIX + JSON.stringify(envelope),
@@ -1085,8 +1115,10 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		// message opens with no network at all. This is not a weaker check: when a pin exists,
 		// the server's copy of that device can only match it (pinDevice refuses a change), so the
 		// pinned key is the key either way. Only a missing pin or key needs the room status.
-		const pinned = pinnedDeviceKeys(senderUserId, envelope.senderDeviceId);
-		const cachedKey = pinned ? await cachedRoomKey(channelId, envelope.epoch) : null;
+		const account = e2eeClientRealmKey();
+		const pinned = pinnedDeviceKeys(account, senderUserId, envelope.senderDeviceId);
+		const cachedKey = pinned ? await cachedRoomKey(account, channelId, envelope.epoch) : null;
+		stillAt(account);
 		let status: E2eeRoomStatus | null = null;
 		let sender: E2eeDeviceBundle;
 		if (pinned && cachedKey) {
@@ -1096,19 +1128,20 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 			// A device or key period newer than that answer asks once more, fresh.
 			const shared = hydrationRoomStatus(channelId);
 			status = await shared.status;
+			stillAt(account);
 			const findSender = (room: E2eeRoomStatus) => room.devices.find((device) => device.userId === senderUserId && device.deviceId === envelope.senderDeviceId);
 			if ((!findSender(status) && !pinned) || status.epoch < envelope.epoch) status = await hydrationRoomStatus(channelId, shared.seq).status;
 			const listed = findSender(status);
 			if (!listed && !pinned) throw new Error('Sender device is not known to this E2EE conversation.');
 			sender = listed ?? pinnedSender(senderUserId, envelope.senderDeviceId, pinned!);
-			await pinDevice(sender, true);
+			await pinDevice(account, sender, true);
 		}
 		const unsigned: Omit<E2eeMessageEnvelope, 'signature'> = { ...envelope } as any;
 		delete (unsigned as any).signature;
 		if (!await verify(sender.signingPublicKey, messageCanonical(unsigned), envelope.signature)) {
 			throw new Error('Encrypted message signature verification failed.');
 		}
-		const keyBytes = cachedKey ?? await currentRoomKey(channelId, envelope.epoch, status ?? undefined);
+		const keyBytes = cachedKey ?? await currentRoomKey(account, channelId, envelope.epoch, status ?? undefined);
 		const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
 		const clear = await requireCrypto().decrypt(
 			{
@@ -1136,6 +1169,8 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		};
 		return rememberE2eeRead(markE2eeObserved({ ...message, ...read }), raw, read);
 	} catch (error) {
+		// Nothing is wrong with the message. It stays closed, and whoever is signed in now opens it with their own key.
+		if (error instanceof E2eeElsewhereError) throw error;
 		const detail = error instanceof Error ? error.message : 'Unable to decrypt message.';
 		return undecryptableMessage(message, detail, classifyUnreadable(error));
 	}
@@ -1176,9 +1211,12 @@ export interface SealedAttachment { file: File; metadata: E2eeAttachmentMeta; or
 export async function encryptAttachmentForChannel(
 	channelId: string, file: File, before?: SealedAttachment,
 ): Promise<null | SealedAttachment> {
+	const account = e2eeClientRealmKey();
 	await turnedOn(roomStatusStorageKey(channelId));
+	stillAt(account);
 	// Only the answer says that a file may go up as it is, as for words (roomStatusForSealing).
 	let status = await getE2eeRoomStatus(channelId, 'sealed');
+	stillAt(account);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages before uploading a file.');
@@ -1188,7 +1226,7 @@ export async function encryptAttachmentForChannel(
 	// that appeared since the view last looked must not fail the send when the member chose to
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
-	const keyBytes = await currentRoomKey(channelId, status.epoch, status);
+	const keyBytes = await currentRoomKey(account, channelId, status.epoch, status);
 	if (before?.metadata.epoch === status.epoch) return before;
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
 	const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
@@ -1201,6 +1239,7 @@ export async function encryptAttachmentForChannel(
 			name: 'AES-GCM', iv: chunkIv(noncePrefix, index), additionalData: fileAad(channelId, status.epoch, fileId, index),
 		}, key, plain));
 	}
+	stillAt(account);
 	const opaqueName = `e2ee-${crypto.randomUUID()}.wabi`;
 	const encryptedFile = new File(parts, opaqueName, { type: 'application/octet-stream', lastModified: file.lastModified });
 	const prefix = bytesToBase64(noncePrefix);
@@ -1230,7 +1269,7 @@ export async function decryptAttachmentBlob(
 	const prefix = base64ToBytes(String(metadata.noncePrefix || metadata.iv || ''));
 	const sizeKnown = Number.isSafeInteger(originalSize) && (originalSize > 0 || (originalSize === 0 && encrypted.size === 0));
 	if (!epoch || !sizeKnown || !fileId || prefix.length !== 8 || !chunkSize) throw new Error('Encrypted attachment metadata is incomplete.');
-	const keyBytes = await currentRoomKey(channelId, epoch);
+	const keyBytes = await currentRoomKey(e2eeClientRealmKey(), channelId, epoch);
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
 	const parts: ArrayBuffer[] = [];
 	const chunks = Math.ceil(originalSize / chunkSize);

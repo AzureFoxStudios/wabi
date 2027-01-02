@@ -17,7 +17,8 @@ const LAST_PLACES = MAX_DEVICES - 1;
 
 /** A device that just got one of the account's last places says so, once: the next one may get none. `realm`: the account and server it got it from. */
 export async function sayPlaceOnce(deviceId: string, realm: string, now: { realm: () => string; devices: () => Promise<{ deviceId: string }[]> }): Promise<void> {
-	if (now.realm() !== realm) return;
+	const gone = () => { try { return now.realm() !== realm; } catch { return true; } }; // signed out
+	if (gone()) return;
 	const told = `wabi:e2ee-place-told:v1:${realm}`;
 	// Written down before the list is asked for, so a second tab stays quiet.
 	try {
@@ -29,7 +30,7 @@ export async function sayPlaceOnce(deviceId: string, realm: string, now: { realm
 		const devices = await now.devices();
 		if (devices.some((device) => device.deviceId === deviceId)) place = devices.length;
 	} catch { /* no answer: the next start asks again */ }
-	if (!place || now.realm() !== realm) {
+	if (!place || gone()) {
 		try { localStorage.removeItem(told); } catch { /* then it stays quiet */ }
 		return;
 	}

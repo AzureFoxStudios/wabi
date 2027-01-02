@@ -34,7 +34,8 @@ let registeredDeviceId = '';
 
 mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/authSession', () => ({ keyOfAccount: () => null, onAuthSessionCleared: () => () => {}, getAuthToken: () => token }));
-mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
+let refresh = async () => false;
+mock.module('$lib/api/authRefresh', () => ({ tryRefresh: () => refresh() }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
 const { askStanding, E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, knownReadable, prepareIncomingE2eeMessage, standing, storedE2eeRoomStatus } = await import('./e2ee');
@@ -491,7 +492,7 @@ test('an answer for one account is not written down for the next one', async () 
 	const letGo = await holdBack(() => { late = getE2eeRoomStatus(channel); });
 	token = jwt(7);
 	letGo();
-	await expect(late).rejects.toThrow(E2eeUnansweredError);
+	await expect(late).rejects.toThrow('somebody else');
 	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
 });
 
@@ -752,4 +753,169 @@ test('a file opens with its own bytes only: one changed byte is refused', async 
 	const changed = new Uint8Array(await sent.file.arrayBuffer());
 	changed[0] ^= 1;
 	await expect(decryptAttachmentBlob(channel, new Blob([changed]), sent.metadata)).rejects.toThrow();
+});
+
+// ---- somebody else signs in while something for the first account is under way -----------------
+
+const OTHER = 901;
+let person = 900;
+/** What an account has on this device, without the word about the places. */
+const kept = (sub: number): string[] => [...store.keys()].filter((key) => key.includes(`|${sub}`)).sort();
+/**
+ * `begin` runs for a person of its own until `held` is asked for, then `OTHER` signs in, and only then it goes on.
+ * Gives back what became of it.
+ */
+async function whileSomebodyElseSignsIn(me: number, held: { on: object; name: string; when?: (...args: any[]) => boolean }, begin: () => Promise<unknown>): Promise<unknown> {
+	const on = held.on as Record<string, (...args: any[]) => unknown>, real = on[held.name];
+	let reached!: () => void, go!: () => void, waits = true;
+	const there = new Promise<void>((done) => { reached = done; }), gone = new Promise<void>((done) => { go = done; });
+	on[held.name] = async function (...args: unknown[]) {
+		if (waits && (held.when?.(...args) ?? true)) { waits = false; const answer = await real.apply(this, args); reached(); await gone; return answer; }
+		return real.apply(this, args);
+	};
+	try {
+		token = jwt(me);
+		const over = begin().catch((error) => error);
+		await Promise.race([there, over.then((what) => { throw new Error(`it never waited: ${what}`); })]);
+		token = jwt(OTHER);
+		go();
+		return await over;
+	} finally { on[held.name] = real; }
+}
+/** The identity of an account opens with what is on this device: it signs, and the signature fits its own public key. */
+async function opens(sub: number): Promise<boolean> {
+	token = jwt(sub);
+	const { directLinkLocalDevice, signDirectLinkPayload } = await import('./e2ee');
+	const mine = JSON.parse(store.get(`wabi:e2ee-device:v1:${SERVER}|${sub}`)!);
+	expect((await directLinkLocalDevice())?.deviceId).toBe(mine.deviceId);
+	const key = await subtle.importKey('raw', Buffer.from(mine.signingPublicKey, 'base64'), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+	return subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, Buffer.from(await signDirectLinkPayload('x'), 'base64'), enc.encode('wabi-direct-link-v1|x'));
+}
+/** `sub` has a device of its own and sits in an encrypted conversation with the sender; the sealed key of it is addressed to it. */
+async function inAConversation(sub: number): Promise<void> {
+	token = jwt(sub);
+	await ensureE2eeDeviceRegistered();
+	const { deviceId, encryptionPublicKey, signingPublicKey } = JSON.parse(store.get(`wabi:e2ee-device:v1:${SERVER}|${sub}`)!);
+	const mine = { ...senderBundle, userId: sub, deviceId, encryptionPublicKey, signingPublicKey };
+	const pair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+	const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+	const bits = await subtle.deriveBits({ name: 'ECDH', public: await subtle.importKey('raw', Buffer.from(encryptionPublicKey, 'base64'), { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, pair.privateKey, 256);
+	const wrap = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(`wabi-room-key-v1|${channel}|1|r1|${deviceId}`) }, await subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+	const ciphertext = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, wrap, crypto.getRandomValues(new Uint8Array(32))));
+	const sealed = { recipientUserId: sub, recipientDeviceId: deviceId, ephemeralPublicKey: b64(new Uint8Array(await subtle.exportKey('raw', pair.publicKey))), salt: b64(salt), iv: b64(iv), ciphertext: b64(ciphertext), senderDeviceId: SENDER_DEVICE };
+	const canonical = ['wabi-room-key-v1', channel, '1', 'r1', String(sub), deviceId, sealed.ephemeralPublicKey, sealed.salt, sealed.iv, sealed.ciphertext, SENDER_DEVICE].join('|');
+	const signature = b64(new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signingPair.privateKey, enc.encode(canonical))));
+	setStatus({ devices: [senderBundle, mine], keyEnvelopes: [{ ...sealed, signature }] });
+}
+const roomKeyOf = (sub: number) => `wabi:e2ee-room-key:v1:${SERVER}|${sub}:${channel}:1`;
+const pinOf = (sub: number) => `wabi:e2ee-pin:v1:${SERVER}|${sub}:${SENDER_USER}:${SENDER_DEVICE}`;
+const somebodyElse = expect.objectContaining({ name: 'E2eeElsewhereError' });
+
+test('somebody else signs in while the identity of this device is made: nothing is written, and the first one gets a good one later', async () => {
+	const me = person += 10;
+	// Once at the making of the keys, once at the sealing of them.
+	for (const held of [{ on: subtle, name: 'generateKey' }, { on: subtle, name: 'encrypt' }]) {
+		expect(await whileSomebodyElseSignsIn(me, held, () => ensureE2eeDeviceRegistered())).toEqual(somebodyElse);
+		expect([kept(OTHER), store.has(`wabi:e2ee-device:v1:${SERVER}|${me}`)]).toEqual([[], false]);
+	}
+	token = jwt(me);
+	await ensureE2eeDeviceRegistered();
+	expect(await opens(me)).toBe(true);
+});
+
+test('somebody else signs in while the room status is on its way: no pin lands with either of them', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	const text = await envelopeText();
+	expect(await whileSomebodyElseSignsIn(me, { on: globalThis, name: 'fetch', when: (url) => String(url).includes('/channels/') }, () => prepareIncomingE2eeMessage(channel, message(text)))).toEqual(somebodyElse);
+	expect([kept(OTHER), store.has(pinOf(me)), await opens(me)]).toEqual([[], false, true]);
+});
+
+test('somebody else signs in between two pins: the second one is not written', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	// Turning it on pins everybody in the list. The own identity is read out between that and the sealing for them.
+	setStatus({ enabled: false, epoch: 0, devices: [senderBundle, { ...senderBundle, deviceId: 'd_second' }] });
+	const { setItem } = localStorage;
+	localStorage.setItem = (key: string, value: string) => { setItem(key, value); if (key === pinOf(me)) token = jwt(OTHER); };
+	token = jwt(me);
+	try { expect(await enableE2eeRoom(channel).catch((error) => error)).toEqual(somebodyElse); } finally { localStorage.setItem = setItem; }
+	expect([kept(OTHER), store.has(pinOf(me)), store.has(pinOf(me).replace(SENDER_DEVICE, 'd_second')), await opens(me)]).toEqual([[], true, false, true]);
+});
+
+test('somebody else signs in while the room key is being sealed for this device: it is not written, and the first one gets it again', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'encrypt' }, () => send())).toEqual(somebodyElse);
+	expect([kept(OTHER), store.has(roomKeyOf(me)), await opens(me)]).toEqual([[], false, true]);
+	expect((await send())?.epoch).toBe(1);
+	// Written down with the secret of its own account: it opens without the server.
+	setStatus({ keyEnvelopes: [] });
+	expect([store.has(roomKeyOf(me)), (await send())?.epoch]).toEqual([true, 1]);
+});
+
+test('somebody else signs in while this device starts over with a new identity: whoever asked gets none, and it is still the first one\'s', async () => {
+	const me = person += 10;
+	token = jwt(me);
+	const original = (globalThis as any).fetch;
+	let posts = 0;
+	(globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+		if (!String(url).includes('/api/e2ee/devices')) return original(url, init);
+		posts += 1;
+		return posts === 1 ? new Response('{}', { status: 409 }) : new Response('{}', { status: 200 });
+	};
+	try {
+		expect(await whileSomebodyElseSignsIn(me, { on: globalThis, name: 'fetch', when: () => posts === 1 }, () => ensureE2eeDeviceRegistered())).toEqual(somebodyElse);
+		expect([posts, kept(OTHER), await opens(me)]).toEqual([2, [], true]);
+	} finally { (globalThis as any).fetch = original; }
+});
+
+test('a message sealed for the first account is not given to whoever is signed in by then', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	await send();
+	expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'sign' }, () => send())).toEqual(somebodyElse);
+	expect(kept(OTHER)).toEqual([]);
+});
+
+test('somebody else signs in while the new identity is being made: the one from before stays where it is', async () => {
+	const me = person += 10;
+	token = jwt(me);
+	await ensureE2eeDeviceRegistered();
+	const { renameThisE2eeDevice } = await import('./e2ee');
+	await renameThisE2eeDevice('Laptop');
+	const before = store.get(`wabi:e2ee-device:v1:${SERVER}|${me}`);
+	const original = (globalThis as any).fetch;
+	(globalThis as any).fetch = async () => new Response('{}', { status: 409 });
+	try { expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'generateKey' }, () => renameThisE2eeDevice('Laptop'))).toEqual(somebodyElse); } finally { (globalThis as any).fetch = original; }
+	expect([store.get(`wabi:e2ee-device:v1:${SERVER}|${me}`), kept(OTHER)]).toEqual([before, []]);
+});
+
+test('somebody else signs in while the keys for everybody are sealed: encryption is not turned on in their name', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	setStatus({ enabled: false, epoch: 0, devices: [senderBundle] });
+	const original = (globalThis as any).fetch;
+	const posted: string[] = [];
+	(globalThis as any).fetch = async (url: string, init?: RequestInit) => { if (init?.method === 'POST') posted.push(new URL(String(url)).pathname); return original(url, init); };
+	try { expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'sign' }, () => enableE2eeRoom(channel))).toEqual(somebodyElse); } finally { (globalThis as any).fetch = original; }
+	expect([posted, kept(OTHER)]).toEqual([[], []]);
+});
+
+test('a request that has to be asked again after a renewal does not go out for whoever is signed in by then', async () => {
+	const me = person += 10;
+	token = jwt(me);
+	let requests = 0;
+	const original = (globalThis as any).fetch;
+	(globalThis as any).fetch = async () => { requests += 1; return new Response('{}', { status: 401 }); };
+	refresh = async () => { token = jwt(OTHER); return true; };
+	try { await expect(getE2eeRoomStatus(channel)).rejects.toThrow('somebody else'); } finally { (globalThis as any).fetch = original; refresh = async () => false; }
+	expect(requests).toBe(1);
+});
+
+test('a file sealed for the first account is not given to whoever is signed in by then', async () => {
+	const me = person += 10;
+	await inAConversation(me);
+	await send();
+	expect(await whileSomebodyElseSignsIn(me, { on: subtle, name: 'encrypt' }, () => attach())).toEqual(somebodyElse);
 });

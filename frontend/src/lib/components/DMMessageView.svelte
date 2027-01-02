@@ -33,6 +33,7 @@
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import { openDeviceList } from '$lib/e2eePlaces';
+	import { E2eeElsewhereError } from '$lib/e2eeSendFailure';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -176,10 +177,10 @@
 			: [])
 	];
 
-	/** Plain words on screen; the raw cause goes to the log only. */
-	function failed(action: DmEncryptionAction, error: unknown): DmActionError {
+	/** Plain words on screen; the raw cause goes to the log only. Null: somebody else is signed in since, and nobody is told. */
+	function failed(action: DmEncryptionAction, error: unknown): DmActionError | null {
 		if (error) console.warn(`[DM] ${action} failed:`, error);
-		return dmEncryptionError(action, error);
+		return error instanceof E2eeElsewhereError ? null : dmEncryptionError(action, error);
 	}
 
 	function runGateAction(id: DmSendGateActionId): void {

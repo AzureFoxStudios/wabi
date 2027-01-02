@@ -12,6 +12,7 @@
 	import { listMyE2eeDevices, removeMyE2eeDevice, renameThisE2eeDevice, type MyE2eeDevice } from '$lib/e2ee';
 	import { MAX_DEVICES, STALE_AFTER_DAYS, lastSeenWords, staleDevices } from '$lib/e2eeDevices';
 	import { askForKeyAgain } from '$lib/dm/dmE2eeState';
+	import { E2eeElsewhereError } from '$lib/e2eeSendFailure';
 	import { _ } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
 
@@ -95,7 +96,7 @@
 			await refresh();
 		} catch (error) {
 			console.warn('[e2ee] device rename failed:', error);
-			failure = $_('device_keys.rename_failed');
+			if (!(error instanceof E2eeElsewhereError)) failure = $_('device_keys.rename_failed');
 		} finally {
 			busyId = '';
 		}

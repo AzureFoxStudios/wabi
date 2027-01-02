@@ -14,6 +14,11 @@ export class E2eeUnansweredError extends Error {
 	}
 }
 
+/** Somebody else is signed in since it was begun. The view it was for is gone, so nobody is told. */
+export class E2eeElsewhereError extends Error {
+	constructor() { super('This is for somebody else.'); this.name = 'E2eeElsewhereError'; }
+}
+
 /**
  * A send or edit that could not be encrypted, in plain words for a toast. The raw error is
  * logged by the caller and never shown (design contract §7.16): it repeats internal terms such
