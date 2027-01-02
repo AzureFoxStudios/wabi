@@ -662,8 +662,10 @@ mod tests {
         assert!(inbox.begin(7, Some(&inbox.cursor(999)), 0).fresh);
         // And one that is older than what is kept for this bot.
         assert!(inbox.begin(7, Some(&inbox.cursor(1)), 0).fresh);
-        let question = inbox.begin(7, Some(&inbox.cursor(question_end(&inbox))), 0);
-        assert!(!question.fresh);
+        let end = question_end(&inbox);
+        assert!(!inbox.begin(7, Some(&inbox.cursor(end)), 0).fresh);
+        // The number alone says nothing: from another start it stood for other messages.
+        assert!(inbox.begin(7, Some(&format!("other:{end}")), 0).fresh);
     }
 
     fn question_end(inbox: &BotInbox) -> u64 {

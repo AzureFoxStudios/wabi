@@ -659,6 +659,7 @@ async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, 
             .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
         let mut view = crate::message_content::stored_message_view(&m, &uname);
         state.app.small_copies.mark(&mut view);
+        if state.app.bot_addresses.links_stay_plain(m.author_user_id) { view["plainLinks"] = json!(true); }
         view
     }).collect()
 }

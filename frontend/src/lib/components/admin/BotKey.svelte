@@ -6,6 +6,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { exampleFile, exampleRun, filledExample, type BotLanguage } from '$lib/botExamples';
+	import { copyToClipboard } from '$lib/clipboard';
 
 	let { key, name, server, used, onlook }: {
 		key: string;
@@ -36,7 +37,7 @@
 	});
 
 	async function copy(text: string) {
-		try { await navigator.clipboard.writeText(text); copied = text; problem = ''; }
+		try { await copyToClipboard(text); copied = text; problem = ''; }
 		catch { problem = $_('pai.err_copy'); }
 	}
 	function save() {

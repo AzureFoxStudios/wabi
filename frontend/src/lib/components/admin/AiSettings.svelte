@@ -11,6 +11,7 @@
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
+	import { copyToClipboard } from '$lib/clipboard';
 	import { promptPassword } from '$lib/confirm';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { newAddress, newKey, setPicture, tryAddress, type JustMade, type Place } from '$lib/ordinaryBots';
@@ -200,7 +201,7 @@
 	});
 
 	async function copy(text: string) {
-		try { await navigator.clipboard.writeText(text); copied = text; }
+		try { await copyToClipboard(text); copied = text; }
 		catch { await say($_('pai.err_copy'), true); }
 	}
 </script>

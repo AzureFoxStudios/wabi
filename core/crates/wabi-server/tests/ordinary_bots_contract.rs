@@ -636,16 +636,15 @@ async fn an_address_has_limits_and_says_them_without_names() {
     let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": "delete", "timeoutMinutes": 10, "reason": "Say it kindly"});
     assert_eq!(w.call(Method::PUT, "/server-center/safety", &w.person(w.owner), json!({"enabled": true, "rules": [rule]})).await.0, 200);
     let (path, bot) = (address(&w, "third", &room).await.0, bot);
-    let silent = |answer: &Value| ["turnip", "Say it kindly", "Secret", room.as_str(), "news", "hana"].iter().all(|word| !answer.to_string().contains(word));
-    let (status, filtered) = post_to(&w, &path, json!({"text": "a turnip"})).await;
-    assert!(status == 403 && silent(&filtered), "{filtered}");
+    // Word for word, so that no name of a room, a person or a filter gets in.
+    let not_taken = json!({"error": "This post was not taken. The owner of the server can read why, in the log of this address", "type": "Forbidden"});
+    assert_eq!(post_to(&w, &path, json!({"text": "a turnip"})).await, (403, not_taken.clone()));
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
-    let (status, paused) = post_to(&w, &path, json!({"text": "hello"})).await;
-    assert!(status == 503 && silent(&paused), "{paused}");
+    let paused = json!({"error": "Bots are paused on this server. Try again later", "type": "Unavailable"});
+    assert_eq!(post_to(&w, &path, json!({"text": "hello"})).await, (503, paused));
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": false})).await;
     space(&w, &room, json!("human")).await;
-    let (status, human) = post_to(&w, &path, json!({"text": "hello"})).await;
-    assert!(status == 403 && silent(&human), "{human}");
+    assert_eq!(post_to(&w, &path, json!({"text": "hello"})).await, (403, not_taken));
     assert_eq!(w.call(Method::POST, "/bot/addresses/try", &w.person(w.owner), json!({"botUserId": bot})).await.0, 403);
     space(&w, &room, Value::Null).await;
     let (status, tried) = w.call(Method::POST, "/bot/addresses/try", &w.person(w.owner), json!({"botUserId": bot})).await;
@@ -697,6 +696,33 @@ async fn an_address_has_one_right_and_calls_nobody() {
     let listed = w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await.1;
     let row = listed["ais"].as_array().unwrap().iter().find(|row| row["botUserId"] == bot).unwrap();
     assert_eq!((&row["kind"], &row["posts"]), (&json!("address"), &json!({"id": room, "name": "Dice"})));
+}
+
+/// The page draws a preview or a picture for a link, which tells the other side who reads here.
+/// Nobody knows who sent this, so its links are marked, also when the address is long gone.
+#[tokio::test]
+async fn links_of_an_address_are_marked_live_and_later() {
+    let w = world().await;
+    let (dice, room, _) = dice(&w).await;
+    let (path, bot) = address(&w, "news", &room).await;
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    hana.emit("join-channel", json!(room)).await;
+    hana.event("channel-messages").await;
+    assert_eq!(post_to(&w, &path, json!({"text": "https://x.example/a.png"})).await.0, 200);
+    let live = hana.event("message").await;
+    assert_eq!((&live["message"]["text"], &live["message"]["plainLinks"]), (&json!("https://x.example/a.png"), &json!(true)), "{live}");
+    let called = say(&w, w.hana, &room, "/roll https://x.example/b.png").await;
+    answered(&w, &dice, &room, "https://x.example/c.png", &called).await;
+    w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot})).await;
+
+    let w = w.restart().await;
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    hana.emit("join-channel", json!(room)).await;
+    let opened = hana.event("channel-messages").await;
+    let marked: Vec<_> = opened["messages"].as_array().unwrap().iter().map(|message| message["plainLinks"] == true).collect();
+    assert_eq!(marked, [true, false, false], "{opened}");
 }
 
 #[tokio::test]

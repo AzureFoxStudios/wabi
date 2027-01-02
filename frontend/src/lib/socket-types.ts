@@ -63,6 +63,8 @@ export interface Message extends Omit<ProtocolMessageView, MessageOptionalProtoc
   reactions?: Record<string, string[]>;
   entities?: MessageEntity[];
   isBot?: boolean;
+  /** It came through an address that posts: its links load nothing by themselves. */
+  plainLinks?: boolean;
   isDeleted?: boolean;
   deletionExpireTime?: number;
   persistenceState?: 'failed' | 'retrying';

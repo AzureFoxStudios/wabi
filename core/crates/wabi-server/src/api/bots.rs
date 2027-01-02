@@ -944,6 +944,9 @@ async fn store_bot_post(
         "type": req.message_type.clone().unwrap_or_else(|| "text".into()),
         "isBot": true,
     });
+    if state.bot_addresses.links_stay_plain(sender_id) {
+        message_view["plainLinks"] = json!(true);
+    }
     if !files.is_empty() {
         message_view["type"] = json!("file");
         let views = files.iter().map(|file| crate::message_content::file_view(&file.file_url, &file.file_name, file.file_size)).collect();

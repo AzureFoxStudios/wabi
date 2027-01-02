@@ -10,6 +10,9 @@
  *   watch-queue embed waits for an explicit click (`directNeedsClick`), because loading it tells
  *   that host the link was opened; audio, video and models are not embedded at all.
  *
+ * What came through an address that posts gets nothing either (`plainLinks`): nobody knows who sent
+ * it, so a link in it loads nothing before somebody opens it.
+ *
  * A spot on the map gets nothing: its name is in the message, and where somebody is going is no
  * question for a server.
  */
@@ -33,6 +36,8 @@ export type LinkEmbedPlan = {
 export type LinkEmbedContext = {
 	/** contentStaysOnDevice(message, room) */
 	keepOnDevice: boolean;
+	/** message.plainLinks */
+	plainLinks?: boolean;
 	spotifyControlsEnabled: boolean;
 	youtubeQueueChannel: boolean;
 };
@@ -66,7 +71,7 @@ export function planLinkEmbed(url: string, index: number, context: LinkEmbedCont
 }
 
 export function planLinkEmbeds(text: string, context: LinkEmbedContext): LinkEmbedPlan[] {
-	if (!text) return [];
+	if (!text || context.plainLinks) return [];
 	return extractUrls(text).filter((url) => !isSpotLink(url)).map((url, index) => planLinkEmbed(url, index, context));
 }
 

@@ -215,6 +215,14 @@ describe('link plans', () => {
 		expect(needsLinkPreviewComponent(text, context(false))).toBe(true);
 	});
 
+	test('what came through an address that posts loads nothing at all', () => {
+		const text = 'https://example.org/a https://cdn.example.net/photo.png https://www.youtube.com/watch?v=abc https://cdn.example.net/clip.mp4';
+		const plain = { ...context(false), youtubeQueueChannel: true, plainLinks: true };
+		expect(planLinkEmbeds(text, plain)).toEqual([]);
+		expect(needsLinkPreviewComponent(text, plain)).toBe(false);
+		expect(planLinkEmbeds(text, { ...plain, plainLinks: false })).toHaveLength(4);
+	});
+
 	test('media hosted elsewhere waits for a click in kept content, and loads as before elsewhere', () => {
 		const text = 'https://cdn.example.net/photo.png https://open.spotify.com/track/abc https://cdn.example.net/clip.mp4';
 		// Video, audio and models are not embedded at all in kept content (a player can follow a

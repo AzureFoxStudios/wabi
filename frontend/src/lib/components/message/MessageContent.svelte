@@ -123,7 +123,7 @@
 	);
 	$: keepReason = keepReasonFor(message, roomKeep);
 	$: contentOnDevice = keepReason !== null;
-	$: drawing = { remoteImages: !contentOnDevice, reader: $currentUser?.username };
+	$: drawing = { remoteImages: !contentOnDevice && !message.plainLinks, reader: $currentUser?.username };
 	// A flow map can be sent on from the map itself: the same rule as Forward.
 	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
@@ -209,7 +209,8 @@
 	$: firstObjectEntity = findFirstObjectEntity(readable.entities);
 	$: currentChannelRecord = channels.find((channel) => channel.id === currentChannel);
 	$: chatCitations = readable.text.includes('^c/') ? parseCodeReferences(readable.text, channels, currentChannel ?? '') : [];
-	$: isLongReaderMessage = shouldPromoteLongMessage(message.type, messageText);
+	// The Reader and the card of an announcement show pictures from elsewhere. With plain links it stays words.
+	$: isLongReaderMessage = !message.plainLinks && shouldPromoteLongMessage(message.type, messageText);
 	$: longMessageContextLabel = currentChannelRecord?.name ? `#${currentChannelRecord.name}` : $_('places.chat');
 
 	// An announcement room shows a post with pictures, or a long one, as a card (§7.19). What is under a

@@ -111,7 +111,7 @@ Three forms, told apart by themselves:
 | `429` | More than 30 in a minute. `Retry-After` says how long to wait |
 | `503` | Bots are paused, or the server has trouble. Try later |
 
-An `@name`, `@everyone` or `/command` in such a post calls nobody and alerts nobody. Links stay links, and the server opens none of them because of a post.
+An `@name`, `@everyone` or `/command` in such a post calls nobody and alerts nobody. Links in it are plain links: no preview and no picture is loaded until somebody opens one, also when the address is long gone.
 
 ## Under the hood
 

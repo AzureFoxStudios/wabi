@@ -33,6 +33,7 @@
 
 	$: embedContext = {
 		keepOnDevice: contentOnDevice,
+		plainLinks: message.plainLinks,
 		spotifyControlsEnabled: Boolean(displayEnhancementSettingsStore?.spotifyControlsEnabled),
 		youtubeQueueChannel: isYouTubeQueueChannel(currentChannel, channels)
 	} satisfies LinkEmbedContext;

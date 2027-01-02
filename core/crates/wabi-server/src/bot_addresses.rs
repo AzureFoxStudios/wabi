@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -50,6 +50,9 @@ pub struct AddressRecord {
 pub struct AddressFile {
     #[serde(default)]
     pub addresses: BTreeMap<String, AddressRecord>,
+    /// Every bot that ever had an address, also when it is gone: what it posted is still there.
+    #[serde(default)]
+    pub posted: BTreeSet<u64>,
 }
 
 pub struct BotAddresses {
@@ -74,6 +77,12 @@ impl BotAddresses {
         matches!(self.of_bot(bot), Ok(Some(_)))
     }
 
+    /// The page loads nothing because of a link in such a message: no preview, no picture. Nobody
+    /// knows who sent it. While the file cannot be read, that goes for every message.
+    pub fn links_stay_plain(&self, author: u64) -> bool {
+        self.store.get().map_or(true, |file| file.posted.contains(&author))
+    }
+
     /// A new id and secret, and what is stored of the secret.
     pub fn mint() -> (String, String, String) {
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -86,6 +95,7 @@ impl BotAddresses {
     pub fn save(&self, record: AddressRecord) -> Result<()> {
         self.store.update(|file| {
             file.addresses.retain(|_, row| row.bot_user_id != record.bot_user_id);
+            file.posted.insert(record.bot_user_id);
             file.addresses.insert(record.id.clone(), record);
         }).map_err(sidecar)
     }
