@@ -98,14 +98,24 @@ async fn receive(client: &reqwest::Client, address: &str, part: &Path, told: &im
         .open(part)
         .await
         .map_err(|error| error.to_string())?;
-    while let Some(piece) = answer.chunk().await.map_err(words)? {
-        file.write_all(&piece).await.map_err(|error| error.to_string())?;
-        there += piece.len() as u64;
-        if whole > there {
-            told((there * 100 / whole) as u8);
+    let dropped = loop {
+        match answer.chunk().await {
+            Ok(Some(piece)) => {
+                file.write_all(&piece).await.map_err(|error| error.to_string())?;
+                there += piece.len() as u64;
+                if whole > there {
+                    told((there * 100 / whole) as u8);
+                }
+            }
+            Ok(None) => break None,
+            Err(error) => break Some(words(error)),
         }
-    }
+    };
+    // Also when the line dropped: the next try goes on from what is on the disk, and the last piece may still be on its way.
     file.flush().await.map_err(|error| error.to_string())?;
+    if let Some(error) = dropped {
+        return Err(error);
+    }
     if there < whole { Err("the line dropped".into()) } else { Ok(()) }
 }
 
@@ -218,7 +228,7 @@ mod tests {
         let client = reqwest::Client::new();
         assert!(receive(&client, &address, &part, &|_| {}).await.is_err());
         let half = length(&part);
-        assert!(half > 0 && half < 25);
+        assert_eq!(half, 12, "what arrived is on the disk");
         receive(&client, &address, &part, &|_| {}).await.unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), b"ten letters and some more");
         receive(&client, &address, &part, &|_| {}).await.unwrap();
