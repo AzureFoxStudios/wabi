@@ -144,7 +144,7 @@ export class RoomLock extends GroupLock {
 
 	protected override misses(member: Member, now: number): boolean {
 		const { device, askedAt } = member, { lacksSince } = this.of(member), after = this.asksAfter;
-		if (cannotLock(member) || (device && !device.accepted) || lacksSince === null) return false;
+		if ((device && !device.accepted) || lacksSince === null) return false;
 		return now - lacksSince >= after && now - askedAt >= Math.max(AGAIN_MS, after);
 	}
 

@@ -190,6 +190,8 @@ describe('a voice room', () => {
 		for (let half = 5; half < 8; half++) { await says(a, `word ${half}`); await call.wait(500); }
 		expect([asks().map(({ from, to }) => [from, to]), b.words.at(-1), c.words.length]).toEqual([[[b, a.socket]], 'word 7', 8]);
 		expect(b.lock!.view).toEqual({ state: 'locked' });
+		for (let half = 8; half < 40; half++) { await says(a, `word ${half}`); await call.wait(500); }
+		expect([asks().length, b.words.at(-1)]).toEqual([1, 'word 39']); // it is here, and nobody asks any more
 	});
 
 	test('a key that got lost is asked for, also when they say a word only now and then', async () => {
@@ -311,6 +313,27 @@ describe('a voice room with somebody who cannot lock it', () => {
 		lockOf(a).roster([['user-2', b.socket, true], ['user-9', 'nine', null]]);
 		await settled();
 		expect(a.lock!.view).toEqual({ state: 'open', why: 'older-app', who: 'user-9' });
+		// Or that the very same connection can do it now, or cannot do it any more.
+		lockOf(a).roster([['user-2', b.socket, true], ['user-9', 'nine', true]]);
+		await settled();
+		expect(a.state).toBe('locked');
+		lockOf(a).roster([['user-2', b.socket, false], ['user-9', 'nine', true]]);
+		await settled();
+		expect(a.lock!.view).toEqual({ state: 'open', why: 'no-key-there', who: 'user-2' });
+	});
+
+	test('over a new line nothing is locked before the server has said who is there', async () => {
+		const { call, people: [a] } = await voices(1), tom = call.person('user-3', 'older'), c = call.person('user-4', await device('c'));
+		await tom.enters();
+		await settled();
+		tom.leaves();
+		a.leaves(true);
+		await tom.enters(); // they are back, and the line here is still gone
+		const { length } = a.views;
+		await a.enters({ meanwhile: async () => { await c.enters(); await settled(); } });
+		await settled();
+		await says(a, 'hello');
+		expect([a.views.slice(length).filter(({ state }) => state !== 'open'), a.state, tom.words]).toEqual([[], 'open', ['hello']]);
 	});
 
 	test('an older server: it is open', async () => {
@@ -341,6 +364,64 @@ describe('the people in a voice room', () => {
 		c.hears(sent(call, a).at(-1));
 		await call.wait(3_000);
 		expect([b.words.at(-1), c.words]).toEqual(['three', ['one', 'two']]);
+	});
+
+	test('the own line drops while the keys go out: over the next one they go out at once', async () => {
+		const { call, people: [a, b] } = await voices(2);
+		await says(b, 'their card and their key are here');
+		a.online = false; // the page does not know yet
+		await says(a, 'one');
+		a.leaves(true);
+		await call.wait(500);
+		await a.enters();
+		await settled();
+		await says(a, 'two');
+		expect([keys(call, a, b).length, b.words]).toEqual([1, ['two']]);
+	});
+
+	test('the own line drops while the cards are on their way: over the next one they are asked for at once', async () => {
+		const { call, people: [a, b] } = await voices(2);
+		call.hands = () => null;
+		a.says('one');
+		await settled();
+		a.leaves(true);
+		await call.wait(500);
+		call.hands = (cards) => cards;
+		await a.enters();
+		await settled();
+		await says(a, 'two');
+		expect([call.wanted.filter(({ from }) => from === a).length, b.words.at(-1)]).toEqual([2, 'two']);
+	});
+
+	test('somebody leaves and comes back over the same connection: they hear the others, and the others hear them', async () => {
+		const { call, people: [a, b] } = await voices(2);
+		await says(a, 'one');
+		await says(b, 'yes');
+		b.leaves();
+		await call.wait(2_000);
+		await b.enters({ socket: b.socket });
+		await settled();
+		await says(b, 'back');
+		await says(a, 'two');
+		expect([a.words, b.words]).toEqual([['yes', 'back'], ['one', 'two']]);
+	});
+
+	test('somebody begins anew over the same connection, and nobody has told that they had left: whoever speaks asks who it is now', async () => {
+		const { call, people: [a, b] } = await voices(2), anew = call.person('user-2', b.identity);
+		await says(a, 'one');
+		await anew.enters({ socket: b.socket });
+		await settled();
+		await says(a, 'two');
+		expect([b.words, anew.words, call.wanted.filter(({ from }) => from === a).map(({ of }) => of)]).toEqual([['one'], ['two'], [[b.socket], [b.socket]]]);
+	});
+
+	test('somebody comes while the server lets this device in: they are in the room, also when its list does not have them yet', async () => {
+		const { call, people: [b] } = await voices(1), a = call.person('user-1', await device('a')), c = call.person('user-3', await device('c'));
+		call.entered = () => {}; // and the whole list does not come so soon
+		await a.enters({ meanwhile: async () => { await c.enters(); } });
+		await settled();
+		await says(a, 'hello');
+		expect([b.words, c.words]).toEqual([['hello'], ['hello']]);
 	});
 
 	test('somebody was away for a moment, and long after that the next word is said: the same key still does, and they have it', async () => {
@@ -406,10 +487,15 @@ describe('the people in a voice room', () => {
 		for (const one of [a, b]) await one.enters();
 		await says(a, 'one');
 		expect([a.lock!.view, b.words]).toEqual([{ state: 'new-device', who: 'user-2' }, []]);
+		// What they say waits for the yes as well, and nobody asks them for a key that is here already.
+		call.said.length = 0;
+		for (let half = 0; half < 20; half++) { await says(b, `theirs ${half}`); await call.wait(500); }
+		expect([a.words, call.said.filter(({ from }) => from === a)]).toEqual([[], []]);
 		a.lock!.accept();
 		await settled();
 		await says(a, 'two');
-		expect([a.lock!.view, b.words]).toEqual([{ state: 'locked' }, ['two']]);
+		await says(b, 'theirs');
+		expect([a.lock!.view, b.words, a.words.at(-1)]).toEqual([{ state: 'locked' }, ['two'], 'theirs']);
 	});
 
 	test('the server hands over a card that is not theirs: they get no key, and the one who speaks reads that something is missing', async () => {
