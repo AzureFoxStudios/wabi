@@ -2140,7 +2140,7 @@
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {$inFewWords({ ...message, text: filteredMessage.text }, activeChannelId).words.slice(0, 60)}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {$inFewWords(message, activeChannelId, filteredMessage.text).words.slice(0, 60)}</span></button>
 			</div>
 		{/if}
 	{/if}
