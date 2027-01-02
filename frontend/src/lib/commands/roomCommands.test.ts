@@ -3,6 +3,7 @@ import { setChatAliases } from '../chatEnhancements';
 import { COMMANDS, getMatchingCommands } from '../commands';
 import { readPayWords, readRoomLine, readSaid, readSearchWords } from './roomCommands';
 import { isSettingsCommand } from './settingsCommands';
+import { readPollCommand } from '$lib/polls/block';
 
 const kind = (input: string) => { const line = readRoomLine(input); return line?.kind === 'ask' ? `${line.about}:${line.name}` : line ? `${line.name}|${line.rest}` : null; };
 
@@ -40,7 +41,7 @@ describe('a line that starts with "/"', () => {
 		for (const { name, aliases = [] } of COMMANDS) {
 			for (const word of [name, ...aliases]) {
 				const line = `/${word} x`;
-				expect([line, isSettingsCommand(line) || readRoomLine(line) !== null || readSaid(line) !== null]).toEqual([line, true]);
+				expect([line, isSettingsCommand(line) || readPollCommand(line) !== null || readRoomLine(line) !== null || readSaid(line) !== null]).toEqual([line, true]);
 			}
 		}
 	});

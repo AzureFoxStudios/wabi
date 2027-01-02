@@ -1,4 +1,4 @@
-//! Votes on a poll, for an AI that reads a chat, and what nobody may do to a poll
+//! Votes on a poll, for an AI or a bot that reads a chat, and what nobody may do to a poll
 //! any more (socketio/poll_rules.rs). A poll is a message with a `poll` block; a
 //! vote is a keycap reaction. Nothing new is stored.
 //!
@@ -365,7 +365,7 @@ fn read_source(source: &str) -> Option<Poll> {
     Some(Poll { question, answers, one: one.unwrap_or(true), ends })
 }
 
-/// The poll in the whole text of a message, as an AI is told of it. `attach` adds the votes.
+/// The poll in the whole text of a message, as an AI is told of it. `add_votes` does the votes.
 pub(super) fn told(text: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Value> {
     let poll = read_poll(text)?;
     let ended = poll.ended(now);
@@ -415,25 +415,38 @@ fn count(one: bool, answers: usize, votes: &[(u64, usize)]) -> Vec<usize> {
     counts
 }
 
-/// Adds the votes to each poll in a `read_chat` answer. Deleted people do not count.
+/// Adds the votes to each poll in a `read_chat` answer.
 pub(super) async fn attach(state: &Arc<AppState>, out: &mut Value) {
     let Some(items) = out.get_mut("items").and_then(Value::as_array_mut) else { return };
     for row in items.iter_mut().filter(|row| row["poll"].is_object()) {
         let Some(id) = row["messageId"].as_str().map(str::to_owned) else { continue };
-        let Ok(reactions) = state.wdb.list_reactions(&id).await else { continue };
-        let mut votes = Vec::new();
-        for reaction in reactions {
-            let Some(answer) = vote_index(&reaction.emote) else { continue };
-            if state.wdb.get_user(reaction.user_id).await.ok().flatten().is_some() {
-                votes.push((reaction.user_id, answer));
-            }
+        add_votes(state, &id, &mut row["poll"]).await;
+    }
+}
+
+/// The poll in a message with its votes, for a bot with a key. Else it would have to know which
+/// number sign of the reactions is which answer, and which of somebody's two votes counts.
+pub(crate) async fn with_votes(state: &AppState, message_id: &str, text: &str) -> Option<Value> {
+    let mut poll = told(text, chrono::Utc::now())?;
+    add_votes(state, message_id, &mut poll).await;
+    Some(poll)
+}
+
+/// Deleted people do not count. Where the votes cannot be read there are none beside the answers.
+async fn add_votes(state: &AppState, message_id: &str, poll: &mut Value) {
+    let Ok(reactions) = state.wdb.list_reactions(message_id).await else { return };
+    let mut votes = Vec::new();
+    for reaction in reactions {
+        let Some(answer) = vote_index(&reaction.emote) else { continue };
+        if state.wdb.get_user(reaction.user_id).await.ok().flatten().is_some() {
+            votes.push((reaction.user_id, answer));
         }
-        let one = row["poll"]["severalAnswers"] != true;
-        let Some(answers) = row["poll"]["answers"].as_array_mut() else { continue };
-        let counts = count(one, answers.len(), &votes);
-        for (answer, votes) in answers.iter_mut().zip(counts) {
-            answer["votes"] = json!(votes);
-        }
+    }
+    let one = poll["severalAnswers"] != true;
+    let Some(answers) = poll["answers"].as_array_mut() else { return };
+    let counts = count(one, answers.len(), &votes);
+    for (answer, votes) in answers.iter_mut().zip(counts) {
+        answer["votes"] = json!(votes);
     }
 }
 

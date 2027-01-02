@@ -586,6 +586,9 @@ async fn still_meant(state: &AppState, auth: &AuthUser, event: &Event) -> Result
         row["command"] = json!(name);
         row["rest"] = json!(rest);
     }
+    if let Some(poll) = crate::api::ai_polls::with_votes(state, &event.message_id, &message.content).await {
+        row["poll"] = poll;
+    }
     Ok(Some((message.commit_seq, row)))
 }
 
@@ -706,13 +709,12 @@ mod tests {
                 }
             }
         }
-        names.insert("poll".into());
         let reserved: HashSet<_> = PAGE_COMMANDS.iter().map(|name| name.to_string()).collect();
         for name in &names {
             assert!(reserved.contains(name), "the page uses /{name}, which a bot may still take");
         }
         for name in &reserved {
-            assert!(names.contains(name) || name == "poll", "/{name} is reserved but the page does not use it");
+            assert!(names.contains(name), "/{name} is reserved but the page does not use it");
         }
     }
 

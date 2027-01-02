@@ -30,8 +30,9 @@ export type RoomLine = RoomCommand
 	| { kind: 'ask'; about: 'near' | 'no_words' | 'needs_words'; name: string; typed: string };
 
 const LINE = /^\/([^\s/]+)(?:\s+([^]*))?$/;
+/** `/poll` is read before this (forWabi.ts), and "/polls are open" is no slip for it. */
 const NAMES = new Map<string, string>([
-	...COMMANDS.map(({ name }): [string, string] => [name, name]),
+	...COMMANDS.filter(({ name }) => name !== 'poll').map(({ name }): [string, string] => [name, name]),
 	...COMMANDS.flatMap(({ name, aliases = [] }) => aliases.map((alias): [string, string] => [alias, name])),
 	...Object.entries(UNLISTED)
 ]);

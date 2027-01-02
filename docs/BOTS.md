@@ -51,6 +51,28 @@ curl -H "Authorization: Bot $KEY" "$SERVER/api/bot/inbox?wait=25&after=$CURSOR"
 
 `kind` is `mention`, `reply` or `command`; only a command has `command` and `rest`. Without `after`, or with a cursor from before the server's last start, `fresh` is true and the bot begins to hear from now on.
 
+A poll arrives as the text it is made of, and beside it as `poll`: the question, the answers with their votes counted, and when it ends. To see later how it goes, read the channel: in `GET /api/messages/<channelId>`, the last hundred messages, a poll has the same `poll`.
+
+```json
+"poll": {
+  "question": "Where do we eat?",
+  "answers": [{ "answer": "Pizza", "votes": 3 }, { "answer": "Noodles", "votes": 1 }],
+  "severalAnswers": false, "ends": "2027-01-08T18:00:00.000Z", "ended": false
+}
+```
+
+A bot cannot vote. It can ask, with a text like this one, and the same rules hold: no votes after the end.
+
+````text
+```poll
+Where do we eat?
+- Pizza
+- Noodles
+one answer
+ends: 2027-01-08T18:00Z
+```
+````
+
 **4. Answer.** `replyTo` is the message that called the bot.
 
 ```bash
@@ -118,7 +140,7 @@ Three forms, told apart by themselves:
 | `429` | More than 30 in a minute. `Retry-After` says how long to wait |
 | `503` | Bots are paused, or the server has trouble. Try later |
 
-An `@name`, `@everyone` or `/command` in such a post calls nobody and alerts nobody. Links in it are plain links: no preview and no picture is loaded until somebody opens one, also when the address is long gone.
+An `@name`, `@everyone` or `/command` in such a post calls nobody and alerts nobody. A text that is a poll becomes one, and people can vote. Links in it are plain links: no preview and no picture is loaded until somebody opens one, also when the address is long gone.
 
 ## Under the hood
 

@@ -212,7 +212,42 @@ try {
 	assert.equal(await inChat('server AI').count(), 0, 'a dice program is no AI');
 	ok('/roll 2d6 and @dice 3d8 get their answers, and the list shows the command with the bot’s picture');
 
-	await other.locator('.composer__input').fill('/');
+	// ---- And /poll stays Wabi's ----------------------------------------------------------------------
+	await field.fill('/');
+	await roll.waitFor();
+	const pollRow = other.locator('.command-palette [role=option]', { hasText: '/poll' });
+	assert.equal(await pollRow.count(), 1, 'the list has both, a command of Wabi and one of a bot');
+	await field.fill('');
+	await field.pressSequentially('/pol');
+	await pollRow.click();
+	const asked = other.locator('#poll-question');
+	await asked.waitFor();
+	assert.deepEqual([await asked.inputValue(), await field.inputValue()], ['', ''], 'picked in the list, /poll opens its form');
+	await other.getByRole('button', { name: 'Cancel' }).click();
+	// A file that waits beside it is for the next message. A command of a bot goes along with one.
+	await other.locator('.composer input[type="file"]:not([data-media-input])').first().setInputFiles({ name: 'rules.txt', mimeType: 'text/plain', buffer: Buffer.from('Highest roll begins') });
+	const waiting = other.locator('.staged-file__name').filter({ hasText: 'rules.txt' });
+	await waiting.waitFor();
+	await field.fill('/poll Who begins, @dice?');
+	await field.press('Enter');
+	await asked.waitFor();
+	assert.equal(await asked.inputValue(), 'Who begins, @dice?');
+	assert.equal(await waiting.count(), 1, 'the file still waits');
+	const choices = other.locator('.poll-form input.w-field');
+	await choices.nth(1).fill('Gardener');
+	await choices.nth(2).fill('Neighbour');
+	await other.getByRole('button', { name: 'Send poll' }).click();
+	const poll = other.locator('.poll').filter({ hasText: 'Who begins, @dice?' });
+	await poll.locator('.poll__choice').filter({ hasText: 'Neighbour' }).click();
+	await poll.locator('.poll__choice.picked').filter({ hasText: 'Neighbour' }).waitFor();
+	assert.equal(await inChat('/poll').count(), 0, 'and /poll never went out as words');
+	await field.fill('/roll 1d1');
+	await field.press('Enter');
+	await other.locator('.message').filter({ hasText: '/roll 1d1' }).filter({ hasText: 'rules.txt' }).waitFor();
+	await waiting.waitFor({ state: 'detached' });
+	ok('/poll is in the list beside /roll and opens its form, also with a file waiting; /roll goes out with the file');
+
+	await field.fill('/');
 	await roll.waitFor();
 	await openRoom(other, 'diary');
 	await other.locator('.composer__input').pressSequentially('/r');

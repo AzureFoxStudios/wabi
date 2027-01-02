@@ -7,7 +7,7 @@ use axum::{
     body::{to_bytes, Body},
     http::{Method, Request},
 };
-use member_ai_world::*;
+use member_ai_world::{socket_client::Client, *};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
@@ -651,6 +651,66 @@ async fn commands_have_rules_and_the_menu_shows_what_works_here() {
     assert!(typed().await.is_empty());
 }
 
+const FIRST: &str = "0031-FE0F-20E3";
+const SECOND: &str = "0032-FE0F-20E3";
+
+fn poll_block(question: &str, end: &str) -> String {
+    format!("```poll\n{question}\n- Hana\n- Nobody\none answer\nends: {end}\n```")
+}
+
+/// As the page votes. `Err`: the code of the refusal.
+async fn votes(voter: &mut Client, room: &str, message: &str, sign: &str) -> Result<(), Value> {
+    voter.emit("add-emoji-reaction", json!({"channelId": room, "messageId": message, "emojiId": sign})).await;
+    let (name, told) = voter.one_of(&["emoji-reaction-added", "reaction-error"]).await;
+    if name == "reaction-error" { Err(told["code"].clone()) } else { Ok(()) }
+}
+
+/// A message as the history gives it to whoever asks.
+async fn read_as(w: &World, who: &str, room: &str, message: &str) -> Value {
+    let (status, history) = w.call(Method::GET, &format!("/messages/{room}"), who, Value::Null).await;
+    assert_eq!(status, 200, "{history}");
+    history["messages"].as_array().unwrap().iter().find(|row| row["id"] == message).unwrap_or_else(|| panic!("{message} is not in {history}")).clone()
+}
+
+/// A vote is a number sign under a message. A bot gets it counted, beside the answer it is for.
+/// That a bot cannot vote is in `socket_key_kinds_contract.rs`: its key opens no live connection,
+/// and nothing else takes a reaction.
+#[tokio::test]
+async fn a_bot_gets_a_poll_with_its_votes_counted() {
+    let w = world().await;
+    let (bot, room, mut cursor) = dice(&w).await;
+    let text = poll_block("Who throws first, @dice?", "2099-01-04T20:00Z");
+    let message = say(&w, w.hana, &room, &text).await;
+    let told = |votes: [u64; 2]| json!({
+        "question": "Who throws first, @dice?", "severalAnswers": false, "ends": "2099-01-04T20:00:00.000Z", "ended": false,
+        "answers": [{"answer": "Hana", "votes": votes[0]}, {"answer": "Nobody", "votes": votes[1]}],
+    });
+    let event = &hears(&w, &bot, &mut cursor).await[0];
+    assert_eq!((&event["kind"], &event["text"], &event["command"]), (&json!("mention"), &json!(text), &Value::Null));
+    assert_eq!(event["poll"], told([0, 0]));
+
+    let app = with_sockets(&w);
+    let (mut hana, mut owner) = (socket(&w, &app, w.hana).await, socket(&w, &app, w.owner).await);
+    for voter in [&mut hana, &mut owner] {
+        voter.emit("join-channel", json!(room)).await;
+        voter.event("channel-messages").await;
+    }
+    votes(&mut hana, &room, &message, SECOND).await.unwrap();
+    votes(&mut owner, &room, &message, FIRST).await.unwrap();
+    // One answer each: an older app can leave two, and then the upper one counts.
+    w.state.wdb.add_reaction(&message, w.owner, SECOND).await.unwrap();
+    assert_eq!(read_as(&w, &bot.key, &room, &message).await["poll"], told([1, 1]));
+    assert_eq!(read_as(&w, &w.person(w.hana), &room, &message).await.get("poll"), None, "the page counts itself");
+
+    // Its own poll, asked when somebody called it.
+    let called = say(&w, w.hana, &room, "/roll").await;
+    let event = hears(&w, &bot, &mut cursor).await.remove(0);
+    assert_eq!((&event["kind"], event.get("poll")), (&json!("command"), None), "no poll in it");
+    let own = answered(&w, &bot, &room, &poll_block("Again?", "2099-01-04T20:00Z"), &called).await;
+    votes(&mut hana, &room, &own, FIRST).await.unwrap();
+    assert_eq!(read_as(&w, &bot.key, &room, &own).await["poll"]["answers"][0], json!({"answer": "Hana", "votes": 1}));
+}
+
 /// The page gets a command of its own that a bot has had for months.
 #[tokio::test]
 async fn a_command_the_page_took_later_is_the_pages() {
@@ -919,6 +979,34 @@ async fn an_address_has_one_right_and_calls_nobody() {
     let listed = w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await.1;
     let row = listed["ais"].as_array().unwrap().iter().find(|row| row["botUserId"] == bot).unwrap();
     assert_eq!((&row["kind"], &row["posts"]), (&json!("address"), &json!({"id": room, "name": "Dice"})));
+}
+
+/// It can ask, like everybody who writes. It calls no bot with it, and the end holds for its poll too.
+#[tokio::test]
+async fn a_poll_from_an_address_is_like_any_other() {
+    let w = world().await;
+    let (dice, room, mut cursor) = dice(&w).await;
+    let (path, _) = address(&w, "news", &room).await;
+    for body in [
+        json!({"text": "/poll Where do we eat?"}),
+        json!({"content": poll_block("Who throws, @dice?", "2099-01-04T20:00Z")}),
+        json!({"text": poll_block("Who threw?", "2026-01-04T20:00Z")}),
+    ] {
+        assert_eq!(post_to(&w, &path, body).await.0, 200);
+    }
+    hears_nothing(&w, &dice, &mut cursor, "an address calls no bot, with a poll neither").await;
+    let said = w.state.wdb.list_messages_typed(&room, 10).await.unwrap();
+    assert_eq!(said[0].content, "/poll Where do we eat?", "only words");
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    hana.emit("join-channel", json!(room)).await;
+    hana.event("channel-messages").await;
+    votes(&mut hana, &room, &said[1].message_id, FIRST).await.unwrap();
+    assert_eq!(votes(&mut hana, &room, &said[2].message_id, FIRST).await, Err(json!("poll_over")));
+    let seen = |at: usize| read_as(&w, &dice.key, &room, &said[at].message_id);
+    assert_eq!(seen(0).await.get("poll"), None);
+    assert_eq!(seen(1).await["poll"]["answers"], json!([{"answer": "Hana", "votes": 1}, {"answer": "Nobody", "votes": 0}]));
+    assert_eq!((&seen(2).await["poll"]["ended"], &seen(2).await["poll"]["answers"][0]["votes"]), (&json!(true), &json!(0)));
 }
 
 /// In an AI space bots may call each other. What came through an address is nobody's call, also

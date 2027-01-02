@@ -47,6 +47,14 @@ describe('shared prose adapters', () => {
 		expect(rows.at(-1)!.runs).toBeUndefined();
 	});
 
+	test('/poll stands in the list, runs when picked, and keeps its place beside a bot that has one close to it', () => {
+		const botCommands = [{ name: 'pong', description: 'plays', botUserId: 7, botName: 'poll', picture: null, typed: '/pong' }];
+		const rows = complete({ ...request('/po'), atEnd: true, botCommands }, chatProviders)!.items;
+		expect(rows.map(({ label }) => label)).toEqual(['/poll', '/pong']);
+		expect(rows[0]).toMatchObject({ insert: '/poll', runs: true });
+		expect(complete({ ...request('/poll'), atEnd: true, botCommands }, privateChatProviders)!.items.map(({ label }) => label)).toEqual(['/poll']);
+	});
+
 	test('providers preserve the UTF-16 replacement interval and caller metadata', () => {
 		const result = complete(request('🐾 hi :sob'), proseProviders);
 		expect(result?.start).toBe('🐾 hi '.length);

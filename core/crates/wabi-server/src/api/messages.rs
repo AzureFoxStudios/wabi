@@ -91,6 +91,9 @@ struct MessageResponse {
     gif_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emoji_url: Option<String>,
+    /// Only for a bot: the poll in this message with its votes counted. The page reads both itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poll: Option<serde_json::Value>,
 }
 
 fn message_to_response(m: wabidb::domain::Message, username: String, author_is_bot: bool) -> MessageResponse {
@@ -114,6 +117,7 @@ fn message_to_response(m: wabidb::domain::Message, username: String, author_is_b
         reply_to: m.extras.reply_to,
         gif_url: m.extras.gif_url,
         emoji_url: m.extras.emoji_url,
+        poll: None,
     }
 }
 
@@ -186,6 +190,9 @@ pub(super) async fn get_messages(
         if view.reply_to.as_deref().is_some_and(|id| hidden_quotes.contains(id)) {
             view.reply_to = None;
         }
+        if auth.is_bot {
+            view.poll = super::ai_polls::with_votes(&state, &view.id, &view.content).await;
+        }
         messages.push(view);
     }
     Ok(Json(MessageListResponse { messages, has_more, knows_repeats: crate::message_repeats::this_run() }))
@@ -236,7 +243,7 @@ async fn send_message(
                 id: known.message_id, channel_id: req.channel_id, user_id: auth.user_id.to_string(), author_is_bot: false,
                 username: auth.username, content: req.content, message_type: req.message_type.unwrap_or_else(|| "text".into()),
                 created_at: known.timestamp, edited_at: None, is_spoiler: req.is_spoiler, encrypted, files: vec![],
-                is_pinned: false, reply_to: None, gif_url: None, emoji_url: None,
+                is_pinned: false, reply_to: None, gif_url: None, emoji_url: None, poll: None,
             }));
         }
         let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
@@ -394,6 +401,7 @@ async fn send_message(
             reply_to: None,
             gif_url: None,
             emoji_url: None,
+            poll: None,
         }))
     }).await
 }

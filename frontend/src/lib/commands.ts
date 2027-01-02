@@ -45,6 +45,12 @@ export const COMMANDS: Command[] = [
 		aliases: ['message', 'msg']
 	},
 	{
+		name: 'poll',
+		description: 'Ask the room and let everybody vote',
+		usage: '/poll [question]',
+		runs: true
+	},
+	{
 		name: 'pay',
 		description: 'Ask for money',
 		usage: '/pay [amount] [what for]',
