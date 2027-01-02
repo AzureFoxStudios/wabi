@@ -8,7 +8,6 @@ import type { Socket } from 'socket.io-client';
 import type { Channel } from './socket-types';
 import { socket, connected } from './socketConnection';
 import { getSocket } from './socketConnection';
-import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
@@ -17,6 +16,7 @@ import { lineFailed } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
+import { bookmarkChannel } from './serverSettings';
 import { showToast } from './toast';
 import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
@@ -426,18 +426,9 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 	}
 }
 
-export async function pinChannel(channelId: string): Promise<void> {
-	const sock = getSocket(); if (!sock) return;
-	const db = getWabiDB(); const online = get(connected);
-	if (db && !online) { await db.enqueue({ scopeId: 'corechat', type: 'pin-channel', payload: { channelId } }); return; }
-	sock.emit('pin-channel', { channelId });
-}
-export async function unpinChannel(channelId: string): Promise<void> {
-	const sock = getSocket(); if (!sock) return;
-	const db = getWabiDB(); const online = get(connected);
-	if (db && !online) { await db.enqueue({ scopeId: 'corechat', type: 'unpin-channel', payload: { channelId } }); return; }
-	sock.emit('unpin-channel', { channelId });
-}
+/** A bookmark is a star in the list of channels of this device, like a mute. */
+export function pinChannel(channelId: string): void { bookmarkChannel(channelId, true); }
+export function unpinChannel(channelId: string): void { bookmarkChannel(channelId, false); }
 
 export function reorderChannels(requested: { id: string; position: number; parentId: string | null }[]): void {
 	// One private conversation in the batch makes the server refuse all of it.

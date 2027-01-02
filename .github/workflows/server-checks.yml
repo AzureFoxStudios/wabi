@@ -30,6 +30,7 @@ on:
       - 'frontend/scripts/build.mjs'
       - 'frontend/scripts/on-demand-assets.mjs'
       - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/text-keys.mjs'
       - 'frontend/scripts/ui-size-css.ts'
 
 # A newer push to a pull request stops the older run of this workflow for it. Any other run

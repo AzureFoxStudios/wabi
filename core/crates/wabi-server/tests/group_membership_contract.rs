@@ -397,3 +397,18 @@ async fn invalid_group_commands_never_commit_or_overwrite_metadata() {
         "bad commands must be rejected before reaching projections"
     );
 }
+
+/// A name has up to 100 letters, in every script. Thai takes three bytes for each.
+#[tokio::test]
+async fn a_group_name_is_counted_in_letters_not_in_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WdbAdapter::open(dir.path()).await.unwrap();
+    for (id, name, fits) in [
+        ("group-short", "ก".repeat(40), true),
+        ("group-full", "ก".repeat(100), true),
+        ("group-long", "ก".repeat(101), false),
+        ("group-empty", "  ".into(), false),
+    ] {
+        assert_eq!(store.create_group(id, &name, 9, &[9, 2]).await.is_ok(), fits, "{id}");
+    }
+}
