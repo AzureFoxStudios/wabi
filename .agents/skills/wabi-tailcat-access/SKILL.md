@@ -120,16 +120,21 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
     meanwhile goes in with the next one. `/connect` gives a member no address until the running list
     has all of their allowed keys. Everything that takes a device away restarts at once (`rebounce`).
     Blocked devices and those of refused accounts take no room, and the last quarter is for accounts
-    that have no device here yet (`ROOM_FOR_MORE`).
+    that have no device here yet (`ROOM_FOR_MORE`). When some of them are allowed again and it gets too
+    many, the list stops at `DEVICES_IN_ALL`: the server owner's devices first, then the oldest.
+    `lastError` says how many wait outside.
 15. **A taken-back invitation stays taken back** (`InviteDoor::end`): the mark is in the door's own list, so
     it also holds when the server's list of invitations no longer knows the invitation. It counts
     before "used" and before the time. When the server gets another owner, every key on the list ends,
-    also the used ones (`end_all`). A key that leaves the list stays known (`gone`), so it never becomes
+    also the used ones (`end_all`), and the door hears of it at once, also when the handover then fails.
+    A key that leaves the list stays known (`gone`), so it never becomes
     a device.
 16. **The forwarder's local port belongs to this server on `127.0.0.1` and on `::1`** (`on_this_computer`).
     The program hands over to `localhost` and tries `::1` first. A taken port is refused. On a computer
     without `::1` the one address is enough. Names of other proxies (`X-Forwarded-For` and its like) are
-    taken off every request that comes through.
+    taken off every request that comes through. When a door shuts, its port changes or the server stops, the
+    forwarder first turns everybody away, then the program ends, and only then the port is let go
+    (the two steps of `run_gated`'s `shutdown`).
 17. **Everybody who comes through private access is counted for themselves** in the request limits
     (`rate_limit.rs`): the door for invitations, and each signed-in member. Members who are not signed in
     share one count with each other, never with the owner at the computer.

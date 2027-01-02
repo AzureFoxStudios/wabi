@@ -226,7 +226,8 @@ impl TailcatManager {
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
         let token = self.invited.token.clone();
         let forwarder = tokio::spawn(forwarder::run_gated(listeners, target, token, Some(joining_only), Arc::default(), stopped));
-        // Ends every open request with the door, whichever way this is left.
+        // Ends every open request with the door, whichever way this is left. The program
+        // below is dropped before it, so the port is this server's for as long as that runs.
         let shut = Shut(stop);
 
         let list = allow.iter().cloned().collect::<Vec<_>>().join(",");
@@ -276,11 +277,12 @@ impl TailcatManager {
             let now = if *shutdown.borrow() { Ok(Default::default()) } else { self.invited_now().await };
             if !now.as_ref().is_ok_and(|(now, _)| now == allow) {
                 self.invited.door.send_replace(Door::default());
-                drop(shut);
+                let _ = shut.0.send(true);
                 if now.as_ref().is_ok_and(|(now, _)| !now.is_empty()) {
                     tokio::time::sleep(GOODBYE).await;
                 }
                 child.end().await;
+                drop(shut);
                 // The next one takes the same port.
                 let _ = tokio::time::timeout(Duration::from_secs(1), &mut forwarder).await;
                 return now.map(|_| ());
@@ -359,20 +361,65 @@ mod tests {
         }
     }
 
+    /// A stand-in for the program: it notes its number beside itself and says an address.
+    #[cfg(unix)]
+    fn with_a_door(dir: &Path) -> Arc<TailcatManager> {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join("door.sh");
+        std::fs::write(&program, "#!/bin/sh\necho $$ >> \"$0.ran\"\necho '{\"listenAddr\":\"tcDOOR\"}'\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir);
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        std::fs::create_dir_all(manager.store.dir()).unwrap();
+        std::fs::write(manager.store.dir().join("invited.private.json"), "{}").unwrap();
+        manager
+    }
+
+    /// The program hands over to this port for as long as it runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_port_stays_taken_until_the_program_has_ended() {
+        use tokio::io::AsyncReadExt;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = with_a_door(dir.path());
+        let ran = || std::fs::read_to_string(dir.path().join("door.sh.ran")).unwrap();
+        let keys = Arc::new(std::sync::Mutex::new(vec!["a"]));
+        let now = keys.clone();
+        manager.set_invited_keys(Arc::new(move || {
+            let ends_at = chrono::Utc::now().timestamp() + 3600;
+            let keys = now.lock().unwrap().iter().map(|key| InvitedKey { public_key: key.repeat(64), ends_at }).collect();
+            Box::pin(async move { Ok(keys) })
+        }));
+        manager.inner.write().await.wanted = true;
+        let (stop, stopped) = watch::channel(false);
+        let door = tokio::spawn(manager.clone().invited_task(stopped));
+        let port = manager.invited_address(&"a".repeat(64)).await.unwrap().port;
+        // Another list, then none at all.
+        for next in [vec!["a", "b"], vec![]] {
+            let program = ran().lines().last().unwrap().to_owned();
+            assert!(crate::lifecycle_tests::runs(&program));
+            let mut open = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            *keys.lock().unwrap() = next.clone();
+            manager.invitations_changed();
+            crate::lifecycle_tests::holds_the_port_until_it_ends(&program, port).await;
+            let closed = tokio::time::timeout(Duration::from_secs(1), open.read_u8()).await;
+            assert!(closed.expect("who was inside is told").is_err());
+            if next.contains(&"b") {
+                manager.invited_address(&"b".repeat(64)).await.unwrap();
+            }
+        }
+        stop.send(true).unwrap();
+        door.await.unwrap();
+    }
+
     /// Nobody says so when a key that is let in gets less time.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_key_that_gets_less_time_ends_when_that_is_up() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::AtomicI64;
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("door.sh");
-        std::fs::write(&program, "#!/bin/sh\necho '{\"listenAddr\":\"tcDOOR\"}'\nexec sleep 60\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut manager = TailcatManager::new(3001, dir.path());
-        Arc::get_mut(&mut manager).unwrap().binary_path = program;
-        std::fs::create_dir_all(manager.store.dir()).unwrap();
-        std::fs::write(manager.store.dir().join("invited.private.json"), "{}").unwrap();
+        let manager = with_a_door(dir.path());
         let now = || chrono::Utc::now().timestamp();
         let ends_at = Arc::new(AtomicI64::new(now() + 3600));
         let until = ends_at.clone();

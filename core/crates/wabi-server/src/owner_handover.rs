@@ -52,6 +52,7 @@ pub struct OwnerHandover {
     invite_door: Arc<crate::invite_door::InviteDoor>,
     nodes: NodeRegistry,
     bots: BotRegistry,
+    tailcat: Arc<wabi_tailcat::TailcatManager>,
     /// Held for reading by every request that changes the server's rules, from before it
     /// asks who the owner is until it has answered (`signed_in_body_middleware`), and for
     /// writing by a change of owner. It comes before every other lock.
@@ -68,8 +69,8 @@ const SAVES_BEFORE_A_RESCUE: Duration = Duration::from_secs(5);
 pub(crate) struct Before(Option<Handover>);
 
 impl OwnerHandover {
-    pub(crate) fn open(data_dir: &str, invite_door: Arc<crate::invite_door::InviteDoor>, nodes: NodeRegistry, bots: BotRegistry) -> Self {
-        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), invite_door, nodes, bots, rule_saves: Default::default() }
+    pub(crate) fn open(data_dir: &str, invite_door: Arc<crate::invite_door::InviteDoor>, nodes: NodeRegistry, bots: BotRegistry, tailcat: Arc<wabi_tailcat::TailcatManager>) -> Self {
+        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), invite_door, nodes, bots, tailcat, rule_saves: Default::default() }
     }
 
     /// No setting is being saved while this is held. `None`: one still is, after this long.
@@ -94,7 +95,10 @@ impl OwnerHandover {
             tracing::error!(%error, "{what} of the former owner could not be ended");
             AppError::Internal(format!("{what} could not be ended"))
         };
-        crate::api::invites::end_all_of(&self.data_dir, &self.invite_door, former)?;
+        let ended = crate::api::invites::end_all_of(&self.data_dir, &self.invite_door, former);
+        // They stay ended when something below fails, so the door hears of it here already.
+        self.tailcat.invitations_changed();
+        ended?;
         self.nodes.expire_unused_tokens_of(former).await.map_err(|error| not_saved("The unused helper codes", error.to_string()))?;
         let before = Before(self.store.get().ok().map(|before| (*before).clone()));
         let next = Handover { owner_user_id: owner, at_micros: chrono::Utc::now().timestamp_micros(), known: false, keys: Some(self.bots.keys_made()) };
