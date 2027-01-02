@@ -252,7 +252,7 @@ void main() {
 `,
 			fragment: `${head}${body}${image ? '\nvoid main() {\n\tvec4 color = vec4(0.0, 0.0, 0.0, 1.0);\n\tmainImage(color, gl_FragCoord.xy);\n\twabi_color = vec4(color.rgb, 1.0);\n}\n' : '\n'}`,
 			before: { vertex: 0, fragment: lineCount(head) },
-			knobs, given, programName, sprite: false, behind: [], wide: true, roomy: false, topDown: false, leftOut: []
+			knobs, given, programName, sprite: false, behind: [], wide: true, roomy: false, topDown: false, solid: null, depth: [], blanks, leftOut: []
 		}
 	};
 }
