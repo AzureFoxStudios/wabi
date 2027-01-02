@@ -292,13 +292,7 @@ pub(crate) async fn told_retention(state: &AppState, channel_id: &str, kind: &st
     if !exact && state.seen_files.waits_for("channel_retention.json") {
         return None;
     }
-    match retention_label(state, channel_id).await {
-        Ok(label) => Some(retention_to_tell(&label)),
-        Err(error) => {
-            tracing::warn!(channel_id, %error, "how long a room keeps its messages could not be read");
-            None
-        }
-    }
+    Some(retention_to_tell(&retention_label(state, channel_id).await))
 }
 
 pub(crate) fn retention_to_tell(label: &str) -> serde_json::Value {
