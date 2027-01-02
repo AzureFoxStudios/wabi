@@ -81,6 +81,41 @@ impl WdbAdapter {
     pub fn now_in(&self, channel_id: &str) -> i64 {
         now_micros().max(crate::conversation_hidden::first_free_micros(self.engine.projection_state(), channel_id))
     }
+
+    /// One change of an incident. Only what it names is written over, and it counts from the
+    /// moment when it is its turn: somebody else may have changed the rest just before.
+    async fn change_incident(
+        &self, channel_id: &str, incident_id: &str, (command, event): (&str, &str),
+        change: wabidb::domain::IncidentUpdate, actor_user_id: u64,
+    ) -> Result<()> {
+        use crate::upload_uses::plain_upload_text;
+        use wabidb::projections::incidents::{encode_record, IncidentProjection};
+        let _turn = self.incident_write.lock().await;
+        let mut record = IncidentProjection::get_incident(self.engine.projection_state(), channel_id, incident_id)?
+            .ok_or_else(|| WabiError::NotFound { what: format!("incident {incident_id}") })?;
+        let now = now_micros();
+        if let Some(title) = change.title {
+            record.title = plain_upload_text(&title);
+        }
+        if let Some(description) = change.description {
+            record.description = plain_upload_text(&description);
+        }
+        if let Some(severity) = change.severity {
+            record.severity = severity;
+        }
+        if let Some(assigned) = change.assigned_user_id {
+            record.assigned_user_id = assigned;
+        }
+        if let Some(status) = change.status {
+            // When it was over: the first time, until it is open again.
+            let before = record.resolved_at_micros.filter(|_| record.status == RESOLVED);
+            record.resolved_at_micros = (status == RESOLVED).then(|| before.unwrap_or(now));
+            record.status = status;
+        }
+        record.updated_at_micros = now;
+        self.run(actor_user_id, command, channel_id.to_string(), event, encode_record(&record), true).await?;
+        Ok(())
+    }
 }
 
 /// A change on its way into the database. Its place there is certain; that it is
@@ -118,41 +153,6 @@ impl Drop for Known<'_> {
         if self.changes_roster {
             self.wdb.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
-    }
-
-    /// One change of an incident. Only what it names is written over, and it counts from the
-    /// moment when it is its turn: somebody else may have changed the rest just before.
-    async fn change_incident(
-        &self, channel_id: &str, incident_id: &str, (command, event): (&str, &str),
-        change: wabidb::domain::IncidentUpdate, actor_user_id: u64,
-    ) -> Result<()> {
-        use crate::upload_uses::plain_upload_text;
-        use wabidb::projections::incidents::{encode_record, IncidentProjection};
-        let _turn = self.incident_write.lock().await;
-        let mut record = IncidentProjection::get_incident(self.engine.projection_state(), channel_id, incident_id)?
-            .ok_or_else(|| WabiError::NotFound { what: format!("incident {incident_id}") })?;
-        let now = now_micros();
-        if let Some(title) = change.title {
-            record.title = plain_upload_text(&title);
-        }
-        if let Some(description) = change.description {
-            record.description = plain_upload_text(&description);
-        }
-        if let Some(severity) = change.severity {
-            record.severity = severity;
-        }
-        if let Some(assigned) = change.assigned_user_id {
-            record.assigned_user_id = assigned;
-        }
-        if let Some(status) = change.status {
-            // When it was over: the first time, until it is open again.
-            let before = record.resolved_at_micros.filter(|_| record.status == RESOLVED);
-            record.resolved_at_micros = (status == RESOLVED).then(|| before.unwrap_or(now));
-            record.status = status;
-        }
-        record.updated_at_micros = now;
-        self.run(actor_user_id, command, channel_id.to_string(), event, encode_record(&record), true).await?;
-        Ok(())
     }
 }
 
