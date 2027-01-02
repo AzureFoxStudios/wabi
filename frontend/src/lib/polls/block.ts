@@ -35,8 +35,14 @@ export const hasPoll = (text: string): boolean => /(?:`{3}|~{3})[ \t]*poll(?:\s|
 export const pollBlock = (lang: string | undefined, code: string): string | false =>
 	/^poll(?:\s|$)/i.test(lang ?? '') && readPoll(code) ? `<pre class="language-poll"><code>${escape(code)}</code></pre>` : false;
 
-const FENCE = /^((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)(`{3,}|~{3,})/;
+/** The start of a line in a quote that may open a fence. No more than that, so that a line of ten thousand ~ is looked at once. */
+const QUOTED = /^((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)(`{3,}|~{3,})/;
+const FENCE = /^(`{3,}|~{3,})/;
+const SAYS_POLL = /^[ \t]*poll(?:\s|$)/i;
+/** The mark of a list, and the blanks behind it. */
+const ITEM = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 
+/** A line without the marks of the quote it stands in. Null when it stands outside. */
 function within(line: string, lead: string): string | null {
 	let at = 0;
 	for (const mark of lead) {
@@ -50,30 +56,86 @@ function within(line: string, lead: string): string | null {
 	return line.slice(at);
 }
 
-/** Every poll fence in a text, in order. Invalid polls stay in the list so a preview can still name them. */
+/** The blanks a line begins with, up to column `most`: how many signs, and how many columns. A tab goes to the next fourth one. */
+function indent(line: string, most = Infinity): { signs: number; columns: number } {
+	let signs = 0, columns = 0;
+	for (; line[signs] === ' ' || line[signs] === '\t'; signs++) {
+		const next = line[signs] === '\t' ? columns + 4 - (columns % 4) : columns + 1;
+		if (next > most) break;
+		columns = next;
+	}
+	return { signs, columns };
+}
+
+/** Where a line can begin something: behind the marks of its list, no more than three blanks in. Null for one that only goes on, and for code. */
+function beginning(line: string, lists: number[]): number | null {
+	let { signs, columns } = indent(line);
+	while (lists.length && columns < lists[lists.length - 1]) lists.pop();
+	if (columns - (lists[lists.length - 1] ?? 0) > 3) return null;
+	for (let item; (item = line.slice(signs).match(ITEM)); ) {
+		const [, mark, gap] = item;
+		const blanks = indent(gap).columns;
+		// More than four blanks behind the mark: code begins there.
+		lists.push(columns + mark.length + (blanks && blanks < 5 ? blanks : 1));
+		if (!blanks || blanks > 4) return null;
+		signs += mark.length + gap.length;
+		columns += mark.length + blanks;
+	}
+	return signs;
+}
+
+interface OpenFence extends PollSpot {
+	mark: string;
+	poll: boolean;
+	lines: string[];
+	/** The column its list begins at, and how far in the fence itself stands. A line of it may stand less far in. */
+	list: number;
+	own: number;
+}
+
+/** What a line says inside an open fence. Null when it stands outside of it. */
+function inside(line: string, { lead, list, own }: OpenFence): string | null {
+	if (lead.includes('>')) return within(line, lead);
+	if (!line.trim()) return '';
+	if (list && indent(line).columns < list) return null;
+	return line.slice(indent(line, list + own).signs);
+}
+
+/**
+ * Every poll fence in a text, in order, where Markdown draws one too. Invalid polls stay in the list.
+ * The server reads the same way for an AI (ai_polls.rs); read-examples.json holds both to it.
+ */
 export function pollSpots(text: string): PollSpot[] {
 	if (!hasPoll(text)) return [];
 	const found: PollSpot[] = [];
-	const lines = text.split('\n');
+	const lists: number[] = [];
 	let at = 0;
-	let open: (PollSpot & { mark: string; poll: boolean; lines: string[] }) | null = null;
+	let open: OpenFence | null = null;
 	const close = () => {
 		if (open?.poll) found.push({ from: open.from, to: open.to, source: open.lines.join('\n'), lead: open.lead });
 		open = null;
 	};
-	for (const whole of lines) {
+	const begin = (line: string, lead: number, list = 0): OpenFence | null => {
+		const mark = line.slice(lead).match(FENCE)?.[0];
+		const says = line.slice(lead + (mark?.length ?? 0));
+		if (!mark || (mark[0] === '`' && says.includes('`'))) return null;
+		return { from: at + lead, to: at + line.length, source: '', lead: line.slice(0, lead), mark, poll: SAYS_POLL.test(says), lines: [], list, own: Math.max(0, indent(line).columns - list) };
+	};
+	for (const whole of text.split('\n')) {
 		const line = whole.replace(/\r$/, '');
-		const inner = open ? within(line, open.lead) : null;
-		if (open && inner === null) close();
+		const said = open ? inside(line, open) : null;
+		if (open && said === null) close();
 		if (open) {
-			const end = inner!.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+			const end = said!.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
 			open.to = at + line.length;
 			if (end && end[1].startsWith(open.mark)) close();
-			else open.lines.push(inner!);
-		} else {
-			const start = line.match(FENCE);
-			const says = start ? line.slice(start[0].length) : '';
-			if (start && !says.includes('`')) open = { from: at + start[1].length, to: at + line.length, source: '', lead: start[1], mark: start[2], poll: /^[ \t]*poll(?:\s|$)/i.test(says), lines: [] };
+			else open.lines.push(said!);
+		} else if (/^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*>/.test(line)) {
+			const quoted = line.match(QUOTED);
+			if (quoted) open = begin(line, quoted[1].length);
+		} else if (line.trim()) {
+			const lead = beginning(line, lists);
+			if (lead !== null) open = begin(line, lead, lists[lists.length - 1]);
 		}
 		at += whole.length + 1;
 	}
@@ -100,10 +162,23 @@ export function asBlock(poll: Poll): string {
 	return `${fence}poll\n${source}\n${fence}`;
 }
 
-const ENDS = /^ends:\s*(\S+)\s*$/i;
+const ENDS = /^ends:(.*)$/i;
+/** A full time with its zone. Without one it would be another moment for everybody. */
+const MOMENT = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,9}))?)?(?:Z|([+-])(\d\d):(\d\d))$/;
 const ONE = /^(one answer|one)$/i;
 const SEVERAL = /^(several answers|several|many)$/i;
 const ANSWER = /^[-*]\s+(.+)$/;
+
+function momentOf(text: string): string | null {
+	const found = text.match(MOMENT);
+	if (!found) return null;
+	const [year, month, day, hour, minute, second, zoneHour, zoneMinute] = [1, 2, 3, 4, 5, 6, 9, 10].map((part) => Number(found[part] ?? 0));
+	if (year < 1000 || hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return null;
+	const at = new Date(Date.UTC(year, month - 1, day, hour, minute, second, Number((found[7] ?? '').slice(0, 3).padEnd(3, '0'))));
+	// The 30th of February would be some day in March.
+	if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null;
+	return new Date(at.getTime() - (found[8] === '-' ? -1 : 1) * (zoneHour * 60 + zoneMinute) * 60_000).toISOString();
+}
 
 /** A proper poll, or null when the block is ordinary text. */
 export function readPoll(source: string): Poll | null {
@@ -133,8 +208,8 @@ export function readPoll(source: string): Poll | null {
 		}
 		const end = line.match(ENDS);
 		if (end) {
-			if (!Number.isFinite(Date.parse(end[1]))) return null;
-			ends = new Date(end[1]).toISOString();
+			ends = momentOf(end[1].trim());
+			if (!ends) return null;
 			continue;
 		}
 		if (!question && !answers.length) {
@@ -148,14 +223,10 @@ export function readPoll(source: string): Poll | null {
 	return { question, answers, one: one !== false, ends };
 }
 
-/** The first proper poll in a message that is not inside a quote. */
+/** The poll of a message, the one people vote in: the first proper one that is not inside a quote. */
 export function pollIn(text: string): Poll | null {
-	for (const spot of pollSpots(text)) {
-		if (spot.lead.includes('>')) continue;
-		const poll = readPoll(spot.source);
-		if (poll) return poll;
-	}
-	return null;
+	const spot = firstPollSpot(text);
+	return spot && readPoll(spot.source);
 }
 
 /** True when this message is a poll people can vote in. */
@@ -172,6 +243,12 @@ export function firstPollSpot(text: string): PollSpot | null {
 
 /** The message is only a poll, with no other words around it. */
 export const pollAlone = (text: string): boolean => Boolean(pollIn(text) && !outsidePolls(text).trim());
+
+/** The words of a message without its poll, for where the card is drawn on its own. */
+export const withoutPoll = (text: string): string => {
+	const spot = firstPollSpot(text);
+	return spot ? instead(text, [spot], () => '') : text;
+};
 
 /** Puts a poll in place of the first proper one, and keeps the words around it. */
 export function replacePoll(text: string, poll: Poll): string {
@@ -190,23 +267,11 @@ export function readPollCommand(typed: string): { question: string } | null {
 
 export const storedMessageId = (id: string | null | undefined): boolean => Boolean(id && !String(id).startsWith('optimistic:'));
 
-const TICK_MAX = 2_147_483_647;
-
-/** How long until the end, or until midnight, whichever comes first. */
-export function nextPollTick(ends: string | null, now = Date.now()): number {
-	const midnight = new Date(now);
-	midnight.setHours(24, 0, 0, 0);
-	const untilMidnight = midnight.getTime() - now;
-	const untilEnd = ends ? Date.parse(ends) - now : untilMidnight;
-	return Math.min(TICK_MAX, Math.max(50, Math.min(untilMidnight, untilEnd > 0 ? untilEnd : untilMidnight)));
-}
-
 /** For previews of one line: the question in place of the block. */
 export const pollsAsWords = (text: string, say: (question: string) => string = (question) => `Poll: ${question}`): string =>
-	instead(text, pollSpots(text), ({ source, lead }) => {
+	instead(text, pollSpots(text), ({ source }) => {
 		const poll = readPoll(source);
-		const words = poll ? say(poll.question) : source;
-		return lead.includes('>') ? words : words;
+		return poll ? say(poll.question) : source;
 	});
 
 /** The words around the polls. */
@@ -246,3 +311,23 @@ export function voteIndex(emojiId: string): number | null {
 }
 
 export const isPollVote = (emojiId: string): boolean => voteIndex(emojiId) !== null;
+
+/** How many signs of a message are answers of its poll. They are drawn on the card, every other reaction under it. */
+export const answersIn = (text: string | null | undefined): number => (text && pollIn(text)?.answers.length) || 0;
+
+/** Did anybody vote? Any of the ten signs counts: with more answers it would become a vote. */
+export const votedOn = (reactions: Record<string, string[]> | null | undefined): boolean =>
+	Object.entries(reactions ?? {}).some(([id, people]) => people.length > 0 && isPollVote(id));
+
+/**
+ * Why new words cannot take the place of a message, as a word of `poll.`; null when they can. A vote is only
+ * a number, so once there is one it would count for whatever stands at that number now.
+ */
+export function editBreaksPoll(there: { text?: string | null; reactions?: Record<string, string[]> | null } | undefined, next: string): 'locked' | 'votes_there' | 'gone' | null {
+	const now = pollIn(next);
+	if (!there) return now ? 'gone' : null;
+	if (!votedOn(there.reactions)) return null;
+	const before = pollIn(there.text ?? '');
+	if (!before) return now ? 'votes_there' : null;
+	return now && now.one === before.one && sameAnswers(now, before) ? null : 'locked';
+}

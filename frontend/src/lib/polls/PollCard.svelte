@@ -4,14 +4,16 @@
 	import { serverMembers } from '$lib/presenceIdentity';
 	import { userLookup, getUserByIdentityId, getCurrentReactionIdentityIds } from '$lib/userLookupStore';
 	import { channelMessages } from '$lib/socket';
-	import { addReaction, removeReaction } from '$lib/messageReactions';
+	import { connected } from '$lib/socketConnectionState';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
-	import { readPoll, hasEnded, nextPollTick, storedMessageId } from './block';
-	import { countVotes, countVoter, myVotes, voteChange } from './count';
+	import { readPoll, hasEnded, storedMessageId } from './block';
+	import { followEnd } from './clock';
+	import { countVotes, countVoter, picksOf, signsOf, votesOf, withVotes } from './count';
 	import { openPollMaker } from './make';
-	import type { PollLive } from './place.svelte';
+	import { rowOfPoll, type PollLive } from './place.svelte';
+	import { openVotes, pressVote } from './votes';
 
 	let {
 		source,
@@ -24,32 +26,30 @@
 	} = $props();
 
 	const poll = $derived(readPoll(source));
-	const rows = $derived($channelMessages[live.channelId] ?? []);
-	const row = $derived(rows.find((message) => message.id === live.messageId || message.clientMessageId === live.clientMessageId || message.id === live.clientMessageId || message.clientMessageId === live.messageId));
+	// From whichever view holds the message. Without it nobody knows the votes: in the Reader, or since it was deleted.
+	const row = $derived(rowOfPoll($channelMessages, live));
 	const messageId = $derived(row?.id ?? live.messageId);
-	const ready = $derived(storedMessageId(messageId));
-	const reactions = $derived(row?.reactions);
+	const ready = $derived(Boolean(row) && storedMessageId(messageId));
 	const lookup = $derived($userLookup);
 	const me = $derived($currentUser);
+	const myIds = $derived(getCurrentReactionIdentityIds(me));
 	const membersReady = $derived($serverMembers.length > 0);
-	const here = (id: string) =>
-		countVoter(membersReady, Boolean(getUserByIdentityId(id, lookup)), getCurrentReactionIdentityIds(me).includes(id));
-	const tally = $derived(poll ? countVotes(poll, reactions, here) : null);
-	const counted = $derived(tally ? myVotes(tally, getCurrentReactionIdentityIds(me)) : []);
-	let pending = $state<number[] | null>(null);
-	let voteSeq = 0;
-	const mine = $derived(pending ?? counted);
+	const here = (id: string) => countVoter(membersReady, Boolean(getUserByIdentityId(id, lookup)), myIds.includes(id));
+	/** What this person pressed counts at once; the server may not show it yet. */
+	const wanted = $derived($openVotes[messageId]);
+	const votes = $derived(votesOf(signsOf(row?.reactions, myIds), wanted));
+	const tally = $derived(poll ? countVotes(poll, wanted ? withVotes(row?.reactions, myIds, votes) : row?.reactions, here) : null);
+	const mine = $derived(poll ? picksOf(poll, votes) : []);
 	let now = $state(Date.now());
 	$effect(() => {
-		void poll?.ends;
-		const wait = nextPollTick(poll?.ends ?? null, Date.now());
-		const timer = setTimeout(() => (now = Date.now()), wait);
-		return () => clearTimeout(timer);
+		now = Date.now();
+		return followEnd(poll?.ends ?? null, (at) => (now = at));
 	});
 	const ended = $derived(poll ? hasEnded(poll, now) : false);
 	let revealed = $state(false);
-	const voting = $derived(Boolean(live.canVote && live.first && ready && !ended && !quoted));
-	const showBars = $derived(Boolean(!quoted && live.first && (revealed || mine.length || ended)));
+	const counts = $derived(Boolean(!quoted && live.first && row));
+	const voting = $derived(Boolean(live.canVote && counts && ready && !ended));
+	const showBars = $derived(Boolean(counts && (revealed || mine.length || ended)));
 	const calm = prefersReducedMotion() || (typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduce');
 	const own = $derived(Boolean(me && (live.authorId === me.id || live.authorId === `user-${me.dbUserId}` || row?.userId === me.id)));
 	let namesFor = $state<number | null>(null);
@@ -67,19 +67,8 @@
 		return $_('poll.ends_on', { values: { when: at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) } });
 	}
 
-	async function vote(index: number): Promise<void> {
-		if (!poll || !voting || !live.channelId || !ready) return;
-		const change = voteChange(poll, mine, index);
-		const seq = ++voteSeq;
-		pending = change.add
-			? (poll.one ? [index] : [...mine.filter((one) => one !== index), index])
-			: mine.filter((one) => one !== index);
-		try {
-			if (change.add) await addReaction(live.channelId, messageId, change.add);
-			for (const id of change.remove) await removeReaction(live.channelId, messageId, id);
-		} finally {
-			if (seq === voteSeq) pending = null;
-		}
+	function vote(index: number): void {
+		if (voting) pressVote(live.channelId, messageId, index);
 	}
 
 	function names(index: number): string {
@@ -91,7 +80,7 @@
 
 	function edit(): void {
 		if (!poll || !live.channelId || !ready) return;
-		void openPollMaker({ channelId: live.channelId, poll, messageId, locked: Boolean(tally && tally.total > 0) });
+		void openPollMaker({ channelId: live.channelId, poll, messageId });
 	}
 </script>
 
@@ -113,7 +102,7 @@
 							class="poll__choice w-btn"
 							class:picked
 							aria-pressed={picked}
-							onclick={() => void vote(index)}
+							onclick={() => vote(index)}
 						>
 							<span class="poll__mark" aria-hidden="true">{index + 1}</span>
 							<span class="poll__answer">{answer}</span>
@@ -146,14 +135,11 @@
 				</div>
 			{/each}
 		</div>
-		{#if !quoted && live.first}
+		{#if wanted && !$connected}<p class="poll__waits" role="status">{$_('poll.waits')}</p>{/if}
+		{#if !quoted && live.first && (counts || poll.ends)}
 			<p class="poll__foot">
-				{#if !showBars}
-					<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
-					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (revealed = true)}>{$_('poll.show_results')}</button>
-				{:else}
-					<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
-				{/if}
+				{#if counts}<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>{/if}
+				{#if counts && !showBars}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (revealed = true)}>{$_('poll.show_results')}</button>{/if}
 				{#if ended}
 					<span class="poll__ended">{tally.leaders.length > 1 ? $_('poll.tie') : $_('poll.ended')}</span>
 				{:else if poll.ends}
@@ -254,7 +240,7 @@
 		display: grid;
 		place-items: center;
 	}
-	.poll__names, .poll__foot {
+	.poll__names, .poll__foot, .poll__waits {
 		margin: 0.15rem 0 0;
 		color: var(--w-mute);
 		font-size: calc(12px * var(--w-fs));

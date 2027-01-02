@@ -42,6 +42,7 @@ import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
 import { _chatAnswered } from './dm/deletedLater';
+import { _reactionRefused } from './messageReactions';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _didNotOpen, _isDeleting, _keepTyped, _saidLive, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
@@ -1447,7 +1448,10 @@ export class SocketManager {
 			}
 		};
 		for (const evt of SURFACED_SOCKET_ERRORS) {
-			sock.on(evt, (payload: { error?: string }) => surfaceSocketError(evt, payload));
+			sock.on(evt, (payload: { error?: string; messageId?: string }) => {
+				surfaceSocketError(evt, payload);
+				if (evt === 'reaction-error') _reactionRefused(payload?.messageId);
+			});
 		}
 
 		// Server-side custom emote list (upload/delete broadcast) -> picker store.

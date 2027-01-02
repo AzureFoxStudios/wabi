@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { CLOSED } from '$lib/copiedText';
 import { hasPoll, readPoll } from './block';
-import { makePollLive, PollLive } from './place.svelte';
+import { PollLive, type PollWhere } from './place.svelte';
 import { NotLoaded, fetchQuietly, waitAfter } from '$lib/flow/load';
 
 // ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ const MARKS = 'pre.language-poll, pre[data-reader-language="poll"]';
 
 export const holdsPoll = (html: string): boolean => html.includes('language-poll') || html.includes('data-reader-language="poll"') || hasPoll(html);
 
-const liveOf = (place: PollPlace, first: boolean): ConstructorParameters<typeof PollLive>[0] => ({
+const liveOf = (place: PollPlace, first: boolean): PollWhere => ({
 	channelId: place.channelId ?? '',
 	messageId: place.messageId ?? '',
 	clientMessageId: place.clientMessageId ?? '',
@@ -111,7 +111,7 @@ function show(pre: HTMLElement, place: PollPlace, first: boolean): Shown {
 	host.className = 'poll-place';
 	pre.style.display = 'none';
 	pre.after(host);
-	const live = makePollLive(liveOf(place, first));
+	const live = new PollLive(liveOf(place, first));
 	if (!poll) {
 		pre.style.display = '';
 		host.remove();

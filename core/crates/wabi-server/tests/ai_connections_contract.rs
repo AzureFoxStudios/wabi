@@ -2220,6 +2220,34 @@ async fn a_new_channel_is_made_and_says_why_ai_stayed_out() {
     assert!(!is_in(&w, made["id"].as_str().unwrap(), bot).await);
 }
 
+/// Of two votes in a poll with one answer the lower answer counts, as on everybody's
+/// screen, and the poll is told from the whole message, also where its end is cut off.
+#[tokio::test]
+async fn an_ai_reads_a_poll_with_its_votes_in_a_room_and_in_the_private_chat() {
+    let r = rooms().await;
+    let w = &r.w;
+    let poll = format!("Vote, please. {}\n\n```poll\nWhat do we cook?\n- Soup\n- Stew\n- Beans\none answer\nends: 2027-01-04T20:00:00+07:00\n```", "It is a long evening. ".repeat(400));
+    let told = json!({
+        "question": "What do we cook?", "severalAnswers": false, "ends": "2027-01-04T13:00:00.000Z",
+        "answers": [{"answer": "Soup", "votes": 0}, {"answer": "Stew", "votes": 1}, {"answer": "Beans", "votes": 1}],
+    });
+    r.tool("message_my_person", json!({"text": "The beans are planted"})).await;
+    for (chat, read, args) in [
+        (r.chat.clone(), "read_chat", json!({"roomId": r.chat})),
+        (private_chat(w.member, r.bot), "read_my_private_chat", json!({})),
+    ] {
+        let id = w.say(&chat, w.member, &poll).await;
+        for (who, sign) in [(w.member, "0033-FE0F-20E3"), (w.member, "0032-FE0F-20E3"), (w.owner, "0033-FE0F-20E3"), (w.owner, "1F44D")] {
+            w.state.wdb.add_reaction(&id, who, sign).await.unwrap();
+        }
+        let mut answer = r.tool(read, args).await;
+        let mut seen = answer["items"][0]["poll"].take();
+        assert!(seen["ended"].is_boolean(), "{read}: {seen}");
+        seen.as_object_mut().unwrap().remove("ended");
+        assert_eq!(seen, told, "{read}");
+    }
+}
+
 // ── The private chat of a member and their AI ───────────────────────────────
 
 fn private_chat(one: u64, other: u64) -> String {

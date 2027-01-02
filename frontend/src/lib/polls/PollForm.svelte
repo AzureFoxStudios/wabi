@@ -5,10 +5,12 @@
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import { channelMessages, sendMessage } from '$lib/socket';
+	import { findRow } from '$lib/historyRuns';
 	import { editMessage } from '$lib/messageEdits';
 	import { filterOutgoing } from '$lib/outgoingFilter';
-	import { asBlock, ANSWER_MAX, QUESTION_MAX, endedNow, endsAt, pollIn, readPoll, replacePoll, type Poll, type PollEnds } from './block';
+	import { asBlock, ANSWER_MAX, QUESTION_MAX, endedNow, endsAt, pollIn, votedOn, type Poll, type PollEnds } from './block';
 	import { pollDrafts, type PollDraft } from './drafts';
+	import { changedWords, filterPoll, firstFields, lockedTo, pollOf, type NoPoll } from './form';
 
 	type EndsChoice = PollEnds | 'kept';
 
@@ -16,27 +18,34 @@
 		channelId,
 		poll = null,
 		messageId = '',
-		locked = false,
 		replyTo = '',
 		question: asked = '',
+		onsent,
 		onclose
 	}: {
 		channelId: string;
 		poll?: Poll | null;
 		messageId?: string;
-		locked?: boolean;
 		replyTo?: string;
 		question?: string;
+		onsent?: () => void;
 		onclose: () => void;
 	} = $props();
 
 	const editing = untrack(() => Boolean(messageId));
 	const slot = untrack(() => (editing ? null : pollDrafts.open(channelId, () => true, 'form')));
-	const kept = slot?.initial;
-	let question = $state(untrack(() => poll?.question ?? asked ?? kept?.question ?? ''));
-	let answers = $state(untrack(() => (poll ? [...poll.answers] : kept?.answers?.length ? [...kept.answers] : ['', ''])));
-	let one = $state(untrack(() => (poll ? poll.one : kept?.one !== false)));
-	let ends = $state<EndsChoice>(untrack(() => (editing && poll?.ends ? 'kept' : kept?.ends ?? 'never')));
+	const first = untrack(() => firstFields(poll, asked, slot?.initial));
+	let question = $state(first.question);
+	let answers = $state(first.answers);
+	let one = $state(first.one);
+	let ends = $state<EndsChoice>(untrack(() => (editing && poll?.ends ? 'kept' : first.ends)));
+	// The message as it is now. Once somebody has voted the answers stay as they are, also when that happens while this is open.
+	const row = $derived(editing ? findRow($channelMessages, channelId, messageId) : undefined);
+	const locked = $derived(votedOn(row?.reactions));
+	$effect(() => {
+		const now = locked ? pollIn(row?.text ?? '') : null;
+		if (now) untrack(() => { answers = [...now.answers]; one = now.one; });
+	});
 	let busy = $state(false);
 	let error = $state('');
 	let formEl: HTMLFormElement | null = null;
@@ -82,39 +91,29 @@
 		return endsAt(ends);
 	}
 
-	function ready(): Poll | null {
-		const filled = answers.map((answer) => answer.trim()).filter(Boolean);
-		const end = endValue();
-		return readPoll([question.trim(), ...filled.map((answer) => `- ${answer}`), one ? 'one answer' : 'several answers', end ? `ends: ${end}` : ''].filter(Boolean).join('\n'));
-	}
-
-	function liveText(): string {
-		const rows = get(channelMessages)[channelId] ?? [];
-		return rows.find((message) => message.id === messageId)?.text ?? '';
-	}
+	/** Says why not. */
+	const no = (why: NoPoll): void => { error = $_(`poll.${why}`); };
 
 	async function send(): Promise<void> {
-		const nextPoll = ready();
-		if (!nextPoll) {
-			error = $_('poll.need_answers');
-			return;
-		}
+		const typed = pollOf({ question, answers, one }, endValue());
+		if (typeof typed === 'string') return no(typed);
 		busy = true;
 		error = '';
 		try {
-			if (editing && messageId) {
-				const text = liveText();
-				const current = pollIn(text) ?? poll;
-				const keptPoll = locked && current ? { ...nextPoll, answers: current.answers, one: current.one } : nextPoll;
-				const words = filterOutgoing(replacePoll(text, keptPoll));
-				if (words === null) return;
+			const now = editing ? findRow(get(channelMessages), channelId, messageId) : undefined;
+			if (editing && !now) return no('gone');
+			const next = filterPoll(now ? lockedTo(now, typed) : typed, votedOn(now?.reactions), (words) => filterOutgoing(words));
+			if (next === null) return;
+			if (typeof next === 'string') return no(next);
+			if (editing) {
+				const words = changedWords(now, next);
+				if (words === null) return no('gone');
 				if (!(await editMessage(channelId, messageId, words))) return;
 			} else {
-				const words = filterOutgoing(asBlock(nextPoll));
-				if (words === null) return;
-				const sent = await sendMessage(channelId, words, 'text', replyTo ? { replyTo } : {});
+				const sent = await sendMessage(channelId, asBlock(next), 'text', replyTo ? { replyTo } : {});
 				if (!sent.ok) return;
 				slot?.clear();
+				onsent?.();
 			}
 			slot?.release();
 			onclose();
@@ -124,18 +123,14 @@
 	}
 
 	async function endNow(): Promise<void> {
-		if (!messageId) return;
 		busy = true;
 		try {
-			const text = liveText();
-			const current = pollIn(text) ?? poll;
-			if (!current) return;
-			const words = filterOutgoing(replacePoll(text, endedNow(current)));
-			if (words === null) return;
-			if (await editMessage(channelId, messageId, words)) {
-				slot?.release();
-				onclose();
-			}
+			// Only the end changes, so there is nothing for the word filter.
+			const now = findRow(get(channelMessages), channelId, messageId);
+			const current = pollIn(now?.text ?? '');
+			const words = current && changedWords(now, endedNow(current));
+			if (!words) return no('gone');
+			if (await editMessage(channelId, messageId, words)) onclose();
 		} finally {
 			busy = false;
 		}

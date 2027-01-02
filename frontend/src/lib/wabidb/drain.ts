@@ -173,7 +173,9 @@ async function drainOnce(): Promise<void> {
 				held.add(room!);
 				continue;
 			}
-			sock.emit(eventName, action.payload);
+			// A vote in a poll that has ended meanwhile. After the end none counts, and none goes out.
+			const { until } = (action.payload ?? {}) as { until?: string };
+			if (!until || Date.parse(until) > Date.now()) sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
 		} catch (error) {
 			// This device could not read or write what it holds. That keeps back what was written in the same room, and nothing else.

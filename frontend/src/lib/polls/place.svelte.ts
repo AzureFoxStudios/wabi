@@ -1,5 +1,17 @@
+import { runsOf } from '$lib/historyRuns';
+import type { Message } from '$lib/socket-types';
+
+export interface PollWhere {
+	channelId: string;
+	messageId: string;
+	clientMessageId: string;
+	authorId: string;
+	canVote: boolean;
+	first: boolean;
+}
+
 /** Live numbers of the message a card belongs to. show.ts writes them; the card reads them. */
-export class PollLive {
+export class PollLive implements PollWhere {
 	channelId = $state('');
 	messageId = $state('');
 	clientMessageId = $state('');
@@ -7,25 +19,11 @@ export class PollLive {
 	canVote = $state(false);
 	first = $state(false);
 
-	constructor(init: {
-		channelId: string;
-		messageId: string;
-		clientMessageId: string;
-		authorId: string;
-		canVote: boolean;
-		first: boolean;
-	}) {
+	constructor(init: PollWhere) {
 		this.set(init);
 	}
 
-	set(init: {
-		channelId: string;
-		messageId: string;
-		clientMessageId: string;
-		authorId: string;
-		canVote: boolean;
-		first: boolean;
-	}): void {
+	set(init: PollWhere): void {
 		this.channelId = init.channelId;
 		this.messageId = init.messageId;
 		this.clientMessageId = init.clientMessageId;
@@ -35,6 +33,16 @@ export class PollLive {
 	}
 }
 
-export function makePollLive(init: ConstructorParameters<typeof PollLive>[0]): PollLive {
-	return new PollLive(init);
+/**
+ * The message of a card, from whichever view holds it: one further back is not in the latest end of its room. A card
+ * can be drawn before the message has its number from the server, so either of its two names will do.
+ */
+export function rowOfPoll(state: Record<string, Message[]>, { channelId, messageId, clientMessageId }: Pick<PollWhere, 'channelId' | 'messageId' | 'clientMessageId'>): Message | undefined {
+	const names = [messageId, clientMessageId].filter(Boolean);
+	if (!names.length) return undefined;
+	for (const key of runsOf(channelId)) {
+		const row = state[key]?.find(({ id, clientMessageId: client }) => names.includes(id) || Boolean(client && names.includes(client)));
+		if (row) return row;
+	}
+	return undefined;
 }

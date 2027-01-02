@@ -1,6 +1,10 @@
-import { describe, expect, test } from 'bun:test';
-import { asBlock, hasPoll, isPollMessage, nextPollTick, pollAlone, pollBlock, pollIn, pollsAsWords, readPoll, readPollCommand, replacePoll, sameAnswers, storedMessageId } from './block';
+import { describe, expect, mock, test } from 'bun:test';
+import { answersIn, asBlock, editBreaksPoll, hasPoll, isPollMessage, pollAlone, pollBlock, pollIn, pollsAsWords, readPoll, readPollCommand, replacePoll, sameAnswers, storedMessageId, votedOn, withoutPoll } from './block';
 import examples from './read-examples.json';
+
+// The sanitizer needs a browser, so it steps aside here.
+mock.module('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+const { parseMessage } = await import('../markdown');
 
 const sample = `When do we play?
 - Friday, 21:00
@@ -74,17 +78,64 @@ describe('reading a poll', () => {
 		expect(storedMessageId('msg_12')).toBe(true);
 	});
 
-	test('the clock ticks at the end, and not past a day', () => {
-		const now = Date.parse('2027-01-04T19:00:00.000Z');
-		expect(nextPollTick('2027-01-04T19:00:10.000Z', now)).toBe(10_000);
-		expect(nextPollTick(null, now)).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
-	});
-
 	test('the shared examples', () => {
 		for (const example of examples) {
 			const got = pollIn(example.text);
-			if (!example.poll) expect(got, example.name).toBeNull();
-			else expect(got, example.name).toMatchObject(example.poll);
+			expect(got, example.name).toEqual(example.poll as typeof got);
 		}
+	});
+
+	// Its votes are taken away from under the message, so a poll that is only found here would hide them (finding 15).
+	test('a poll is found where the page draws a card, and nowhere else', () => {
+		for (const { name, text } of examples) {
+			const drawn = parseMessage(text).replace(/<blockquote>[^]*?<\/blockquote>/g, '').includes('language-poll');
+			expect(isPollMessage(text), name).toBe(drawn);
+		}
+	});
+
+	test('an end without a time zone would be another moment for everybody', () => {
+		const ending = (when: string) => readPoll(`When?\n- A\n- B\nends: ${when}`)?.ends;
+		expect(ending('2027-01-05T20:00Z')).toBe('2027-01-05T20:00:00.000Z');
+		expect(ending('2027-01-05T20:00-05:00')).toBe('2027-01-06T01:00:00.000Z');
+		for (const no of ['2027-01-05T20:00', '2027-01-05 20:00Z', '5', 'tomorrow', '']) expect(ending(no)).toBeUndefined();
+	});
+
+	test('the words around a poll, without it', () => {
+		expect(withoutPoll(`Hey\n\`\`\`poll\n${sample}\n\`\`\`\nThanks!`)).toBe('Hey\n\nThanks!');
+		expect(withoutPoll('Hey')).toBe('Hey');
+	});
+
+	test('only the signs of its answers belong to a poll', () => {
+		expect(answersIn(`\`\`\`poll\n${sample}\n\`\`\``)).toBe(3);
+		expect(answersIn('soup')).toBe(0);
+	});
+});
+
+describe('changing a message with votes', () => {
+	const poll = (answers: string[], more = 'one answer', question = 'When?') => `Hey, vote:\n${asBlock(readPoll(`${question}\n${answers.map((one) => `- ${one}`).join('\n')}\n${more}`)!)}`;
+	const before = poll(['Friday', 'Saturday']);
+	const votes = { '0031-FE0F-20E3': ['user-2'] };
+	const voted = { text: before, reactions: votes };
+
+	test('the answers stay, whoever swaps, adds or takes one away', () => {
+		expect(votedOn(votes)).toBe(true);
+		for (const next of [poll(['Saturday', 'Friday']), poll(['Friday', 'Saturday', 'Sunday']), poll(['Friday', 'Saturday'], 'several answers'), 'No poll any more', before.replace('- Friday\n', '')]) {
+			expect(editBreaksPoll(voted, next), next).toBe('locked');
+			expect(editBreaksPoll({ text: before, reactions: { '1F44D': ['user-2'], '0031-FE0F-20E3': [] } }, next), next).toBeNull();
+		}
+	});
+
+	test('the question, the end and the words around it may change', () => {
+		for (const next of [poll(['Friday', 'Saturday'], 'one answer', 'When exactly?'), poll(['Friday', 'Saturday'], 'ends: 2027-01-05T20:00Z'), before.replace('Hey', 'Hello')]) expect(editBreaksPoll(voted, next), next).toBeNull();
+	});
+
+	test('a sign somebody put there before is no vote for a poll that comes later', () => {
+		expect(editBreaksPoll({ text: 'Dice or cards?', reactions: votes }, before)).toBe('votes_there');
+		expect(editBreaksPoll({ text: 'Dice or cards?', reactions: votes }, 'Dice, cards or chess?')).toBeNull();
+	});
+
+	test('a poll in place of a message that is not here is not saved blindly', () => {
+		expect(editBreaksPoll(undefined, before)).toBe('gone');
+		expect(editBreaksPoll(undefined, 'words')).toBeNull();
 	});
 });

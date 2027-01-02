@@ -25,6 +25,7 @@ import { askAbout, wayOf } from './openWords';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeEnvelopeText, isE2eeObserved, keepE2eeRead, sealedBesideWords, wireTextOf } from './e2eeEnvelope';
 import { E2eeElsewhereError, E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 import { editRefusalText, refusalReason } from './limitRefusal';
+import { editBreaksPoll } from './polls/block';
 import { showToast } from './toast';
 import { _ } from './i18n';
 import {
@@ -288,6 +289,10 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	}
 	newText = plainUploadText(newText);
 	if (newText.length > MOST_CHARACTERS && [...newText].length > MOST_CHARACTERS) return no(editRefusalText({ code: 'message_too_long' }));
+	if (!byItself) {
+		const why = editBreaksPoll(findRow(get(channelMessages), channelId, messageId), newText);
+		if (why) return no(get(_)(`poll.${why}`));
+	}
 	const sameSession = _sameSession();
 	/** The people it is written for, as they are now. */
 	const group = byItself?.group ?? (groupMembership.tracks(channelId) ? groupMembership.revision(channelId) ?? undefined : undefined);

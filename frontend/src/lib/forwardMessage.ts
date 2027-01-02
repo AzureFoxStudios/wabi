@@ -1,6 +1,8 @@
 /** Forwarding: the content of a message, sent into another room like anything else the person sends. */
+import { pickedAfter } from './chatEnhancements';
 import { carriesFiles, sendMessage, type SendMessageResult } from './messageStore';
 import { filterOutgoing } from './outgoingFilter';
+import { pollsQuoted } from './polls/quote';
 import { messageUnderExperimentalEncryption } from './privacy/contentEgress';
 import type { Message } from './socket-types';
 import { enterToWrite, keepsNoFiles } from './writeElsewhere';
@@ -12,7 +14,9 @@ export function forwardedContent(message: Message): { text: string; type: Messag
 	const options: Record<string, unknown> = {};
 	for (const field of CONTENT) if (message[field] !== undefined) options[field] = message[field];
 	if (message.files?.length) options.files = message.files.map(({ attachmentEncryption: _key, ...file }) => file);
-	return { text: message.text ?? '', type: message.type === 'role_gate' ? 'text' : message.type, options };
+	const { text, pieces } = pollsQuoted(message.text ?? '');
+	if (pieces.length && message.entities) options.entities = pickedAfter(message.entities, pieces);
+	return { text, type: message.type === 'role_gate' ? 'text' : message.type, options };
 }
 
 /** A message that arrived sealed stays where it is; the menu says so before anybody gets here. `covered`: the room it is in hides everything. */
