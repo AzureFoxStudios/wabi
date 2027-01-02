@@ -8749,6 +8749,8 @@
     "settings_voice_room": "การตั้งค่าห้องเสียง",
     "settings_group": "การตั้งค่ากลุ่ม",
     "new_folder": "โฟลเดอร์ใหม่",
+    "new_channel_in": "ช่องใหม่ใน {name}",
+    "new_channel_here": "ช่องใหม่ในโฟลเดอร์นี้",
     "move_to_folder": "ย้ายไปยังโฟลเดอร์",
     "no_folder": "ไม่มีโฟลเดอร์ (ระดับบนสุด)",
     "kick_voice_room": "ห้องเสียง",

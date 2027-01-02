@@ -426,6 +426,7 @@
 	column-gap: 10px;
 	box-sizing: border-box;
 	width: 100%;
+	min-width: 0;
 	height: 28px;
 	margin: 0;
 	padding: 0 8px 0 10px;
@@ -443,6 +444,22 @@
 :root .channel-sidebar .category-toggle:focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: -2px;
+}
+/* A folder's own add key stands right under the one of CHANNELS, so a long list needs no way up. */
+:root .channel-sidebar:not(.compact) .category-row {
+	display: flex;
+	align-items: center;
+}
+:root .channel-sidebar .category-add {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin-right: 4px;
+	border-radius: var(--radius-inner);
+	color: var(--w-faint);
+}
+:root .channel-sidebar .category-add:hover {
+	color: var(--w-text);
 }
 :root .channel-sidebar .category-chevron {
 	display: grid;
@@ -1020,6 +1037,10 @@
 	:root .channel-sidebar:not(.compact) .sb-sec .sb-sec-add {
 		width: 44px;
 		height: 44px;
+	}
+	:root .channel-sidebar .category-add {
+		width: 44px;
+		height: 40px;
 	}
 }
 @media (pointer: coarse) {
