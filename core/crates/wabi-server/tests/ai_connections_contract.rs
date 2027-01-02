@@ -2056,15 +2056,16 @@ async fn an_ai_works_once_its_member_has_accepted_the_rules() {
     }
     w.tool(&project, access, "create_card", card()).await;
 
-    // Another bot of the owner still has to accept them itself.
+    // Another bot of the owner's is a program too: it has nothing to accept. A member's own AI asks
+    // its keeper (`ordinary_bots_contract`).
     let other = w.state.wdb.create_user("other-bot", None, "x").await.unwrap();
     let (key, _) = w.state.bot_registry.create(other).await.unwrap();
     w.state.wdb.add_channel_member(&w.project, other, MemberRole::Member).await.unwrap();
     let headers = [("authorization", format!("Bot {key}"))];
     let headers: Vec<_> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
-    let (status, _, said) = w.send(Method::POST, &format!("/api/projects/{}/tasks", w.project), &headers, "application/json", json!({"title": "x", "status": "todo", "priority": "medium"}).to_string()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
-    assert!(said.to_string().contains("acknowledge"), "{said}");
+    let (status, _, said) = w.send(Method::POST, &format!("/api/projects/{}/tasks", w.project), &headers, "application/json",
+        json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "x", "status": "todo", "priority": "medium"}).to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
 }
 
 /// A call can wait for a ban or a sign-out that is just being carried out. It
