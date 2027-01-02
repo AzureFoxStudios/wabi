@@ -237,7 +237,7 @@
 	border: var(--w-bw) solid var(--w-line);
 	border-radius: var(--w-pill);
 	background: none;
-	color: var(--w-text2);
+	color: var(--w-mute);
 	font: var(--w-t-micro);
 	cursor: pointer;
 }
