@@ -64,7 +64,9 @@ async function open() {
 }
 const dialog = page.getByRole('dialog').filter({ has: page.locator('#card-description') });
 const field = (id) => dialog.locator(`#${id}`).inputValue();
-const face = (title) => board.locator('.kanban-card').filter({ hasText: title }).first();
+/** That title and no longer number: thing 3 is not thing 30. */
+const titled = (title) => new RegExp(`${title}(?!\\d)`);
+const face = (title) => board.locator('.kanban-card').filter({ hasText: titled(title) }).first();
 
 try {
 	await page.goto(base);
@@ -90,8 +92,8 @@ try {
 	let hold = true, answer = () => {};
 	const first = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 1');
 	await page.route(`**/tasks/${first.taskId}`, async (route) => { if (!hold) return route.continue(); await new Promise((go) => { answer = go; }); await route.abort(); });
-	await face(/^Finished thing 1\D/).locator('.card-open').click();
-	const waiting = page.getByRole('dialog').filter({ hasText: 'Finished thing 1' });
+	await face('Finished thing 1').locator('.card-open').click();
+	const waiting = page.getByRole('dialog').filter({ hasText: titled('Finished thing 1') });
 	await waiting.locator('.start').waitFor();
 	assert.equal(await dialog.count(), 0, 'nobody writes into a card whose text is not here');
 	await page.screenshot({ path: `${shots}/waiting.png` });
@@ -107,7 +109,7 @@ try {
 
 	// Moved without ever having been opened.
 	const second = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 2');
-	await face(/^Finished thing 2\D/).locator('.card-open').press('[');
+	await face('Finished thing 2').locator('.card-open').press('[');
 	await until('the card does not move', async () => (await now(second)).status === 'in_progress');
 	await sameTexts(second, 'moved');
 	ok('a finished card that is moved keeps its texts');
@@ -130,7 +132,7 @@ try {
 	asked.length = 0;
 	await key('Table').click();
 	const find = board.getByRole('searchbox', { name: 'Filter tasks' });
-	await board.locator('.pick').filter({ hasText: 'Finished thing 5' }).first().click();
+	await board.locator('.pick').filter({ hasText: titled('Finished thing 5') }).first().click();
 	const fifth = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 5');
 	await board.locator('aside').getByText(fifth.checklist[3].title, { exact: true }).waitFor();
 	assert.equal(lists().filter((path) => path === '/tasks').length, 0);
