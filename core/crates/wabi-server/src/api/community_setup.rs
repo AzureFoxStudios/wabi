@@ -265,7 +265,7 @@ async fn build(state: &Arc<AppState>, mut run: Run, unchanged_roles: Option<u64>
         Ok(Gate {
             room: run.room_ids.get(&room.key).cloned().ok_or_else(|| AppError::Internal("A room of the set-up is missing".into()))?,
             min_role: room.access.min_role(),
-            listed_role: match &room.access { Access::Role { role } => Some(role_id(role)?), _ => None },
+            listed_roles: match &room.access { Access::Role { roles } => roles.iter().map(|role| role_id(role)).collect::<Result<Vec<_>>>()?, _ => Vec::new() },
         })
     };
     if run.step == Step::Gates {

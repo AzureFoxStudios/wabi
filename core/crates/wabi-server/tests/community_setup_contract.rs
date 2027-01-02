@@ -711,3 +711,56 @@ async fn a_room_added_to_a_closed_folder_is_for_the_same_people_from_its_first_m
     let (status, _) = s.call(s.owner, "PUT", "/server-center/community-roles", &json!({ "expectedRevision": revision, "roles": roles["roles"], "channelRoles": roles["channelRoles"] })).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+fn several() -> Value {
+    json!({ "version": 1, "name": "Raft",
+        "roles": [{ "key": "crew", "name": "Crew", "hidden": true }, { "key": "captain", "name": "Captain", "hidden": true }],
+        "rooms": [
+            { "key": "hall", "kind": "text", "name": "Hall", "access": { "who": "members" } },
+            { "key": "both", "kind": "text", "name": "Both", "access": { "who": "role", "roles": ["crew", "captain"] } },
+            { "key": "deck", "kind": "folder", "name": "Deck", "access": { "who": "role", "roles": ["crew", "captain"] } },
+            { "key": "talk", "kind": "text", "name": "Talk", "parent": "deck" },
+            { "key": "crew", "kind": "text", "name": "Crew only", "access": { "who": "role", "role": "crew" } }
+        ] })
+}
+
+#[tokio::test]
+async fn several_roles_open_a_room_for_either_of_them() {
+    let s = Server::start().await;
+    let plan = several();
+    let shown = s.preview(&plan).await;
+    let both = shown["rooms"].as_array().unwrap().iter().find(|room| room["key"] == "both").unwrap();
+    assert_eq!(both["access"], json!({ "who": "role", "roles": ["crew", "captain"] }));
+    assert_eq!(both["roleName"], "Crew or Captain");
+    let talk = shown["rooms"].as_array().unwrap().iter().find(|room| room["key"] == "talk").unwrap();
+    assert_eq!((talk["inherited"].as_bool(), talk["roleName"].as_str()), (Some(true), Some("Crew or Captain")));
+    // Plans from before still name one role.
+    assert_eq!(s.preview(&blueprint("business")).await["rooms"][0]["access"]["who"], "everyone");
+
+    let (crew, captain, other) = (s.person("crew").await, s.person("captain").await, s.person("other").await);
+    s.build(&plan).await;
+    s.give(crew, &["Crew"]).await;
+    s.give(captain, &["Captain"]).await;
+    let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(s.sees(&s.token(crew, false)).await, set(&["Hall", "Both", "Deck", "Deck > Talk", "Crew only"]));
+    assert_eq!(s.sees(&s.token(captain, false)).await, set(&["Hall", "Both", "Deck", "Deck > Talk"]));
+    assert_eq!(s.sees(&s.token(other, false)).await, set(&["Hall"]));
+    let places = s.places().await;
+    cannot_reach(&s, "somebody with neither role", &s.token(other, false), "Both", &places["Both"].0, ChannelKind::Text).await;
+    cannot_reach(&s, "Captain", &s.token(captain, false), "Crew only", &places["Crew only"].0, ChannelKind::Text).await;
+
+    // Wrong plans are refused with a reason, and change nothing.
+    let before = s.all_there_is().await;
+    for (code, access) in [
+        ("no_such_role", json!({ "who": "role", "roles": ["crew", "nobody"] })),
+        ("same_role", json!({ "who": "role", "roles": ["crew", "crew"] })),
+        ("too_many_room_roles", json!({ "who": "role", "roles": (0..65).map(|n| format!("r{n}")).collect::<Vec<_>>() })),
+    ] {
+        let mut bad = several();
+        bad["rooms"][1]["access"] = access;
+        let (status, body) = s.call(s.owner, "POST", &format!("{SETUP}/preview"), &json!({ "blueprint": bad })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{code}: {body}");
+        assert!(body["problems"].as_array().unwrap().iter().any(|problem| problem["code"] == code), "{code}: {body}");
+    }
+    assert_eq!(s.all_there_is().await, before);
+}

@@ -120,8 +120,8 @@ pub enum Access {
     Everyone,
     /// Everybody with an account.
     Members,
-    /// Whoever holds this listed role, and moderators, admins and the owner.
-    Role { role: String },
+    /// Whoever holds one of these listed roles, and moderators, admins and the owner.
+    Role { roles: Vec<String> },
     /// Moderators, admins and the owner.
     Moderators,
     /// Admins and the owner.
@@ -130,12 +130,15 @@ pub enum Access {
 
 /// `Access` as it is written. Read in two steps, so that a `role` beside another
 /// answer than "role" is a mistake that is named, and not an open room.
+/// Plans from before name one role as `"role": "kitchen"`; several are `"roles": ["crew", "captain"]`.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenAccess {
     who: Who,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roles: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -145,28 +148,31 @@ enum Who { Everyone, Members, Role, Moderators, Admins }
 impl TryFrom<WrittenAccess> for Access {
     type Error = &'static str;
     fn try_from(written: WrittenAccess) -> Result<Self, Self::Error> {
-        match (written.who, written.role) {
-            (Who::Role, Some(role)) => Ok(Self::Role { role }),
-            (Who::Role, None) => Err("access for a role has to name the role"),
-            (_, Some(_)) => Err("access names a role, so \"who\" has to be \"role\""),
-            (Who::Everyone, None) => Ok(Self::Everyone),
-            (Who::Members, None) => Ok(Self::Members),
-            (Who::Moderators, None) => Ok(Self::Moderators),
-            (Who::Admins, None) => Ok(Self::Admins),
+        match (written.who, written.role, written.roles) {
+            (Who::Role, Some(role), None) => Ok(Self::Role { roles: vec![role] }),
+            (Who::Role, None, Some(roles)) if !roles.is_empty() => Ok(Self::Role { roles }),
+            (Who::Role, None, Some(_)) => Err("access for a role has to name the role"),
+            (Who::Role, None, None) => Err("access for a role has to name the role"),
+            (Who::Role, Some(_), Some(_)) => Err("access names a role once, as \"role\" or as \"roles\""),
+            (_, Some(_), _) | (_, _, Some(_)) => Err("access names a role, so \"who\" has to be \"role\""),
+            (Who::Everyone, None, None) => Ok(Self::Everyone),
+            (Who::Members, None, None) => Ok(Self::Members),
+            (Who::Moderators, None, None) => Ok(Self::Moderators),
+            (Who::Admins, None, None) => Ok(Self::Admins),
         }
     }
 }
 
 impl From<Access> for WrittenAccess {
     fn from(access: Access) -> Self {
-        let (who, role) = match access {
-            Access::Everyone => (Who::Everyone, None),
-            Access::Members => (Who::Members, None),
-            Access::Role { role } => (Who::Role, Some(role)),
-            Access::Moderators => (Who::Moderators, None),
-            Access::Admins => (Who::Admins, None),
-        };
-        Self { who, role }
+        match access {
+            Access::Everyone => Self { who: Who::Everyone, role: None, roles: None },
+            Access::Members => Self { who: Who::Members, role: None, roles: None },
+            Access::Role { roles } if roles.len() == 1 => Self { who: Who::Role, role: roles.into_iter().next(), roles: None },
+            Access::Role { roles } => Self { who: Who::Role, role: None, roles: Some(roles) },
+            Access::Moderators => Self { who: Who::Moderators, role: None, roles: None },
+            Access::Admins => Self { who: Who::Admins, role: None, roles: None },
+        }
     }
 }
 
@@ -181,8 +187,12 @@ impl Access {
         }
     }
 
+    pub fn role_keys(&self) -> &[String] {
+        match self { Self::Role { roles } => roles, _ => &[] }
+    }
+
     pub fn role_key(&self) -> Option<&str> {
-        match self { Self::Role { role } => Some(role), _ => None }
+        self.role_keys().first().map(String::as_str)
     }
 
     /// Whether everybody who gets past `other` gets past this one too.
@@ -192,7 +202,7 @@ impl Access {
             (Everyone, _) | (_, Admins) => true,
             (Members, other) => *other != Everyone,
             (Role { .. }, Moderators) | (Moderators, Moderators) => true,
-            (Role { role: one }, Role { role: other }) => one == other,
+            (Role { roles: mine }, Role { roles: theirs }) => theirs.iter().all(|role| mine.contains(role)),
             _ => false,
         }
     }
@@ -331,8 +341,18 @@ pub fn check(blueprint: &Blueprint, existing: &Existing) -> Result<Plan, Vec<Rem
         let name = text(&mut problems, format!("{path}.name"), &room.name, 80, true);
         let description = text(&mut problems, format!("{path}.description"), &room.description, 500, false);
         if is_marker(&description) { problems.push(remark("text", format!("{path}.description"), "This description is kept for set-ups that are not finished")); }
-        if let Some(role) = room.access.as_ref().and_then(Access::role_key) {
-            if !role_keys.contains(role) { problems.push(remark("no_such_role", format!("{path}.access.role"), format!("\"{name}\" needs the role \"{role}\", which is not in this blueprint"))); }
+        if let Some(Access::Role { roles: asked }) = room.access.as_ref() {
+            if asked.len() > crate::api::server_center::MAX_ROLES_HELD {
+                problems.push(remark("too_many_room_roles", format!("{path}.access"), format!("\"{name}\" asks for {} roles; a room can ask for at most {}", asked.len(), crate::api::server_center::MAX_ROLES_HELD)));
+            }
+            let mut seen = HashSet::new();
+            for role in asked {
+                if !seen.insert(role.as_str()) {
+                    problems.push(remark("same_role", format!("{path}.access"), format!("\"{name}\" names the role \"{role}\" twice")));
+                } else if !role_keys.contains(role.as_str()) {
+                    problems.push(remark("no_such_role", format!("{path}.access.role"), format!("\"{name}\" needs the role \"{role}\", which is not in this blueprint")));
+                }
+            }
         }
         clean.push((name, description));
     }
@@ -449,7 +469,7 @@ fn warn(roles: &[BlueprintRole], rooms: &[PlannedRoom], existing: &Existing, war
     say("wider_than_folder", "rooms", outside, &|names| format!("Some people can open these but do not see the folder they stand in, so they see them at the top of the list: {names}"));
     let announcements = rooms.iter().filter(|room| room.kind == RoomKind::Announcement).map(|room| room.name.as_str()).collect();
     say("staff_post_only", "rooms", announcements, &|names| format!("Only moderators, admins and the owner can post in announcement rooms: {names}. Holding a listed role is not enough"));
-    let used: HashSet<&str> = rooms.iter().filter_map(|room| room.access.role_key()).collect();
+    let used: HashSet<&str> = rooms.iter().flat_map(|room| room.access.role_keys().iter().map(String::as_str)).collect();
     let picked = roles.iter().filter(|role| role.self_assignable && used.contains(role.key.as_str())).map(|role| role.name.as_str()).collect();
     say("anyone_can_take", "roles", picked, &|names| format!("Every member can give themselves these roles and open their rooms: {names}"));
     let seen = roles.iter().filter(|role| !role.hidden && !role.self_assignable && used.contains(role.key.as_str())).map(|role| role.name.as_str()).collect();
@@ -471,14 +491,17 @@ impl Plan {
             "roles": self.roles.iter().map(|role| json!({
                 "key": role.key, "name": role.name, "description": role.description,
                 "selfAssignable": role.self_assignable, "hidden": role.hidden,
-                "opens": self.rooms.iter().filter(|room| room.kind != RoomKind::Folder && room.access.role_key() == Some(&role.key)).count(),
+                "opens": self.rooms.iter().filter(|room| room.kind != RoomKind::Folder && room.access.role_keys().iter().any(|key| key == &role.key)).count(),
             })).collect::<Vec<_>>(),
-            "rooms": self.rooms.iter().map(|room| json!({
-                "key": room.key, "kind": room.kind, "name": room.name, "description": room.description,
-                "parent": room.parent, "depth": room.depth, "access": room.access,
-                "roleName": room.access.role_key().and_then(|key| names.get(key)), "inherited": room.inherited,
-                "openToAll": room.access.is_open(),
-            })).collect::<Vec<_>>(),
+            "rooms": self.rooms.iter().map(|room| {
+                let role_names: Vec<&str> = room.access.role_keys().iter().filter_map(|key| names.get(key.as_str()).copied()).collect();
+                json!({
+                    "key": room.key, "kind": room.kind, "name": room.name, "description": room.description,
+                    "parent": room.parent, "depth": room.depth, "access": room.access,
+                    "roleName": if role_names.is_empty() { None } else { Some(role_names.join(" or ")) }, "inherited": room.inherited,
+                    "openToAll": room.access.is_open(),
+                })
+            }).collect::<Vec<_>>(),
             "warnings": self.warnings,
         })
     }
@@ -592,7 +615,7 @@ mod tests {
     fn a_room_without_an_answer_takes_the_one_of_its_folder() {
         let plan = plan(shop()).unwrap();
         let orders = plan.rooms.iter().find(|room| room.key == "orders").unwrap();
-        assert_eq!((orders.access.role_key(), orders.inherited, orders.depth), (Some("kitchen"), true, 1));
+        assert_eq!((orders.access.role_keys(), orders.inherited, orders.depth), (&["kitchen".to_string()][..], true, 1));
         let pay = plan.rooms.iter().find(|room| room.key == "pay").unwrap();
         assert_eq!((pay.access.min_role(), pay.inherited), (Some("admin"), false));
         assert_eq!(plan.warnings.iter().map(|w| w.code).collect::<Vec<_>>(), ["staff_post_only"]);
@@ -616,6 +639,9 @@ mod tests {
         }
         let mut value = shop();
         value["rooms"][1]["access"] = json!({ "who": "role", "roles": ["kitchen"] });
+        assert!(plan(value).is_ok(), "several roles, of which one is enough");
+        let mut value = shop();
+        value["rooms"][1]["access"] = json!({ "who": "role", "role": "kitchen", "roles": ["kitchen"] });
         assert_eq!(codes(plan(value)), ["shape"]);
         // Two answers at once: not the open one.
         let mut value = shop();
@@ -634,6 +660,16 @@ mod tests {
         assert_eq!(change("/rooms/2/parent", json!("cellar")), ["no_such_folder"]);
         assert_eq!(change("/rooms/2/parent", json!("news")), ["not_a_folder"]);
         assert_eq!(change("/rooms/1/access/role", json!("bar")), ["no_such_role"]);
+        let mut value = shop();
+        value["roles"].as_array_mut().unwrap().push(json!({ "key": "bar", "name": "Bar", "hidden": true }));
+        value["rooms"][1]["access"] = json!({ "who": "role", "roles": ["kitchen", "bar"] });
+        assert!(plan(value.clone()).is_ok());
+        value["rooms"][1]["access"] = json!({ "who": "role", "roles": ["kitchen", "kitchen"] });
+        assert_eq!(codes(plan(value.clone())), ["same_role"]);
+        value["rooms"][1]["access"] = json!({ "who": "role", "roles": ["kitchen", "nobody"] });
+        assert_eq!(codes(plan(value.clone())), ["no_such_role"]);
+        value["rooms"][1]["access"] = json!({ "who": "role", "roles": (0..65).map(|n| format!("r{n}")).collect::<Vec<_>>() });
+        assert!(codes(plan(value)).contains(&"too_many_room_roles"));
         assert_eq!(change("/rooms/2/key", json!("pay")), ["same_key"]);
         assert_eq!(change("/rooms/2/key", json!("Orders!")), ["key"]);
         assert_eq!(change("/rooms/2/name", json!(" PAY ")), ["same_name"]);
@@ -660,6 +696,18 @@ mod tests {
         assert_eq!(codes(check(&blueprint, &there)), ["role_exists"]);
         there.roles = (0..256).map(|n| (format!("community-{n}"), format!("Role {n}"))).collect();
         assert_eq!(codes(check(&blueprint, &there)), ["too_many_roles"]);
+    }
+
+    #[test]
+    fn a_plan_from_before_still_names_one_role() {
+        let plan = plan(shop()).unwrap();
+        let back = plan.rooms.iter().find(|room| room.key == "back").unwrap();
+        assert_eq!(back.access.role_keys(), ["kitchen"]);
+        let written = serde_json::to_value(&back.access).unwrap();
+        assert_eq!(written, json!({ "who": "role", "role": "kitchen" }));
+        let several: Access = serde_json::from_value(json!({ "who": "role", "roles": ["kitchen", "bar"] })).unwrap();
+        assert_eq!(several.role_keys(), ["kitchen", "bar"]);
+        assert_eq!(serde_json::to_value(&several).unwrap(), json!({ "who": "role", "roles": ["kitchen", "bar"] }));
     }
 
     #[test]

@@ -197,3 +197,46 @@ async fn cut_off_anywhere_it_can_be_taken_back() {
     }
     assert!(cut > 15);
 }
+
+fn several() -> Value {
+    json!({ "version": 1, "name": "Raft",
+        "roles": [{ "key": "crew", "name": "Crew", "hidden": true }, { "key": "captain", "name": "Captain", "hidden": true }],
+        "rooms": [
+            { "key": "hall", "kind": "text", "name": "Hall", "access": { "who": "members" } },
+            { "key": "both", "kind": "text", "name": "Both", "access": { "who": "role", "roles": ["crew", "captain"] } },
+            { "key": "deck", "kind": "folder", "name": "Deck", "access": { "who": "role", "roles": ["crew", "captain"] } },
+            { "key": "talk", "kind": "text", "name": "Talk", "parent": "deck" },
+            { "key": "crew", "kind": "text", "name": "Crew only", "access": { "who": "role", "role": "crew" } }
+        ] })
+}
+
+#[tokio::test]
+async fn half_built_with_several_roles_goes_on_and_opens_for_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, people) = start(dir.path()).await;
+    let captain = state.wdb.create_user("captain", None, "a-password-hash").await.unwrap();
+    let blueprint = setup::read(&several()).unwrap();
+    let digest = match compare(&state, &blueprint).await.unwrap() { Ok(compared) => compared.digest, Err(problems) => panic!("{problems:?}") };
+    LEFT.with(|left| left.set(Some(8)));
+    let answer = apply(State(state.clone()), person(people.owner), Json(ApplyInput { blueprint: several(), digest })).await;
+    LEFT.with(|left| left.set(None));
+    assert!(answer.is_err(), "the cut left it unfinished");
+    drop(state);
+
+    let state = open(dir.path()).await;
+    let answer = resume(State(state.clone()), person(people.owner)).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    let now = server_center::access_now(&state).await;
+    let id = |name: &str| now.roles.iter().find(|role| role.name == name).unwrap().id.clone();
+    server_center::give_invited_role(&state, people.painter as i64, &id("Crew")).await.unwrap();
+    server_center::give_invited_role(&state, captain as i64, &id("Captain")).await.unwrap();
+    let seen = |user: u64| async {
+        crate::channel_access::discoverable_channels(&state, user as i64).await.unwrap().into_iter().map(|channel| channel.name).collect::<BTreeSet<_>>()
+    };
+    let crew_sees = seen(people.painter).await;
+    for name in ["Hall", "Both", "Deck", "Talk", "Crew only"] { assert!(crew_sees.contains(name), "crew sees {name}: {crew_sees:?}"); }
+    let captain_sees = seen(captain).await;
+    for name in ["Hall", "Both", "Deck", "Talk"] { assert!(captain_sees.contains(name), "captain sees {name}: {captain_sees:?}"); }
+    assert!(!captain_sees.contains("Crew only"));
+    assert_eq!(seen(people.outsider).await, BTreeSet::from(["Hall".to_owned()]));
+}

@@ -96,8 +96,8 @@ impl CommunityRole {
 
 /// Listed roles on one server. A school needs one for each class.
 pub(crate) const MAX_LISTED_ROLES: usize = 256;
-/// Listed roles one person holds.
-const MAX_ROLES_HELD: usize = 64;
+/// Listed roles one person holds, and the most a room may ask for.
+pub(crate) const MAX_ROLES_HELD: usize = 64;
 /// Rooms that ask for a listed role.
 pub(crate) const MAX_ROLE_ROOMS: usize = 2048;
 
@@ -837,6 +837,7 @@ const STAFF_ONLY_AND_ROLE: &str = "Remove the room's required role before making
 fn check_room_roles(data: &ServerCenterData, room: Option<&str>, min_role: Option<&str>, roles: &[String]) -> Result<(), &'static str> {
     if roles.is_empty() { return Ok(()); }
     if matches!(min_role, Some("moderator" | "admin")) { return Err(STAFF_ONLY_AND_ROLE); }
+    if roles.len() > MAX_ROLES_HELD { return Err("Choose at most 64 roles"); }
     let mut seen = std::collections::HashSet::new();
     if !roles.iter().all(|role| seen.insert(role.as_str()) && data.community_roles.iter().any(|listed| listed.id == *role)) {
         return Err("Choose only roles from the current list");
@@ -953,8 +954,8 @@ pub(super) async fn add_setup_roles(state: &AppState, roles: Vec<CommunityRole>,
     Ok(())
 }
 
-/// Who may open a room: its staff minimum and its listed role. Never both.
-pub(super) struct Gate { pub room: String, pub min_role: Option<&'static str>, pub listed_role: Option<String> }
+/// Who may open a room: its staff minimum and the listed roles of which one is enough. Never both.
+pub(super) struct Gate { pub room: String, pub min_role: Option<&'static str>, pub listed_roles: Vec<String> }
 
 fn set_gates(data: &mut ServerCenterData, gates: &[Gate]) -> bool {
     let mut changed = false;
@@ -964,8 +965,8 @@ fn set_gates(data: &mut ServerCenterData, gates: &[Gate]) -> bool {
             match minimum { Some(role) => data.channel_min_roles.insert(gate.room.clone(), role), None => data.channel_min_roles.remove(&gate.room) };
             changed = true;
         }
-        if !data.room_roles(&gate.room).eq(gate.listed_role.iter()) {
-            data.set_room_roles(&gate.room, gate.listed_role.as_slice());
+        if !data.room_roles(&gate.room).eq(gate.listed_roles.iter()) {
+            data.set_room_roles(&gate.room, &gate.listed_roles);
             changed = true;
         }
     }
