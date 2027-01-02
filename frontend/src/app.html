@@ -1063,7 +1063,8 @@
 					const times = Number(sessionStorage.getItem('wabi.start.again')) + 1;
 					if (times > 3 || !(sessionStorage instanceof Storage)) return showLoss();
 					try { sessionStorage.setItem('wabi.start.again', times); } catch (_) { return showLoss(); }
-					for (const { href } of document.querySelectorAll('link:is([rel$=preload], [rel=stylesheet])')) await untilHere(href);
+					// Only the files of this build: what a browser add-on puts into a page may never answer.
+					for (const { href } of document.querySelectorAll('link[href*="/_app/immutable/"]')) await untilHere(href);
 					window.location.reload();
 				};
 				// Says whether that was the end of a start. Then the app waits for the next one instead of showing an
