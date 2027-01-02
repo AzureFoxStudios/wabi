@@ -1,3 +1,5 @@
+import { BIG, corners, edge, gapAt, HALF, halfOf, INTO_TIP, port, TIP, type Form, type Turn } from './signs';
+
 // ---------------------------------------------------------------------------
 // Where everything stands. A map fits any width: on a phone the columns move
 // together and names break into more lines, but text is never made smaller than
@@ -6,10 +8,6 @@
 // Nothing here knows about Svelte or the page. Text is measured by whoever asks.
 // ---------------------------------------------------------------------------
 
-/** Every kind of part has its own sign, and the sign alone says what the part does. The last two are for what a player does: a thing to do, and a fork in the way. */
-export type Form = 'source' | 'store' | 'step' | 'diamond' | 'goal' | 'exit' | 'box' | 'round' | 'fork';
-/** Where a step points: the way things run through it. */
-export type Turn = 'down' | 'right' | 'up' | 'left';
 export type TextStyle = 'name' | 'note' | 'wire';
 export type SizeOf = (text: string, style: TextStyle, most: number) => { w: number; h: number };
 
@@ -59,8 +57,8 @@ export interface Routed {
 	/** x, y, x, y ... at even steps, for whatever travels along it. */
 	points: number[];
 	length: number;
-	/** Tip and direction of the arrow. */
-	tip: { x: number; y: number; angle: number };
+	/** Tip, direction and length of the arrow. */
+	tip: { x: number; y: number; angle: number; size: number };
 	label?: Rect & { align: 'start' | 'center' | 'end' };
 }
 export interface Layout {
@@ -73,10 +71,6 @@ export interface Layout {
 	wires: Routed[];
 }
 
-const HALF: Record<Form, [number, number]> = { source: [22, 20], store: [32, 32], step: [24, 20], diamond: [20, 20], goal: [30, 30], exit: [22, 20], box: [100, 25], round: [28, 28], fork: [24, 24] };
-/** The same step lying on its side. */
-const ASIDE: [number, number] = [18, 24];
-const BIG = 48;
 const PAD = 8;
 /** Narrower than this and a column can't hold a word. */
 const LEAST_COLUMN = 70;
@@ -87,39 +81,8 @@ const WIDEST_ASIDE = 84;
 const DOWN = 43;
 const SLANTED = 53;
 const LANE = 29;
-/** A tip is as long as it is wide. Its line ends inside it. */
-export const TIP = { flow: 11.2, hint: 9.8, rule: 9.8 } as const;
-const INTO_TIP = 1.4;
 /** Between a name and the small words under it. */
 export const BELOW_NAME = 2;
-
-type Point = [number, number];
-
-/** The corners of a sign around 0,0. A round one has none. */
-export function corners(form: Form, w: number, h: number, turn: Turn = 'down'): Point[] | null {
-	switch (form) {
-		case 'source':
-			return [[0, -h], [w, h * 0.8], [-w, h * 0.8]];
-		case 'exit':
-			return [[-w, -h * 0.8], [w, -h * 0.8], [0, h]];
-		case 'diamond':
-		case 'fork':
-			return [[0, -h], [w, 0], [0, h], [-w, 0]];
-		case 'box':
-			return [[-w, -h], [w, -h], [w, h], [-w, h]];
-		case 'step': {
-			// The line across it is a little longer than the sign is wide.
-			if (turn === 'down' || turn === 'up') {
-				const s = turn === 'down' ? 1 : -1;
-				return [[-w / 1.2, -h * 0.8 * s], [w / 1.2, -h * 0.8 * s], [0, h * s]];
-			}
-			const s = turn === 'right' ? 1 : -1;
-			return [[-w * s, -h / 1.2], [w * s, 0], [-w * s, h / 1.2]];
-		}
-		default:
-			return null;
-	}
-}
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 const mean = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0) / list.length;
@@ -337,8 +300,7 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 			return [Math.min(most, Math.max(84, column < 130 ? inner.w + 16 : most)) / 2, Math.max(HALF.box[1] * scale, inner.h / 2 + 8)];
 		}
 		if (shape.big) return [big, big];
-		const turn = turns.get(shape.id);
-		const [w, h] = turn === 'right' || turn === 'left' ? ASIDE : HALF[shape.form];
+		const [w, h] = halfOf(shape.form, turns.get(shape.id));
 		return [w * scale, h * scale];
 	};
 	const halves = new Map(shapes.map((shape) => [shape.id, half(shape)]));
@@ -571,44 +533,6 @@ const MOST_LANES = 12;
 const FEW_LANES = 4;
 const CROWDED = 60;
 
-/** How far from the middle the edge of a sign is, in this direction. */
-function edge(form: Form, w: number, h: number, dx: number, dy: number, turn?: Turn): number {
-	const long = Math.hypot(dx, dy) || 1;
-	const ux = dx / long;
-	const uy = dy / long;
-	const points = corners(form, w, h, turn);
-	if (!points) return (w * h) / Math.hypot(h * ux, w * uy);
-	let far = 0;
-	for (const [i, [ax, ay]] of points.entries()) {
-		const [bx, by] = points[(i + 1) % points.length];
-		// How far along the ray this side is met, and whether it is met between its two ends.
-		const det = ux * (by - ay) - uy * (bx - ax);
-		if (Math.abs(det) < 1e-9) continue;
-		const t = (ax * (by - ay) - ay * (bx - ax)) / det;
-		const u = (ax * uy - ay * ux) / det;
-		if (t > 0 && u >= -1e-6 && u <= 1 + 1e-6) far = Math.max(far, t);
-	}
-	return far || Math.min(w, h);
-}
-
-/** Things go into a step through its flat side and come out at its tip. Every other sign takes them from anywhere. */
-function port(one: Placed, other: Placed, out: boolean): Point | null {
-	if (!one.turn) return null;
-	const across = one.turn === 'right' || one.turn === 'left';
-	const dir = one.turn === 'down' || one.turn === 'right' ? 1 : -1;
-	const ahead = (across ? other.x - one.x : other.y - one.y) * dir;
-	const aside = across ? other.y - one.y : other.x - one.x;
-	const [deep, wide] = across ? [one.w, one.h] : [one.h, one.w];
-	if (out) return ahead > deep ? (across ? [one.x + deep * dir, one.y] : [one.x, one.y + deep * dir]) : null;
-	if (-ahead < deep) return null;
-	const shift = clamp(aside * 0.11, -wide * 0.92, wide * 0.92);
-	const flat = deep * (across ? 1 : 0.8) * dir;
-	return across ? [one.x - flat, one.y + shift] : [one.x + shift, one.y - flat];
-}
-
-/** Between a line and the sign it leaves or reaches. */
-const gapAt = (form: Form): number => (form === 'store' || form === 'goal' || form === 'round' ? 1.5 : form === 'box' ? 3 : 4.8);
-
 const overlap = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 const side = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
@@ -711,6 +635,8 @@ interface Way {
 	extra: number;
 	/** Out of the sign, along a lane between two rows, and into the other one. */
 	lane?: { shift: number; s: number; e: number; lane: number };
+	/** A smaller arrow, where two signs leave no room for a whole one. */
+	tip?: number;
 	/** Drawn only for a way that may still win. */
 	draw(): { d: string; chain: Chain };
 }
@@ -729,16 +655,18 @@ function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number, tip: numb
 	const cx = (from[0] + to[0]) / 2 + (-dy / far) * off;
 	const cy = (from[1] + to[1]) / 2 + (dx / far) * off;
 	const out = (pa ? 0 : edge(fa, a.w, a.h, cx - a.x, cy - a.y, a.turn)) + gapAt(fa);
-	const into = (pb ? 0 : edge(fb, b.w, b.h, cx - b.x, cy - b.y, b.turn)) + gapAt(fb) + tip - INTO_TIP;
+	let into = (pb ? 0 : edge(fb, b.w, b.h, cx - b.x, cy - b.y, b.turn)) + gapAt(fb) - INTO_TIP;
+	const size = bend ? tip : Math.min(tip, far - 2 - out - into);
+	if (size < 4) return null;
+	into += size;
 	const la = Math.hypot(cx - from[0], cy - from[1]) || 1;
 	const lb = Math.hypot(cx - to[0], cy - to[1]) || 1;
-	if (!bend && out + into > far - 2) return null;
 	const ax = from[0] + ((cx - from[0]) / la) * out;
 	const ay = from[1] + ((cy - from[1]) / la) * out;
 	const bx = to[0] + ((cx - to[0]) / lb) * into;
 	const by = to[1] + ((cy - to[1]) / lb) * into;
 	const straight = Math.hypot(bx - ax, by - ay);
-	if (!bend) return { extra: 0, least: straight * PER_DOTTED, draw: () => ({ d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]] }) };
+	if (!bend) return { extra: 0, tip: size, least: straight * PER_DOTTED, draw: () => ({ d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]] }) };
 	const extra = 26 + Math.abs(bend) * 26;
 	return {
 		extra,
@@ -878,14 +806,14 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 				}
 			}
 		}
-		let best: { d: string; chain: Chain; cost: number; points: number[]; length: number; lane?: Way['lane'] } | null = null;
+		let best: { d: string; chain: Chain; cost: number; points: number[]; length: number; lane?: Way['lane']; tip?: number } | null = null;
 		const branches = ways.filter((one) => one?.lane);
 		// The most promising first: most of the others can't win after that and are never looked at.
 		for (const way of (shared && branches.length ? branches : ways).filter((one) => one !== null).sort((p, q) => p.least - q.least)) {
 			if (best && way.least >= best.cost) break;
 			const { d, chain } = way.draw();
 			const now = price(chain, way.extra, wire, best?.cost ?? Infinity);
-			if (now) best = { d, chain, ...now, lane: way.lane };
+			if (now) best = { d, chain, ...now, lane: way.lane, tip: way.tip };
 		}
 		if (!best) continue;
 		if (best.lane && !shared) taken.set(row, best.lane);
@@ -895,7 +823,8 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 		const [ex, ey] = chain[chain.length - 1];
 		const [qx, qy] = chain[chain.length - 2];
 		const angle = Math.atan2(ey - qy, ex - qx);
-		done.push({ id: wire.id, kind: wire.kind, d: best.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * (TIP[wire.kind] - INTO_TIP), y: ey + Math.sin(angle) * (TIP[wire.kind] - INTO_TIP), angle } });
+		const size = best.tip ?? TIP[wire.kind];
+		done.push({ id: wire.id, kind: wire.kind, d: best.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * (size - INTO_TIP), y: ey + Math.sin(angle) * (size - INTO_TIP), angle, size } });
 		trail.add(chains.length, best.points);
 		chains.push({ chain, box: boxOf(chain) });
 	}

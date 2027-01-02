@@ -4,7 +4,7 @@
 	import { untrack } from 'svelte';
 	import FlowDrawing from './FlowDrawing.svelte';
 	import type { Shape, Wire } from './layout';
-	import { outline } from './look';
+	import { outline } from './signs';
 	import type { FlowRun } from './run.svelte';
 
 	let { run }: { run: FlowRun } = $props();

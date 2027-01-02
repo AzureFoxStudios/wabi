@@ -417,7 +417,7 @@ A flow map can also be written as text: a code block with the language `flow`. I
 - **Flow map** in the insert menus opens an editor with the map beside the text. **Change a copy** on any map opens the same. **Send to a channel** on the whiteboard turns the board's map into the text form; into a wiki it makes a page, or puts it in the place of the map with the same name after asking.
 - The player is fetched when a map comes near the screen. Until then a sketch made from the text stands there.
 - AI connections have one more tool, `flow_map_guide`, which only tells how to write one.
-- The board still has its own look and only its five kinds of parts. A text map cannot be put back on a board. The Documents workspace shows no maps.
+- A text and a board draw with the same signs. The board has only its five kinds of parts, and a text map cannot be put back on a board. The Documents workspace shows no maps.
 - Tested with unit tests (both engines give the same rounds) and two browser checks, `flow-cards-browser-smoke.mjs` and `flow-make-browser-smoke.mjs`, with a phone-sized screen, light and dark, and reduced motion. Not tried on a real phone, in Safari or in the desktop app.
 
 ## Friends and direct message repair — live, not checked on a real phone

@@ -187,9 +187,10 @@ describe('where links are drawn', () => {
 		const l = link('l', 'a', 'b', 2);
 		const near = [a, part('b', 'goal', { x: 400 }), l];
 		const curve = flowCurveOf(placeFlowLinks(near)[2])!;
-		expect(curve.y1).toBe(38);
-		expect(curve.x1).toBe(171);
-		expect(curve.x2).toBe(395);
+		// From the edge of one sign to the edge of the other, between their middles.
+		expect(curve.y1).toBe(curve.y2);
+		expect(curve.x1).toBeGreaterThan(a.x + a.width / 2 + 20);
+		expect(curve.x2).toBeLessThan(400 + a.width / 2 - 20);
 		const far = flowCurveOf(placeFlowLinks([a, part('b', 'goal', { x: 400, y: 900 }), l])[2])!;
 		expect(far.y2).toBeGreaterThan(800);
 		expect('curve' in l).toBe(false);

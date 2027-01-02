@@ -81,7 +81,6 @@
 		--flow-2: color-mix(in srgb, var(--flow-second, var(--w-online)) 84%, var(--w-text));
 		--flow-3: color-mix(in srgb, var(--w-seal) 84%, var(--w-text));
 		--flow-4: color-mix(in srgb, var(--flow-fourth, var(--w-warn)) 84%, var(--w-text));
-		--flow-alert: var(--w-warn);
 		container: flow / inline-size;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

@@ -1,6 +1,6 @@
 <!-- The small sign of a kind of part, for the key and for buttons. -->
 <script lang="ts">
-	import { bar, FORM_OF, outline } from './look';
+	import { bar, FORM_OF, outline } from './signs';
 	import type { PartKind } from './types';
 
 	let { kind, planned = false }: { kind: PartKind; planned?: boolean } = $props();

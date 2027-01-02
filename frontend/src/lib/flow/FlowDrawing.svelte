@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { layOut, TIP, type Layout, type Placed, type Shape, type Wire } from './layout';
+	import { layOut, type Layout, type Placed, type Shape, type Wire } from './layout';
 	import { measurer } from './measure';
 
 	interface Props {
@@ -55,7 +55,7 @@
 			{#each drawn.wires as wire (wire.id)}
 				<g class={['wire', wire.kind !== 'flow' && 'wire--dotted', dim(wire.id) && 'is-dim']}>
 					<path class="wire__line" d={wire.d} />
-					<path class="wire__tip" d={arrow(TIP[wire.kind])} transform={tip(wire.tip)} />
+					<path class="wire__tip" d={arrow(wire.tip.size)} transform={tip(wire.tip)} />
 				</g>
 			{/each}
 			{#each shapes as one (one.id)}

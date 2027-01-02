@@ -1,16 +1,8 @@
-import { corners, type Form, type LabelSide, type Shape, type Turn, type Wire } from './layout';
+import type { Shape, Wire } from './layout';
+import { FORM_OF, TOKENS, type Token } from './signs';
 import type { FlowDoc, Part } from './types';
 import { deriveRoles, hueGap } from '$lib/theme/roles';
 import type { Theme } from '$lib/theme/themeTypes';
-
-// ---------------------------------------------------------------------------
-// What the parts look like: one sign for each thing a part can do, drawn with a
-// thin line and filled with the paper behind it. A triangle that points up gives,
-// one that points down takes away, one with a line across it turns something into
-// something else, a diamond decides, and a circle collects.
-// ---------------------------------------------------------------------------
-
-export const FORM_OF: Record<Part['kind'], Form> = { source: 'source', store: 'store', step: 'step', chance: 'diamond', choice: 'diamond', rule: 'box', exit: 'exit', goal: 'goal' };
 
 /** The colour of the second thing that travels: green, or amber where the first one, the accent, is green itself. */
 export function secondColor(theme: Theme | null): 'online' | 'warn' {
@@ -18,38 +10,6 @@ export function secondColor(theme: Theme | null): 'online' | 'warn' {
 	const roles = deriveRoles(theme);
 	const [green, amber] = ['--w-online', '--w-warn'].map((role) => hueGap(roles['--w-accent'], roles[role]));
 	return green < 45 && amber > green ? 'warn' : 'online';
-}
-
-const n = (value: number) => Math.round(value * 10) / 10;
-
-/** The edge of a sign around 0,0. */
-export function outline(form: Form, w: number, h: number, turn?: Turn): string {
-	if (form === 'box') {
-		const r = Math.min(6, h / 2);
-		return `M${n(r - w)} ${n(-h)}H${n(w - r)}A${r} ${r} 0 0 1 ${n(w)} ${n(r - h)}V${n(h - r)}A${r} ${r} 0 0 1 ${n(w - r)} ${n(h)}H${n(r - w)}A${r} ${r} 0 0 1 ${n(-w)} ${n(h - r)}V${n(r - h)}A${r} ${r} 0 0 1 ${n(r - w)} ${n(-h)}Z`;
-	}
-	const points = corners(form, w, h, turn);
-	return points ? `M${points.map(([x, y]) => `${n(x)} ${n(y)}`).join('L')}Z` : `M0 ${n(-h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(-h)}Z`;
-}
-
-/** The line across a step. */
-export function bar(w: number, h: number, turn: Turn = 'down'): string {
-	if (turn === 'right' || turn === 'left') return `M0 ${n(-h)}V${n(h)}`;
-	const y = n(turn === 'down' ? -h * 0.1 : h * 0.1);
-	return `M${n(-w)} ${y}H${n(w)}`;
-}
-
-/** What moves: each thing has its own colour and its own form, so it can be told apart without colour. */
-export const TOKENS = ['dot', 'square', 'triangle', 'kite'] as const;
-export type Token = (typeof TOKENS)[number] | 'plain';
-
-export function tokenPath(token: Token, r = 6): string {
-	const s = Math.round(r * 100) / 120;
-	if (token === 'square') return `M${n(-s)} ${n(-s)}H${n(s)}V${n(s)}H${n(-s)}Z`;
-	if (token === 'triangle') return `M0 ${n(-r)}L${n(r)} ${n(r * 0.75)}H${n(-r)}Z`;
-	if (token === 'kite') return `M0 ${n(-r * 1.15)}L${n(r)} 0L0 ${n(r * 1.15)}L${n(-r)} 0Z`;
-	const o = token === 'plain' ? r * 0.72 : r;
-	return `M0 ${n(-o)}A${n(o)} ${n(o)} 0 0 1 0 ${n(o)}A${n(o)} ${n(o)} 0 0 1 0 ${n(-o)}Z`;
 }
 
 export interface Thing {
@@ -96,4 +56,3 @@ export function drawingOf(doc: FlowDoc, words: { note: (part: Part) => string; w
 	return { shapes, wires };
 }
 
-export type { Form, LabelSide };

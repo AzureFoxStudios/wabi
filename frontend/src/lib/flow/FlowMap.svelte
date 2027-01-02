@@ -5,7 +5,8 @@
 	import FlowDrawing from './FlowDrawing.svelte';
 	import FlowPart from './FlowPart.svelte';
 	import type { Layout } from './layout';
-	import { bar, drawingOf, outline, thingsOf, tokenPath, TOKENS, type Token } from './look';
+	import { drawingOf, thingsOf } from './look';
+	import { bar, outline, tokenPath, TOKENS, type Token } from './signs';
 	import type { FlowRun } from './run.svelte';
 	import { countAt, ruleIsOn } from './tape';
 	import { Traffic } from './traffic';

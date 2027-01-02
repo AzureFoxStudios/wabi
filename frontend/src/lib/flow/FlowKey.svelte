@@ -2,7 +2,8 @@
 <script lang="ts">
 	import { _ } from 'svelte-i18n';
 	import FlowForm from './FlowForm.svelte';
-	import { thingsOf, tokenPath } from './look';
+	import { thingsOf } from './look';
+	import { tokenPath } from './signs';
 	import type { FlowDoc, PartKind } from './types';
 
 	let { doc }: { doc: FlowDoc } = $props();

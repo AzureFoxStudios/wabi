@@ -9,6 +9,24 @@ There are two ways to make one:
 
 Both follow the same rules. `board.test.ts` runs the ready-made maps and 200 made-up ones through both and compares every round.
 
+## The signs
+
+Every part has one sign, the same in a text, on a whiteboard and on its buttons. They are the signs game designers draw economies with, from *Game Mechanics: Advanced Game Design* by Ernest Adams and Joris Dormans (2012).
+
+| Part | Sign |
+|---|---|
+| Source | A triangle that points up. Its name stands above it, and how often in grey between the two |
+| Store | A circle with the number in it, the name below. The one everything turns around is larger |
+| Step | A triangle with a line across it. It points the way things run, and its price stands beside it |
+| Chance, choice | A diamond. Its odds or its question stand beside it |
+| Exit | A triangle that points down |
+| Goal | A circle a little smaller than a store |
+| Rule | A box with the rule in words |
+
+Thin lines in the colour of the text, filled with the paper behind them. Dashed means not built yet. A line with a tip is a way for things, a dotted one only influences. Every thing that travels has its own colour and its own form: a dot, then a square, a triangle and a kite.
+
+Nothing fills up, glows or has an icon in it. When something new needs a sign, look in the book first. `flow/signs.ts` has the forms, where a line meets them and how large they are; the page and the board both draw with it, and the board loads nothing else of the text maps for that.
+
 ## As text
 
 A code block with the language `flow`:
@@ -119,7 +137,9 @@ Two element types with flat fields, saved in the board like every other element 
 - `flow-node`: `role` (`source`, `store`, `step`, `exit`, `goal`), `label`, and `rate` (source), `start` and `limit` (store; `0` or missing is no limit).
 - `flow-link`: `fromId`, `toId`, `amount` per round, `resource` (what it is, free text).
 
-Where a link is drawn is never saved. `placeFlowLinks` works it out from the two parts whenever the board is drawn, hit or exported, so moving a part changes nothing about its links. The place a link has in the file is only a point inside its first part, for apps that do not know links. Deleting a part deletes its links in the same undo step. Copied links join the copied parts. A link whose part is gone (deleted by somebody else at the same moment, or while offline) stays in the file, is not drawn and does nothing.
+How a part looks is never saved. `flowSpots` works it out: the sign stands in the middle of the box that is stored, a step points the way its links run, and the name goes where no line runs. Boards from before January 2027, when a part was a card with an icon, keep their places, sizes and links. `flowLook` adds the numbers of the moment and the colour of the paper, which decides between dark and light ink.
+
+Where a link is drawn is never saved either. `placeFlowLinks` works it out from the two parts whenever the board is drawn, hit or exported, so moving a part changes nothing about its links. The place a link has in the file is only a point inside its first part, for apps that do not know links. Deleting a part deletes its links in the same undo step. Copied links join the copied parts. A link whose part is gone (deleted by somebody else at the same moment, or while offline) stays in the file, is not drawn and does nothing.
 
 Hints: *Leads nowhere* is a part with no way to a goal or an exit. *Piling up* is a store that grew in each of the last ten rounds.
 
@@ -136,7 +156,6 @@ A map in a message is not played together: everybody has their own run.
 ## Not there yet
 
 - The whiteboard has only sources, stores, steps, exits and goals. Chance, choices, rules, dials, numbers and charts are text only, and a text map cannot be put back on a board.
-- The whiteboard still has its own look.
 
 ## Left out on purpose
 
