@@ -240,6 +240,7 @@ fn links(view: &WebView) {
             Way::Here => view.load_uri(&address),
             Way::Download => drop(view.download_uri(&address)),
             Way::Browser => to_browser(&address),
+            Way::Nowhere => {}
         }
         None
     });

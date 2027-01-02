@@ -148,6 +148,8 @@ enum Way {
     Download,
     /// Everything else, in the person's browser.
     Browser,
+    /// An empty window that Discord wants to fill itself, for a call on its own. Anywhere else it stays empty.
+    Nowhere,
 }
 
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
@@ -156,6 +158,9 @@ fn way_of(url: &str) -> Way {
     let path = parsed.path();
     if is_discord(url) && ["/channels/", "/invite/", "/app", "/login"].iter().any(|start| path.starts_with(start)) {
         return Way::Here;
+    }
+    if is_discord(url) && path == "/popout" {
+        return Way::Nowhere;
     }
     // Pictures and clips open in the browser, as Discord's own button says.
     let shown = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".mp4", ".webm", ".mov"];
@@ -378,6 +383,8 @@ mod tests {
             ("https://discord.com/channels/1/2", Way::Here),
             ("https://discord.com/invite/abc", Way::Here),
             ("https://discord.com/terms", Way::Browser),
+            ("https://discord.com/popout", Way::Nowhere),
+            ("https://example.com/popout", Way::Browser),
             ("https://support.discord.com/hc", Way::Browser),
             ("https://example.com/", Way::Browser),
             ("https://cdn.discordapp.com/attachments/1/2/list.zip?ex=1", Way::Download),

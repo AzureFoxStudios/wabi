@@ -269,6 +269,7 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                             page.Navigate(&HSTRING::from(address))?;
                         }
                     }
+                    Way::Nowhere => {}
                     // A file somebody sent comes down in the browser too: shown in here, it would take Discord's place.
                     _ if yes(|to| args.IsUserInitiated(to)) => leave(address),
                     _ => {}

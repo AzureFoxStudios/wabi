@@ -25,6 +25,8 @@ struct Said {
     title: Option<String>,
     trouble: Option<String>,
     link: Option<String>,
+    /// What Discord wanted to use and may not, by Chromium's name for it. For the log, when something doesn't work.
+    refused: Option<String>,
     pressed: bool,
     /// Discord went to another of its rooms.
     moved: bool,
@@ -395,12 +397,16 @@ fn hear(said: Said) {
         match way_of(&address) {
             Way::Here => order(serde_json::json!({ "go": address })),
             Way::Download => order(serde_json::json!({ "download": address })),
+            Way::Nowhere => {}
             Way::Browser => {
                 if let Err(error) = crate::shell_commands::open_external_url(address) {
                     log::warn!("A link from Discord did not open: {error}");
                 }
             }
         }
+    }
+    if let Some(what) = said.refused {
+        log::info!("Discord may not use: {what}");
     }
     if said.pressed {
         if let Some(app) = with(|surface| {

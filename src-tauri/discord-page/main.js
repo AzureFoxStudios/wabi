@@ -2,7 +2,7 @@
 // window into Wabi's). Nothing of ours runs in the page and nothing is read from it: no preload, no script, no
 // command. What goes out is what any browser shows: that it is up, its title, and where somebody pressed a link.
 // Lines of JSON come in on stdin and go out on stdout. When stdin ends, Wabi is gone or done with it, and so is this.
-const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer } = require('electron');
 const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
 
@@ -42,37 +42,45 @@ const FREE = ['clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
 let touched = -Infinity;
 const mayPaste = (what) => what === 'clipboard-read' && performance.now() - touched < 3000;
 
-async function mayUse(window, what, details) {
+/**
+ * One question for each device, however often Discord asks while it is open: it asks several times when somebody joins
+ * a call. And never as a dialog that belongs to the window: Electron takes the presses away from a window under a
+ * dialog and doesn't always give them back. People stood in a call then and couldn't leave it.
+ */
+const asking = new Map();
+function ask(kind) {
+	if (!asking.has(kind)) {
+		const links = [words().allow, words().no].map((word, at) => `<a href="https://pick.invalid/${at}"${at ? '' : ' autofocus'}>${word}</a>`);
+		asking.set(kind, choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 170, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
+			if (at === 0) allow(kind);
+			return at === 0;
+		}).finally(() => asking.delete(kind)));
+	}
+	return asking.get(kind);
+}
+
+async function mayUse(what, details) {
 	if (FREE.includes(what) || mayPaste(what)) return true;
 	if (what === 'notifications') {
 		allow(what);
 		return true;
 	}
 	if (what !== 'media' || !details.mediaTypes?.length || details.mediaTypes.some((kind) => kind !== 'audio' && kind !== 'video')) return false;
-	for (const kind of details.mediaTypes) {
-		if (allowed.has(kind)) continue;
-		const { response } = await dialog.showMessageBox(window, { message: words()[kind], buttons: [words().allow, words().no], defaultId: 0, cancelId: 1 });
-		if (response !== 0) return false;
-		allow(kind);
-	}
+	for (const kind of details.mediaTypes) if (!allowed.has(kind) && !(await ask(kind))) return false;
 	return true;
 }
 
-/** A page of our own with a picture of each screen and window. Pressing one is a link, so it needs no script. */
-async function pickSource(window) {
-	const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 240 } });
-	// On Wayland the desktop has asked already, and there is just the one. On X11 nobody has.
-	if (!sources.length || (sources.length === 1 && process.env.XDG_SESSION_TYPE === 'wayland' && process.env.WAYLAND_DISPLAY)) return sources[0];
-	const plain = (text) => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
-	const tiles = sources.map(({ name, thumbnail }, at) => `<a href="https://pick.invalid/${at}"><img alt="" src="${thumbnail.toDataURL()}"><span>${plain(name)}</span></a>`);
-	const file = join(folder, 'pick.html');
-	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- sources -->', () => tiles.join('')), { mode: 0o600 });
-	const picker = new BrowserWindow({ width: 760, height: 560, title: words().share, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
+/** A page of our own with links, above everything. Pressing one is the answer, by its number, so it needs no script. */
+let files = 0;
+function choose(links, look) {
+	const file = join(folder, `pick-${++files}.html`);
+	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- links -->', () => links), { mode: 0o600 });
+	const picker = new BrowserWindow({ ...look, alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
 	picker.on('page-title-updated', (event) => event.preventDefault());
 	return new Promise((done) => {
 		picker.webContents.on('will-navigate', (event) => {
 			event.preventDefault();
-			done(sources[Number(new URL(event.url).pathname.slice(1))]);
+			done(Number(new URL(event.url).pathname.slice(1)));
 			picker.close();
 		});
 		picker.webContents.on('before-input-event', (_, key) => { if (key.key === 'Escape') picker.close(); });
@@ -80,8 +88,18 @@ async function pickSource(window) {
 			rmSync(file, { force: true });
 			done(undefined);
 		});
-		picker.loadFile(file).catch(() => picker.close());
+		picker.loadFile(file).catch(() => picker.isDestroyed() || picker.close());
 	});
+}
+
+/** A picture of each screen and window. */
+async function pickSource() {
+	const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 240 } });
+	// On Wayland the desktop has asked already, and there is just the one. On X11 nobody has.
+	if (!sources.length || (sources.length === 1 && process.env.XDG_SESSION_TYPE === 'wayland' && process.env.WAYLAND_DISPLAY)) return sources[0];
+	const plain = (text) => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
+	const tiles = sources.map(({ name, thumbnail }, at) => `<a href="https://pick.invalid/${at}"><img alt="" src="${thumbnail.toDataURL()}"><span>${plain(name)}</span></a>`);
+	return sources[await choose(tiles.join(''), { width: 760, height: 560, title: words().share })];
 }
 
 /** Files somebody let go over Discord. Wabi's window got them, because for the desktop there is only that one. */
@@ -118,7 +136,12 @@ app.whenReady().then(() => {
 	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || mayPaste(what) || what === 'media' || allowed.has(what)));
 	session.setPermissionRequestHandler((asking, what, answer, details) => {
 		if (!isDiscord(details.requestingUrl ?? asking.getURL())) return answer(false);
-		if (what !== 'display-capture') return mayUse(window, what, details).then(answer, () => answer(false));
+		if (what !== 'display-capture') {
+			return mayUse(what, details).catch(() => false).then((yes) => {
+				answer(yes);
+				if (!yes) say({ refused: what });
+			});
+		}
 		// Two ways to the screen ask for this, and nothing tells them apart before the yes. After it, the one that
 		// browsers have goes on to our picker, still inside `answer`. Electron's own older one (`chromeMediaSource`)
 		// would take the whole screen with no question at all, so that page's process is ended on the spot, before it
@@ -132,7 +155,7 @@ app.whenReady().then(() => {
 		picking = true;
 		if (!isDiscord(request.securityOrigin) || choosing) return answer({});
 		choosing = true;
-		pickSource(window).then((video) => answer(video ? { video } : {}), () => answer({})).finally(() => { choosing = false; });
+		pickSource().then((video) => answer(video ? { video } : {}), () => answer({})).finally(() => { choosing = false; });
 	});
 	const coming = new Set();
 	session.on('will-download', (_, item) => {
