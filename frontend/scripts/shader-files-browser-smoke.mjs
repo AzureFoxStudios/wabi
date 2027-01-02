@@ -67,6 +67,17 @@ void fragment() {
 	vec2 v = clamp(UV, 0, 1) + max(vec2(0.0), 0) + texture(TEXTURE, UV, 0).xy * 0.0 + min(UV, 2.0);
 	COLOR = vec4(0.0, step(abs(r - 12.5), 0.01) * step(0.9, v.x) * float(n == 2 && u.x == 2u && hit.id == 1), 0.0, 1.0);
 }`), { middle: GREEN }],
+	['whole numbers that are worked out, named, or written another way', 'w2.gdshader', canvasItem(`#define ROWS 4
+#define HALF_ROWS (ROWS / 2)
+#define ZERO 0
+struct Edge { float max; float clamp; };
+float pick(int n) { return 0.0; }
+float pick(float x) { return 9.0; }
+void fragment() {
+	Edge edge; edge.max = 1.0; edge.clamp = 2.0;
+	float r = mix(5 / 2, 0, 0.0) + sin(5 / 9) + sqrt(0x4) + sqrt(4u) + dFdx(1) + fwidth(ZERO) + pick(1) + sqrt((ROWS)) + sqrt(HALF_ROWS * 2) + max(0.5, ROWS) + edge.max + edge.clamp;
+	COLOR = vec4(0.0, step(abs(r - 17.0), 0.01), 0.0, 1.0);
+}`), { middle: GREEN }],
 	['lists, structs, loops and switches', 'many.gdshader', canvasItem(`render_mode unshaded, blend_mix;
 group_uniforms looks.deep;
 uniform int kind : hint_enum("Red", "Green", "Blue:5") = 1;

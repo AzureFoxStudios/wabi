@@ -129,10 +129,10 @@
 </script>
 
 {#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
-	<div class="shader-container">
+	<div class="shader-container" tabindex="-1">
 		{#if mediaIsSpoiled}
 			<!-- Its name is covered as well, and nothing of it is fetched. -->
-			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={() => (spoilerRevealed = true)}><SpoilerCover on /></button>
+			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={(event) => { event.currentTarget.parentElement?.focus({ preventScroll: true }); spoilerRevealed = true; }}><SpoilerCover on /></button>
 		{:else}
 		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">

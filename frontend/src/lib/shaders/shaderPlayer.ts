@@ -55,6 +55,8 @@ export class ShaderPlayer {
 	private fell = new Map<number, { times: number; until: number }>();
 	private fence: WebGLSync | null = null;
 	private sent = 0;
+	/** The page was hidden while the last frame was on its way, so what it took says nothing. */
+	private unseen = false;
 	private clock = 0;
 	private last = 0;
 	private frame = 0;
@@ -279,14 +281,15 @@ export class ShaderPlayer {
 			const gl = this.gl;
 			if (this.over || !gl || !this.fence) return;
 			// A hidden page gets its answers late, and that is not the shader's doing.
-			if (document.hidden) this.sent = performance.now();
+			if (document.hidden) { this.sent = performance.now(); this.unseen = true; }
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
 			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
-			this.weigh(took);
+			if (this.unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else this.weigh(took);
+			this.unseen = false;
 			this.next();
 		}, 3);
 	}
