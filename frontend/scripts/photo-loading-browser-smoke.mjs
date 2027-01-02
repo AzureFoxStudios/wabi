@@ -1,6 +1,7 @@
 // Photos in a room, in headful Chromium with the real service worker and the real message components:
 // only those near the screen are loaded, a second visit sends no bytes, a removed photo is gone, and
-// an encrypted picture is decrypted once. A photo with a small copy shows that one until it is opened.
+// an encrypted picture is decrypted once. A photo with a small copy shows that one until it is opened,
+// and when an encrypted photo itself did not load, the person is told so.
 // The files come over a line of 20 Mbit/s.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -314,11 +315,14 @@ try {
 	assert.deepEqual(wholes().sort(), copiesAsked.sort(), 'every photo whose copy is shown is loaded');
 	numbers.sealedCopied.sent = sent;
 	const decrypted = await page.evaluate(() => window.decrypted), quiet = asked();
+	const said = page.getByText('This is a small copy of it.');
 	for (const [index, size] of [[0, photo.length], [0, photo.length], [1, small.length]]) {
+		assert.equal(await said.count(), 0, 'nobody is told that the photo itself is a copy');
 		await page.locator('.inline-image').nth(index).click();
 		await page.waitForFunction(() => window.opened.length === 1);
 		assert.equal(await openedSize(), size, index ? 'one that did not load opens as its copy' : 'a tap opens the photo itself');
 	}
+	await said.waitFor();
 	await page.waitForTimeout(300);
 	assert.deepEqual(asked().filter((name) => !name.startsWith('sealedcopied1.png')), quiet.filter((name) => !name.startsWith('sealedcopied1.png')), 'opening photos asks for nothing');
 	assert.equal(await page.evaluate(() => window.decrypted), decrypted);

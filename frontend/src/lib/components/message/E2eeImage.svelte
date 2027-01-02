@@ -6,6 +6,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';
+	import { toast } from '$lib/toast';
 	import { holdPhotoSpace, photoBox, whenNear, withPhotoSize } from './photoSpace';
 	import { loadCopy, loadQuietly } from './quietPhotos';
 	import { smallUrl } from '$lib/fileLinks/uploadLinks';
@@ -138,7 +139,10 @@
 		}
 	}
 
-	/** It waits for its turn like every other photo: hurrying it, or asking again, would tell that it was opened. */
+	/**
+	 * It waits for its turn like every other photo: hurrying it, or asking again, would tell that it was opened.
+	 * When it did not come, its small copy opens, and the person hears that this is not the photo.
+	 */
 	async function photo(): Promise<string | null> {
 		if (!isSmall || photoObjectUrl) return photoObjectUrl || objectUrl;
 		if (opening) return null;
@@ -146,7 +150,9 @@
 		opening = true;
 		await behind;
 		opening = false;
-		return disposed || myGeneration !== generation ? null : photoObjectUrl || objectUrl;
+		if (disposed || myGeneration !== generation) return null;
+		if (!photoObjectUrl) toast($_('messages.media.small_copy_only'));
+		return photoObjectUrl || objectUrl;
 	}
 
 	function handleClick(event: MouseEvent) {

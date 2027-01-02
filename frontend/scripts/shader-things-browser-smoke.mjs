@@ -70,6 +70,8 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const page = await browser.newPage(), said = [];
 page.on('console', (line) => { if (/WebGL|GL_|INVALID/.test(line.text())) said.push(line.text()); });
 await page.setContent('<body></body>');
+// Without a graphics card, beside other work, one picture can need seconds.
+await page.evaluate(() => { globalThis.__wabiShaderPatience = 30; });
 await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
 const run = async (text, name, thing, look, { turns = [], width = 240, keep = null } = {}) => {

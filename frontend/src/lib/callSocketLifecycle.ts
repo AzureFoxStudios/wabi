@@ -14,6 +14,9 @@ export function registerCallSocketOwner(owner: Owner): () => void {
   return () => { owners.delete(owner); };
 }
 
+/** The calling code is here. Without it nobody is in a call on this device. */
+export const callsLoaded = (): boolean => owners.size > 0;
+
 export function callSocketDisconnected(socket: Socket): void {
   for (const owner of owners) {
     try { owner.disconnected(socket); }

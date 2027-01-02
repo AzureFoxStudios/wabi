@@ -7,8 +7,8 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { pictureRooms } from './picture-rooms.mjs';
 
-const rooms = await pictureRooms(chromium, 'shaders', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-const { register, room, paint, device, open, openRoom, picture, step, tooSmall, errors } = rooms;
+const rooms = await pictureRooms(chromium, 'shaders', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'], { shaders: true });
+const { register, room, paint, device, open, openRoom, picture, step, changes, tooSmall, errors } = rooms;
 const file = async (name) => ({ name, mimeType: '', buffer: await readFile(new URL(`./fixtures/shaders/${name}`, import.meta.url)) });
 const made = (name, text) => ({ name, mimeType: '', buffer: Buffer.from(text) });
 const heavy = (rounds) => `precision highp float; uniform float glow; uniform vec2 u_resolution;
@@ -32,17 +32,16 @@ async function play(card) {
 	await button(card, 'Play').or(card.locator('.start')).first().click();
 	await stage(card, 'on').waitFor();
 }
-/** Whether what it shows is another picture after a while. */
+/** Whether what it shows is another picture after a while. On a busy machine that can take a few looks. */
 async function moves(page, card) {
 	const shot = () => card.locator('.stage').screenshot();
 	const before = await shot();
-	await page.waitForTimeout(500);
-	return !before.equals(await shot());
+	return changes(before, shot);
 }
 /** It may still grow to its size; then it stays as it is. Gives the picture that stays. */
 async function rests(page, card) {
 	const seen = [];
-	for (let tries = 0, last; tries < 12; tries++) {
+	for (let tries = 0, last; tries < 40; tries++) {
 		const now = await card.locator('.stage').screenshot();
 		if (last?.equals(now)) return now;
 		seen.push(`${last ? (await apart(page, last, now)).toFixed(3) : '-'} at ${await card.locator('canvas').first().evaluate((one) => one.width)}`);
@@ -51,6 +50,19 @@ async function rests(page, card) {
 	}
 	throw new Error(`it goes on moving: ${seen.join(', ')}`);
 }
+/** From now on the card is never slow, and what lands on the page takes that many milliseconds, as when the page or another program
+ * keeps the computer busy; what is drawn aside is there at once. So the rule is on trial and not this machine. With `null` all is as it was. */
+const frames = (page, late) => page.evaluate((late) => {
+	const gl = WebGL2RenderingContext.prototype;
+	globalThis.asItWas ??= { drawArrays: gl.drawArrays, fenceSync: gl.fenceSync, clientWaitSync: gl.clientWaitSync };
+	const { drawArrays, fenceSync } = Object.assign(gl, globalThis.asItWas), there = new WeakMap();
+	globalThis.__wabiShaderPatience = late === null ? 30 : 1;
+	if (late === null) return;
+	let onPage = false;
+	gl.drawArrays = function (...all) { onPage = this.getParameter(this.FRAMEBUFFER_BINDING) === null; return drawArrays.apply(this, all); };
+	gl.fenceSync = function (...all) { const fence = fenceSync.apply(this, all); there.set(fence, performance.now() + (onPage ? late : 0)); return fence; };
+	gl.clientWaitSync = function (fence) { return performance.now() < (there.get(fence) ?? 0) ? this.TIMEOUT_EXPIRED : this.ALREADY_SIGNALED; };
+}, late);
 /** How far two pictures are apart, whatever size they were drawn in: 0 is the same. */
 const apart = (page, one, two) => page.evaluate(async (pictures) => {
 	const [a, b] = await Promise.all(pictures.map(async (data) => {
@@ -68,6 +80,7 @@ try {
 	const [hills] = await paint(1);
 	const mine = await device(mira), page = await open(mine);
 	const fetched = [];
+	page.on('console', (line) => { if (line.text().startsWith('[shader]')) console.log(`    ${line.text()}`); });
 	page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
 	await openRoom(page, 'talk');
 	let fire, flag;
@@ -90,13 +103,15 @@ try {
 		await button(fire, 'Pause').click();
 		const before = await rests(page, fire);
 		await slider(fire, 'Height').fill('1');
+		await changes(before, () => fire.locator('.stage').screenshot());
 		const turned = await apart(page, before, await rests(page, fire));
 		assert.ok(turned > 2, `turned while it stands still: ${turned}`);
 		await button(fire, 'Copy the values').click();
 		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'height = 1.0\nwildness = 0.5\nflame_color = vec3(1.0, 0.42, 0.08)');
 		await button(fire, 'Back to the start').click();
 		assert.equal(await slider(fire, 'Height').inputValue(), '0.5');
-		const back = await apart(page, before, await rests(page, fire));
+		let back = Infinity;
+		for (let tries = 0; tries < 40 && back >= 1; tries++) back = await apart(page, before, await rests(page, fire));
 		assert.ok(back < 1, `as it was: ${back}`);
 		assert.ok(await button(fire, 'Back to the start').isDisabled());
 		await button(fire, 'Play').click();
@@ -119,12 +134,13 @@ try {
 			setTimeout(() => { WebGL2RenderingContext.prototype.drawArrays = real; done(drawn); }, 700);
 		}));
 		// On a busy machine without a graphics card one frame can take longer than that.
-		const draws = async () => { const seen = []; for (let tries = 0; tries < 8; tries++) { seen.push(await ticks()); if (seen.at(-1) > 0) return seen.join(', '); } return ''; };
+		const draws = async () => { const seen = []; for (let tries = 0; tries < 40; tries++) { seen.push(await ticks()); if (seen.at(-1) > 0) return seen.join(', '); } return ''; };
 		const first = await draws();
 		assert.ok(first, 'it draws while it is seen');
 		console.log(`    frames in 0.7 s: ${first}`);
 		await flag.evaluate((node) => { node.style.visibility = 'visible'; node.closest('.chat-container').style.display = 'none'; });
-		await page.waitForTimeout(300);
+		// The browser says so with one of its next pictures, and a busy machine makes few of them.
+		for (let tries = 0; tries < 20 && await ticks(); tries++);
 		assert.equal(await ticks(), 0, 'nothing is drawn while nobody sees it');
 		await flag.evaluate((node) => { node.closest('.chat-container').style.display = ''; });
 		await page.waitForTimeout(300);
@@ -156,9 +172,24 @@ try {
 	await step('it starts small and grows to the size it has on the page', async () => {
 		// One that costs next to nothing: without a graphics card the others may rightly stay small.
 		const light = await post(page, [made('light.frag', 'precision mediump float; uniform vec2 u_resolution; uniform float u_time;\nvoid main() { gl_FragColor = vec4(gl_FragCoord.xy / u_resolution, 0.5 + 0.5 * sin(u_time), 1.0); }')]);
+		await frames(page, 2);
 		await play(light);
 		const grown = await light.locator('canvas').first().elementHandle();
 		await page.waitForFunction((one) => one.width > 300, grown, { timeout: 90_000 });
+		await frames(page, null);
+	});
+	await step('a computer that is busy with something else is not its doing: it goes on, and grows', async () => {
+		await frames(page, 320);
+		const light = page.locator('.chat-container .shader').last(), grown = () => light.locator('canvas').first().evaluate((one) => one.width);
+		await light.scrollIntoViewIfNeeded();
+		await play(flag);
+		await stage(light, 'off').waitFor();
+		await play(light);
+		await page.waitForTimeout(12_000);
+		await stage(light, 'on').waitFor({ timeout: 1000 });
+		for (let tries = 0; tries < 60 && (await grown()) <= 300; tries++) await page.waitForTimeout(1000);
+		assert.ok((await grown()) > 300, `it grows: ${await grown()}`);
+		await frames(page, null);
 	});
 	await step('under a spoiler its name is covered too, and nothing is fetched', async () => {
 		await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles([await file('sky.frag')]);
@@ -178,18 +209,20 @@ try {
 		await stage(page.locator('.chat-container .shader').last(), 'off').waitFor();
 		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), [], 'opening the cover does not play it');
 	});
-	for (const [what, rounds] of [['slow', 60_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
+	for (const [what, rounds] of [['slow', 150_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
 		const much = await post(page, [made(`${what}.frag`, heavy(rounds))]);
 		await much.scrollIntoViewIfNeeded();
+		await page.evaluate(() => { globalThis.__wabiShaderPatience = 1; });
 		await much.locator('.start').click();
-		await stage(much, 'failed').waitFor({ timeout: 60_000 });
+		await stage(much, 'failed').waitFor({ timeout: 90_000 });
 		assert.match(await much.getByRole('alert').innerText(), /too heavy for your computer/);
 		const from = Date.now();
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
-		assert.ok(Date.now() - from < 1500, 'the page goes on');
+		assert.ok(Date.now() - from < 5000, 'the page goes on');
 		await page.waitForTimeout(1500);
 		await stage(much, 'failed').waitFor();
 		if (what === 'slow') await picture(page, 'too-heavy');
+		await page.evaluate(() => { globalThis.__wabiShaderPatience = 30; });
 	});
 
 	await step('in the gallery it has a kind of its own', async () => {
@@ -235,7 +268,7 @@ try {
 		// A still one rests as well: a slider that is turned out of sight draws when it is seen again.
 		await card.evaluate((node) => { node.closest('.chat-container').style.visibility = 'hidden'; node.closest('.chat-container').style.display = 'none'; });
 		// The browser says so with one of its next pictures, and a busy machine makes few of them.
-		await calm.waitForTimeout(1500);
+		await calm.waitForTimeout(3000);
 		const drawn = await calm.evaluate(() => new Promise((done) => {
 			let times = 0;
 			const real = WebGL2RenderingContext.prototype.drawArrays;

@@ -477,7 +477,7 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 ### 7.22 Stub rail `.w-rail`
 - 44px, `--w-bg`, hairline toward the stage. Stub: 18px glyph over a vertical label (`writing-mode: vertical-rl`, sans 500 11px, 0.06em), padding 12 0 14, `--w-mute`; hover `color-mix(in srgb, var(--w-raise) 60%, transparent)`.
-- **Pinned stub = folder tab:** `--w-bg2` fill continuous with the panel, `margin-left: calc(-1 * var(--w-bw))` to cover the hairline, hairlines on its three outer sides, outer corners `--radius-md`, glyph `--w-sig`, `aria-pressed=true`. **Peeked stub:** `--w-raise` fill, no tab join.
+- **Pinned stub = folder tab:** `--w-bg2` fill continuous with the panel, `margin-left: calc(-1 * var(--w-bw))` to cover the hairline, hairlines on its three outer sides, outer corners `--radius-md`, glyph `--w-sig`, `aria-pressed=true`. **Peeked stub:** `--w-raise` fill, no tab join. **A pinned panel without room** (the stage would drop below 600px) has no mark of its own: its stub looks like every other, and the tooltip says "pinned, shown when there is room".
 - Badge `--sm` at the glyph's top-right with a 2px `--w-bg` ring.
 - Footer band: the "Add panels" `+` button, 80px tall, hairline top (the footer rule).
 - Behavior: click pins (or peeks when the stage would drop below 600px); hover or focus shows a tooltip only, never swaps the pinned panel; right-click: Pin / Unpin first, then Move up / Move down / Remove from rail. Labels unabbreviated: "Transfers", "Models".
