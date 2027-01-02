@@ -37,6 +37,8 @@ const bots=new Set();
 const keychain = new Map();
 /** The ports that were kept for a place, and whose invitation the place behind the computer's own way knows. */
 const keptPlaces=[];let knowsInvitation=true;
+/** What the place in the other house says about itself. */
+let farFace={brandName:'Far friends'};
 const account = { accessToken:'synthetic-access-not-a-credential', refreshToken:'synthetic-refresh-not-a-credential', user:{id:42,username:'fixture-owner'} };
 async function native(name, args) {
   // Do not write owner passwords or invitation secrets into the report.
@@ -156,7 +158,7 @@ try {
       if(!visiting&&asked==='GET /api/setup/status'&&deafOwnDoor-->0)return route.fulfill({status:502});
       if(asked==='POST /api/auth/login'){const {username,password}=route.request().postDataJSON();return username==='mia'&&password==='mia-password'?route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...account,user:{id:74,username:'Mia'},staffPasswordReset:{at:1766000000000}})}):route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Invalid username or password'})});}
       if(asked==='POST /api/auth/register')assert.equal(route.request().postDataJSON().inviteToken,'ab'.repeat(32));
-      const open={'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':{brandName:'Far friends'},
+      const open={'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':farFace,
         'POST /api/auth/register':{...account,user:{id:74,username:'Mia'}},'POST /api/addons/tailcat/keys':{id:'k'},'GET /api/addons/tailcat/connect':{address:addressTries++<1?null:'tcMembers',pipePort:3002}};
       const inside={'GET /api/addons/tailcat/connect':{address:'tcMembers',pipePort:3002,invitedAddress:knowsInvitation?DOOR.address:'tcSomebodyElse'},'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':{brandName:'Far friends'},'GET /api/server-center/reception':{roles:[],rooms:[],waitingForRole:false},'GET /api/server-center/rules':{rules:{text:''}},
         'GET /api/public/frontend-app-metadata':{},'GET /api/channels':{channels:[{id:'far-talk',name:'general',channel_type:'text',position:0}]},'POST /api/server-center/reception/complete':{ok:true},'POST /api/auth/logout':{ok:true}};
@@ -371,7 +373,7 @@ try {
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('wabi.savedServers.v1')));
     assert.equal(saved.entries.length,2);assert.equal(saved.entries.find(x=>x.url===host.localUrl).lastDbUserId,42);assert.equal(saved.entries.find(x=>x.url==='https://joined.example').lastDbUserId,73);
   });
-  const paste=async(text)=>{await loadHost();await page.locator('.choice',{hasText:'I have an invitation'}).click();await page.locator('#join-address').fill(text);await button('Go on').click();await page.getByRole('heading',{name:'Far friends',exact:true}).waitFor();};
+  const paste=async(text,title='Far friends')=>{await loadHost();await page.locator('.choice',{hasText:'I have an invitation'}).click();await page.locator('#join-address').fill(text);await button('Go on').click();await page.getByRole('heading',{name:title,exact:true}).waitFor();};
   await check('From another house: paste the message, a name, a password, and in; the invitation\'s key is gone afterwards',async()=>{
     addressTries=0;deafOwnDoor=2;deafVisit=2;const started=Date.now();
     await paste(`Come to "Far friends" on Wabi! 1. Get Wabi: https://github.com/AzureFoxStudios/wabi/releases/tag/dev 2. Open it${FAR}`);
@@ -401,6 +403,15 @@ try {
     assert.equal(await page.getByText('Already have an account here?').count(),0);await shot('17-far-almost');
     const registered=report.requests.filter(({path})=>path==='POST /api/auth/register').length;await button('Join').click();await opened();
     assert.equal(report.requests.filter(({path})=>path==='POST /api/auth/register').length,registered,'one account');assert.equal(tunnels.at(-1).name,'tailcat_connect');
+  });
+  await check('From another house: a place without a name is new too, and one that says a known name late gets nothing yet',async()=>{
+    await page.evaluate(()=>localStorage.removeItem('wabi.join.name'));const list=await page.evaluate(()=>localStorage.getItem('wabi.savedServers.v1'));
+    farFace={};await paste(FAR,"You're invited");await page.getByText('This place is new on this computer.',{exact:true}).waitFor();await plainWords();await shot('20-far-no-name');
+    const sent=()=>report.requests.filter(({path})=>/^POST \/api\/auth\//.test(path)).length,before=sent();
+    farFace={brandName:'F\u0430r friends'};await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();
+    await page.getByText('is in your list already',{exact:false}).waitFor();await button('Join').waitFor();assert.equal(sent(),before,'neither the name nor the password went out');await shot('21-far-late-name');
+    await button('Join').click();await opened();assert.equal(sent(),before+1,'who has seen it can go on');
+    farFace={brandName:'Far friends'};await page.evaluate((list)=>localStorage.setItem('wabi.savedServers.v1',list),list);
   });
   await check('From another house: another place answers, so nothing is kept and the page says so',async()=>{
     await page.evaluate(()=>localStorage.removeItem('wabi.join.name'));await paste(FAR);await page.getByText('“Far friends” is in your list already',{exact:false}).waitFor();await plainWords();await shot('19-far-same-name');

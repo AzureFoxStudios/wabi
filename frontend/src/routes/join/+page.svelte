@@ -183,6 +183,11 @@
 		const missing = wrong();
 		if (missing) return refuse(missing);
 		await run(skip ? 'skip' : 'join', async () => {
+			if (far && !made && !sameName) {
+				// The name may have come late, or be another one now. Nothing is sent before they have seen what it means.
+				await askForFace(server).then((shown) => { face = shown; }, () => {});
+				if (sameName) { header?.focus(); return; }
+			}
 			join ??= joiningWith({ server, token: invitation!.token });
 			let account = made ?? await (returning && far ? far.signIn(name.trim(), password) : join({ username: name.trim(), handle, password }, () => { crowded = true; })).catch((cause) => {
 				if (cause instanceof MadeBefore) ({ username: name, handle: picked, password } = cause.person);
@@ -275,8 +280,8 @@
 			{#if view === 'in'}<p>{$_('join_page.you_are_in', { values: { name: me } })}</p>
 			{:else if view === 'form' && face?.name}<p>{$_('join_page.invited_to')}</p>{/if}
 			<h1>{face?.name || (view === 'form' ? $_('join_page.invited') : remembered || (far ? $_('join_page.friends_place') : host))}</h1>
-			{#if view === 'form' && far && face?.name}
-				{#if sameName}<div class="w-notice new-place" role="status"><Icon name="alert" /><p class="w-notice__text">{$_('join_page.same_name', { values: { name: face.name } })}</p></div>
+			{#if view === 'form' && far}
+				{#if sameName && face}<div class="w-notice new-place" role="status"><Icon name="alert" /><p class="w-notice__text">{$_('join_page.same_name', { values: { name: face.name } })}</p></div>
 				{:else}<p class="new-place">{$_('join_page.new_place')}</p>{/if}
 			{/if}
 			{#if view === 'form' && !far && (server !== location.origin || !face?.name)}<p class="community-address">{host}</p>{/if}
