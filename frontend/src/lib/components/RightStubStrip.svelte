@@ -464,7 +464,9 @@
 		return $dockCanPin && inPinnedSet(panelId);
 	}
 
-	// Pinned, but stowed off screen until the stage has room for it again.
+	// Pinned, but stowed off screen until the stage has room for it again. Its stub looks like every
+	// other one: a mark of its own (a dashed frame once) only made people ask what it means. The
+	// tooltip says it in words.
 	function isStowed(panelId: string): boolean {
 		return !$dockCanPin && inPinnedSet(panelId);
 	}
@@ -522,7 +524,6 @@
 						class:active={isDisplayed(panel.id)}
 						class:peeked={isPeeked(panel.id)}
 						class:pinned={isPinned(panel.id)}
-						class:stowed={isStowed(panel.id)}
 						class:floating={isFloating(panel.id)}
 						class:dragging={dragId === panel.id}
 						class:drop-before={dragId && dropIndex === index && $layoutStore.stubStrip.indexOf(dragId) > index}

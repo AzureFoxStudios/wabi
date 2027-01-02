@@ -4,7 +4,7 @@
 		setSpoilerAllMessagesEnabled, type RevealAllSpoilersMinRole
 	} from '$lib/displayEnhancements';
 	import {
-		activeServerSpoilAll, activeServerUnspoilAll, serverHasSettings,
+		activeServerSpoilAll, activeServerUnspoilAll,
 		setServerSpoilAll, setServerUnspoilAll
 	} from '$lib/serverSettings';
 	import { getServerUrl } from '$lib/serverUrl';
@@ -16,7 +16,7 @@
 
 	// Reactive so switching servers updates the labels live.
 	$: activeServerUrl = getServerUrl();
-	$: activeServerHasSettings = serverHasSettings(activeServerUrl);
+	$: activeServerHasSettings = $activeServerSpoilAll || $activeServerUnspoilAll;
 	$: serverScopeMeta = `${activeServerUrl}${activeServerHasSettings ? ' · changed from the default' : ''}`;
 
 	$: spoilerAllMessagesEnabled = $displayEnhancementSettingsStore.spoilerAllMessagesEnabled;
