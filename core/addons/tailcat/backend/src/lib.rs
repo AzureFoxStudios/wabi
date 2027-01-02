@@ -99,6 +99,8 @@ const OWNER_RECHECK_MAX: Duration = Duration::from_secs(300);
 
 /// Start of the `lastError` text when key owners could not be checked.
 const UNCHECKED_OWNERS_PREFIX: &str = "Could not check the account for";
+/// Start of the `lastError` text when more devices are allowed than fit.
+const TOO_MANY_PREFIX: &str = "Private access has no room for";
 
 /// Whether the account holding a device key may use private access (owner's
 /// answer 13: registered members only). The server installs the check; the
@@ -131,9 +133,20 @@ pub struct AllowList {
     /// keys.json could not be read: `keys` holds only the owner's devices as
     /// last seen in it.
     pub keys_unreadable: bool,
+    /// Accepted devices there was no room for (`DEVICES_IN_ALL`), the newest ones.
+    pub left_out: BTreeSet<String>,
 }
 
 impl AllowList {
+    /// What is wrong with this list, for the admin status.
+    fn to_say(&self) -> Option<String> {
+        self.incomplete().or_else(|| {
+            let n = self.left_out.len();
+            let devices = if n == 1 { "device" } else { "devices" };
+            (n > 0).then(|| format!("{TOO_MANY_PREFIX} {n} {devices}: {DEVICES_IN_ALL} fit, and the newest ones wait outside. Forget or block some that nobody uses"))
+        })
+    }
+
     /// Something could not be read, so the list has to be worked out again
     /// later; the text says what, for the admin status.
     fn incomplete(&self) -> Option<String> {
@@ -178,8 +191,21 @@ struct Inner {
     binary_version_checked: bool,
     /// The `--allow` list the running listener was started with.
     running_allow: Option<String>,
+    /// The devices that list has no room for.
+    left_out: BTreeSet<String>,
     /// A re-check of unreadable key owners is scheduled (at most one).
     owner_recheck_active: bool,
+}
+
+impl Inner {
+    /// Says what is wrong with the list, or takes it back. Any other fault stays.
+    fn say_about(&mut self, allow: &AllowList) {
+        self.left_out = allow.left_out.clone();
+        let about_the_list = [UNCHECKED_OWNERS_PREFIX, KEYS_UNREADABLE, TOO_MANY_PREFIX];
+        if self.last_error.as_deref().is_none_or(|said| about_the_list.iter().any(|one| said.starts_with(one))) {
+            self.last_error = allow.to_say();
+        }
+    }
 }
 
 pub struct TailcatManager {
@@ -381,7 +407,10 @@ impl TailcatManager {
     /// Process shutdown, not a persisted user setting change. Stop the monitor
     /// and its owned child without disabling private access on the next launch.
     pub async fn shutdown(&self) {
-        self.stop_forwarder().await;
+        // Nobody comes in any more, but the port is let go only after the program has ended.
+        if let Some((stop, _)) = &*self.forwarder.lock().await {
+            let _ = stop.send(true);
+        }
         // Cut off without a word, the members' apps only notice after half a minute.
         if self.inner.read().await.running {
             tokio::time::sleep(GOODBYE).await;
@@ -394,7 +423,6 @@ impl TailcatManager {
                 let _ = tokio::time::timeout_at(until, keeper).await;
             }
         }
-        // A listener that was just starting may have asked for it once more.
         self.stop_forwarder().await;
     }
 
@@ -425,6 +453,7 @@ impl TailcatManager {
     async fn stop_forwarder(&self) {
         if let Some((stop, mut task)) = self.forwarder.lock().await.take() {
             let _ = stop.send(true);
+            drop(stop);
             if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
                 .await
                 .is_err()
@@ -435,15 +464,26 @@ impl TailcatManager {
     }
 
     async fn replace_forwarder(
-        &self,
+        self: &Arc<Self>,
         listeners: Option<Vec<tokio::net::TcpListener>>,
     ) -> anyhow::Result<()> {
         let listeners = match listeners {
             Some(listeners) => listeners,
             None => forwarder::on_this_computer(self.pipe_port()).await?,
         };
-        self.stop_forwarder().await;
-        *self.forwarder.lock().await = Some(self.forward(listeners));
+        let before = self.forwarder.lock().await.replace(self.forward(listeners));
+        if let Some((stop, _)) = before {
+            let _ = stop.send(true);
+            // The program that runs now hands over to that port until it has ended.
+            let generation = self.inner.read().await.listener_generation;
+            let manager = self.clone();
+            tokio::spawn(async move {
+                while manager.listens_as(generation).await {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                drop(stop);
+            });
+        }
         Ok(())
     }
 
@@ -805,7 +845,8 @@ impl TailcatManager {
             inner.running = true;
             inner.started_at = Some(started);
             // Owners whose account could not be read are left off; say so.
-            inner.last_error = allow.incomplete();
+            inner.last_error = allow.to_say();
+            inner.left_out = allow.left_out.clone();
             inner.address = None;
             inner.running_allow = Some(allow.keys.clone());
             if allow.incomplete().is_some() {
@@ -1043,7 +1084,7 @@ impl TailcatManager {
     /// Connection info for a member: the address blob iff the pipe is
     /// enabled AND that member has at least one registered key. While the running
     /// listener does not know one of their devices yet, there is no address: dialled
-    /// now it would turn that device away.
+    /// now it would turn that device away. One there is no room for holds up no other.
     /// The account check runs first, before the state lock is taken; only an
     /// accepted owner gets the address.
     pub async fn address_for(&self, user_id: i64) -> Option<String> {
@@ -1060,6 +1101,7 @@ impl TailcatManager {
             .iter()
             .filter(|k| k.user_id == user_id && k.allowed)
             .filter(|k| !keys.iter().any(|other| !other.allowed && same(other, k)))
+            .filter(|k| !inner.left_out.contains(&canonical_key(&k.public_key)))
             .peekable();
         mine.peek()?;
         let running: BTreeSet<&str> = inner.running_allow.as_deref().unwrap_or_default().split(',').collect();
@@ -1213,10 +1255,10 @@ impl TailcatManager {
         if !changed {
             // Something could not be read and nothing restarts now: for a ban
             // just lifted, that person's devices would otherwise stay off.
-            if let Some(reason) = allow.incomplete() {
-                let mut inner = self.inner.write().await;
-                if inner.running {
-                    inner.last_error.get_or_insert(reason);
+            let mut inner = self.inner.write().await;
+            if inner.running {
+                inner.say_about(&allow);
+                if allow.incomplete().is_some() {
                     self.schedule_owner_recheck(&mut inner);
                 }
             }
@@ -1277,17 +1319,9 @@ impl TailcatManager {
                 m.rebounce.notify_one();
             }
             if allow.incomplete().is_none() {
-                // A restart sets lastError afresh; otherwise clear only the
-                // failed-check message, never an unrelated error.
-                if !changed
-                    && inner
-                        .last_error
-                        .as_deref()
-                        .is_some_and(|e| {
-                            e.starts_with(UNCHECKED_OWNERS_PREFIX) || e.starts_with(KEYS_UNREADABLE)
-                        })
-                {
-                    inner.last_error = None;
+                // A restart sets lastError afresh.
+                if !changed {
+                    inner.say_about(&allow);
                 }
                 inner.owner_recheck_active = false;
                 return;
@@ -1328,16 +1362,34 @@ impl TailcatManager {
                 verdicts.insert(key.user_id, verdict);
             }
         }
-        let mut unchecked_keys = 0;
+        let (mut unchecked_keys, mut left_out) = (0, BTreeSet::new());
         let mut allowed = BTreeSet::new();
-        for key in keys.iter().filter(|k| k.allowed) {
+        let mut waiting: Vec<_> = keys.iter().filter(|k| k.allowed).collect();
+        // There can be too many: blocked ones took no room and were allowed again. A list
+        // that is too long for the command line would shut out everybody. So whoever was
+        // here first stays, and the server's owner comes before all.
+        if waiting.len() > DEVICES_IN_ALL {
+            if let Some(is_owner) = self.server_owner_check.get() {
+                let mut owners = BTreeSet::new();
+                for &user_id in verdicts.keys() {
+                    if is_owner(user_id).await {
+                        owners.insert(user_id);
+                    }
+                }
+                waiting.sort_by_key(|k| !owners.contains(&k.user_id));
+            }
+        }
+        for key in waiting {
             let canonical = canonical_key(&key.public_key);
             if blocked.contains(&canonical) {
                 continue;
             }
             match verdicts.get(&key.user_id) {
-                Some(KeyOwnerVerdict::Accepted) => {
+                Some(KeyOwnerVerdict::Accepted) if allowed.len() < DEVICES_IN_ALL || allowed.contains(&canonical) => {
                     allowed.insert(canonical);
+                }
+                Some(KeyOwnerVerdict::Accepted) => {
+                    left_out.insert(canonical);
                 }
                 Some(KeyOwnerVerdict::Unknown(_)) => unchecked_keys += 1,
                 _ => {}
@@ -1347,6 +1399,7 @@ impl TailcatManager {
             keys: allowed.into_iter().collect::<Vec<_>>().join(","),
             unchecked_keys,
             keys_unreadable,
+            left_out,
         }
     }
 
@@ -1506,6 +1559,7 @@ mod lifecycle_tests {
                 keys: format!("nodekey:{a},nodekey:{}", b.to_ascii_lowercase()),
                 unchecked_keys: 0,
                 keys_unreadable: false,
+                left_out: BTreeSet::new(),
             }
         );
         assert_eq!(manager.key_owner_access(-1).await, "member");
@@ -1555,6 +1609,48 @@ mod lifecycle_tests {
         manager.shutdown().await;
         let (closed, whole) = (closed.await.unwrap(), began.elapsed());
         assert!(whole >= closed + GOODBYE / 2, "closed after {closed:?}, over after {whole:?}");
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn runs(program: &str) -> bool {
+        // SAFETY: asks only.
+        unsafe { libc::kill(program.trim().parse().unwrap(), 0) == 0 }
+    }
+
+    /// The program hands over to this port for as long as it runs.
+    #[cfg(unix)]
+    pub(crate) async fn holds_the_port_until_it_ends(program: &str, port: u16) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while runs(program) {
+            let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err();
+            assert!(taken || !runs(program), "the port was free and the program still ran");
+            assert!(std::time::Instant::now() < until, "the program goes on");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_members_port_is_kept_until_the_program_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = || std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let port = free();
+        let script = "#!/bin/sh\necho $$ > \"$0.ran\"\nprintf tcHERE > \"$TAILCAT_ADDR_FILE\"\nexec sleep 60\n";
+        let manager = with_one_device(dir.path(), script, port);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 3, |status| status.address.is_some()).await;
+        let program = || std::fs::read_to_string(dir.path().join("listener.sh.ran")).unwrap();
+        let (first, next) = (program(), free());
+        assert!(runs(&first));
+        // Another port, chosen in Admin.
+        let (changed, ()) = tokio::join!(manager.set_pipe_port(next, 7), holds_the_port_until_it_ends(&first, port));
+        changed.unwrap();
+        comes_true(&manager, 3, |status| status.address.is_some()).await;
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("the old one is free");
+        let (program, port) = (program(), next);
+        // A server that stops.
+        tokio::join!(manager.shutdown(), holds_the_port_until_it_ends(&program, port));
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("free again");
     }
 
     /// Private access switched on with one device, and a stand-in for the program that
@@ -1685,6 +1781,49 @@ mod lifecycle_tests {
         most[5].allowed = false;
         manager.store.save_keys(&most).unwrap();
         manager.register_key(100, nth(99_999), None).await.expect("one of them is blocked");
+    }
+
+    /// Blocked ones take no room, so later there can be more than fit.
+    #[tokio::test]
+    async fn devices_that_are_allowed_again_never_make_the_list_too_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        manager.set_server_owner_check(Arc::new(|id| Box::pin(async move { id == 7 })));
+        let nth = |n: usize| format!("{n:064x}");
+        // The owner's computer is the newest of all.
+        let mut all: Vec<_> = (0..DEVICES_IN_ALL + 1).map(|n| key(&n.to_string(), n as i64 + 100, &nth(n), true)).collect();
+        all.push(key("owner", 7, &nth(99_999), true));
+        manager.store.save_keys(&all).unwrap();
+        let list = manager.allow_list().await;
+        let has = |n: usize| list.keys.contains(&nth(n));
+        assert_eq!((list.keys.split(',').count(), list.left_out.len()), (DEVICES_IN_ALL, 2));
+        assert!(has(0) && has(DEVICES_IN_ALL - 2) && has(99_999));
+        assert!(!has(DEVICES_IN_ALL - 1) && !has(DEVICES_IN_ALL));
+        let said = list.to_say().unwrap();
+        assert!(said.starts_with("Private access has no room for 2 devices"), "{said}");
+        assert!(list.incomplete().is_none(), "nothing to ask again");
+
+        // It is said without a restart, goes away again, and hides no other fault.
+        let mut inner = Inner::default();
+        inner.say_about(&list);
+        assert_eq!(inner.last_error, Some(said));
+        inner.say_about(&AllowList::default());
+        assert_eq!(inner.last_error, None);
+        inner.last_error = Some("something else".into());
+        inner.say_about(&list);
+        assert_eq!(inner.last_error.as_deref(), Some("something else"));
+
+        // Somebody has one computer on the list and one that waits outside.
+        all[DEVICES_IN_ALL].user_id = 100;
+        manager.store.save_keys(&all).unwrap();
+        {
+            let mut inner = manager.inner.write().await;
+            (inner.wanted, inner.address) = (true, Some("tcHERE".into()));
+            inner.running_allow = Some(list.keys.clone());
+            inner.say_about(&list);
+        }
+        assert_eq!(manager.address_for(100).await.as_deref(), Some("tcHERE"), "the first one still gets in");
+        assert_eq!(manager.address_for(DEVICES_IN_ALL as i64 + 99).await, None, "their only one waits");
     }
 
     #[cfg(unix)]

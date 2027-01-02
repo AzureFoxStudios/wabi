@@ -124,7 +124,19 @@ async fn next_caller(listeners: &[TcpListener]) -> std::io::Result<(tokio::net::
     .await
 }
 
-/// Run the forwarder until the shutdown watch fires.
+/// Closes whatever comes, until `shutdown` is dropped.
+async fn turn_away(listeners: &[TcpListener], mut shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
+    loop {
+        tokio::select! {
+            told = shutdown.changed() => if told.is_err() { return Ok(()) },
+            caller = next_caller(listeners) => if caller.is_err() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            },
+        }
+    }
+}
+
+/// Run the forwarder until the shutdown watch fires and is dropped (`run_gated`).
 pub async fn run(
     listen: SocketAddr,
     target: SocketAddr,
@@ -146,6 +158,10 @@ pub async fn run_listener(
 
 /// `run_listener`, for a door that lets only some requests through. `hang_up`
 /// ends every connection that is open and goes on taking new ones.
+///
+/// `shutdown` has two steps. With `true` every connection ends and every new one is
+/// closed at once, but the port stays taken; it is let go when the sender is dropped.
+/// The program hands over to this port for as long as it runs, so it has to end in between.
 pub async fn run_gated(
     listeners: Vec<TcpListener>,
     target: SocketAddr,
@@ -163,9 +179,13 @@ pub async fn run_gated(
     let (mut end, mut ended) = watch::channel(false);
     loop {
         tokio::select! {
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
+            told = shutdown.changed() => {
+                if told.is_err() {
                     return Ok(());
+                }
+                if *shutdown.borrow() {
+                    let _ = end.send(true);
+                    return turn_away(&listeners, shutdown).await;
                 }
             }
             _ = hang_up.notified() => {
@@ -416,6 +436,33 @@ mod tests {
         }
     }
 
+    /// The program behind it may still run for a moment, and nobody else gets what it brings.
+    #[tokio::test]
+    async fn told_to_stop_it_turns_everybody_away_and_keeps_the_port_until_it_is_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = watch::channel(false);
+        let forwarder = tokio::spawn(run_gated(vec![listener], target, "token".into(), None, Arc::default(), stopped));
+        let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+        open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await.unwrap();
+        let mut answer = [0u8; 12];
+        open.read_exact(&mut answer).await.unwrap();
+        stop.send(true).unwrap();
+        for mut caller in [open, tokio::net::TcpStream::connect(address).await.unwrap()] {
+            let _ = caller.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await;
+            let mut rest = Vec::new();
+            let end = tokio::time::timeout(std::time::Duration::from_secs(5), caller.read_to_end(&mut rest));
+            end.await.expect("the connection stayed open").ok();
+            assert!(!String::from_utf8_lossy(&rest).contains("HTTP/1.1"), "nothing is answered any more");
+        }
+        assert!(TcpListener::bind(address).await.is_err(), "the port stays taken");
+        drop(stop);
+        tokio::time::timeout(std::time::Duration::from_secs(5), forwarder).await.unwrap().unwrap().unwrap();
+        TcpListener::bind(address).await.expect("the port is free");
+    }
+
     /// `localhost` is tried at `::1` first, so that one has to be this forwarder's too.
     #[tokio::test]
     async fn both_own_addresses_lead_to_this_server_or_the_port_is_refused() {
@@ -497,7 +544,7 @@ mod tests {
             "path must be preserved, got: {text}"
         );
 
-        tx.send(true).unwrap();
+        drop(tx);
         let _ = fwd.await;
     }
 }

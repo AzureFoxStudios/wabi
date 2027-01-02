@@ -717,7 +717,6 @@ impl AppState {
         let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
         let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
-        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, invite_door.clone(), node_registry.clone(), bot_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -839,6 +838,7 @@ impl AppState {
             config.port,
             std::path::Path::new(config.data_dir.as_str()),
         );
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, invite_door.clone(), node_registry.clone(), bot_registry.clone(), tailcat.clone()));
         // Owner's answer 13: only registered members' device keys reach the
         // private-access listener, including keys registered before the rule.
         // Owner's answer P1 (a): a member banned from the server or switched
