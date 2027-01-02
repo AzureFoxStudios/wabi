@@ -39,7 +39,7 @@ sha2 = "0.10"
 notify = "8.2"
 anyhow = "1"
 base64 = "0.22"
-keyring-core = "=1.0.0"
+keyring-core = "=1.1.1"
 
 # Tailcat private access (tunnel + local forwarder for the webview)
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "process", "time", "sync", "fs"] }
@@ -63,7 +63,7 @@ gtk = "0.18"
 wabi-voice = { path = "../crates/wabi-voice" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "=1.0.2", features = ["keychain"] }
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", features = ["protected"] }
