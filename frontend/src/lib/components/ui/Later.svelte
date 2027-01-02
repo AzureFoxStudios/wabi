@@ -1,7 +1,7 @@
 <!--
 	A piece of a page that comes on demand (src/lib/laterPart.ts):
 
-	  const calendar = laterPart(() => import('./ProjectCalendar.svelte'), import.meta.url);
+	  const calendar = laterPart(…);
 
 	  <Later part={calendar}>{#snippet children(ProjectCalendar)}<ProjectCalendar {channelId} />{/snippet}</Later>
 
