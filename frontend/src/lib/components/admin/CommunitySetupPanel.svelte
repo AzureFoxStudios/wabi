@@ -8,7 +8,8 @@
 	import { get } from 'svelte/store';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, listedRoleNames, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
-	import { blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
+	import { accessRoles, blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
+	import SetupAccessPicker from './SetupAccessPicker.svelte';
 	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, sameTemplate, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
 	import { confirmAction } from '$lib/confirm';
 	import { copyToClipboard } from '$lib/shareToChannel';
@@ -172,18 +173,17 @@
 		}
 		return { ...plan, rooms: plan.rooms.filter((room) => !gone.has(room.key)) };
 	});
-	const setAccess = (key: string, value: string) => change((plan) => ({
+	const setAccess = (key: string, access: Access | undefined) => change((plan) => ({
 		...plan,
 		rooms: plan.rooms.map((room) => {
 			if (room.key !== key) return room;
 			const { access: _old, ...rest } = room;
-			if (value === 'folder') return rest;
-			const access: Access = value.startsWith('role:') ? { who: 'role', role: value.slice(5) } : ({ who: value } as Access);
-			return { ...rest, access };
+			return access ? { ...rest, access } : rest;
 		})
 	}));
-	const accessValue = (access: Access | undefined) => (!access ? 'folder' : access.who === 'role' ? `role:${access.role}` : access.who);
 	const inPlan = $derived(new Map((blueprint?.rooms ?? []).map((room) => [room.key, room])));
+	const roleNames = $derived(new Map((blueprint?.roles ?? []).map((role) => [role.key, role.name])));
+	const orNames = (keys: string[]) => keys.map((key) => roleNames.get(key) || key).reduce((first, second) => $_('community_setup.or', { values: { first, second } }), '');
 	/** In the order the server showed; a room that was left out since is gone here too. */
 	const rows = $derived((shown?.rooms ?? []).filter((room) => inPlan.has(room.key)));
 
@@ -308,11 +308,10 @@
 					{@const planned = inPlan.get(room.key)}
 					<div class="row" role="row" style:--depth={room.depth}>
 						<span role="cell" class="what"><small>{$_(`community_setup.kind_${room.kind}`)}</small><input class="w-field" maxlength="80" aria-label={$_('community_setup.room_name')} value={planned?.name} onchange={(event) => rename(room.key, event.currentTarget.value)} /></span>
-						<span role="cell"><select class="w-field" aria-label={$_('community_setup.who_opens', { values: { name: room.name } })} value={accessValue(planned?.access)} onchange={(event) => setAccess(room.key, event.currentTarget.value)}>
-							{#if room.parent}<option value="folder">{$_('community_setup.as_folder')}{#if room.inherited && !stale} ({room.roleName ?? $_(`community_setup.who_${room.access.who}`)}){/if}</option>{/if}
-							{#each ['everyone', 'members', 'moderators', 'admins'] as who (who)}<option value={who}>{$_(`community_setup.who_${who}`)}</option>{/each}
-							{#each blueprint.roles as role (role.key)}<option value={`role:${role.key}`}>{$_('community_setup.who_role', { values: { name: role.name } })}</option>{/each}
-						</select></span>
+						<span role="cell">
+							<SetupAccessPicker access={planned?.access} roles={blueprint.roles} inFolder={!!room.parent} label={$_('community_setup.who_opens', { values: { name: room.name } })} onchange={(access) => setAccess(room.key, access)} />
+							{#if room.inherited && !planned?.access && !stale}<small>{orNames(accessRoles(room.access)) || room.roleName || $_(`community_setup.who_${room.access.who}`)}</small>{/if}
+						</span>
 						<span role="cell"><button type="button" class="w-btn w-btn--quiet" onclick={() => leaveOut(room.key)} aria-label={$_('community_setup.leave_out', { values: { name: room.name } })}>{$_('community_setup.remove')}</button></span>
 					</div>
 				{/each}
@@ -352,7 +351,7 @@
 	.refused ul, .warnings { margin: 0; padding-left: 20px; font: var(--w-t-small); }
 	.warnings { color: var(--w-text); }
 	.table { max-height: 60vh; overflow: auto; border-top: var(--w-bw) solid var(--w-line); }
-	.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 240px) auto; gap: 8px; align-items: center; padding: 6px 0 6px calc(var(--depth) * 20px); border-bottom: var(--w-bw) solid var(--w-line); }
+	.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px) auto; gap: 8px; align-items: start; padding: 6px 0 6px calc(var(--depth) * 20px); border-bottom: var(--w-bw) solid var(--w-line); }
 	.what { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: center; }
 	@media (max-width: 650px) {
 		.room, .row, .pair { grid-template-columns: minmax(0, 1fr); }

@@ -53,7 +53,13 @@ try {
 	const look = async (text) => { await link.fill(text); await button('Show me what it makes').click(); };
 	const told = (text) => panel.getByRole('alert').getByText(text, { exact: false }).waitFor();
 	/** Who opens a room, as the plan shows it now. */
-	const opens = (name) => panel.getByLabel(`Who can open ${name}`, { exact: true }).evaluate((select) => select.selectedOptions[0].textContent.trim());
+	const opens = async (name) => {
+		const group = panel.getByRole('group', { name: `Who can open ${name}`, exact: true });
+		const chips = await group.locator('.pick-chip__name').allTextContents();
+		if (chips.length > 1) return chips.join(' or ');
+		if (chips.length === 1) return chips[0];
+		return ((await group.locator('.pick__all').textContent()) ?? '').trim();
+	};
 	const step = async (name, run) => { await run(); console.log(`ok    ${name}`); };
 	/** The server was asked again and answered. */
 	const again = async (act) => { await Promise.all([page.waitForResponse((answer) => answer.url().endsWith('/community-setup/preview') && answer.ok()), act()]); await panel.locator('.row').first().waitFor(); };
@@ -87,11 +93,12 @@ try {
 		for (const name of ['authorization', 'cookie', 'referer']) assert.equal(asked[0].headers[name], undefined, name);
 		assert.equal(await panel.locator('.row').count(), 14);
 		assert.equal(await opens('say-hello'), 'Members');
-		assert.equal(await opens('general'), 'Role: Member');
-		assert.match(await opens('plans'), /moderator/i);
+		assert.equal(await opens('general'), 'Member');
+		assert.equal(await opens('plans'), 'Member or Builder');
+		await panel.getByText('Member or Builder: one of these is enough', { exact: false }).waitFor();
 		assert.match(await opens('tools'), /Builder/);
 		assert.match(await opens('keys'), /admin/i);
-		await panel.getByText('plans (Member, Builder)', { exact: false }).waitFor();
+		assert.equal(await panel.getByText('Several roles could see these', { exact: false }).count(), 0);
 		await picture('2-plan');
 	});
 
@@ -103,6 +110,7 @@ try {
 		// The same link again is the same plan, with what was changed in it.
 		await again(() => button('Show me what it makes').click());
 		assert.equal(await opens('hello'), 'Members');
+		assert.equal(await opens('plans'), 'Member or Builder');
 		assert.equal(await panel.locator('.row').count(), 13);
 	});
 
