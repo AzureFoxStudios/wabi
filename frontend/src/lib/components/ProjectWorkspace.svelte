@@ -41,6 +41,8 @@
 	import Tooltip from './ui/Tooltip.svelte';
 	import UnfinishedLine from './ui/UnfinishedLine.svelte';
 	import Later from './ui/Later.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
 	let { discussionActive = false, discussionAvailable = false, onDiscussionChange = () => {} }: {
 		discussionActive?: boolean;
 		discussionAvailable?: boolean;
@@ -345,7 +347,13 @@
 			</div>
 		</div>
 		{#if searchRoom === selected.id}
-			<Later part={later.search}>{#snippet children(ProjectSearch)}
+			{#snippet searchWaits(again: (() => void) | undefined)}
+				<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} onClose={closeSearch}>
+					{#if again}<Notice title={$_('ppage.load_failed')} onretry={again} retryLabel={$_('common.retry')} />
+					{:else}<LoadLine label={$_('common.loading')} />{/if}
+				</BaseModal>
+			{/snippet}
+			<Later part={later.search} waiting={searchWaits}>{#snippet children(ProjectSearch)}
 			<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} initialFocus="input[type=search]" onClose={closeSearch}>
 				<ProjectSearch channelId={selected.id} bind:filters={searchFilters} onNavigate={() => searchRoom = null} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 			</BaseModal>

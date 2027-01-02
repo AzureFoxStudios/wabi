@@ -99,12 +99,18 @@ try {
 	await retry.waitFor({ state: 'detached' });
 	ok('a page that got lost comes with the button');
 
+	line = 'slow';
+	await page.getByRole('button', { name: 'Search project' }).click();
+	await page.getByRole('dialog').locator('[role="progressbar"]').waitFor();
+	await page.keyboard.press('Escape');
+	await page.getByRole('dialog').waitFor({ state: 'detached' });
+	goOn();
 	await page.getByRole('button', { name: 'Search project' }).click();
 	await page.getByRole('dialog').locator('input[type="search"]').waitFor();
 	await page.waitForFunction(() => document.activeElement?.matches('[role="dialog"] input[type="search"]'));
 	await page.keyboard.press('Escape');
 	await page.getByRole('dialog').waitFor({ state: 'detached' });
-	ok('the search opens with the cursor in its field');
+	ok('the search can be closed while it is on its way, and opens with the cursor in its field');
 
 	// Seen once, a page is there at once, whatever the line does.
 	await tabs.getByRole('button', { name: 'Board', exact: true }).click();
