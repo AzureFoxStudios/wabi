@@ -36,7 +36,9 @@ strange="$(comm -23 <(printf '%s\n' "${parts[@]##*/libgst}" | sed 's/\.so$//' | 
 if [ -n "$strange" ]; then echo "In the file, but not on the list of parts.sh: $strange"; wrong=1; fi
 # What is missing in the file is taken from this machine here. On somebody else's it may be another one, or none.
 # These libraries are on every Linux computer with a screen, and an AppImage leaves them out for that reason.
-everywhere='ld-linux.*|libc|libm|libdl|librt|libpthread|libgcc_s|libstdc\+\+|libz|libasound|libdrm|libgbm|libGL|libEGL|libX11|libX11-xcb|libxcb|libfontconfig|libfreetype|libgpg-error'
+# The last two have to fit the computer's own graphics driver and sound server, so the bundler never packs them:
+# https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist
+everywhere='ld-linux.*|libc|libm|libdl|librt|libpthread|libgcc_s|libstdc\+\+|libz|libasound|libdrm|libgbm|libGL|libEGL|libX11|libX11-xcb|libxcb|libfontconfig|libfreetype|libgpg-error|libwayland-client|libpipewire-0\.3'
 declare -A seen
 absent=()
 follow() { # follow FILE...: what these need, and what that needs in turn
