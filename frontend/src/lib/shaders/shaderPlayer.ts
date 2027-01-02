@@ -15,8 +15,9 @@ import type { KnobValues } from './shaderFile';
 const WIDTHS = [96, 240, 480, 720, 960, 1280, 1920];
 /** A frame may take this long before a bigger size is tried, and no longer than the second before it goes back to a smaller one. */
 const EASY = 24, HARD = 55;
-/** At the smallest size a frame that takes this long is too much, and one that never comes is given up after the second. */
-const TOO_MUCH = 260, GIVEN_UP = 3000;
+/** At the smallest size frames that take this long are too much, once they did for a while: the computer may have been busy
+ * with something else. One that never comes is given up after the last of these. */
+const TOO_MUCH = 260, FOR_A_WHILE = 5000, GIVEN_UP = 3000;
 /** Making the program takes this long at most. */
 const MAKING = 12000;
 
@@ -46,16 +47,19 @@ export class ShaderPlayer {
 	private values: KnobValues = {};
 	private corners = 0;
 	private step = 0;
+	/** Since when even the smallest size is too much. */
+	private slowSince = 0;
 	private paces: number[] = [];
 	private skip = 1;
-	/** Sizes that were too much, and how often. */
-	private fell = new Map<number, number>();
+	/** Sizes that were too much: how often, and when they may be tried again. It can have been the page that was busy. */
+	private fell = new Map<number, { times: number; until: number }>();
 	private fence: WebGLSync | null = null;
 	private sent = 0;
 	private clock = 0;
 	private last = 0;
 	private frame = 0;
 	private timer = 0;
+	private again = 0;
 	private moving = false;
 	private wanted = false;
 	private shown = false;
@@ -183,7 +187,7 @@ export class ShaderPlayer {
 	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
 	pause() { this.moving = false; }
 
-	private redraw() { this.wanted = true; this.next(); }
+	private redraw() { if (this.over) return; this.wanted = true; this.next(); }
 
 	private put(name: string, type: string, value: number[], length?: number) {
 		const gl = this.gl!, at = this.place(length === undefined ? name : `${name}[0]`), size = sizeOf(type);
@@ -284,10 +288,28 @@ export class ShaderPlayer {
 		if (this.paces.length < 3) { this.wanted ||= WIDTHS[this.step] < this.most(); return; }
 		const middle = [...this.paces].sort((a, b) => a - b)[this.paces.length >> 1];
 		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.wanted = true; };
-		if (middle > HARD) { if (this.step > 0) { this.fell.set(this.step, (this.fell.get(this.step) ?? 0) + 1); step(-1); } else if (middle > TOO_MUCH) this.end({ why: 'heavy' }); return; }
+		if (middle <= TOO_MUCH) this.slowSince = 0;
+		// A picture that stands still may take its time: it is drawn once, and never gets coarser again.
+		const easy = this.moving ? EASY : TOO_MUCH / 3;
+		if (this.moving && middle > HARD) {
+			if (this.step > 0) {
+				const times = (this.fell.get(this.step)?.times ?? 0) + 1;
+				this.fell.set(this.step, { times, until: performance.now() + 1000 * 4 ** times });
+				step(-1);
+			} else if (middle > TOO_MUCH) {
+				this.slowSince ||= performance.now();
+				if (performance.now() - this.slowSince > FOR_A_WHILE) this.end({ why: 'heavy' });
+				else this.wanted = true;
+			}
+			return;
+		}
 		const bigger = WIDTHS[this.step + 1];
-		// What a frame takes is mostly waiting when it is small, so the next size is tried and not worked out. It may be too much twice.
-		if (bigger && WIDTHS[this.step] < this.most() && middle < EASY && (this.fell.get(this.step + 1) ?? 0) < 2) step(1);
+		// What a frame takes is mostly waiting when it is small, so the next size is tried and not worked out.
+		if (!bigger || WIDTHS[this.step] >= this.most() || middle >= easy) return;
+		const wait = (this.fell.get(this.step + 1)?.until ?? 0) - performance.now();
+		if (wait <= 0) return step(1);
+		// Nothing asks for another frame while it stands still, and it should not stay a coarse one.
+		if (!this.moving) { clearTimeout(this.again); this.again = window.setTimeout(() => this.redraw(), wait + 20); }
 	}
 
 	/** The last frame as a plain picture, for when the card is let go. */
@@ -320,6 +342,7 @@ export class ShaderPlayer {
 		this.over = true;
 		this.moving = false;
 		clearTimeout(this.timer);
+		clearTimeout(this.again);
 		if (playing === this) playing = null;
 		this.canvas.removeEventListener('webglcontextlost', this.lost);
 		this.gl?.getExtension('WEBGL_lose_context')?.loseContext();

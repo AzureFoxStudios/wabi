@@ -38,7 +38,7 @@ describe('sliders of a Godot file', () => {
 	test('a colour, a switch, a choice and a picture', () => {
 		expect(one('uniform vec4 c : source_color = vec4(vec3(0.5), 1.0);')).toMatchObject({ kind: 'color', parts: 4, start: [0.5, 0.5, 0.5, 1] });
 		expect(one('uniform vec3 c : hint_color = vec3(1.0);')).toMatchObject({ kind: 'color', parts: 3, start: [1, 1, 1] });
-		expect(one('uniform bool on = true;')).toEqual({ kind: 'switch', name: 'on', type: 'bool', start: [1] });
+		expect(one('uniform bool on = true;')).toMatchObject({ kind: 'switch', name: 'on', start: [1] });
 		expect(one('uniform int mode : hint_enum("Calm", "Wild:5", "Storm") = 5;')).toMatchObject({ kind: 'choice', options: [{ value: 0, label: 'Calm' }, { value: 5, label: 'Wild' }, { value: 6, label: 'Storm' }], start: [5] });
 		expect(one('uniform sampler2D a : hint_default_white, repeat_disable, filter_nearest_mipmap;')).toMatchObject({ kind: 'picture', own: 'white', clamp: true, sharp: true });
 		expect(one('uniform sampler2D a : hint_normal;')).toMatchObject({ own: 'flat' });

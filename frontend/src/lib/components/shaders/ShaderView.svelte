@@ -175,7 +175,7 @@
 
 <div class="shader" class:shader--big={big} class:shader--plain={!open.length} style="--shape: {shape}">
 	<!-- svelte-ignore a11y_no_static_element_interactions (the pointer moves what is drawn; everything that does something is a button below) -->
-	<div class="stage" bind:this={box} data-shader-stage={stage}
+	<div class="stage" class:stage--failed={stage === 'failed'} bind:this={box} data-shader-stage={stage}
 		onpointermove={(event) => point(event, event.buttons > 0)} onpointerdown={(event) => point(event, event.button === 0)} onpointerup={(event) => point(event, false)}>
 		{#key run}<canvas bind:this={canvas} class:waiting={stage !== 'on'} aria-label={name}></canvas>{/key}
 		{#if still}{#key still}<div class="still" use:keep={still}></div>{/key}{/if}
@@ -195,7 +195,7 @@
 	<div class="side">
 		<div class="acts">
 			{#if stage === 'on'}<button type="button" class="w-ibtn" onclick={press} aria-label={$_(moving ? 'shader.pause' : 'shader.play')} title={$_(moving ? 'shader.pause' : 'shader.play')}><Icon name={moving ? 'pause' : 'play'} /></button>{/if}
-			{#if open.length}
+			{#if open.length && stage !== 'failed'}
 				<button type="button" class="w-ibtn" disabled={!turned} onclick={back} aria-label={$_('shader.back')} title={$_('shader.back')}><Icon name="undo" /></button>
 				<button type="button" class="w-ibtn" onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
 			{/if}
@@ -223,6 +223,9 @@
 <style>
 	.shader { display: grid; gap: 10px; width: 100%; max-width: 480px; min-width: 0; color: var(--w-text); }
 	.stage { position: relative; display: grid; place-items: center; overflow: hidden; width: 100%; max-height: 420px; aspect-ratio: var(--shape); margin-inline: auto; border-radius: var(--radius-md); background: var(--w-sink); touch-action: pan-y; }
+	/* Words need less room than a picture. */
+	.stage--failed { min-height: 130px; aspect-ratio: auto; }
+	.stage--failed canvas { display: none; }
 	canvas { display: block; width: 100%; height: 100%; object-fit: contain; color: var(--w-accent); }
 	canvas.waiting { visibility: hidden; }
 	.still { position: absolute; inset: 0; opacity: 0.6; }
