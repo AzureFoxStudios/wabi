@@ -94,7 +94,7 @@ impl Default for PaymentAccessPolicy {
     }
 }
 
-/// API alias of the wabidb payment projection record (Phase 1: event-sourced).
+/// API alias of the wabidb payment projection record.
 pub type PaymentAccountLink = PaymentAccountLinkRecord;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -128,7 +128,7 @@ impl Default for PaymentDonationConfig {
     }
 }
 
-/// API alias of the wabidb payment projection record (Phase 1: event-sourced).
+/// API alias of the wabidb payment projection record.
 pub type PaymentUserBlock = PaymentUserBlockRecord;
 
 #[derive(Debug, Deserialize)]
@@ -300,8 +300,6 @@ pub async fn upsert_account_link(
     state: &AppState,
     link: &PaymentAccountLink,
 ) -> anyhow::Result<()> {
-    // Phase 1: account links are persisted as `payment_account_link_upserted`
-    // events and replayed into the projection on restart.
     state.wdb.upsert_payment_account_link(link).await?;
     Ok(())
 }

@@ -51,6 +51,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
+# How SQLite is built.
+COPY .cargo ./.cargo
 COPY crates ./crates
 COPY core ./core
 

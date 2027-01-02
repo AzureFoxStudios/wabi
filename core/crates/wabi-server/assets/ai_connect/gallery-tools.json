@@ -35,7 +35,7 @@
   },
   {
     "name": "publish_gallery_file",
-    "description": "Step 2 for a Gallery room or the Gallery tab of a project (kind planning or lore): show a file of prepare_file there, once all its bytes were sent. A Gallery takes pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, glsl, frag, fs), PDF, Markdown and text files. With spoiler true it stays covered until somebody clicks it. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
+    "description": "Step 2 for a Gallery room or the Gallery tab of a project (kind planning or lore): show a file of prepare_file there, once all its bytes were sent. A Gallery takes pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, tres, glsl, frag, fs), PDF, Markdown and text files. With spoiler true it stays covered until somebody clicks it. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
     "inputSchema": {
       "type": "object",
       "properties": {

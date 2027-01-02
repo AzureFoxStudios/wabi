@@ -81,10 +81,9 @@ try {
 		assert.equal(await fire.getByRole('slider').count(), 0);
 		await picture(page, 'waits');
 	});
-	await step('one press plays it, and it grows to the size it has on the page', async () => {
+	await step('one press plays it', async () => {
 		await play(fire);
 		assert.ok(await moves(page, fire), 'it moves');
-		await page.waitForFunction(() => document.querySelector('.shader canvas').width > 300);
 		assert.deepEqual(await fire.locator('.knob__name').allInnerTexts(), ['Height', 'Wildness', 'Flame color']);
 	});
 	await step('a slider turns it, and all goes back to the start', async () => {
@@ -153,6 +152,13 @@ try {
 		assert.match(await broken.locator('mark').innerText(), /faraway/);
 		await broken.evaluate((node) => node.scrollIntoView({ block: 'end' }));
 		await picture(page, 'mistake');
+	});
+	await step('it starts small and grows to the size it has on the page', async () => {
+		// One that costs next to nothing: without a graphics card the others may rightly stay small.
+		const light = await post(page, [made('light.frag', 'precision mediump float; uniform vec2 u_resolution; uniform float u_time;\nvoid main() { gl_FragColor = vec4(gl_FragCoord.xy / u_resolution, 0.5 + 0.5 * sin(u_time), 1.0); }')]);
+		await play(light);
+		const grown = await light.locator('canvas').first().elementHandle();
+		await page.waitForFunction((one) => one.width > 300, grown, { timeout: 90_000 });
 	});
 	await step('under a spoiler its name is covered too, and nothing is fetched', async () => {
 		await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles([await file('sky.frag')]);

@@ -5,28 +5,28 @@
  */
 import { dayKey, dueDay, moveDay } from './plannerCalendar';
 import { daysFromToday, isClosedStatus } from './plannerBoard';
-import type { ProjectCard } from './sharedCards';
+import type { ListedCard } from './sharedCards';
 import type { Todo } from './types';
 
 export type CalendarSpan = 'month' | 'week' | 'list';
 export const CALENDAR_SPANS: readonly CalendarSpan[] = ['month', 'week', 'list'];
 
 /** What belongs on the calendar: finished cards stay, archived and set-aside ones do not. */
-export function calendarCards(cards: readonly ProjectCard[]): ProjectCard[] {
+export function calendarCards(cards: readonly ListedCard[]): ListedCard[] {
 	return cards.filter((card) => !card.isArchived && card.status !== 'archived' && card.status !== 'scrapped');
 }
 
-const URGENCY: Record<ProjectCard['priority'], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+const URGENCY: Record<ListedCard['priority'], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 /** Open work first, the most urgent on top, so what a full day hides is what matters least. */
-function byWeight(a: ProjectCard, b: ProjectCard): number {
+function byWeight(a: ListedCard, b: ListedCard): number {
 	return Number(a.status === 'done') - Number(b.status === 'done')
 		|| URGENCY[a.priority] - URGENCY[b.priority]
 		|| a.title.localeCompare(b.title);
 }
 
 /** Dated cards by the day they are due. */
-export function cardsByDay(cards: readonly ProjectCard[]): Map<string, ProjectCard[]> {
-	const days = new Map<string, ProjectCard[]>();
+export function cardsByDay(cards: readonly ListedCard[]): Map<string, ListedCard[]> {
+	const days = new Map<string, ListedCard[]>();
 	for (const card of cards) {
 		if (card.dueDateMillis == null) continue;
 		const key = dayKey(dueDay(card.dueDateMillis));
@@ -54,12 +54,12 @@ export function dayField(day: Date): string {
 	return `${String(day.getFullYear()).padStart(4, '0')}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
 }
 
-export function isLate(card: Pick<ProjectCard, 'status' | 'dueDateMillis'>, now = Date.now()): boolean {
+export function isLate(card: Pick<ListedCard, 'status' | 'dueDateMillis'>, now = Date.now()): boolean {
 	return card.dueDateMillis != null && !isClosedStatus(card.status) && daysFromToday(card.dueDateMillis, now) < 0;
 }
 
 /** The mark of a card on the calendar. Only what needs a look has a colour. */
-export function cardMark(card: Pick<ProjectCard, 'status' | 'dueDateMillis' | 'priority'>, now = Date.now()): 'done' | 'danger' | 'warn' | 'quiet' {
+export function cardMark(card: Pick<ListedCard, 'status' | 'dueDateMillis' | 'priority'>, now = Date.now()): 'done' | 'danger' | 'warn' | 'quiet' {
 	if (card.status === 'done') return 'done';
 	if (isLate(card, now) || card.priority === 'urgent') return 'danger';
 	return card.priority === 'high' ? 'warn' : 'quiet';
@@ -69,14 +69,14 @@ export function cardMark(card: Pick<ProjectCard, 'status' | 'dueDateMillis' | 'p
  * A project card shown among My Planner's own tasks. It is only ever drawn: it is not written to the
  * Planner's storage, its export or its board, and changing it changes the card in the project.
  */
-export type ProjectTask = Todo & { card: ProjectCard; projectName: string };
+export type ProjectTask = Todo & { card: ListedCard; projectName: string };
 
 export function isProjectTask(todo: Todo): todo is ProjectTask {
 	return 'card' in todo;
 }
 
 /** The open cards of one project that have a date and this person's name on them. */
-export function myProjectTasks(cards: readonly ProjectCard[], userId: number, projectName: string): ProjectTask[] {
+export function myProjectTasks(cards: readonly ListedCard[], userId: number, projectName: string): ProjectTask[] {
 	return cards
 		.filter((card) => card.assigneeUserId === userId && card.dueDateMillis != null && !card.isArchived && !isClosedStatus(card.status))
 		.map((card) => ({

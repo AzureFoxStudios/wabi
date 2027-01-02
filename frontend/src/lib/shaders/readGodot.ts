@@ -1,79 +1,18 @@
 /**
- * Godot's shader language, for things on a flat screen (`shader_type canvas_item`), as two programs that a
- * browser draws. Its words for the place on the picture, the colour and the time become names of our own;
- * every line stays the line that it was, so a mistake is told where it is in the file.
+ * Godot's shader language as two programs that a browser draws: for a flat screen (`shader_type canvas_item`,
+ * godotFlat.ts) and for things with a front and a back (`spatial`, godotSolid.ts). Its words for the
+ * place on the picture, the colour and the time become names of our own; every line stays the line that it was,
+ * so a mistake is told where it is in the file.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
+import { FLAT } from './godotFlat';
+import { SOLID } from './godotSolid';
+import type { Pieces, Varying } from './godotWorld';
 import { EITHER_WAY, waysOf, wholeNames, wholeNumbers } from './wholeNumbers';
-import { lineCount, roundStep, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan } from './plan';
+import { lineCount, roundStep, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan, type Solid } from './plan';
 
-/** What Godot knows by itself. Each becomes `wabi_…`. */
-const BUILT_IN = new Set(
-	('TIME PI TAU E UV COLOR VERTEX TEXTURE TEXTURE_PIXEL_SIZE SCREEN_UV SCREEN_PIXEL_SIZE SCREEN_TEXTURE FRAGCOORD POINT_COORD POINT_SIZE NORMAL NORMAL_MAP NORMAL_MAP_DEPTH NORMAL_TEXTURE ' +
-	'SPECULAR_SHININESS SPECULAR_SHININESS_TEXTURE SHADOW_VERTEX LIGHT_VERTEX REGION_RECT AT_LIGHT_PASS MODEL_MATRIX CANVAS_MATRIX SCREEN_MATRIX WORLD_MATRIX EXTRA_MATRIX VERTEX_ID INSTANCE_ID INSTANCE_CUSTOM CUSTOM0 CUSTOM1').split(' ')
-);
 const PRECISION = new Set(['lowp', 'mediump', 'highp']);
 const WAYS = new Set(['flat', 'smooth']);
-
-const SHARED = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-precision highp sampler3D;
-precision highp samplerCube;
-precision highp sampler2DArray;
-#define fma(a, b, c) ((a) * (b) + (c))
-#define dFdxCoarse dFdx
-#define dFdxFine dFdx
-#define dFdyCoarse dFdy
-#define dFdyFine dFdy
-const float wabi_PI = 3.14159265358979;
-const float wabi_TAU = 6.28318530717959;
-const float wabi_E = 2.71828182845905;
-uniform float wabi_TIME;
-uniform vec2 wabi_size;
-uniform vec2 wabi_TEXTURE_PIXEL_SIZE;
-uniform sampler2D wabi_TEXTURE;
-uniform sampler2D wabi_SCREEN_TEXTURE;
-uniform sampler2D wabi_NORMAL_TEXTURE;
-uniform sampler2D wabi_SPECULAR_SHININESS_TEXTURE;
-vec2 wabi_UV;
-vec4 wabi_COLOR;
-vec2 wabi_VERTEX;
-const bool wabi_AT_LIGHT_PASS = false;
-`;
-const FRAGMENT = `${SHARED}in vec2 wabi_to_UV;
-in vec4 wabi_to_COLOR;
-in vec2 wabi_to_VERTEX;
-out vec4 wabi_out;
-vec2 wabi_SCREEN_UV;
-vec2 wabi_SCREEN_PIXEL_SIZE;
-vec4 wabi_FRAGCOORD;
-vec2 wabi_POINT_COORD;
-vec3 wabi_NORMAL = vec3(0.0, 0.0, 1.0);
-vec3 wabi_NORMAL_MAP;
-float wabi_NORMAL_MAP_DEPTH = 1.0;
-vec4 wabi_SPECULAR_SHININESS = vec4(1.0);
-vec2 wabi_SHADOW_VERTEX;
-vec3 wabi_LIGHT_VERTEX;
-const vec4 wabi_REGION_RECT = vec4(0.0, 0.0, 1.0, 1.0);
-`;
-const VERTEX = `${SHARED}in vec2 wabi_corner;
-uniform vec2 wabi_field;
-uniform float wabi_room;
-out vec2 wabi_to_UV;
-out vec4 wabi_to_COLOR;
-out vec2 wabi_to_VERTEX;
-float wabi_POINT_SIZE = 1.0;
-mat4 wabi_MODEL_MATRIX = mat4(1.0);
-const mat4 wabi_CANVAS_MATRIX = mat4(1.0);
-const mat4 wabi_SCREEN_MATRIX = mat4(1.0);
-const vec4 wabi_INSTANCE_CUSTOM = vec4(0.0);
-const vec4 wabi_CUSTOM0 = vec4(0.0);
-const vec4 wabi_CUSTOM1 = vec4(0.0);
-const int wabi_INSTANCE_ID = 0;
-int wabi_VERTEX_ID;
-`;
 
 type Known = ReadonlyMap<string, number[]>;
 /** `const float MOST = 5.0;` and `#define MOST 5.0`: a range or a start may name them. */
@@ -161,12 +100,13 @@ function choicesOf(text: string): { value: number; label: string }[] {
 	});
 }
 
-function knobOf(one: Uniform, written: string, known: Known): Knob | null {
+function knobOf(one: Uniform, written: string, known: Known, solid: boolean): Knob | null {
 	const size = sizeOf(one.type), hint = (...words: string[]) => one.hints.find(({ word }) => words.includes(word));
 	if (one.type === 'sampler2D') {
+		const colors = !!hint('source_color', 'hint_albedo', 'hint_black_albedo', 'hint_color');
 		const own: OwnPicture = hint('hint_default_white', 'hint_white', 'hint_albedo') ? 'white' : hint('hint_default_black', 'hint_black', 'hint_black_albedo') ? 'black'
-			: hint('hint_default_transparent', 'hint_transparent') ? 'clear' : hint('hint_normal', 'hint_roughness_normal') ? 'flat' : 'noise';
-		return { kind: 'picture', name: one.name, own, clamp: !!hint('repeat_disable'), sharp: one.hints.some(({ word }) => word.startsWith('filter_nearest')) };
+			: hint('hint_default_transparent', 'hint_transparent') ? 'clear' : hint('hint_normal', 'hint_roughness_normal') ? 'flat' : solid && (colors || hint('hint_roughness_r', 'hint_roughness_g', 'hint_roughness_b', 'hint_roughness_a', 'hint_roughness_gray')) ? 'white' : 'noise';
+		return { kind: 'picture', name: one.name, own, colors, open: own === 'noise' || (solid && colors && own === 'white'), clamp: !!hint('repeat_disable'), sharp: one.hints.some(({ word }) => word.startsWith('filter_nearest')) };
 	}
 	if (!size || size > 4) return null;
 	const start = filled(one.start && valueOf(one.start, known), size), type = one.type;
@@ -230,12 +170,12 @@ export function readGodot(text: string): Reading {
 	const include = tokens.find((token) => token.kind === 'order' && /^#\s*include\b/.test(token.text));
 	if (include) return { trouble: { why: 'other_file', line: include.line } };
 	const kind = parts.find((part) => part.said[0]?.text === 'shader_type')?.said[1];
-	if (kind?.text === 'spatial') return { trouble: { why: 'three_d', line: kind.line } };
-	if (kind?.text !== 'canvas_item') return { trouble: { why: 'other_kind', line: kind?.line, word: kind?.text } };
+	const world = kind?.text === 'spatial' ? SOLID : FLAT, solid = world === SOLID;
+	if (kind?.text !== 'canvas_item' && !solid) return { trouble: { why: 'other_kind', line: kind?.line, word: kind?.text } };
 
 	// Somebody's own PI is theirs.
 	const theirs = new Set([...text.matchAll(/(?:#define|float)\s+(PI|TAU|E|TIME)\b/g)].map(([, name]) => name));
-	const named = (word: string) => (BUILT_IN.has(word) && !theirs.has(word) ? `wabi_${word}` : safeName(word));
+	const named = (word: string) => (world.builtIn.has(word) && !theirs.has(word) ? `wabi_${word}` : safeName(word));
 	const stages = new Set(['vertex', 'fragment', 'light']);
 	const functions = new Map<string, Part[]>();
 	for (const part of parts) if (part.kind === 'function' && part.name) functions.set(part.name, [...(functions.get(part.name) ?? []), part]);
@@ -260,14 +200,18 @@ export function readGodot(text: string): Reading {
 
 	const known = numbersOf(parts, tokens);
 	const knobs: Knob[] = [], given: Given[] = [], behind: string[] = [], programName: Record<string, string> = Object.create(null);
-	const varyings: { type: string; name: string; flat: boolean; array: string }[] = [];
+	const varyings: Varying[] = [], modes = new Set<string>(), depth: string[] = [], blanks: ShaderPlan['blanks'] = [];
 	/** What each part is in the text of both programs: a function only where it is used. */
 	const written = new Map<Part, { vertex: string; fragment: string }>();
 	for (const part of parts) {
 		const own = part.tokens.map((token) => token.text).join('');
 		const first = part.said[0]?.text, has = (one: string) => part.said.some((token) => token.text === one);
 		const blank = { vertex: onlyLines(own), fragment: onlyLines(own) };
-		if (first === 'shader_type' || first === 'render_mode' || first === 'group_uniforms' || first === 'stencil_mode') { written.set(part, blank); continue; }
+		if (first === 'shader_type' || first === 'render_mode' || first === 'group_uniforms' || first === 'stencil_mode') {
+			if (first === 'render_mode') for (const { text: mode } of part.said.slice(1)) modes.add(mode);
+			written.set(part, blank);
+			continue;
+		}
 		if (part.kind === 'function') continue;
 		if (has('uniform') && (first === 'uniform' || first === 'global' || first === 'instance')) {
 			const one = uniformOf(part.said, known);
@@ -275,8 +219,10 @@ export function readGodot(text: string): Reading {
 			const name = named(one.name);
 			programName[one.name] = name;
 			if (one.hints.some(({ word: hint }) => hint === 'hint_screen_texture')) behind.push(name);
+			else if (one.hints.some(({ word: hint }) => hint === 'hint_depth_texture')) depth.push(name);
+			else if (/^[iu]?sampler/.test(one.type) && (one.type !== 'sampler2D' || one.array || one.hints.some(({ word: hint }) => hint === 'hint_normal_roughness_texture'))) blanks.push({ name, type: one.type, length: one.array ? one.length ?? 1 : undefined });
 			else {
-				const knob = one.array ? null : knobOf(one, own, known);
+				const knob = one.array ? null : knobOf(one, own, known, solid);
 				if (knob) knobs.push(knob);
 				else if (sizeOf(one.type)) given.push({ name, type: one.type, length: one.array ? one.length : undefined, value: (one.start && valueOf(one.start, known)) ?? (one.type.startsWith('mat') && !one.array ? unit(one.type) : Array(sizeOf(one.type) * (one.length ?? 1)).fill(0)) });
 			}
@@ -312,6 +258,7 @@ export function readGodot(text: string): Reading {
 		return found;
 	};
 	const inVertex = needed('vertex'), inFragment = needed('fragment');
+	if (solid) for (const part of needed('light')) inFragment.add(part);
 	// A macro can call a function as well.
 	const inOrders = new Set(tokens.flatMap((token) => (token.kind === 'order' ? token.text.match(/[A-Za-z_]\w*/g) ?? [] : [])));
 	for (const [name, all] of functions) if (!stages.has(name) && inOrders.has(name)) for (const part of all) { inVertex.add(part); inFragment.add(part); }
@@ -322,51 +269,33 @@ export function readGodot(text: string): Reading {
 		return (stage === 'vertex' ? inVertex : inFragment).has(part) ? listsWritten(part.tokens, word) : onlyLines(part.tokens.map((token) => token.text).join(''));
 	}).join('');
 	const travel = (way: 'in' | 'out') => varyings.map((one) => `${one.flat ? 'flat ' : ''}${way} ${one.type} wabi_to_${one.name}${one.array};\n${one.type} ${one.name}${one.array};\n`).join('');
-	const both = whole.either ? EITHER_WAY : '', vertexHead = VERTEX + both + travel('out'), fragmentHead = FRAGMENT + both + travel('in');
+	const both = whole.either ? EITHER_WAY : '', vertexHead = world.vertexHead + both + travel('out'), fragmentHead = world.fragmentHead + both + travel('in');
 	const roomy = functions.has('vertex') && functions.get('vertex')!.some((part) => part.tokens.some((token) => token.text === 'VERTEX'));
 	const uses = (name: string) => tokens.some((token) => token.kind !== 'note' && (token.text === name || (token.kind === 'order' && new RegExp(`\\b${name}\\b`).test(token.text))));
-	const sprite = uses('TEXTURE') || uses('TEXTURE_PIXEL_SIZE') || readsColor(functions.get('fragment')?.[0]);
+	const has: Pieces = { has: (name) => functions.has(name), uses, varyings, modes };
+	if (uses('DEPTH_TEXTURE')) depth.push('wabi_DEPTH_TEXTURE');
+	const sprite = !solid && (uses('TEXTURE') || uses('TEXTURE_PIXEL_SIZE') || readsColor(functions.get('fragment')?.[0]));
 	const plan: ShaderPlan = {
 		language: 'godot',
-		vertex: `${vertexHead}${body('vertex')}
-void main() {
-	wabi_UV = wabi_corner;
-	wabi_COLOR = vec4(1.0);
-	wabi_VERTEX = (wabi_corner - 0.5) * wabi_field;
-	wabi_VERTEX_ID = gl_VertexID;
-	${functions.has('vertex') ? 'wabi_vertex();' : ''}
-	wabi_to_UV = wabi_UV;
-	wabi_to_COLOR = wabi_COLOR;
-	wabi_to_VERTEX = wabi_VERTEX;
-	${varyings.map((one) => `wabi_to_${one.name} = ${one.name};`).join(' ')}
-	vec2 place = (wabi_MODEL_MATRIX * vec4(wabi_VERTEX, 0.0, 1.0)).xy / (wabi_field * 0.5) * wabi_room;
-	gl_PointSize = wabi_POINT_SIZE;
-	gl_Position = vec4(place.x, -place.y, 0.0, 1.0);
-}
-`,
-		fragment: `${fragmentHead}${body('fragment')}
-void main() {
-	wabi_UV = wabi_to_UV;
-	wabi_VERTEX = wabi_to_VERTEX;
-	wabi_POINT_COORD = wabi_UV;
-	wabi_SCREEN_PIXEL_SIZE = 1.0 / wabi_size;
-	wabi_FRAGCOORD = vec4(gl_FragCoord.x, wabi_size.y - gl_FragCoord.y, gl_FragCoord.zw);
-	wabi_SCREEN_UV = wabi_FRAGCOORD.xy * wabi_SCREEN_PIXEL_SIZE;
-	wabi_COLOR = wabi_to_COLOR * texture(wabi_TEXTURE, wabi_UV);
-	${varyings.map((one) => `${one.name} = wabi_to_${one.name};`).join(' ')}
-	${functions.has('fragment') ? 'wabi_fragment();' : ''}
-	wabi_out = wabi_COLOR;
-}
-`,
+		vertex: `${vertexHead}${body('vertex')}${world.vertexMain(has)}`,
+		fragment: `${fragmentHead}${body('fragment')}${world.fragmentMain(has)}`,
 		before: { vertex: lineCount(vertexHead), fragment: lineCount(fragmentHead) },
 		knobs, given, programName, sprite,
 		behind: uses('SCREEN_TEXTURE') ? [...behind, 'wabi_SCREEN_TEXTURE'] : behind,
-		wide: !sprite && (uses('SCREEN_UV') || uses('FRAGCOORD') || behind.length > 0) && !uses('UV'),
-		roomy, topDown: true,
-		leftOut: functions.has('light') ? ['light'] : []
+		wide: !solid && !sprite && (uses('SCREEN_UV') || uses('FRAGCOORD') || behind.length > 0) && !uses('UV'),
+		roomy: roomy && !solid, topDown: true, depth, blanks,
+		solid: solid ? overIt(modes, uses('ALPHA') && !uses('ALPHA_SCISSOR_THRESHOLD') && !uses('ALPHA_SCISSOR')) : null,
+		leftOut: [...(functions.has('light') && !solid ? ['light' as const] : []), ...(depth.length || uses('hint_normal_roughness_texture') ? ['behind' as const] : [])]
 	};
 	return { plan };
 }
+
+/** How it lies over what is behind it, from its `render_mode`s. */
+const overIt = (modes: ReadonlySet<string>, alpha: boolean): Solid => {
+	const mix = modes.has('blend_add') ? 'add' : modes.has('blend_sub') ? 'sub' : modes.has('blend_mul') ? 'mul' : modes.has('blend_premul_alpha') ? 'ready' : 'mix';
+	const see = alpha || mix !== 'mix';
+	return { see, writes: !modes.has('depth_draw_never') && (!see || modes.has('depth_draw_always') || modes.has('depth_prepass_alpha')), mix, cull: modes.has('cull_disabled') ? 'none' : modes.has('cull_front') ? 'front' : 'back', over: modes.has('depth_test_disabled') };
+};
 
 /** One on the diagonal. */
 const unit = (type: string): number[] => {

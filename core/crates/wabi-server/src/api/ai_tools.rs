@@ -531,7 +531,7 @@ fn room_list(rooms: Vec<Value>, bot: &AuthUser, connection: &Connection, args: &
 }
 
 pub(super) async fn cards(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
-    let mut value = project_tasks::all_tasks(state, bot, channel).await?;
+    let mut value = project_tasks::all_tasks(state, bot, channel, true).await?;
     Ok(list(&mut value, "tasks"))
 }
 

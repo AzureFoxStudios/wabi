@@ -58,7 +58,7 @@ test('each cause gets its own plain sentence', () => {
 	expect(say(THROWN[9])).toContain('A device in this conversation changed');
 	expect(say(THROWN[12])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
 	for (const raw of THROWN.slice(13, 17)) expect(say(raw)).toBe('Couldn’t check who can read this conversation. Nothing was sent. Try again.');
-	expect(say(THROWN[17])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
+	expect(say(THROWN[17])).toBe('This device has no key yet: 8 other devices of your account have one, and that is the most. Remove one you no longer use in Settings › Privacy & security › This device. Nothing was sent.');
 	expect(say(THROWN[18])).toBe('Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.');
 	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
 });

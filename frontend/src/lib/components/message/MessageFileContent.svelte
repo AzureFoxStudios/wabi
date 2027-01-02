@@ -25,7 +25,8 @@
 		isZipFile,
 		type AlbumAnnouncement
 	} from './messageItemUtils';
-	import { isShaderFile } from '$lib/shaders/shaderFile';
+	import { modelFamily } from '$lib/modelAttachmentPolicy';
+	import { isShaderFile, type Beside } from '$lib/shaders/shaderFile';
 	import { isBookFile } from '$lib/bookFile';
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
@@ -59,6 +60,7 @@
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
 	/** What a shader can paint with: only pictures of its own message, and none that is still covered. */
 	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file) && !closed(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	$: shaderModels = shaderFiles.length ? gridFiles.filter((file) => modelFamily(file.fileName) === 'mesh' && !isEncryptedAttachment(file) && resolveAttachmentUrl(file.fileUrl).local).map((file) => ({ src: plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
 	const coverOf = (file: { fileUrl?: string }, row = message): string => attachmentCover(row.id, file);
@@ -123,9 +125,9 @@
 </script>
 
 <!-- What covers a message with one in it is the message's own cover (MessageContent.svelte). -->
-{#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
+{#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: Beside[], models: Beside[])}
 	<div class="shader-container">
-		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
+		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} room={currentChannel} {pictures} {models} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
 			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
 		</a>
@@ -372,7 +374,7 @@
 								{/if}
 							{/each}
 						</div>{/if}
-						{#each shaderFiles as shader}{@render shaderCard(shader.fileUrl, shader.fileName ?? '', shader.fileSize, shaderPictures)}{/each}
+						{#each shaderFiles as shader}{@render shaderCard(shader.fileUrl, shader.fileName ?? '', shader.fileSize, shaderPictures, shaderModels)}{/each}
 						{@const zipFiles = message.files.filter((fileAttachment) => isZipFile(fileAttachment.fileName))}
 						{#if zipFiles.length > 0}
 							<div class="multi-zip-previews">
@@ -405,7 +407,7 @@
 							</a>
 						</div>
 						{:else if isShaderFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
-						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [])}
+						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [], [])}
 						{:else if isImage(message.fileName) && !isEncryptedAttachment(message)}
 						<!-- Display image inline -->
 						<div class="image-container">

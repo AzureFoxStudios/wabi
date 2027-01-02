@@ -30,7 +30,6 @@ try {
 		{ name: 'custom', width: 1440, height: 1000, custom: true },
 		{ name: 'neutral', width: 390, height: 844, neutral: true, custom: true, story: true },
 		{ name: 'launch', width: 1440, height: 1000, custom: true, story: true },
-		{ name: 'wizard', width: 390, height: 844, wizard: true },
 		{ name: 'closed', width: 390, height: 844, closed: true }
 	].filter(scenario => !process.env.WABI_LOGIN_SCENARIOS || process.env.WABI_LOGIN_SCENARIOS.split(',').includes(scenario.name))) {
 		const context = await browser.newContext({ viewport: { width: scenario.width, height: scenario.height }, hasTouch: Boolean(scenario.touch), isMobile: Boolean(scenario.touch), serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -43,7 +42,7 @@ try {
 		await context.route(url => url.pathname.startsWith('/api/'), route => {
 			const path = new URL(route.request().url()).pathname;
 			if (path === '/api/auth/login') return route.fulfill({ status: 401, json: { error: 'Fixture: sign-in rejected. Try again.' } });
-			const body = path === '/api/setup/status' ? { setupRequired: Boolean(scenario.wizard) }
+			const body = path === '/api/setup/status' ? { setupRequired: false }
 				: path === '/api/public/launch-page' ? { enabled: Boolean(scenario.story), brandName: scenario.custom ? 'Acorn Club' : 'Wabi', logoUrl: scenario.custom ? '/fixture-host-logo.svg' : '/wabi-logo-small.webp', heroTitle: scenario.story ? 'Acorn’s community story' : null, heroBody: scenario.story ? 'A configured welcome from the server owner.' : null, highlights: [], palette: {} }
 				: path === '/api/public/auth-policy' ? { mode: 'open', allowGuest: !scenario.closed, allowRegister: !scenario.closed, emailVerifyRequired: false }
 				: path === '/api/auth/register' ? { accessToken: 'fixture-owner-token', refreshToken: 'fixture-refresh-token', user: { id: 1, username: 'fixture_owner' } }
@@ -175,17 +174,6 @@ try {
 			await page.locator('.login-change-server').click();
 			await page.getByRole('heading', { name: 'Connect to a Wabi domain' }).waitFor();
 			await page.screenshot({ path: `${evidence}/server-selection.png` });
-		}
-		if (scenario.wizard) {
-			const fields = page.locator('.wizard form input');
-			await fields.nth(0).fill('fixture_owner');
-			await fields.nth(1).fill('fixture_owner');
-			await fields.nth(2).fill('fixture-password');
-			await fields.nth(3).fill('fixture-password');
-			await page.locator('.wizard form button[type="submit"]').click();
-			await page.getByRole('radiogroup').waitFor();
-			await page.getByRole('radio').nth(1).check();
-			await page.screenshot({ path: `${evidence}/wizard-policy.png` });
 		}
 		assert.deepEqual(errors, [], `${scenario.name}: no uncaught errors`);
 		results.push({ scenario: scenario.name, ...geometry, textSamples });

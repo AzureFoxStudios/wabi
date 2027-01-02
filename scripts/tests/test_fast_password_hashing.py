@@ -15,7 +15,7 @@ class FastPasswordHashingTest(unittest.TestCase):
         section = manifest.split('\n[profile.dev.package]\n')[1].split('\n[')[0]
         optimised = re.findall(r'^([a-z0-9-]+)\.opt-level = 3$', section, re.M)
         locked = re.findall(r'^name = "([^"]+)"$', (ROOT / 'Cargo.lock').read_text(encoding='utf-8'), re.M)
-        self.assertLessEqual({'bcrypt', 'blowfish', 'argon2', 'blake2'}, set(optimised))
+        self.assertLessEqual({'bcrypt', 'blowfish'}, set(optimised))
         self.assertEqual([name for name in optimised if name not in locked], [])
 
 

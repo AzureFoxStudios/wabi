@@ -95,13 +95,14 @@ In `main` since 24 December 2026 (built 23 December 2026):
   turn guest access on" in the same place. It is off by default. In versions before
   that an admin can do both. After that update an admin who switches guests off
   cannot switch them back on without the owner.
-- **First-time set-up** waits for the owner of a new server on Settings › Admin ›
-  Overview: eight short parts about rooms, admins, moderators, guests, bots, the rules
+- **The set-up of a new server** is nine short pages in the browser, with Back on each and a
+  check at the end. Nothing is made before the last press. If the line breaks while it builds,
+  what is made stays, and **Try again** makes only the rest. After a closed browser it
+  asks the owner first and then goes on.
+- **Every other choice** is under Settings › Admin › Rules overview, "Review set-up choices":
+  eight short parts about rooms, admins, moderators, guests, bots, the rules
   for members, roles and recovery codes. Everything can be skipped, and what is not
-  saved stays as it is. It does not open by itself, except after "Plan them first"
-  on the page that makes the owner's account. Once it is finished or skipped it is under
-  Settings › Admin › Rules overview, "Review set-up choices". A server that was
-  set up before the update is not interrupted by it.
+  saved stays as it is. It never opens by itself.
 
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity

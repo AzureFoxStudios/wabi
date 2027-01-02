@@ -5,9 +5,8 @@ use std::{collections::HashSet, path::Path};
 use wabidb::{
     engine::WabiDbEngine,
     error::Result,
-    format::record::RecordKind,
     projections::auth_revocations::{self as projection, Delta, Operation, Value},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 pub(crate) async fn commit(
@@ -40,22 +39,15 @@ pub(crate) async fn commit_with_events(
     events.push(EventToWrite {
         stream_id: projection::STREAM.into(),
         event_type: projection::EVENT.into(),
-        stream_kind: 6,
-        record_kind: RecordKind::Event,
-        plaintext: payload,
+        payload,
     });
-    for event in &events {
-        engine.get_or_create_stream_key(&event.stream_id).await?;
-    }
     engine
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "authority".into(),
             command_name: "auth_revocations".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events,
         })
         .await?;
@@ -95,14 +87,14 @@ fn restore_floor(store: &RevocationStore, now: u64, not_before: Option<u64>) -> 
 
 /// The latest plausible time a Lore connect token in the data was made. It can
 /// lie ahead of every clock, and a new sign-in key does not end such a token.
-fn newest_connect_token(engine: &WabiDbEngine) -> Option<u64> {
+fn newest_connect_token(engine: &WabiDbEngine) -> wabidb::error::Result<Option<u64>> {
     let mut newest = None;
     engine.projection_state().for_each("lore_tokens", |_, bytes| {
         if let Ok(token) = wabidb::projections::lore::decode_token_record(bytes) {
             newest = newest.max(crate::instance_archive::plausible_secs(token.created_at_micros));
         }
-    });
-    newest
+    })?;
+    Ok(newest)
 }
 
 /// What the restore sign-out went by, in unix seconds.
@@ -178,7 +170,7 @@ pub(crate) async fn apply_restore_sign_out(
         None => {}
     }
     tracing::warn!(
-        "[auth] {} found in {data_dir}: every account was signed out after a restore or sign-in key rotation; sign-ins made before {} no longer count",
+        "[auth] {} found in {data_dir}: every account was signed out after a restore, a sign-in key rotation, or a move of older data with changes missing; sign-ins made before {} no longer count",
         crate::instance_archive::RESTORE_SIGN_OUT_MARKER,
         crate::instance_archive::readable_time(report.floor)
     );
@@ -202,7 +194,8 @@ async fn apply_restore_sign_out_at(
         tracing::warn!("[auth] the restore time in {} could not be read ({error}); signing out up to the data's newest change and this clock only", marker.display());
         None
     });
-    let not_before = marker_time.max(newest_commit).max(newest_connect_token(engine));
+    let newest_token = newest_connect_token(engine).map_err(|error| not_recorded(&marker, error.into()))?;
+    let not_before = marker_time.max(newest_commit).max(newest_token);
     let operation = restore_floor(store, now, not_before);
     let Operation::GlobalFloor { epoch: floor } = operation else {
         unreachable!("restore_floor makes a global floor")
@@ -232,17 +225,15 @@ fn not_recorded(marker: &Path, cause: anyhow::Error) -> anyhow::Error {
 pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
     let state = engine.projection_state();
     let mut result = RevocationStore::default();
-    let mut failure = None;
     let mut ready = false;
-    state.for_each(
-        projection::INDEX,
-        |key, bytes| match projection::decode_value(key, bytes) {
-            Ok(Value::Global { epoch }) => result.epoch = epoch,
-            Ok(Value::User {
+    state.try_prefix_scan(projection::INDEX, &[], |key, bytes| {
+        match projection::decode_value(key, bytes)? {
+            Value::Global { epoch } => result.epoch = epoch,
+            Value::User {
                 user_id,
                 floor,
                 exempt_jtis,
-            }) => {
+            } => {
                 result.user_iat_revoked.insert(user_id, floor);
                 if !exempt_jtis.is_empty() {
                     result
@@ -250,19 +241,16 @@ pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
                         .insert(user_id, exempt_jtis.into_iter().collect::<HashSet<_>>());
                 }
             }
-            Ok(Value::Token { jti, expires_at }) => {
+            Value::Token { jti, expires_at } => {
                 result.jtis.insert(jti, expires_at);
             }
-            Ok(Value::LegacyUser { user_id }) => {
+            Value::LegacyUser { user_id } => {
                 result.users.insert(user_id);
             }
-            Ok(Value::Initialized) => ready = true,
-            Err(error) => failure = Some(error),
-        },
-    );
-    if let Some(error) = failure {
-        return Err(error);
-    }
+            Value::Initialized => ready = true,
+        }
+        Ok(())
+    })?;
     if !ready {
         return Err(wabidb::error::WabiError::Validation {
             command: "auth_revocations".into(),
@@ -275,7 +263,7 @@ pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
 pub(crate) async fn open(data_dir: &str, engine: &WabiDbEngine) -> anyhow::Result<RevocationStore> {
     if engine
         .projection_state()
-        .get(projection::INDEX, projection::READY)
+        .get(projection::INDEX, projection::READY)?
         .is_some()
     {
         return Ok(read(engine)?);
