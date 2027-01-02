@@ -1056,6 +1056,8 @@
 		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: stampInitial(user?.username || tile.label) };
 	}
 
+	/** Of the one who calls or is called. `$:` and not `function`, so it comes in late too. */
+	$: pictureOf = (id: string | undefined): string | undefined => id ? personById([...$users, ...$serverMembers], id)?.profilePicture : undefined;
 
 	function handleKeydown(event: KeyboardEvent): void {
 		if (event.key === 'Escape' && hatchOpen) {
@@ -1078,6 +1080,7 @@
 {#if $incomingCall}
 	<IncomingCallModal
 		caller={$incomingCall}
+		picture={pictureOf($incomingCall.userId)}
 		groupCallRingingTargets={$groupCallRingingTargets}
 		scope={$incomingCall.channelId ? 'group' : 'direct'}
 		onAnswer={handleAnswer}
@@ -1412,6 +1415,7 @@
 {#if $outgoingCall && !ownCallRuns}
 	<OutgoingCallModal
 		caller={$outgoingCall}
+		picture={pictureOf($outgoingCall.targetUserId)}
 		groupCallRingingTargets={$groupCallRingingTargets}
 		onCancel={handleCancelOutgoing}
 		onOpenRingingMenu={openRingingMenu}

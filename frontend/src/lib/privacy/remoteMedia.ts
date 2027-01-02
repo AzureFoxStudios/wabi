@@ -18,6 +18,7 @@
  */
 import { getServerUrl } from '$lib/serverUrl';
 import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+import { HELD_SRC } from '$lib/hiddenWords';
 
 /** The origins that count as "this Wabi server": the page, and the server it talks to. */
 export function wabiOrigins(): string[] {
@@ -193,7 +194,7 @@ function srcsetUrls(value: string): string[] {
 }
 
 /** Attributes through which an element can make the browser fetch something on its own. */
-const FETCH_ATTRIBUTES = ['src', 'srcset', 'poster', 'data', 'background', 'xlink:href', 'lowsrc', 'dynsrc'];
+const FETCH_ATTRIBUTES = ['src', HELD_SRC, 'srcset', 'poster', 'data', 'background', 'xlink:href', 'lowsrc', 'dynsrc'];
 /** Elements that fetch through `href` (an <a href> only fetches when clicked). */
 const HREF_FETCHING = new Set(['image', 'use', 'feimage', 'link']);
 /** Media containers replaced whole when any part of them is remote. */

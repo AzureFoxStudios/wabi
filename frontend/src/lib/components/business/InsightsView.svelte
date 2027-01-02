@@ -54,8 +54,8 @@
 	$: pipedProjects = $projects.filter((p) => p.channelId);
 	// Channel list for name resolution (pipableChannels keeps the socket store subscribed).
 	$: channelList = $pipableChannels;
-	function channelsNameFor(id: string | undefined): string {
-		return id ? channelNameById(channelList, id) : '?';
+	function channelsNameFor(id: string | undefined, rooms = channelList): string {
+		return id ? channelNameById(rooms, id) : '?';
 	}
 </script>
 
@@ -125,7 +125,7 @@
 						<li class="piped-row">
 							<span class="piped-swatch" style="background: {p.color}"></span>
 							<span class="piped-name">{p.name}</span>
-							<span class="piped-hash">#{channelsNameFor(p.channelId)}</span>
+							<span class="piped-hash">#{channelsNameFor(p.channelId, channelList)}</span>
 						</li>
 					{/each}
 				</ul>

@@ -127,7 +127,7 @@ There were four independent reviews: of the first fixes, of the rank-rule change
 
 ### The evidence files
 
-All in `docs/audits/evidence/2026-12-authz/results/`:
+All were in `docs/audits/evidence/2026-12-authz/results/`. Since January 2027 only the four that script tests read are still [there](evidence/2026-12-authz/results/README.md); the others are in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive/docs/audits/evidence/2026-12-authz/results), in the same folder:
 
 | File | What it holds |
 |---|---|

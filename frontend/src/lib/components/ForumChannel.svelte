@@ -384,24 +384,24 @@
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread && !browsing;
 
 	/** The menu of a thread in the list and under "Browse topics". */
-	const threadThing = (thread: ForumPost): Thing => ({
+	const threadThing = (thread: ForumPost, room = effectiveChannel, authors = $forumAuthors, canPost = canCurrentUserPost, user = $currentUser, canManage = canManageForumPost, canDelete = canDeleteForumPost): Thing => ({
 		kind: 'thread',
 		title: thread.title,
 		actions: () => {
 			const record = {
 				kind: 'forum_post' as const, id: thread.post_id, slug: slugify(thread.title), title: thread.title,
-				channelId: effectiveChannel, subtitle: $forumAuthors.get(thread.author_user_id)?.username
+				channelId: room, subtitle: authors.get(thread.author_user_id)?.username
 			};
 			return {
 				...refActions(record),
 				open: () => selectThread(thread),
 				own: [
-					...(canCurrentUserPost && canManageForumPost($currentUser, thread.author_user_id)
+					...(canPost && canManage(user, thread.author_user_id)
 						? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => void changeLabels(thread) } satisfies MenuEntry]
 						: []),
 					refEntry(record)
 				],
-				remove: canDeleteForumPost($currentUser, thread.author_user_id)
+				remove: canDelete(user, thread.author_user_id)
 					? { label: $_('forum_channel.remove_thread'), asks: 'itself', run: () => handleDeletePost(thread) }
 					: undefined
 			};
@@ -791,7 +791,7 @@
 			canEdit={extras?.canSetLabels ?? false}
 			onLabel={(name) => void chooseLabels([name])}
 			onOpen={(thread) => void selectThread(thread)}
-			{threadThing}
+			threadThing={(thread) => threadThing(thread, effectiveChannel, $forumAuthors, canCurrentUserPost, $currentUser, canManageForumPost, canDeleteForumPost)}
 			onSave={handleSaveLabels}
 		/>
 	{:else}
@@ -860,7 +860,7 @@
 									{chosenLabels}
 									awards={awardsOn(extras?.awards, thread.post_id).length}
 									onClick={() => void selectThread(thread)}
-									itself={threadThing(thread)}
+									itself={threadThing(thread, effectiveChannel, $forumAuthors, canCurrentUserPost, $currentUser, canManageForumPost, canDeleteForumPost)}
 								/>
 							</li>
 						{/each}
@@ -1002,7 +1002,7 @@
 									{#if !givingAward && canGiveAward(extras, $currentUser?.dbUserId, threadStarter)}
 										<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
 									{/if}
-									<ThingDots class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} size={18} thing={openedThing(threadThing(threadStarter))} />
+									<ThingDots class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} size={18} thing={openedThing(threadThing(threadStarter, effectiveChannel, $forumAuthors, canCurrentUserPost, $currentUser, canManageForumPost, canDeleteForumPost))} />
 								</div>
 								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
 								<ForumAwards

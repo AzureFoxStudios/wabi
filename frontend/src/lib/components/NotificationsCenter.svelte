@@ -2,8 +2,8 @@
 	Activity (design contract §8.11): what needs you, as one quiet list.
 
 	Row A (setStageHeader): "Activity" with the segment All | Mentions | Follows, and Notification
-	settings. Rows are 56px: a 28px stamp in the person's identity disc (a channel or group shows
-	its glyph), one sentence with the name in its ink, the place in --w-t-small --w-faint, the time
+	settings. Rows are 56px: the person's 28px picture, or a stamp in their identity disc (a channel or
+	group shows its glyph), one sentence with the name in its ink, the place in --w-t-small --w-faint, the time
 	in mono, and a 6px --w-accent dot at the text's left edge while it is unread (no bars, no cards).
 	Project cards made while Activity is open are the one exception to "no cards": one entry per
 	project, and under its sentence the cards themselves in the overlapping row the Discussion has
@@ -32,6 +32,7 @@
 	import { cardArrivals, cardTime, type ProjectArrivals } from '$lib/projectCards';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
 	import { inFewWords, type Told } from '$lib/inFewWords';
+	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import { clearStageHeader, setStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -40,6 +41,7 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
+	import ProfileMedia from './ProfileMedia.svelte';
 	import CardRow from './message/CardRow.svelte';
 	import ActivityStageHeader, { type ActivityFilter } from './ActivityStageHeader.svelte';
 
@@ -78,6 +80,8 @@
 		name: string;
 		/** Identity color for a person (their ink and disc); null for a channel or group. */
 		color: string | null;
+		/** Their profile picture, if they have one. */
+		picture?: string | null;
 		glyph: IconName | null;
 		text: string;
 		/** `#channel` after the sentence, for mentions. */
@@ -114,19 +118,20 @@
 	// `$:` and not `function`: the rows below only follow a name, a colour, the language or the
 	// preview switch if these do, and Svelte does not see what a function reads.
 	$: colorOf = (accountId: number): string | null => $userLookup.byDbId.get(accountId)?.color || null;
-	$: personName = (channelId: string): { name: string; color: string | null; group: boolean } => {
+	$: pictureOf = (accountId: number): string | undefined => $userLookup.byDbId.get(accountId)?.profilePicture;
+	$: personName = (channelId: string): { name: string; color: string | null; picture?: string; group: boolean } => {
 		const channel = $channels.find((item) => item.id === channelId);
 		if (!channel) return { name: $_('notif.conversation'), color: null, group: false };
 		if (channel.type === 'group') return { name: channel.name || $_('notif.group_conversation'), color: null, group: true };
 		const member = getDMOtherUser(channel, $currentUser, $userLookup);
-		return { name: member?.handle || member?.username || channel.name || $_('chat.dm.badge'), color: member?.color || null, group: false };
+		return { name: member?.handle || member?.username || channel.name || $_('chat.dm.badge'), color: member?.color || null, picture: member?.profilePicture, group: false };
 	};
 	$: previewOf = (message: Told | undefined, channelId: string): string | undefined =>
 		showPreviews && message ? $inFewWords(message, channelId).words : undefined;
 
 	$: requestRows = [
 		...$friendships.incoming.map((request): Row => ({
-			key: `request:${request.id}`, kind: 'request', name: $userLookup.byDbId.get(request.user_id)?.username || request.username, color: colorOf(request.user_id) || request.color, glyph: null,
+			key: `request:${request.id}`, kind: 'request', name: $userLookup.byDbId.get(request.user_id)?.username || request.username, color: colorOf(request.user_id) || request.color, picture: pictureOf(request.user_id) || request.profile_picture, glyph: null,
 			text: $_('notif.wants_friends'), place: currentServerName, time: request.created_at, unread: true, requestId: request.id
 		})),
 		...remoteRequests.map(({ server, request }): Row => ({
@@ -137,7 +142,7 @@
 	$: dmRows = dmAlerts.map(({ channel, unread, last }): Row => {
 		const who = personName(channel.id);
 		return {
-			key: `dm:${channel.id}`, kind: 'dm', name: who.name, color: who.color, glyph: who.group ? 'users' : null,
+			key: `dm:${channel.id}`, kind: 'dm', name: who.name, color: who.color, picture: who.picture, glyph: who.group ? 'users' : null,
 			text: who.group ? $_(unread === 1 ? 'notif.has_new_one' : 'notif.has_new_many', { values: { count: unread } }) : $_(unread === 1 ? 'notif.sent_one' : 'notif.sent_many', { values: { count: unread } }),
 			place: `${currentServerName} · ${who.group ? $_('channel_type.group') : $_('chat.dm.badge')}`,
 			preview: last?.id.startsWith('live_') ? undefined : previewOf(last, channel.id),
@@ -145,7 +150,7 @@
 		};
 	});
 	$: mentionRows = mentionAlerts.map(({ channel, message }): Row => ({
-		key: `mention:${channel.id}`, kind: 'mention', name: message?.user || $_('notif.someone'), color: (message && getUserByMessageAuthor(message, $userLookup)?.color) || null, glyph: null,
+		key: `mention:${channel.id}`, kind: 'mention', name: message?.user || $_('notif.someone'), color: (message && getUserByMessageAuthor(message, $userLookup)?.color) || null, picture: message && getUserByMessageAuthor(message, $userLookup)?.profilePicture, glyph: null,
 		text: $_('notif.mentioned_in'), where: `#${channel.name}`, place: currentServerName,
 		preview: message?.id.startsWith('live_') ? undefined : previewOf(message, channel.id),
 		time: message?.timestamp, unread: true, open: () => dispatch('openChannel', { channelId: channel.id })
@@ -168,7 +173,7 @@
 		const many = project.cards.length > 1;
 		return {
 			key: `cards:${project.channelId}`, kind: 'card', name: makers.map((id) => cardName(project, id)).join(', '),
-			color: makers.length === 1 ? colorOf(makers[0]) : null, glyph: makers.length === 1 ? null : 'users',
+			color: makers.length === 1 ? colorOf(makers[0]) : null, picture: makers.length === 1 ? pictureOf(makers[0]) : null, glyph: makers.length === 1 ? null : 'users',
 			text: $_(many ? 'notif.added_cards_to' : 'notif.added_card_to', { values: { n: project.cards.length } }),
 			where: `#${$channels.find((channel) => channel.id === project.channelId)?.name ?? ''}`, place: currentServerName,
 			time: cardTime(project.cards[project.cards.length - 1]), unread: true, project
@@ -251,7 +256,7 @@
 					{#each rows as row (row.key)}
 						<li class="activity-row" class:activity-row--cards={!!row.project} class:activity-row--unread={row.unread} class:activity-row--open={!!row.open}>
 							<span class="activity-row__stamp" class:activity-row__stamp--glyph={!!row.glyph} style={row.color ? $inkFor(row.color) : ''} aria-hidden="true">
-								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
+								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else if row.picture}<ProfileMedia src={mediaUrl(row.picture)} decorative />{:else}{initial(row.name)}{/if}
 							</span>
 							<span class="activity-row__text">
 								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where}{' '}<strong class="activity-row__where">{row.where}</strong>{/if}</span>
@@ -312,6 +317,7 @@
 	.activity-row__hit:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
 	.activity-row__actions { position: relative; z-index: 1; display: inline-flex; gap: 6px; }
 	.activity-row__stamp { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(12px * var(--w-fs)) / 1 var(--w-serif); user-select: none; }
+	.activity-row__stamp :global(:is(img, canvas)) { width: 28px; height: 28px; border-radius: inherit; object-fit: cover; }
 	.activity-row__stamp--glyph { background: var(--w-raise); color: var(--w-mute); }
 	.activity-row__text { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 	/* Unread: a 6px accent dot at the text's left edge, never a bar. */

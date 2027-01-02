@@ -486,15 +486,15 @@
 		loadEntry(false);
 	}
 
-	const entryThing = (entry: DiaryEntry): Thing => ({
+	const entryThing = (entry: DiaryEntry, readOnly = isReadOnly): Thing => ({
 		kind: 'day_entry',
 		title: kickerDate.format(new Date(entry.date)),
 		actions: () => ({
 			open: () => selectEntry(entry),
 			newTab: ownTab('journal', entry.id),
 			copyText: entry.content.trim() || null,
-			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
-			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
+			edit: readOnly ? undefined : () => selectEntry(entry, true),
+			remove: readOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
 				if (!await askDelete(new Date(entry.date))) return;
 				deleteDiaryEntry(entry.id);
 				forgetDraft(dayOf(entry.date));
@@ -629,7 +629,7 @@
 						{#each month.entries as entry (entry.id)}
 							{@const day = new Date(entry.date)}
 							{@const word = relativeDay(day)}
-							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`} use:thing={entryThing(entry)}>
+							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`} use:thing={entryThing(entry, isReadOnly)}>
 								<div class="jr-entry__head">
 									<h4 class="jr-kicker" id={`journal-${uid}-e-${entry.id}`}>
 										<button type="button" class="jr-kicker__link" on:click={() => selectEntry(entry)}>
@@ -681,7 +681,7 @@
 			<header class="jr-day">
 				{#if relativeDay(selectedDate)}<p class="jr-kicker">{relativeDay(selectedDate)}</p>{/if}
 				<h2 class="jr-day__title" aria-live="polite">{longDate.format(selectedDate)}</h2>
-				{#if currentEntry && !isEditing}<ThingDots class="w-ibtn jr-day__more" size={18} thing={openedThing(entryThing(currentEntry))} />{/if}
+				{#if currentEntry && !isEditing}<ThingDots class="w-ibtn jr-day__more" size={18} thing={openedThing(entryThing(currentEntry, isReadOnly))} />{/if}
 			</header>
 
 			{#if isEditing}

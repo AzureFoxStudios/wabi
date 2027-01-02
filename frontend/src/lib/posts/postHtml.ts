@@ -7,7 +7,7 @@
 import { escapeReaderHtml, renderReaderHtml, renderReaderLine, type ReaderRenderOptions } from '$lib/components/readerTabHelpers';
 import type { ReaderPost } from '$lib/readerWorkspace';
 import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-import { drawnPlace, putPieces, tagsInPiece, takePieces } from '$lib/hiddenWords';
+import { drawnPlace, holdUnderCovers, putPieces, tagsInPiece, takePieces } from '$lib/hiddenWords';
 import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from './postParts';
 
 type Picture = ReaderPost['pictures'][number];
@@ -50,9 +50,9 @@ export function renderPost(content: string, pictures: readonly Picture[], openLa
 		placed.rest.length ? `<div class="post-strip">${placed.rest.map((picture) => drawn(picture, picture.alt)).join('')}</div>` : ''
 	].join('');
 	// A block of code would close the paragraph around it, and leave its cover there.
-	const covered = putPieces(body.replace(new RegExp(`<p>(${drawnPlace('(\\d+)')})</p>`, 'g'), (alone, place, piece) => (pieces[piece]?.block ? place : alone)), (piece, inLink) => {
+	const covered = holdUnderCovers(putPieces(body.replace(new RegExp(`<p>(${drawnPlace('(\\d+)')})</p>`, 'g'), (alone, place, piece) => (pieces[piece]?.block ? place : alone)), (piece, inLink) => {
 		const hidden = pieces[piece];
 		return hidden && (hidden.block ? words(hidden.words) : renderReaderLine(hidden.words, tagsInPiece(inLink), options));
-	});
+	}));
 	return { cover: placed.cover ? drawn(placed.cover, placed.cover.alt) : '', body: covered };
 }
