@@ -13766,7 +13766,7 @@
     "copied": "Valores copiados",
     "text": "El texto del archivo",
     "big": "Abrir en grande",
-    "all_knobs": "Los {count} controles",
+    "all_knobs": "Los {count} ajustes",
     "line": "Línea {line}",
     "try_anyway": "Probar igual",
     "picture_over": "Imagen",
@@ -13775,7 +13775,9 @@
       "noise": "Ruido",
       "sprite": "Barquito",
       "white": "Blanco",
-      "black": "Negro"
+      "black": "Negro",
+      "flat": "Plano",
+      "clear": "Transparente"
     },
     "trouble": {
       "empty": "Este archivo está vacío",

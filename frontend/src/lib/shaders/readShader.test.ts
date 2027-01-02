@@ -43,6 +43,15 @@ describe('sliders of a Godot file', () => {
 		expect(one('uniform sampler2D a : hint_default_white, repeat_disable, filter_nearest_mipmap;')).toMatchObject({ kind: 'picture', own: 'white', clamp: true, sharp: true });
 		expect(one('uniform sampler2D a : hint_normal;')).toMatchObject({ own: 'flat' });
 	});
+	test('numbers that the file gave a name', () => {
+		expect(knobs('#define MOST 5.0\nconst float HALF = MOST / 2.0;\nconst vec2 A = vec2(HALF);\nuniform float a : hint_range(0.0, MOST) = HALF;\nuniform vec2 b = A;')).toMatchObject([{ min: 0, max: 5, start: [2.5] }, { start: [2.5, 2.5] }]);
+	});
+	test('names that every object knows', () => {
+		const plan = planOf('shader_type canvas_item;\nuniform float constructor = 0.5;\nuniform float __proto__ = 0.5;\nvoid fragment() { COLOR = vec4(constructor); }');
+		expect(valuesAsText(plan.knobs, {})).toBe('constructor = 0.5\n__proto__ = 0.5');
+		expect(plan.programName.__proto__ as unknown).toBe('own__proto_');
+		expect(Boolean(readShader('shader_type canvas_item; uniform constructor a; const toString b = toString(1.0); void fragment() {}', 'a.gdshader'))).toBe(true);
+	});
 	test('lists and turns have no slider, and the screen is no picture to choose', () => {
 		const plan = planOf('shader_type canvas_item;\nuniform float all[3];\nuniform mat3 m;\nuniform sampler2D s : hint_screen_texture;\nvoid fragment() { COLOR = texture(s, SCREEN_UV); }');
 		expect(plan.knobs).toEqual([]);
@@ -68,10 +77,11 @@ test('a text comes back whole from its words', () => {
 });
 
 test('odd files end with a word about them and never hang', () => {
-	const shady = ['{', '}', ')(', 'shader_type', 'shader_type canvas_item', 'shader_type canvas_item; uniform', 'shader_type canvas_item; uniform float; void fragment() {}', 'shader_type canvas_item; varying; void fragment() {}', 'uniform', 'void main', 'void main()', '#', '/*{}*/', '/*{"INPUTS":[null,{"NAME":"a b"},{"NAME":"x","TYPE":"long","VALUES":"no"}]}*/ void main() {}', 'shader_type canvas_item; uniform float a : hint_range( = ; void fragment() {}'];
+	const shady = ['{', '}', ')(', 'shader_type', 'shader_type canvas_item', 'shader_type canvas_item; uniform', 'shader_type canvas_item; uniform float; void fragment() {}', 'shader_type canvas_item; varying; void fragment() {}', 'uniform', 'void main', 'void main()', '#', '/*{}*/', '/*{"INPUTS":[null,{"NAME":"a b"},{"NAME":"x","TYPE":"long","VALUES":"no"}]}*/ void main() {}', 'shader_type canvas_item; uniform float a : hint_range( = ; void fragment() {}',
+		`shader_type canvas_item;\n#define a0 {1,1}\n${Array.from({ length: 60 }, (_, n) => `#define a${n + 1} {a${n},a${n}}`).join('\n')}\nvoid fragment() {}`];
 	for (const text of shady) for (const name of ['a.glsl', 'a.gdshader']) { const read = readShader(text, name); expect(Boolean(read.plan) || Boolean(read.trouble?.why)).toBe(true); }
 	const from = performance.now();
-	for (const piece of ['/*', '{', '(', '#define a \\\n', '"', 'uniform float a;', 'void f() {}', ' ', 'a::', '/**/', '/**/ ', '}', 'void f(){} #define f f\n', 'a = {', 'COLOR.a = COLOR.a ', 'varying vec2 a;', '// a\n']) for (const start of ['shader_type canvas_item;', '', '/*{']) readShader(start + piece.repeat(Math.floor(190_000 / piece.length)), 'a.glsl');
+	for (const piece of ['/*', '{', '(', '#define a \\\n', '"', 'uniform float a;', 'void f() {}', ' ', 'a::', '/**/', '/**/ ', '}', 'void f(){} #define f f\n', 'a = {', 'COLOR.a = COLOR.a ', 'varying vec2 a;', '// a\n', '#define a {a,a}\n']) for (const start of ['shader_type canvas_item;', '', '/*{']) readShader(start + piece.repeat(Math.floor(190_000 / piece.length)), 'a.glsl');
 	expect(performance.now() - from).toBeLessThan(8000);
 	expect(readShader('a'.repeat(LONGEST + 1), 'a.glsl').trouble?.why).toBe('too_long');
 });

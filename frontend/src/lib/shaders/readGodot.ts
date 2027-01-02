@@ -74,10 +74,28 @@ const int wabi_INSTANCE_ID = 0;
 int wabi_VERTEX_ID;
 `;
 
+type Known = ReadonlyMap<string, number[]>;
+/** `const float MOST = 5.0;` and `#define MOST 5.0`: a range or a start may name them. */
+function numbersOf(parts: Part[], tokens: Token[]): Known {
+	const known = new Map<string, number[]>();
+	for (const token of tokens) {
+		const given = token.kind === 'order' ? /^#\s*define\s+([A-Za-z_]\w*)[ \t]+(\S.*)$/.exec(token.text) : null;
+		const value = given && valueOf(tokensOf(given[2]), known);
+		// No longer than a matrix: one that holds two of the last one, over and over, would fill the memory.
+		if (value && value.length <= 16) known.set(given![1], value);
+	}
+	for (const { said } of parts) {
+		if (said[0]?.text !== 'const') continue;
+		const at = said.findIndex(({ text }) => text === '='), value = at > 1 && !said.some(({ text }) => text === ',' || text === '[') ? valueOf(said.slice(at + 1, -1), known) : null;
+		if (value && value.length <= 16) known.set(said[at - 1].text, value);
+	}
+	return known;
+}
+
 interface Uniform { name: string; type: string; array: boolean; length?: number; hints: { word: string; given: Token[] }[]; start: Token[] | null }
 
 /** `uniform float speed : hint_range(0.0, 5.0) = 1.0;`, in its pieces. */
-function uniformOf(said: Token[]): Uniform | null {
+function uniformOf(said: Token[], known: Known): Uniform | null {
 	let at = 0;
 	while (said[at] && said[at].text !== 'uniform') at += 1;
 	at += 1;
@@ -89,7 +107,7 @@ function uniformOf(said: Token[]): Uniform | null {
 		array = true;
 		const from = ++at;
 		while (said[at] && said[at].text !== ']') at += 1;
-		length = valueOf(said.slice(from, at))?.[0];
+		length = valueOf(said.slice(from, at), known)?.[0];
 		at += 1;
 	};
 	brackets();
@@ -142,7 +160,7 @@ function choicesOf(text: string): { value: number; label: string }[] {
 	});
 }
 
-function knobOf(one: Uniform, written: string): Knob | null {
+function knobOf(one: Uniform, written: string, known: Known): Knob | null {
 	const size = sizeOf(one.type), hint = (...words: string[]) => one.hints.find(({ word }) => words.includes(word));
 	if (one.type === 'sampler2D') {
 		const own: OwnPicture = hint('hint_default_white', 'hint_white', 'hint_albedo') ? 'white' : hint('hint_default_black', 'hint_black', 'hint_black_albedo') ? 'black'
@@ -150,7 +168,7 @@ function knobOf(one: Uniform, written: string): Knob | null {
 		return { kind: 'picture', name: one.name, own, clamp: !!hint('repeat_disable'), sharp: one.hints.some(({ word }) => word.startsWith('filter_nearest')) };
 	}
 	if (!size || size > 4) return null;
-	const start = filled(one.start && valueOf(one.start), size), type = one.type;
+	const start = filled(one.start && valueOf(one.start, known), size), type = one.type;
 	if (type === 'bool') return { kind: 'switch', name: one.name, type, start };
 	if (type.startsWith('bvec')) return null;
 	if (size >= 3 && type.startsWith('vec') && hint('source_color', 'hint_color')) return { kind: 'color', name: one.name, type, parts: size as 3 | 4, start };
@@ -159,7 +177,7 @@ function knobOf(one: Uniform, written: string): Knob | null {
 		const options = choicesOf(written);
 		if (options.length) return { kind: 'choice', name: one.name, type, options, start };
 	}
-	const [min, max, step] = range ? pieces(range.given).map((piece) => valueOf(piece)?.[0]) : [];
+	const [min, max, step] = range ? pieces(range.given).map((piece) => valueOf(piece, known)?.[0]) : [];
 	if (min !== undefined && max !== undefined && max > min)
 		return { kind: 'number', name: one.name, type, parts: size as 1 | 2 | 3 | 4, whole, min, max, step: step && step > 0 ? step : whole ? 1 : roundStep(max - min), start };
 	return { kind: 'number', name: one.name, type, parts: size as 1 | 2 | 3 | 4, whole, ...openRange(start, whole), start };
@@ -225,7 +243,8 @@ export function readGodot(text: string): Reading {
 		return token.text;
 	};
 
-	const knobs: Knob[] = [], given: Given[] = [], behind: string[] = [], programName: Record<string, string> = {};
+	const known = numbersOf(parts, tokens);
+	const knobs: Knob[] = [], given: Given[] = [], behind: string[] = [], programName: Record<string, string> = Object.create(null);
 	const varyings: { type: string; name: string; flat: boolean; array: string }[] = [];
 	const functions = new Map<string, Part[]>();
 	/** What each part is in the text of both programs: a function only where it is used. */
@@ -240,15 +259,15 @@ export function readGodot(text: string): Reading {
 			continue;
 		}
 		if (has('uniform') && (first === 'uniform' || first === 'global' || first === 'instance')) {
-			const one = uniformOf(part.said);
+			const one = uniformOf(part.said, known);
 			if (!one) return { trouble: { why: 'unreadable', line: part.said[0].line } };
 			const name = named(one.name);
 			programName[one.name] = name;
 			if (one.hints.some(({ word: hint }) => hint === 'hint_screen_texture')) behind.push(name);
 			else {
-				const knob = one.array ? null : knobOf(one, own);
+				const knob = one.array ? null : knobOf(one, own, known);
 				if (knob) knobs.push(knob);
-				else if (sizeOf(one.type)) given.push({ name, type: one.type, length: one.array ? one.length : undefined, value: (one.start && valueOf(one.start)) ?? (one.type.startsWith('mat') && !one.array ? unit(one.type) : Array(sizeOf(one.type) * (one.length ?? 1)).fill(0)) });
+				else if (sizeOf(one.type)) given.push({ name, type: one.type, length: one.array ? one.length : undefined, value: (one.start && valueOf(one.start, known)) ?? (one.type.startsWith('mat') && !one.array ? unit(one.type) : Array(sizeOf(one.type) * (one.length ?? 1)).fill(0)) });
 			}
 			// In the line that names it: a mistake further on is told there.
 			const lead = own.slice(0, own.search(/\S/)), rest = onlyLines(own.slice(lead.length));

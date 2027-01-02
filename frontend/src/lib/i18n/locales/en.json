@@ -13766,7 +13766,7 @@
     "copied": "Values copied",
     "text": "The file's text",
     "big": "Open big",
-    "all_knobs": "All {count} sliders",
+    "all_knobs": "All {count} settings",
     "line": "Line {line}",
     "try_anyway": "Try anyway",
     "picture_over": "Picture",
@@ -13775,7 +13775,9 @@
       "noise": "Noise",
       "sprite": "Little boat",
       "white": "White",
-      "black": "Black"
+      "black": "Black",
+      "flat": "Flat",
+      "clear": "See-through"
     },
     "trouble": {
       "empty": "There's nothing in this file",

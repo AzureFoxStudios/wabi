@@ -138,7 +138,7 @@ export function readGlsl(text: string): Reading {
 		return safeName(one);
 	};
 
-	const knobs: Knob[] = [], given: Given[] = [], programName: Record<string, string> = {}, corners: { type: string; name: string }[] = [], outs: string[] = [];
+	const knobs: Knob[] = [], given: Given[] = [], programName: Record<string, string> = Object.create(null), corners: { type: string; name: string }[] = [], outs: string[] = [];
 	const named = new Set<string>();
 	let needsColor = says('gl_FragColor') || says('gl_FragData');
 	const take = (name: string, type: string, start: number[] | null, length?: number) => {

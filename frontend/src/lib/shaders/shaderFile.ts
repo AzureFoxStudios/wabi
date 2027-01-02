@@ -10,3 +10,5 @@ export const isShaderFile = (name: string | null | undefined): boolean => shader
 
 /** What a knob stands at: numbers, a switch as 0 or 1. Pictures are kept apart. */
 export type KnobValues = Record<string, number[]>;
+/** A knob may be called `constructor`, which every object has something for. */
+export const valueIn = (values: KnobValues, name: string): number[] | undefined => (Object.hasOwn(values, name) ? values[name] : undefined);

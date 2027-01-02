@@ -106,7 +106,7 @@
 			shape = one.shape;
 			moving = !calm();
 			await one.begin(moving);
-			if (!seen || document.hidden) one.pause();
+			see();
 		} catch (error) {
 			console.warn('[shader] not loaded', error);
 			if (!late()) fail({ why: 'not_loaded' });
@@ -153,7 +153,7 @@
 		moving = !moving;
 		if (moving) player?.play(); else player?.pause();
 	}
-	function see() { if (!moving) return; if (seen && !document.hidden) player?.play(); else player?.pause(); }
+	const see = () => player?.rest(!seen || document.hidden);
 	function point(event: PointerEvent, pressed: boolean) {
 		if (!canvas || !player) return;
 		const at = canvas.getBoundingClientRect();

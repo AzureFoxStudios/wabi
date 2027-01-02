@@ -32,6 +32,7 @@
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { isOpenedSpoiler } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import SpoilerCover from '$lib/components/ui/SpoilerCover.svelte';
 
 	export let message: Message;
 	export let forceSpoiler = false;
@@ -54,7 +55,7 @@
 	/** "+3" was pressed: a message says what it holds, whatever kind the files are. */
 	let allFilesShown = false;
 	/** A shader needs room for its sliders, so it stands under the others. */
-	$: shaderFiles = keepReason || mediaIsSpoiled || (message.files?.length ?? 0) < 2 ? [] : (message.files ?? []).filter((file) => isShaderFile(file.fileName) && !isEncryptedAttachment(file));
+	$: shaderFiles = keepReason || (message.files?.length ?? 0) < 2 ? [] : (message.files ?? []).filter((file) => isShaderFile(file.fileName) && !isEncryptedAttachment(file));
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
 	/** What a shader can paint with: only pictures of its own message. */
 	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
@@ -129,10 +130,15 @@
 
 {#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
 	<div class="shader-container">
+		{#if mediaIsSpoiled}
+			<!-- Its name is covered as well, and nothing of it is fetched. -->
+			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={() => (spoilerRevealed = true)}><SpoilerCover on /></button>
+		{:else}
 		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
 			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
 		</a>
+		{/if}
 	</div>
 {/snippet}
 
@@ -413,7 +419,7 @@
 								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
 							</a>
 						</div>
-						{:else if isShaderFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason && !mediaIsSpoiled}
+						{:else if isShaderFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [])}
 						{:else if isImage(message.fileName) && !isEncryptedAttachment(message)}
 						<!-- Display image inline -->

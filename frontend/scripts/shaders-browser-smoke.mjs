@@ -150,6 +150,22 @@ try {
 		await broken.evaluate((node) => node.scrollIntoView({ block: 'end' }));
 		await picture(page, 'mistake');
 	});
+	await step('under a spoiler its name is covered too, and nothing is fetched', async () => {
+		await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles([await file('sky.frag')]);
+		await page.locator('.chat-container .staged-file__name').first().waitFor();
+		await page.locator('.chat-container .staged-option').filter({ hasText: /spoiler/i }).first().click();
+		fetched.length = 0;
+		await page.locator('.chat-container [contenteditable=true], .chat-container textarea').first().press('Enter');
+		const closed = page.locator('.chat-container button.shader-wait');
+		await closed.waitFor();
+		await page.waitForTimeout(400);
+		assert.equal(await page.locator('.chat-container .shader-container').last().innerText(), 'Spoiler');
+		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), []);
+		await picture(page, 'covered');
+		await closed.click();
+		await stage(page.locator('.chat-container .shader').last(), 'off').waitFor();
+		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), [], 'opening the cover does not play it');
+	});
 	for (const [what, rounds] of [['slow', 60_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
 		const much = await post(page, [made(`${what}.frag`, heavy(rounds))]);
 		await much.scrollIntoViewIfNeeded();
@@ -203,6 +219,20 @@ try {
 		await card.scrollIntoViewIfNeeded();
 		await card.locator('.start').click();
 		await stage(card, 'on').waitFor();
+		await rests(calm, card);
+		// A still one rests as well: a slider that is turned out of sight draws when it is seen again.
+		await card.evaluate((node) => { node.closest('.chat-container').style.visibility = 'hidden'; node.closest('.chat-container').style.display = 'none'; });
+		await calm.waitForTimeout(200);
+		const drawn = await calm.evaluate(() => new Promise((done) => {
+			let times = 0;
+			const real = WebGL2RenderingContext.prototype.drawArrays;
+			WebGL2RenderingContext.prototype.drawArrays = function (...all) { times += 1; return real.apply(this, all); };
+			const knob = document.querySelector('.chat-container .shader input[type=range]');
+			knob.value = '0.9'; knob.dispatchEvent(new Event('input', { bubbles: true }));
+			setTimeout(() => { WebGL2RenderingContext.prototype.drawArrays = real; done(times); }, 500);
+		}));
+		assert.equal(drawn, 0, 'nothing is drawn while nobody sees it');
+		await card.evaluate((node) => { node.closest('.chat-container').style.visibility = ''; node.closest('.chat-container').style.display = ''; });
 		await rests(calm, card);
 		await button(card, 'Play').click();
 		assert.ok(await moves(calm, card), 'the next press moves it');

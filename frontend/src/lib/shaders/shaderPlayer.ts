@@ -9,7 +9,7 @@
 import { ownPicture } from './ownPictures';
 import { sizeOf } from './tokens';
 import { troubleFrom, type Given, type Knob, type OwnPicture, type PictureKnob, type ShaderPlan, type Trouble } from './plan';
-import type { KnobValues } from './shaderFile';
+import { valueIn, type KnobValues } from './shaderFile';
 
 /** How wide it is drawn, step by step. */
 const WIDTHS = [96, 240, 480, 720, 960, 1280, 1920];
@@ -62,6 +62,8 @@ export class ShaderPlayer {
 	private again = 0;
 	private moving = false;
 	private wanted = false;
+	/** Nobody can see it: nothing is drawn until somebody can. */
+	private resting = false;
 	private shown = false;
 	private over = false;
 	private pointer = { x: 0, y: 0, pressed: false, fromX: 0, fromY: 0, known: false };
@@ -186,6 +188,13 @@ export class ShaderPlayer {
 
 	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
 	pause() { this.moving = false; }
+	/** Out of sight, or in a hidden tab. */
+	rest(on: boolean) {
+		if (this.resting === on) return;
+		this.resting = on;
+		this.last = performance.now();
+		if (!on) this.next();
+	}
 
 	private redraw() { if (this.over) return; this.wanted = true; this.next(); }
 
@@ -238,7 +247,7 @@ export class ShaderPlayer {
 			this.put('wabi_room', 'float', [this.plan.roomy ? 0.8 : 1]);
 		}
 		for (const one of this.plan.given) this.put(one.name, one.type, this.fed(one, width, height), one.length);
-		for (const knob of this.plan.knobs) if (knob.kind !== 'picture') this.put(this.plan.programName[knob.name] ?? knob.name, knob.type, this.values[knob.name] ?? knob.start);
+		for (const knob of this.plan.knobs) if (knob.kind !== 'picture') this.put(this.plan.programName[knob.name] ?? knob.name, knob.type, valueIn(this.values, knob.name) ?? knob.start);
 		gl.drawArrays(gl.TRIANGLES, 0, this.corners);
 		this.frame += 1;
 	}
@@ -247,11 +256,11 @@ export class ShaderPlayer {
 
 	/** One frame is on its way at most: the next one waits until the card is through with it. */
 	private next() {
-		if (this.over || !this.program || this.fence || this.timer || !(this.wanted || this.moving)) return;
+		if (this.over || this.resting || !this.program || this.fence || this.timer || !(this.wanted || this.moving)) return;
 		const wait = this.shown && this.moving ? Math.max(0, 1000 / this.pace() - (performance.now() - this.sent) - 2) : 0;
 		this.timer = window.setTimeout(() => requestAnimationFrame(() => {
 			this.timer = 0;
-			if (this.over || !this.gl) return;
+			if (this.over || this.resting || !this.gl) return;
 			this.wanted = false;
 			this.sent = performance.now();
 			this.draw();
@@ -269,9 +278,11 @@ export class ShaderPlayer {
 			this.timer = 0;
 			const gl = this.gl;
 			if (this.over || !gl || !this.fence) return;
+			// A hidden page gets its answers late, and that is not the shader's doing.
+			if (document.hidden) this.sent = performance.now();
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
-			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP && !document.hidden ? this.end({ why: 'heavy' }) : this.wait();
+			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }

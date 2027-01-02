@@ -1,5 +1,5 @@
 import type { Knob } from './plan';
-import type { KnobValues } from './shaderFile';
+import { valueIn, type KnobValues } from './shaderFile';
 
 /** `wave_speed`, `waveSpeed` and `u_wave_speed` all read "Wave speed". */
 export function knobLabel(knob: { name: string; label?: string }): string {
@@ -20,7 +20,7 @@ const decimal = (value: number): string => (Number.isInteger(Number(tidy(value))
 export function valuesAsText(knobs: Knob[], values: KnobValues): string {
 	return knobs.flatMap((knob) => {
 		if (knob.kind === 'picture') return [];
-		const now = values[knob.name] ?? knob.start, whole = /^(int|uint|[iu]vec)/.test(knob.type);
+		const now = valueIn(values, knob.name) ?? knob.start, whole = /^(int|uint|[iu]vec)/.test(knob.type);
 		const one = (value: number) => (knob.type === 'bool' ? String(value !== 0) : whole ? tidy(value) : decimal(value));
 		return [`${knob.name} = ${now.length === 1 ? one(now[0]) : `${knob.type}(${now.map(one).join(', ')})`}`];
 	}).join('\n');

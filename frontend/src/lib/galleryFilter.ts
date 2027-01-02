@@ -3,6 +3,8 @@ import { isShaderFile } from './shaders/shaderFile';
 
 export type GalleryMediaTypeFilter = 'all' | 'image' | 'video' | 'document' | 'model' | 'shader';
 export type GalleryMediaKind = 'image' | 'video' | 'document' | 'model' | 'shader' | 'unknown';
+/** Whether its file is something to look at. Everything else is a sheet with its name, and its file waits until somebody opens it. */
+export const showsPicture = (kind: GalleryMediaKind): boolean => kind === 'image' || kind === 'video';
 
 export interface GalleryFilterState {
 	query: string;

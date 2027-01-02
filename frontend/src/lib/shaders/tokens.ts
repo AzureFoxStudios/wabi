@@ -95,10 +95,11 @@ const SIZES: Record<string, number> = {
 	bvec2: 2, bvec3: 3, bvec4: 4, mat2: 4, mat3: 9, mat4: 16
 };
 /** How many numbers a type holds, 0 for one that is no number. */
-export const sizeOf = (type: string): number => SIZES[type] ?? 0;
+export const sizeOf = (type: string): number => (Object.hasOwn(SIZES, type) ? SIZES[type] : 0);
 
-/** The numbers that a written value stands for, such as `vec3(0.2, 1.0 / 3.0, PI)`, or null where it takes more than arithmetic. */
-export function valueOf(tokens: Token[]): number[] | null {
+/** The numbers that a written value stands for, such as `vec3(0.2, 1.0 / 3.0, PI)`, or null where it takes more than arithmetic.
+ * `known` are the names that the file itself gave a number. */
+export function valueOf(tokens: Token[], known?: ReadonlyMap<string, number[]>): number[] | null {
 	const said = tokens.filter(counts);
 	let at = 0;
 	const both = (a: number[], b: number[], how: (x: number, y: number) => number) =>
@@ -122,7 +123,7 @@ export function valueOf(tokens: Token[]): number[] | null {
 		if (token.text === '{') return list('}');
 		if (token.kind === 'number') return [/^0x/i.test(token.text) ? parseInt(token.text, 16) : parseFloat(token.text)];
 		if (token.kind !== 'word') throw new Error('sign');
-		const size = SIZES[token.text];
+		const size = sizeOf(token.text);
 		if (size) {
 			let array = false;
 			while (said[at]?.text === '[') { array = true; while (said[at] && said[at].text !== ']') at += 1; at += 1; }
@@ -135,7 +136,9 @@ export function valueOf(tokens: Token[]): number[] | null {
 			const side = Math.sqrt(size);
 			return Array.from({ length: size }, (_, n) => (n % (side + 1) === 0 ? given[0] : 0));
 		}
-		if (token.text in CONSTANTS) return [CONSTANTS[token.text]];
+		const named = known?.get(token.text);
+		if (named) return named;
+		if (Object.hasOwn(CONSTANTS, token.text)) return [CONSTANTS[token.text]];
 		throw new Error('word');
 	};
 	const product = (): number[] => {
