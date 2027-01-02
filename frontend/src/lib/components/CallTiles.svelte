@@ -37,10 +37,10 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
-	import { shapesOf, type CallTile, type TileArrangement } from '$lib/callTiles';
+	import { shapesOf, type CallTile } from '$lib/callTiles';
 	import {
-		applyPick, applySame, applyTrade, applyWhole, arrangeCall, aspectOf, canTrade, neighbourOf, remember, scaleArrangement, seated,
-		tradePlaces, DOUBLE_MS, MANY, STILL_MS, type TileMemory
+		applyPick, applySame, applyTrade, applyWhole, aspectOf, canTrade, neighbourOf, remember, scaleArrangement, seated, tilePlace,
+		DOUBLE_MS, MANY, STILL_MS, type TileMemory
 	} from '$lib/callTileOrder';
 	import { callTilePicks } from '$lib/callTilePicks';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
@@ -115,19 +115,12 @@
 	const callTileOf = ({ id, kind }: ShownTile): CallTile => ({ id, kind, aspect: aspects[id] });
 	/** All that it depends on. Who speaks or is muted is not in here, and the same people once more would already move. */
 	const asked = $derived(JSON.stringify([seated(tiles.map(callTileOf), memory.order), memory.picked, memory.whole, madeFor]));
-	/** What was on the screen last: the next arrangement changes as little of it as it can. Plain on purpose, nothing waits for it. */
-	let before: TileArrangement | null = null;
-	/** The same after two of one shape traded places: nothing to calculate, and nobody else moves. */
-	let traded: TileArrangement | null = null;
+	/** Plain on purpose: nothing waits for what it knows. */
+	const place = tilePlace();
 	// Derived and no effect: however often it runs, it cannot set itself off.
 	const made = $derived.by(() => {
 		void asked;
-		return untrack(() => {
-			if (madeFor.width < 8 || madeFor.height < 8) return null;
-			const ready = traded?.room.width === madeFor.width && traded.room.height === madeFor.height ? traded : null;
-			traded = null;
-			return (before = ready ?? arrangeCall(tiles.map(callTileOf), memory, { ...madeFor, gap: madeFor.width < 600 ? 6 : 8 }, before));
-		});
+		return untrack(() => madeFor.width < 8 || madeFor.height < 8 ? null : place.arrange(tiles.map(callTileOf), memory, { ...madeFor, gap: madeFor.width < 600 ? 6 : 8 }));
 	});
 	const shown = $derived(made && (size === madeFor ? made : scaleArrangement(made, size)));
 	const places = $derived(new Map(shown?.tiles.map((tile) => [tile.id, tile])));
@@ -183,9 +176,8 @@
 	function trade(a: string, b: string) {
 		const both = tradable(a, b);
 		if (!both) return;
-		if (before) before = tradePlaces(before, a, b);
-		const [one, two] = both.map((tile) => shapesOf({ ...callTileOf(tile), whole: memory.whole.includes(tile.id) }));
-		if (both[0].kind === both[1].kind && one.widest === two.widest) traded = before;
+		const [one, two] = both.map((tile) => ({ ...callTileOf(tile), whole: memory.whole.includes(tile.id) }));
+		place.trade(one, two);
 		change((now) => applyTrade(now, ...both));
 	}
 	function takeHold(id: string, event: PointerEvent) {

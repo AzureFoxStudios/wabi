@@ -3,7 +3,7 @@
  * where, who traded places, and who stands behind "+3". No browser and no clock in here, and no names: only the ids
  * of tiles (`callTileId` in callRenderModel.ts). callTilePicks.ts keeps it.
  */
-import { arrangeTiles, personsAtMost, pickTile, PICKED_AT_MOST, type CallTile, type PlacedTile, type TileArrangement, type TileRoom } from './callTiles';
+import { arrangeTiles, personsAtMost, pickTile, shapesOf, PICKED_AT_MOST, type CallTile, type PlacedTile, type TileArrangement, type TileRoom } from './callTiles';
 
 /** Whoever is back within a minute lost their line and did not leave. */
 export const GONE_MS = 60_000;
@@ -149,7 +149,36 @@ export const applyTrade = (memory: TileMemory, a: CallTile, b: CallTile): TileMe
 });
 
 /** So that the next arrangement begins where the two are then. */
-export const tradePlaces = (before: TileArrangement, a: string, b: string): TileArrangement => ({ ...before, tiles: before.tiles.map((tile) => ({ ...tile, id: other(a, b)(tile.id) })) });
+export const tradePlaces = ({ room, tiles, more }: TileArrangement, a: string, b: string): TileArrangement =>
+	({ room, tiles: tiles.map((tile) => ({ ...tile, id: other(a, b)(tile.id) })), more: more && { ...more, ids: more.ids.map(other(a, b)) } });
+
+/**
+ * One place that shows a call. It knows what was there last, so that little moves, and where everybody sat while nobody
+ * was picked: once all picks are taken back they sit there again. Without that about half of all calls would be
+ * shuffled then, because people who come one after the other sit otherwise than the same ones all at once.
+ */
+export function tilePlace() {
+	let before: TileArrangement | null = null, traded = false;
+	let plain: { of: string; seats: string[]; made: TileArrangement } | null = null;
+	return {
+		arrange(tiles: readonly CallTile[], memory: TileMemory, room: TileRoom): TileArrangement {
+			const nobody = !memory.picked.length, seats = seated(tiles, memory.order).map(({ id }) => id);
+			const of = JSON.stringify([tiles.map(({ id, kind, aspect }) => JSON.stringify([id, kind, aspect])).sort(), [...memory.whole].sort(), room.width, room.height]);
+			const ready = traded && before?.room.width === room.width && before.room.height === room.height ? before
+				: nobody && plain?.of === of && plain.seats.join() === seats.join() ? plain.made : null;
+			traded = false;
+			before = ready ?? arrangeCall(tiles, memory, room, before);
+			if (nobody) plain = { of, seats, made: before };
+			return before;
+		},
+		/** After this the two are where the other one was. With one shape there is nothing to calculate, and nobody else moves. */
+		trade(a: CallTile, b: CallTile): void {
+			traded = a.kind === b.kind && shapesOf(a).widest === shapesOf(b).widest;
+			if (before) before = tradePlaces(before, a.id, b.id);
+			if (plain && isPerson(a) === isPerson(b)) plain = traded ? { of: plain.of, seats: plain.seats.map(other(a.id, b.id)), made: tradePlaces(plain.made, a.id, b.id) } : null;
+		}
+	};
+}
 
 /** The shape of a picture that plays. A weaker line changes how many points it has, hardly the shape: nobody moves for that. */
 export function aspectOf(width: number, height: number, had = 16 / 9): number {

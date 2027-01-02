@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { arrangeTiles, type CallTile, type PlacedTile, type TileArrangement } from './callTiles';
 import {
-	applyPick, applySame, applyTrade, applyWhole, arrangeCall, aspectOf, canTrade, emptyMemory, neighbourOf, remember, scaleArrangement, seated, tradePlaces,
+	applyPick, applySame, applyTrade, applyWhole, arrangeCall, aspectOf, canTrade, emptyMemory, neighbourOf, remember, scaleArrangement, seated, tilePlace, tradePlaces,
 	GONE_MS, type TileMemory
 } from './callTileOrder';
 
@@ -128,6 +128,69 @@ describe('two trade places', () => {
 		expect(canTrade(tiles[0], tiles[3], arrangeCall(tiles, memory, room))).toBe(false);
 		expect(canTrade(tiles[0], tiles[0], arrangeCall(tiles, memory, room))).toBe(false);
 		expect(trade(tiles, applyPick(memory, 'p0'), 'p0', 'n0').next).toMatchObject({ picked: ['n0'], order: memory.order });
+	});
+});
+
+describe('taken back', () => {
+	/** They come one after the other, as in a real call: first without a picture, then with one. */
+	const call = (count: number, size: { width: number; height: number; gap: number }) => {
+		const place = tilePlace();
+		let memory = emptyMemory(), tiles: CallTile[] = [], now = 0;
+		const show = (next = tiles) => { tiles = next; memory = remember(memory, tiles, now += 1000); return place.arrange(tiles, memory, size); };
+		show([camera('local')]);
+		for (let i = 0; i < count; i++) { show([...tiles, person(`p${i}`)]); show([...tiles.slice(0, -1), camera(`p${i}`)]); }
+		return {
+			place, show, get tiles() { return tiles; },
+			pick: (id: string) => { memory = applyPick(memory, id); return show(); },
+			same: () => { memory = applySame(memory); return show(); },
+			trade: (a: string, b: string) => {
+				const [one, two] = [a, b].map((id) => tiles.find((tile) => tile.id === id)!);
+				place.trade(one, two);
+				memory = applyTrade(memory, one, two);
+				return show();
+			}
+		};
+	};
+
+	test('everybody sits again where they sat before the first click, however they came in', () => {
+		for (const size of [room, { width: 1248, height: 560, gap: 8 }, { width: 358, height: 600, gap: 6 }, { width: 724, height: 250, gap: 8 }]) for (let count = 1; count < 9; count++) {
+			const one = call(count, size), plain = one.show();
+			for (const { id } of plain.tiles) {
+				expect(one.pick(id)).not.toEqual(plain);
+				expect(one.pick(id)).toEqual(plain);
+				one.pick(id); one.pick('p0');
+				expect(one.same()).toEqual(plain);
+			}
+		}
+	});
+
+	test('whoever traded places meanwhile sits where the other one sat', () => {
+		const one = call(5, { width: 1248, height: 560, gap: 8 }), plain = one.show();
+		one.pick('p1');
+		one.trade('p1', 'p3');
+		expect(one.same()).toEqual(tradePlaces(plain, 'p1', 'p3'));
+		// Another trade while nobody is big, and back.
+		expect(one.trade('p1', 'p3')).toEqual(plain);
+		one.pick('p4');
+		expect(one.pick('p4')).toEqual(plain);
+	});
+
+	test('somebody new has a place too, and nobody is there twice', () => {
+		const one = call(4, room);
+		one.pick('p1');
+		one.show([...one.tiles, camera('late')]);
+		const back = one.same();
+		expect(back.tiles.map(({ id }) => id).sort()).toEqual(['late', 'local', 'p0', 'p1', 'p2', 'p3']);
+		for (const [i, tile] of back.tiles.entries()) for (const other of back.tiles.slice(i + 1)) expect(overlap(tile, other)).toBe(false);
+	});
+
+	test('somebody who stood behind "+n" was picked and traded: everybody is there once', () => {
+		const one = call(2, { width: 280, height: 360, gap: 6 }), many = people(40);
+		const plain = one.show([...one.tiles, ...many]), hidden = plain.more!.ids.at(-1)!;
+		one.pick(hidden);
+		const seen = plain.tiles.find(({ id }) => id.startsWith('n'))!.id;
+		const traded = one.pick(seen).tiles.some(({ id }) => id === hidden) ? one.trade(hidden, seen) : one.same();
+		for (const made of [traded, one.same()]) expect([...made.tiles.map(({ id }) => id), ...(made.more?.ids ?? [])].sort()).toEqual(one.tiles.map(({ id }) => id).sort());
 	});
 });
 

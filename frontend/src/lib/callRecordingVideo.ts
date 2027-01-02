@@ -14,7 +14,7 @@ import {
 	type ShareMedia
 } from './callRenderModel';
 import { pictureIn, type CallTile, type TileArrangement, type TileRect, type TileRoom } from './callTiles';
-import { arrangeCall, aspectOf, emptyMemory, remember, type TileMemory } from './callTileOrder';
+import { aspectOf, emptyMemory, remember, tilePlace, type TileMemory } from './callTileOrder';
 import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
 import { putStream } from './mediaStreamBinding';
@@ -72,6 +72,7 @@ export class RecordingVideoComposer {
 	/** The shape of every picture, as far as it is known. */
 	private aspects: Record<string, number> = {};
 	private arrangement: TileArrangement | null = null;
+	private readonly place = tilePlace();
 	/** What the arrangement was made from. */
 	private madeFrom = '';
 
@@ -147,7 +148,7 @@ export class RecordingVideoComposer {
 		const from = JSON.stringify([this.orderedTiles.map(({ id, kind }) => [id, kind, this.aspects[id]]), this.memory.picked, this.memory.whole, this.memory.order]);
 		if (!this.arrangement || from !== this.madeFrom) {
 			this.madeFrom = from;
-			this.arrangement = placeTiles(this.orderedTiles, this.memory, this, this.aspects, this.arrangement);
+			this.arrangement = placeTiles(this.orderedTiles, this.memory, this, this.aspects, this.place);
 		}
 		return this.arrangement;
 	}
@@ -292,5 +293,5 @@ export class RecordingVideoComposer {
 const callTileOf = ({ id, kind }: RenderTile): CallTile => ({ id, kind: kind === 'screen' ? 'screen' : kind === 'video' ? 'camera' : 'person' });
 
 /** Everybody where the call itself would have them in a room of this size, with what whoever records did there. */
-export const placeTiles = (tiles: RenderTile[], memory: TileMemory, { width, height }: TileRoom, aspects: Record<string, number> = {}, before?: TileArrangement | null): TileArrangement =>
-	arrangeCall(tiles.map((tile) => ({ ...callTileOf(tile), aspect: aspects[tile.id] })), memory, { width, height, gap: 12 }, before);
+export const placeTiles = (tiles: RenderTile[], memory: TileMemory, { width, height }: TileRoom, aspects: Record<string, number> = {}, place = tilePlace()): TileArrangement =>
+	place.arrange(tiles.map((tile) => ({ ...callTileOf(tile), aspect: aspects[tile.id] })), memory, { width, height, gap: 12 });
