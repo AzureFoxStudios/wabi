@@ -166,9 +166,10 @@ try {
 	const over = page.getByRole('dialog').filter({ hasText: 'Finished thing 5' });
 	if (await over.count()) { await page.keyboard.press('Escape'); await over.waitFor({ state: 'detached' }); }
 	assert.equal(lists().filter((path) => path === '/tasks').length, 0);
-	await find.fill('two coats');
+	// This word stands only in its notes; what a card shows of its text would be found without them.
+	await find.fill('marmalade');
 	await until('a word in the text of a finished card is not found', async () => (await board.locator('.pick > span').allTextContents()).join() === 'Paint the sign');
-	await find.fill('two coats are');
+	await find.fill('behind the marmalade');
 	await find.fill('heavy');
 	await until('words in an open card are not found', async () => (await board.locator('.pick > span').allTextContents()).join() === 'Pack the van');
 	assert.equal(lists().filter((path) => path === '/tasks').length, 1, 'all the texts come once');
