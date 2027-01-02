@@ -266,6 +266,7 @@
 				stop?.();
 				watch(next);
 				still(next.kind === 'camera'); // the camera is on again: their face stays until the first picture is there
+				if (next.kind === 'camera') node.requestVideoFrameCallback?.(() => still(false)); // whatever else the browser says or doesn't
 			},
 			destroy() {
 				node.removeEventListener('loadedmetadata', read);

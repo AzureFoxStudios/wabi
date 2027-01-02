@@ -89,6 +89,7 @@ export class CallSessionManager {
 		this.update(id, (session) => ({ ...session, lifecycle: 'reconnecting', lastActivityAt: Date.now() }));
 	}
 
+	/** The app gives a call up because its line is lost. Said right before `unregister`: an end without it is a leave. */
 	markFailed(id: string): void {
 		this.update(id, (session) => ({ ...session, lifecycle: 'failed', transport: null, lastActivityAt: Date.now() }));
 	}

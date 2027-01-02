@@ -170,6 +170,7 @@ try {
 		await reconnects(ann);
 		await pictures(ann, 2);
 		await picks(ann.page, [bob.stable], 'after the line was lost');
+		await ann.page.evaluate(async (id) => (await import('/src/lib/callSessionManager.ts')).callSessionManager.markReconnecting(id), id); // also while it is lost
 		await ann.leave(id); await lab.ended(ann);
 		await ann.enter(id); await ann.press('openChannelCallPanel');
 		await pictures(ann, 1); // hers is off now
@@ -311,6 +312,16 @@ try {
 		assert.equal(of(await calm(page), cat.stable).picked, true);
 		await videosStayed(page, 4);
 		assert.equal(await page.evaluate(() => { cancelAnimationFrame(window.__looks); return window.__bare; }), 0, 'her face stays until her picture is there');
+		// Once more, in a browser that says nothing about the new picture but that it is there.
+		await page.evaluate(() => {
+			const quiet = window.__quiet = (event) => event.target instanceof HTMLVideoElement && event.stopImmediatePropagation();
+			for (const name of ['loadedmetadata', 'resize']) window.addEventListener(name, quiet, true);
+		});
+		await cat.camera();
+		await until('cat has no picture again', async () => of(await look(page), cat.stable)?.kind === 'person');
+		await cat.camera();
+		await pictures(ann, 4);
+		await page.evaluate(() => { for (const name of ['loadedmetadata', 'resize']) window.removeEventListener(name, window.__quiet, true); });
 		await cat.hangUp(); await lab.ended(cat);
 		await until('cat is gone', async () => !of(await look(page), cat.stable));
 		await inSight(page, 3, 'three are left');

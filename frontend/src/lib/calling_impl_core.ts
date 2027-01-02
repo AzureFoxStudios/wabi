@@ -424,6 +424,7 @@ function endLostDirectCall(peerId: string, reason: string): void {
 	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
 	if (socket) sayItIsOver(socket, 'call-end', { participants: [peerId] });
+	callSessionManager.markFailed(directCallSessionKey(peerId));
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
 
@@ -712,6 +713,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 		run.rejectReady(error);
 		if (groupCallRun !== run || run.suspended) return;
 		if (socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId: run.channelId });
+		callSessionManager.markFailed(run.channelId);
 		revokeGroupCall(run.channelId);
 		callOfflineNotice.set(error instanceof Error ? error.message : 'Group call could not reconnect');
 	}
@@ -2109,6 +2111,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 				if (error instanceof VoiceTimeoutError) error = toldAboutTimeout(error);
 				const told = error instanceof VoiceTimeoutError ? error.message : deafenedByStaffReason(id);
 				if (told) showToast(told, 'info');
+				else callSessionManager.markFailed(id);
 				await handleForcedVoiceLeave(socket, id);
 				pushVoiceChannelNotice(`Voice connection failed: ${error instanceof Error ? error.message : 'admission unavailable'}`);
 			}
