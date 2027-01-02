@@ -51,27 +51,26 @@
 		});
 	});
 
-	async function save(fields: ReturnType<typeof cardFields>, send: Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1]): Promise<void> {
+	/** `task` is the card as the window shows it: the list may know a newer one whose texts aren't here yet. */
+	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1]): Promise<void> {
 		if (saving || !fields.title) return;
 		saving = true;
 		error = '';
 		try {
-			const task = card;
 			const saved = await send(({ operationId, correct, onto }) => (task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)));
 			onsaved?.(saved);
 			onclose();
 		} catch (cause) {
-			error = await reason(cause);
+			error = await reason(cause, task?.revision);
 		} finally {
 			saving = false;
 		}
 	}
 	/** What went wrong, in words. After a conflict the newer card is handed to the dialog, which keeps what was typed. */
-	async function reason(cause: unknown): Promise<string> {
+	async function reason(cause: unknown, before: number | undefined): Promise<string> {
 		const status = cause instanceof WorkflowError ? cause.status : 0;
 		if (cause instanceof ArrivedBefore) return whyNot(cause);
 		if (status === 409) {
-			const before = card?.revision;
 			// `changeCard` has just asked for all cards anew.
 			cards = await fetchCards(channelId).catch(() => cards);
 			// Still the same version here: the newer one couldn't be read, so nobody knows whose it is.
@@ -87,7 +86,7 @@
 {#if card || !taskId}
 	<WholeCard {card} {onclose}>
 		{#snippet children(card)}
-			<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void save(fields, send)} {onclose} />
+			<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(card, fields, send)} onarchive={(fields, send) => void save(card, fields, send)} {onclose} />
 		{/snippet}
 	</WholeCard>
 {/if}

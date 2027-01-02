@@ -1,7 +1,8 @@
 <!--
 	A card with its long texts, for whoever shows them. The list brings finished cards without (sharedCards.ts,
 	`ShortCard`), so they are fetched here, and until then the card says what it has: its title and its first line.
-	Once the whole card is there it stays on screen: a newer version only takes its place.
+	Once the whole card is there it stays on screen: a newer version only takes its place. So whoever saves it saves the
+	card that `children` got, not the one of the list.
 
 	  <WholeCard {card} {onclose}>{#snippet children(card)}…{/snippet}</WholeCard>   in place of a dialog
 	  <WholeCard {card} inline>…                                                    inside something else
@@ -32,10 +33,14 @@
 			const now = await wholeCard(from);
 			if (still()) fetched = now;
 		} catch {
-			if (still()) failed = true;
+			if (!still()) return;
+			failed = true;
+			// An older version stands there: nobody has to ask for the newer one.
+			if (whole) retry = setTimeout(() => again(from), 5000);
 		}
 	}
 	let asked = 0;
+	let retry: ReturnType<typeof setTimeout> | undefined;
 	const again = (from: ListedCard) => { const mine = ++asked; void read(from, () => mine === asked); };
 	$effect(() => {
 		const now = card;
@@ -45,7 +50,7 @@
 		const slow = setTimeout(() => (late = true), 200);
 		// Whoever goes through a list with the arrow keys passes many.
 		const start = setTimeout(() => again(now), untrack(() => inline) ? 120 : 0);
-		return () => { asked++; clearTimeout(slow); clearTimeout(start); };
+		return () => { asked++; clearTimeout(slow); clearTimeout(start); clearTimeout(retry); };
 	});
 </script>
 
@@ -56,6 +61,7 @@
 {/snippet}
 
 {#if !card || whole}
+	{#if inline && failed && card && whole && whole.revision !== card.revision}<Notice title={$_('project_calendar.open_failed')} onretry={() => again(card)} retryLabel={$_('common.retry')} />{/if}
 	{@render children(whole)}
 {:else if inline}
 	{@render waiting(card)}

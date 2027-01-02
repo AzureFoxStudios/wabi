@@ -329,13 +329,13 @@
 		});
 	}
 	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
-	async function save(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
+	/** `task` is the card as the window shows it. The list may know a newer one whose texts aren't here yet, and what was
+	 * typed over the older one must not be sent as a change of that. */
+	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!fields.title || saving) return;
-		const task = editing;
 		if (await write(task, () => send(({ operationId, correct, onto }) => task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)))) modalOpen = false;
 	}
-	async function archive(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
-		const task = editing;
+	async function archive(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!task || saving) return;
 		if (await write(task, () => send(({ onto }) => changeCard(onto ?? task, fields)))) modalOpen = false;
 	}
@@ -504,7 +504,7 @@
 	{#key editing?.taskId}
 		<WholeCard card={editing} onclose={closeCard}>
 			{#snippet children(card)}
-			<ProjectCardDialog {channelId} {card} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void archive(fields, send)} onclose={closeCard} />
+			<ProjectCardDialog {channelId} {card} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(card, fields, send)} onarchive={(fields, send) => void archive(card, fields, send)} onclose={closeCard} />
 			{/snippet}
 		</WholeCard>
 	{/key}

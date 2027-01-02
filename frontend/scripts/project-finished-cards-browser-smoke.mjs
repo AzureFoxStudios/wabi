@@ -107,6 +107,33 @@ try {
 	assert.equal((await sameTexts(first, 'saved in the dialog')).title, 'Finished thing one');
 	ok('while its text is on the way a card says what it has, and it can be asked for again');
 
+	// Somebody else writes into it while it is open here, and their text does not get through: it must not be lost.
+	const sixth = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 6');
+	let away = false;
+	await page.route(`**/tasks/${sixth.taskId}`, (route) => (away && route.request().method() === 'GET' ? route.abort() : route.continue()));
+	await face('Finished thing 6').locator('.card-open').click();
+	await dialog.waitFor();
+	const put = (change) => api(`/api/projects/${room}/tasks/${sixth.taskId}`, token, { expectedRevision: sixth.revision, title: sixth.title, description: sixth.description, status: sixth.status, priority: sixth.priority, ...change }, 'PUT');
+	await put({ notes: 'Written by somebody else' });
+	away = true;
+	await dialog.locator('#card-title').fill('Finished thing six');
+	const save = dialog.getByRole('button', { name: /^Save/ });
+	for (const time of ['first', 'second']) {
+		const refused = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().includes(sixth.taskId));
+		await save.click();
+		assert.equal((await refused).status(), 409, `the ${time} time`);
+		await until('Save does not come back', async () => save.isEnabled());
+	}
+	assert.equal((await now(sixth)).notes, 'Written by somebody else', 'their text was written over');
+	away = false;
+	await until('their text does not arrive', async () => (await field('card-notes')) === 'Written by somebody else');
+	assert.equal(await field('card-title'), 'Finished thing six');
+	await save.click();
+	await dialog.waitFor({ state: 'detached' });
+	const both = await now(sixth);
+	assert.deepEqual([both.title, both.notes, both.description], ['Finished thing six', 'Written by somebody else', sixth.description]);
+	ok('what somebody else wrote meanwhile is kept, also when it does not get through');
+
 	// Moved without ever having been opened.
 	const second = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 2');
 	await face('Finished thing 2').locator('.card-open').press('[');
