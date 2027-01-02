@@ -55,13 +55,14 @@ export function headerFirst(send: (page: Uint8Array) => void, early = Infinity):
 	};
 }
 
-/** For the decoder: each page in a piece gets a number that says what it is, whatever an older app has written there. */
+/** For the decoder: each page in a piece gets a number that says what it is, whatever an older app has written there. The
+ *  checksum stays as it was, because the decoder doesn't look at it and nobody else gets these pages. */
 export function numberByKind(piece: Uint8Array): void {
 	for (let at = 0; at < piece.length;) { // a thin voice sends two in one now and then
 		const page = piece.subarray(at), kind = kindOf(page);
 		if (!kind) return;
-		const words = wordsOf(page), isSound = words.getUint32(NUMBER, true) > 1;
-		if (isSound !== (kind === 'sound')) words.setUint32(NUMBER, kind === 'sound' ? 2 : 0, true);
+		const words = wordsOf(page), number = words.getUint32(NUMBER, true);
+		words.setUint32(NUMBER, kind === 'head' ? 0 : kind === 'tags' ? 1 : Math.max(number, 2), true);
 		const sound = SIZES + 1 + page[SIZES];
 		at += page.subarray(SIZES + 1, sound).reduce((sum, size) => sum + size, sound);
 	}

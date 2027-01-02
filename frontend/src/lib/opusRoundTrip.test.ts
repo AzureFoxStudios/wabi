@@ -111,7 +111,7 @@ test('an encoder that gives sound before the header: sent in order it is whole, 
 		expect(sent.map(whole)).toEqual(sent.map(() => true));
 		const old = pages.map((page) => page.slice());
 		for (const page of old) numberByKind(page);
-		expect(numbers(old).map((number) => number > 1)).toEqual(old.map((_, place) => place !== before && place !== before + 1));
+		expect(numbers(old)).toEqual(old.map((_, place) => place === before ? 0 : place === before + 1 ? 1 : Math.max(place, 2)));
 		for (const way of [sent, [A_HEAD, ...old]]) {
 			const { seconds, loud } = await heard(way);
 			expect(seconds).toBeGreaterThan(0.95);

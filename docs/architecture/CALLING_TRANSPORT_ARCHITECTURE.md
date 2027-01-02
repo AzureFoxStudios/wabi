@@ -504,9 +504,10 @@ headers. Client and server changes to this acknowledgment must ship together.
 
 Over the relay a voice is a row of Ogg pages: a head (`OpusHead`), tags (`OpusTags`),
 then sound. Whoever plays it makes a decoder from the head. The decoder used here
-(opus-recorder) goes by the number of a page alone: 0 and 1 are the header, everything
-above is sound. A header with a higher number is decoded as sound, which spoils the
-decoder without an error, and nothing is heard of that voice any more.
+(opus-recorder) tells header and sound apart by the number of a page alone: 0 and 1 are
+the header, everything above is sound. A header with a higher number is decoded as sound.
+The decoder says nothing and never comes back from that page: nothing is heard of that
+voice any more, and one processor core of the listener stays busy until the voice is gone.
 
 The encoder sits on the browser's sound thread. It is asked for its header by a message,
 and in the same moment the microphone is plugged in. Nothing puts the two in order. In
@@ -517,7 +518,7 @@ there was often heard by nobody.
 
 | Who | What they do about it |
 |---|---|
-| Who speaks: `headerFirst` in `oggPages.ts` | Head and tags go out first, and every page gets its place in the row as its number. Of the sound before them the last 200 ms follow right behind |
+| Who speaks: `headerFirst` in `oggPages.ts` | Head and tags go out first, and every page gets its place in the row as its number. Of the sound before them about the last 200 ms follow right behind |
 | The Authority: `header_place` in `call_security.rs` | Knows a header by what is in it. A late one gets its right numbers on the way through, so two older apps hear each other, and is kept as pieces 0 and 1 for whoever comes later |
 | Who listens: `numberByKind` and `A_HEAD` in `oggPages.ts` | Every page gets a number that says what is in it. A voice without any head is played with one of ours, because all voices here have one channel and 48 kHz |
 
@@ -525,10 +526,11 @@ A voice message of the Linux app comes from the same encoder and goes through
 `headerFirst` too (`components/oggRecorder.ts`).
 
 Two checks count silence. `scripts/desktop-call-smoke.mjs` lets two finished Linux apps
-talk to each other in 20 rounds, before every release. `frontend/scripts/call-webkit-browser-smoke.mjs`
-does it with Playwright's WebKit and Chromium for every change of the page. Both load
-the page anew before most rounds, because the first sound of a page is the one that went
-wrong, and both let somebody come later.
+talk to each other: 20 rounds before every release, 6 on a pull request that builds the
+app. `frontend/scripts/call-webkit-browser-smoke.mjs` does it with Playwright's WebKit and
+Chromium on every pull request that changes the page or the Authority. Both load the page
+anew before most rounds, because the first sound of a page is the one that went wrong,
+and both let somebody come later.
 
 ### Another microphone or speaker during a call (2026-12-30)
 

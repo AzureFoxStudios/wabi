@@ -47,7 +47,7 @@ async function unpacked(path) {
 	if (!path.endsWith('.AppImage')) return resolve(path);
 	const folder = await mkdtemp(join(scratch, 'app-'));
 	await chmod(path, 0o755);
-	execFileSync(resolve(path), ['--appimage-extract'], { cwd: folder, stdio: 'ignore' });
+	execFileSync(resolve(path), ['--appimage-extract'], { cwd: folder, stdio: 'ignore', timeout: 120_000 });
 	return join(folder, 'squashfs-root/AppRun');
 }
 /** Is a tenth of a second nothing but this tone? */
@@ -105,7 +105,8 @@ async function person(name, program, tone, room) {
 	const ready = async () => { await until(`${name} sees the room`, () => page('return !window.__old && Boolean(document.querySelector(arguments[0])?.offsetParent)', door), 60); await sleep(1000); };
 
 	await until(`the app of ${name}`, () => page('return Boolean(window.__TAURI_INTERNALS__) && !document.getElementById("wabi-boot-shell")'), 60);
-	await page('for (const [key, value] of Object.entries({ serverUrl: arguments[0], serverUrlRemember: "true", serverUrlCachedAt: String(Date.now()) })) localStorage.setItem(`wabi.${key}`, value); location.assign("/")', server.origin);
+	// The server of this window: the first name is for an app of today, the second for one from before January 2027.
+	await page('for (const key of ["serverUrlOfTab", "serverUrlSession"]) sessionStorage.setItem(`wabi.${key}`, arguments[0]); location.assign("/")', server.origin);
 	await until(`the sign-in page of ${name}`, () => page('return Boolean(document.querySelector("form input[type=password]"))'));
 	await page(`const { form } = document.querySelector('form input[type=password]');
 		for (const [box, value] of [['[autocomplete=username]', arguments[0]], ['[type=password]', arguments[1]]]) { const input = form.querySelector(box); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }
