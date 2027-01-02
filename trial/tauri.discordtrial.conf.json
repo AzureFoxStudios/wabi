@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Wabi Discord trial",
+  "identifier": "chat.wabi.discordtrial",
+  "app": {
+    "windows": [
+      { "label": "main", "title": "Wabi Discord trial", "width": 1200, "height": 800, "resizable": true, "fullscreen": false, "transparent": false, "decorations": true, "minWidth": 480, "minHeight": 360, "dragDropEnabled": false }
+    ]
+  },
+  "plugins": { "updater": { "endpoints": ["https://localhost.invalid/none.json"] } }
+}
