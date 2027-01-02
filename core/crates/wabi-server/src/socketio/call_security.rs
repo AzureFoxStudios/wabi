@@ -1176,10 +1176,13 @@ mod call_security_tests {
     fn whoever_comes_later_gets_a_late_header_as_the_first_two_pieces() {
         let _fixture = isolated_header_cache();
         let session = "hdr-late";
-        wabidb_header_cache_remember(session, "2:mic", 0, &json!({"seq": 3, "payload": "head"}));
-        wabidb_header_cache_remember(session, "2:mic", 1, &json!({"seq": 4, "payload": "tags"}));
+        for (seq, payload) in [(2, LATE_HEAD), (3, LATE_TAGS)] {
+            let mut envelope = json!({"seq": seq, "payload": payload});
+            let place = header_place(&mut envelope).unwrap();
+            wabidb_header_cache_remember(session, "2:mic", place, &envelope);
+        }
         let snap = wabidb_header_cache_snapshot(session);
-        assert_eq!(snap, [json!({"seq": 0, "payload": "head"}), json!({"seq": 1, "payload": "tags"})]);
+        assert_eq!(snap, [json!({"seq": 0, "payload": HEAD}), json!({"seq": 1, "payload": TAGS})]);
     }
 
     #[test]

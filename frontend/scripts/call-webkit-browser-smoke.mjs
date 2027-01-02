@@ -34,9 +34,9 @@ try {
 	const room = await lab.room(ann, wes);
 	/** The speaker is in the room first; then the other one comes, comes again with a new page, and then the speaker does. */
 	const meet = async (who, speaker, listener) => {
-		await step(`${who}: heard by somebody who comes later`, async () => { await load(speaker, listener); await speaker.enter(room); await wait(3000); await listener.enter(room); await hear(listener); }, { fresh: false });
-		await step(`${who}: heard after a reload of the one who listens`, async () => { await load(listener); await listener.enter(room); await hear(listener); }, { fresh: false });
-		await step(`${who}: heard after a reload of their own`, async () => { await load(speaker); await speaker.enter(room); await hear(listener); }, { fresh: false });
+		await step(`${who}: heard by somebody who comes later`, async () => { await load(speaker, listener); await speaker.enter(room); await wait(3000); await listener.enter(room); await hear(speaker, listener); }, { fresh: false });
+		await step(`${who}: heard after a reload of the one who listens`, async () => { await load(listener); await listener.enter(room); await hear(speaker, listener); }, { fresh: false });
+		await step(`${who}: heard after a reload of their own`, async () => { await load(speaker); await speaker.enter(room); await hear(speaker, listener); }, { fresh: false });
 		for (const one of [speaker, listener]) await one.leave(room);
 	};
 	await meet("Safari's engine", wes, ann);
