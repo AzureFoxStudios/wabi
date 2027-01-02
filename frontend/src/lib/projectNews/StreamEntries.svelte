@@ -1,4 +1,4 @@
-<!-- What happened in a project between two messages of its Discussion: cards, posts, pages and pictures, in order. -->
+<!-- What happened between two messages: cards, posts, pages and pictures of a project, and the meetings of any room, in order. -->
 <script lang="ts">
 	import StreamCards from '$lib/components/message/StreamCards.svelte';
 	import StreamRow from '$lib/components/message/StreamRow.svelte';
@@ -6,6 +6,7 @@
 	import { _ } from '$lib/i18n';
 	import type { ProjectCardsState } from '$lib/projectCards';
 	import type { ProjectNews } from './news';
+	import MeetingRow from '$lib/meetings/MeetingRow.svelte';
 	import Pictures from './Pictures.svelte';
 	import { lastDone, type StreamEntry } from './place';
 	import Written from './Written.svelte';
@@ -41,6 +42,8 @@
 {#each shown as entry (entry.key)}
 	{#if entry.kind === 'cards'}
 		<StreamCards cards={entry.cards} state={cards} />
+	{:else if entry.kind === 'meeting'}
+		<MeetingRow meeting={entry.meeting} />
 	{:else if entry.kind === 'pictures'}
 		<Pictures pictures={entry.pictures} at={entry.at} changes={news.changes} {channelId} {nameOf} colorOf={$colorOf} />
 	{:else}
