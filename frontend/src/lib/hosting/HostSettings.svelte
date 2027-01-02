@@ -8,7 +8,7 @@
 	import { clearAuthToken, getAuthToken } from '$lib/authSession';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { restoreHostedSnapshot } from '$lib/desktopHostFlow';
+	import { restoreHostedSnapshot, saidAnywhere } from '$lib/desktopHostFlow';
 	import { hostCommand, readStoredSignIn } from '$lib/desktopHosting';
 	import { makeInvitation } from '$lib/hostInvites';
 	import { _, currentLocale } from '$lib/i18n';
@@ -32,7 +32,7 @@
 	let copying = $state(false);
 	let stopping = $state(false);
 	let message = $state('');
-	let asked = $state<'stop' | 'restart' | 'local' | 'backup' | 'restore' | null>(null);
+	let asked = $state<'stop' | 'restart' | 'local' | 'away' | 'backup' | 'restore' | null>(null);
 	let snapshot = $state('');
 	let guestAddress = $state('');
 	let hours = $state(24);
@@ -46,6 +46,8 @@
 	const life = $derived(hostState(host));
 	const ready = $derived(host.ready && host.setupRequired === false);
 	const ownerToken = $derived.by(() => { void looked; return host.localUrl ? getAuthToken(host.localUrl) : null; });
+	/** Friends in other houses were let in once. */
+	const anywhere = $derived(saidAnywhere(localStorage, host));
 	const open = (which: typeof fold) => { fold = fold === which ? '' : which; };
 
 	// Once, at the opening: read again after a restore, it would bring back the sign-in the restore has just ended.
@@ -81,6 +83,11 @@
 		});
 		made = { link: makeInvitation(server, invitation.token), until: invitation.expiresAt * 1000 };
 	});
+	async function byItself(event: Event & { currentTarget: HTMLInputElement }) {
+		const box = event.currentTarget;
+		await run(async () => { host = await hostCommand<HostStatus>('host_by_itself', { on: box.checked }); });
+		box.checked = host.byItself;
+	}
 	async function confirmed() {
 		const action = asked;
 		asked = null;
@@ -90,7 +97,7 @@
 		await work('host_page.busy_updating', async () => {
 			if (action === 'backup') host = await hostCommand<HostStatus>('host_backup', { confirm: true });
 			else if (action === 'restore') { host = await restoreHostedSnapshot(hostCommand, snapshot, host.localUrl, clearAuthToken); made = null; fold = 'owner'; }
-			else if (action === 'local') { host = await hostCommand<HostStatus>('host_sharing', { lan: false, confirm: true }); made = null; }
+			else if (action === 'local' || action === 'away') { host = await hostCommand<HostStatus>('host_sharing', { lan: false, away: action === 'away', confirm: true }); made = null; }
 			else if (action === 'stop') host = await hostCommand<HostStatus>('host_stop');
 			else host = await hostCommand<HostStatus>('host_restart');
 			// The copy is there, whatever went wrong after it.
@@ -117,7 +124,7 @@
 {#if doing}<p class="community-busy" role="status"><span class="w-loadline" aria-hidden="true"></span>{$_(doing)}…{#if copying && stopping}{' '}{$_('host_page.stop_after_copy')}{:else if slow && starting}{' '}{$_('host_page.start_takes')} <button type="button" class="text-link" onclick={stopIt}>{$_('host_page.stop')}</button>{/if}</p>{/if}
 
 <section class="community-section" aria-labelledby="computer-title"><h2 id="computer-title">{$_('host_page.host_on_computer')}</h2>
-	<p>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host.sharing === 'lan' ? 'host_page.lan_enabled_desc' : 'host_page.local_only_desc')}</p>
+	<p>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host.sharing === 'lan' ? 'host_page.lan_enabled_desc' : host.sharing === 'away' ? (host.awayOff ? 'host_page.away_off_desc' : 'host_page.away_desc') : 'host_page.local_only_desc')}</p>
 	<div class="row actions">
 		<button class="w-btn w-btn--primary" disabled={busy} onclick={enter}>{$_('host_page.go_in')}</button>
 		<button class="w-btn" disabled={busy || !host.running} onclick={() => (asked = 'stop')}>{$_('host_page.stop')}</button>
@@ -128,12 +135,15 @@
 </section>
 
 <section class="community-section" aria-labelledby="sharing-title"><h2 id="sharing-title">{$_('host_page.access_title')}</h2>
+	{#if anywhere}<label class="w-choice by-itself"><input type="checkbox" class="w-check" checked={host.byItself} disabled={busy} onchange={byItself} /><span>{$_('host_page.by_itself')}</span></label>{/if}
 	{#if !ready}<p>{$_('host_page.settings_need_start')}</p>
 	{:else}
 		<div class="row actions">
 			<button class="w-btn" disabled={busy} onclick={invite}>{$_('host_page.invite_friend')}</button>
-			<button class="w-btn" disabled={busy} onclick={() => host.sharing === 'lan' ? (asked = 'local') : openWifi()}>{host.sharing === 'lan' ? $_('host_page.turn_off_lan') : $_('host_page.enable_lan')}</button>
+			<button class="w-btn" disabled={busy} onclick={() => host.sharing === 'lan' ? (asked = anywhere ? 'away' : 'local') : openWifi()}>{host.sharing === 'lan' ? $_('host_page.turn_off_lan') : $_('host_page.enable_lan')}</button>
+			{#if anywhere && host.sharing !== 'local'}<button class="w-btn" disabled={busy} onclick={() => (asked = 'local')}>{$_('host_page.only_me')}</button>{/if}
 		</div>
+		{#if host.accessOff && !host.awayOff}<p>{$_('host_page.invite_switches_on')}</p>{/if}
 		<p class="small">{$_('host_page.lan_warning')}</p>
 		<form onsubmit={(event) => { event.preventDefault(); void makeLink(); }}>
 			<label class="w-label" for="share-address">{$_('host_page.guest_address')}</label><input class="w-field" id="share-address" type="url" bind:value={guestAddress} disabled={busy} required placeholder="https://" autocomplete="off" />

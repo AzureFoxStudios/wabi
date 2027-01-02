@@ -23,8 +23,10 @@ export type TunnelDoor = {
 	key: string;
 	/** Whether other programs on this computer get through without the key. */
 	open: boolean;
+	/** Only for joining, with an invitation's key. Nobody comes back to this address. */
+	visiting?: boolean;
 };
-export type TunnelStatus = { connected: boolean; proxyPort: number | null; tunnelKey?: string | null; openToLocalPrograms?: boolean };
+export type TunnelStatus = { connected: boolean; proxyPort: number | null; tunnelKey?: string | null; openToLocalPrograms?: boolean; visiting?: boolean };
 
 const PREFIX = '/_wabi-tunnel/';
 const ADDRESSES_KEY = 'wabi.tailcat.addresses';
@@ -32,9 +34,13 @@ const CHANNEL = 'wabi-tunnel-door';
 const DOOR_ADDRESS = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 /** An app that waits for its own native part for ever would never open. */
 const PATIENCE_MS = 3000;
+/** A place that is reached this way only is connected to before the page asks for anything. */
+const OPENING_MS = 12_000;
 
 let door: TunnelDoor | null = null;
 let addresses = new Set<string>();
+/** The ones somebody only came in by. This window sends nothing there either once they are shut, but they take no room from places that are saved. */
+const visits = new Set<string>();
 
 /** Whether `rest` is where an address goes on after its host and port. */
 const ends = (rest: string): boolean => rest === '' || /^[/?#]/.test(rest);
@@ -118,21 +124,42 @@ function readAddresses(): Set<string> {
 	}
 }
 
-function keepAddress(origin: string): void {
-	addresses = readAddresses();
-	addresses.delete(origin);
-	addresses.add(origin);
-	addresses = new Set([...addresses].slice(-64));
-	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...addresses])); } catch { /* This window still knows it. */ }
+function keepAddress({ origin, visiting }: TunnelDoor): void {
+	const kept = readAddresses();
+	if (visiting && !kept.has(origin)) {
+		visits.add(origin);
+		addresses = new Set([...kept, ...visits]);
+		return;
+	}
+	visits.delete(origin);
+	kept.delete(origin);
+	kept.add(origin);
+	const last = [...kept].slice(-64);
+	addresses = new Set([...last, ...visits]);
+	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify(last)); } catch { /* This window still knows it. */ }
 }
+
+/**
+ * A place in another house that this app knows, but is not connected to: it holds one such line at a
+ * time. Nothing comes from there until somebody opens it, and the list of servers says so.
+ */
+export function waitsToBeOpened(url: string): boolean {
+	return addresses.has(url.replace(/\/+$/, '')) && door?.origin !== url.replace(/\/+$/, '');
+}
+
+/** An address on this computer that stands for a place somewhere else: nothing to show anybody. Another window may have added it. */
+export const isTunnelAddress = (url: string): boolean => readAddresses().has(url.replace(/\/+$/, ''));
 
 /** Somebody chose this address for a server of its own, so it is no longer one of ours. */
 export function forgetTunnelAddress(url: string): boolean {
 	const origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(url)?.[0];
 	if (!origin || origin === door?.origin) return false;
-	addresses = readAddresses();
-	if (!addresses.delete(origin)) return false;
-	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...addresses])); } catch { /* This window still knows it. */ }
+	const kept = readAddresses();
+	const was = kept.delete(origin);
+	visits.delete(origin);
+	addresses = new Set([...kept, ...visits]);
+	if (!was) return false;
+	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...kept])); } catch { /* This window still knows it. */ }
 	return true;
 }
 
@@ -326,18 +353,18 @@ function rawHasKey(element: Element): boolean {
 function validDoor(value: unknown): TunnelDoor | null {
 	const given = value as Partial<TunnelDoor> | null;
 	return given && DOOR_ADDRESS.test(given.origin ?? '') && /^[0-9a-f]{64}$/.test(given.key ?? '')
-		? { origin: given.origin!, key: given.key!, open: given.open === true } : null;
+		? { origin: given.origin!, key: given.key!, open: given.open === true, ...(given.visiting === true && { visiting: true }) } : null;
 }
 
 export function doorOf(status: TunnelStatus | null): TunnelDoor | null {
-	return status?.connected ? validDoor({ origin: `http://127.0.0.1:${status.proxyPort}`, key: status.tunnelKey, open: status.openToLocalPrograms }) : null;
+	return status?.connected ? validDoor({ origin: `http://127.0.0.1:${status.proxyPort}`, key: status.tunnelKey, open: status.openToLocalPrograms, visiting: status.visiting }) : null;
 }
 
 /** Use this door from now on, or none. */
 export function useDoor(next: TunnelDoor | null): void {
 	door = next;
 	if (next) {
-		keepAddress(next.origin);
+		keepAddress(next);
 		hookRequests();
 	}
 	channel?.postMessage({ door: next });
@@ -357,15 +384,33 @@ const inTime = <T>(work: Promise<T>, ms: number): Promise<T | null> =>
  * Before the page asks for anything. The main window gets the key from the app; a
  * window the app opened itself may not ask the app and gets it from the main
  * window, over a channel that only Wabi's own pages in this app can hear.
+ *
+ * `place` is the server the app opens with. Is it one of the tunnels' addresses, the
+ * native part connects to it, if it keeps it as a place (`tailcat_open`).
  */
-export async function installTunnelDoor(status: () => Promise<TunnelStatus>, main: boolean): Promise<void> {
+export async function installTunnelDoor(
+	status: () => Promise<TunnelStatus>,
+	main: boolean,
+	place: { url: string | null; open: (port: number) => Promise<TunnelStatus | null>; end?: () => Promise<unknown> } = { url: null, open: async () => null },
+	patience = OPENING_MS
+): Promise<void> {
 	addresses = readAddresses();
 	if (addresses.size) hookRequests();
 	if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel(CHANNEL);
 	if (main) {
 		if (channel) channel.onmessage = ({ data }) => { if (data?.ask === true) channel!.postMessage({ door }); };
-		const next = doorOf(await inTime(status().catch(() => null), PATIENCE_MS));
-		useDoor(next);
+		const port = place.url && addresses.has(place.url) ? Number(new URL(place.url).port) : 0;
+		const opening = port ? place.open(port).catch((error) => { console.warn('[Private access] the place did not open:', error); return null; }) : null;
+		const opened = opening && await inTime(opening, patience);
+		let now = opened ?? await inTime(status().catch(() => null), PATIENCE_MS);
+		if (now?.visiting) {
+			// The page somebody was joining on is gone, and nobody else has a use for an invitation's key.
+			await inTime(Promise.resolve(place.end?.()).catch(() => null), PATIENCE_MS);
+			now = null;
+		}
+		useDoor(doorOf(now));
+		// A slow computer needs longer than the page waits. The place is there as soon as its way is.
+		if (!door) void opening?.then((late) => { if (!door && late) useDoor(doorOf(late)); });
 		return;
 	}
 	if (!channel) return;
@@ -373,7 +418,7 @@ export async function installTunnelDoor(status: () => Promise<TunnelStatus>, mai
 		channel!.onmessage = ({ data }) => {
 			if (!data || !('door' in data)) return;
 			door = validDoor(data.door);
-			if (door) { keepAddress(door.origin); hookRequests(); }
+			if (door) { keepAddress(door); hookRequests(); }
 			done();
 		};
 	});

@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'document', { value: {}, configurable: true })
 
 const running = { ...await import('./serverUrl') };
 const { getConfiguredServerUrl, setConfiguredServerUrl } = running;
-const { areTunnelAndUsualAddress, isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, rememberNextServer, restoreTailcatConnection } =
+const { areTunnelAndUsualAddress, hasWayBack, isCurrentTailcatProxy, isPlaceOfItsOwn, rememberTailcatConnection, recoverStoppedTailcatConnection, rememberNextServer, restoreTailcatConnection } =
 	await import('./tailcatConnection');
 /** The app starts again: a window decides its server once, and the last one's choice for itself is gone. */
 async function restarted() {
@@ -40,6 +40,22 @@ beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
 	setConfiguredServerUrl('https://site-a.example', true);
+});
+
+test('a place that is reached this way only has nothing to go back to', () => {
+	const tunnel = { connected: true, proxyPort: 21001 };
+	// Joined with an invitation from another house.
+	setConfiguredServerUrl('http://127.0.0.1:21001', true);
+	expect([isPlaceOfItsOwn(tunnel), hasWayBack(tunnel)]).toEqual([true, false]);
+	expect(isPlaceOfItsOwn({ connected: false, proxyPort: 21001 })).toBe(false);
+	// Gone on to another server while that one stays open behind it.
+	setConfiguredServerUrl('https://site-a.example', true);
+	expect([isPlaceOfItsOwn(tunnel), hasWayBack(tunnel)]).toEqual([false, false]);
+	// Connected by hand under Settings: the address before it is known.
+	rememberTailcatConnection('https://site-a.example', 'http://127.0.0.1:21001');
+	setConfiguredServerUrl('http://127.0.0.1:21001', false);
+	expect([isPlaceOfItsOwn(tunnel), hasWayBack(tunnel)]).toEqual([false, true]);
+	for (const none of [null, { connected: false, proxyPort: null }]) expect([isPlaceOfItsOwn(none), hasWayBack(none)]).toEqual([false, false]);
 });
 
 test('a stopped tunnel restores the remembered server before account bootstrap', async () => {

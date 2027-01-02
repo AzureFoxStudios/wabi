@@ -27,6 +27,32 @@ type Result<T> = std::result::Result<T, String>;
 /// What a start ends with when somebody stopped it. Not a failure to show.
 const STOPPED_MEANWHILE: &str = "Stopped while it was starting. The data is kept.";
 
+/// Who reaches the place besides this computer. Every start by hand begins with nobody.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Open {
+    #[default]
+    Nobody,
+    /// Friends in other houses, over private access. The home network stays shut.
+    Away,
+    /// The home network, and friends in other houses.
+    Home,
+}
+impl Open {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Nobody => "local",
+            Self::Away => "away",
+            Self::Home => "lan",
+        }
+    }
+    fn listener(self) -> &'static str {
+        if self == Self::Home {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        }
+    }
+}
 #[derive(Default)]
 pub struct HostState {
     host: tokio::sync::Mutex<Host>,
@@ -58,7 +84,9 @@ impl HostState {
 pub struct Host {
     child: Option<OwnedServer>,
     address: Option<SocketAddr>,
-    lan: bool,
+    open: Open,
+    /// This run of the app has done what was ticked for its start, or there was nothing to do.
+    began: bool,
     error: Option<String>,
     clean: bool,
     lease: Option<profile::ProfileLease>,
@@ -74,6 +102,11 @@ pub struct HostStatus {
     setup_required: Option<bool>,
     local_url: Option<String>,
     sharing: &'static str,
+    /// Open for other houses, but private access is switched off: nobody gets in.
+    away_off: bool,
+    /// Somebody switched private access off in Admin. An invitation switches it on again, and the page says so before.
+    access_off: bool,
+    by_itself: bool,
     error: Option<String>,
     data_directory: String,
     backup_ids: Vec<String>,
@@ -185,6 +218,10 @@ async fn local_request_from(
         // A password check may have to wait its turn.
         request = request.timeout(Duration::from_secs(15));
     }
+    if path == "/api/invites" || path.starts_with("/api/addons/tailcat/") {
+        // The server asks the relays for a way in first.
+        request = request.timeout(Duration::from_secs(40));
+    }
     if path == "/api/auth/register" {
         request = request.header(
             "X-Wabi-Bootstrap-Token",
@@ -255,7 +292,7 @@ fn authority_command(
     executable: &Path,
     root: &Path,
     port: u16,
-    lan: bool,
+    open: Open,
     bootstrap_token: &str,
 ) -> Command {
     let mut command = Command::new(executable);
@@ -278,7 +315,7 @@ fn authority_command(
             command.env(key, value);
         }
     }
-    command.args(["--host", if lan { "0.0.0.0" } else { "127.0.0.1" }, "--port", &port.to_string(), "--data-dir"])
+    command.args(["--host", open.listener(), "--port", &port.to_string(), "--data-dir"])
         .arg(root.join("data"))
         .args(["--print-bound-address", "--shutdown-on-stdin-close", "--desktop-managed"])
         .current_dir(root)
@@ -287,6 +324,10 @@ fn authority_command(
         .env("WABI_LOG_DIR", root.join("logs"))
         .env("WABI_UPLOADS_DIR", root.join("data/uploads"))
         .env("WABI_CORS_ORIGINS", authority_cors_origins());
+    // "Only me" holds for private access too, whatever is switched on in Admin.
+    if open == Open::Nobody {
+        command.env("WABI_TAILCAT_HOLD", "1");
+    }
     command
 }
 /// What somebody can set for the server by hand, each with the one word that counts. Nothing
@@ -374,7 +415,7 @@ async fn address(
         }
     }
 }
-async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
+async fn start_inner(app: &tauri::AppHandle, host: &mut Host, open: Open) -> Result<()> {
     check_exit(host)?;
     if host.child.is_some() {
         return Ok(());
@@ -411,7 +452,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         }
         Err(error) => return Err(error.to_string()),
     }
-    let mut command = authority_command(&executable, &root, port, lan, &bootstrap_token);
+    let mut command = authority_command(&executable, &root, port, open, &bootstrap_token);
     pass_on(&mut command, |name| std::env::var(name).ok());
     // Optional bundled private transport remains a helper, never the Authority.
     let tailcat = executable.with_file_name(if cfg!(windows) {
@@ -469,14 +510,13 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     host.child = Some(child);
     host.error = None;
     host.clean = false;
-    host.lan = lan;
+    host.open = open;
     host.bootstrap_token = Some(bootstrap_token);
     let result: Result<()> = async {
         let state = app.state::<HostState>();
         let value = address(&mut rx, &mut why, &state).await?;
         let address: SocketAddr = value.parse().map_err(|_| "Invalid Authority listener record".to_string())?;
-        let expected = if lan { "0.0.0.0" } else { "127.0.0.1" };
-        if address.ip().to_string() != expected || address.port() == 0 || (port != 0 && port != address.port()) { return Err("Authority did not honor its requested listener".into()); }
+        if address.ip().to_string() != open.listener() || address.port() == 0 || (port != 0 && port != address.port()) { return Err("Authority did not honor its requested listener".into()); }
         host.address = Some(address);
         // A bound socket is not application readiness.
         let mut ready = false;
@@ -503,9 +543,28 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     }
     result
 }
-async fn start(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
+/// What was ticked on the page "Your friends can't get in yet": after a start of the app the place
+/// opens without a press, for friends in other houses only. Whoever asks first after the start
+/// waits for it, so no page says "closed" meanwhile. Stopping it by hand holds until the next start.
+async fn begin(app: &tauri::AppHandle, host: &mut Host) {
+    if std::mem::replace(&mut host.began, true) || host.child.is_some() {
+        return;
+    }
+    if root(app).is_ok_and(|root| profile::by_itself(&root)) {
+        if let Err(error) = start(app, host, Open::Away).await {
+            log::warn!("[hosting] the place did not open by itself: {error}");
+        }
+    }
+}
+/// At the start of the app, whatever page it opens with.
+pub fn open_by_itself(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        begin(&app, &mut *app.state::<HostState>().host.lock().await).await;
+    });
+}
+async fn start(app: &tauri::AppHandle, host: &mut Host, open: Open) -> Result<()> {
     host.error = None;
-    let result = start_inner(app, host, lan).await;
+    let result = start_inner(app, host, open).await;
     note_failure(host, &result);
     result
 }
@@ -525,6 +584,14 @@ fn backed_up(start: Result<()>) -> Result<()> {
         Err(error) if error == STOPPED_MEANWHILE => Ok(()),
         other => other,
     }
+}
+/// The choice the server keeps (`core/addons/tailcat/backend/src/store.rs`). Opening the place for other
+/// houses does not change it: an owner may have switched it off in Admin.
+///
+/// Nothing when it was never switched on or off here.
+fn private_access(root: &Path) -> Option<bool> {
+    let settings: Value = serde_json::from_slice(&fs::read(root.join("data/tailcat/settings.json")).ok()?).ok()?;
+    settings["enabled"].as_bool()
 }
 async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     check_exit(host)?;
@@ -571,6 +638,7 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     }
     ids.sort();
     ids.reverse();
+    let access = private_access(&root);
     Ok(HostStatus {
         running: host.child.is_some(),
         ready: setup.is_some(),
@@ -580,7 +648,10 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
             .map(|a| a.port())
             .or_else(|| settings.as_ref().map(|s| s.port))
             .map(|port| format!("http://127.0.0.1:{port}")),
-        sharing: if host.lan { "lan" } else { "local" },
+        sharing: host.open.name(),
+        away_off: host.child.is_some() && host.open == Open::Away && access != Some(true),
+        access_off: access == Some(false),
+        by_itself: profile::by_itself(&root),
         error,
         data_directory: root.join("data").display().to_string(),
         backup_ids: ids,
@@ -607,7 +678,9 @@ pub async fn host_status(
     state: tauri::State<'_, HostState>,
 ) -> Result<HostStatus> {
     authorize(&window)?;
-    status(&app, &mut *state.host.lock().await).await
+    let mut host = state.host.lock().await;
+    begin(&app, &mut host).await;
+    status(&app, &mut host).await
 }
 #[tauri::command]
 pub async fn host_start(
@@ -617,7 +690,8 @@ pub async fn host_start(
 ) -> Result<HostStatus> {
     authorize(&window)?;
     let mut host = state.host.lock().await;
-    start(&app, &mut host, false).await?;
+    host.began = true;
+    start(&app, &mut host, Open::Nobody).await?;
     status(&app, &mut host).await
 }
 #[tauri::command]
@@ -639,9 +713,9 @@ pub async fn host_restart(
 ) -> Result<HostStatus> {
     authorize(&window)?;
     let mut host = state.host.lock().await;
-    let lan = host.lan;
+    let open = host.open;
     stop(&mut host).await?;
-    start(&app, &mut host, lan).await?;
+    start(&app, &mut host, open).await?;
     status(&app, &mut host).await
 }
 #[tauri::command]
@@ -650,6 +724,7 @@ pub async fn host_sharing(
     app: tauri::AppHandle,
     state: tauri::State<'_, HostState>,
     lan: bool,
+    away: Option<bool>,
     confirm: bool,
 ) -> Result<HostStatus> {
     authorize(&window)?;
@@ -659,15 +734,34 @@ pub async fn host_sharing(
                 .into(),
         );
     }
+    let open = match (lan, away) {
+        (true, _) => Open::Home,
+        (false, Some(true)) => Open::Away,
+        (false, _) => Open::Nobody,
+    };
     let mut host = state.host.lock().await;
-    if lan && local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false
+    if open != Open::Nobody
+        && local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false
     {
         return Err("Create the owner account locally before enabling network access".into());
     }
     if !stop(&mut host).await? {
         return Err("Server did not stop cleanly; restart locally before changing sharing".into());
     }
-    start(&app, &mut host, lan).await?;
+    start(&app, &mut host, open).await?;
+    status(&app, &mut host).await
+}
+/// The tick for the next starts. It opens and shuts nothing now.
+#[tauri::command]
+pub async fn host_by_itself(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, HostState>,
+    on: bool,
+) -> Result<HostStatus> {
+    authorize(&window)?;
+    let mut host = state.host.lock().await;
+    profile::set_by_itself(&root(&app)?, on)?;
     status(&app, &mut host).await
 }
 /// Read local interface metadata on demand; this never changes the listener or
@@ -717,7 +811,7 @@ pub async fn host_account(
     authorize(&window)?;
     let host = state.host.lock().await;
     if register
-        && (host.lan
+        && (host.open != Open::Nobody
             || local_request(&host, "/api/setup/status", None, None).await?["setupRequired"]
                 != true)
     {
@@ -736,25 +830,81 @@ pub async fn host_account(
     )
     .await
 }
+/// The invitation works over the home network and, with `anywhere`, with a key of
+/// its own from other homes too (`docs/plans/2026-09-01-tailcat-private-access.md`). Without a way out
+/// of this home it still works at home: then `door` is missing and `doorProblem`
+/// says why.
 #[tauri::command]
 pub async fn host_invite(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: tauri::State<'_, HostState>,
     token: String,
     expires_in_hours: u32,
+    anywhere: Option<bool>,
 ) -> Result<Value> {
     authorize(&window)?;
-    let host = state.host.lock().await;
+    invite(&state.host, || crate::tailcat::mint(&app), &token, expires_in_hours, anywhere == Some(true)).await
+}
+const CHANGED: &str = "The place was closed or opened differently meanwhile. Invite again";
+/// The way out of this home can take 20 seconds. Nobody waits for the host's state
+/// meanwhile: the page asks for it all the time, and "Stop" needs it. So before every
+/// step this looks whether the place is still open to the same people: what somebody
+/// has just shut, an invitation must not open again.
+async fn invite(
+    state: &tokio::sync::Mutex<Host>,
+    mint: impl FnOnce() -> Result<(String, String)>,
+    token: &str,
+    expires_in_hours: u32,
+    anywhere: bool,
+) -> Result<Value> {
+    let host = {
+        let now = state.lock().await;
+        Host { address: now.address, open: now.open, ..Host::default() }
+    };
+    let ask = async |path: &str, body: Value| {
+        let now = state.lock().await;
+        let same = now.address == host.address && now.open == host.open;
+        drop(now);
+        if same { local_request(&host, path, Some(body), Some(token)).await } else { Err(CHANGED.to_string()) }
+    };
     if local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false {
         return Err("Finish creating the owner before inviting anyone".into());
     }
-    local_request(
-        &host,
-        "/api/invites",
-        Some(json!({"expiresInHours": expires_in_hours})),
-        Some(&token),
-    )
-    .await
+    let far = async {
+        if host.open == Open::Nobody {
+            return Err("The place is open to nobody yet".to_string());
+        }
+        let (private, public) = mint()?;
+        ask("/api/addons/tailcat/enable", json!({"confirm": true})).await?;
+        let body = json!({"expiresInHours": expires_in_hours, "doorKey": public});
+        let mut made = ask("/api/invites", body).await?;
+        if !made["door"].is_object() {
+            return Err("The server gave no address".to_string());
+        }
+        // From here it goes into the message, and nowhere else.
+        made["door"]["key"] = json!(private);
+        Ok(made)
+    };
+    let problem = if anywhere {
+        match far.await {
+            Ok(made) => return Ok(made),
+            Err(problem) if problem == CHANGED => return Err(problem),
+            // The home network is shut, so an invitation for it would lead nowhere.
+            Err(problem) if host.open == Open::Away => {
+                return Err(format!("No way out of this house right now: {problem}"))
+            }
+            Err(problem) => Some(problem),
+        }
+    } else {
+        None
+    };
+    let mut made = ask("/api/invites", json!({"expiresInHours": expires_in_hours})).await?;
+    if let Some(problem) = problem {
+        log::warn!("[hosting] this invitation works at home only: {problem}");
+        made["doorProblem"] = json!(problem);
+    }
+    Ok(made)
 }
 #[tauri::command]
 pub async fn host_backup(
@@ -769,7 +919,7 @@ pub async fn host_backup(
     }
     let mut host = state.host.lock().await;
     let resume = host.child.is_some();
-    let lan = host.lan;
+    let open = host.open;
     let root = root(&app)?;
     if host.lease.is_none() {
         host.lease = Some(profile::ProfileLease::acquire(&root)?);
@@ -791,7 +941,7 @@ pub async fn host_backup(
         .await
         .map_err(|e| e.to_string())?;
     let restart = if resume {
-        backed_up(start(&app, &mut host, lan).await)
+        backed_up(start(&app, &mut host, open).await)
     } else {
         Ok(())
     };
@@ -844,7 +994,7 @@ pub async fn host_restore(
     })
     .await
     .map_err(|e| e.to_string())??;
-    if let Err(error) = start(&app, &mut host, false).await {
+    if let Err(error) = start(&app, &mut host, Open::Nobody).await {
         let failed = root.join(format!("failed-restore-{suffix}"));
         if let Err(rollback) = archive::rollback_restore(&data, &original, &failed, had_data) {
             return Err(format!("Restore could not start ({error}). The original is preserved at {}. Recovery stopped without deleting any data: {rollback}", original.display()));
@@ -870,15 +1020,18 @@ pub fn host_quit(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<
 }
 pub async fn shutdown(app: tauri::AppHandle) {
     if let Some(state) = app.try_state::<HostState>() {
-        let _ = stop(&mut *state.lock_to_stop().await).await;
+        let mut host = state.lock_to_stop().await;
+        host.began = true; // nothing opens by itself any more
+        let _ = stop(&mut host).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        address, authority_command, authority_cors_origins, backed_up, host_cors_origins, keep_why, listen,
-        local_main_origin, note_failure, pass_on, Host, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
+        address, authority_command, authority_cors_origins, backed_up, host_cors_origins, invite, keep_why, listen,
+        local_main_origin, note_failure, pass_on, private_access, Host, HostState, Open, CHANGED, OLDER_FILES, PASSED_ON,
+        STOPPED_MEANWHILE,
     };
     use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, sync::OnceLock, time::Duration};
 
@@ -994,6 +1147,54 @@ mod tests {
         assert_eq!(host.error.as_deref(), Some("Authority did not become ready"));
     }
 
+    /// "Open to friends in other houses" stands there only while that is so, and "switched off" only when somebody did it.
+    #[test]
+    fn private_access_is_on_or_off_only_when_the_server_keeps_it_so() {
+        let root = std::env::temp_dir().join(format!("wabi-host-private-access-{}", std::process::id()));
+        let file = root.join("data/tailcat/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert_eq!(private_access(&root), None, "never switched on");
+        for (kept, on) in [(r#"{"enabled": true, "pipe_port": null}"#, Some(true)), (r#"{"enabled": false}"#, Some(false)), ("{}", None), ("", None), (r#"{"enabled": "true"}"#, None)] {
+            std::fs::write(&file, kept).unwrap();
+            assert_eq!(private_access(&root), on, "{kept}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The way out of this home can take 20 seconds. The page looks every few, and "Stop" has to work.
+    #[tokio::test]
+    async fn nobody_waits_for_an_invitation_that_is_being_made() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let state = tokio::sync::Mutex::new(Host { address: server.local_addr().ok(), open: Open::Away, ..Host::default() });
+        let answers = async |shut_at: usize| {
+            let mut asked = Vec::new();
+            for said in [r#"{"setupRequired":false}"#, "{}", r#"{"token":"t","door":{"address":"tcA","port":3003}}"#] {
+                let (mut line, _) = server.accept().await.unwrap();
+                let mut read = vec![0; 4096];
+                let length = line.read(&mut read).await.unwrap();
+                asked.push(String::from_utf8_lossy(&read[..length]).split(' ').nth(1).unwrap().to_string());
+                let mut host = state.try_lock().unwrap_or_else(|_| panic!("held during {asked:?}"));
+                if asked.len() == shut_at { host.open = Open::Nobody; }
+                drop(host);
+                let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{said}", said.len());
+                line.write_all(answer.as_bytes()).await.unwrap();
+                if asked.len() == shut_at { break; }
+            }
+            asked
+        };
+        let mint = || Ok(("private".to_string(), "nodekey:public".to_string()));
+        let (made, asked) = tokio::join!(invite(&state, mint, "token", 24, true), answers(9));
+        assert_eq!(made.unwrap()["door"]["key"], "private");
+        assert_eq!(asked, ["/api/setup/status", "/api/addons/tailcat/enable", "/api/invites"]);
+        // "Only me" comes in between: nothing of the invitation reaches the place any more.
+        for shut_at in [1, 2] {
+            state.lock().await.open = Open::Home;
+            let (made, asked) = tokio::join!(invite(&state, mint, "token", 24, true), answers(shut_at));
+            assert_eq!((made.unwrap_err().as_str(), asked.len()), (CHANGED, shut_at));
+        }
+    }
+
     #[test]
     fn native_controls_require_the_local_main_origin() {
         for origin in [
@@ -1035,13 +1236,29 @@ mod tests {
     }
 
     #[test]
+    fn only_home_listens_to_the_network_and_only_nobody_holds_private_access_shut() {
+        for (open, listener, held) in [
+            (Open::Nobody, "127.0.0.1", true),
+            (Open::Away, "127.0.0.1", false),
+            (Open::Home, "0.0.0.0", false),
+        ] {
+            let command = authority_command(Path::new("wabi-server"), Path::new("root"), 0, open, "token");
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(args[..2], [OsStr::new("--host"), OsStr::new(listener)], "{open:?}");
+            let holds = command.get_envs().any(|(key, value)| key == OsStr::new("WABI_TAILCAT_HOLD") && value.is_some());
+            assert_eq!(holds, held, "{open:?}");
+        }
+        assert_eq!(Open::default(), Open::Nobody);
+    }
+
+    #[test]
     fn authority_receives_build_appropriate_cors_origins() {
         // Read the value off the Command start_inner spawns, not the helper.
         let command = authority_command(
             Path::new("wabi-server"),
             Path::new("hosting-root"),
             0,
-            false,
+            Open::Nobody,
             "token",
         );
         let sent = command

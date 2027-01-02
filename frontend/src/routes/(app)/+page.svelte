@@ -2,10 +2,11 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
-	import { shouldOpenHosting } from '$lib/hosting/status';
+	import { opensWithHosting } from '$lib/hosting/status';
 	import { getConfiguredServerUrl, noServerYet, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
-	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
+	import { doorOf, isTunnelAddress, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
+	import { takeStaffReset } from '$lib/staffPasswordReset';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
@@ -222,12 +223,7 @@
 			}
 			if (await canUseDesktopHosting()) {
 				const configured = getConfiguredServerUrl();
-				try {
-					const host = await hostCommand<HostStatus>('host_status');
-					if (shouldOpenHosting(configured, host)) { await goto('/host', { replaceState: true }); return; }
-				} catch {
-					if (!configured) { await goto('/host', { replaceState: true }); return; }
-				}
+				if (await opensWithHosting(configured, !!configured && isTunnelAddress(configured), () => hostCommand<HostStatus>('host_status'))) { await goto('/host', { replaceState: true }); return; }
 			}
 			startupMark('page:bootstrap:start');
 			isInitialLoad = true;
@@ -336,6 +332,7 @@
 				startupMark('page:socket:init:end');
 				startupMeasure('page:socket:init:call', 'page:socket:init:start', 'page:socket:init:end');
 				loggedIn = true;
+				staffResetAt = takeStaffReset(getConfiguredServerUrl(), getStoredDbUserId());
 				// A restored session must also (re)register push, not just an
 				// explicit login: the browser subscription outlives sessions, so
 				// this is what rebinds it to whoever is signed in now. Without it,
