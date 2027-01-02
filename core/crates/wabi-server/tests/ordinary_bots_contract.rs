@@ -202,9 +202,9 @@ async fn a_bot_is_not_put_where_it_cannot_work() {
     let [staff, role_room, live] = [chat_room(&w, "Staff", &[w.owner]).await, chat_room(&w, "Bakers", &[w.owner]).await, chat_room(&w, "Now", &[w.owner]).await];
     let gate = async |room: &str, gate: Value| assert_eq!(w.call(Method::PUT, &format!("/server-center/channel-gates/{room}"), &owner, gate).await.0, 200);
     gate(&staff, json!({"minRole": "moderator"})).await;
-    let (status, roles) = w.call(Method::PUT, "/server-center/community-roles", &owner, json!({"expectedRevision": 0, "roles": [{"id": "baker", "name": "Baker", "selfAssignable": false}]})).await;
+    let (status, roles) = w.call(Method::PUT, "/server-center/community-roles", &owner, json!({"expectedRevision": 0, "roles": [{"id": "community-baker", "name": "Baker", "selfAssignable": false}]})).await;
     assert_eq!(status, 200, "{roles}");
-    gate(&role_room, json!({"roleIds": ["baker"]})).await;
+    gate(&role_room, json!({"roleIds": ["community-baker"]})).await;
     assert_eq!(w.call(Method::PUT, &format!("/channels/{live}/retention"), &owner, json!({"retention": "live"})).await.0, 200);
 
     for (room, reason) in [(&staff, "a staff channel"), (&role_room, "asks for a role"), (&live, "a Live channel")] {
@@ -230,7 +230,7 @@ async fn a_bot_is_not_put_where_it_cannot_work() {
     gate(&open, json!({"minRole": "member"})).await;
     assert_eq!(rights(&w, bot.id, &open, "answer").await.0, 200);
     // So is one whose role staff gave it.
-    let (status, given) = w.call(Method::PUT, &format!("/server-center/members/{}/roles", bot.id), &owner, json!({"roleIds": ["baker"]})).await;
+    let (status, given) = w.call(Method::PUT, &format!("/server-center/members/{}/roles", bot.id), &owner, json!({"roleIds": ["community-baker"]})).await;
     assert_eq!(status, 200, "{given}");
     assert_eq!(rights(&w, bot.id, &role_room, "answer").await.0, 200);
 
