@@ -373,6 +373,14 @@ impl Projection for MessagesProjection {
     }
 }
 
+/// Test support: a message whose id another room has too. Only data from before these tables can
+/// have one. It needs the writer's side: `WabiDbEngine::change_tables`.
+#[doc(hidden)]
+pub fn insert_twin_for_tests(state: &ProjectionState, twin: MessageRecord) -> Result<()> {
+    let room = twin.channel_id.clone();
+    state.write(|sql| rows::add(sql, &room, &twin.to_store(None)).map(drop))
+}
+
 fn create(state: &ProjectionState, room: &str, message: MessageRecord) -> Result<()> {
     if message.channel_id != room {
         return Err(refuse("a message does not belong to the room it was sent to"));

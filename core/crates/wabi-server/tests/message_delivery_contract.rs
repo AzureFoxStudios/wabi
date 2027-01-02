@@ -21,10 +21,7 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    projections::{
-        handler::{DurableEvent, Projection},
-        messages::{self, MessagesProjection},
-    },
+    projections::messages::{self, MessagesProjection},
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -777,13 +774,7 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
     let mut twin = MessagesProjection::get_message(&state.wdb.engine().projection_state(), &room, &id).unwrap().unwrap();
     twin.channel_id = other.clone();
     twin.encrypted_body_ref = "its twin".into();
-    let created = DurableEvent {
-        commit_seq: state.wdb.engine().applied_commit_seq(),
-        stream_id: other.clone(),
-        event_type: messages::CREATED.into(),
-        payload: messages::created(&twin).payload,
-    };
-    state.wdb.engine().change_tables(move |tables| MessagesProjection.apply(&created, tables)).await.unwrap();
+    state.wdb.engine().change_tables(move |tables| messages::insert_twin_for_tests(tables, twin)).await.unwrap();
     assert!(state.wdb.get_message_typed(&id).await.is_err());
 
     for (message, code, error) in [
