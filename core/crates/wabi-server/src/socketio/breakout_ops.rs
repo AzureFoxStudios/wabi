@@ -49,6 +49,15 @@ fn breakout_room_view(room: &BreakoutRoomState) -> Value {
     })
 }
 
+/// Open breakout rooms as an app hears of them, with how long each keeps its messages.
+async fn open_breakout_views(state: &AppState, rooms: &[BreakoutRoomState]) -> Vec<Value> {
+    let mut views: Vec<Value> = rooms.iter().map(breakout_room_view).collect();
+    for view in &mut views {
+        crate::api::channels::tell_retention(state, view).await;
+    }
+    views
+}
+
 async fn breakout_moderator(socket: &SocketRef, state: &SioState, parent: &str) -> Option<SocketIdentity> {
     let identity = require_call_channel(socket, state, parent,
         wabidb::domain::ChannelKind::Voice, "breakout-rooms-error", None).await?;
@@ -486,17 +495,17 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     }
 
     let auto_assign = payload.auto_assign;
-    let rooms: Vec<Value> = created.iter().map(breakout_room_view).collect();
+    let rooms = open_breakout_views(&state.app, &created).await;
     let payload = json!({
         "parentChannelId": parent_channel_id,
-        "rooms": rooms,
+        "rooms": &rooms,
     });
     let _ = socket.emit("breakout-rooms-created", &payload);
     // Made just now, all with the gates and people of one main room: whoever
     // sees the first sees them all. The membership gate is held here.
     let first = created[0].id.clone();
     let seen = rooms_seen(&state.app, &io, None, vec![first.clone()]).await;
-    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-created", &created, |_| &first);
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-created", &rooms, |_| &first);
 
     if auto_assign {
         let primary_members: Vec<String> = state
@@ -706,10 +715,10 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     let closed: Vec<Value> = rooms.iter().map(breakout_room_view).collect();
     let payload = json!({
         "parentChannelId": parent_channel_id,
-        "rooms": closed,
+        "rooms": &closed,
     });
     let _ = socket.emit("breakout-rooms-closed", &payload);
-    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &rooms, |room| &room.id);
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &closed, view_id);
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
     Some(closing)

@@ -100,7 +100,7 @@
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { tablesAsText } from '$lib/messageTables';
+	import { inFewWords } from '$lib/inFewWords';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, activeServerSpoilAll, activeServerUnspoilAll, toggleServerMutedChannelId } from '$lib/serverSettings';
 	import {
@@ -132,7 +132,9 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
-	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { NO_ROOM_YET, askAsMember } from '$lib/channelStore';
+	import { onServerEvent } from '$lib/serverEvent';
+	import { roomRetention } from '$lib/retentionDisplay';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -188,8 +190,11 @@
 	const glyph = $derived(channelGlyph(kind));
 
 	// ---------------------------------------------------------------- privacy summary (fail closed)
-	let privacySummary = $state<ChannelPrivacySummary | null>(null);
+	let askedSummary = $state<ChannelPrivacySummary | null>(null);
+	/** How long messages are kept is in the room's row, which hears of a change at once. An older server says it only here. */
+	const privacySummary = $derived(askedSummary && { ...askedSummary, retention: roomRetention(channel) ?? askedSummary.retention });
 	let privacyRequestKey = '';
+	let privacyRequest = 0;
 	$effect(() => {
 		const value = privacySummary;
 		privacySummaryStore.set(value);
@@ -200,18 +205,23 @@
 	});
 
 	async function refreshPrivacySummary(id: string, requestKey: string): Promise<void> {
-		privacySummary = null;
+		const ticket = ++privacyRequest;
+		const current = () => ticket === privacyRequest && `${get(activeServerUrl)}|${channelId}` === requestKey;
+		askedSummary = null;
 		const server = get(activeServerUrl);
-		const token = getAuthToken(server);
-		if (!token) return;
+		if (!getAuthToken(server)) return;
 		try {
-			const response = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
-				headers: { Authorization: `Bearer ${token}` },
-				credentials: 'include'
+			const response = await askAsMember(id, async () => {
+				if (!current()) return null;
+				const answer = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
+					headers: { Authorization: `Bearer ${getAuthToken(server)}` },
+					credentials: 'include'
+				});
+				return answer.status === 403 ? null : answer;
 			});
-			if (!response.ok) return;
+			if (!response?.ok) return;
 			const value = await response.json();
-			if (`${get(activeServerUrl)}|${channelId}` === requestKey) privacySummary = value;
+			if (current()) askedSummary = value;
 		} catch {
 			// Privacy labels fail closed by disappearing; never invent a policy.
 		}
@@ -221,7 +231,7 @@
 		// Before the list of rooms arrives there is only the stand-in, which the server does not know.
 		if (!channelId || (channelId === NO_ROOM_YET && !channel)) {
 			privacyRequestKey = '';
-			privacySummary = null;
+			askedSummary = null;
 			return;
 		}
 		const key = `${$activeServerUrl}|${channelId}`;
@@ -264,24 +274,12 @@
 		return () => watch.dispose();
 	});
 
-	onMount(() => {
-		const live = getSocket();
-		const onChannelUpdated = (payload: { channelId?: string; autoDeleteAfter?: unknown }) => {
-			if (payload?.channelId !== channelId || !('autoDeleteAfter' in payload)) return;
-			requestPrivacySummary(true);
-		};
-		const onPolicyUpdated = () => {
-			// Policy changes are not silent: refresh the visible contract now and say so.
-			requestPrivacySummary(true);
-			showToast($_('chat_header.policy_changed'), 'info');
-		};
-		live?.on('channel-updated', onChannelUpdated);
-		live?.on('privacy-policy-updated', onPolicyUpdated);
-		return () => {
-			live?.off('channel-updated', onChannelUpdated);
-			live?.off('privacy-policy-updated', onPolicyUpdated);
-		};
-	});
+	// Over every connection that comes: after a reconnect it is a new one. Nothing is asked again for that.
+	onMount(() => onServerEvent('privacy-policy-updated', () => {
+		// Policy changes are not silent: refresh the visible contract now and say so.
+		requestPrivacySummary(true);
+		showToast($_('chat_header.policy_changed'), 'info');
+	}));
 
 	// ---------------------------------------------------------------- display chips (words, no emoji)
 	let loreBinding = $state<LoreChannelBinding | null>(null);
@@ -472,8 +470,8 @@
 	const pinned = $derived(pinnedIn(channelMessages, $channelPins[channelId ?? '']));
 	const pinnedLabel = $derived($_('stage.pinned'));
 
-	function excerpt(text: string | undefined): string {
-		const flat = tablesAsText(text || '').replace(/\s+/g, ' ').trim();
+	function excerpt(message: Message): string {
+		const flat = $inFewWords(message, channelId).words.replace(/\s+/g, ' ').trim();
 		return flat.length > 140 ? `${flat.slice(0, 140)}…` : flat;
 	}
 
@@ -507,19 +505,23 @@
 
 	async function loadRoomAi(id: string, server: string): Promise<void> {
 		const ticket = ++roomAiRequest;
-		const token = getAuthToken(server);
-		if (!token) return;
+		if (!getAuthToken(server)) return;
+		const failed = () => {
+			if (ticket !== roomAiRequest) return;
+			roomAi = null;
+			roomAiFailed = true;
+		};
 		try {
-			const answer = await loadRoomAiSpace({ server, token }, id);
+			const answer = await askAsMember(id, async () => ticket !== roomAiRequest ? null
+				: loadRoomAiSpace({ server, token: getAuthToken(server) ?? '' }, id).catch((why) => { if (why?.status === 403) return null; throw why; }), failed);
+			if (!answer) return failed();
 			if (ticket !== roomAiRequest) return;
 			roomAi = answer;
 			roomAiFailed = false;
 			// Whose they are. A room without AI accounts needs no second question.
 			if ((answer.state === 'ready' || answer.state === 'unreadable') && (answer.bots.length || $roomAiListOf(id))) void refreshRoomAis(id);
 		} catch {
-			if (ticket !== roomAiRequest) return;
-			roomAi = null;
-			roomAiFailed = true;
+			failed();
 		}
 	}
 
@@ -926,7 +928,7 @@
 						<li class="stage-pop__pin">
 							<button type="button" class="stage-pop__jump" onclick={() => jumpTo(message.id)}>
 								<span class="stage-pop__meta"><span class="stage-pop__who">{message.user}</span><span class="w-count">{timeOf(message.timestamp)}</span></span>
-								<span class="stage-pop__text">{excerpt(message.text)}</span>
+								<span class="stage-pop__text">{excerpt(message)}</span>
 							</button>
 							{#if $canPinIn(channelId, message)}
 								<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>

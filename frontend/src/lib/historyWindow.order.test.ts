@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { placePage } from './historyWindow';
+import { byItsTime, placePage } from './historyWindow';
 import type { Message } from './socket-types';
 
 /** 'c5 d6': two rows with the times 5 and 6. */
@@ -28,6 +28,19 @@ test('a page that shares rows with those held says how they follow each other', 
 test('a row only this device has stays at its time and moves nobody', () => {
 	expect(placed('r1 c5 d6', 'a4 b5', true)).toBe('rabcd');
 	expect(placed('c5 r9', 'd6 e7')).toBe('cder');
+});
+
+test('a message the server has named goes in front of the latest ones that are later, and no further', () => {
+	/** 'o7': sent here and not in the room yet. */
+	const put = (text: string, id: string) => byItsTime(rows(text).map((row) => (row.id === 'o' ? { ...row, id: 'optimistic:1', deliveryState: 'sending' } : row)) as Message[], id)
+		.map((row) => row.id[0]).join('');
+	expect(put('a1 c5 d6 b3', 'b')).toBe('abcd');
+	expect(put('a1 c5 o4 b3', 'b')).toBe('abco');
+	// One moment: in the order they came. A date far ahead further back holds nothing up.
+	expect(put('a1 c3 b3', 'b')).toBe('acb');
+	expect(put('x9 a1 c5 b3', 'b')).toBe('xabc');
+	expect(put('a1 o9 b3', 'b')).toBe('aob');
+	expect(put('a1 c5', 'nobody')).toBe('ac');
 });
 
 test('a hole is filled in its place, and an empty side changes nothing', () => {

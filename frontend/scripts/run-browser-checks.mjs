@@ -28,7 +28,8 @@ const TIMEOUT_MS = 10 * 60_000;
 // says so. Every other failure counts at once. In December 2026 this came in 3 of 10 runs of all scripts,
 // often at the same line. The cause is unknown: neither forced garbage collection nor a page that loads
 // again brings it about, only a promise that nothing can ever settle.
-const BROWSER_LOST_THE_QUESTION = /^\s*(?:Error: )?\S+: Resulting promise was garbage collected/m;
+// Scripts that go on after a failed step write its name in front ("WRONG home on both maps: page.evaluate: …").
+const BROWSER_LOST_THE_QUESTION = /^(?:.*\s)?\S+: Resulting promise was garbage collected/m;
 
 // `workflow`: that workflow runs the script itself (checked below, so the entry cannot go stale).
 // Otherwise `reason` says why it is no pass/fail check of the current code.

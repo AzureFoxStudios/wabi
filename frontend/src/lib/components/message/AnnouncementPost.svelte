@@ -4,18 +4,26 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import type { Message } from '$lib/socket';
+	import type { Message, MessageEntity } from '$lib/socket';
 	import { parseMessage } from '$lib/markdown';
+	import { quotedWords } from '$lib/messageQuote';
+	import { coverName, dressCovers, pieceKey } from '$lib/hiddenWords';
+	import { activeServerUnspoilAll } from '$lib/serverSettings';
+	import { isCovered } from '$lib/spoilers';
+	import { pressCover } from './spoilerClick';
+	import { currentUser } from '$lib/presenceIdentity';
 	import { flowMaps } from '$lib/flow/show';
 	import { outsideFlows } from '$lib/flow/fences';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
-	import { countEntries, groupEntries, placePictures, readPost, type PostBlock } from '$lib/posts/postParts';
+	import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from '$lib/posts/postParts';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { createLongMessageExcerpt, getLongMessageStats, LONG_MESSAGE_READER_THRESHOLD } from './longMessagePreview';
 
-	let { message, text, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
+	let { message, text, picked, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
 		message: Message;
 		text: string;
+		/** The names, rooms and pages that were picked, as they stand in `text`. */
+		picked: readonly MessageEntity[];
 		pictures: readonly PostPicture[];
 		room: { id: string; label: string; kind?: string };
 		onEnlarge: (url: string, gallery?: string[]) => void;
@@ -41,7 +49,32 @@
 	const parts = $derived(post.sections.map((section) => ({ title: section.title, count: countEntries(section) })));
 	const minutes = $derived(getLongMessageStats(text).readMinutes);
 
-	const html = (markdown: string) => parseMessage(markdown, message.entities || []);
+	const reader = $derived($currentUser?.username);
+	/** Where each line with a label begins: two of them may say the same. */
+	const starts = $derived.by(() => {
+		const found = new Map<PostEntry, number>();
+		let from = 0;
+		for (const block of [post.lead, ...post.sections.map((section) => section.blocks)].flat()) {
+			for (const part of block.kind === 'entries' ? block.entries : [block]) {
+				const at = text.indexOf(part.text, from);
+				if (at < 0) continue;
+				if ('label' in part) found.set(part, at);
+				from = at + part.text.length;
+			}
+		}
+		return found;
+	});
+	/** What was picked in the message, for one part of its words: a chip knows its place by counting. */
+	function chipsIn(part: string, from = text.indexOf(part)): MessageEntity[] {
+		const chips = from < 0 ? [] : picked.filter((chip) => chip.start >= from && chip.end <= from + part.length);
+		return chips.map((chip) => ({ ...chip, start: chip.start - from, end: chip.end - from }));
+	}
+	/** One part of the words. `place` tells its hidden words from those of the other parts. */
+	function html(part: string, place: string, from?: number): string {
+		const key = coverName(`${message.id}/${place}`, part);
+		return dressCovers(parseMessage(part, chipsIn(part, from), { reader }), key,
+			(piece) => ($activeServerUnspoilAll ? 'shown' : $isCovered(pieceKey(key, piece), true) ? 'closed' : 'open'), $_('gallery.show_spoiler'));
+	}
 	const enlarge = (picture: PostPicture) => onEnlarge(picture.url, pictures.length > 1 ? pictures.map((one) => one.url) : undefined);
 	const menu = (event: MouseEvent) => { if (pictures.length === 1) onPictureMenu(event, message); };
 </script>
@@ -52,19 +85,19 @@
 	</button>
 {/snippet}
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (clicks come from the links and mentions inside, which take keys themselves) -->
-<article class="post" onclick={onWordsClick}>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (clicks come from the links, mentions and hidden words inside, which take keys themselves) -->
+<article class="post" onclick={onWordsClick} onkeydown={pressCover}>
 	{#if placed.cover}{@render key(placed.cover, 'cover', placed.cover.alt)}{/if}
-	{#if post.title}<h3>{post.title}</h3>{/if}
-	{#each words as part, index (index)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: part }}>{@html html(part)}</div>{/each}
+	{#if post.title}<h3>{quotedWords(post.title)}</h3>{/if}
+	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }}>{@html drawn}</div>{/each}
 	{#if tiles.length}
 		<ul class="tiles">
-			{#each tiles as entry (entry)}
+			{#each tiles as entry, index (entry)}
 				{@const picture = placed.of.get(entry)}
 				<li>
-					{#if picture}{@render key(picture, 'tile', entry.label)}{/if}
-					<strong>{entry.label}</strong>
-					<div class="markdown-content">{@html html(entry.text)}</div>
+					{#if picture}{@render key(picture, 'tile', quotedWords(entry.label))}{/if}
+					<strong>{quotedWords(entry.label)}</strong>
+					<div class="markdown-content">{@html html(entry.text, `t${index}`, starts.get(entry))}</div>
 				</li>
 			{/each}
 		</ul>
@@ -72,7 +105,7 @@
 	{#if rows.length}
 		<dl>
 			{#each rows as row, index (index)}
-				<div><dt>{row.label}</dt><dd>{#each row.entries as entry (entry)}<div class="markdown-content">{@html html(entry.text)}</div>{/each}</dd></div>
+				<div><dt>{quotedWords(row.label)}</dt><dd>{#each row.entries as entry, at (entry)}<div class="markdown-content">{@html html(entry.text, `r${index}.${at}`, starts.get(entry))}</div>{/each}</dd></div>
 			{/each}
 		</dl>
 	{/if}
@@ -80,7 +113,7 @@
 		<div class="strip">{#each placed.rest as picture (picture)}{@render key(picture, 'tile', picture.alt)}{/each}</div>
 	{/if}
 	{#if parts.length}
-		<p class="parts">{#each parts as part, index (index)}<span>{part.title}{#if part.count > 1}{' '}<b>{part.count}</b>{/if}</span>{/each}</p>
+		<p class="parts">{#each parts as part, index (index)}<span>{quotedWords(part.title)}{#if part.count > 1}{' '}<b>{part.count}</b>{/if}</span>{/each}</p>
 	{/if}
 	{#if more}
 		<button type="button" class="w-btn w-btn--sm" onclick={() => openPostInReader(message, text, room, { pictures })}>

@@ -15,6 +15,7 @@
 	import LoadLine from './ui/LoadLine.svelte';
 	import type { FriendPerson } from '$lib/api/friends';
 	import { canFriendUser, friendshipRelation } from '$lib/friendshipRelation';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import {
 		acceptFriendship,
 		dismissFriendship,
@@ -47,7 +48,7 @@
 
 	onMount(startFriendshipSync);
 
-	const canManageFriends = $derived(Boolean($currentUser?.dbUserId && getAuthToken()));
+	const canManageFriends = $derived(Boolean($currentUser?.dbUserId && getAuthToken()) && !isGuestAccount($currentUser));
 	const discoverable = $derived(
 		buildDmDirectoryUsers({ onlineUsers: $users, serverMembers: listedMembers($serverMembers), currentUser: $currentUser, searchQuery: search }).filter(
 			(person) => canManageFriends && canFriendUser(person) && !['friend', 'incoming'].includes(friendshipRelation($friendships, person.dbUserId).kind)

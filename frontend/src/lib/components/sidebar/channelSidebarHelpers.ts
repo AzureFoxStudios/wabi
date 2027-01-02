@@ -1,4 +1,4 @@
-import type { Channel, Message } from '$lib/socket';
+import type { Channel } from '$lib/socket';
 
 export const FALLBACK_ROLE_LABELS: Record<string, string> = {
 	owner: 'Owner',
@@ -256,17 +256,6 @@ export function splitRootSections(items: MixedRootItem[]): { channels: MixedRoot
 		else channels.push(item);
 	}
 	return { channels, voice };
-}
-
-export function summarizeGlimpseMessage(message: Message): string {
-	if (message.text?.trim()) return message.text.trim();
-	if (message.type === 'gif') return 'Shared a GIF';
-	if (message.type === 'emoji') return `Reacted with ${message.emojiName || 'an emoji'}`;
-	if (message.type === 'file') {
-		if (message.files?.length) return `Shared ${message.files.length} files`;
-		return `Shared ${message.fileName || 'a file'}`;
-	}
-	return 'Sent a message';
 }
 
 export function formatGlimpseTime(timestamp: number): string {

@@ -1,4 +1,5 @@
-import Prism, { ensurePrismGrammars } from '$lib/prism';
+import { colorCode, colorsHere, hasColors, whenNotSelected } from '$lib/codeColors';
+import { whenGrammarsHere } from '$lib/prism';
 import {
 	countReaderCodeLines,
 	normalizeReaderCodeLanguage,
@@ -6,6 +7,7 @@ import {
 	readerCodePreview
 } from '$lib/readerCode';
 import type { ReaderDocumentFormat } from '$lib/readerWorkspace';
+import { CLOSED, readableText } from './message/spoilerClick';
 
 export interface ReaderAnchor {
 	block: number;
@@ -80,7 +82,7 @@ export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 			el.id = id;
 			used.add(id);
 		}
-		return { id: el.id, label: el.textContent?.trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
+		return { id: el.id, label: readableText(el).trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
 	});
 	root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((link) => {
 		if (!link.getAttribute('href')?.startsWith('#')) {
@@ -108,6 +110,12 @@ function removeLanguageClasses(element: Element): void {
 	for (const className of Array.from(element.classList)) {
 		if (className.startsWith('language-')) element.classList.remove(className);
 	}
+}
+
+/** What a block of code says to whoever looks at it now: ••• for what nobody opened there. */
+export function readableCode(pre: Element): string {
+	const code = pre.querySelector('code');
+	return code ? readableText(code) : '';
 }
 
 /**
@@ -179,28 +187,27 @@ export function prepareReaderCodeBlocks(
 		header.append(meta, actions);
 		pre.prepend(header);
 
-		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(text) });
+		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(readableCode(pre)) });
 	});
 
 	return codeBlocks;
 }
 
-/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. */
-export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void> {
-	await ensurePrismGrammars();
-	root.querySelectorAll<HTMLPreElement>('pre.reader-code-block').forEach((pre) => {
-		const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
-		if (language === 'plain') return;
-		const grammar = Prism.languages[language];
-		const code = pre.querySelector<HTMLElement>('code');
-		if (!grammar || !code) return;
-		const text = code.textContent || '';
-		try {
-			code.innerHTML = Prism.highlight(text, grammar, language);
-		} catch (error) {
-			console.warn('[Reader] Prism highlighting failed:', language, error);
-		}
-	});
+/** False while the colors for it are still to come. Code that holds hidden words keeps its covers and goes without. */
+function tryHighlight(pre: HTMLPreElement): boolean {
+	const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
+	const code = pre.querySelector<HTMLElement>('code');
+	if (language === 'plain' || !hasColors(language) || !code || code.querySelector('.spoiler')) return true;
+	if (!colorsHere(language)) return false;
+	code.innerHTML = colorCode(code.textContent || '', language);
+	return true;
+}
+
+/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. What it gives back ends the waiting for what is still to come. */
+export function highlightReaderCodeBlocks(root: HTMLElement): () => void {
+	const waiting = Array.from(root.querySelectorAll<HTMLPreElement>('pre.reader-code-block')).filter((pre) => !tryHighlight(pre));
+	if (!waiting.length) return () => {};
+	return whenGrammarsHere(() => { for (const pre of waiting) whenNotSelected(pre, () => tryHighlight(pre)); });
 }
 
 export function readerBlocks(root: HTMLElement): HTMLElement[] {
@@ -290,13 +297,13 @@ export function clearReaderSearch(root: HTMLElement): void {
 	}
 }
 
-/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact. */
+/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact, and hidden words are not found. */
 export function highlightReaderSearch(root: HTMLElement, query: string): HTMLElement[][] {
 	clearReaderSearch(root);
 	if (!query.trim()) return [];
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
 		acceptNode(node) {
-			return node.parentElement?.closest(`button,script,style,.reader-code-header,${FLOW_MAP}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+			return node.parentElement?.closest(`button,script,style,.reader-code-header,${FLOW_MAP},${CLOSED}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
 		}
 	});
 	const nodes: { node: Text; start: number; end: number }[] = [];

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { pretendMap, TOWN } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { runInPage, waitForAppShell } from './smoke-shell.mjs';
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const app = await startApp(chromium, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
@@ -18,8 +18,10 @@ const step = async (what, act) => {
 };
 
 const card = (page) => page.locator('.street-card');
+/** `page.evaluate` lost a promise of the page on GitHub (2 January 2027), see `runInPage`. */
+const inPage = (page, act, argument) => runInPage(page, act, argument, { timeout: 60_000 });
 const openMap = async (page) => {
-	await page.evaluate(async () => {
+	await inPage(page, async () => {
 		(await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel();
 		(await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map');
 	});
@@ -111,7 +113,7 @@ try {
 			await openMap(page);
 			await page.waitForTimeout(1500);
 			assert.ok(metres(await kept(page, 'view'), [moved.longitude, moved.latitude]) < 1);
-			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
+			await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
 			await until(() => kept(page, 'view'), (view) => metres(view, TOWN.noodles.at) < 2, 'back in the town');
 		});
 		await step(`${name}: a shop says its name, its sign and what it is`, async () => {
@@ -166,7 +168,7 @@ try {
 		};
 		await step(`${name}: the search finds what is on the map, and tells nobody`, async () => {
 			await openMap(page);
-			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
+			await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
 			await card(page).waitFor();
 			await card(page).getByRole('button', { name: 'Close' }).click();
 			const asked = [];
@@ -221,7 +223,7 @@ try {
 			await page.getByRole('menuitem', { name: 'Move up' }).click();
 			await card(page).getByText('3 spots · 250 m in a straight line').waitFor();
 			// From far out the links still go to the door.
-			await page.evaluate(async (view) => (await import('/src/lib/mapSpot.ts')).askedSpot.set(view), { latitude: 13.7, longitude: 100.5, zoom: 5, name: '' });
+			await inPage(page, async (view) => (await import('/src/lib/mapSpot.ts')).askedSpot.set(view), { latitude: 13.7, longitude: 100.5, zoom: 5, name: '' });
 			await still();
 			await card(page).getByRole('button', { name: 'Close' }).click();
 			await tap(card(page).getByRole('button', { name: 'Put in chat' }));
@@ -295,7 +297,7 @@ try {
 			await app.picture(page, `map-${name}-measure`);
 			// Home's own sign is a spot like any other while somebody measures.
 			const homeBefore = await kept(page, 'home');
-			const moveHome = (to) => page.evaluate(async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
+			const moveHome = (to) => inPage(page, async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
 			await moveHome({ latitude: TOWN.noodles.at[1], longitude: TOWN.noodles.at[0], zoom: 17 });
 			await tap(page.locator('.mark--home'));
 			await card(page).getByRole('heading', { name: /^2[567]0 m$/ }).waitFor();
@@ -305,7 +307,7 @@ try {
 			await card(page).getByRole('heading', { name: 'Tap the next one' }).waitFor();
 			await tap(card(page).getByRole('button', { name: 'Done' }));
 			assert.equal(await card(page).count(), 0);
-			if (touch) await page.evaluate(async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepPins([]));
+			if (touch) await inPage(page, async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepPins([]));
 		});
 	}
 	await step('computer: other maps get the name', async () => {
@@ -346,7 +348,7 @@ try {
 	});
 	await step('computer: a friend taps the link and stands at the same spot', async () => {
 		const { page } = desk;
-		await page.evaluate(async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
+		await inPage(page, async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
 		const link = page.locator('.message').getByRole('link', { name: TOWN.noodles.english }).first();
 		await link.waitFor();
 		assert.match(await link.getAttribute('href'), /\/c\/\?ref=spot#13\.75630,100\.50180,/);
@@ -370,10 +372,10 @@ try {
 	await step('home goes into no link by its name, and two maps know the same home', async () => {
 		const { page } = desk;
 		await openMap(page);
-		await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
+		await inPage(page, async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
 		await until(() => page.locator('.map-host .maplibregl-canvas').count(), (maps) => maps === 2, 'two maps');
 		const [longitude, latitude] = TOWN.station.at;
-		await page.evaluate(async (home) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(home), { latitude, longitude, zoom: 17 });
+		await inPage(page, async (home) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(home), { latitude, longitude, zoom: 17 });
 		const stage = page.locator('.vector-stage').first();
 		await stage.locator('.own-controls').getByRole('button', { name: 'Home' }).click();
 		await stage.locator('.street-card').getByRole('heading', { name: 'Home' }).waitFor();
@@ -387,15 +389,15 @@ try {
 		assert.ok(!text.toLowerCase().includes('home'), text);
 		await field(page).fill('');
 		await openMap(page);
-		await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
+		await inPage(page, async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
 		await until(() => page.locator('.mark--home:visible').count(), (signs) => signs === 2, 'home on both maps');
-		await page.evaluate(async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(null));
+		await inPage(page, async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(null));
 		await until(() => page.locator('.mark--home:visible').count(), (signs) => signs === 0, 'forgotten on both maps');
 		await openMap(page);
 	});
 	await step('a link from an address this device cannot reach opens here', async () => {
 		const { page, context } = desk;
-		await page.evaluate(async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
+		await inPage(page, async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
 		await field(page).fill('[the old platform](http://192.0.2.7:3000/c/?ref=spot#13.75748,100.50180,17,Old%20Station)');
 		await field(page).press('Enter');
 		await page.locator('.message').getByRole('link', { name: 'the old platform' }).click();
@@ -470,7 +472,7 @@ try {
 		await press(page, 0, -130);
 		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
 		// Home's own sign is a spot like any other for the question, and the way home after it.
-		const keepHome = (to) => page.evaluate(async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
+		const keepHome = (to) => inPage(page, async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
 		const middle = await kept(page, 'view');
 		await keepHome({ latitude: middle.latitude, longitude: middle.longitude, zoom: 17 });
 		await where.click();
@@ -493,7 +495,7 @@ try {
 			for (const width of page === phone.page ? [size.width, 320] : [size.width, 1000, 900, 800]) for (const open of [true, false]) {
 				await page.setViewportSize({ ...size, width });
 				if (open) {
-					await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: 'Old Station' }), TOWN.station.at);
+					await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: 'Old Station' }), TOWN.station.at);
 					await card(page).waitFor();
 				} else if (await card(page).count()) await card(page).getByRole('button', { name: 'Close' }).click();
 				await page.waitForTimeout(400);
@@ -525,7 +527,7 @@ try {
 		await openMap(page);
 		line.broken = true;
 		await context.setOffline(true);
-		await page.evaluate(async () => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude: 20, longitude: 60, zoom: 9, name: 'Far away' }));
+		await inPage(page, async () => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude: 20, longitude: 60, zoom: 9, name: 'Far away' }));
 		await card(page).getByRole('heading', { name: 'Far away' }).waitFor();
 		await page.getByText("Parts of the map didn't load.").waitFor();
 		await app.picture(page, 'map-phone-offline');
@@ -540,7 +542,7 @@ try {
 		const line = await pretendMap(late);
 		line.broken = true;
 		const page = await app.tab(late, ana);
-		await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
+		await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
 		await openMap(page);
 		await page.getByText("The map didn't load. Check your connection.").waitFor();
 		line.broken = false;
@@ -555,7 +557,7 @@ try {
 		const line = await pretendMap(weak);
 		line.broken = /\/planet$|\/sprites\//;
 		const page = await app.tab(weak, ana);
-		await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
+		await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
 		await openMap(page);
 		await page.getByText("Parts of the map didn't load.").waitFor();
 		assert.ok(!line.asked.some((address) => address.includes('/pretend/')), 'nobody knows where the pieces are');
@@ -579,7 +581,7 @@ try {
 		await slow.grantPermissions(['geolocation']);
 		await slow.setGeolocation({ latitude: TOWN.station.at[1], longitude: TOWN.station.at[0], accuracy: 40 });
 		const page = await app.tab(slow, ana);
-		await page.evaluate(async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
+		await inPage(page, async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
 		await card(page).getByRole('heading', { name: "Where's home?" }).waitFor();
 		await until(async () => held, (times) => times > 0, 'the map is held back');
 		await card(page).getByRole('button', { name: 'Where am I' }).click();
@@ -594,7 +596,7 @@ try {
 	});
 	await step('pins from before anybody was known come along, once', async () => {
 		const { page } = desk;
-		const all = await page.evaluate(async () => {
+		await inPage(page, async () => {
 			const memory = await import('/src/lib/addons/server-map/map/streetMemory.ts');
 			const before = memory.pins();
 			memory.keepPins([{ id: 'own', name: 'Own', latitude: 1, longitude: 1, height: 0 }]);
@@ -604,11 +606,12 @@ try {
 			const names = [memory.pins(), memory.pins()].map((pins) => pins.map(({ name }) => name).join());
 			const left = localStorage.getItem(nobody);
 			memory.keepPins(before);
-			return { names, left };
+			window.__found = { names, left };
 		});
+		const all = await page.evaluate(() => window.__found);
 		assert.deepEqual(all, { names: ['Own,Old', 'Own,Old'], left: null });
 		// A guest has no number, and another name after the next connection: the pins stay where they are.
-		const guest = await page.evaluate(async () => {
+		await inPage(page, async () => {
 			const memory = await import('/src/lib/addons/server-map/map/streetMemory.ts'), auth = await import('/src/lib/authSession.ts');
 			const server = (await import('/src/lib/serverUrl.ts')).getServerUrl(), number = auth.getStoredDbUserId(server);
 			const nobody = `wabi:map-waypoints:v1:${encodeURIComponent(server)}:offline`;
@@ -619,15 +622,16 @@ try {
 			auth.setStoredDbUserId(number, server);
 			const left = localStorage.getItem(nobody);
 			localStorage.removeItem(nobody);
-			return { gone, left: JSON.parse(left ?? 'null')?.length, back: auth.getStoredDbUserId(server) === number };
+			window.__found = { gone, left: JSON.parse(left ?? 'null')?.length, back: auth.getStoredDbUserId(server) === number };
 		});
+		const guest = await page.evaluate(() => window.__found);
 		assert.deepEqual(guest, { gone: null, left: 1, back: true });
 	});
 	await step('Spanish and Thai fit', async () => {
 		for (const { page } of [desk, phone]) for (const language of ['es', 'th', 'en']) {
 			await app.setLanguage(page, language);
 			await openMap(page);
-			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.station.at);
+			await inPage(page, async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.station.at);
 			await card(page).locator('.w-btn--primary').waitFor();
 			const wide = await page.locator('.vector-stage').evaluate((stage) => stage.scrollWidth - stage.clientWidth);
 			assert.ok(wide <= 0, `${language}: ${wide}px too wide`);

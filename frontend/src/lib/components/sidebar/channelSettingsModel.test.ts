@@ -11,6 +11,7 @@ import {
 	roomAccess,
 	sameAccess,
 	canManageChannel,
+	changedSettings,
 	channelDraftDirty,
 	channelSettingsNote,
 	channelSettingsTabs,
@@ -18,21 +19,25 @@ import {
 	effectiveEntryMode,
 	effectiveListenOnlySpeakers,
 	entryModeChoices,
+	followRoom,
 	hasChannelGate,
 	isChatLikeKind,
 	listenOnlySpeakerChoices,
+	liveNumbers,
 	nextTab,
 	persistToggleTab,
 	retentionChoiceFor,
 	retentionOptions,
 	retentionProblem,
 	retentionValue,
+	roomFields,
 	type ChannelDraft,
 	type ChannelDraftBaseline,
 	type RoomAccess
 } from './channelSettingsModel';
 import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
+import type { Channel } from '../../socket-types';
 const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
 	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
 
@@ -40,7 +45,6 @@ const base: ChannelDraftBaseline = {
 	name: 'introductions',
 	description: 'Say hello',
 	forceSpoiler: false,
-	watchQueueEnabled: false,
 	persistMessages: false,
 	voiceUserLimit: '',
 	voiceForceSolo: false,
@@ -49,8 +53,7 @@ const base: ChannelDraftBaseline = {
 	renderWindow: 250,
 	gate: OPEN_TO_ALL,
 	aiSpace: '',
-	announcementAis: [],
-	afkAnnounce: true
+	announcementAis: []
 };
 const draft = (patch: Partial<ChannelDraft> = {}): ChannelDraft => ({ ...base, retention: undefined, liveFields: [], ...patch });
 
@@ -144,9 +147,32 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ voiceUserLimit: ' ' }), base)).toBe(false);
 	});
 
-	test('turning away announcements off on its own can be saved', () => {
-		expect(channelDraftDirty(draft({ afkAnnounce: false }), base)).toBe(true);
-		expect(channelDraftDirty(draft({ afkAnnounce: true }), base)).toBe(false);
+	test('a save sends what was changed, and nothing else', () => {
+		expect(changedSettings(draft(), base)).toEqual({});
+		// Its time, the gate and the live numbers go other ways.
+		expect(changedSettings(draft({ retention: '1h', gate: { minRole: 'admin', roleIds: [] }, name: '  ', liveFields: ['10m', ''] }), base)).toEqual({});
+		expect(changedSettings(draft({ name: ' hello ', description: '', forceSpoiler: true }), { ...base, description: 'Say hi' })).toEqual({ name: 'hello', description: '', forceSpoiler: true });
+	});
+
+	test('a voice limit can be taken away again, and the other voice rules stay out of it', () => {
+		const voice = { ...base, voiceUserLimit: '5', voiceForceSolo: true };
+		const change = (typed: string) => changedSettings(draft({ voiceUserLimit: typed, voiceForceSolo: true }), voice);
+		expect(change('5')).toEqual({});
+		expect(change(' ')).toEqual({ voiceSettings: { userLimit: null } });
+		expect([change('0'), change('250')]).toEqual([{ voiceSettings: { userLimit: 1 } }, { voiceSettings: { userLimit: 99 } }]);
+		expect(changedSettings(draft({ voiceUserLimit: '5', voiceForceSolo: false }), voice)).toEqual({ voiceSettings: { forceSolo: false } });
+		expect(changedSettings(draft({ voiceEntryMode: 'listen_only', voiceListenOnlySpeakers: 'owner' }), base)).toEqual({ voiceSettings: { entryMode: 'listen_only', listenOnlySpeakers: 'owner' } });
+	});
+
+	test('a field nobody has touched goes on following the room', () => {
+		const den = { id: 'v', name: 'den', type: 'voice' } as Channel;
+		const opened = roomFields(den);
+		// The rules of a voice room come a little later than the room itself.
+		const now = roomFields({ ...den, description: 'By the fire', voiceSettings: { userLimit: 5, forceSolo: true } });
+		expect(followRoom(opened, opened, now)).toEqual(now);
+		const mine = followRoom({ ...opened, voiceUserLimit: '8' }, opened, now);
+		expect(mine).toEqual({ ...now, voiceUserLimit: '8' });
+		expect(changedSettings({ ...draft(), ...mine }, { ...base, ...now })).toEqual({ voiceSettings: { userLimit: 8 } });
 	});
 
 	test('an unloaded gate never counts as a change', () => {
@@ -257,6 +283,16 @@ describe('who can open a room', () => {
 		expect(accessWords(OPEN_TO_ALL, roles, tr)).toBe(tr('chset_model.gate_all'));
 		expect(pickedAccess({ minRole: '', roleIds: ['community-gone'] }, roles, tr)[0].label).toBe('Deleted role');
 	});
+});
+
+test('the two numbers of a live room are read as they were typed, or it is said that they cannot be', () => {
+	for (const [time, liveTtlMs] of [['30 s', 30_000], ['45sec', 45_000], ['10min', 600_000], [' 2H ', 7_200_000], ['1d', 86_400_000]] as const) {
+		expect(liveNumbers(time, '')).toEqual({ liveTtlMs });
+	}
+	for (const time of ['10', '0m', '-5m', '1.5h', 'ten minutes', '5 weeks']) expect(liveNumbers(time, '50')).toEqual({ unclear: 'live_ttl' });
+	for (const count of ['0', '-5', '1.000', '1,000', '50 messages']) expect(liveNumbers('10m', count)).toEqual({ unclear: 'live_cap' });
+	// Left empty, the room keeps the one it has.
+	expect([liveNumbers('', ' 50 '), liveNumbers(' ', '')]).toEqual([{ liveCap: 50 }, {}]);
 });
 
 test('a new room in a folder starts for the same people, and everybody is a choice of its own', () => {
