@@ -6,8 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { pictureRooms } from './picture-rooms.mjs';
 
-const rooms = await pictureRooms(chromium, 'shader-graph', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-const { register, room, device, open, openRoom, picture, step, tooSmall, errors } = rooms;
+const rooms = await pictureRooms(chromium, 'shader-graph', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'], { shaders: true });
+const { register, room, device, open, openRoom, picture, step, changes, tooSmall, errors } = rooms;
 const graph = (name) => readFile(new URL(`./fixtures/shaders/${name}`, import.meta.url), 'utf8');
 const file = (name, text) => ({ name, mimeType: '', buffer: Buffer.from(text) });
 const stage = (card, is) => card.locator(`[data-shader-stage="${is}"]`);
@@ -58,8 +58,7 @@ try {
 		await page.waitForTimeout(1500);
 		const before = await canvas(big), heat = boxOf(big, 'heat').getByRole('slider');
 		await heat.fill('0.4');
-		await page.waitForTimeout(800);
-		assert.ok(!before.equals(await canvas(big)), 'the picture changed');
+		assert.ok(await changes(before, () => canvas(big)), 'the picture changed');
 		const field = big.locator('[data-shader-graph]'), at = await field.boundingBox(), one = boxOf(big, 'heat'), was = await one.boundingBox();
 		await page.mouse.move(at.x + at.width / 2, at.y + 30);
 		await page.mouse.down();

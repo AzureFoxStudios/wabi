@@ -61,6 +61,8 @@ export function normalizeServerUrl(value: string): string | null {
 	try {
 		const parsed = new URL(withProtocol);
 		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+		// Chromium lets a space in a host name through and writes it as %20: a sentence is no server.
+		if (parsed.hostname.includes('%')) return null;
 		const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
 		return `${parsed.origin}${normalizedPath}`;
 	} catch {

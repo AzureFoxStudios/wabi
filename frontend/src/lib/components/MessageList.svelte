@@ -82,6 +82,7 @@
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { belowWidth, NARROW_STREAM } from '$lib/actions/belowWidth';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
+	import type { Meeting } from '$lib/meetings/meeting';
 	import StreamEntries from '$lib/projectNews/StreamEntries.svelte';
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
@@ -153,6 +154,8 @@
 	export let firstUnreadMessageId: string | null = null;
 	/** Cards of the project this conversation belongs to; drawn between the messages, never as messages. */
 	export let projectCards: ProjectCardsState = NO_CARDS;
+	/** Made in this room; they stand where they were made. */
+	export let meetings: Meeting[] = [];
 	export let projectNews: ProjectNews = NO_NEWS;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;
@@ -1813,7 +1816,7 @@
 	// They render inside the keyed #each below; keys are untouched.
 	// Messages out of sight, earlier or later: what happened then would pile up at that end.
 	$: olderOutOfSight = visibleMessageStart > 0 || hasMoreServerHistory;
-	$: entrySlots = placeEntries(projectCards.cards, projectNews, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false);
+	$: entrySlots = placeEntries(projectCards.cards, projectNews, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false, meetings);
 	let streamMarks: StreamMark[] = [];
 	$: streamMarks = computeStreamMarks(visibleMessages, {
 		isRendered: (message) => {

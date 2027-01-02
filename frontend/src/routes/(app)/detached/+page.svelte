@@ -23,6 +23,7 @@
 	import { detachedEnded, draftsKept, holdDrafts, returnToMain } from '$lib/detachedSession';
 	// Hears a sign-out in another window, also while no panel here needs notes.
 	import '$lib/notes/scope';
+	import { sayRefusals } from '$lib/meetings/actions';
 	import { panelCount } from '$lib/panelStage';
 	import { currentUser, disconnect, initSocket } from '$lib/socket';
 	import { initializeTheme, syncThemeToLocalStorage, watchThemeChanges } from '$lib/theme/initTheme';
@@ -82,6 +83,9 @@
 			void stopAsking();
 		};
 	});
+
+	// The main window tells the news; what was pressed in this one is answered here.
+	onMount(() => sayRefusals(false));
 
 	onMount(() => {
 		if (!panel) return;

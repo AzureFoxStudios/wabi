@@ -340,6 +340,15 @@
 	z-index: calc(var(--z-modal, 1200) - 2);
 }
 
+/* Behind the list when the desktop menu asked for it: the press has to show. */
+.server-switcher-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: calc(var(--z-modal, 1200) - 3);
+	background: var(--w-scrim);
+	animation: w-fade var(--w-dur-3) var(--w-ease);
+}
+
 .server-switcher-overlay.dock-right {
 	left: auto;
 	right: 0;

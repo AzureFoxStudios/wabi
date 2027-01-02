@@ -968,6 +968,34 @@ async fn build_files_are_the_same_for_all(request: Request, next: axum::middlewa
     response
 }
 
+/// What every Wabi tells the browser, with or without a proxy in front: no guessing at the kind of a
+/// file, and a page of this server stands in no frame of another site. Answers that say it themselves,
+/// stricter, keep their own. `Caddyfile.example` sets more; then the browser follows the stricter one.
+///
+/// A refused file is left out. An app at another address would see a broken line instead of the
+/// refusal; a playing video then tries again and again and never asks for a new link.
+async fn browser_rules(request: Request, next: axum::middleware::Next) -> Response {
+    let of_a_file = request.uri().path().starts_with("/uploads/");
+    let mut response = next.run(request).await;
+    let refused_file = of_a_file && !response.status().is_success();
+    let headers = response.headers_mut();
+    let page = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| kind.trim_start().to_ascii_lowercase().starts_with("text/html"));
+    let mut unless_said = |name: header::HeaderName, value: &'static str| {
+        headers.entry(name).or_insert(header::HeaderValue::from_static(value));
+    };
+    if !refused_file {
+        unless_said(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    }
+    if page {
+        unless_said(header::X_FRAME_OPTIONS, "SAMEORIGIN");
+        unless_said(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'; base-uri 'self'");
+    }
+    response
+}
+
 /// The page and the service worker are asked for at every start, and are mostly the ones the browser
 /// has. It says which (`If-None-Match`), and then gets a line instead of the file. Weak, because a
 /// proxy may compress the body.
@@ -1441,6 +1469,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
         .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
+        .layer(axum::middleware::from_fn(browser_rules))
         // Answers and files are packed while they go out. With gzip: Brotli makes them hardly
         // smaller at this speed and holds several MB for each until the last byte is taken. The
         // build's own files are there in Brotli already (`embedded_immutable_asset`).

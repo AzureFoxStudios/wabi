@@ -20,6 +20,8 @@ const bundle = await build({
 const browser = await chromium.launch({ headless: true, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
 await page.setContent('<body></body>');
+// Without a graphics card, beside other work, one picture can need seconds.
+await page.evaluate(() => { globalThis.__wabiShaderPatience = 30; });
 await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
 /** Plays one and says what it painted at a few places, from the top left, or why it did not play. */

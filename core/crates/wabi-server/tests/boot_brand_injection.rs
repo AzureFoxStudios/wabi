@@ -450,6 +450,34 @@ async fn an_unchanged_page_or_worker_is_not_sent_again() {
     assert_ne!(headers["etag"], before);
 }
 
+/// Most servers have no Caddy in front that would add these, so the server says them itself.
+#[tokio::test]
+async fn every_page_says_that_no_other_site_may_frame_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = fresh_server(tmp.path()).await;
+    for path in ["/", "/join", "/c/general", "/privacy"] {
+        let (status, headers, _) = get(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "GET {path}");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
+        assert_eq!(headers["x-frame-options"], "SAMEORIGIN", "{path}");
+        assert_eq!(headers["content-security-policy"], "frame-ancestors 'self'; base-uri 'self'", "{path}");
+    }
+    // The Allow page was stricter before, and stays so, with one rule and not two.
+    let (_, headers, _) = get(&app, "/connect-ai/x").await;
+    assert_eq!(headers.get_all("x-frame-options").iter().collect::<Vec<_>>(), ["DENY"]);
+    assert_eq!(headers.get_all("content-security-policy").iter().collect::<Vec<_>>(), ["frame-ancestors 'none'"]);
+    // Everything else keeps its kind, and gets no rules that are meant for pages.
+    for path in ["/api/setup/status", "/sw.js", "/api/nothing-here"] {
+        let (_, headers, _) = get(&app, path).await;
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
+        assert!(!headers.contains_key("x-frame-options"), "{path}");
+    }
+    // A player in an app at another address has to hear that a file was refused, or it never asks for a new link.
+    let (status, headers, _) = get(&app, "/uploads/never-was.webm").await;
+    assert!(!status.is_success());
+    assert!(!headers.contains_key("x-content-type-options"));
+}
+
 /// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.
 #[tokio::test]
 async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name() {
