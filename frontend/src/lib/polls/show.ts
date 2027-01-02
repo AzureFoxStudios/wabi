@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { CLOSED } from '$lib/copiedText';
 import { hasPoll, readPoll } from './block';
-import { makePollLive, type PollLive } from './place.svelte';
+import { makePollLive, PollLive } from './place.svelte';
 import { NotLoaded, fetchQuietly, waitAfter } from '$lib/flow/load';
 
 // ---------------------------------------------------------------------------
@@ -59,14 +59,14 @@ export function pollCards(node: HTMLElement, place: PollPlace) {
 			if (first) firstTaken = true;
 			const same = staying.find((one) => one.pre === pre);
 			if (same) {
-				Object.assign(same.live, liveOf(current, first));
+				same.live.set(liveOf(current, first));
 				return same;
 			}
 			const at = lost.findIndex((one) => one.source === pre.textContent);
 			if (at < 0) return show(pre, current, first);
 			const [moved] = lost.splice(at, 1);
 			moved.pre = pre;
-			Object.assign(moved.live, liveOf(current, first));
+			moved.live.set(liveOf(current, first));
 			pre.style.display = 'none';
 			pre.after(moved.host);
 			return moved;
