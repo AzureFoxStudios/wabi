@@ -1,0 +1,242 @@
+//! Discord's own page inside Wabi's window, in a surface of its own.
+//!
+//! It is made without Tauri on purpose: Tauri and wry put a script into every
+//! page they show, and with it a way to the native commands. Here nothing of
+//! ours gets in and nothing is read. All that comes out is what a browser shows
+//! by itself: that the page is up, and the unread number in its title. The
+//! sign-in stays in a folder of its own and nothing about it goes to a server.
+//!
+//! Wabi's page says where the surface stands and which parts Wabi covers
+//! (`discord_place`), so a menu, a dialog or a call is never underneath.
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+#[cfg(target_os = "linux")]
+#[path = "discord_page_linux.rs"]
+mod surface;
+#[cfg(not(target_os = "linux"))]
+mod surface {
+    use super::Place;
+    const NOT_HERE: &str = "Discord's page is not in this app yet";
+    pub const THERE: bool = false;
+    pub fn open(_: &tauri::AppHandle, _: Place) -> Result<(), String> { Err(NOT_HERE.into()) }
+    pub fn place(_: Place) {}
+    pub fn hide() {}
+    pub fn close() {}
+    pub fn again() {}
+    pub fn news() -> super::News { super::News::default() }
+}
+
+/// What the page listens for.
+#[cfg(target_os = "linux")]
+pub(crate) const NEWS: &str = "discord-news";
+/// Somebody pressed into Discord: a menu of Wabi's that is open closes.
+#[cfg(target_os = "linux")]
+pub(crate) const PRESSED: &str = "discord-pressed";
+/// Somebody pressed a notification of Discord's.
+#[cfg(target_os = "linux")]
+pub(crate) const WANTED: &str = "discord-wanted";
+
+#[cfg(target_os = "linux")]
+pub(crate) const START: &str = "https://discord.com/app";
+
+/// In the page's own pixels. `page_width` tells how large one of them is on the window.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+    pub page_width: f64,
+    /// What Wabi shows over it, as left, top, width, height.
+    #[serde(default)]
+    pub cuts: Vec<[f64; 4]>,
+    /// How dark it is behind a dialog, 0 to 1. Above 0 it takes no clicks.
+    #[serde(default)]
+    pub dim: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct News {
+    /// It is running, in front or not, and takes memory.
+    pub running: bool,
+    /// Something of it is on the screen.
+    pub ready: bool,
+    /// The number in the title. `dot` is unread without a number.
+    pub unread: u32,
+    pub dot: bool,
+    /// `line`: it could not be loaded. `stopped`: its process ended.
+    pub trouble: Option<&'static str>,
+}
+
+/// Discord writes "(3) …" for mentions and "• …" for other unread messages.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn unread(title: &str) -> (u32, bool) {
+    let title = title.trim_start();
+    let number = title
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(')'))
+        .and_then(|(number, _)| number.trim_end_matches('+').parse().ok())
+        .unwrap_or(0);
+    (number, number > 0 || title.starts_with('•'))
+}
+
+/// Discord's own app, for the window itself and its sign-in.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_discord(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("discord.com") && url.port().is_none() && url.username().is_empty())
+}
+
+/// What a link that wants a window of its own gets.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum Way {
+    /// A place in Discord: the same surface goes there.
+    Here,
+    /// A file somebody sent.
+    Download,
+    /// Everything else, in the person's browser.
+    Browser,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn way_of(url: &str) -> Way {
+    let Ok(parsed) = Url::parse(url) else { return Way::Browser };
+    let path = parsed.path();
+    if is_discord(url) && ["/channels/", "/invite/", "/app", "/login"].iter().any(|start| path.starts_with(start)) {
+        return Way::Here;
+    }
+    // Pictures and clips open in the browser, as Discord's own button says.
+    let shown = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".mp4", ".webm", ".mov"];
+    if parsed.scheme() == "https"
+        && matches!(parsed.host_str(), Some("cdn.discordapp.com" | "media.discordapp.net"))
+        && path.starts_with("/attachments/")
+        && !shown.iter().any(|end| path.to_ascii_lowercase().ends_with(end))
+    {
+        return Way::Download;
+    }
+    Way::Browser
+}
+
+/// A name in the folder that nothing has yet: `list.txt`, `list (1).txt`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn free_name(folder: &std::path::Path, wanted: &str) -> std::path::PathBuf {
+    let name: String = wanted.chars().filter(|letter| !letter.is_control() && !matches!(letter, '/' | '\\')).collect();
+    let name = match name.trim().trim_start_matches('.') {
+        "" => "download",
+        name => name,
+    };
+    let (stem, end) = match name.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() => (stem, format!(".{end}")),
+        _ => (name, String::new()),
+    };
+    let mut path = folder.join(format!("{stem}{end}"));
+    let mut number = 1;
+    while path.exists() {
+        path = folder.join(format!("{stem} ({number}){end}"));
+        number += 1;
+    }
+    path
+}
+
+/// Whether this app has it at all. The page shows no button without.
+#[tauri::command]
+pub fn discord_there() -> bool {
+    surface::THERE
+}
+
+/// Commands that are not `async` run on the main thread, where windows live.
+#[tauri::command]
+pub fn discord_open(app: tauri::AppHandle, place: Place) -> Result<News, String> {
+    surface::open(&app, place)?;
+    Ok(surface::news())
+}
+
+#[tauri::command]
+pub fn discord_place(place: Place) {
+    surface::place(place);
+}
+
+#[tauri::command]
+pub fn discord_hide() {
+    surface::hide();
+}
+
+/// Gives back all the memory it took. The sign-in stays.
+#[tauri::command]
+pub fn discord_close() {
+    surface::close();
+}
+
+#[tauri::command]
+pub fn discord_again() {
+    surface::again();
+}
+
+#[tauri::command]
+pub fn discord_news() -> News {
+    surface::news()
+}
+
+/// Wabi's page goes, and with it whoever said where the surface stands.
+pub(crate) fn page_leaves() {
+    surface::hide();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_says_how_much_is_unread() {
+        for (title, wanted) in [
+            ("Discord", (0, false)),
+            ("(3) Discord | #general", (3, true)),
+            ("(99+) Discord", (99, true)),
+            ("• Discord | Friends", (0, true)),
+            ("(new) room", (0, false)),
+            ("", (0, false)),
+        ] {
+            assert_eq!(unread(title), wanted, "{title}");
+        }
+    }
+
+    #[test]
+    fn only_discord_itself_stays_in_the_surface() {
+        assert!(is_discord("https://discord.com/login?redirect_to=%2Fapp"));
+        for other in ["http://discord.com/app", "https://discord.com.evil.invalid/app", "https://a@discord.com/", "https://discord.com:444/", "https://example.com/discord.com", "tauri://localhost/", "about:blank", ""] {
+            assert!(!is_discord(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_link_goes_where_it_belongs() {
+        for (url, way) in [
+            ("https://discord.com/channels/1/2", Way::Here),
+            ("https://discord.com/invite/abc", Way::Here),
+            ("https://discord.com/terms", Way::Browser),
+            ("https://support.discord.com/hc", Way::Browser),
+            ("https://example.com/", Way::Browser),
+            ("https://cdn.discordapp.com/attachments/1/2/list.zip?ex=1", Way::Download),
+            ("https://cdn.discordapp.com/attachments/1/2/cat.PNG?ex=1", Way::Browser),
+            ("https://cdn.discordapp.com.evil.invalid/attachments/1/2/list.zip", Way::Browser),
+            ("tauri://localhost/channels/1", Way::Browser),
+        ] {
+            assert_eq!(way_of(url), way, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_download_never_writes_over_a_file_or_leaves_the_folder() {
+        let folder = std::env::temp_dir().join(format!("wabi-discord-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("list.txt"), "mine").unwrap();
+        assert_eq!(free_name(&folder, "list.txt"), folder.join("list (1).txt"));
+        assert_eq!(free_name(&folder, "../../.bashrc"), folder.join("bashrc"));
+        assert_eq!(free_name(&folder, ".."), folder.join("download"));
+        assert_eq!(free_name(&folder, "no end"), folder.join("no end"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

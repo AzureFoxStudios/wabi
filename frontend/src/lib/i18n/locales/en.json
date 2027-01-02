@@ -13815,5 +13815,15 @@
     "needs_words": "Write something after /{name}.",
     "send_as_message": "Send as message",
     "no_channel": "No channel is called “{name}”."
+  },
+  "discord_page": {
+    "opening": "Opening Discord…",
+    "no_answer": "Discord didn't answer.",
+    "stopped": "Discord stopped.",
+    "again": "Try again",
+    "open": "Open Discord",
+    "back": "Back to Wabi",
+    "close": "Close Discord",
+    "unread": "something unread"
   }
 }

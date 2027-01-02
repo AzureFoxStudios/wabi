@@ -107,6 +107,15 @@
 	border-left: 1px solid rgba(var(--border-rgb), var(--opacity-light));
 }
 
+/* Discord stands over the list and the stage (DiscordStage.svelte). They stay laid out, so they come
+   back scrolled where they were, but nobody can reach them meanwhile. */
+.app-container.discord-on :is(.channel-sidebar-container > *, .stage-bar, .chat-surface, .voice-live-strip) {
+	visibility: hidden;
+}
+.app-container.discord-on :is(.stage-scrim, .nav-reopen-rail) {
+	display: none;
+}
+
 /* Hide border when sidebar is collapsed */
 .channel-sidebar-container[style*="width: 0px"],
 .channel-sidebar-container[style*="width:0px"] {

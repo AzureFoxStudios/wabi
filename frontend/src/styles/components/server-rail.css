@@ -215,6 +215,29 @@
 	padding-bottom: env(safe-area-inset-bottom, 0px);
 	border-top: var(--w-bw) solid var(--w-line);
 }
+/* Discord's tile, between the servers and the foot. */
+.server-rail .rail-apart {
+	display: flex;
+	flex: none;
+	justify-content: center;
+	padding: 8px 0;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.server-rail .discord-count {
+	position: absolute;
+	top: 2px;
+	right: 6px;
+	box-sizing: border-box;
+	min-width: 18px;
+	padding: 1px 4px;
+	border-radius: var(--w-pill);
+	background: var(--w-text);
+	color: var(--server-rail-surface);
+	font: var(--w-t-micro);
+	text-align: center;
+	pointer-events: none;
+}
+
 /* Density: icons only (48px) and hidden. */
 .server-rail.density-icons-only {
 	width: 48px;

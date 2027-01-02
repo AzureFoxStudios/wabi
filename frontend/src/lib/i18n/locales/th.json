@@ -13815,5 +13815,15 @@
     "needs_words": "พิมพ์ข้อความต่อจาก /{name}",
     "send_as_message": "ส่งเป็นข้อความ",
     "no_channel": "ไม่มีช่องชื่อ “{name}”"
+  },
+  "discord_page": {
+    "opening": "กำลังเปิด Discord…",
+    "no_answer": "Discord ไม่ตอบ",
+    "stopped": "Discord หยุดทำงาน",
+    "again": "ลองอีกครั้ง",
+    "open": "เปิด Discord",
+    "back": "กลับไป Wabi",
+    "close": "ปิด Discord",
+    "unread": "มีข้อความที่ยังไม่ได้อ่าน"
   }
 }

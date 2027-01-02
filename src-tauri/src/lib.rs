@@ -30,6 +30,8 @@ pub fn run() {
                 // Closing streams talks to the audio server; keep that off the main thread.
                 let voice = webview.state::<voice::VoiceState>().inner().clone();
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
+                #[cfg(not(mobile))]
+                discord_page::page_leaves();
             }
         })
         .plugin(own_page::never_show_files())
@@ -108,6 +110,13 @@ pub fn run() {
             shell_commands::open_external_url,
             commands::open_model_viewer,
             pop_out::open_panel_window,
+            discord_page::discord_there,
+            discord_page::discord_open,
+            discord_page::discord_place,
+            discord_page::discord_hide,
+            discord_page::discord_close,
+            discord_page::discord_again,
+            discord_page::discord_news,
             recording::call_recording_start,
             recording::call_recording_append,
             recording::call_recording_end,
@@ -198,6 +207,7 @@ mod commands;
 mod game_screenshots;
 #[cfg(not(mobile))]
 mod desktop;
+mod discord_page;
 #[cfg(target_os = "linux")]
 mod linux_media;
 #[cfg(target_os = "linux")]
