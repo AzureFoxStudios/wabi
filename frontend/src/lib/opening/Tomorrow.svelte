@@ -39,6 +39,7 @@
 				<p>{$_('opening_story.home_1')}</p>
 				<p>{$_('opening_story.home_2')}</p>
 				<p>{$_('opening_story.home_3')}</p>
+				<p>{$_('opening_story.home_discord')}</p>
 				<div class="buttons">
 					{#each DOWNLOADS as { name, file, for: whose } (file)}<a class="w-btn" class:w-btn--primary={whose === system} href="{FILES}/{file}">{$_(name)}</a>{/each}
 				</div>

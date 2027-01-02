@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { discordOpen } from '$lib/discord/discordPage';
 	import { onMount, onDestroy, setContext, tick, createEventDispatcher } from 'svelte';
 	import { get, readable } from 'svelte/store';
 	import {
@@ -413,13 +414,13 @@
 		}
 	}
 
-	// Opening a channel on the stage is reading it: its count clears, so the badge does not come
+	// Opening a channel on the stage is reading it, but not under Discord's page: its count clears, so the badge does not come
 	// back on leaving. The "new" divider stays for this visit and goes when the reader moves on.
 	let pageVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
 	function notePageVisibility() {
 		pageVisible = document.visibilityState === 'visible';
 	}
-	$: if (!companion && viewChannelId && pageVisible && ($channelUnreadCounts[viewChannelId] || 0) > 0) {
+	$: if (!companion && viewChannelId && pageVisible && !$discordOpen && ($channelUnreadCounts[viewChannelId] || 0) > 0) {
 		markChannelAsRead(viewChannelId, { keepDivider: true });
 	}
 	let dividerChannelId = '';

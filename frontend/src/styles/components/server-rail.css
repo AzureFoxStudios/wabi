@@ -215,6 +215,51 @@
 	padding-bottom: env(safe-area-inset-bottom, 0px);
 	border-top: var(--w-bw) solid var(--w-line);
 }
+/* Discord's tile, between the servers and the foot. */
+.server-rail .rail-apart {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	padding: 8px 0;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.server-rail .discord-end {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	box-sizing: border-box;
+	max-width: 100%;
+	min-height: 28px;
+	padding: 0 8px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--w-pill);
+	background: none;
+	color: var(--w-mute);
+	font: var(--w-t-micro);
+	cursor: pointer;
+}
+.server-rail .discord-end:hover {
+	background: var(--w-sink);
+	color: var(--w-text);
+}
+.server-rail .discord-count {
+	position: absolute;
+	top: 2px;
+	right: 6px;
+	box-sizing: border-box;
+	min-width: 18px;
+	padding: 1px 4px;
+	border-radius: var(--w-pill);
+	background: var(--w-text);
+	color: var(--server-rail-surface);
+	font: var(--w-t-micro);
+	text-align: center;
+	pointer-events: none;
+}
+
 /* Density: icons only (48px) and hidden. */
 .server-rail.density-icons-only {
 	width: 48px;
@@ -231,7 +276,7 @@
 	grid-template-columns: repeat(2, 12px);
 	grid-template-rows: repeat(2, 12px);
 }
-.server-rail.density-icons-only .server-name {
+.server-rail.density-icons-only :is(.server-name, .discord-end span) {
 	display: none;
 }
 .server-rail.density-icons-only .server-unread-dot {

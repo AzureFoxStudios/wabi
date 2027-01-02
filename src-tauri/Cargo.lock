@@ -7899,6 +7899,7 @@ dependencies = [
  "bytemuck",
  "bytes",
  "futures-util",
+ "gdkx11",
  "getrandom 0.3.4",
  "glam",
  "gltf",
@@ -7934,11 +7935,15 @@ dependencies = [
  "url",
  "wabi-voice",
  "webkit2gtk",
+ "webview2-com",
  "wgpu",
+ "windows 0.62.2",
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
  "zbus-secret-service-keyring-store",
+ "zip",
 ]
 
 [[package]]

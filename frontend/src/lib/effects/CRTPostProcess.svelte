@@ -265,6 +265,9 @@
 	.moves .crt-screen {
 		animation: crt-flicker 5.7s steps(1, end) infinite;
 	}
+	:global(html[data-covered]) :is(.crt-roll, .crt-screen) {
+		animation-play-state: paused;
+	}
 	@keyframes crt-roll {
 		to {
 			transform: translateY(972%);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onScreen } from '$lib/onScreen';
 	import { _ } from '$lib/i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
@@ -615,6 +616,7 @@
 		}
 	}
 	function handleKeyDown(e: KeyboardEvent) {
+		if (!onScreen(containerEl)) return;
 		if (textEditing) { if (e.key === 'Escape') commitTextEdit(); return; }
 		if (notForBoard(e)) return;
 		const ctrl = e.ctrlKey || e.metaKey;

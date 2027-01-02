@@ -78,6 +78,14 @@ pub async fn check(app: &tauri::AppHandle) -> Result<Option<AvailableUpdate>, St
     }))
 }
 
+/// Before Wabi starts again: what it runs for itself ends properly.
+pub(crate) async fn end_services(app: &tauri::AppHandle) {
+    crate::hosting::shutdown(app.clone()).await;
+    if let Err(error) = crate::tailcat::stop(&app.state::<crate::tailcat::TailcatState>()) {
+        log::warn!("Tailcat shutdown before a restart failed: {error}");
+    }
+}
+
 /// Download first, so a failed download leaves everything running. Only then
 /// stop the services this app owns: on Windows the installer replaces their
 /// files, and every platform restarts afterwards.
@@ -89,10 +97,7 @@ pub async fn install(app: &tauri::AppHandle) -> Result<(), String> {
         .download(|_, _| {}, || {})
         .await
         .map_err(|error| format!("Could not download the update: {error}"))?;
-    crate::hosting::shutdown(app.clone()).await;
-    if let Err(error) = crate::tailcat::stop(&app.state::<crate::tailcat::TailcatState>()) {
-        log::warn!("Tailcat shutdown before update failed: {error}");
-    }
+    end_services(app).await;
     update
         .install(bytes)
         .map_err(|error| format!("Could not install the update: {error}"))?;

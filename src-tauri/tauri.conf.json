@@ -59,7 +59,11 @@
           "libssl3"
         ],
         "recommends": [
-          "gstreamer1.0-libav"
+          "gstreamer1.0-libav",
+          "libnss3",
+          "libgbm1",
+          "libcups2",
+          "libnotify4"
         ]
       },
       "rpm": {

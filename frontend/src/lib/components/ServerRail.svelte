@@ -46,6 +46,8 @@
 		type SavedServerView
 	} from '$lib/savedServers';
 	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
+	import { toast } from '$lib/toast';
+	import { discordEngine, discordNews, discordOpen, discordThere, endDiscord, leaveDiscord, openDiscord, startAgainForDiscord } from '$lib/discord/discordPage';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -218,10 +220,20 @@
 		clearDragState();
 	}
 
-	/** The server you are on opens the saved servers; any other one switches to it. */
+	/** The server you are on opens the saved servers, or comes back from under Discord; any other one switches to it. */
 	function handleServerSelect(server: SavedServerView): void {
-		if (staysOn(server)) dispatch('manage');
+		if (staysOn(server) && $discordOpen) leaveDiscord();
+		else if (staysOn(server)) dispatch('manage');
 		else switchToSavedServer(server.url);
+	}
+
+	let discordMenu: MenuAnchor | null = null;
+	$: discordLabel = tileLabel('Discord', false, $discordNews.unread) + ($discordNews.dot && !$discordNews.unread ? `, ${$_('discord_page.unread')}` : '');
+	function openDiscordMenu(event: MouseEvent): void {
+		event.preventDefault();
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const edge = $railSide === 'right' ? box.left - 10 : box.right + 10;
+		discordMenu = { left: edge, right: edge, top: box.top, bottom: box.top };
 	}
 
 	function handleFolderPick(url: string): void {
@@ -250,7 +262,7 @@
 		{#each $savedServerRailItems as item (item.id)}
 			{@const folder = item.kind === 'folder' ? item.folder : null}
 			{@const name = item.kind === 'folder' ? item.folder.effectiveName : item.server.effectiveName}
-			{@const active = item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive}
+			{@const active = !$discordOpen && (item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive)}
 			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder, $followUnreadCountsByServer) : getServerUnreadCount(item.server.url, $followUnreadCountsByServer)}
 			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread)}
 			<Tooltip text={label} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
@@ -292,6 +304,29 @@
 		{/each}
 	</div>
 
+	{#if $discordThere}
+		<!-- Discord is not a saved server, so it stands apart from them. A second press goes back. -->
+		<div class="rail-apart">
+			<Tooltip text={discordLabel} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
+				<button type="button" class="server-pill" class:active={$discordOpen} aria-label={discordLabel} aria-pressed={$discordOpen} on:click={() => ($discordOpen ? leaveDiscord() : openDiscord())} on:contextmenu={openDiscordMenu}>
+					<span class="server-mark"><span class="server-avatar-fallback" aria-hidden="true">D</span></span>
+					<span class="server-name" aria-hidden="true">Discord</span>
+					{#if $discordNews.unread > 0}
+						<span class="discord-count" aria-hidden="true">{$discordNews.unread > 99 ? '99+' : $discordNews.unread}</span>
+					{:else if $discordNews.dot}
+						<span class="server-unread-dot" aria-hidden="true"></span>
+					{/if}
+				</button>
+			</Tooltip>
+			{#if $discordNews.running}
+				<!-- Always there to be found, also in the middle of a call. -->
+				<button type="button" class="discord-end" aria-label={$_('discord_page.close')} title={$_('discord_page.close')} on:click={endDiscord}>
+					<Icon name="x" size={12} /><span aria-hidden="true">{$_('common.close')}</span>
+				</button>
+			{/if}
+		</div>
+	{/if}
+
 	<div class="rail-foot">
 		<Tooltip text={$_('rail.admin_dashboard')} placement={$railSide === 'right' ? 'left' : 'right'}>
 			<button type="button" class="w-ibtn rail-manage" aria-label={$_('rail.admin_dashboard')} on:click={() => centerPanelView.set('admin')}>
@@ -316,4 +351,26 @@
 	headerLabel={openFolder?.effectiveName ?? null}
 	onClose={() => (openFolderId = null)}
 	onSelectItem={handleFolderPick}
+/>
+
+<ContextMenu
+	open={discordMenu !== null}
+	anchor={discordMenu}
+	items={[
+		{ id: $discordOpen ? 'back' : 'open', label: $_($discordOpen ? 'discord_page.back' : 'discord_page.open') },
+		{ id: 'end', label: $_('discord_page.close'), disabled: !$discordNews.running },
+		...($discordEngine === 'chromium-after-restart' ? [{ id: 'through-x11', label: $_('discord_page.menu_better') }] : []),
+		...($discordEngine === 'chromium-through-x11' ? [{ id: 'wayland', label: $_('discord_page.menu_wayland') }] : [])
+	]}
+	gap={0}
+	align={$railSide === 'right' ? 'end' : 'start'}
+	ariaLabel="Discord"
+	onClose={() => (discordMenu = null)}
+	onSelectItem={(id) => {
+		discordMenu = null;
+		if (id === 'end') endDiscord();
+		else if (id === 'back') leaveDiscord();
+		else if (id === 'through-x11' || id === 'wayland') void startAgainForDiscord(id === 'through-x11').catch(() => toast($_('discord_page.no_restart'), { tone: 'error' }));
+		else openDiscord();
+	}}
 />

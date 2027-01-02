@@ -3,6 +3,7 @@
 	import { openedThing } from '$lib/context-menu/openThing';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { pictureThing } from '$lib/context-menu/pictureThing';
+	import { onScreen } from '$lib/onScreen';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _, currentLocale } from '$lib/i18n';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -502,7 +503,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented || !root?.getClientRects().length || importPanelOpen || lightboxIndex !== null) return;
+		if (event.defaultPrevented || !onScreen(root) || importPanelOpen || lightboxIndex !== null) return;
 		const target = event.target instanceof HTMLElement ? event.target : null;
 		if (target && !root.contains(target) && target !== document.body) return;
 		if (event.key === 'Escape') {

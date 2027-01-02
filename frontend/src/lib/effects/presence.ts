@@ -1,7 +1,7 @@
 /**
  * When moving backgrounds move: as long as they are on screen. Somebody who sits back and only looks is who
- * they are for, so there is no timer that stops them. They stop where nobody can see them, in a hidden page
- * or a minimized window. On a machine without a graphics card the processor draws every frame; there they
+ * they are for, so there is no timer that stops them. They stop where nobody can see them, in a hidden page,
+ * a minimized window or under Discord's page. On a machine without a graphics card the processor draws every frame; there they
  * go on with fewer frames once nobody has touched the page for a moment.
  */
 const IDLE_AFTER_MS = 4000;
@@ -33,6 +33,17 @@ export function frameGap(wanted: number, idle: boolean, card = hasGraphicsCard()
 	return idle && !card ? Math.max(wanted, SOFTWARE_IDLE_FRAME_MS) : wanted;
 }
 
+let covered = false;
+const coverAsked = new Set<() => void>();
+
+/** Discord stands over the stage: Wabi keeps still underneath, and the processor is Discord's. */
+export function coverPage(on: boolean): void {
+	if (covered === on) return;
+	covered = on;
+	document.documentElement.toggleAttribute('data-covered', on);
+	for (const tell of coverAsked) tell();
+}
+
 const SIGNS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
 
 export interface Presence {
@@ -47,7 +58,7 @@ export function watchPresence(change: (visible: boolean) => void): Presence {
 	let timer = 0;
 	let unlisten: (() => void) | undefined;
 	const tell = () => {
-		const visible = !minimized && !document.hidden;
+		const visible = !minimized && !covered && !document.hidden;
 		if (visible !== told) change((told = visible));
 	};
 	const sign = () => {
@@ -57,6 +68,7 @@ export function watchPresence(change: (visible: boolean) => void): Presence {
 	};
 	for (const name of SIGNS) window.addEventListener(name, sign, { passive: true });
 	document.addEventListener('visibilitychange', tell);
+	coverAsked.add(tell);
 	// WebKitGTK does not report a minimized window as hidden; the desktop shell does.
 	void import('$lib/tauri-window')
 		.then(({ listenForWindowStateChanges }) => listenForWindowStateChanges((state) => { minimized = state === 'minimized'; tell(); }))
@@ -71,6 +83,7 @@ export function watchPresence(change: (visible: boolean) => void): Presence {
 			window.clearTimeout(timer);
 			for (const name of SIGNS) window.removeEventListener(name, sign);
 			document.removeEventListener('visibilitychange', tell);
+			coverAsked.delete(tell);
 			unlisten?.();
 		}
 	};

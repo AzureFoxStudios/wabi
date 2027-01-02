@@ -89,7 +89,14 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     let url = allowed_external_url(&url)?;
     // Detached: when no browser runs yet the opener can become the browser
     // itself, and waiting for it would freeze Wabi until it is closed.
-    open::that_detached(url.as_str()).map_err(|e| e.to_string())
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_window::open_outside(url.as_str())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        open::that_detached(url.as_str()).map_err(|e| e.to_string())
+    }
 }
 
 /// On Android the phone picks the app: its browser, mail program or dialler.

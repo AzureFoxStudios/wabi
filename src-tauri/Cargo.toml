@@ -59,6 +59,10 @@ zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["crypto-ru
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 # Also the one tauri resolves; for the title bar on Wayland (src/linux_window.rs).
 gtk = "0.18"
+# Discord's page in Chromium: its window inside ours, and the package it comes in (src/discord_page_chromium.rs).
+gdkx11 = "0.18"
+x11-dl = "2.21"
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 # Native voice engine: capture, processing, Opus and playback outside the webview.
 wabi-voice = { path = "../crates/wabi-voice" }
 
@@ -72,6 +76,9 @@ apple-native-keyring-store = { version = "=1.0.2", features = ["protected"] }
 windows-native-keyring-store = "=1.1.0"
 # Lock-file identity (volume serial + file index) for hosting::archive leases.
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# Discord's own page. Tauri brings both, but its windows put scripts into every page.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "=1.0.0"

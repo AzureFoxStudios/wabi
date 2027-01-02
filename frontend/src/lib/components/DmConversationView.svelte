@@ -14,6 +14,8 @@
 -->
 <script lang="ts">
 	import AlbumsAgreement from './media-albums/AlbumsAgreement.svelte';
+	import { onScreen } from '$lib/onScreen';
+	import { discordOpen } from '$lib/discord/discordPage';
 	import { closedDmNotices } from '$lib/dm/dmClosedNotices';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
@@ -416,7 +418,7 @@
   }
 
   function markVisibleMessagesRead(): void {
-    if (channelId && document.visibilityState === 'visible' && chatContainer?.getClientRects().length) {
+    if (channelId && document.visibilityState === 'visible' && onScreen(chatContainer)) {
       markChannelAsRead(channelId);
     }
   }
@@ -451,7 +453,8 @@
 
   onMount(() => {
     document.addEventListener('visibilitychange', markVisibleMessagesRead);
-    void tick().then(markVisibleMessagesRead);
+    // At once, and again when it comes back from under Discord's page.
+    const stopCover = discordOpen.subscribe((covered) => { if (!covered) void tick().then(markVisibleMessagesRead); });
     let observedSocket: ReturnType<typeof getSocket> = null;
     const onEncryptionUpdate = (payload: { channelId?: string }) => {
       if (payload?.channelId === channelId) void loadE2eeStatus(channelId);
@@ -473,6 +476,7 @@
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);
+      stopCover();
       window.removeEventListener('focus', onFocus);
       observedSocket?.off('e2ee-room-updated', onEncryptionUpdate);
       window.clearInterval(poll);

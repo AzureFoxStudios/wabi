@@ -134,6 +134,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         if let Err(error) = crate::linux_window::show_title_bar(&window) {
             log::warn!("The window has no title bar until the page is up: {error}");
         }
+        #[cfg(target_os = "linux")]
+        if let Err(error) = crate::linux_window::watch_the_first_press(&window) {
+            log::warn!("Wabi can't tell whether its window is seen: {error}");
+        }
         let handle = window.clone();
         let app_handle = app.handle().clone();
         // The title bar X, Alt+F4 and the taskbar's Close all arrive as this
