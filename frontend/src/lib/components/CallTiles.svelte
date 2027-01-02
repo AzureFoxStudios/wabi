@@ -71,7 +71,7 @@
 	let height = $state(0);
 	let memory = $state<TileMemory>(loadMemory(callId));
 	let loadedFor = $state(callId);
-	let before = $state<TileArrangement | null>(null);
+	let before: TileArrangement | null = null;
 	let aspects = $state<Record<string, number>>({});
 	let stills = $state<Record<string, boolean>>({});
 	let resizing = $state(false);
