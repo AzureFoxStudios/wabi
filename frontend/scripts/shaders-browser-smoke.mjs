@@ -179,6 +179,11 @@ try {
 		await stage(viewer, 'on').waitFor();
 		assert.ok(await moves(page, viewer.locator('.shader')), 'it moves');
 		await picture(page, 'gallery-big');
+		const over = await viewer.locator('.step').evaluateAll((steps) => steps.flatMap((step) => {
+			const a = step.getBoundingClientRect();
+			return [...document.querySelectorAll('.viewer .knob')].filter((knob) => { const b = knob.getBoundingClientRect(); return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map((knob) => knob.title);
+		}));
+		assert.deepEqual(over, [], 'the arrows lie on no slider');
 		await slider(viewer, 'Ripples').press('ArrowRight');
 		assert.equal(await viewer.locator('.viewer__name').innerText(), 'water.gdshader', 'the arrow turned the slider');
 		await button(viewer, 'Next').click();
@@ -218,6 +223,13 @@ try {
 		await picture(small, `phone-big-${language}`);
 		assert.deepEqual(await tooSmall(small, '.viewer'), []);
 		assert.ok(await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs over the edge');
+		await small.goBack();
+		await small.locator('.viewer').waitFor({ state: 'detached' });
+		await openRoom(small, 'art');
+		await small.locator('.works .gallery-card[data-work]').filter({ hasText: 'water' }).first().tap();
+		await small.locator('.viewer [data-shader-stage="on"]').waitFor();
+		await picture(small, `phone-gallery-${language}`);
+		assert.deepEqual(await tooSmall(small, '.viewer .stand'), []);
 		await context.close();
 	});
 	assert.deepEqual(errors, [], 'no errors in the page');

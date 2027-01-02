@@ -71,7 +71,7 @@ test('odd files end with a word about them and never hang', () => {
 	const shady = ['{', '}', ')(', 'shader_type', 'shader_type canvas_item', 'shader_type canvas_item; uniform', 'shader_type canvas_item; uniform float; void fragment() {}', 'shader_type canvas_item; varying; void fragment() {}', 'uniform', 'void main', 'void main()', '#', '/*{}*/', '/*{"INPUTS":[null,{"NAME":"a b"},{"NAME":"x","TYPE":"long","VALUES":"no"}]}*/ void main() {}', 'shader_type canvas_item; uniform float a : hint_range( = ; void fragment() {}'];
 	for (const text of shady) for (const name of ['a.glsl', 'a.gdshader']) { const read = readShader(text, name); expect(Boolean(read.plan) || Boolean(read.trouble?.why)).toBe(true); }
 	const from = performance.now();
-	for (const piece of ['/*', '{', '(', '#define a \\\n', '"', 'uniform float a;', 'void f() {}', ' ', 'a::']) for (const start of ['shader_type canvas_item;', '', '/*{']) readShader(start + piece.repeat(Math.floor(190_000 / piece.length)), 'a.glsl');
+	for (const piece of ['/*', '{', '(', '#define a \\\n', '"', 'uniform float a;', 'void f() {}', ' ', 'a::', '/**/', '/**/ ', '}', 'void f(){} #define f f\n', 'a = {', 'COLOR.a = COLOR.a ', 'varying vec2 a;', '// a\n']) for (const start of ['shader_type canvas_item;', '', '/*{']) readShader(start + piece.repeat(Math.floor(190_000 / piece.length)), 'a.glsl');
 	expect(performance.now() - from).toBeLessThan(8000);
 	expect(readShader('a'.repeat(LONGEST + 1), 'a.glsl').trouble?.why).toBe('too_long');
 });

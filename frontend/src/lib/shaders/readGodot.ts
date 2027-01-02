@@ -283,8 +283,8 @@ export function readGodot(text: string): Reading {
 	};
 	const inVertex = needed('vertex'), inFragment = needed('fragment');
 	// A macro can call a function as well.
-	const orders = tokens.filter((token) => token.kind === 'order').map((token) => token.text).join('\n');
-	for (const [name, all] of functions) if (!stages.has(name) && new RegExp(`\\b${name}\\b`).test(orders)) for (const part of all) { inVertex.add(part); inFragment.add(part); }
+	const inOrders = new Set(tokens.flatMap((token) => (token.kind === 'order' ? token.text.match(/[A-Za-z_]\w*/g) ?? [] : [])));
+	for (const [name, all] of functions) if (!stages.has(name) && inOrders.has(name)) for (const part of all) { inVertex.add(part); inFragment.add(part); }
 
 	const body = (stage: 'vertex' | 'fragment') => parts.map((part) => {
 		const done = written.get(part);

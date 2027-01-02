@@ -57,7 +57,7 @@
 	$: shaderFiles = keepReason || mediaIsSpoiled || (message.files?.length ?? 0) < 2 ? [] : (message.files ?? []).filter((file) => isShaderFile(file.fileName) && !isEncryptedAttachment(file));
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
 	/** What a shader can paint with: only pictures of its own message. */
-	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	$: mediaIsSpoiled = effectiveSpoiler && !spoilerRevealed;
 	$: if (!effectiveSpoiler) spoilerRevealed = false;
@@ -129,7 +129,7 @@
 
 {#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
 	<div class="shader-container">
-		{#await import('./MessageShader.svelte') then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{/await}
+		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
 			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
 		</a>

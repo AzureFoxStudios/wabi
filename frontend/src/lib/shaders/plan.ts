@@ -37,7 +37,7 @@ export interface ShaderPlan {
 	leftOut: 'light'[];
 }
 
-/** Why a file can't be played. The words for it are in the language files, under `shader.trouble`. */
+/** Why a file can't be played. The words for each are in the language files. */
 export interface Trouble {
 	why: 'empty' | 'bracket' | 'no_start' | 'other_file' | 'passes' | 'three_d' | 'other_kind' | 'corners_only' | 'unknown_word' | 'wrong_type' | 'unreadable' | 'heavy' | 'no_drawing' | 'not_loaded' | 'too_long';
 	line?: number;

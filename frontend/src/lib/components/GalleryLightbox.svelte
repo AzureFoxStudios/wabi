@@ -388,15 +388,15 @@
 					{/if}
 				</div>
 			{:else if isClip}
-				<div class="picture" class:picture--shader={shaderHere}>{@render media(item)}</div>
+				<div class="picture" class:picture--shader={shaderHere} class:picture--steps={items.length > 1}>{@render media(item)}</div>
 			{:else}
 				<div class="picture" use:zoom.picture={item.id}>{@render media(item)}</div>
 			{/if}
 		</div>
 		{#if canZoom}<PhotoProgress bind:stage />{/if}
 		{#if items.length > 1}
-			<button type="button" class="w-ibtn step step--back" on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
-			<button type="button" class="w-ibtn step step--on" on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
+			<button type="button" class="w-ibtn step step--back" class:step--low={shaderHere && !isHidden} on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
+			<button type="button" class="w-ibtn step step--on" class:step--low={shaderHere && !isHidden} on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
 		{/if}
 
 		{#snippet aside()}
@@ -475,6 +475,8 @@
 	.picture { position: relative; max-width: 100%; max-height: 100%; }
 	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
 	.picture--shader { width: 100%; height: 100%; user-select: auto; -webkit-user-select: auto; }
+	/* Its sliders reach to the side, so the arrows stand under it. */
+	.picture--shader.picture--steps { box-sizing: border-box; padding-bottom: 52px; }
 	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 	.picture--hidden:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.picture__press { cursor: crosshair; }
@@ -494,6 +496,7 @@
 	.step { position: absolute; top: 50%; width: 44px; height: 44px; border: var(--w-bw) solid var(--w-line-strong); background: var(--w-bg); translate: 0 -50%; }
 	.step--back { left: 16px; }
 	.step--on { right: 16px; }
+	.step--low { top: auto; bottom: 12px; translate: none; }
 
 	.maker { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.maker > div { flex: 1; min-width: 0; }

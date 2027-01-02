@@ -41,7 +41,7 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/chat/ChatHeader.svelte: pinned', why: later },
 	{ where: 'lib/components/lore/LoreCommitLog.svelte: changed', why: 'What one version changed: the row shows the change beside it, the file itself is in Files.' },
 	{ where: 'lib/components/lore/LoreProjectWorkspace.svelte: SECTIONS', why: goes },
-	{ where: 'lib/components/message/MessageFileContent.svelte: (allFilesShown ? message.files : message.files.slice(0, 4))', why: later },
+	{ where: 'lib/components/message/MessageFileContent.svelte: (allFilesShown ? gridFiles : gridFiles.slice(0, 4))', why: later },
 	{ where: 'lib/components/message/RemoteMediaGate.svelte: urls', why: outside },
 	{ where: 'lib/components/profile/ProfileBlock.svelte: links', why: outside },
 	{ where: 'lib/components/settings/SettingsParts.svelte: parts', why: goes },

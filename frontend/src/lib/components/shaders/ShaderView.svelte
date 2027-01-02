@@ -95,7 +95,7 @@
 				most: big ? 1920 : 960,
 				frames: 60,
 				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) fail(what); },
-				onshown: () => { if (!late()) { stage = 'on'; still = null; } },
+				onshown: () => { play.tooHeavy.delete(src); if (!late()) { stage = 'on'; still = null; } },
 				onstopped: (last) => { if (!late()) { still = last; stage = 'off'; moving = false; player = null; } }
 			});
 			const accent = getComputedStyle(canvas).color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
@@ -177,7 +177,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions (the pointer moves what is drawn; everything that does something is a button below) -->
 	<div class="stage" class:stage--failed={stage === 'failed'} bind:this={box} data-shader-stage={stage}
 		onpointermove={(event) => point(event, event.buttons > 0)} onpointerdown={(event) => point(event, event.button === 0)} onpointerup={(event) => point(event, false)}>
-		{#key run}<canvas bind:this={canvas} class:waiting={stage !== 'on'} aria-label={name}></canvas>{/key}
+		{#key run}<canvas bind:this={canvas} class:waiting={stage !== 'on'}>{name}</canvas>{/key}
 		{#if still}{#key still}<div class="still" use:keep={still}></div>{/key}{/if}
 		{#if stage === 'off'}
 			<button type="button" class="start" onclick={() => void start()} aria-label={$_('shader.play_named', { values: { name } })}><span class="start__sign"><Icon name="play" size={22} /></span></button>
@@ -197,7 +197,7 @@
 			{#if stage === 'on'}<button type="button" class="w-ibtn" onclick={press} aria-label={$_(moving ? 'shader.pause' : 'shader.play')} title={$_(moving ? 'shader.pause' : 'shader.play')}><Icon name={moving ? 'pause' : 'play'} /></button>{/if}
 			{#if open.length && stage !== 'failed'}
 				<button type="button" class="w-ibtn" disabled={!turned} onclick={back} aria-label={$_('shader.back')} title={$_('shader.back')}><Icon name="undo" /></button>
-				<button type="button" class="w-ibtn" onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
+				<button type="button" class="w-ibtn" disabled={!open.some((knob) => knob.kind !== 'picture')} onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
 			{/if}
 			{#if text}<button type="button" class="w-ibtn" aria-pressed={textShown} onclick={() => (textShown = !textShown)} aria-label={$_('shader.text')} title={$_('shader.text')}><Icon name="code" /></button>{/if}
 			{#if onbig}<button type="button" class="w-ibtn" onclick={onbig} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}

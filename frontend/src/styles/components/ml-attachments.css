@@ -219,6 +219,14 @@
 	margin-top: 6px;
 	max-width: 100%;
 }
+/* The place of the card until its code is here. */
+.shader-wait {
+	width: 100%;
+	max-width: 480px;
+	aspect-ratio: 16 / 9;
+	border-radius: var(--radius-md);
+	background: var(--w-sink);
+}
 .media-meta {
 	display: inline-flex;
 	align-items: center;

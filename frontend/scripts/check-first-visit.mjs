@@ -71,7 +71,9 @@ if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/li
 // Big parts that only a few screens need. One import in a file of the app is enough to bring them along for everybody.
 for (const [what, module, instead] of [
 	['what shared documents need (yjs)', /\/node_modules\/yjs\//, 'The app reads references with src/lib/workspaces/anchorLinks.ts.'],
-	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.']
+	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
+	['what reads and plays shaders', /\/src\/lib\/shaders\/(?:readShader|shaderPlayer)\.ts$/, 'src/lib/shaders/play.ts comes with the press on play; the app only knows shaderFile.ts.'],
+	['the card of a shader', /\/src\/lib\/components\/shaders\/ShaderView\.svelte$/, 'MessageFileContent.svelte and GalleryLightbox.svelte import it where they show one.']
 ]) {
 	const files = holding(module);
 	if (!files.length) problems.push(`No file holds ${what}: this check no longer finds what it should measure.`);

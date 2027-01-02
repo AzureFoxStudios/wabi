@@ -181,7 +181,7 @@ export class ShaderPlayer {
 		const one = this.pointer;
 		if (pressed && !one.pressed) { one.fromX = x; one.fromY = y; }
 		Object.assign(one, { x, y, pressed, known: true });
-		if (!this.moving) this.redraw();
+		if (!this.moving && this.plan.given.some(({ feed }) => feed === 'pointer' || feed === 'pointer01' || feed === 'press')) this.redraw();
 	}
 
 	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
