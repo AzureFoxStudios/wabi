@@ -243,6 +243,7 @@ async fn row(state: &AppState, user: &User, connections: Vec<(Connection, Vec<Se
         (Some(_), _) | (_, Some(Reach::OwnAi)) => "member",
         (_, Some(Reach::Project(_))) => "project",
         (_, Some(Reach::WholeServer)) => "server",
+        _ if state.bot_addresses.is_address(bot) => "address",
         _ => "key",
     };
     let project = match &reach {
@@ -479,6 +480,8 @@ pub(super) async fn end(state: &Arc<AppState>, auth: AuthUser, which: Which) -> 
         }
         // The key first: if anything after it fails, access has still ended.
         state.bot_registry.disable(bot).await?;
+        let _ = state.bot_addresses.forget_bot(bot);
+        state.bot_commands.forget(bot);
         let project = own.iter().find_map(|connection| match &connection.reach {
             Reach::Project(channel) => Some(channel.clone()),
             _ => None,

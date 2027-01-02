@@ -75,6 +75,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/rooms", axum::routing::get(handle_list_own_rooms))
         .route("/send-message", axum::routing::post(handle_send_message))
         .route("/may-answer", axum::routing::get(handle_may_answer))
+        .route("/inbox", axum::routing::get(handle_inbox))
+        .route("/commands", axum::routing::put(handle_put_commands).get(handle_get_commands))
+        .route("/channel-commands", axum::routing::get(handle_channel_commands))
+        .route("/picture", axum::routing::post(handle_picture))
+        .merge(super::bot_hooks::routes())
         .merge(super::bot_sponsors::routes())
         .nest("/member-ai", super::member_ai::routes())
         .nest("/ais", super::ai_list::routes())
@@ -230,6 +235,9 @@ async fn handle_rotate(
             if super::member_ai_connect::was_signed_in_by_a_keeper(&state, req.bot_user_id).await {
                 return Err(AppError::Conflict("A member signed this AI in as their own, but bot_requests.json does not name it: put back the right copy of that file. Nobody gets a key for it".into()));
             }
+            if state.bot_addresses.is_address(req.bot_user_id) {
+                return Err(AppError::Conflict("This is an address that posts: it has no key. Make a new address instead".into()));
+            }
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -287,6 +295,8 @@ async fn handle_disable(
                     req.bot_user_id
                 )));
             }
+            let _ = state.bot_addresses.forget_bot(req.bot_user_id);
+            state.bot_commands.forget(req.bot_user_id);
             Ok(Json(
                 json!({ "success": true, "botUserId": req.bot_user_id }),
             ))
@@ -970,6 +980,7 @@ async fn store_bot_post(
         },
     )
     .await;
+    crate::bot_inbox::heard(&state, &req.channel_id, &message_id).await;
 
     Ok(Json(BotSendMessageResponse {
         message_id,
@@ -1444,7 +1455,8 @@ async fn require_trigger<'a>(
         .await?
         .ok_or_else(|| AppError::Forbidden("Bot account is unavailable".into()))?;
     let names: Vec<&str> = std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).collect();
-    if !is_called(&bot, &trigger.content) {
+    let commanded = crate::bot_inbox::command_calls(state, bot_user_id, &bot.username, bot.handle.as_deref(), &trigger.content).is_some();
+    if !is_called(&bot, &trigger.content) && !commanded {
         if by_bot {
             return refuse("The trigger message does not @-mention this bot");
         }
@@ -1485,6 +1497,10 @@ pub(super) struct BotSendMessageRequest {
 }
 
 impl BotSendMessageRequest {
+    pub(super) fn unasked(channel_id: String, content: String) -> Self {
+        Self { channel_id, content, message_type: None, is_spoiler: false, reply_to: None, prepared_files: Vec::new() }
+    }
+
     /// The `text` and `files` of a tool, for this chat.
     pub(super) fn from_an_ai(channel_id: String, args: &serde_json::Value, reply_to: Option<String>) -> Self {
         Self {
@@ -1506,4 +1522,70 @@ pub(super) struct BotSendMessageResponse {
     content: String,
     username: String,
     is_bot: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InboxQuery {
+    after: Option<String>,
+    #[serde(default)]
+    wait: Option<u64>,
+}
+
+async fn handle_inbox(State(state): State<Arc<AppState>>, auth: AuthUser, axum::extract::Query(query): axum::extract::Query<InboxQuery>) -> Result<Json<serde_json::Value>> {
+    Ok(Json(crate::bot_inbox::inbox(&state, &auth, query.after.as_deref(), query.wait.unwrap_or(0)).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct CommandsBody {
+    commands: Vec<crate::bot_inbox::BotCommand>,
+}
+
+async fn handle_put_commands(State(state): State<Arc<AppState>>, auth: AuthUser, Json(body): Json<CommandsBody>) -> Result<Json<serde_json::Value>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/commands".into()));
+    }
+    if state.bot_addresses.is_address(auth.user_id as u64) {
+        return Err(AppError::Forbidden("An address that posts has no commands".into()));
+    }
+    let commands = crate::bot_inbox::checked_commands(&body.commands)?;
+    state.bot_commands.set(auth.user_id as u64, commands.clone())?;
+    Ok(Json(json!({ "commands": commands })))
+}
+
+async fn handle_get_commands(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/commands".into()));
+    }
+    Ok(Json(json!({ "commands": state.bot_commands.of(auth.user_id as u64) })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelCommandsQuery {
+    channel_id: String,
+}
+
+async fn handle_channel_commands(State(state): State<Arc<AppState>>, auth: AuthUser, axum::extract::Query(query): axum::extract::Query<ChannelCommandsQuery>) -> Result<Json<serde_json::Value>> {
+    Ok(Json(crate::bot_inbox::room_commands(&state, &auth, &query.channel_id).await?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PictureBody {
+    bot_user_id: u64,
+    picture: Option<String>,
+}
+
+async fn handle_picture(State(state): State<Arc<AppState>>, auth: AuthUser, Json(body): Json<PictureBody>) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    if !state.bot_registry.is_bot(body.bot_user_id).await {
+        return Err(AppError::NotFound("Bot not found".into()));
+    }
+    let picture = match body.picture.as_deref() {
+        None | Some("") => String::new(),
+        Some(url) => super::user::profile_image_url(&json!(url), "picture").map_err(AppError::BadRequest)?,
+    };
+    state.wdb.update_user(body.bot_user_id, wabidb::domain::UserUpdate { profile_picture: Some(picture.clone()), ..Default::default() }).await?;
+    Ok(Json(json!({ "botUserId": body.bot_user_id, "picture": picture })))
 }

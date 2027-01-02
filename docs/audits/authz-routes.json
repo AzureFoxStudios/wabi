@@ -948,6 +948,27 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/bot/addresses",
+   "handler": "create",
+   "source": "core/crates/wabi-server/src/api/bot_hooks.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/addresses/renew",
+   "handler": "renew",
+   "source": "core/crates/wabi-server/src/api/bot_hooks.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/addresses/try",
+   "handler": "try_it",
+   "source": "core/crates/wabi-server/src/api/bot_hooks.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/bot/ais",
    "handler": "list",
@@ -997,6 +1018,27 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/channel-commands",
+   "handler": "handle_channel_commands",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/commands",
+   "handler": "handle_get_commands",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/bot/commands",
+   "handler": "handle_put_commands",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/create",
    "handler": "handle_create",
@@ -1007,6 +1049,13 @@
    "method": "POST",
    "path": "/bot/disable",
    "handler": "handle_disable",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/inbox",
+   "handler": "handle_inbox",
    "source": "core/crates/wabi-server/src/api/bots.rs",
    "gate": null
   },
@@ -1148,6 +1197,13 @@
    "path": "/bot/member-ai/withdraw",
    "handler": "withdraw",
    "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/picture",
+   "handler": "handle_picture",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
    "gate": null
   },
   {
@@ -1820,6 +1876,20 @@
    "path": "/games/search",
    "handler": "super::game_art::search",
    "source": "core/crates/wabi-server/src/api/games.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/hooks/{id}/{secret}",
+   "handler": "post_plain",
+   "source": "core/crates/wabi-server/src/api/bot_hooks.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/hooks/{id}/{secret}/github",
+   "handler": "post_github",
+   "source": "core/crates/wabi-server/src/api/bot_hooks.rs",
    "gate": null
   },
   {

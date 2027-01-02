@@ -467,6 +467,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
                 author: username.clone(), timestamp,
             },
         ).await;
+        crate::bot_inbox::heard(&state.app, &channel_id, &message_id).await;
     }
 
     let mut message_view = if e2ee {

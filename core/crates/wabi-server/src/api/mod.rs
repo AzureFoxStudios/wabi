@@ -19,6 +19,7 @@ mod ai_dispatch;
 mod ai_seen;
 pub mod bot_sponsors;
 pub mod bots;
+pub mod bot_hooks;
 pub mod cad;
 pub mod calls;
 pub mod channels;

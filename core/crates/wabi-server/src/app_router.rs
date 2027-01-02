@@ -32,13 +32,27 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use wabidb::engine::wabi_store::WabiStore;
 
+/// The secret of an address that posts sits in the path. The log never keeps it.
+fn redact_hook(path: &str) -> String {
+    let Some(rest) = path.strip_prefix("/api/hooks/").or_else(|| path.strip_prefix("/hooks/")) else {
+        return path.to_owned();
+    };
+    let mut parts = rest.split('/');
+    let id = parts.next().unwrap_or("");
+    let _secret = parts.next();
+    match parts.next() {
+        Some("github") => format!("/api/hooks/{id}/…/github"),
+        _ => format!("/api/hooks/{id}/…"),
+    }
+}
+
 /// The request log names the path only. The query can hold a key: that of a
 /// signed file link, for one.
 fn request_span(request: &Request) -> tracing::Span {
     tracing::debug_span!(
         "request",
         method = %request.method(),
-        path = %crate::upload_links::log_uri(request.uri()),
+        path = %redact_hook(crate::upload_links::log_uri(request.uri())),
         version = ?request.version(),
     )
 }

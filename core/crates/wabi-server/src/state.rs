@@ -169,6 +169,15 @@ pub struct AppState {
     pub(crate) bot_requests: crate::auth_extractor::BotRequests,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
+    /// What ordinary bots hear. Memory only.
+    pub bot_inbox: crate::bot_inbox::BotInbox,
+    /// Commands ordinary bots registered.
+    pub bot_commands: crate::bot_inbox::BotCommands,
+    /// Addresses that post, and the hashes of their secrets.
+    pub bot_addresses: crate::bot_addresses::BotAddresses,
+    /// Set when the server is stopping, so an open inbox question ends.
+    pub stopping: tokio::sync::watch::Receiver<bool>,
+    pub stop: tokio::sync::watch::Sender<bool>,
     /// What bots lately said in chat: one answer per message, and the limits
     /// for AIs that answer each other.
     pub bot_conversations: crate::bot_conversation::BotConversations,
@@ -709,6 +718,9 @@ impl AppState {
         let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
+        let bot_commands = crate::bot_inbox::BotCommands::open(&config.data_dir);
+        let bot_addresses = crate::bot_addresses::BotAddresses::open(&config.data_dir);
+        let (stop, stopping) = tokio::sync::watch::channel(false);
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("ai_connections.json"))?;
@@ -878,6 +890,11 @@ impl AppState {
             bots_paused_last: std::sync::atomic::AtomicU8::new(BOTS_UNKNOWN),
             bot_requests: Default::default(),
             bot_policy,
+            bot_inbox: Default::default(),
+            bot_commands,
+            bot_addresses,
+            stopping,
+            stop,
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),

@@ -38,6 +38,8 @@ const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/auth/guest", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:276-285, 625-661)"),
     ("GET", "/media/runtime", "capability snapshot is public; relay host/port and LiveKit URL only to signed-in non-bot callers (answers 8 and 14; tests/media_helper_address_contract.rs, tests/turn_configuration_contract.rs)"),
     ("GET", "/push/vapid-public-key", "VAPID public key; the only route not marked (auth) in the api/push.rs module doc"),
+    ("POST", "/hooks/{id}/{secret}", "an address that posts; the secret in the path is the credential (api/bot_hooks.rs)"),
+    ("POST", "/hooks/{id}/{secret}/github", "GitHub's form of an address that posts; the secret in the path is the credential (api/bot_hooks.rs)"),
 ];
 
 /// Routes that authenticate with something other than an account bearer

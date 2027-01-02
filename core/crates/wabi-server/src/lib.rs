@@ -16,6 +16,8 @@ pub mod blacklist;
 pub mod blobs;
 pub mod bootstrap_guard;
 pub mod bot_delivery;
+pub mod bot_inbox;
+pub mod bot_addresses;
 pub mod ai_connections;
 pub(crate) mod ai_news;
 pub mod ai_dispatch;

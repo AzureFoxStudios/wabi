@@ -917,6 +917,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     )
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;
+        let _ = shutdown_state.stop.send(true);
         let _ = door_stop.send(());
         // SocketIo owns SioState, which owns AppState. Remove this back
         // reference so runtime task teardown can drop the engine and its
