@@ -69,6 +69,8 @@
 	let look: Look | null = null, looked = '';
 	let coming: AbortController | null = null;
 	let gone = false;
+	/** When the graphics card was last taken away from it. */
+	let takenAt = -Infinity;
 	let seen = true;
 
 	const FEW = 4;
@@ -100,8 +102,17 @@
 		void tick().then(() => { const mark = lines?.querySelector<HTMLElement>('mark'); if (mark && lines) lines.scrollTop = mark.offsetTop - lines.clientHeight / 2; });
 	}
 
+	/** A card that went away is asked once more by itself: after a sleep or a new driver it is there again. Not twice in a minute. */
+	function dropped(what: Trouble) {
+		if (performance.now() - takenAt < 60_000) return fail(what);
+		takenAt = performance.now();
+		player = null;
+		stage = 'off';
+		void start(false, moving);
+	}
+
 	/** The first press. Where less motion is wanted it shows a still picture, and the next press moves it. */
-	async function start(quiet = false) {
+	async function start(quiet = false, moves = !calm()) {
 		if (stage === 'coming' || stage === 'on') return;
 		stage = 'coming';
 		trouble = null;
@@ -131,7 +142,7 @@
 				most: big ? 1920 : 960,
 				frames: 60,
 				thing: lies && box ? { mesh: lies, look: look ??= play.firstLook(place === 'plane'), ground: play.colorParts(getComputedStyle(box).backgroundColor) } : undefined,
-				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) fail(what); },
+				ontrouble: (what) => { if (what.why === 'heavy') play.tooHeavy.add(src); if (!late()) (what.why === 'taken' ? dropped : fail)(what); },
 				onshown: () => { play.tooHeavy.delete(src); if (!late()) { stage = 'on'; still = null; } },
 				onstopped: (last) => { if (!late()) { still = last; stage = 'off'; moving = false; player = null; } }
 			});
@@ -141,7 +152,7 @@
 			for (const [place, which] of wantedPictures(chosen)) await hang(one, place, which, chosen);
 			if (late()) return one.stop();
 			shape = one.shape;
-			moving = !calm();
+			moving = moves;
 			await one.begin(moving);
 			see();
 		} catch (error) {
@@ -324,7 +335,7 @@
 				<b>{$_(`shader.trouble.${trouble.why}`, { values: { word: trouble.word ?? '' } })}</b>
 				{#if trouble.box}<span>{$_('shader.in_box', { values: { box: trouble.box.title } })}</span>
 				{:else if trouble.line}<span>{$_('shader.line', { values: { line: trouble.line } })}</span>{/if}
-				{#if trouble.why === 'heavy' || trouble.why === 'not_loaded'}<button type="button" class="w-btn w-btn--sm" onclick={() => void start()}>{$_(trouble.why === 'heavy' ? 'shader.try_anyway' : 'common.retry')}</button>{/if}
+				{#if trouble.why === 'heavy' || trouble.why === 'taken' || trouble.why === 'not_loaded'}<button type="button" class="w-btn w-btn--sm" onclick={() => void start()}>{$_(trouble.why === 'heavy' ? 'shader.try_anyway' : 'common.retry')}</button>{/if}
 			</div>
 		{/if}
 	</div>

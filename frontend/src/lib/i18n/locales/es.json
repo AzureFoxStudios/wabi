@@ -13946,6 +13946,7 @@
       "wrong_type": "Algo no encaja en {word}",
       "unreadable": "Wabi no puede leer este shader",
       "heavy": "Este pesa demasiado para tu equipo",
+      "taken": "Tu tarjeta gráfica ha soltado este shader",
       "no_drawing": "Tu navegador no puede reproducir shaders",
       "not_loaded": "No se pudo cargar el archivo",
       "too_long": "Este archivo es demasiado largo para un shader",
