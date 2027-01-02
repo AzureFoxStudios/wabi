@@ -24,6 +24,8 @@
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
+	import { pathMatcher } from '$lib/fileSearch';
+	import { createInlinePreview, type InlineContent } from '$lib/zip/inlinePreview';
 	import { readZipEntryBytes, readZipPreviewMetadata, type ZipByteSource, type ZipPreviewEntry, type ZipPreviewMetadata } from '$lib/zip/zipPreview';
 	import { openHttpZipSource, ZipTooLargeError } from '$lib/zip/zipHttpSource';
 	import { setZipPreviewSortMode, zipPreviewSettingsStore, type ZipPreviewSortMode } from '$lib/zip/zipPreviewSettings';
@@ -52,20 +54,17 @@
 	let isExpanded = false;
 	let isLoading = false;
 	let errorMessage = '';
+	let errorCause: unknown = null;
 	let metadata: ZipPreviewMetadata | null = null;
-	let archive: ZipByteSource | null = null;
+	let archive: Promise<ZipByteSource> | null = null;
+	let listRun = 0;
 	let filterQuery = '';
-	let normalizedFilter = '';
 	let filteredEntries: ZipPreviewEntry[] = [];
 	let sortedEntries: ZipPreviewEntry[] = [];
 	let activeController: AbortController | null = null;
-		let previousIdentity = '';
-	let inlinePreviewPath: string | null = null;
-	let inlinePreviewKind: 'text' | 'image' | null = null;
-	let inlinePreviewText = '';
-	let inlinePreviewImageUrl = '';
-	let inlinePreviewError = '';
-	let inlinePreviewLoadingPath: string | null = null;
+	let previousIdentity = '';
+	const inline = createInlinePreview({ read: readInline, createUrl: (image) => URL.createObjectURL(image), revokeUrl: (url) => URL.revokeObjectURL(url) });
+	const inlineShown = inline.shown;
 
 	function t(key: string, values?: Record<string, unknown>): string { if (values) return get(_)(key, { values } as any); return get(_)(key); }
 	function formatBytes(bytes: number): string { if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / (1024 * 1024)).toFixed(1)} MB`; }
@@ -92,56 +91,71 @@
 	}
 	$: sortOptions = (['name_asc', 'name_desc', 'size_desc', 'size_asc'] as const).map((value) => ({ value, label: $_(`messages.zip_preview.sort.${value}`) }));
 	function cacheKey(): string { return `${fileUrl}::${fileName || 'unnamed'}::${fileSize ?? 'unknown'}`; }
-	function stopActiveRequest(): void { if (activeController) { activeController.abort(); activeController = null; } }
-	function revokeInlinePreviewImage(): void { if (!inlinePreviewImageUrl) return; try { URL.revokeObjectURL(inlinePreviewImageUrl); } catch {} inlinePreviewImageUrl = ''; }
-	function resetInlinePreviewState(): void { revokeInlinePreviewImage(); inlinePreviewPath = null; inlinePreviewKind = null; inlinePreviewText = ''; inlinePreviewError = ''; inlinePreviewLoadingPath = null; }
-	function normalizeError(error: unknown): string { if (error instanceof ZipTooLargeError) return t('messages.zip_preview.errors.too_large', { limit: formatBytes(error.limit) }); const raw = error instanceof Error ? error.message : String(error ?? ''); if (raw.toLowerCase().includes('abort')) return t('messages.zip_preview.errors.timeout'); return raw || t('messages.zip_preview.errors.failed'); }
-	async function ensureArchive(): Promise<ZipByteSource> {
+	/** Stops what is still being fetched. A list that arrives after this is for nobody. */
+	function closeArchive(): void { activeController?.abort(); activeController = null; archive = null; listRun += 1; isLoading = false; }
+	/** People read one of our own sentences; the cause itself goes to the console through Notice. */
+	function sayError(error: unknown, unreadable = 'messages.zip_preview.errors.failed'): string {
+		if (error instanceof ZipTooLargeError) return t('messages.zip_preview.errors.too_large', { limit: formatBytes(error.limit) });
+		const cause = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+		if (/abort/i.test(cause)) return t('messages.zip_preview.errors.timeout');
+		// The line failed: worth another try. Anything else lies in the archive itself.
+		return t(error instanceof TypeError || /fetch/i.test(cause) ? 'messages.zip_preview.errors.failed' : unreadable);
+	}
+	/** The list and every file in it share one opening; one that failed is not kept, so the next press tries again. */
+	function openArchive(): Promise<ZipByteSource> {
 		if (archive) return archive;
-		if (!fileUrl) throw new Error(t('messages.zip_preview.errors.failed'));
-		stopActiveRequest();
 		const controller = new AbortController();
 		activeController = controller;
-		const opened = await openHttpZipSource(fileUrl, { fetchImpl: ((url: string, init?: RequestInit) => fetchUpload(url, init)) as typeof fetch, knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
-		if (activeController === controller) archive = opened;
+		const opened = openHttpZipSource(fileUrl, { fetchImpl: ((url: string, init?: RequestInit) => fetchUpload(url, init)) as typeof fetch, knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
+		archive = opened;
+		opened.catch(() => { if (archive === opened) archive = null; });
 		return opened;
 	}
 	function isInlineTextPreviewable(entry: ZipPreviewEntry): boolean { if (entry.isDirectory || entry.encrypted) return false; if (entry.uncompressedSize > INLINE_TEXT_PREVIEW_MAX_BYTES) return false; return TEXT_EXTENSIONS.has(getPathExtension(entry.path)); }
 	function isInlineImagePreviewable(entry: ZipPreviewEntry): boolean { if (entry.isDirectory || entry.encrypted) return false; if (entry.uncompressedSize > INLINE_IMAGE_PREVIEW_MAX_BYTES) return false; if (entry.compressedSize > INLINE_IMAGE_PREVIEW_MAX_BYTES) return false; return IMAGE_EXTENSIONS.has(getPathExtension(entry.path)); }
-	function isInlinePreviewable(entry: ZipPreviewEntry): boolean { if (!$zipPreviewSettingsStore.inlinePreviewEnabled) return false; return isInlineTextPreviewable(entry) || isInlineImagePreviewable(entry); }
+	function isInlinePreviewable(entry: ZipPreviewEntry): boolean { return isInlineTextPreviewable(entry) || isInlineImagePreviewable(entry); }
 	function imageMimeFromPath(path: string): string { const ext = getPathExtension(path); if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'; if (ext === 'gif') return 'image/gif'; if (ext === 'webp') return 'image/webp'; return 'image/png'; }
-	async function toggleInlinePreview(entry: ZipPreviewEntry): Promise<void> {
-		if (inlinePreviewPath === entry.path && !inlinePreviewLoadingPath) { resetInlinePreviewState(); return; }
-		resetInlinePreviewState();
-		inlinePreviewPath = entry.path;
-		inlinePreviewLoadingPath = entry.path;
-		try {
-			const source = await ensureArchive();
-			if (isInlineTextPreviewable(entry)) { const payload = await readZipEntryBytes(source, entry, { maxOutputBytes: INLINE_TEXT_PREVIEW_MAX_BYTES }); inlinePreviewText = new TextDecoder('utf-8').decode(payload).slice(0, INLINE_TEXT_PREVIEW_MAX_CHARS); inlinePreviewKind = 'text'; return; }
-			if (isInlineImagePreviewable(entry)) { const payload = await readZipEntryBytes(source, entry, { maxOutputBytes: INLINE_IMAGE_PREVIEW_MAX_BYTES }); const normalizedPayload = new Uint8Array(payload.byteLength); normalizedPayload.set(payload); inlinePreviewImageUrl = URL.createObjectURL(new Blob([normalizedPayload.buffer], { type: imageMimeFromPath(entry.path) })); inlinePreviewKind = 'image'; return; }
-			throw new Error('Inline preview is not available for this entry.');
-		} catch (error) { inlinePreviewError = normalizeError(error); inlinePreviewKind = null; } finally { inlinePreviewLoadingPath = null; }
+	async function readInline(entry: ZipPreviewEntry): Promise<InlineContent> {
+		const source = await openArchive();
+		if (isInlineTextPreviewable(entry)) {
+			const payload = await readZipEntryBytes(source, entry, { maxOutputBytes: INLINE_TEXT_PREVIEW_MAX_BYTES });
+			return { text: new TextDecoder('utf-8').decode(payload).slice(0, INLINE_TEXT_PREVIEW_MAX_CHARS) };
+		}
+		const payload = await readZipEntryBytes(source, entry, { maxOutputBytes: INLINE_IMAGE_PREVIEW_MAX_BYTES });
+		const normalizedPayload = new Uint8Array(payload.byteLength);
+		normalizedPayload.set(payload);
+		return { image: new Blob([normalizedPayload.buffer], { type: imageMimeFromPath(entry.path) }) };
 	}
 
-	$: normalizedFilter = filterQuery.trim().toLowerCase();
-	$: filteredEntries = metadata ? normalizedFilter.length === 0 ? metadata.entries : metadata.entries.filter((entry) => entry.path.toLowerCase().includes(normalizedFilter)) : [];
+	$: matchesFilter = pathMatcher(filterQuery);
+	$: filteredEntries = metadata ? matchesFilter ? metadata.entries.filter((entry) => matchesFilter(entry.path)) : metadata.entries : [];
 	$: sortedEntries = sortEntries(filteredEntries, $zipPreviewSettingsStore.sortMode);
-	$: { const identity = `${fileUrl}::${fileName || 'unnamed'}::${fileSize ?? 'unknown'}::${encrypted ? '1' : '0'}`; if (identity !== previousIdentity) { previousIdentity = identity; stopActiveRequest(); isExpanded = false; isLoading = false; errorMessage = ''; metadata = null; archive = null; filterQuery = ''; resetInlinePreviewState(); } }
-	onDestroy(() => { stopActiveRequest(); resetInlinePreviewState(); });
+	$: { const identity = `${fileUrl}::${fileName || 'unnamed'}::${fileSize ?? 'unknown'}::${encrypted ? '1' : '0'}`; if (identity !== previousIdentity) { previousIdentity = identity; closeArchive(); isExpanded = false; errorMessage = ''; metadata = null; filterQuery = ''; inline.reset(); } }
+	onDestroy(() => { closeArchive(); inline.reset(); });
 
 	async function loadPreview(): Promise<void> {
 		if (metadata || isLoading) return;
+		errorMessage = '';
+		errorCause = null;
 		if (!fileUrl) { errorMessage = t('messages.zip_preview.errors.failed'); return; }
 		if (encrypted) { errorMessage = t('messages.zip_preview.errors.encrypted'); return; }
 		const key = cacheKey();
 		const cached = readPreviewCache(key);
 		if (cached) { metadata = cached; return; }
 		isLoading = true;
-		errorMessage = '';
-		try { const source = await ensureArchive(); const parsed = await readZipPreviewMetadata(source, { maxEntries: MAX_RENDER_ENTRIES }); metadata = parsed; writePreviewCache(key, parsed); } catch (error) { errorMessage = normalizeError(error); } finally { isLoading = false; }
+		const run = ++listRun;
+		try {
+			const parsed = await readZipPreviewMetadata(await openArchive(), { maxEntries: MAX_RENDER_ENTRIES });
+			writePreviewCache(key, parsed);
+			if (run === listRun) metadata = parsed;
+		} catch (error) {
+			if (run === listRun) { errorMessage = sayError(error); errorCause = error; }
+		} finally {
+			if (run === listRun) isLoading = false;
+		}
 	}
-	async function retryPreview(): Promise<void> { if (isLoading) return; errorMessage = ''; metadata = null; archive = null; resetInlinePreviewState(); await loadPreview(); }
-	async function togglePreview(): Promise<void> { isExpanded = !isExpanded; if (isExpanded) { await loadPreview(); return; } stopActiveRequest(); archive = null; isLoading = false; filterQuery = ''; resetInlinePreviewState(); }
+	async function retryPreview(): Promise<void> { if (isLoading) return; closeArchive(); metadata = null; inline.reset(); await loadPreview(); }
+	async function togglePreview(): Promise<void> { isExpanded = !isExpanded; if (isExpanded) { await loadPreview(); return; } closeArchive(); filterQuery = ''; inline.reset(); }
 </script>
 
 {#if $zipPreviewSettingsStore.enabled}
@@ -154,7 +168,7 @@
 				{#if isLoading}
 					<LoadLine active label={$_('messages.zip_preview.loading')} />
 				{:else if errorMessage}
-					<Notice title={errorMessage} onretry={retryPreview} retryLabel={$_('messages.zip_preview.retry')} />
+					<Notice title={errorMessage} error={errorCause} onretry={retryPreview} retryLabel={$_('messages.zip_preview.retry')} />
 				{:else if metadata}
 					<p class="zip-meta">{$_('messages.zip_preview.entries', { values: { count: metadata.entryCount } })} · {$_('messages.zip_preview.uncompressed', { values: { size: formatBytes(metadata.totalUncompressedSize) } })} · {$_('messages.zip_preview.compressed', { values: { size: formatBytes(metadata.totalCompressedSize) } })}</p>
 					{#if metadata.encryptedEntryCount > 0}<p class="zip-note"><Icon name="lock" />{$_('messages.zip_preview.encrypted_entries', { values: { count: metadata.encryptedEntryCount } })}</p>{/if}
@@ -165,7 +179,7 @@
 							<input class="w-field" type="search" bind:value={filterQuery} placeholder={$_('messages.zip_preview.filter_placeholder')} aria-label={$_('messages.zip_preview.filter_placeholder')} />
 							<Select options={sortOptions} value={$zipPreviewSettingsStore.sortMode} ariaLabel={$_('panels.sort')} onchange={(value) => setZipPreviewSortMode(value as ZipPreviewSortMode)} />
 						</div>
-						{#if normalizedFilter.length > 0 && sortedEntries.length > 0}<p class="zip-note">{$_('messages.zip_preview.filter_results', { values: { shown: sortedEntries.length, total: metadata.entries.length } })}</p>{/if}
+						{#if matchesFilter && sortedEntries.length > 0}<p class="zip-note">{$_('messages.zip_preview.filter_results', { values: { shown: sortedEntries.length, total: metadata.entries.length } })}</p>{/if}
 						{#if sortedEntries.length === 0}
 							<p class="zip-note">{$_('messages.zip_preview.no_matches')}</p>
 						{:else}
@@ -175,16 +189,15 @@
 										<div class="zip-row">
 											<Icon name={getEntryIcon(entry)} />
 											<span class="zip-path" title={entry.path}>{entry.path}</span>
-											{#if isInlinePreviewable(entry)}<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => void toggleInlinePreview(entry)}>{inlinePreviewPath === entry.path ? $_('messages.zip_preview.preview.hide') : $_('messages.zip_preview.preview.show')}</button>{/if}
+											{#if $zipPreviewSettingsStore.inlinePreviewEnabled && isInlinePreviewable(entry)}<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => void inline.toggle(entry)}>{$inlineShown.entry === entry ? $_('messages.zip_preview.preview.hide') : $_('messages.zip_preview.preview.show')}</button>{/if}
 											{#if !entry.isDirectory}<span class="zip-size" title={describeCompression(entry.compressionMethod)}>{formatBytes(entry.uncompressedSize)}</span>{/if}
 										</div>
-										{#if inlinePreviewPath === entry.path}
+										{#if $inlineShown.entry === entry}
 											<div class="zip-inline">
-												{#if inlinePreviewLoadingPath === entry.path}<LoadLine active label={$_('messages.zip_preview.preview.loading')} />
-												{:else if inlinePreviewError}<Notice title={inlinePreviewError} />
-												{:else if inlinePreviewKind === 'text'}<pre>{inlinePreviewText}</pre>
-												{:else if inlinePreviewKind === 'image' && inlinePreviewImageUrl}<img src={inlinePreviewImageUrl} alt={entry.path} decoding="async" />
-												{:else}<p class="zip-note">{$_('messages.zip_preview.preview.unavailable')}</p>{/if}
+												{#if $inlineShown.loading}<LoadLine active label={$_('messages.zip_preview.preview.loading')} />
+												{:else if $inlineShown.error}<Notice title={sayError($inlineShown.error, 'messages.zip_preview.preview.unavailable')} error={$inlineShown.error} />
+												{:else if $inlineShown.text !== null}<pre>{$inlineShown.text}</pre>
+												{:else if $inlineShown.imageUrl}<img src={$inlineShown.imageUrl} alt={entry.path} decoding="async" />{/if}
 											</div>
 										{/if}
 									</li>

@@ -22,8 +22,9 @@ if (process.env[FIXTURE_FLAG] !== '1') {
 	let generation = 0;
 	let listCalls = 0;
 	let resolveList: ((value: unknown) => void) | null = null;
+	let rejectList: ((reason: unknown) => void) | null = null;
 	const activeServerUrl = writable(server);
-	const currentUser = writable({ dbUserId: 1 });
+	const currentUser = writable<{ dbUserId: number; highestRole?: string } | null>({ dbUserId: 1 });
 	const socket = writable(null);
 	const person = (user_id: number) => ({ user_id, username: `User ${user_id}`, handle: null, profile_picture: null, color: '#6366f1', status: null });
 	const snapshot = (user_id: number) => ({ friends: [person(user_id)], incoming: [], outgoing: [] });
@@ -39,14 +40,14 @@ if (process.env[FIXTURE_FLAG] !== '1') {
 	mock.module('./socket', () => ({ currentUser, socket }));
 	mock.module('./api/utils', () => ({ getApiBase: () => server }));
 	mock.module('./api/friends', () => ({
-		listFriends: () => { listCalls += 1; return new Promise((resolve) => { resolveList = resolve; }); },
+		listFriends: () => { listCalls += 1; return new Promise((resolve, reject) => { resolveList = resolve; rejectList = reject; }); },
 		acceptFriendRequest: async () => {},
 		dismissFriendRequest: async () => {},
 		removeFriend: async () => {},
 		sendFriendRequest: async () => {}
 	}));
 
-	const { friendships, refreshFriendships } = await import('./friendships');
+	const { friendships, refreshFriendships, startFriendshipSync } = await import('./friendships');
 
 	test('remount sees no previous account friends and ignores an old response', async () => {
 		const firstLoad = refreshFriendships();
@@ -79,5 +80,23 @@ if (process.env[FIXTURE_FLAG] !== '1') {
 		await refreshFriendships();
 		expect(listCalls).toBe(callsBeforeGuest);
 		expect(get(friendships)).toMatchObject({ friends: [], ready: false, error: null });
+	});
+
+	test('a guest has no friends to ask for, and reads no refusal once it is known who they are', async () => {
+		token = 'visitor';
+		currentUser.set(null);
+		// The page has a token before it knows whose it is.
+		const before = listCalls;
+		const stop = startFriendshipSync();
+		expect(listCalls).toBe(before + 1);
+		rejectList?.(new Error('A registered personal account is required'));
+		await Bun.sleep(0);
+		expect(get(friendships).error).toBe('A registered personal account is required');
+
+		currentUser.set({ dbUserId: 9, highestRole: 'guest' });
+		await refreshFriendships();
+		expect(listCalls).toBe(before + 1);
+		expect(get(friendships)).toEqual({ friends: [], incoming: [], outgoing: [], loading: false, ready: false, error: null });
+		stop();
 	});
 }

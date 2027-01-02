@@ -24,16 +24,18 @@
 		children?: Snippet;
 	} = $props();
 
-	let loaded = $state(false);
-	let loadedRegion = $state<HTMLDivElement | null>(null);
 	let urls = $derived(Array.isArray(url) ? url : [url]);
+	// The press counts for the addresses it was made for: an edit may put another one here.
+	let allowed = $state.raw<string[]>([]);
+	let loaded = $derived(urls.every((one) => allowed.includes(one)));
+	let loadedRegion = $state<HTMLDivElement | null>(null);
 	let label = $derived(remoteLoadLabel(urls));
 	let hint = $derived(remoteLoadHint(urls));
 	const uid = $props.id();
 	const hintId = `remote-media-hint-${uid}`;
 
 	async function load(): Promise<void> {
-		loaded = true;
+		allowed = urls;
 		await tick();
 		// The button is gone; keep keyboard and screen-reader users where they were.
 		const target = loadedRegion?.querySelector<HTMLElement>('video, audio, iframe, a, button, [tabindex]') ?? loadedRegion;

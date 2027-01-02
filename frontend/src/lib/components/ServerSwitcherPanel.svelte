@@ -236,6 +236,7 @@
 	}
 
 	function editorKeydown(event: KeyboardEvent, save: () => void, cancel: () => void): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			save();

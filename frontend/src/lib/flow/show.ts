@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
+import { CLOSED, COVER_TURNED } from '$lib/copiedText';
 import './flow.css';
 import { MOST_MAPS, hasFlow, sketchOf } from './fences';
 import { NotLoaded, fetchQuietly, waitAfter } from './load';
@@ -49,7 +50,8 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 
 	const look = () => {
 		if (gone) return;
-		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest('.flow-place')).slice(0, mode === 'card' ? MOST_MAPS : MOST_ON_PAGE);
+		// Under hidden words that nobody has opened, no map is drawn and nothing is fetched for it.
+		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest(`.flow-place, ${CLOSED}`)).slice(0, mode === 'card' ? MOST_MAPS : MOST_ON_PAGE);
 		// {@html} throws its old elements away without a word. A map that is still in the new text moves
 		// over and plays on; the others have to go.
 		const lost = shown.filter((one) => !found.includes(one.pre) || one.pre.textContent !== one.source);
@@ -72,6 +74,7 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 		shown = [];
 	};
 	if (holdsFlow(html)) look();
+	node.addEventListener(COVER_TURNED, look);
 	return {
 		update(next: FlowPlace) {
 			const nextMode = next.mode ?? 'card';
@@ -85,6 +88,7 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 		},
 		destroy() {
 			gone = true;
+			node.removeEventListener(COVER_TURNED, look);
 			clear();
 		}
 	};

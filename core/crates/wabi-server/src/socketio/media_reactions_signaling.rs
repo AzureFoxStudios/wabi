@@ -387,8 +387,8 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
-        let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
+    if let Some(missing) = message_missing(&state, identity.user_id, &channel_id, &message_id).await {
+        let _ = socket.emit("reaction-error", &missing);
         return None;
     }
     let user_id_num = identity.user_id;
@@ -459,8 +459,8 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
-        let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
+    if let Some(missing) = message_missing(&state, identity.user_id, &channel_id, &message_id).await {
+        let _ = socket.emit("reaction-error", &missing);
         return None;
     }
     let user_id_num = identity.user_id;

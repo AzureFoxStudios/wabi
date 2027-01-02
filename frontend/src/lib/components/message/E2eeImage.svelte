@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { isOpenedSpoiler } from './spoilerClick';
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { dropDecrypted, keepDecrypted, keptDecrypted, mediaCopiesForgotten } from '$lib/fileLinks/mediaCopies';
@@ -26,16 +25,17 @@
 	export let url: string;
 	export let encryption: AttachmentEncryptionMeta;
 	export let small: SmallCopyMeta | null | undefined = undefined;
+	/** Its name, or a word in its place while it is covered. */
 	export let alt = '';
-	export let label = '';
 	export let imgClass = '';
-	export let spoiled = false;
+	/** The name of its cover, for a picture that is a spoiler. */
+	export let covers: string | undefined = undefined;
 	export let title: string | undefined = undefined;
 	/**
 	 * `photo` gives the address of the photo itself, which may still be on its way; null when it is
-	 * not wanted any more. `opened`: the picture was a spoiler and a click has already shown it.
+	 * not wanted any more.
 	 */
-	export let onActivate: (photo: () => Promise<string | null>, opened: boolean) => void = () => {};
+	export let onActivate: (photo: () => Promise<string | null>) => void = () => {};
 	export let onContextMenu: ((event: MouseEvent) => void) | undefined = undefined;
 
 	let objectUrl = '';
@@ -151,7 +151,7 @@
 
 	function handleClick(event: MouseEvent) {
 		if (event.button !== 0 || failed || !objectUrl) return;
-		onActivate(photo, isOpenedSpoiler(event.currentTarget));
+		onActivate(photo);
 	}
 </script>
 
@@ -162,11 +162,12 @@
 		decoding="async"
 		use:holdPhotoSpace={box ? url : ''}
 		src={objectUrl}
-		alt={alt || label}
+		{alt}
 		class={imgClass}
 		class:opening
 		aria-busy={opening}
-		data-spoiler={spoiled ? 'true' : 'false'}
+		data-spoiler={covers ? 'true' : 'false'}
+		data-covers={covers}
 		{title}
 		on:click={handleClick}
 		on:contextmenu={onContextMenu}
@@ -174,7 +175,7 @@
 {:else if failed}
 	<div class="e2ee-fallback" role="status">
 		<Icon name="lock" />
-		<span>{label || alt || $_('messages.encrypted')}</span>
+		<span>{alt || $_('messages.encrypted')}</span>
 		<small>{$_('messages.encrypted')} · {$_('messages.errors.decrypt_failed')}</small>
 	</div>
 {:else}

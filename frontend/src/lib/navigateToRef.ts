@@ -63,9 +63,6 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 			setPendingNav(ref); openChannel(ref.channelId); break;
 		case 'own':
 			await (await import('./ownThings')).openOwnThing(ref.what, ref.id); break;
-		case 'user':
-			console.info(`[navigateToRef] User profile not yet implemented for userId: ${ref.userId}`);
-			break;
 		case 'channel': {
 			const id = resolveChannelId(ref.channelId);
 			if (id) openChannel(id);

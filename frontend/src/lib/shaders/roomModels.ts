@@ -23,7 +23,7 @@ export const modelsInRoom = derived([channels, channelMessages, isCovered], ([$c
 	const messages = $messages[room] ?? [], full = () => out.length >= MOST && (!used || there.has(used));
 	for (let at = messages.length - 1; at >= 0 && !full(); at--) {
 		const message = messages[at];
-		if (message.isDeleted || message.deliveryState || message.attachmentEncryption || covered(message.id, message.isSpoiler === true, all)) continue;
+		if (message.isDeleted || message.deliveryState || message.attachmentEncryption || covered(message, message.isSpoiler === true, all)) continue;
 		for (const file of message.files?.length ? message.files : [message]) {
 			if (!file.fileUrl || !file.fileName || modelFamily(file.fileName) !== 'mesh' || isEncryptedAttachment(file)) continue;
 			const src = modelHere(file.fileUrl);

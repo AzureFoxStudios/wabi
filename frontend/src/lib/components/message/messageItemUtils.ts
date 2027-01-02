@@ -1,4 +1,4 @@
-import type { Message } from '$lib/socket';
+import type { FileAttachment, Message } from '$lib/socket';
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { isModelAttachmentFile } from '$lib/modelAttachmentPolicy';
@@ -13,6 +13,17 @@ export function parseAlbumAnnouncement(text?: string): AlbumAnnouncement | null 
 	const sharedMatch = normalized.match(/^Shared \d+ photos in album "(.+?)"/i);
 	if (sharedMatch?.[1]) return { name: sharedMatch[1], kind: 'shared' };
 	return null;
+}
+
+/** What the card of a shared album says: its state in a word, and what can be done with it. */
+export function albumCardWords(
+	t: (key: string, options?: { values: { count: number } }) => string,
+	card: { deleted: boolean; uploading: boolean; count: number }
+): { state: string; help: string } {
+	if (card.deleted) return { state: t('message_content.album_deleted_status'), help: t('message_content.album_deleted_support') };
+	if (card.uploading) return { state: t('message_content.album_uploading_status'), help: t('message_content.album_uploading_support') };
+	if (card.count > 0) return { state: t('message_content.album_items_count', { values: { count: card.count } }), help: t('message_content.album_open_browse') };
+	return { state: t('message_content.album_empty_status'), help: t('message_content.album_empty_support') };
 }
 
 export function isLocalDirectionsMessage(message: Message): boolean {
@@ -86,10 +97,6 @@ export function isModelFile(fileName?: string): boolean {
 	return isModelAttachmentFile(fileName);
 }
 
-export function isBlendFile(fileName?: string): boolean {
-	return Boolean(fileName?.toLowerCase().endsWith('.blend'));
-}
-
 export function isZipFile(fileName?: string): boolean {
 	return Boolean(fileName?.toLowerCase().endsWith('.zip'));
 }
@@ -113,6 +120,12 @@ export function isEncryptedImageAttachment(attachment: {
 		!!encryption.iv &&
 		!!encryption.mimeType?.toLowerCase().startsWith('image/')
 	);
+}
+
+/** A covered message shows a picture or a film as a blur. Any other file would say its name. */
+export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
+	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);
+	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
 }
 
 export function getFileIcon(fileName?: string): string {
