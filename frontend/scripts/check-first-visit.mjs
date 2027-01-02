@@ -77,6 +77,7 @@ for (const [what, module, instead] of [
 	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
 	['what reads and plays shaders', /\/src\/lib\/shaders\/(?:readShader|shaderPlayer)\.ts$/, 'src/lib/shaders/play.ts comes with the press on play; the app only knows shaderFile.ts.'],
 	['the card of a shader', /\/src\/lib\/components\/shaders\/ShaderView\.svelte$/, 'MessageFileContent.svelte and GalleryLightbox.svelte import it where they show one.'],
+	['the settings of a room', /\/src\/lib\/components\/sidebar\/ChannelSettingsModal\.svelte$/, 'ChannelSidebar.svelte imports it with the first press.'],
 	['the languages that color code (Prism)', /\/src\/lib\/prismGrammars\.ts$/, 'src/lib/codeColors.ts brings them with the first block of code.']
 ]) {
 	const files = holding(module);
