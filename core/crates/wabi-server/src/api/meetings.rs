@@ -290,7 +290,7 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
         (Some(label), _) => keep_millis(label)?,
         (None, Some(before)) => before.keep_millis,
         // To the millisecond: who set a room to forget after a day promised that to the people in it.
-        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await?).map(|room| room as i64),
+        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await).map(|room| room as i64),
     };
     Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked, keep_millis })
 }
@@ -314,7 +314,7 @@ async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 return Ok(one(&work, &auth, stored).await);
             }
             // Nothing stays in such a room, and nobody who comes later would find it.
-            if super::channels::retention_label(&work, &channel_id).await? == "live" {
+            if super::channels::retention_label(&work, &channel_id).await == "live" {
                 return Err(AppError::BadRequest("This room keeps nothing, so it has no meetings".into()));
             }
             let new = fields(&work, &auth, &channel_id, body, None).await?;
