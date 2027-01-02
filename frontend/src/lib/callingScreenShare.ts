@@ -19,7 +19,7 @@ import {
 	sfuMediaActive
 } from './callingStateStores';
 import { callSessions } from './callSessionManager';
-import { lockFor } from './callLocks';
+import { lockFor, takesFrom } from './callLocks';
 import { getLivekitRoom, getLivekitChannelId } from './callingLivekit';
 import { _ } from './i18n';
 import { getVoiceAdmission } from './voiceAdmissionState';
@@ -366,7 +366,7 @@ export async function handleScreenShareOffer(
 	const current = () => scope.current() && socket.connected && socket.id === socketId;
 	await prefetchTurnCredentials();
 	if (!current()) return;
-	if (!channelId && (!await lockFor(senderId).takes(screenWords('offer', requestId), offer) || !current())) return;
+	if (!channelId && (!await takesFrom(senderId, screenWords('offer', requestId), offer) || !current())) return;
 	const key = getConnectionKey(senderId, 'screen-in');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== channelId) return;
@@ -396,7 +396,7 @@ export async function handleScreenShareAnswer(senderId: string, answer: RTCSessi
 	const state = peerConnections.get(key);
 	const scope = receiveScope(channelId, senderId);
 	if (!state || state.channelId !== channelId || state.mediaRequestId !== requestId || !scope?.current()) return;
-	if (!channelId && (!await lockFor(senderId).takes(screenWords('answer', requestId), answer) || peerConnections.get(key) !== state || !scope.current())) return;
+	if (!channelId && (!await takesFrom(senderId, screenWords('answer', requestId), answer) || peerConnections.get(key) !== state || !scope.current())) return;
 
 	try {
 		await state.pc.setRemoteDescription(answer);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { toBase64 } from './callLock/bytes';
 import { A_HEAD, DECODER_GOES_ON } from './oggPages';
 import { WabidbMediaRelay } from './wabidbMediaRelay';
 
@@ -302,6 +303,19 @@ describe('relay streaming media integration', () => {
 		const [init, head, ...played] = f.workers[0].messages;
 		expect([init.command, head.pages, f.relay.getDiagnostics().droppedHeaderless]).toEqual(['init', A_HEAD, 2]);
 		expect(played.map(({ command, pages }: any) => [command, new DataView(pages.buffer).getUint32(18, true) > 1])).toEqual([['decode', true], ['decode', true]]);
+	});
+	test('without a lock of its own, locked pieces are no fault here, and the voice that comes in the open behind them gets a decoder of its own', async () => {
+		const f = await fixture();
+		for (let seq = 0; seq < 20; seq++) {
+			f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq, payload: toBase64(crypto.getRandomValues(new Uint8Array(120))), lock: 1 });
+		}
+		await tick();
+		expect([f.workers.length, f.relay.getDiagnostics().decodeFail, f.errors, f.rendered()]).toEqual([1, 0, [], 0]);
+		f.page();
+		expect(f.workers.map(({ terminated }) => terminated)).toEqual([true, false]);
+		const [init, head] = f.workers[1].messages;
+		expect([init.command, String.fromCharCode(...head.pages.subarray(0, 4))]).toEqual(['init', 'OggS']);
+		expect(head.pages).not.toEqual(A_HEAD);
 	});
 	test('a decoder comes with the line that lets it go on after a page that is no sound', async () => {
 		const f = await fixture();

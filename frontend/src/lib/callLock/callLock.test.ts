@@ -92,6 +92,32 @@ describe('a call of two over the server', () => {
 		expect(words(a)).toEqual([4, 5, 6, 7, 8, 9, 10, 11].flatMap((line) => [`head ${line}`, `tags ${line}`]));
 	});
 
+	test('a sound that began while it was left out is heard from its beginning, however much came in between', async () => {
+		const { call, a, b } = await locked(), kept: any[] = [], screen = (seq: number, text: string) => a.send({ source: 'screen', seq, payload: spoken(text) });
+		call.passes = (data) => { if (data.source) kept.push(data); return data.source ? null : data; };
+		screen(0, 'head');
+		screen(1, 'tags');
+		screen(2, 'lost');
+		a.lock.recordsNow(true);
+		for (let seq = 2; seq < 1_100; seq++) a.send({ seq, payload: spoken('la') });
+		await settled();
+		call.passes = (data) => data;
+		b.heard.length = 0;
+		for (const piece of [...kept, ...kept]) b.line.down(piece); // the server may say it more than once, and only how it began is news
+		screen(300, 'music');
+		await settled();
+		expect([words(b), b.records]).toEqual([['head', 'tags', 'music'], [true]]); // and that they did not record then is none
+		// It is what a relay that takes the place of this one needs. An earlier beginning is heard no more, whoever it is said to be from.
+		b.heard.length = 0;
+		call.join(1);
+		screen(0, 'next head');
+		screen(1, 'next tags');
+		await settled();
+		for (const piece of kept) for (const senderSocket of [piece.senderSocket, 'another']) b.line.down({ ...piece, senderSocket });
+		await settled();
+		expect(words(b)).toEqual(['head', 'tags', 'next head', 'next tags']);
+	});
+
 	test('what the server kept of the call before this one takes no place from the voice of now', async () => {
 		const before = await locked();
 		for (const [seq, text] of ['old head', 'old tags'].entries()) before.a.send({ seq, payload: spoken(text) });
@@ -255,6 +281,24 @@ describe('a server that cheats', () => {
 		await settled();
 		expect(JSON.stringify(seen(b))).not.toContain(spoken('still shut'));
 		expect([state(a), state(b)]).toEqual(['locked', 'locked']);
+	});
+
+	test('cannot silence a call with a hello that comes late, of another device of theirs or of an earlier call', async () => {
+		const hers = await device('a'), his = await device('b');
+		for (const other of [await device('a2'), hers]) {
+			const call = new Call(), a = call.add(0, hers), b = call.add(1, his), before = new Call().add(0, other);
+			await b.lock.met(await a.lock.card());
+			await a.lock.met(await b.lock.card()); // with his key, so she has all she needs
+			b.lock.ready();
+			await b.lock.met(await before.lock.card());
+			a.lock.ready();
+			await call.wait(3_000);
+			expect([state(a), state(b)]).toEqual(['locked', 'locked']);
+			a.send({ seq: 2, payload: spoken('hello') });
+			b.send({ seq: 2, payload: spoken('hi') });
+			await settled();
+			expect([words(a), words(b)]).toEqual([['hi'], ['hello']]);
+		}
 	});
 
 	test('cannot put its own keys in between', async () => {
@@ -429,6 +473,22 @@ describe('an older app, or a device without a key', () => {
 		expect([b.lock.view, b.begun, seen(b).at(-1).payload]).toEqual([{ state: 'open', why: 'older-app' }, 1, spoken('hello')]);
 	});
 
+	test('while the person is asked, the other app hears that they are here, and nothing else', async () => {
+		const call = new Call(), b = call.add(1, await device('b'), { lockedBefore: true }), empty = { kind: 'video', payload: '', ended: true };
+		b.lock.met(null);
+		b.lock.ready();
+		await settled();
+		const before = seen(b).length;
+		b.send({ ...empty, room: 1500 });
+		b.send({ ...empty, here: 'ask', room: 1500 });
+		b.send({ seq: 2, payload: spoken('hello') });
+		b.send({ ...empty, here: 'yes' });
+		b.lock.recordsNow(true);
+		await settled();
+		const here = (word: string) => ({ sessionId: SESSION, kind: 'video', seq: 0, payload: '', ended: true, here: word });
+		expect([state(b), seen(b).slice(before)]).toEqual(['ask', [here('ask'), here('yes'), here('yes')]]);
+	});
+
 	test('an open call gets locked when the other app can after all, and begins anew', async () => {
 		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
 		a.lock.ready();
@@ -486,6 +546,7 @@ describe('whose device it is', () => {
 			return verify(sign, text, signature);
 		};
 		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, mine), second = new Call().add(0, await device('a2'));
+		await a.lock.met(await b.lock.card());
 		await b.lock.met(await a.lock.card());
 		const taken = b.lock.takes('call-offer', await a.lock.signed('call-offer', { type: 'offer', sdp: 'hers' }));
 		await settled();
@@ -497,6 +558,33 @@ describe('whose device it is', () => {
 		await other;
 		b.lock.detach(b.wire);
 		expect(state(b)).toBe('locked');
+	});
+
+	test('two that say hello right behind each other: what one of them is given, the other is not', async () => {
+		for (const answers of [false, true]) {
+			const mine = await device('b'), { sign } = mine, sealed: (() => void)[] = [];
+			mine.sign = async (text) => { if (text.includes('wabi-call-keys-v1')) await new Promise<void>((done) => sealed.push(done)); return sign(text); };
+			const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, mine), other = new Call().add(0, await device('a2'));
+			if (!answers) b.lock.ready();
+			await b.lock.met(await other.lock.card());
+			const card = answers ? b.lock.card() : null;
+			await settled();
+			expect(sealed.length).toBe(1); // the key for that one is on its way
+			await b.lock.met(await a.lock.card());
+			b.lock.ready();
+			for (let round = 0; round < 3; round++) {
+				for (const done of sealed.splice(0)) done();
+				await settled();
+			}
+			const given = [...seen(b).map(({ lock }) => lock?.keys), card && JSON.parse(await card).keys].filter(Boolean).map(({ kid, for: [[id]] }) => `${kid} ${id}`);
+			expect([...new Set(given)]).toEqual(['0 a']);
+			a.lock.ready();
+			await settled();
+			for (const done of sealed.splice(0)) done();
+			b.send({ seq: 2, payload: spoken('hello') });
+			await settled();
+			expect([state(a), state(b), words(a)]).toEqual(['locked', 'locked', ['hello']]);
+		}
 	});
 
 	test('the one that takes the place of a device that said nothing more gets a new key', async () => {
@@ -552,12 +640,36 @@ describe('from device to device', () => {
 	test('a fingerprint that somebody has changed ends the call; so does an answer that is no answer', async () => {
 		for (const change of [(one: any) => ({ ...one, sdp: 'a=fingerprint:sha-256 CC' }), (one: any) => ({ ...one, number: 4 }), ({ lock: _, ...one }: any) => one]) {
 			const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
-			b.lock.met(await a.lock.card());
+			await b.lock.met(await a.lock.card());
+			await a.lock.met(await b.lock.card());
 			expect(await b.lock.takes('call-offer', change(await a.lock.signed('call-offer', offer)))).toBe(false);
 			expect(b.lock.view).toEqual({ state: 'wrong', why: 'signature' });
 		}
 		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
 		expect(await b.lock.takes('call-answer-sdp', await a.lock.signed('call-offer', offer))).toBe(false);
+	});
+
+	test('a description that was signed in an earlier call of the same two counts in no other one', async () => {
+		const hers = await device('a'), his = await device('b'), before = await locked(new Call(), hers, his), { a, b } = before;
+		const offered = await a.lock.signed('call-offer', offer), answered = await b.lock.signed('call-answer-sdp', answer);
+		expect([await b.lock.takes('call-offer', offered), await a.lock.takes('call-answer-sdp', answered)]).toEqual([true, true]);
+		// It ends the call, or is passed over where the key of the real one is here.
+		for (const [who, what, old, card, then] of [[1, 'call-offer', offered, true, 'wrong'], [0, 'call-answer-sdp', answered, false, 'wrong'], [0, 'call-answer-sdp', answered, true, 'locked']] as const) {
+			const call = new Call(), sides = [call.add(0, hers), call.add(1, his)];
+			await sides[1].lock.met(await sides[0].lock.card());
+			await sides[0].lock.met(card ? await sides[1].lock.card() : undefined);
+			expect([await sides[who].lock.takes(what, old), state(sides[who])]).toEqual([false, then]);
+		}
+	});
+
+	test('whoever rings has heard nothing of the other device when the server leaves the cards out: only then an offer may name nobody', async () => {
+		const unnamed = await new Call().add(0, await device('a')).lock.signed('call-offer', offer);
+		for (const [who, card, may] of [[1, undefined, true], [1, 'hers', false], [0, undefined, false]] as const) {
+			const other = new Call().add(who ? 0 : 1, await device('a')), side = new Call().add(who, await device('b'));
+			await side.lock.met(card && await other.lock.card());
+			const theirs = who ? unnamed : await new Call().add(1, await device('a')).lock.signed('call-offer', offer);
+			expect([await side.lock.takes('call-offer', theirs), state(side) === 'wrong']).toEqual([may, !may]);
+		}
 	});
 
 	test('an older app connects in the open, and the call says so; where it was locked before, it asks first', async () => {

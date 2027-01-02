@@ -80,8 +80,16 @@ export function beginLock(peer: string, part: 'caller' | 'called'): CallLock {
 	return lock;
 }
 
-/** The lock of the call with this person that goes on now. None can go on without one: then it says on the screen how it is. */
-export const lockFor = (peer: string): CallLock => locks.get(directCallSessionId(peer))?.lock ?? beginLock(peer, 'called');
+/** The lock of the call with this person that goes on now. None is made on the way: where there is none, the call is over. */
+export function lockFor(peer: string): CallLock {
+	const now = locks.get(directCallSessionId(peer));
+	if (!now) throw new DOMException('This call is over', 'AbortError');
+	return now.lock;
+}
+
+/** Whether what they say about their end of a connection may be used (callLock.ts). In a call that is over nothing may. */
+export const takesFrom = async (peer: string, what: string, description: object): Promise<boolean> =>
+	await locks.get(directCallSessionId(peer))?.lock.takes(what, description) ?? false;
 
 /** What its relay and its lane take for the connection (lockedWire.ts). `anew`: both have to begin again. */
 export const lockedLine = (under: unknown, lock: CallLock, anew: () => void): LockedWire => new (brought().LockedWire)(under, lock, anew);

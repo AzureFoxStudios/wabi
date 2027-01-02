@@ -18,7 +18,7 @@ Nothing in it is our own making, and all of it runs in the browser's WebCrypto.
 
 | Standard | What for | Where this differs |
 |---|---|---|
-| [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605) (SFrame), suite `0x0005`: AES-256-GCM, SHA-512, whole tag | The form of a locked piece, and how its key and nonce come from the key of the sender (`sframe.ts`) | The words that stay in the open go in as the metadata that the standard allows. Each sender draws a random key instead of taking one from a group key. The key number is the generation × 16, as in its section 5.1, so that a key can step forward in a bigger call; in a call of two it never does |
+| [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605) (SFrame), suite `0x0005`: AES-256-GCM, SHA-512, whole tag | The form of a locked piece, and how its key and nonce come from the key of the sender (`sframe.ts`) | The words that stay in the open go in as the metadata that the standard allows. Each sender draws a random key instead of taking one from a group key. The key number is the generation × 16, as in its section 5.1, so that a key can step forward in a bigger call; in a call of two it never does. There a second key, drawn because another device took the place of the first, has the number 16 |
 | [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) (HPKE), base mode, P-256, HKDF-SHA256, AES-256-GCM | Handing a key to one device (`hpke.ts`) | It doesn't |
 | ECDSA P-256 with SHA-256 | Who says it (`callKeys.ts`) | The key of the device that also signs its messages, under a prefix of its own (`wabi-call-v1\|`), so that no signature passes for another |
 
@@ -28,7 +28,7 @@ The published numbers of both standards are in `standards.test.ts`.
 
 1. For each call a device makes an ECDH pair. It lives in memory, and only as long as the call.
 2. Its **hello** names the device and its two public keys as the chats know them, and the public half of that pair, signed together with the call and the account.
-3. For what it sends it draws 32 random bytes. It hands them over with HPKE to the pair in the other one's hello, tied to the call, both accounts, both devices, both pairs and the number of the key, and signs that list.
+3. For what it sends it draws 32 random bytes. It hands them over with HPKE to the pair in the other one's hello, tied to the call, both accounts, both devices, both pairs and the number of the key, and signs that list. What one device was given no other one gets: when another takes its place, a new key is drawn.
 4. The signature is checked with the key in the hello. If that device is known from the chats or from an earlier call, it must have the same two keys as then. If it is new, it counts by itself or after a question, as the person chose with "Update encryption keys automatically".
 
 So each side has a key of its own for what it sends, and a new one in every call. Somebody who kept what went over the line and gets hold of a device later can't open it, because the pairs of the call are gone.
@@ -46,24 +46,32 @@ Inside the call everything goes as `wabidb-media`, as before:
 | A piece | `sessionId`, `kind`, `source`, `seq`, `lock: 1` | When it was sent, its words (codec, size, full picture or not), whether this device records the call, the sound or picture. All of it is in `payload` |
 | Only words (what a line can take, which pictures are left out) | `sessionId`, and the empty shape that older apps pass over | The words, in `lock` |
 | Hello, keys, "I have no key for this", "I can keep no key" | All of it, in `lock`. It may be read, and it is signed | |
+| "I'm here", while the person is asked whether the call may be open | All of it. The server sees who is in the call anyway | |
 | Hanging up | All of it. The server hears that anyway | |
 
-The server writes the account and the connection on every message. What stands in the open, the account and the device are covered by the lock: a piece that somebody changed, or says is another one or from somebody else, stays shut. Each number under a key is taken once, and only by a piece that opened.
+The server writes the account and the connection on every message. What stands in the open, the account and the device are covered by the lock: a piece that somebody changed, or says is another one or from somebody else, stays shut. Each number under a key is taken once, and only by a piece that opened. One thing may come late, however much came before it: how a sound began, as long as nothing newer has begun. Whoever had left the sound of a screen out gets its beginning from the server when they want it back.
 
-Straight from browser to browser each offer and answer is signed, for the call itself and for a shared screen: call, account, device, the pair of this call, which message it is, whether this device records, and the whole description with its fingerprint. Two things are not covered and can only disturb a call, not open it: the network addresses (ICE), and an old signed description that is sent once more, because nobody has the private half of its certificate.
+Straight from browser to browser each offer and answer is signed, for the call itself and for a shared screen: both accounts, the device, its pair of this call, the pair of the device it is for, which message it is, whether this device records, and the whole description with its fingerprint. So one from an earlier call of the same two counts in no other: it names another pair, and the call ends and says why.
+
+Some things are not covered. They can disturb a call, but they open nothing, because nobody has the private half of an old certificate or of an old pair:
+
+- **The network addresses** (ICE).
+- **A description of this same call**, sent once more.
+- **An offer that names nobody.** Over a server that leaves the word out of the ring, because it is older or on purpose, the first offer is made before its sender has heard anything of the other device. Only whoever was called takes one like that, and only where the ring brought no word. There an offer of an earlier call counts as well. Then the call says that it is encrypted, nobody hears anything, and the real offer is passed over as the one of another device.
+- **An old hello**, or the one of another device of theirs. It takes the place of the real one until that device says its own again, which it does with its keys each time: after a second or two.
 
 ## What a call says
 
-It is locked, or it is not, and it always says which. `CallLock` in `callLock.ts` has these states; the sentences are in `callLockWords.ts`.
+It is locked, or it is not, and it always says which. `CallLock` in `callLock.ts` has these states; the sentences are in `callLockWords.ts`. Each side says what holds for what it gets: "locked" means that this device has the key of the other one, and whether the other one has the key of this one is seen over there.
 
 | State | What goes out |
 |---|---|
-| Nobody knows yet whether the other app can lock (`asking`) | Locked pieces. An older app hears nothing of them, and no noise |
+| Nobody knows yet whether the other app can lock (`asking`) | Locked pieces. An older app plays and shows nothing of them: it finds no sound in them, and takes a picture for the change of one that it never got |
 | Its key is on the way (`waiting`), or isn't coming after 15 seconds (`missing`, with Try again and Leave) | Locked pieces |
 | A device that was never seen, and the person wants to be asked (`new-device`) | Locked pieces, and it gets no key before the yes |
 | `locked` | Locked pieces |
 | The other app is older, or one of the devices can keep no key (`open`) | Open pieces. The sign changes first |
-| The same, and calls with this person were locked on this device before (`ask`) | Nothing, until somebody presses "Talk anyway" |
+| The same, and calls with this person were locked on this device before (`ask`) | Only that this device is here, until somebody presses "Talk anyway". Without that an older app would hang up after a minute |
 | A signature that doesn't fit, or a known device with other keys (`wrong`) | Nothing. The call ends and says why |
 
 Two rules hold it together:
@@ -107,6 +115,8 @@ On a computer slowed down six times, with both cameras on, the page was busy for
 - `callLock/protocol.test.ts`: what exactly stands under each signature and each lock. Whoever changes one of these texts locks out the apps that are out there, so that needs a new name in it (`-v2`) and both for a while.
 - `callLock/callLock.test.ts`: two devices and a server between them that loses, changes, repeats, swaps and makes up messages.
 - `callLocks.test.ts`: the same through the real code that rings, answers, moves and ends a call.
+- `callAnswerUnderWay.test.ts`: whoever answers waits for the lock, the microphone and the server. A ring that is over in any of these moments is not answered any more.
 - `callLockLate.test.ts`: the file with the lock gets lost on the way.
-- `scripts/call-lock-browser-smoke.mjs`: two real browsers. Every message between them and the server goes through the check.
+- `opusRoundTrip.test.ts`, `an app that knows nothing of a lock is silent …`: locked pieces in the real decoder of an older app.
+- `scripts/call-lock-browser-smoke.mjs`: two real browsers. Every message between them and the server goes through the check. With `WABI_CALL_TEST_OLD_APP` it puts a copy of the app from before the lock on the other side.
 - `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`.

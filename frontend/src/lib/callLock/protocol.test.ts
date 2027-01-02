@@ -44,8 +44,10 @@ describe('what a device says about itself and hands over', () => {
 
 	test('a description of a connection', async () => {
 		const { end } = await person('user-1', 'a'), description = { type: 'offer', sdp: 'v=0', more: { b: 1, a: [2, { d: 3, c: null }] } };
-		expect(descriptionText(SESSION, end, 'call-offer', description, true)).toBe(JSON.stringify(['wabi-call-sdp-v1', SESSION, 'user-1', 'a', end.hello.call, 'call-offer', true,
-			[['more', [['a', [2, [['c', null], ['d', 3]]]], ['b', 1]]], ['sdp', 'v=0'], ['type', 'offer']]]));
+		for (const [to, named] of [['the pair it is for', 'the pair it is for'], [undefined, '']] as const) {
+			expect(descriptionText(SESSION, end, to, 'call-offer', description, true)).toBe(JSON.stringify(['wabi-call-sdp-v1', SESSION, 'user-1', 'a', end.hello.call, named, 'call-offer', true,
+				[['more', [['a', [2, [['c', null], ['d', 3]]]], ['b', 1]]], ['sdp', 'v=0'], ['type', 'offer']]]));
+		}
 	});
 });
 

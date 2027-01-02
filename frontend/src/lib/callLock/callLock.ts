@@ -7,10 +7,10 @@
  *  - From device to device the connection locks by itself. Here it is tied to the two people: each signs for its own end.
  *
  * It is locked, or it is not, and it always says which. What this device sends is locked from the first moment, also while nobody
- * knows yet whether the other app can open it: an older one hears nothing of it, and no noise. Only when it is clear that the other
- * app or device has no lock does the call open, and the sign changes before the first open piece goes out. Once the other side has
- * shown that it can lock, this call never opens any more; an open one may still be locked. Where calls with this person were
- * locked before, nothing goes out in the open until the person here has said so.
+ * knows yet whether the other app can open it: an older one plays and shows nothing of it (callPieces.ts). Only when it is clear
+ * that the other app or device has no lock does the call open, and the sign changes before the first open piece goes out. Once the
+ * other side has shown that it can lock, this call never opens any more; an open one may still be locked. Where calls with this
+ * person were locked before, only that they are here goes out in the open until the person has said so.
  *
  * What it cannot do is in docs/ENCRYPTION_STATUS.md.
  */
@@ -29,7 +29,7 @@ import { stableUserPrefix } from '../pictureStreams';
  * new-device  this person wants to be asked before a device counts that was never seen before
  * locked
  * open        it is not locked, and `why` says why
- * ask         it would be open, and calls with this person were locked before: nothing goes out until somebody says so
+ * ask         it would be open, and calls with this person were locked before: until somebody says so, only that they are here goes out
  * wrong       it is not who it says it is. The call has to end
  */
 export type LockState = 'asking' | 'waiting' | 'missing' | 'new-device' | 'locked' | 'open' | 'ask' | 'wrong';
@@ -88,6 +88,8 @@ async function ownKey(number: number): Promise<OwnKey> {
 export class CallLock {
 	private records = false;
 	private theyRecord = false;
+	/** This server passes on what each says with the ring, so the answer told them which pair is this one's. */
+	private cards = false;
 	private readonly start: Promise<Mine | null>;
 	private sending: Promise<OwnKey | null>;
 	private made = 0;
@@ -216,6 +218,7 @@ export class CallLock {
 	 *  nobody knows. Done when it has been looked at. */
 	async met(card: string | null | undefined): Promise<void> {
 		if (card === undefined) return;
+		this.cards = true;
 		if (card === null) return this.opens('older-app');
 		let words: unknown;
 		try { words = JSON.parse(card); } catch { return; }
@@ -243,10 +246,12 @@ export class CallLock {
 	}
 
 	/** What may go out of this: the piece under lock, as it is, or nothing. That this side hangs up goes out as it is: the server
-	 *  hears that anyway, and locking would take until after the call. */
+	 *  hears that anyway, and locking would take until after the call. While the person is asked, the other app hears that they are
+	 *  here and nothing else, or it would think that they are gone. */
 	outgoing(piece: Piece): Piece | Promise<Piece | null> | null {
 		if (this.openly || piece.here === 'gone') return piece;
-		return this.wrong || this.why ? null : this.sealed(piece);
+		if (!this.wrong && !this.why) return this.sealed(piece);
+		return this.wrong || !piece.here ? null : { sessionId: this.session, kind: 'video', seq: 0, payload: '', ended: true, here: piece.here };
 	}
 
 	private async sealed(piece: Piece): Promise<Piece | null> {
@@ -368,18 +373,21 @@ export class CallLock {
 		this.toldAt = this.now();
 		const { wire } = this, mine = await this.start;
 		if (!wire || this.readyAt === null) return;
-		const words: KeyWords = mine ? { ...(!this.theirs?.keys.size && { hello: mine.end.hello }), ...await this.handing(mine) } : { none: 1 };
-		if (this.wire === wire && Object.keys(words).length) wire.say(words);
+		// With the hello each time: they can have met another one since, and then this key would not fit to that.
+		const words: KeyWords = mine ? { hello: mine.end.hello, ...await this.handing(mine) } : { none: 1 };
+		if (this.wire === wire) wire.say(words);
 	}
 
 	/** The key for what this device sends, for theirs. */
 	private async handing(mine: Mine): Promise<KeyWords> {
 		const { theirs } = this, sending = await this.sending;
 		if (!theirs?.accepted || !sending) return {};
-		if (this.handed?.to !== theirs || this.handed.keys.kid !== sending.key.kid) {
-			this.handed = { to: theirs, keys: await handOver(this.session, mine.end, [theirs.end], sending.key.kid, sending.secret, mine.identity) };
-		}
-		return { keys: this.handed.keys };
+		if (this.handed?.to === theirs && this.handed.keys.kid === sending.key.kid) return { keys: this.handed.keys };
+		const keys = await handOver(this.session, mine.end, [theirs.end], sending.key.kid, sending.secret, mine.identity);
+		// Another device has taken its place meanwhile: then this key is for that one, and nobody else gets it.
+		if (this.theirs !== theirs) return {};
+		this.handed = { to: theirs, keys };
+		return { keys };
 	}
 
 	// ---------------------------------------------------------------------------
@@ -389,8 +397,9 @@ export class CallLock {
 	/** A description of this end of the connection, signed. An older app passes over the signature. `what`: the message it goes in. */
 	async signed<Description extends object>(what: string, description: Description): Promise<Description> {
 		const mine = await this.start, { records } = this, plain: Description = JSON.parse(JSON.stringify(description)); // as the other end gets it
+		await this.work; // what they have said until now says for whom this is
 		if (!mine) return { ...plain, lock: { none: 1 } };
-		const sig = await mine.identity.sign(descriptionText(this.session, mine.end, what, plain, records));
+		const sig = await mine.identity.sign(descriptionText(this.session, mine.end, this.theirs?.end.hello.call, what, plain, records));
 		return { ...plain, lock: { hello: mine.end.hello, ...(records && { records: 1 }), sig } };
 	}
 
@@ -410,8 +419,10 @@ export class CallLock {
 		}
 		// Another device of theirs, or somebody who puts himself in between.
 		if (words.hello && words.hello.call !== theirs.end.hello.call) return false;
-		const text = descriptionText(this.session, theirs.end, what, plain, Boolean(records));
-		if (!mine || typeof sig !== 'string' || !await mine.identity.verify(theirs.end.hello.sign, text, sig)) {
+		const names = async (pair?: string) => typeof sig === 'string' &&
+			await mine!.identity.verify(theirs.end.hello.sign, descriptionText(this.session, theirs.end, pair, what, plain, Boolean(records)), sig);
+		// Only the first offer over a server that leaves the cards out comes from somebody who has heard nothing of this device yet.
+		if (!mine || !(await names(mine.end.hello.call) || (this.part === 'called' && !this.cards && await names()))) {
 			this.breaks('signature');
 			return false;
 		}

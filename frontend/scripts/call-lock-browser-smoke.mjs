@@ -3,13 +3,14 @@
 // through this check: so it sees what stands on the line, and can lose or change something there.
 //   node scripts/call-lock-browser-smoke.mjs
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures of what the screens say.
+// WABI_CALL_TEST_OLD_APP=<frontend folder of a copy from before the lock> puts that app on the other side, for steps of their own.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
-const walk = callWalk(lab, 'locked'), { step, person, state, reconnects, end } = walk;
+const walk = callWalk(lab, 'locked'), { person, state, reconnects, end } = walk;
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
 const DESKTOP = { width: 1280, height: 800 }, PHONE = { width: 390, height: 844 };
 const MEDIA = 'wabidb-media';
@@ -54,6 +55,10 @@ function nothingReadable(...people) {
 	}
 }
 
+/** In the open went out that they are here, or hang up, and no more. */
+const onlyHere = (one) => assert.deepEqual(pieces(one).filter(({ lock, here, payload, kind, seq, ended, sessionId, ...more }) => !lock && here !== 'gone' && (!here || payload || Object.keys(more).length)), [],
+	`${one.name}: something went out in the open`);
+
 /** What the call says about its lock: on the inside, and on the screen. */
 const lockOf = (one) => one.page.evaluate(async () => {
 	let views;
@@ -75,6 +80,8 @@ const route = (mode, ...people) => Promise.all(people.map(({ page }) => page.eva
 const press = (one, label) => one.page.locator('.call-lock-line').getByRole('button', { name: label }).click();
 /** From now on the line of these people gives on what this makes of it. */
 const onTheWay = (change, ...people) => { for (const { wire } of people) wire.back = change; };
+/** Each step begins with lines that change nothing, also after one that failed half way. */
+const step = (what, act) => walk.step(what, () => { onTheWay(null, ...walk.everybody.filter(({ wire }) => wire)); return act(); });
 const calls = async (one, other, video = true) => {
 	for (const { wire } of [one, other]) if (wire) wire.said.length = 0;
 	await one.ring(other, video);
@@ -206,7 +213,7 @@ try {
 		await picture(ann, 'asks');
 		await ann.press('dismissChannelCallPanel');
 		await picture(ann, 'asks-small');
-		for (const one of [ann, bob]) assert.deepEqual(pieces(one).filter(({ lock, here }) => !lock && here !== 'gone'), [], `${one.name}: something went out in the open`);
+		for (const one of [ann, bob]) onlyHere(one);
 		await ann.press('openChannelCallPanel');
 		for (const one of [ann, bob]) await press(one, 'Talk anyway');
 		for (const one of [ann, bob]) await shows(one, { state: 'open' }, OPEN, 'after they said so');
@@ -258,5 +265,47 @@ try {
 		assert.ok(pieces(ann).some(readable), 'in the open a picture can be read on the line: so this check would see one');
 		await over(ann, cid);
 	});
+	if (process.env.WABI_CALL_TEST_OLD_APP) {
+		const old = await person('lock_old', { old: true });
+		/** What that app has made of what came: voices, pictures, and faults. */
+		const made = () => old.page.evaluate(() => {
+			const { relays: [relay] = [], video } = window.__wabiCallDiagnostics?.() ?? {};
+			return relay ? { came: relay.recvEnvelopes, voices: relay.decodeOk, pictures: video?.receiver.framesDecoded ?? 0, faults: relay.decodeFail } : { came: 0 };
+		});
+		for (const [caller, called] of [[ann, old], [old, ann]]) {
+			await step(`an app from before the lock, which ${called === old ? 'is called' : 'calls'}, and a server that says nothing of it: until that is clear it hears and shows nothing, then both hear and see each other`, async () => {
+				let clear = false;
+				onTheWay((event, data) => (event === MEDIA && !clear ? null : CARDS.includes(event) ? withoutCard(data) : undefined), ann);
+				old.console.length = 0;
+				await calls(caller, called);
+				await until('enough has come there under lock', async () => { const { came } = await made(); return came > ENOUGH || came; });
+				assert.equal((await lockOf(ann)).state, 'asking');
+				const { came, ...rest } = await made();
+				assert.deepEqual(rest, { voices: 0, pictures: 0, faults: 0 }, `of ${came} pieces under lock`);
+				assert.deepEqual(old.console.filter((line) => /^(pageerror|error)/.test(line) && !line.includes('Failed to load resource')), []);
+				clear = true;
+				await shows(ann, { state: 'open', why: 'older-app' }, /Wabi is older/, 'that app has said something');
+				await hear('in the open', ann, old);
+				await old.sees(ann, { camera: 'moving' }, 'in the open'); await ann.sees(old, { camera: 'moving' }, 'in the open');
+				const then = await made();
+				assert.ok(then.voices && then.pictures, `it counts what it plays: ${JSON.stringify(then)}`);
+				await over(ann, old);
+			});
+		}
+		await step('an app from before the lock, where calls were locked before: it stays in the call as long as the person here is asked', async () => {
+			await ann.page.evaluate(async (user) => {
+				const { keyOfAccount } = await import('/src/lib/authSession.ts');
+				localStorage.setItem(keyOfAccount('wabi.calls.locked'), JSON.stringify([user]));
+			}, old.stable);
+			await calls(ann, old);
+			await shows(ann, { state: 'ask', why: 'older-app' }, /Talk anyway/, 'no lock on the other side');
+			await ann.page.waitForTimeout(80_000); // it hangs up after a minute in which nothing comes
+			assert.equal((await old.state()).inCall, true, 'the older app has hung up');
+			onlyHere(ann);
+			await press(ann, 'Talk anyway');
+			await hear('after she said so', ann, old);
+			await over(ann, old);
+		});
+	}
 } finally { await lab.stop(); }
 end();

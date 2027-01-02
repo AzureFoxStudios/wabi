@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { fromBase64, toBase64 } from './callLock/bytes';
+import { sealPiece } from './callLock/callPieces';
+import { frameKey } from './callLock/sframe';
 import { A_HEAD, DECODER_GOES_ON, headerFirst, numberByKind } from './oggPages';
 import { VOICE_SHAPES, type VoiceShape } from './relayAudioCapture';
 
 /** Execute the shipped worker glue AND real libopus WASM with a minimal
  * worker host. This tests codecs, not physical devices, CSP or audibility. */
-async function codec(kind: 'encoder' | 'decoder') {
+async function codec(kind: 'encoder' | 'decoder', behind = kind === 'decoder' ? DECODER_GOES_ON : '') {
 	const outputs: any[] = [];
 	const root = new URL('../../node_modules/opus-recorder/dist/', import.meta.url);
 	const scope: any = {
@@ -17,7 +20,7 @@ async function codec(kind: 'encoder' | 'decoder') {
 	scope.self = scope;
 	// Declare Module in the script, matching the production blob prelude.
 	// Bun's VM var binding does not preserve an injected Module property.
-	runInNewContext(`var Module={wasmBinary:wasmBytes};\n${readFileSync(new URL(`${kind}Worker.min.js`, root), 'utf8')}\n${kind === 'decoder' ? DECODER_GOES_ON : ''}`, scope);
+	runInNewContext(`var Module={wasmBinary:wasmBytes};\n${readFileSync(new URL(`${kind}Worker.min.js`, root), 'utf8')}\n${behind}`, scope);
 	await scope.Module.mainReady;
 	return { scope, outputs, send: async (data: any) => {
 		scope.onmessage({ data });
@@ -149,6 +152,27 @@ test('a page that is no sound is silent, and the decoder goes on with the next o
 	// Everything but the broken one and the first two, which have the numbers of a header.
 	expect(pcm.length / 1920).toBeWithin(sound - 4, sound - 2);
 	expect(Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length)).toBeWithin(0.25, 0.3);
+});
+
+test('an app that knows nothing of a lock is silent while a voice is locked, and plays it from the moment it comes in the open', async () => {
+	const encoder = await codec('encoder');
+	await encoder.send({ command: 'init', encoderSampleRate: 48000, originalSampleRate: 48000, numberOfChannels: 1, encoderFrameSize: 20, maxFramesPerPage: 2 });
+	await encoder.send({ command: 'getHeaderPages' });
+	for (let frame = 0; frame <= 100; frame++) await encoder.send({ command: 'encode', buffers: [Float32Array.from({ length: 960 }, (_, i) => 0.4 * Math.sin(2 * Math.PI * 440 * (frame * 960 + i) / 48000))] });
+	const pages = encoder.outputs.filter((m) => m.message === 'page').map((m) => m.page as Uint8Array);
+	const sending = { key: await frameKey(crypto.getRandomValues(new Uint8Array(32)), 0, 'encrypt'), next: 0 }, sender = { session: 'dm:user-1:user-2', user: 'user-1', device: 'a' };
+	const locked = await Promise.all(pages.map(async (page, seq) => fromBase64((await sealPiece({ sessionId: sender.session, kind: 'audio', seq, payload: toBase64(page) }, sender, sending)).payload!)!));
+	// Until January 2027 a voice without a head got no decoder at all. Since then it gets one that begins with a head of ours.
+	for (const [behind, before] of [['', []], [DECODER_GOES_ON, [A_HEAD]]] as const) {
+		const decoder = await codec('decoder', behind), sound = () => decoder.outputs.filter(Array.isArray).flatMap((channels) => [...channels[0]] as number[]);
+		await decoder.send({ command: 'init', decoderSampleRate: 48000, outputBufferSampleRate: 48000, bufferLength: 960 });
+		for (const piece of [...before, ...locked]) await decoder.send({ command: 'decode', pages: piece });
+		expect(sound()).toEqual([]);
+		for (const page of pages) await decoder.send({ command: 'decode', pages: page });
+		const heard = sound();
+		expect(heard.length / 48000).toBeWithin(1.9, 2.1);
+		expect(Math.sqrt(heard.reduce((sum, sample) => sum + sample * sample, 0) / heard.length)).toBeWithin(0.25, 0.3); // a sine of 0.4
+	}
 });
 
 test('a thin voice takes much less room, and the same decoder goes on with it in the middle of a word', async () => {

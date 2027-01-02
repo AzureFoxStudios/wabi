@@ -8,8 +8,9 @@
  *   a piece     { sessionId, kind, source, seq, payload: <the locked piece>, lock: 1 }
  *   only words  { sessionId, kind: 'video', seq: 0, payload: '', ended: true, lock: '<the locked words>' }
  *
- * An app from before the lock takes the first for a sound without a beginning or a picture that never gets full, and passes over
- * the second: it hears nothing, and no noise. So whoever sends to such an app has to send in the open, and say so (callLock.ts).
+ * An app from before the lock finds no sound in the first, and takes it for the change of a picture that it never got. It passes
+ * over the second. So it plays and shows nothing of them, and whoever sends to such an app has to send in the open, and say so
+ * (callLock.ts).
  *
  * Inside: one byte that says what follows and whether this device records the call, when it was sent (4 bytes), the words (2 bytes
  * for their length, then JSON), the rest. That they record stands in every piece, so nobody on the way can keep it from the others.
@@ -130,6 +131,8 @@ export class Arriving {
 	/** How each sound began: for a key that comes later, and for a relay that takes the place of this one. */
 	private readonly unread = new Map<string, Waiting[]>();
 	private readonly begun = new Map<string, Piece[]>();
+	/** How their voice and the sound of their screen began last. */
+	private readonly latest = new Map<string | undefined, FrameHeader>();
 
 	/** `sender` is asked only once there is a key: until then nobody may know which device it is. `recording`: what each piece says
 	 *  about that. */
@@ -181,20 +184,24 @@ export class Arriving {
 
 	private passOn(): void {
 		while (this.line.length) {
-			const first = this.line[0], { clear } = first;
+			const first = this.line[0], { clear, header } = first;
 			if (!first.done && (first.begun || this.now() < first.until)) return;
 			this.line.shift();
 			if (!first.done) this.giveUp(first);
+			if (!clear) continue;
+			const { piece, records } = clear, begins = isBeginning(piece), last = this.latest.get(piece.source);
 			// Of two that are the same the one that came first is heard, whichever was opened sooner.
-			else if (clear?.key.takes(first.header.counter)) {
-				const { piece, records } = clear;
-				if (isBeginning(piece)) {
-					const sound = soundOf(piece), before = piece.seq ? this.begun.get(sound) ?? [] : [];
-					remember(this.begun, sound, [...before.slice(0, 1), piece]);
-				}
-				this.recording(records);
-				this.pass(piece);
+			const counts = clear.key.takes(header.counter);
+			// Long after all the others can come how a sound began: the server says that once more to whoever had left the sound out.
+			const late = begins && (!last || header.kid > last.kid || (header.kid === last.kid && header.counter > last.counter));
+			if (!counts && !late) continue;
+			if (begins) {
+				if (late) this.latest.set(piece.source, header);
+				const sound = soundOf(piece), before = piece.seq ? this.begun.get(sound) ?? [] : [];
+				remember(this.begun, sound, [...before.slice(0, 1), piece]);
 			}
+			if (counts) this.recording(records); // what stood in the late one is not how it is now
+			this.pass(piece);
 		}
 	}
 

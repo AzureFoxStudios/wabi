@@ -10,7 +10,7 @@ import { LockedWire } from './callLock/lockedWire';
 const { SocketManager } = await import('./socketConnectionCore');
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
-const { answerLock } = await import('./callLocks');
+const { answerLock, lockFor, takesFrom } = await import('./callLocks');
 const { WabidbVideoLane } = await import('./wabidbVideoLane');
 const { callLockViews, callOfflineNotice, incomingCall, outgoingCall } = await import('./callingStateStores');
 const { applyRemoteRecordingPresence, directCallRecordingParticipants, recordsHere } = await import('./callRecordingPresence');
@@ -332,6 +332,39 @@ describe('a call of two from device to device', () => {
 		await calling.handleCallAnswer(SAM, { ...await sam.lock.signed('call-answer-sdp', { type: 'answer', sdp: 'theirs' } as const), sdp });
 		await quiet();
 		if (good) expect([used(sdp), view()]).toEqual([true, { state: 'locked' }]); else ended(socket, sdp);
+	});
+
+	test('what still comes of a call that is over is not taken, and leaves the lock of the next one alone', async () => {
+		const { socket, sam } = await connected();
+		const [offer, answer] = await Promise.all([sam.lock.signed('call-offer', { type: 'offer', sdp: 'late', keepsConnection: true } as const), sam.lock.signed('call-answer-sdp', { type: 'answer', sdp: 'late' } as const)]);
+		calling.endCall(socket as never);
+		await calling.startCall(socket as never, 'user-3', false, { displayName: 'Tom' });
+		const next = lockFor('user-3');
+		expect([await takesFrom(SAM, 'call-offer', offer), await takesFrom(SAM, 'call-answer-sdp', answer)]).toEqual([false, false]);
+		expect(() => lockFor(SAM)).toThrow('over');
+		await calling.handleCallOffer(socket as never, SAM, 'Sam', offer);
+		await calling.handleCallAnswer(SAM, answer);
+		await quiet();
+		expect([used('late'), lockFor('user-3') === next]).toEqual([false, true]);
+	});
+
+	test('a call that ends while its offer is still being made: nothing of it goes out, and the next one keeps its lock', async () => {
+		const made = Promise.withResolvers<void>(), slow = spyOn(FixturePeer.prototype, 'createOffer').mockImplementation(async () => { await made.promise; return { type: 'offer', sdp: 'mine' }; });
+		try {
+			const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
+			await calling.startCall(socket as never, SAM, false, { displayName: 'Sam' });
+			calling.beginEstablishedDirectCall();
+			const offers = calling.createCallOffer(socket as never, SAM, 'Sam', { plan: DIRECT, lock: await sam.lock.card() }).catch((error) => error.name);
+			await quiet();
+			expect(slow).toHaveBeenCalled();
+			calling.endCall(socket as never);
+			await calling.startCall(socket as never, 'user-3', false, { displayName: 'Tom' });
+			const next = lockFor('user-3');
+			made.resolve();
+			expect(await offers).toBe('AbortError');
+			await quiet();
+			expect([socket.all('call-offer'), lockFor('user-3') === next]).toEqual([[], true]);
+		} finally { slow.mockRestore(); }
 	});
 
 	test('a description that was changed on the way is not used, and the call ends', async () => {
