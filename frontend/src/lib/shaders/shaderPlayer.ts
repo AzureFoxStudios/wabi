@@ -483,7 +483,7 @@ export class ShaderPlayer {
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.taken('the card gave up');
 			// A page that stood still itself has to look a few times before it knows.
-			if (state === gl.TIMEOUT_EXPIRED) this.missed = performance.now();
+			if (state === gl.TIMEOUT_EXPIRED && !document.hidden) this.missed = performance.now();
 			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP * patience() && ++this.late > 20 ? this.heavy(`a frame did not come back for ${Math.round(took)} ms`) : this.wait();
 			this.late = 0;
 			gl.deleteSync(this.fence);

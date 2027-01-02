@@ -117,11 +117,11 @@
 	async function resume() {
 		waits = false;
 		const { onePlays } = await import('$lib/shaders/play');
-		if (!gone && stage === 'off' && !onePlays()) void start(false, moving);
+		if (!gone && stage === 'off' && !onePlays()) void start(false, moving, true);
 	}
 
 	/** The first press. Where less motion is wanted it shows a still picture, and the next press moves it. */
-	async function start(quiet = false, moves = !calm()) {
+	async function start(quiet = false, moves = !calm(), yields = false) {
 		if (stage === 'coming' || stage === 'on') return;
 		stage = 'coming';
 		waits = false;
@@ -160,7 +160,7 @@
 			if (accent && /^rgb/.test(getComputedStyle(canvas).color)) one.setAccent(accent.map((part) => part / 255));
 			one.set($state.snapshot(values));
 			for (const [place, which] of wantedPictures(chosen)) await hang(one, place, which, chosen);
-			if (late()) return one.stop();
+			if (late() || (yields && play.onePlays())) return one.stop();
 			shape = one.shape;
 			moving = moves;
 			await one.begin(moving);
