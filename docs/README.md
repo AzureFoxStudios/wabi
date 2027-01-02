@@ -17,7 +17,7 @@ The product is deliberately **not a federated network**: one client may know man
 | Contributing code | [architecture/overview.md](architecture/overview.md), then `../AGENTS.md` |
 | Running it while you work on it | [local-dev.md](local-dev.md) |
 | Working on WabiDB | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
-| Wondering why Wabi exists | [VISION.md](VISION.md) |
+| Wondering why Wabi exists | [VISION.md](VISION.md), then [DESIGN_DIRECTION.md](DESIGN_DIRECTION.md) for ideas, most of them not built yet |
 
 **Status vocabulary:** `Available` means integrated with a real runtime path; `Optional` needs explicit configuration/helper software; `Experimental` is not a production guarantee; `Planned` is design/branch work only. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 

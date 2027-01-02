@@ -12,7 +12,8 @@
 		<meta name="theme-color" content="#101315" data-wabi-theme-color />
 		<!-- One more when the server changes so that versions already on people's devices no longer work with it (static/sw.js). -->
 		<meta name="wabi-breaks-older" content="1" />
-		<meta name="description" content="Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review." />
+		<meta name="description" content="A free chat app with calls, boards and galleries. It lives on a computer one of you runs, with no company in between." />
+		<!-- wabi-link-preview -->
 		<title data-wabi-brand-title>Wabi</title>
 		<script>
 			// What the app counts on, and some browsers leave out. First of all scripts.
@@ -367,6 +368,11 @@
 				width: 64px;
 				height: 64px;
 				object-fit: contain;
+			}
+			/* Plain black or white ink, turned where it would vanish. */
+			html:not([data-boot-mode='light']) .wabi-boot-shell__logo[data-ink='black'],
+			html[data-boot-mode='light'] .wabi-boot-shell__logo[data-ink='white'] {
+				filter: invert(1);
 			}
 
 			.wabi-boot-shell__mono {
@@ -1076,9 +1082,35 @@
 					shell.dataset.bootMark = mark;
 				};
 
+				// The rule of inkOf in lib/actions/inkLogo.ts (its test compares the two), before the app is there.
+				const inkOf = (pixels) => {
+					let seen = 0, empty = 0, black = 0, white = 0;
+					for (let at = 0; at < pixels.length; at += 4) {
+						if (pixels[at + 3] < 32) { empty++; continue; }
+						if (pixels[at + 3] < 128) continue;
+						seen++;
+						const high = Math.max(pixels[at], pixels[at + 1], pixels[at + 2]);
+						const low = Math.min(pixels[at], pixels[at + 1], pixels[at + 2]);
+						if (high < 48) black++;
+						else if (low > 216) white++;
+					}
+					if (empty < (pixels.length / 4) * 0.1 || seen < 8) return '';
+					return black > seen * 0.97 ? 'black' : white > seen * 0.97 ? 'white' : '';
+				};
+
 				const setLogoState = (state) => {
 					const shell = getShell();
 					if (!shell) return;
+					if (state === 'loaded') {
+						const logo = getLogo();
+						delete logo.dataset.ink;
+						try {
+							const draw = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }).getContext('2d');
+							draw.drawImage(logo, 0, 0, 32, 32);
+							const ink = inkOf(draw.getImageData(0, 0, 32, 32).data);
+							if (ink) logo.dataset.ink = ink;
+						} catch { /* A picture of another server can't be read: it stays as it is. */ }
+					}
 					shell.dataset.bootLogo = state;
 					updateMark();
 				};

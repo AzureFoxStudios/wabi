@@ -8,6 +8,7 @@ const later = 'Later: a thing without a menu yet.';
 
 export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/AdminCenterStage.svelte: sections', why: goes },
+	{ where: 'lib/components/CallControls.svelte: cameras', why: 'Rows of an open menu: a camera to pick.' },
 	{ where: 'lib/components/CallControls.svelte: devices.audioin', why: 'Rows of an open menu: a microphone to pick.' },
 	{ where: 'lib/components/CallControls.svelte: devices.audioout', why: 'Rows of an open menu: a speaker to pick.' },
 	{ where: 'lib/components/CreateDMModal.svelte: filteredUsers', why: 'Picks who a new chat is with; the person has their menu in the list of people.' },
@@ -51,6 +52,6 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
 	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
-	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer, only to read: opening it is all there is to do.' },
+	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer: opening it is all there is to do in the list, writing happens in the chat.' },
 	{ where: 'routes/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
 ];

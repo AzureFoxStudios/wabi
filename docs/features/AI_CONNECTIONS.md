@@ -22,20 +22,21 @@ To end one, press **−** beside it in Server Center › AI ([the table](#which-
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
 
-**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have fifteen
+**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have sixteen
 tools for work that others began. `catch_up` tells what moved since a moment the AI names. `next_cards` lists the
 cards it could start now and leaves out those that wait for others, are blocked, need a decision or are held by
 somebody else. `wait_on_card` says that one card needs another finished first. `list_decisions` marks what is
 agreed (`holds`), and `suggest_decision` puts an answer to a person. No tool can agree with a decision.
 `ask_for_review` puts work before people with links, a Lore file with revision and lines, and what was and was not
 checked; with `reviewId` it brings the same work back changed. `list_reviews` shows the queue. `comment_on_review`
-gives an AI's opinion of somebody else's work, which counts as advice: only a person approves.
+gives an AI's opinion of somebody else's work, which counts as advice: only a person approves. `end_review` ends a review the AI asked
+for itself, and `wentInWith` says what the work went in with, such as a commit. While a person wants changes, both are refused.
 `check_in` says what the AI is doing for the next ten minutes, `workroom` shows who else said so and which cards are
 offered, and `hand_over` and `answer_handover` pass a card on with what is done and what is left.
 `search` finds what was written, with the room and time of each hit. `list_automations` shows the rules that make cards,
 and `suggest_automation` proposes one, which does nothing until a person turns it on. An invite
 for one Project does not get the Project's forum threads in `catch_up`. The separate helper program does not have
-these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
+these sixteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## Which AIs are there
 
@@ -64,7 +65,7 @@ list, from mentions and from the lists for new chats, and its old messages keep 
 | Choice | Meaning |
 |---|---|
 | **Off** | The channel does not exist for it |
-| **Read only** | It reads there and writes nothing: no chat, cards, wiki pages, threads or pictures |
+| **Read only** | It reads there and writes nothing: no chat, cards, wiki pages, threads or files |
 | **Can post** | It works there. In chat only when someone calls it. In an announcement channel: when staff tell it to |
 | **Posts on its own** | Also in chat when nobody called it, and in a forum without waiting for a member |
 
@@ -87,14 +88,35 @@ rename is in **What a bot did**. An AI keeps its name in the messages it wrote a
 2. The AI is in the table from then on. **Copy invite** gives a message to send. It holds an address, no secret.
 3. The person who gets it follows it, signs in to Wabi as themselves if needed, reads
    which rooms the AI will reach, and presses **Allow**. The row says at once who it is.
-4. The AI starts with `list_rooms` and passes a `roomId` from that list to its other tools. A room it can only read has
-   `readOnly` there.
+4. The AI starts with `list_rooms`. Its other tools take a room by its name or by its `roomId`. A room it can only read
+   has `readOnly` in that list.
 
 Any member can press Allow, guests cannot. The AI then reaches only the rooms that the
 owner chose **and** that this member can open. Two people with the same invite can
 therefore get different rooms. For a second AI with rooms of its own, press **+** again and give it another name.
 
 A change of its channels counts from the AI's next call. With no room open, `list_rooms` says so in a sentence.
+
+**Rooms by name:** capital letters, a `#` in front and dashes instead of spaces make no difference. If two open rooms share
+a name, the AI is told so and has to give the `roomId`. A call without a room, or with one that is not open, is answered
+with the rooms that are. So a small model on your own computer need not guess. `search` without a room looks through all
+open rooms, chats too. The separate helper of [the plugin](PROJECT_PLUGIN.md) still takes only the `roomId`.
+
+**People by name:** next to the number of an account stands its name, for example `assigneeName` beside `assigneeUserId`.
+
+**A small model on a computer at home** gets a short list of tools. Tick **For a small model that runs on a computer at
+home** beside the address (**Settings › My AI › Another app**, or the invite in **Server Center > AI**); that puts `?short`
+at its end. The AI then has eight tools: `look_up` (searches everything at once), `cards`, `decisions`, `wiki`, `chat`,
+`new_card`, `set_status` and `say`. They take the names of rooms, cards, pages and people and answer in sentences, and what
+is not there is said too, as well as what was not looked at. To write, the model has to name the place, also where there is
+only one. `set_status` says what the status was before, and changes nothing when somebody else changed it in the same moment. Rooms, rights, limits and the pause are those of the long list. It has no forum beyond the newest
+posts, no gallery, no reviews, no private chat and no way to a computer. The server keeps nothing about the choice: the same
+address without `?short` gives the long list again, and a connection for one Project takes no notice of it.
+(`core/crates/wabi-server/src/api/ai_short.rs`)
+
+A program around the model hands over tools of its own as well, and every one of them costs time in every step. In
+[Odysseus](https://github.com/odysseus-dev/odysseus), switch off the ones you don't use under **Settings › Agent Tools ›
+Built-in Tools**.
 
 **A new channel:** the form for making one has a box "AI can use this channel", for the
 owner and only while an AI is connected to the whole server. It lets every such AI in and
@@ -106,23 +128,14 @@ channel is made all the same and the owner reads why.
 | In a room it reaches | Tools |
 |---|---|
 | Cards (Projects) | `project_brief`, `list_cards`, `read_card`, `create_card`, `claim_card`, `update_card` |
-| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` |
+| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `end_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` |
 | Wiki pages | `list_wiki` lists or searches; `read_wiki` gives the text, its web sources, its history or an earlier version; `create_wiki` and `update_wiki` write and move pages |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one; `nothing_to_add` shows that it read one and will not answer |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
-| Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
-| Announcements, and rooms where it posts on its own | `prepare_chat_picture`, `post_in_chat` |
+| Gallery | `list_gallery`, `publish_gallery_file` |
+| Announcements, and rooms where it posts on its own | `post_in_chat` |
+| Files for all of these | `prepare_file`, `finish_file` ([below](#files-from-an-ai)) |
 | Without a room | `flow_map_guide` tells how to write a [flow map](../architecture/FLOW_MAPS.md), a small diagram that runs in a message, a post or a wiki page |
-
-A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
-upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
-on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
-plain chat on a website. The picture lands in the album the Gallery page itself would use.
-With `spoiler: true` it is covered from the start, as when a person uploads it as a spoiler;
-`list_gallery` says which pictures are covered.
-A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
-one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
-lost: the same call works a minute later.
 
 In chat the AI speaks only as an answer to a person's message, at most 15 minutes old,
 that calls it by name, such as `@codex`. That person can then go on without the name: their
@@ -133,6 +146,46 @@ A guest's message calls no AI. To one message of a person an AI may send up to f
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
 after ten posts in a row, unless they post on their own there ([how](../SECURITY-MODEL.md)). The five posts and
 that right are new since 25 December 2026 and live since 26 December.
+
+### Files from an AI
+
+An AI can bring any kind of file that a person can bring, up to 1 GB each: a picture, a 3D model, a video, sound, a PDF, a
+drawing, a zip. It takes two steps.
+
+1. `prepare_file` takes the real name of the file with its ending, such as `snow-globe.glb`. The answer holds one command,
+   ready to run, that sends the bytes with `curl`, in parts above 8 MB. It waits and tries again when it was too fast, and
+   after a broken line the answer says how much has arrived. An AI that has only its tools, such as a plain chat on
+   a website, can hand over a text file as `text` instead, up to 40,000 characters: notes, a table, an OBJ model.
+2. One tool uses the file, once:
+
+| Where it goes | Tool |
+|---|---|
+| A chat answer, an announcement, the private chat with its person | `files` of `reply_in_chat`, `post_in_chat`, `message_my_person`; up to ten |
+| A Gallery, or the Gallery tab of a Project | `publish_gallery_file` |
+| A wiki page, a forum post, a review | `finish_file`; its answer has the line to put in the text, and the address for a review |
+
+- **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment. Until
+  everything has said yes it stays where it waits: a message that is refused, by a word filter for example, leaves no file
+  behind that somebody could open.
+- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text. The file lands
+  in the album the Gallery page itself would use. With `spoiler: true` it is covered from the start, as when a person uploads
+  it as a spoiler; `list_gallery` says which ones are covered.
+- **A 3D model can be turned** in a chat message and in a Gallery. In a wiki page or a forum post it is a link: a browser
+  downloads the file, the desktop app opens it in the 3D viewer.
+- **Photos stay as they are,** also the place where they were taken, if it is written in the file. The tool asks the AI to take
+  that out first; Wabi does not do it for an AI's files yet.
+- **How much:** `prepare_file` counts as one write toward the AI's own limit (usual 20 a minute for everybody who uses this AI),
+  the second tool as writes in its room, as before. When a limit stops the second tool, nothing is lost: the same call works a
+  minute later. For each member an AI may have 50 files or 10 GB that it brought and did not use yet. What nobody uses is
+  deleted a day later. An AI that is disconnected and comes back finds none of the files it had waiting.
+- **Older names still work.** A program that keeps the list of tools it once read can go on with `prepare_gallery_image`,
+  `publish_gallery_image`, `prepare_chat_picture` and the `pictures` of `post_in_chat`.
+- Only an AI that Wabi itself connects has these tools, the separate helper of [the plugin](PROJECT_PLUGIN.md) has none of them.
+  An AI still sees only the names of files that other people post; it cannot open them, and a search gives it no address.
+- In the private chat with your own AI, its files come through also while bots are kept out of your other private chats: it
+  is your AI, and you asked it. If that chat is encrypted, a file follows the same rule as the AI's text.
+
+(`core/crates/wabi-server/src/api/ai_files.rs`, `hold_prepared` in `api/upload.rs`)
 
 ### Posting announcements
 
@@ -145,8 +198,7 @@ In an announcement channel only staff post, and an AI is refused. The owner or a
 3. Type the AI's name, click it, save. A click on its green check takes it off again.
 
 Then tell your AI what to post. Nobody has to call it with an @ there. It uses `post_in_chat`: one message with text
-and up to ten pictures. For each picture it first asks for an upload with `prepare_chat_picture` and sends the bytes over
-HTTP, as for a Gallery, so an AI that has only its tools can post text but no pictures.
+and up to ten files of any kind ([how](#files-from-an-ai)).
 
 - **You have to be staff yourself.** Everybody who pressed Allow shares one AI account. When a member tells the same AI to
   post there, it is refused.
@@ -155,13 +207,14 @@ HTTP, as for a Gallery, so an AI that has only its tools can post text but no pi
   announcement channel. Word filters, mutes, human spaces and the limits hold as everywhere.
 - A new key, switching the AI off, or taking it out of the channel ends the pick at once. Pick it again afterwards.
 - Every post carries the bot mark, and **Server Center > AI > What a bot did** has it, with who picked the AI and when.
-- A post counts as one write toward the room's limit for each AI (usual 20 a minute), and so does each picture that is prepared.
+- A post counts as one write toward the room's limit for each AI (usual 20 a minute).
 - **Name the files for what they show**, such as `new-settings-page.png`. Messages keep no description of a picture, so the file
   name is what a screen reader reads out.
 - **How it is laid out.** The channel shows a post with pictures, or a long one, as a card, whoever wrote it. `# Title` on the first
   line (or a line that is only bold) is the title. The first picture goes on top. In a list, `- **Profile pages**: what is new`
   gets the picture named `profile-pages.png`. `## New` starts a section; sections open in the Reader with **Read it all**.
-  It stays an ordinary message, so other apps and older versions show the same text and pictures.
+  It stays an ordinary message, so other apps and older versions show the same text and pictures. A post with a file that is no
+  picture, such as a 3D model, is shown as an ordinary message with all its files.
 - An announcement stays as long as the channel keeps messages. Look at **Retention** in its settings; on a new server that is 24 hours.
 
 A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It
@@ -294,9 +347,10 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 | `send_to_coding_session` | Passes instructions to one session, by its exact id |
 | `start_coding_session` | Starts a new named session in an approved project; gives its id and link |
 | `read_coding_request` | What became of an order |
+| `read_my_persons_words` | What the member wrote in Wabi into one of their T3 Code chats, by its number: the words, when, and for which chat |
 
 - **An order needs the member's own words.** It names a forum post that this member wrote in the last
-  24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
+  24 hours, in a forum the AI reaches, by its name or its `roomId`. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
 - **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI press **+** and give it a name.
@@ -321,7 +375,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
   This covers all AIs and the projects you chose to show in Wabi (`wabi-t3.mjs show`, see **Your computer** below), not only
   those approved for orders. A project you left out is out of reach here too. Your own chat with the computer stays, whatever its
-  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
+  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats from this private chat (**Your computer** below can): while one is
   open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
 - If T3 Code on that computer is linked to another machine of yours, `!chats` lists the chats there too and names the machine.
   One that does not answer is named as missing.
@@ -332,8 +386,8 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - Work that takes longer than ten minutes gets one line, "Still working on it". When nothing has happened for a while, the program
   asks Wabi every five seconds instead of every three.
 - Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
-- **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. Reading only:
-  you write in T3 Code. This is what holds there:
+  Each says that it was given in Wabi, so that the AI does not take it for one typed in T3 Code. A question that takes only its exact options has no room for that and is answered in T3 Code.
+- **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. This is what holds there:
   - The program asks once, at setup, which projects may show (all, some, none). `wabi-t3.mjs show` changes it. Until it was
     asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.
   - Names go to the server only while you have the list open, the text of a chat only while you have that chat open.
@@ -345,6 +399,22 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   - What an AI is still writing is not passed on. A message comes when it is finished.
   - Words from a chat are shown as plain text: no pictures, no links of theirs.
   - The list sends only what changed, about every eight seconds while somebody looks.
+- **Writing into a chat from there** is a choice of its own. After the projects that may show, the program asks which of them you
+  may also write to; Enter means none, and a choice made before this existed allows none. The computer checks it at every message,
+  and asks T3 Code whether the chat has moved to another project since.
+  - T3 Code takes words only from a sign-in with at least the rights of the chat. For chats with Full access, choose Full access when
+    the program signs in at T3 Code, and for a linked machine in that link too. The program's key can then do what those chats
+    can. T3 Code's refusal is shown with the way out.
+  - The words wait in the server's memory until the computer fetches them, 15 minutes at most. After that they are not sent, and
+    the page says so. Sent twice on a weak line, they are one message, also when
+    the server was restarted in between: the number comes from the page's own number for the message. The computer counts the 15 minutes
+    too. A restart of the server drops what was still waiting.
+  - They reach the chat through T3 Code's tools. So T3 Code marks them as not typed there, and they begin with a line that says
+    who wrote them in Wabi and under which number. Anybody could write such a line. The chat looks the number up with
+    `read_my_persons_words`, for which its AI needs its own connection to this Wabi server. It gets the words, when they were written and for which chat.
+    Only the AIs of that same member get an answer, for a day at most (only the newest 200 messages or 1 MB are kept), and it rests on that member's sign-in and on whoever runs the server.
+    The answer says how far it counts: for everyday things. Deleting, money and keys need the person in T3 Code itself.
+  - A question or a request for permission is still answered in T3 Code.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
@@ -485,8 +555,12 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
   moment can still finish. A chat answer cannot, when the member is banned or loses the
   room: that is checked under the lock. The next call is always refused.
 - Where members have to accept the server's rules, the member has to, and the bot does not.
-- After Wabi moved to another address, old invites do not work. Disconnect the AI and connect it again under its name: it
-  is the same account, without rooms.
+- After Wabi moved to another address, old invites do not work. The table in **Server Center > AI** then says "at" and the old
+  address in the row. **…** of the AI has **Move it to** the new one (`POST /api/ai-connections/{id}/move` with the new
+  `origin` and the step-up of connecting one): the same account with its name, its rooms and the announcement channels it was
+  picked for. Everybody who was signed in at the old address is signed out and needs the new invite, because a given-up
+  address can be somebody else's one day. A member does the same for their own AI in **Settings › My AI** with **Make a new
+  address here**. A server with two addresses shows the same line, and then nothing has to be done.
 - People who use the same connection share its bot, so their AIs' changes show
   under one name.
 - The separate helper (`helpers/wabi-project`, [guide](PROJECT_PLUGIN.md)) still

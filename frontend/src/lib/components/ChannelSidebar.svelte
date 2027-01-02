@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
@@ -996,6 +997,7 @@
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
+			if (createdId) void showNew(createdId, parentId);
 			// Project channels land in the shared Project workspace.
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
@@ -1007,6 +1009,15 @@
 		} finally {
 			creatingChannel = false;
 		}
+	}
+	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
+	async function showNew(id: string, folderId: string | null) {
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
+		isTextSectionExpanded = true;
+		await tick();
+		const row = CSS.escape(id);
+		channelSectionEl?.querySelector(`[data-channel-id="${row}"], [data-folder-id="${row}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
@@ -1113,6 +1124,9 @@
 		const muted = state.muted.has(ch.id);
 		const items: MenuEntry[] = [];
 
+		if (isCategory && canCreateChannel) {
+			items.push({ id: 'new-channel-here', label: $_('chan_sidebar.new_channel_here'), icon: 'plus', onSelect: () => openCreateForm('text', ch.id) });
+		}
 		if (!isCategory) {
 			const ways: MenuEntry[] = [];
 			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
@@ -1222,15 +1236,13 @@
 		return items;
 	}
 
-	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons). */
-	function openCreateForm(type: CreateableChannelType) {
+	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons), or in a folder (its own + and menu). */
+	function openCreateForm(type: CreateableChannelType, folderId = 'none') {
 		if (type === 'lore' && !loreAvailable) return;
 		newChannelType = type;
 		createChannelError = '';
-		if (type === 'category') {
-			createFolderChoice = 'none';
-			createNewFolderName = '';
-		}
+		createFolderChoice = type === 'category' ? 'none' : folderId;
+		createNewFolderName = '';
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
@@ -1309,7 +1321,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}
@@ -1449,6 +1461,11 @@
 				<Tooltip text={item.channel.name} placement="right" describe={false}>{@render folderToggle()}</Tooltip>
 			{:else}
 				{@render folderToggle()}
+				{#if canCreateChannel}
+					<Tooltip text={$_('sidebar.new_channel')}>
+						<button class="w-ibtn category-add" type="button" aria-label={$_('chan_sidebar.new_channel_in', { values: { name: item.channel.name } })} on:click={() => openCreateForm('text', item.id)}><Icon name="plus" size={14} /></button>
+					</Tooltip>
+				{/if}
 			{/if}
 		</div>
 		{#if !collapsedCategories.has(item.id)}

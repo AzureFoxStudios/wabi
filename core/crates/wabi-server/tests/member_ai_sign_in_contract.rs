@@ -402,6 +402,10 @@ async fn two_apps_share_one_ai_and_end_apart() {
     assert_eq!(web.tool(&codex, "list_rooms", json!({})).await.unwrap_err(), "404");
     assert!(web.tool(&claude, "list_rooms", json!({})).await.is_ok());
     assert_eq!(list().await.1["connections"].as_array().unwrap().len(), 1);
+    // The owner moves the AIs of the server, and not a member's own.
+    let path = format!("/api/ai-connections/{}/move", claude.id);
+    assert_eq!(web.json(&path, &w.person(w.owner), Some(&stepup(&w, w.owner, 0)), json!({"origin": "https://new.example"})).await.0, 404);
+    assert!(web.tool(&claude, "list_rooms", json!({})).await.is_ok());
     // The server moved: the old address ends, the account and its key stay.
     let keys = std::fs::read(w.file("bots.json")).unwrap();
     let moved = json!({"botUserId": hers.id, "app": "claude", "origin": "https://new.example"});
@@ -721,6 +725,49 @@ async fn a_member_reads_the_chats_of_their_computer_and_nobody_else_does() {
     assert_eq!(look(&w, w.hana, json!({})).await.1["state"], "paused");
     assert_eq!(retire(&w, w.owner, &ai).await.1["computerRetired"], true);
     assert_eq!(look(&w, w.hana, json!({})).await.1, json!({"state": "none"}));
+}
+
+#[tokio::test]
+async fn words_from_wabi_reach_the_computer_and_only_the_members_ais_can_look_them_up() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let ai = approved(&w, w.hana, "hana-claude", &[]).await;
+    let claude = sign_in(&w, &web, w.hana, &ai, "claude").await;
+    let other = approved(&w, w.milo, "milo-claude", &[]).await;
+    let milos = sign_in(&w, &web, w.milo, &other, "claude").await;
+    let (program, _) = computer_in(&w, &web, w.hana).await;
+    let say = |token: String, key: &str, own: &str, text: &str| { let (w, body) = (&w, json!({"key": key, "own": own, "text": text})); async move { w.call(Method::POST, "/my-computer/say", &token, body).await } };
+    let hana = || w.person(w.hana);
+    let sync = |words: Value| { let mut all = with_chats(Value::Null, json!([])); all["words"] = words; web.tool(&program, "sync_computer", all) };
+
+    // A program from before this cannot write, and nothing is kept for it.
+    web.tool(&program, "sync_computer", with_chats(beans(), json!([]))).await.unwrap();
+    look(&w, w.hana, json!({"chat": {"key": "here|garden"}})).await;
+    assert_eq!(say(hana(), "here|garden", "one", "Go on").await.1, json!({"refused": "away"}));
+    assert_eq!(sync(json!({"may": []})).await.unwrap()["words"], json!([]));
+    assert_eq!(say(hana(), "here|garden", "one", "Go on").await.1, json!({"refused": "not_allowed"}));
+    sync(json!({"may": ["here|garden"]})).await.unwrap();
+    assert_eq!(look(&w, w.hana, json!({"chat": {"key": "here|garden"}})).await.1["chat"]["may"], true);
+
+    // Only the member says anything there: not their AI, nobody else.
+    assert_ne!(say(claude.tokens["access_token"].as_str().unwrap().into(), "here|garden", "one", "Go on").await.0, 200);
+    for stranger in [w.milo, w.owner] { assert_eq!(say(w.person(stranger), "here|garden", "one", "Go on").await.1, json!({"refused": "away"})); }
+    assert_eq!(say(hana(), "here|garden", "one", "  ").await.0, 400);
+    assert_eq!(say(hana(), "here|garden", "one", &"x".repeat(20_001)).await.0, 400);
+
+    let (_, said) = say(hana(), "here|garden", "one", " Go on ").await;
+    let number = said["number"].as_str().unwrap().to_owned();
+    assert_eq!(say(hana(), "here|garden", "one", "Go on").await.1, json!({"number": number, "stage": "waiting", "why": null}), "sent twice on a weak line");
+    let mut got = sync(json!({"may": ["here|garden"]})).await.unwrap();
+    assert!((0..60).contains(&got["words"][0].as_object_mut().unwrap().remove("age").unwrap().as_i64().unwrap()), "how old it is");
+    assert_eq!(got["words"], json!([{"number": number, "key": "here|garden", "by": w.state.wdb.get_user(w.hana).await.unwrap().unwrap().username, "text": "Go on"}]));
+    assert_eq!(sync(json!({"may": ["here|garden"], "outcomes": [{"number": number, "stage": "sent"}]})).await.unwrap()["words"], json!([]));
+
+    let found = web.tool(&claude, "read_my_persons_words", json!({"number": number})).await.unwrap();
+    assert_eq!((&found["text"], &found["writtenByPerson"], &found["writtenFor"]["title"]), (&json!("Go on"), &json!(true), &json!("Secret beans")));
+    assert!(found["howFarItCounts"].as_str().unwrap().contains("Deleting, money and keys"));
+    assert!(web.tool(&milos, "read_my_persons_words", json!({"number": number})).await.is_err());
+    assert!(web.tool(&claude, "read_my_persons_words", json!({"number": "1"})).await.is_err());
 }
 
 #[tokio::test]

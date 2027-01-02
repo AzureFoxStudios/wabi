@@ -14,6 +14,7 @@ use axum::{
     http::{header::CONTENT_LENGTH, StatusCode},
     response::{IntoResponse, Response},
 };
+use futures::StreamExt;
 use http_body_util::BodyExt;
 
 const MOST: usize = 32 * 1024 * 1024;
@@ -85,7 +86,7 @@ impl UnsentAnswers {
 }
 
 fn pieces(left: Arc<Left>) -> Body {
-    Body::from_stream(futures::stream::unfold(left, |left| async move {
+    let pieces = futures::stream::unfold(left, |left| async move {
         let piece = {
             let mut state = locked(&left);
             let State::Unsent(bytes, _) = &mut *state else {
@@ -101,7 +102,9 @@ fn pieces(left: Arc<Left>) -> Body {
             piece
         };
         Some((Ok(piece), left))
-    }))
+    });
+    // Packing (gzip) asks once more after the last piece. `unfold` alone panics then, and the line breaks.
+    Body::from_stream(pieces.fuse())
 }
 
 #[cfg(test)]

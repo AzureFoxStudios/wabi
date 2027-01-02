@@ -7,6 +7,7 @@
 	 */
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
+	import { madeElsewhere } from '$lib/aiConnections';
 	import { listReader, onAiListNews } from '$lib/aiListNews';
 	import { ago, aiState, disconnectAi, loadAis, type Ai, type AiList } from '$lib/aiList';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
@@ -17,6 +18,7 @@
 	import { askAndDecide } from '$lib/ownerAiDecision';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
+	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
 	import Icon from '../ui/Icon.svelte';
 	import AiConnectForm from './AiConnectForm.svelte';
 	import AiSettings from './AiSettings.svelte';
@@ -137,6 +139,12 @@
 		if (ai.keeper && ai.keeper.id === me) return $_(ai.computer ? 'ai_list.your_computer' : 'ai_list.yours');
 		return ai.keeper ? $_(ai.computer ? 'ai_list.computer_of' : 'ai_list.of_member', { values: { name: ai.keeper.name ?? $_('member_ai.gone', { values: { id: ai.keeper.id } }) } }) : $_('ai_list.member');
 	}
+	/** Where its apps are, when none of them uses the address the owner is at. */
+	function otherAddress(ai: Ai): string {
+		if (isCurrentTailcatProxy()) return '';
+		const made = ai.connections.map((connection) => madeElsewhere(connection.url, $activeServerUrl));
+		return made.every(Boolean) ? made[0]?.at ?? '' : '';
+	}
 	const readOnly = (ai: Ai) => (ai.readOnlyRooms === 0 ? '' : ai.readOnlyRooms === ai.rooms ? $_('ai_list.read_all') : $_('ai_list.read_some', { values: { count: ai.readOnlyRooms } }));
 	/** The owner lifts only their own pause, so the row says whose it is. */
 	const pausedBy = ({ keeper }: Ai) => (!keeper || keeper.id === me || !keeper.pausedByKeeper ? 'paused_you' : keeper.pausedByOwner ? 'paused_both' : 'paused_member');
@@ -170,9 +178,10 @@
 				{#each ais as ai (ai.id)}
 					{@const state = aiState(ai)}
 					{@const open = openId === ai.id}
+					{@const at = otherAddress(ai)}
 					<li>
 						<div class="row" class:quiet={state !== 'on'}>
-							<div class="name"><strong><i class="w-dot w-dot--{DOT[state]}" aria-hidden="true"></i><bdi>{ai.shown}</bdi></strong><small>{whose(ai)}</small></div>
+							<div class="name"><strong><i class="w-dot w-dot--{DOT[state]}" aria-hidden="true"></i><bdi>{ai.shown}</bdi></strong><small>{whose(ai)}{#if at}{' · '}{$_('ai_list.at', { values: { address: at } })}{/if}</small></div>
 							<div><span>{$_('ai_list.count', { values: { count: ai.rooms } })}</span>{#if readOnly(ai)}<small>{readOnly(ai)}</small>{/if}</div>
 							<div>
 								{#if state === 'waiting'}<span>{$_('ai_list.waiting')}</span>

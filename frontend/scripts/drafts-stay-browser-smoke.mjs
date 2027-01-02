@@ -104,9 +104,14 @@ try {
 	await page.locator('.board-lanes').getByText('Lay the floor').first().click();
 	await card.locator('#card-notes').fill('Start at the window');
 	await reload(page);
-	const now = await list(`tasks/${floor}`);
-	assert.equal((await api(`/projects/${room}/tasks/${floor}`, { token: hana.token, method: 'PUT', body: { expectedRevision: now.revision, title: 'Lay the oak floor', description: now.description, status: now.status, priority: now.priority } })).status, 200);
+	const rename = async (title) => {
+		const now = await list(`tasks/${floor}`);
+		assert.equal((await api(`/projects/${room}/tasks/${floor}`, { token: hana.token, method: 'PUT', body: { expectedRevision: now.revision, title, description: now.description, status: now.status, priority: now.priority } })).status, 200);
+	};
+	await rename('Lay the oak floor');
 	await project(page);
+	// The board can have read its cards just before that.
+	await page.locator('.board-lanes').getByText('Lay the oak floor').first().waitFor();
 	await waiting.getByRole('button', { name: 'Go on writing' }).click();
 	assert.equal(await card.locator('#card-title').inputValue(), 'Lay the oak floor');
 	assert.equal(await card.locator('#card-notes').inputValue(), 'Start at the window');
@@ -118,6 +123,44 @@ try {
 	await card.waitFor({ state: 'detached' });
 	await waiting.waitFor({ state: 'detached' });
 	ok('words on a card go onto the newer card, and Cancel asks first');
+
+	// It changes while the card is open, as for somebody who opens it just before the board has the news. Saving
+	// doesn't bring the old title back, also when the newer card can't be read at once.
+	const reads = (url) => /\/tasks(\?|$)/.test(url.pathname + url.search);
+	const noSignal = () => page.route(reads, (route) => (route.request().method() === 'GET' ? route.abort('connectionreset') : route.continue()));
+	await noSignal();
+	await page.locator('.board-lanes').getByText('Lay the oak floor').first().click();
+	await card.locator('#card-notes').fill('Start at the door');
+	await rename('Lay the walnut floor');
+	assert.equal(await card.locator('#card-title').inputValue(), 'Lay the oak floor');
+	await card.getByRole('button', { name: 'Save card' }).click();
+	await card.getByText('Somebody changed this meanwhile', { exact: false }).waitFor();
+	assert.equal((await list(`tasks/${floor}`)).title, 'Lay the walnut floor');
+	assert.equal(await page.locator('.board-lanes').getByText('Lay the oak floor').count(), 1);
+	await page.unroute(reads);
+	await card.getByRole('button', { name: 'Save card' }).click();
+	await card.getByText('updated this card', { exact: false }).waitFor();
+	assert.equal(await card.locator('#card-title').inputValue(), 'Lay the walnut floor');
+	assert.equal(await card.locator('#card-notes').inputValue(), 'Start at the door');
+	await card.getByRole('button', { name: 'Save card' }).click();
+	await card.waitFor({ state: 'detached' });
+	const laid = await list(`tasks/${floor}`);
+	assert.deepEqual([laid.title, laid.notes], ['Lay the walnut floor', 'Start at the door']);
+	ok('a card that changes while somebody writes on it keeps the new title and the new words');
+
+	// Refresh without signal says so, and the board stays.
+	const lane = page.locator('.board-lanes').getByText('Lay the walnut floor');
+	await lane.waitFor();
+	await noSignal();
+	await page.getByRole('button', { name: 'Refresh board' }).click();
+	const notice = page.locator('.board-notice');
+	await notice.getByText('Could not load the shared board.').waitFor();
+	assert.equal(await lane.count(), 1);
+	await page.unroute(reads);
+	await notice.getByRole('button', { name: 'Retry' }).click();
+	await notice.waitFor({ state: 'detached' });
+	assert.equal(await lane.count(), 1);
+	ok('the board stays when it is refreshed without signal');
 
 	// A decision: to another page and back, a reload, and an answer that got lost.
 	await view(page, 'Decisions');

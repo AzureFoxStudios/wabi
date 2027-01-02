@@ -129,6 +129,20 @@ class LoreFromGit(unittest.TestCase):
         self.run_it()
         self.assertEqual(len(self.server.changes), 3)
 
+    def test_it_goes_back_only_when_told_to(self):
+        old = self.commit('first', {'a': b'1'})
+        self.run_it('--begin')
+        self.commit('second', {'a': b'2', 'b': b'2'})
+        self.run_it()
+        self.assertIn('--back', self.run_it('--commit', old, status=1))
+        self.assertEqual(self.server.files, {'a': b'2', 'b': b'2'})
+        self.git('checkout', '-q', '-b', 'aside', old)
+        aside = self.commit('aside', {'c': b'3'})
+        self.assertIn('--back', self.run_it('--commit', aside, status=1))
+        self.assertEqual(self.server.files, {'a': b'2', 'b': b'2'})
+        self.run_it('--commit', old, '--back')
+        self.assertEqual(self.server.files, {'a': b'1'})
+
     def test_it_stops_when_somebody_changed_the_project(self):
         self.commit('first', {'a': b'1', 'b': b'1'})
         self.run_it('--begin')
@@ -176,7 +190,11 @@ class LoreFromGit(unittest.TestCase):
         self.commit('Clash', {'long': b'eins\n2\n3\n4\n5\n6\n7\n8\n9\n'})
         sent = [self.run_it('send', '--main', 'main', '--name', name, '--commit', name, script='lore_review.py').split()[1] for name in ('one', 'two', 'clash')]
         self.assertEqual(self.server.files, before)
-        self.assertIn('one-2', self.run_it('send', '--main', 'main', '--name', 'one', '--commit', 'one', script='lore_review.py', status=1))
+        self.assertIn(sent[0], self.run_it('send', '--main', 'main', '--name', 'one', '--commit', 'one', script='lore_review.py'), 'the same call again gives the same number')
+        self.assertIn('one-2', self.run_it('send', '--main', 'main', '--name', 'one', '--commit', 'two', script='lore_review.py', status=1))
+
+        self.server.hang_up = True
+        self.assertIn('send it as unheard-2', self.run_it('send', '--main', 'main', '--name', 'unheard', '--commit', 'two', script='lore_review.py', status=1))
 
         take = ('take', '--onto', 'main', '--ref', 'refs/heads/back')
         self.assertIn('  long', self.run_it(*take, sent[0], sent[2], script='lore_review.py', status=3))
