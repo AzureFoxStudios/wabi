@@ -337,6 +337,25 @@ impl Drop for Passing {
     }
 }
 
+/// A crash in the middle of joining leaves such a file behind. Wabi runs once on a
+/// computer, so at its start nobody needs one.
+pub(crate) fn clear_passing(app: &tauri::AppHandle) {
+    if let Some(folder) = settings_file(app, "x").as_deref().and_then(std::path::Path::parent) {
+        clear_passing_in(folder);
+    }
+}
+
+fn clear_passing_in(folder: &std::path::Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // Half written it has another ending.
+        if (name.starts_with("visit-") || name.starts_with("mint-")) && name.contains(".private.") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The program for this line, and the file with an invitation's key.
 fn program_for(app: &tauri::AppHandle, line: &Line, socks_port: u16) -> Result<(Command, Option<Passing>), String> {
     let mut command = Command::new(resolve_binary(app));
@@ -810,6 +829,20 @@ esac
             stop(&state).unwrap();
             assert!(!file.exists(), "it goes with the tunnel at the latest");
         }
+    }
+
+    #[test]
+    fn a_crash_while_joining_leaves_no_key_after_the_next_start() {
+        let folder = std::env::temp_dir().join(format!("wabi-passing-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["mint-1.private.json", "tailcat_places.json", "visit-1.private.json", "visit-2.private.0a.tmp", "visitors.private.json"] {
+            std::fs::write(folder.join(name), "{}").unwrap();
+        }
+        clear_passing_in(&folder);
+        let mut left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["tailcat_places.json", "visitors.private.json"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Somebody quits, or goes to another place, while the program is still starting.
