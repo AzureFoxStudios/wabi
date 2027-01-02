@@ -12,9 +12,10 @@
 	import { projectColumns } from '$lib/business/projectColumns';
 	import { ArrivedBefore, whyNot } from '$lib/business/projectRefusal';
 	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
-	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
+	import type { cardFields, ListedCard, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import { showToast } from '$lib/toast';
 	import ProjectCardDialog from './ProjectCardDialog.svelte';
+	import WholeCard from './WholeCard.svelte';
 
 	interface Props {
 		channelId: string;
@@ -22,7 +23,7 @@
 		taskId: string | null;
 		dueDate?: string;
 		/** What the host has already read, so that the card opens at once. */
-		cards?: ProjectCard[];
+		cards?: ListedCard[];
 		members?: ProjectMember[];
 		onclose: () => void;
 		onsaved?: (card: ProjectCard) => void;
@@ -84,5 +85,9 @@
 </script>
 
 {#if card || !taskId}
-	<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void save(fields, send)} {onclose} />
+	<WholeCard {card} {onclose}>
+		{#snippet children(card)}
+			<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void save(fields, send)} {onclose} />
+		{/snippet}
+	</WholeCard>
 {/if}

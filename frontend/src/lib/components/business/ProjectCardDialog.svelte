@@ -14,7 +14,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel, priorityMark } from '$lib/business/plannerBoard';
-	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
+	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardDraft, type CardPriority, type ListedCard, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
 	import { keepWords, type By } from '$lib/business/projectDrafts.svelte';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import { thingInForm } from '$lib/context-menu/openThing';
@@ -24,6 +24,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import CardWaits from './CardWaits.svelte';
+	import WholeCard from './WholeCard.svelte';
 
 	type SendCard = (run: (by: By<ProjectCard>) => Promise<ProjectCard>) => Promise<ProjectCard>;
 	interface Props {
@@ -34,7 +35,7 @@
 		status?: TodoStatus;
 		/** Due day of a new card, as a date field writes it (2026-09-23). */
 		dueDate?: string;
-		cards: ProjectCard[];
+		cards: ListedCard[];
 		members: ProjectMember[];
 		columns: KanbanColumn[];
 		saving?: boolean;
@@ -323,8 +324,12 @@
 						</div>
 						{#if inspected === id && target}
 							<div class="preview">
-								<p>{target.description || $_('spb.no_description')}</p>
-								{#if target.notes}<p>{target.notes}</p>{/if}
+								<WholeCard card={target} inline>
+									{#snippet children(whole)}
+										<p>{whole?.description || $_('spb.no_description')}</p>
+										{#if whole?.notes}<p>{whole.notes}</p>{/if}
+									{/snippet}
+								</WholeCard>
 								<small>{$_('kan.kick_assignee')}: {memberName(target.assigneeUserId)}</small>
 							</div>
 						{/if}

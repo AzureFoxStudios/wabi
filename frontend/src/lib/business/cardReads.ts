@@ -3,7 +3,9 @@
  *
  * A big project has hundreds of cards with long texts, megabytes in all, and every view that shows
  * them looks again after each change and once a minute. So the server is told the newest change that
- * is here, and sends only the cards that changed since.
+ * is here, and sends only the cards that changed since. And as nearly all that text is in finished cards,
+ * the list comes without theirs (`short`): the text of one comes when somebody opens it (`readCard`), and
+ * that of all when somebody searches (`readTexts`). An older server sends all of it at once, as ever.
  */
 import { onAuthSessionCleared } from '../authSession';
 
@@ -18,6 +20,8 @@ export interface CardRow {
 	waitsOnTaskIds?: string[];
 	stillWaitingOn?: string[];
 	waitedForBy?: string[];
+	/** It came without its long texts. */
+	short?: unknown;
 }
 export interface CardsRead<Card> {
 	response: Response;
@@ -57,7 +61,39 @@ export async function readCards<Card extends CardRow>(
 		if (sum(cards, (card) => card.revision) === read.revisions && sum(cards, (card) => card.updatedAtMicros % 1e9) === read.times)
 			return keep(key, during, { response: read.response, cards });
 	}
-	return keep(key, during, await answer<Card>(await get('')));
+	return keep(key, during, await answer<Card>(await get('?texts=open')));
+}
+
+/** One card with its texts. `get` asks for that card. */
+export async function readCard<Card extends CardRow>(
+	server: string, account: number | null | undefined, channelId: string, card: CardRow, get: () => Promise<Card>
+): Promise<Card> {
+	const key = keyOf(server, account, channelId), during = visit;
+	const there = here.get(key)?.find((one) => one.taskId === card.taskId && one.revision >= card.revision && !one.short) as Card | undefined;
+	if (there) return there;
+	const whole = await get();
+	if (during === visit) addTexts(key, [whole]);
+	return whole;
+}
+/** The whole cards of a project, with all their texts. `get` asks for the list as it is. */
+export async function readTexts<Card extends CardRow>(
+	server: string, account: number | null | undefined, channelId: string, get: () => Promise<Response>
+): Promise<Card[] | null> {
+	const during = visit, { cards } = await answer<Card>(await get());
+	if (cards && during === visit) addTexts(keyOf(server, account, channelId), cards);
+	return cards;
+}
+/** `cards`, with the texts of those that came without, where `whole` has the same version of them. */
+export function withTexts<Card extends CardRow>(cards: Card[], whole: readonly Card[]): Card[] {
+	if (!cards.some((card) => card.short)) return cards;
+	const all = new Map(whole.map((card) => [card.taskId, card]));
+	const found = (card: Card) => { const one = card.short && all.get(card.taskId); return one && !one.short && one.revision === card.revision ? one : null; };
+	// What a card waits for follows the other cards of the list it stands in.
+	return cards.some(found) ? cards.map((card) => { const one = found(card); return one ? { ...one, stillWaitingOn: card.stillWaitingOn, waitedForBy: card.waitedForBy } : card; }) : cards;
+}
+function addTexts(key: string, whole: CardRow[]): void {
+	const cards = here.get(key);
+	if (cards) here.set(key, withTexts(cards, whole));
 }
 
 const sum = (cards: CardRow[], of: (card: CardRow) => number) => cards.reduce((all, card) => all + of(card), 0);
@@ -69,7 +105,11 @@ async function answer<Card>(response: Response): Promise<CardsRead<Card> & { onl
 }
 
 function keep<Card extends CardRow>(key: string, during: number, { response, cards }: CardsRead<Card>): CardsRead<Card> {
-	if (cards && during === visit) { here.delete(key); here.set(key, cards); }
+	if (cards && during === visit) {
+		// Texts that came meanwhile, or before the whole list was read once more, stay.
+		cards = withTexts(cards, (here.get(key) ?? []) as Card[]);
+		here.delete(key); here.set(key, cards);
+	}
 	// Refused: they are not this account's to see any more. "Too busy" says nothing about the cards.
 	if ([401, 403, 404].includes(response.status)) here.delete(key);
 	let all = 0;
