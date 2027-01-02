@@ -182,3 +182,9 @@ test('the same in the call of a group: for this group alone, and only for who sa
 	server(false, 'user-2', 'g');
 	expect(ids('g')).toEqual([]);
 });
+
+test('that somebody records in a group is not said of the call of two with them', () => {
+	recordsUnderLock({ userId: 'user-2', username: 'al' }, true, 'grp-1');
+	for (const active of [true, false]) applyRemoteRecordingPresence({ active, scope: 'direct', recorder: { userId: 'user-2', username: 'al' } });
+	expect([get(directCallRecordingParticipants), get(groupCallRecordingParticipants)['grp-1'].length]).toEqual([[], 1]);
+});

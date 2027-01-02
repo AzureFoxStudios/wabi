@@ -344,6 +344,16 @@ describe('the call of a group over the server', () => {
 		expect(view()).toEqual({ state: 'alone' });
 	});
 
+	test('when the call is over, nothing of it listens at the connection any more', async () => {
+		const { group, socket } = app(), events = ['call-keys', 'group-call-participant-joined', 'group-call-device-joined', 'group-call-participant-left', 'group-call-device-left'];
+		const listening = (): number[] => events.map((event) => (socket as any).listeners.get(event)?.size ?? 0), before = listening();
+		await calls(socket);
+		await comes(group, SAM);
+		const meanwhile = listening();
+		endGroupLock();
+		expect([meanwhile, listening()]).toEqual([before.map((count) => count + 1), before]);
+	});
+
 	test('a call that has ended is not ended again by the next one, and an older one of another group ends with it', async () => {
 		const { socket } = app();
 		await calls(socket);

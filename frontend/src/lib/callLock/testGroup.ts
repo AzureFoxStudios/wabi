@@ -49,8 +49,9 @@ export class Person {
 	}
 	says(text: string): void { this.send({ payload: btoa(text) }); }
 
-	/** Comes in, or comes back over another connection. `told`: what the server says then, if it is not the truth. */
-	async enters({ socket = `${this.user}/${++this.group.sockets}`, told = (list: any[]): any => list, open = false } = {}): Promise<void> {
+	/** Comes in, or comes back over another connection. `told`: what the server says then, if it is not the truth. `meanwhile`: what
+	 *  happens until that is here. */
+	async enters({ socket = `${this.user}/${++this.group.sockets}`, told = (list: any[]): any => list, open = false, meanwhile = async (): Promise<unknown> => undefined } = {}): Promise<void> {
 		const { group, lock } = this;
 		this.socket = socket;
 		this.online = true;
@@ -62,6 +63,7 @@ export class Person {
 		for (const [, one] of there) if (one !== this) one.lock?.joined(this.user, socket, this.card);
 		group.inside.set(socket, this);
 		if (lock) {
+			await meanwhile();
 			await lock.with(copy(told(list)), open);
 			this.listens();
 		}

@@ -115,7 +115,7 @@ describe('the call of a group', () => {
 		await settled();
 		b.leaves();
 		const { length } = call.said;
-		for (const [user, socket, one] of [['2', b.socket, b.card], ['3', 'c', card]]) a.lock!.heard(user!, socket!, { hello: JSON.parse(one as string).hello, ask: 1 });
+		for (const [user, socket, one] of [['2', b.socket, b.card], ['3', 'c', card]]) a.lock!.heard(String(user), String(socket), { hello: JSON.parse(String(one)).hello, ask: 1 });
 		await call.wait(4_000);
 		expect([call.said.length, call.said.filter(({ to }) => to === 'c'), a.lock!.view]).toEqual([length, [], { state: 'alone' }]);
 	});
@@ -186,10 +186,34 @@ describe('the call of a group', () => {
 		await a.enters();
 		await call.wait(5_500);
 		await all([a, b], 'now');
+		c.lock!.joined('user-1', a.socket, a.card);
 		for (const piece of from(call, a)) c.hears(piece);
 		await settled();
 		expect([heard(c, 'now'), heard(b, 'now')]).toEqual([[], ['now user-1']]);
 		expect(generationOf(kidOf(call, a))).toBe(1);
+	});
+
+	test('somebody stays away while the own line is gone as well: nothing that is said after that is for them', async () => {
+		const { call, people: [a, b, c] } = await trip('user-1', 'user-2', 'user-3');
+		c.leaves(true);
+		await call.wait(1_000);
+		a.leaves(true);
+		await call.wait(10_000);
+		await a.enters();
+		await all([a], 'now'); // before the clock has moved
+		c.lock!.joined('user-1', a.socket, a.card);
+		for (const piece of from(call, a)) c.hears(piece);
+		await settled();
+		expect([heard(c, 'now'), heard(b, 'now')]).toEqual([[], ['now user-1']]);
+	});
+
+	test('what was still on its way from somebody who has left brings nobody back', async () => {
+		const { call, people: [a, , c] } = await trip('user-1', 'user-2', 'user-3');
+		await all([c], 'bye');
+		c.leaves();
+		a.hears(from(call, c)[0]);
+		await call.wait(4_000);
+		expect([a.lock!.view, keysTo(call, c, a).length, call.said.filter(({ words }) => words.ask)]).toEqual([{ state: 'locked' }, 1, []]);
 	});
 
 	test('over a new line this device says nothing before it is let in, whoever leaves meanwhile', async () => {
@@ -206,6 +230,7 @@ describe('the call of a group', () => {
 		await a.enters();
 		await call.wait(1_000);
 		await all([a, b], 'now');
+		for (const one of [c, d]) one.lock!.joined('user-1', a.socket, a.card);
 		for (const piece of from(call, a)) for (const one of [c, d]) one.hears(piece);
 		await settled();
 		expect([b, c, d].map((one) => heard(one, 'now'))).toEqual([['now user-1'], [], []]);
@@ -354,6 +379,25 @@ describe('the call of a group', () => {
 		expect(a.records.slice(4)).toEqual([['user-3', true], ['user-3', false]]);
 	});
 
+	test('a key may be here before it is clear whose it is, and nobody has to ask for it again', async () => {
+		const { call, people: [a] } = await trip('user-1'), b = call.person('user-2', await device('b'));
+		await b.enters({ meanwhile: settled });
+		await settled();
+		await all([a], 'hello');
+		expect([keysTo(call, b, a).length, b.state, b.words, call.said.filter(({ words }) => words.ask)]).toEqual([1, 'locked', ['hello user-1'], []]);
+	});
+
+	test('what is being locked while the line changes does not go out over the new one', async () => {
+		const { call, people: [a] } = await trip('user-1'), b = call.person('user-2', await device('b')), said: object[] = [];
+		const identity = a.identity as CallIdentity, { sign } = identity;
+		identity.sign = async (...all) => { identity.sign = sign; a.lock!.arrives({ say: (to) => { said.push(to); return true; } }); return sign(...all); };
+		await b.enters();
+		await settled();
+		expect([said, keysTo(call, b, a)]).toEqual([[], []]);
+		await a.lock!.with([['user-2', b.socket, b.card]]);
+		expect(said.length).toBe(1);
+	});
+
 	test('what comes before the server has said who is in the call is not lost', async () => {
 		const { call, people } = await trip('user-1', 'user-2'), [a, b] = people, c = call.person('user-3', await device('c')), d = call.person('user-4', await device('d'));
 		// While c waits for its answer, b hangs up, a does too and calls again over the same connection, and d comes in.
@@ -395,6 +439,15 @@ describe('somebody in it who cannot lock it', () => {
 			await call.wait(4_000); // and nobody asks for a key that nobody hands out
 			expect(call.said).toEqual([]);
 		}
+	});
+
+	test('who waits for the word that lets them in hands out no key, because the others would lock the call for it', async () => {
+		const call = group(), tom = call.person('user-9', 'older'), a = call.person('user-1', await device('a')), b = call.person('user-2', await device('b'));
+		await tom.enters();
+		await a.enters({ meanwhile: async () => { await b.enters(); await settled(); } });
+		await settled();
+		await all([a, b], 'openly');
+		expect([call.said, states(a, b), heard(tom, 'openly').length]).toEqual([[], ['open', 'open'], 2]);
 	});
 
 	test('no open piece goes out before the sign says so', async () => {
@@ -447,6 +500,40 @@ describe('somebody in it who cannot lock it', () => {
 		await call.wait(50_000);
 		expect([...a.views, ...b.views].slice(-3).some(({ state }) => state === 'open')).toBe(false);
 		expect(call.pieces.slice(before).every(({ lock }) => lock)).toBe(true);
+	});
+
+	test('it does so for somebody alone as well, and then it stays like that', async () => {
+		const call = group(), tom = call.person('user-9', 'older'), a = call.person('user-1', await device('a'));
+		for (const one of [tom, a]) await one.enters();
+		tom.leaves();
+		await call.wait(46_000);
+		expect(a.state).toBe('alone');
+		a.leaves(true);
+		await a.enters({ told: () => [['user-9', 'x', null]] });
+		a.says('hello');
+		await settled();
+		expect([a.views.at(-1), call.pieces.every(({ lock }) => lock)]).toEqual([{ state: 'missing', who: 'user-9' }, true]);
+	});
+
+	test('but not when somebody else like that has come at the very moment', async () => {
+		const call = group(), tom = call.person('user-9', 'older'), a = call.person('user-1', await device('a'));
+		for (const one of [tom, a]) await one.enters();
+		tom.leaves();
+		await call.wait(500);
+		call.now += 45_000;
+		a.lock!.tick();
+		a.lock!.joined('user-8', 'y', null);
+		await settled();
+		expect(a.lock!.view).toEqual({ state: 'open', why: 'older-app', who: 'user-8' });
+	});
+
+	test('how the sounds began in the open is not said once more under the lock: they begin anew', async () => {
+		const call = group(), tom = call.person('user-9', 'older'), a = call.person('user-1', await device('a')), b = call.person('user-2', await device('b'));
+		for (const one of [tom, a, b]) { await one.enters(); await settled(); }
+		for (const [seq, text] of ['head', 'tags'].entries()) a.send({ seq, payload: spoken(text) });
+		tom.leaves();
+		await call.wait(46_000);
+		expect([states(a, b), a.begun, call.said.filter(({ words }) => words.begins)]).toEqual([['locked', 'locked'], 1, []]);
 	});
 
 	test('the first who locks it takes the others along', async () => {
@@ -657,6 +744,7 @@ describe('a server that cheats', () => {
 		await call.wait(1_000);
 		await all([a, c, d], 'hello');
 		expect([a, c, d].map((one) => heard(one, 'hello').length)).toEqual([2, 2, 2]);
+		expect([a, c].map((one) => generationOf(kidOf(call, one)))).toEqual([1, 1]); // and b has neither of these
 	});
 });
 
@@ -774,6 +862,16 @@ describe('a key that does not come, or is another one than before', () => {
 		expect([...mine.known.keys()].sort()).toEqual(['user-2 b', 'user-3 c']);
 	});
 
+	test('a new key for everybody is not for a device that still waits for a yes', async () => {
+		const call = group(), mine = await device('mine', { takesNew: false }), a = call.person('user-1', mine), b = call.person('user-2', await device('b')), c = call.person('user-3', await device('c'));
+		mine.known.set('user-3 c', (c.identity as CallIdentity).device);
+		for (const one of [a, b, c]) { await one.enters(); await settled(); }
+		c.leaves();
+		await settled();
+		await all([a], 'hello');
+		expect([generationOf(kidOf(call, a)), a.lock!.view, keysTo(call, b, a), b.words]).toEqual([1, { state: 'new-device', who: 'user-2' }, [], []]);
+	});
+
 	test('a yes is for the one that the sign names, and never for a device with other keys than before', async () => {
 		const call = group(), mine = await device('mine', { takesNew: false }), a = call.person('user-1', mine);
 		mine.known.set('user-2 old', (await device('old')).device);
@@ -805,6 +903,11 @@ describe('a connection of its own between two of them', () => {
 		// Word for word.
 		const { end, identity } = await (a.lock as any).start as { end: any; identity: CallIdentity };
 		expect(await identity.verify(end.hello.sign, descriptionText(GROUP, end, 'call-offer to user-2', offer, false), (signed as any).lock.sig)).toBe(true);
+	});
+
+	test('each device of somebody signs for its own', async () => {
+		const { people: [a, b, c] } = await trip('user-1', 'user-2', 'user-2');
+		for (const one of [b, c]) expect(await a.lock!.takes('call-offer', wire(await one.lock!.signed('call-offer', offer, 'user-1')), 'user-2')).toBe(true);
 	});
 
 	test('with who has left there is none, nor with a device that does not count', async () => {

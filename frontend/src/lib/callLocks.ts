@@ -136,12 +136,12 @@ export function beginGroupLock(channelId: string, page: Pick<GroupHost, 'here' |
 		...page,
 		identity: callDevice(),
 		lockedBefore: lockedWith().includes(`channel:${channelId}`),
-		show: () => (group?.lock === lock ? groupShows(group) : undefined),
+		show: () => groupShows(call),
 		recording(user, on) {
 			recordsUnderLock({ userId: user, username: callSessionManager.get(channelId)?.participants.find(({ userId }) => userId === user)?.username }, on, channelId);
 		}
-	});
-	group = { channelId, lock, clock: setInterval(() => lock.tick(), LOOK_MS), livekit: false, quiet() {} };
+	}), call: GroupCall = { channelId, lock, clock: setInterval(() => lock.tick(), LOOK_MS), livekit: false, quiet() {} };
+	group = call;
 	if (get(recordedHere) === `group:${channelId}`) lock.recordsNow(true);
 	return lock;
 }

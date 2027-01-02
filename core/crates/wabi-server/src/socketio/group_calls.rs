@@ -102,8 +102,8 @@ async fn tell_device_left(io: &SocketIo, channel_id: &str, account: &str, device
     })).await;
 }
 
-/// A device came into a group call in which its account is with another one already. Nobody new is there, but
-/// the other devices of the account have to know it, as everybody else does.
+/// A device came into a group call, and one of the other devices of its account may be in it already. Nobody
+/// new is there for that one, but it has to know the device, as everybody else does.
 async fn tell_device_joined(socket: &SocketRef, channel_id: &str, account: &str, card: &Value) {
     let _ = socket.to(account.to_string()).emit("group-call-device-joined", &json!({
         "channelId": channel_id, "userId": account, "socketId": socket.id.to_string(), "lock": card,

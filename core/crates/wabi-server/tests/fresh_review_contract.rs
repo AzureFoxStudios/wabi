@@ -588,6 +588,7 @@ async fn the_devices_in_a_group_call_hear_what_each_says_about_itself() {
     assert_eq!((&joined["userId"], &joined["lock"]), (&json!(user(s.anna)), &json!("{ \"Anna\":\"\u{e4}\" }")));
 
     // Another device of hers comes with the button, as into a call that runs already.
+    phone.drain().await;
     phone.emit("call-initiate", word("her phone")).await;
     let mut with = phone.first(&["group-call-started"]).await.1["with"].as_array().unwrap().clone();
     with.sort_by_key(Value::to_string);
