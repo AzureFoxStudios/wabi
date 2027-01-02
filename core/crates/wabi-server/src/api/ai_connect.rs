@@ -923,7 +923,7 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     // tool or waits for this answer.
     let _running = state.bot_requests.enter();
     if member.keeps.is_none() || matches!(standing(&state, connection.bot_user_id, member.id).await?, Standing::Works) {
-        state.member_ai_use.note(connection.bot_user_id);
+        state.member_ai_use.note(connection.bot_user_id, &connection.bot_key);
     }
     // The tools act as the connection's bot, never as the member.
     let bot = AuthUser {

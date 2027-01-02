@@ -477,8 +477,8 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
         tokio::pin!(woken);
         woken.as_mut().enable();
         let Some((newest, waiting)) = state.bot_inbox.look(bot, question.generation, from) else { return Err(ended(state, auth).await) };
-        // Only now: a question that a new key ended is no use of that key.
-        state.member_ai_use.note(bot);
+        // Only now: a question that has ended is no use.
+        state.member_ai_use.note(bot, &auth.jti);
         let mut events = Vec::new();
         for event in &waiting {
             match still_meant(state, auth, event).await {

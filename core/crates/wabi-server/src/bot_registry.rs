@@ -317,7 +317,7 @@ impl BotRegistry {
         self.healthy.load(Ordering::Acquire).then(|| record.token_hash.clone())
     }
 
-    /// When the key this bot has now was made, for what a page shows and nothing else.
+    /// When the key this bot has now was made: a page tells two keys apart by it.
     pub(crate) async fn key_made_at(&self, bot_user_id: u64) -> Option<i64> {
         let guard = self.inner.read().await;
         guard.bots.get(&bot_user_id).map(|record| record.rotated_at_micros.unwrap_or(record.created_at_micros))

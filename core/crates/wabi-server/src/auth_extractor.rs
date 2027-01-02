@@ -630,12 +630,13 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
         Err(AppError::Unauthorized(_)) => return Ok(None),
         Err(error) => return Err(error),
     }
-    app_state.member_ai_use.note(bot_user_id);
+    let key = crate::bot_registry::BotRegistry::hash_token(token);
+    app_state.member_ai_use.note(bot_user_id, &key);
     Ok(Some(AuthUser {
         user_id: bot_user_id as i64,
         username,
         is_guest: false,
-        jti: crate::bot_registry::BotRegistry::hash_token(token),
+        jti: key,
         exp: i64::MAX,
         iat: 0,
         is_bot: true,

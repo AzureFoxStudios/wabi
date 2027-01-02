@@ -60,7 +60,7 @@ async fn the_owners_window_hears_of_every_change_and_nobody_elses_does() {
     let tokens = news!("an app signs in", w.state.ai_connections.open(Approval {
         connection_id: id.clone(), user_id: w.hana as i64, client: "Claude".into(), redirect_uri: String::new(), challenge: String::new(), approved_at: now(),
     }).await.unwrap());
-    news!("the first use", w.state.member_ai_use.note(hers.id));
+    news!("the first use", w.state.member_ai_use.note(hers.id, "its key"));
     news!("an app signs out", w.state.ai_connections.close(&id, &tokens.access).await.unwrap());
     news!("its member pauses it", ok("pause", pause(&w, w.hana, &hers, true)).await);
     news!("their computer", ok("computer", post(&w, &as_hana, "/bot/member-ai/computer", None, json!({"origin": ORIGIN}))).await);

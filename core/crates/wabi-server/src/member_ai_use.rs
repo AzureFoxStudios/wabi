@@ -14,8 +14,9 @@ pub const TOO_MANY: &str = "Too many sign-ins for your AIs at once. Wait a minut
 #[derive(Default)]
 pub struct MemberAiUse {
     sign_ins: Mutex<HashMap<i64, VecDeque<Instant>>>,
-    /// Bot -> when a program last worked as it, in microseconds.
-    last_used: Mutex<HashMap<u64, i64>>,
+    /// Bot -> when a program last worked as it, in microseconds, and the fingerprint of the
+    /// key it did that with.
+    last_used: Mutex<HashMap<u64, (i64, String)>>,
 }
 
 impl MemberAiUse {
@@ -38,17 +39,23 @@ impl MemberAiUse {
         true
     }
 
-    pub fn note(&self, bot: u64) {
+    pub fn note(&self, bot: u64, key: &str) {
         let now = chrono::Utc::now().timestamp_micros();
-        let before = self.last_used.lock().unwrap_or_else(PoisonError::into_inner).insert(bot, now);
-        if is_news(before, now) {
+        let before = self.last_used.lock().unwrap_or_else(PoisonError::into_inner).insert(bot, (now, key.to_owned()));
+        // The first use of a new key is news too: a page may wait for it.
+        if before.as_ref().is_none_or(|(_, with)| with != key) || is_news(before.map(|(at, _)| at), now) {
             crate::ai_news::changed();
         }
     }
 
     /// `None`: not since this server started.
     pub fn last(&self, bot: u64) -> Option<i64> {
-        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).get(&bot).copied()
+        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).get(&bot).map(|(at, _)| *at)
+    }
+
+    /// Whether the last use was with this key.
+    pub fn was_with(&self, bot: u64, key: &str) -> bool {
+        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).get(&bot).is_some_and(|(_, with)| with == key)
     }
 }
 
@@ -67,6 +74,16 @@ mod tests {
         let minute = 60_000_000;
         assert!(is_news(None, minute) && is_news(Some(minute - 1), minute));
         assert!(!is_news(Some(minute), minute) && !is_news(Some(minute), 2 * minute - 1));
+    }
+
+    #[test]
+    fn the_last_use_knows_its_key() {
+        let used = MemberAiUse::default();
+        assert!(!used.was_with(7, "one"));
+        used.note(7, "one");
+        assert!(used.was_with(7, "one") && !used.was_with(7, "two") && !used.was_with(8, "one"));
+        used.note(7, "two");
+        assert!(used.was_with(7, "two") && !used.was_with(7, "one"));
     }
 
     #[test]
