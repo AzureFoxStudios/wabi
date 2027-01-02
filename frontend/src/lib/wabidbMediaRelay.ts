@@ -10,7 +10,7 @@
  */
 
 import { InOrder } from './inOrder';
-import { A_HEAD, numberByKind } from './oggPages';
+import { A_HEAD, DECODER_GOES_ON, numberByKind } from './oggPages';
 import { pieceMsOf, RelayAudioCapture, type VoiceShape } from './relayAudioCapture';
 import { NativeRelayCapture, NativeRelayPlayback, nativeVoiceEnabled } from './nativeVoice';
 // Decoder worker + its sibling wasm, resolved through the bundler so the
@@ -41,7 +41,7 @@ function getDecoderWorkerUrl(): string {
 			`return path.endsWith('.wasm') ? ${JSON.stringify(wasmUrl)} : prefix + path;` +
 			'}};';
 		decoderWorkerBlobUrl = URL.createObjectURL(
-			new Blob([prelude + '\n' + decoderWorkerSource], { type: 'application/javascript' })
+			new Blob([prelude + '\n' + decoderWorkerSource + '\n' + DECODER_GOES_ON], { type: 'application/javascript' })
 		);
 	}
 	return decoderWorkerBlobUrl;

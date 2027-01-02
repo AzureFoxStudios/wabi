@@ -68,6 +68,11 @@ export function numberByKind(piece: Uint8Array): void {
 	}
 }
 
+/** Goes behind the decoder's own script: a page that is no sound is silent, and the decoder goes on with the next one. libopus
+ *  answers such a page with a number below zero, and what comes behind it there does not expect that. */
+export const DECODER_GOES_ON = 'Object.defineProperty(Module,"_opus_decode_float",{writable:false,value:function(reads){' +
+	'return function(){return Math.max(0,reads.apply(null,arguments))}}(Module._opus_decode_float)});';
+
 /** The head that every voice here has: one channel, 48 kHz. For a voice that comes without, because somebody was not there
  *  when it began and the server has not kept it. */
 export const A_HEAD = Uint8Array.from(`OggS\0\x02${'\0'.repeat(20)}\x01\x13OpusHead\x01\x01\0\x0f\x80\xbb\0\0\0\0\0`, sign => sign.charCodeAt(0));
