@@ -9,13 +9,14 @@ type CallStateProvider = () => PeerConnectionState[];
 let diagnosticsPollInterval: number | null = null, pollEveryMs = 0;
 /** A straight line that gets weak costs seconds for each second in which nobody notices. */
 const STRAIGHT_EVERY_MS = 1_000, SERVER_EVERY_MS = 2_000;
-let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
+let diagnosticsPrevBytesSample: { pc: RTCPeerConnection; bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
 let getCallStates: CallStateProvider = () => [];
 let line: LineHandlers | null = null;
-/** A look that a browser never answers must not be the last one, and nobody else waits for it. */
+/** A browser that never answers for one connection is asked again after this. */
 const GIVES_UP_AFTER_MS = 10_000;
-let samplingSince = -Infinity;
-const lookingSince = new WeakMap<RTCPeerConnection, number>();
+const asking = new WeakMap<RTCPeerConnection, number>(), looking = new WeakMap<RTCPeerConnection, number>();
+/** The numbers that are shown go without an answer that has not come before the next look. */
+const NUMBERS_WITHIN_MS = STRAIGHT_EVERY_MS * 0.9;
 /** The way through the server had numbers when it was last asked. */
 let serverTells = true;
 
@@ -76,34 +77,47 @@ async function showServerNumbers(onlyWay: boolean): Promise<void> {
 	else if (onlyWay) resetCallConnectionDiagnostics(get(connectionState));
 }
 
-async function look(state: PeerConnectionState, stats: RTCStatsReport, now: number): Promise<void> {
-	if (!line || now - (lookingSince.get(state.pc) ?? -Infinity) < GIVES_UP_AFTER_MS) return;
-	lookingSince.set(state.pc, now);
+/** One at a time for each connection. Null when one is still busy, or when it fails. */
+async function oneAtATime<T>(busySince: WeakMap<RTCPeerConnection, number>, pc: RTCPeerConnection, work: () => Promise<T>): Promise<T | null> {
+	const since = Date.now();
+	if (since - (busySince.get(pc) ?? -Infinity) < GIVES_UP_AFTER_MS) return null;
+	busySince.set(pc, since);
 	try {
-		await lookAtLine(state, wayOf(state.pc, stats, selectedPairOf(stats), now), line);
+		return await work();
 	} catch (error) {
 		console.warn('[WebRTC] Failed to look at a line:', error);
+		return null;
 	} finally {
-		if (lookingSince.get(state.pc) === now) lookingSince.delete(state.pc);
+		if (busySince.get(pc) === since) busySince.delete(pc);
 	}
 }
 
+/** What the browser says about one connection. The look at its line begins with that and waits for no other one. */
+async function statsOf(state: PeerConnectionState): Promise<RTCStatsReport | null> {
+	const { pc } = state, connected = pc.connectionState === 'connected';
+	const stats = await oneAtATime(asking, pc, () => pc.getStats()), handlers = line;
+	if (stats && handlers && connected) void oneAtATime(looking, pc, () => lookAtLine(state, wayOf(pc, stats, selectedPairOf(stats), Date.now()), handlers));
+	return stats;
+}
+
 async function sampleCallConnectionDiagnostics(): Promise<void> {
-	const since = Date.now(), callStates = getCallStates();
+	const callStates = getCallStates();
 	// The numbers are those of the way the call goes. A group goes through the server, and its straight connections carry
 	// pictures at most; a voice room has none at all (2026-08-27: diagnostics must work on BOTH transports). The look at
 	// the lines does not wait for them.
 	const overServer = callStates.every((state) => callSessionManager.get(state.viewSessionId)?.transport === 'wabidb');
 	if (overServer) showServerNumbers(!callStates.length).catch((error) => console.warn('[Wabidb] Failed to sample connection diagnostics:', error));
-	if (!callStates.length || since - samplingSince < GIVES_UP_AFTER_MS) return;
-	samplingSince = since;
+	if (!callStates.length) return;
 	try {
 		const connected = callStates.filter((state) => state.pc.connectionState === 'connected');
-		const reports = await Promise.all((connected.length ? connected : callStates.slice(0, 1)).map((state) => state.pc.getStats()));
+		const asked = connected.length ? connected : callStates.slice(0, 1);
+		const tooLate = new Promise<null>((resolve) => { setTimeout(resolve, NUMBERS_WITHIN_MS, null); });
+		const reports = await Promise.all(asked.map((state) => Promise.race([statsOf(state), tooLate])));
 		// The numbers are those of one connection. Which way it goes is asked of each: in a group one
 		// person can be behind a call helper and the others not.
-		const stats = reports[0];
-		const helped = reports.map(goesThroughHelper);
+		const first = reports.findIndex(Boolean), stats = reports[first];
+		if (!stats || diagnosticsPollInterval === null) return;
+		const helped = reports.map((report) => report && goesThroughHelper(report));
 
 		let pingMs: number | null = null;
 		let jitterMs: number | null = null;
@@ -159,14 +173,15 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 		const now = Date.now();
 		let outboundKbps: number | null = null;
 		let inboundKbps: number | null = null;
-		if (diagnosticsPrevBytesSample) {
+		const { pc } = asked[first];
+		if (diagnosticsPrevBytesSample?.pc === pc) {
 			const elapsedSec = (now - diagnosticsPrevBytesSample.timestamp) / 1000;
 			if (elapsedSec > 0) {
 				outboundKbps = kbps(bytesSent, diagnosticsPrevBytesSample.bytesSent, elapsedSec);
 				inboundKbps = kbps(bytesReceived, diagnosticsPrevBytesSample.bytesReceived, elapsedSec);
 			}
 		}
-		diagnosticsPrevBytesSample = { bytesSent, bytesReceived, timestamp: now };
+		diagnosticsPrevBytesSample = { pc, bytesSent, bytesReceived, timestamp: now };
 
 		if (!overServer || !serverTells) callConnectionDiagnostics.set({
 			pingMs: roundMetric(pingMs, 0),
@@ -182,12 +197,8 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			source: 'webrtc',
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
-
-		for (const [i, state] of connected.entries()) void look(state, reports[i], now);
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
-	} finally {
-		if (samplingSince === since) samplingSince = -Infinity;
 	}
 }
 

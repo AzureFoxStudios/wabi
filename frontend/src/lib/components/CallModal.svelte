@@ -96,6 +96,7 @@
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { boardOfCall } from '$lib/callBoard';
+	import { brokenShare, forgetBrokenShare } from '$lib/callingScreenShare';
 	import {
 		PRESENTER_OVERLAY_COLORS,
 		PRESENTER_OVERLAY_WIDTHS,
@@ -111,6 +112,7 @@
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
+	import { keepLeavePlacesQuiet } from '$lib/leaveKeys';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 	import { callDevices, lookForCallDevices, pickCallDevice } from '$lib/callDevices';
@@ -136,7 +138,7 @@
 		recordingReadout,
 		shownConnectionState
 	} from '$lib/callShell';
-	import { onDestroy, afterUpdate } from 'svelte';
+	import { onDestroy, onMount, afterUpdate } from 'svelte';
 
 	type CallViewportMode = 'embedded' | 'focus' | 'docked';
 
@@ -198,8 +200,10 @@
 	// flag is false (listen-only joins never set it).
 	$: callSurfaceLive = $isInCall || hasChannelStage;
 	// The docked bar is the minimized DM / group call. A minimized channel call (or a listen-only
-	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel.
-	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel';
+	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel. While
+	// a call out of a voice room still rings there is only that room, and the call has its own box.
+	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel' && !hasChannelStage;
+	$: ownCallRuns = [...$callSessions.values()].some(({ kind }) => kind !== 'channel');
 	$: showCallShell = callSurfaceLive && callViewportMode !== 'docked';
 	// Resolve the real channel name — joinVoiceChannel stores the raw id in
 	// activeVoiceChannel, so look the display name up in the channel list.
@@ -485,7 +489,7 @@
 
 	// Auto-dock when the user navigates away from the voice channel to a text channel
 	$: {
-		if (wasChannelPanelOpen && !$channelCallPanelOpen && callSurfaceLive && callViewportMode !== 'docked') {
+		if (wasChannelPanelOpen && !$channelCallPanelOpen && callViewportMode !== 'docked') {
 			callViewportMode = 'docked';
 		}
 		wasChannelPanelOpen = $channelCallPanelOpen;
@@ -544,12 +548,12 @@
 	}
 
 	function handleReject() {
-		if (!$incomingCall || !$socket) return;
+		if (!$incomingCall) return;
 		rejectCall($socket, $incomingCall.userId, { channelId: $incomingCall.channelId });
 	}
 
 	function handleCancelOutgoing() {
-		if (!$outgoingCall || !$socket) return;
+		if (!$outgoingCall) return;
 		cancelOutgoingCall($socket);
 	}
 
@@ -560,10 +564,8 @@
 			// recording guard and supports offline voice-intent cancellation.
 			if (!(await leaveViewedCall(stageSession))) return;
 		} else {
-			if (!($socket || getSocket()) || !(await confirmLeaveWhileRecording())) return;
-			const sock = $socket || getSocket();
-			if (!sock) return;
-			endCall(sock);
+			if (!(await confirmLeaveWhileRecording())) return;
+			endCall($socket || getSocket());
 		}
 		hatchOpen = false;
 		pinnedTileIds = [];
@@ -1062,6 +1064,7 @@
 		}
 	}
 
+	onMount(keepLeavePlacesQuiet);
 	onDestroy(() => {
 		stopCallRingtone();
 		callNotification?.close();
@@ -1092,6 +1095,21 @@
 				type="button"
 				class="w-ibtn w-ibtn--sm"
 				on:click={() => callOfflineNotice.set(null)}
+				title={$_('call_modal.dismiss')}
+				aria-label={$_('call_modal.dismiss_notice')}
+			><Icon name="x" size={16} /></button>
+		</div>
+	</div>
+{:else if $brokenShare}
+	<div class="call-offline-banner w-notice w-notice--warn" transition:fade={{ duration: 160 }} role="alert">
+		<Icon name="screen" size={16} />
+		<p class="w-notice__title">{$_('calls.share_broke')}</p>
+		<div class="w-notice__actions">
+			{#if $brokenShare === 'again'}<button type="button" class="w-btn w-btn--sm" on:click={handleToggleScreenShare}>{$_('calls.share_again')}</button>{/if}
+			<button
+				type="button"
+				class="w-ibtn w-ibtn--sm"
+				on:click={forgetBrokenShare}
 				title={$_('call_modal.dismiss')}
 				aria-label={$_('call_modal.dismiss_notice')}
 			><Icon name="x" size={16} /></button>
@@ -1167,7 +1185,7 @@
 				title={$isDeafened ? $_('call_modal.sound_on') : $_('call_modal.deafen')}
 				on:click={handleToggleDeafen}
 			><Icon name={$isDeafened ? 'headphonesOff' : 'headphones'} /></button>
-			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" on:click={handleEndCall}>
+			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" data-leaves={stageSession?.id} on:click={handleEndCall}>
 				<Icon name="phoneOff" />{$_('call_modal.leave')}
 			</button>
 		</div>
@@ -1373,6 +1391,7 @@
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
 				onOpenWhiteboard={openWhiteboardFromCall}
 				onEndCall={handleEndCall}
+				callId={stageSession?.id ?? null}
 				onPresenterOverlayToolChange={(tool) => (presenterOverlayTool = tool)}
 				onPresenterOverlayColorChange={(color) => (presenterOverlayColor = color)}
 				onPresenterOverlayStrokeWidthChange={(width) => (presenterOverlayStrokeWidth = width)}
@@ -1390,7 +1409,7 @@
 	</div>
 {/if}
 
-{#if $outgoingCall && !$isInCall}
+{#if $outgoingCall && !ownCallRuns}
 	<OutgoingCallModal
 		caller={$outgoingCall}
 		groupCallRingingTargets={$groupCallRingingTargets}

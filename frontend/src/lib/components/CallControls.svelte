@@ -66,6 +66,8 @@
 	export let onCaptureToWhiteboard: () => void = () => {};
 	export let onOpenWhiteboard: () => void = () => {};
 	export let onEndCall: () => void = () => {};
+	/** The call that Leave leaves. */
+	export let callId: string | null = null;
 
 	// Device picker
 	export let devices: {
@@ -396,7 +398,7 @@
 		</Menu>
 		</Tooltip>
 		<span class="call-dock__sep" aria-hidden="true"></span>
-		<button type="button" class="w-btn w-btn--danger call-dock__leave end" data-call-leave on:click={onEndCall}
+		<button type="button" class="w-btn w-btn--danger call-dock__leave end" data-call-leave data-leaves={callId} on:click={onEndCall}
 			><Icon name="phoneOff" />Leave</button
 		>
 	</div>

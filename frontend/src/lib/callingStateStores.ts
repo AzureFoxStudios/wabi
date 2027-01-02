@@ -80,6 +80,8 @@ export const channelCallPanelOpen = writable(false);
  * transmit focus. Dead ids fall back to the focused session at render time.
  */
 export const channelCallPanelSessionId = writable<string | null>(null);
+// Looking at a call ends with the window. What is left at the bottom stands for the call this person speaks in, and its Leave ends that one.
+channelCallPanelOpen.subscribe((open) => { if (!open) channelCallPanelSessionId.set(null); });
 export const voiceChannelNotice = writable<{ id: number; text: string } | null>(null);
 
 // ============================================================================

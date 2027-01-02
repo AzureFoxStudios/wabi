@@ -313,13 +313,29 @@ place; it is not built anew when a camera goes on or off. The rules are in
 - After 1.5 seconds without a path the placing side makes an offer with an ICE
   restart, the other side asks for one a second later. A plan with a server
   fallback still moves to the relay after five seconds.
-- Each direction of a screen share has its own connection.
+- Each direction of a screen share has its own connection. Nobody looks for another
+  way for it, and one that has `failed` (measured: about 17 seconds without a path)
+  does not come back, while the call itself goes on over the relay. So both sides
+  give it up at `failed`: the watcher takes the picture away, the sharer's app stops
+  the share and offers "Share again". In a group only the watcher does, because the
+  others may still see it. Shorter gaps heal by themselves. Only the connection of
+  the call itself sets `connectionState`, never the one of a screen.
+- A share ends with the Socket.IO connection it began on. In a direct call the
+  sharer's app says `stop-screen-share` over its next connection (`sayItIsOver`, kept
+  for a minute), because nobody else tells the other side. In a group or voice room
+  the word on the relay does it (`sayWhatIsOff`, below).
 - Known limit: offers are addressed to an account, not a device. In a group call
   set to direct-only, two devices of one account cannot both take part.
 
 On the relay a camera or screen that stops sends one `wabidb-media` envelope
 with `ended: true` and no payload. Older receivers pass it over and keep the
-last picture.
+last picture. A call whose way through the relay is built anew sends one for the
+camera and the screen that did not come along (`sayWhatIsOff`): the old way could not
+say any more that they ended, and the Authority does not say it either. When
+somebody's network changes (Wi-Fi to cable, a VPN, the phone's own network), nothing
+tells the Authority that the old connection is dead. It notices when its pings get no
+answer, up to 45 seconds later, and by then this person has long been there with a
+new one: in a group the others never hear that they were gone.
 
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.
@@ -571,8 +587,10 @@ successful decode calls or queued messages.
 All calls of a page share one audio graph that lives as long as the page, and a
 player there runs until it is told to end: `stop()` tells every one of them, or
 each voice ever heard would go on taking processor time. Each time somebody's
-voice begins over a new connection, the decoders and players of their earlier
-ones go, if nothing has come over those for a minute (`endOldVoices`).
+voice begins over a new connection, the players of their earlier ones end, if
+nothing has come over those for a minute (`endOldVoices`). Their decoders stay, the
+newest three: one takes only some memory, and without it a voice that goes on after
+all could not be read any more. Its player comes again by itself.
 
 After 500 ms of microphone PCM has rendered for a participant, that participant's
 redundant P2P **receive track** is suppressed. Screen audio and another peer's
@@ -691,7 +709,8 @@ removal must not stop an unrelated microphone/receive relay. Newly negotiated
 background peers cannot inherit a foreground group's camera from localStream.
 A call taken from a voice room has the camera for itself, like the microphone:
 the feed into the room ends when the call begins. In a call without pictures the
-camera goes off, and it is off after the call.
+camera goes off, and it is off after the call. The room itself goes on, also one this
+person only listens to, with the mute it had before the call.
 
 Screen start/stop carry `requestId`, plus `channelId` (group/voice) or
 `targetUserId` (direct). Groups include decimal `membershipRevision`. The client
@@ -734,6 +753,18 @@ The list of people the Authority stores for a call is not used here: it keeps
 somebody whose app crashed. A voice room has a list of its own from the server
 (`voiceChannelMembers`).
 
+The Authority lists connections there, not people. Somebody with two devices is in it
+twice, and so is somebody whose network changed, until their old connection is given
+up. The lists on the screen are keyed by person, and Svelte stops drawing when a key
+comes twice. So `voiceRoster.ts` makes people out of connections: everybody is there
+once and goes with their last connection. Of the two words for a leave only
+`voice-channel-user-left` names the connection, so the app goes by that one and passes
+over `voice-channel-left`. Whoever left while this app had no connection is in no such
+word: `init` names every room with somebody in it, and its list takes the place of the
+old one (`_setVoiceRooms`). A picture belongs to the connection it comes over
+(`cameOver` in `wabidbVideoLane.ts`): it goes with that one, and those over another one
+stay.
+
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
 `user-<number>`, also for a voice from the relay, which names people by number. In a
 group one voice can come twice, over the relay and over a direct connection, and only
@@ -750,7 +781,8 @@ the Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) marks people at a quiet
 sound (`AUDIBLE` in `crates/wabi-voice`).
 
 `frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
-without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app, and another
+one changes networks in the middle of a voice room, a call of two and a group.
 
 ## Pictures over the relay, and a weak line (2026-12-30)
 
@@ -1054,7 +1086,14 @@ The embedded channel panel has independent **view** and **transmit** targets.
 Second-click toggles the viewed session without focusing its microphone. Hang up
 leaves the displayed session, including cancellation of retained voice/group
 intent while offline; closing the panel leaves the call running. A stale ended
-panel target falls back to the displayed live session for toggle behavior.
+panel target falls back to the displayed live session for toggle behavior. What was
+viewed is forgotten when the panel closes or a direct or group call begins: the bar at
+the bottom, and its Leave, stand for the call this person speaks in.
+
+Between the end of one Socket.IO object and the next one the app has none at all, for a
+second or more. Leave, hang up, cancel and decline work there too: the media go at once,
+and what the other side of a direct call has to hear waits for the next connection of
+the same account on the same server (`sayItIsOver`).
 Roster camera/screen badges use session-indexed feeds, never a global union by
 account: one person can send different media to different calls. `/__call_panel`
 mounts the production panel and roster to verify these boundaries, including

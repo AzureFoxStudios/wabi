@@ -119,8 +119,10 @@ const CHANGE_AGAIN_MS = 10_000;
  *  second, and that comes late now and then. */
 const GONE_MS = 2_000;
 const THIN_GONE_MS = 4_000;
-/** No connection to the server lives through so long without a word. */
+/** After so long without a sound, what came over an earlier connection hardly ever goes on. */
 const DEAD_MS = 60_000;
+/** So many of them are kept for each person, should one go on all the same. */
+const OLD_VOICES = 3;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -761,18 +763,22 @@ export class WabidbMediaRelay {
   }
 
   /**
-   * Somebody speaks over another connection than before. What came over one that has said nothing for so long never goes on, and
-   * would keep a decoder and a player until the call is over. Whoever was only muted begins with a header again. Not the sound
-   * of a screen: that can rest for longer (pauseScreenAudio) and goes on without one.
+   * Somebody speaks over another connection than before. Their earlier ones are mostly gone, and each would keep a player until the
+   * call is over, which costs a computer something all the time. The decoder stays for a few of them. It only takes some memory,
+   * and without it a voice that goes on after all is lost: this person was deafened meanwhile, and got nothing of it. A player
+   * comes by itself. Not the sound of a screen, which can rest for longer (pauseScreenAudio).
    */
   private endOldVoices(userId: string): void {
-    for (const [key, { worker, screen, cameAt, userId: whose }] of this.userDecoders) {
-      if (screen || whose !== userId || Date.now() - cameAt <= DEAD_MS) continue;
-      worker.terminate();
+    const old = [...this.userDecoders].filter(([, one]) => !one.screen && one.userId === userId && Date.now() - one.cameAt > DEAD_MS)
+      .sort(([, a], [, b]) => b.cameAt - a.cameAt);
+    for (const [i, [key, { worker }]] of old.entries()) {
       const chain = this.userPlaybackChains.get(key);
       if (chain) endPlayback(chain);
+      for (const kept of [this.userPlaybackChains, this.renderedMicSamples]) kept.delete(key);
+      if (i < OLD_VOICES) continue;
+      worker.terminate();
       this.orders.get(key)?.stop();
-      for (const kept of [this.userDecoders, this.userPlaybackChains, this.orders, this.lastSeqByUser, this.pieceMs, this.renderedMicSamples]) kept.delete(key);
+      for (const kept of [this.userDecoders, this.orders, this.lastSeqByUser, this.pieceMs]) kept.delete(key);
     }
   }
 

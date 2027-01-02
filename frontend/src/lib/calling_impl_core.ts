@@ -21,7 +21,7 @@ import { brandName } from './branding';
 import { showToast } from './toast';
 import { forgetTroubles, tellTrouble } from './pictureTrouble';
 import type { PictureKind } from './pictureBrake';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSayWhatIsOff, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -45,7 +45,7 @@ export {
 	screenShareTargetsCurrent,
 	rejectScreenShare
 } from './callingScreenShare';
-import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
+import { initScreenShareDeps, cancelChannelScreenShare, screenShareLostItsWay, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
 	acceptAnswer, acceptOffer, carriesCamera, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, saidAll, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
@@ -423,7 +423,7 @@ function resumeDirectRelay(socket: Socket): void {
 function endLostDirectCall(peerId: string, reason: string): void {
 	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
-	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
+	if (socket) sayItIsOver(socket, 'call-end', { participants: [peerId] });
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
 
@@ -470,6 +470,7 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		await resumeRelayCamera(peerId, current);
+		wabidbSayWhatIsOff(peerId);
 	} catch (error) {
 		if (!current()) return interrupted();
 		const wait = relayWait;
@@ -554,6 +555,8 @@ type GroupCallRun = {
 	suspended: boolean; membershipRevision: string; name: string; localName: string;
 	/** Answers a ring, rather than starting the call. */
 	answers?: boolean;
+	/** Started or answered as a video call. */
+	pictures: boolean;
 	/** How often each person has left this call. */
 	departures: Map<string, number>;
 	/** When each person left it last. */
@@ -585,7 +588,8 @@ export function revokeGroupCall(channelId: string): void {
 	outgoingRingDeadline.clear(`group:${channelId}`);
 	cancelChannelScreenShare(channelId);
 	const run = groupCallRun?.channelId === channelId ? groupCallRun : null;
-	const ownsView = get(activeGroupCall)?.id === channelId || get(outgoingCall)?.channelId === channelId;
+	const tookWindow = get(activeGroupCall)?.id === channelId; // not yet while the microphone or the server is still being asked
+	const ownsView = tookWindow || get(outgoingCall)?.channelId === channelId;
 	if (run) {
 		groupCallRun = null;
 		run.socket.off('disconnect', run.disconnected);
@@ -625,6 +629,7 @@ export function revokeGroupCall(channelId: string): void {
 		callMode.set('channel');
 		isInCall.set(Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length || callSessionManager.list().length));
 		connectionState.set(callSessionManager.list().some(s => s.lifecycle === 'connected') ? 'connected' : 'connecting');
+		if (tookWindow) giveWindowBack();
 	}
 	syncSpatialAudioGraph();
 	if (!get(activeCallSessionId)) giveMicrophoneBack();
@@ -692,6 +697,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 		await enterEstablishedGroupCall(run.channelId, run.name, run.localName,
 			{ playJoinSound: false, socket, run });
 		checkGroupRun(run);
+		wabidbSayWhatIsOff(run.channelId);
 		callOfflineNotice.set(null);
 	})();
 	run.operation = run.entering.then(() => {
@@ -732,7 +738,8 @@ initScreenShareDeps({
 	captureScope: captureCallMediaScope,
 	receiveScope: captureIncomingMediaScope,
 	directAllowed: directConnectionsAllowed,
-	syncSpatialAudioGraph: () => syncSpatialAudioGraph()
+	syncSpatialAudioGraph: () => syncSpatialAudioGraph(),
+	sayItIsOver
 });
 
 export function captureCallMediaScope(): CallMediaScope | null {
@@ -849,28 +856,33 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 
 const serverOf = (socket: Socket) => (socket.io as unknown as { uri?: string } | undefined)?.uri;
 
-/** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
-function liveSocket(socket: Socket): Socket {
-	if (socket.connected) return socket;
+/** The app makes a new socket at each reconnect: this is the one to the same server that works now. In between it has none at all, `null`. */
+function liveSocket(socket: Socket): Socket;
+function liveSocket(socket: Socket | null): Socket | null;
+function liveSocket(socket: Socket | null): Socket | null {
+	if (socket?.connected) return socket;
 	const now = getSocket();
-	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
+	return now?.connected && (!socket || serverOf(now) === serverOf(socket)) ? now : socket;
 }
 
-/** That a direct call is over, said while nothing was connected. The next connection to that server says it. */
-let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
+/**
+ * That a direct call is over, or the screen shown in it, said while nothing was connected. The next connection says it, when the
+ * same person is signed in to the same server. `realm` is both (groupMembership).
+ */
+let endsUnsaid: { event: string; data: object; realm: string | null; at: number }[] = [];
 const END_UNSAID_MS = 60_000;
 
-function sayCallIsOver(socket: Socket, event: 'call-cancel' | 'call-end', data: object): void {
+function sayItIsOver(socket: Socket | null, event: 'call-cancel' | 'call-end' | 'stop-screen-share', data: object): void {
 	const out = liveSocket(socket);
-	if (out.connected) out.emit(event, data);
-	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
+	if (out?.connected) out.emit(event, data);
+	else endsUnsaid.push({ event, data, realm: groupMembership.realm(), at: Date.now() });
 }
 
 function sayWhatIsOver(socket: Socket): void {
-	const waiting = endsUnsaid;
+	const waiting = endsUnsaid, here = groupMembership.realm();
 	endsUnsaid = [];
-	for (const { event, data, server, at } of waiting) {
-		if (server === serverOf(socket) && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
+	for (const { event, data, realm, at } of waiting) {
+		if (realm && realm === here && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
 	}
 }
 
@@ -922,8 +934,14 @@ function createPeerConnection(
 	if (type === 'call') showWay(targetId); // the new one does not stand yet
 	// Drain ICE candidates that arrived before this PC existed (trickle race).
 	flushOrphanIceCandidates(peerConnections, key);
-	connectionState.set('signaling');
+	/** How the call does. A shared screen has a connection of its own beside it, which says nothing about the call. */
+	const callIs = (now: ConnectionLifecycleState) => {
+		if (type !== 'call') return;
+		connectionState.set(now);
+		callConnectionDiagnostics.update((current) => ({ ...current, connectionState: now }));
+	};
 	if (type === 'call') {
+		connectionState.set('signaling');
 		startCallDiagnosticsPolling(() => [...peerConnections.values()].filter((state) => state.type === 'call'), {
 			screenOf: ({ targetId, channelId }) => {
 				const share = peerConnections.get(getConnectionKey(targetId, 'screen-out'));
@@ -955,8 +973,7 @@ function createPeerConnection(
 				state.lifecycleState = 'connected';
 				clearTimeout(state.recoveryTimer);
 				state.recoveryTimer = undefined;
-				connectionState.set('connected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connected' }));
+				callIs('connected');
 				if (state.type === 'call' && state.channelId && !transportSwitchInFlight && callSessionManager.get(state.channelId)?.transport !== 'wabidb') {
 					callSessionManager.markConnected(state.channelId, 'p2p');
 				}
@@ -971,17 +988,15 @@ function createPeerConnection(
 				break;
 			case 'disconnected':
 				state.lifecycleState = 'disconnected';
-				connectionState.set('disconnected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'disconnected' }));
+				callIs('disconnected');
 				if (state.type === 'call' && !state.channelId) directRoutes.directDisconnected(state.targetId);
 				recoverConnection(key, state, socket);
 				break;
 			case 'failed':
 				state.lifecycleState = 'failed';
-				connectionState.set('failed');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'failed' }));
+				callIs('failed');
 				if (state.type === 'call' && !state.channelId) directRoutes.directFailed(state.targetId);
-				recoverConnection(key, state, socket);
+				if (state.type === 'call') recoverConnection(key, state, socket); else giveUpScreen(key, state);
 				break;
 			case 'closed':
 				cleanupPeerConnection(key);
@@ -996,8 +1011,7 @@ function createPeerConnection(
 
 		if (pc.iceConnectionState === 'checking') {
 			state.lifecycleState = 'connecting';
-			connectionState.set('connecting');
-			callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connecting' }));
+			callIs('connecting');
 		}
 	};
 
@@ -1151,9 +1165,12 @@ async function syncLocalAudioState(): Promise<void> {
 
 }
 
+/** In a voice room, or only listening to one: that goes on when a call taken from it is over. */
+const inVoiceRoom = (): boolean => Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length);
+
 /** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
 function giveMicrophoneToCall(): void {
-	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
+	if (inVoiceRoom() && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
 	setMutedByRoom(false);
 	isMuted.set(false);
 	emitVoiceSelfState();
@@ -1165,7 +1182,7 @@ function giveMicrophoneBack(): void {
 	forgetCameraWish();
 	const kept = keptRoomMute();
 	keepRoomMute(null);
-	if (!activeVoiceChannelId) return;
+	if (!inVoiceRoom()) return;
 	if (kept) {
 		setMutedByRoom(kept.byRoom);
 		// Deafened during the call: that lasts, and so does the mute that comes with it.
@@ -1245,6 +1262,15 @@ function repeatDirectWords(socket: Socket): void {
 			else await tellWhatWaited(key, state, socket);
 		}).catch(error => console.warn('[WebRTC] Could not repeat the offer:', error));
 	}
+}
+
+/**
+ * Nobody looks for another way for a shared screen, and one that has failed does not come back. Without this its last picture
+ * would stay for the rest of the call, and the person who shares it would not know.
+ */
+function giveUpScreen(key: string, state: PeerConnectionState): void {
+	if (state.type === 'screen-share-inbound' || state.channelId) cleanupPeerConnection(key); // in a group the others may still see the own one
+	else screenShareLostItsWay();
 }
 
 /** The network changed under a running call: look for another way to the same person. */
@@ -1443,14 +1469,14 @@ function giveCameraToCall(isVideoCall: boolean): void {
 /** The voice room a call was taken from keeps the microphone, not the camera of the call. */
 const stopCallCamera = () => giveCameraToCall(false);
 
-// Tears down only the DM/group call session, preserving an active primary voice
-// channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
-// to a full teardown when no voice channel is running, keeping the legacy
-// single-call behavior intact.
+// Tears down only the DM/group call session, preserving the voice channels this
+// person is in or listens to, so listen-only (TeamSpeak-style) voice survives the
+// call. Falls back to a full teardown when no voice channel is running, keeping
+// the legacy single-call behavior intact.
 function teardownCallSessionOnly(): void {
 	outgoingRingDeadline.clear();
 	endDirectRoute();
-	if (!activeVoiceChannelId) {
+	if (!inVoiceRoom()) {
 		finalizeLocalCallEndState();
 		return;
 	}
@@ -1492,14 +1518,6 @@ function teardownCallSessionOnly(): void {
 	outgoingCall.set(null);
 	incomingCall.set(null);
 	groupCallRingingTargets.set([]);
-	// Auto-dissolve applies to the call that ended; a surviving voice-channel
-	// session inherits focus from the manager, so re-spawn the panel for it —
-	// unless the user explicitly dismissed the shell during this call.
-	const survivingChannelSession = activeVoiceChannelId
-		? callSessionManager.get(activeVoiceChannelId)
-		: null;
-	const reopenForSurvivor = !callPanelDismissedByUser && Boolean(survivingChannelSession);
-	channelCallPanelOpen.set(false);
 
 	if (peerConnections.size === 0) {
 		connectionState.set('idle');
@@ -1514,9 +1532,7 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	if (reopenForSurvivor) {
-		channelCallPanelOpen.set(true);
-	}
+	giveWindowBack();
 	syncSpatialAudioGraph();
 	giveMicrophoneBack();
 }
@@ -2086,6 +2102,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			check();
 			if (effective === 'wabidb') await resumeRoomCamera(id, wanted);
 			check();
+			wabidbSayWhatIsOff(id);
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {
@@ -2291,7 +2308,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		if (deafened) error = new Error(deafened);
 		const told = error instanceof VoiceTimeoutError ? error.message : deafened;
 		const selfDbId = callAccountId();
-		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
+		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`, socketId);
 		// A failed setup still owns peers and possibly screen/capture work.
 		// Reuse scoped leave rather than maintaining a second partial teardown.
 		await leaveVoiceChannel(socket, channelId, {
@@ -2549,7 +2566,7 @@ export async function startCall(
 		if (overtaken) throw new Error('A call is already active or ringing');
 
 		callMode.set('direct');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2605,7 +2622,7 @@ export async function startCall(
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
-			sayCallIsOver(socket, 'call-cancel', { targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId });
 			teardownCallSessionOnly();
 			callOfflineNotice.set(pending.status === 'ringing'
 				? noAnswerNotice(pending.username)
@@ -2632,14 +2649,14 @@ export async function startCall(
 		callOfflineNotice.set('Could not start the call. Check your connection and try again.');
 		stopCallCamera();
 		const leakedStream = get(localStream);
-		if (leakedStream && !activeVoiceChannelId) {
+		if (leakedStream && !inVoiceRoom()) {
 			leakedStream.getTracks().forEach(track => track.stop());
 			localStream.set(null);
 		}
 		handleMediaError(error as DOMException, 'starting');
 		activeCallSessionId.set(null);
 		outgoingCall.set(null);
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			isInCall.set(false);
 		}
 		giveMicrophoneBack();
@@ -2662,7 +2679,7 @@ async function enterEstablishedGroupCall(
 	if (!alreadyInSameGroupCall) {
 		isInCall.set(true);
 		callMode.set('group');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel({ pictures: options.run.pictures, answered: true });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2737,7 +2754,8 @@ function removeGroupCallRingingTarget(stableUserId: string): void {
 }
 
 function maybeDismissEmptyPendingGroupCall(): void {
-	if (get(isInCall)) return;
+	// Not `isInCall`: that is also true for somebody who only sits in a voice room.
+	if (callSessionManager.list().some(({ kind }) => kind !== 'channel')) return;
 	if (get(callMode) !== 'group') return;
 	if (get(groupCallRingingTargets).length > 0) return;
 	const id = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
@@ -2778,7 +2796,7 @@ function beginGroupCall(
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
 		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(), leftAt: new Map(),
 		operation: null as unknown as Promise<MediaStream>,
-		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
+		suspended: false, answers: callerId !== undefined, pictures: isVideoCall, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -2816,7 +2834,7 @@ function beginGroupCall(
 			}
 			checkGroupRun(run);
 			callMode.set('group');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 			activeGroupCall.set({ id: channelId, name: channelName });
 			activeCallSessionId.set(groupCallSessionKey(channelId));
 			groupCallRingingTargets.set(callerId ? [] : options.invitees || []);
@@ -2883,7 +2901,7 @@ export function beginEstablishedDirectCall(): boolean {
 	const stream = get(localStream);
 	isInCall.set(true);
 	callMode.set('direct');
-	autoOpenChannelCallPanel();
+	autoOpenChannelCallPanel({ pictures: pending.isVideoCall, answered: true });
 	// Keep an active primary voice channel as a listen-only backdrop
 	// (TeamSpeak style) instead of tearing it down.
 	if (!activeVoiceChannelId) {
@@ -2958,7 +2976,7 @@ export async function answerCall(
 			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: true });
 			// Keep an active primary voice channel as a listen-only backdrop
 			// (TeamSpeak style) instead of tearing it down.
 			if (!activeVoiceChannelId) {
@@ -3067,7 +3085,7 @@ export async function answerCall(
 		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
 		stopCallCamera();
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
 			// store alone leaves the tracks live — the browser mic indicator
 			// stays on and the raw capture session keeps the device open
@@ -3090,32 +3108,32 @@ export async function answerCall(
 }
 
 /** Say no to the call that rang here. */
-function decline(socket: Socket, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
+function decline(socket: Socket | null, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
 	const ringId = ring?.userId === callerId && ring.channelId === channelId ? ring.ringId : undefined;
 	// It can get lost: a connection that looks alive may be gone already. Then the next hello still lists the ring.
 	noteDecline(groupMembership.realm(), ringId);
-	liveSocket(socket).emit('call-reject', { callerId, channelId, ringId, reason });
+	liveSocket(socket)?.emit('call-reject', { callerId, channelId, ringId, reason });
 }
 
-export function rejectCall(socket: Socket, callerId: string, { channelId }: { channelId?: string } = {}) {
+export function rejectCall(socket: Socket | null, callerId: string, { channelId }: { channelId?: string } = {}) {
 	const ring = get(incomingCall);
 	if (channelId && groupCallRun?.channelId === channelId) {
 		// It was answered here a moment ago. Leaving it takes the ring away.
-		socket.emit('group-call-leave', { channelId });
+		socket?.emit('group-call-leave', { channelId });
 		revokeGroupCall(channelId);
 	}
 	decline(socket, ring, callerId, { channelId });
 	incomingCall.set(null);
 }
 
-export function cancelOutgoingCall(socket: Socket) {
+export function cancelOutgoingCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const pending = get(outgoingCall);
 	if (pending) {
 		if (pending.scope === 'group' && pending.channelId) {
-			socket.emit('call-cancel', { channelId: pending.channelId });
+			socket?.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
-			sayCallIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
 	}
 	endCall(socket);
@@ -3212,7 +3230,9 @@ export function handleVoiceParticipantJoined(userId: string, username: string, c
 	}
 }
 
-export function handleVoiceParticipantLeft(userId: string, channelId?: string): void {
+/** `connection`: only this one of theirs is gone. They are still there with another one, and nobody is told anything. */
+export function handleVoiceParticipantLeft(userId: string, channelId?: string, connection?: string): void {
+	if (connection) return wabidbStopRemoteVideo(userId, channelId, connection);
 	const connectedToChannel = !channelId || get(listeningVoiceChannels).includes(channelId);
 	if (connectedToChannel) {
 		playCallActionSound('leave', sessionSoundOptionsFor(channelId));
@@ -3352,11 +3372,12 @@ export function stopGroupCallRingingTarget(socket: Socket, stableUserId: string)
 	maybeDismissEmptyPendingGroupCall();
 }
 
-export function endCall(socket: Socket) {
+/** `socket` is null while the app makes a new connection: the call ends here all the same. */
+export function endCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const groupId = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
 	if (groupId) {
-		if (socket.connected) socket.emit('group-call-leave', { channelId: groupId });
+		if (socket?.connected) socket.emit('group-call-leave', { channelId: groupId });
 		revokeGroupCall(groupId);
 		playCallActionSound('leave');
 		return;
@@ -3382,19 +3403,19 @@ export function endCall(socket: Socket) {
 	// If this is a channel voice call, explicitly leave/unsubscribe server-side.
 	if (endingMode === 'channel') {
 		if (endingVoiceChannelId) {
-			socket.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
+			socket?.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
 		}
 		for (const channelId of endingListeningChannels) {
-			socket.emit('voice-channel-unsubscribe', { channelId });
+			socket?.emit('voice-channel-unsubscribe', { channelId });
 		}
 	} else if (endingMode === 'group' && endingGroupCall?.id && get(isInCall)) {
-		socket.emit('group-call-leave', { channelId: endingGroupCall.id });
+		socket?.emit('group-call-leave', { channelId: endingGroupCall.id });
 		// Leaving the group call on a channel must also leave that channel
 		// server-side (primary or listen-only). Otherwise the roster chip stays
 		// stuck for every other client, with no UI affordance left to remove it.
 		if (endingVoiceChannelId === endingGroupCall.id || endingListeningChannels.includes(endingGroupCall.id)) {
-			socket.emit('voice-channel-leave', { channelId: endingGroupCall.id });
-			socket.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-leave', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
 		}
 	}
 
@@ -3402,18 +3423,18 @@ export function endCall(socket: Socket) {
 	// This avoids broadcasting a fake "call ended" event when an outgoing
 	// call never connected or was rejected before peer negotiation started.
 	if ((endingMode === 'channel' || participantIds.size > 0) && endingMode !== 'group') {
-		sayCallIsOver(socket, 'call-end', {
+		sayItIsOver(socket, 'call-end', {
 			participants: Array.from(participantIds)
 		});
 	}
 
-	// Multi-call: ending a DM/group call keeps a distinct primary voice channel
-	// alive as a listen-only backdrop (TeamSpeak style). If the call's channel
+	// Multi-call: ending a DM/group call keeps the distinct voice channels alive
+	// that this person is in or listens to (TeamSpeak style). If the call's channel
 	// IS the voice channel (e.g. a group call on a voice channel), tear down
 	// everything as before.
 	const groupCallChannelId = endingMode === 'group' ? endingGroupCall?.id : null;
 	const voiceChannelIsSameAsCall = endingVoiceChannelId != null && endingVoiceChannelId === groupCallChannelId;
-	if (endingCallSessionId && endingVoiceChannelId && !voiceChannelIsSameAsCall) {
+	if (endingCallSessionId && !voiceChannelIsSameAsCall) {
 		teardownCallSessionOnly();
 		return;
 	}
@@ -4118,20 +4139,37 @@ export function presentRemoteScreenShare(sharerStableId: string, username?: stri
 // join resets the dismissal. Teardown paths keep using plain set(false) —
 // only user intent goes through dismissChannelCallPanel.
 let callPanelDismissedByUser = false;
+/** Whether the panel showed the voice room when a private or group call came on top of it. */
+let roomPanelWasOpen = false;
 
 export function dismissChannelCallPanel(): void {
 	callPanelDismissedByUser = true;
 	channelCallPanelOpen.set(false);
 }
 
-function autoOpenChannelCallPanel(): void {
+/** Somebody joined a voice room, or a private or group `call` begins: one that began as a video call shows its `pictures` as soon as somebody has `answered` (2027-01-01). */
+function autoOpenChannelCallPanel(call?: { pictures: boolean; answered: boolean }): void {
 	// 2026-08-27: channel joins must NOT force a call surface over the chat
 	// (Discord model — the roster lands in the sidebar, the Calls panel peeks).
 	// channelCallPanelOpen drove the old translucent CallModal spawn; the
 	// explicit panel toggle (openChannelCallPanel from the sidebar/panel
 	// buttons) still sets it.
+	// A room that is joined in the middle of a call was not there before it, and what was folded since then stays folded.
+	roomPanelWasOpen = call ? get(channelCallPanelOpen) : roomPanelWasOpen && !callPanelDismissedByUser;
 	callPanelDismissedByUser = false;
-	summonCallsStubOnJoin();
+	if (call) channelCallPanelSessionId.set(null); // the window shows this call, not a room that was looked at before
+	if (call?.pictures && call.answered) channelCallPanelOpen.set(true);
+	summonCallsStubOnJoin(!call?.pictures);
+}
+
+/**
+ * A private or group call is over and a voice room goes on. Its window stays for somebody who looks at it. Otherwise it comes
+ * back if it was there before that call came on top of it, and nobody has folded the window since.
+ */
+function giveWindowBack(): void {
+	const rooms = callSessionManager.list().filter(({ kind }) => kind === 'channel'), shown = get(channelCallPanelSessionId);
+	if (get(channelCallPanelOpen) && rooms.some(({ id }) => id === shown)) return;
+	channelCallPanelOpen.set(roomPanelWasOpen && !callPanelDismissedByUser && rooms.length > 0);
 }
 
 /**
@@ -4139,12 +4177,14 @@ function autoOpenChannelCallPanel(): void {
  * the stub is ADDED to the edge strip if missing (persistent, discoverable)
  * and the panel PEEKS when nothing is pinned — visible confirmation without
  * stealing chat width. A pinned panel is left alone (user intent wins).
+ * No peek for a call that shows itself, not even before somebody has answered: it would cover the
+ * pictures and Leave, and under the pointer that pressed "Video call" it would stay.
  */
-function summonCallsStubOnJoin(): void {
+function summonCallsStubOnJoin(peek: boolean): void {
 	try {
 		addStub('calls');
 		// On a phone a panel is a sheet over everything, and the voice strip already says it.
-		if (get(rightPanelMode) === 'none' && !get(isMobile)) {
+		if (peek && get(rightPanelMode) === 'none' && !get(isMobile)) {
 			peekPanel('calls');
 		}
 	} catch {

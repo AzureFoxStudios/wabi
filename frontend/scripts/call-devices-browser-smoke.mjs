@@ -190,6 +190,29 @@ try {
 		await lab.connect(pia, ben);
 		await turnsAround(pia, ben);
 	});
+	await step('a small picture on a phone stays to see: one key lies on it and none on the name, and a long press opens the menu', async () => {
+		const pia = await person('devices_pia_small', { viewport: { width: 390, height: 780 }, touch: true });
+		await lab.connect(ben, pia, true);
+		await pia.sees(ben, { camera: 'moving' }, 'in a video call');
+		const own = pia.page.locator('.strip .media-tile');
+		await own.waitFor();
+		const { keys, name, box } = await own.evaluate((tile) => {
+			const place = (one) => one.getBoundingClientRect().toJSON();
+			return { keys: [...tile.querySelectorAll('button')].map(place).filter(({ width }) => width), name: place(tile.querySelector('.name')), box: place(tile) };
+		});
+		assert.equal(keys.length, 1, JSON.stringify(keys));
+		assert.ok(keys[0].width >= 44 && keys[0].height >= 44, `large enough for a finger: ${JSON.stringify(keys[0])}`);
+		assert.ok(keys[0].bottom <= name.top + 1, `the key ends at ${keys[0].bottom}, the name begins at ${name.top}`);
+		const finger = await pia.page.context().newCDPSession(pia.page);
+		await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + 24 }] });
+		await pia.page.getByRole('menuitem', { name: 'Pin tile' }).waitFor();
+		await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await pia.page.keyboard.press('Escape');
+		const which = await own.getAttribute('data-tile-id');
+		await own.getByRole('button', { name: 'Pin tile' }).tap();
+		await pia.page.locator(`.heroes [data-tile-id="${which}"]`).waitFor();
+		await pia.hangUp(); await lab.ended(ben, pia);
+	});
 	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {
 		const pia = await person('devices_pia_group', { viewport: { width: 390, height: 780 }, touch: true });
 		await phoneCameras(pia);

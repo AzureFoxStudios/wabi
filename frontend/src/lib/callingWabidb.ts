@@ -261,14 +261,22 @@ export function wabidbSendsVideo(source: 'camera' | 'screen', channelId: string)
 	return Boolean(session) && (videoOwners.get(source)?.session === session || videoStarts.get(source)?.session === session);
 }
 
+/**
+ * The way of this call through the server was built anew: the others hear which pictures did not come along. The server does not tell
+ * them. In a private call it never does, and elsewhere it holds on to the old connection for up to 45 seconds when the network
+ * changed: for it this person was never gone.
+ */
+export function wabidbSayWhatIsOff(channelId: string): void { videoSessions.get(channelId)?.lane.sayWhatIsOff(); }
+
 /** Somebody joined: they need a full picture before they can show anything. */
 export function wabidbSomebodyCame(channelId?: string): void {
 	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();
 }
 
-export function wabidbStopRemoteVideo(userId: string, channelId?: string): void {
+/** `connection`: only what came over this one of theirs. */
+export function wabidbStopRemoteVideo(userId: string, channelId?: string, connection?: string): void {
 	for (const session of videoSessions.values()) {
-		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
+		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId, connection);
 	}
 }
 
