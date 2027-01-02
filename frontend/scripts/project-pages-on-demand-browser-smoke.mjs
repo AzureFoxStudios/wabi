@@ -24,7 +24,7 @@ await api(`/api/projects/${room}/tasks`, token, { operationId: randomUUID(), tit
 
 // On 127.0.0.1 the app keeps no offline copy, so the last part uses a made-up name that the browser treats as secure.
 const secure = `http://wabi.test:${new URL(base).port}`;
-const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined, args: ['--no-proxy-server', '--host-resolver-rules=MAP wabi.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${secure}`] });
+const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || process.env.WABI_SMOKE_CHROMIUM_PATH || chromium.executablePath(), args: ['--no-proxy-server', '--host-resolver-rules=MAP wabi.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${secure}`] });
 // Without the offline copy, which has every piece already.
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
 const page = await context.newPage();
@@ -133,6 +133,7 @@ try {
 	await away.locator('input[type="password"]').first().fill(password);
 	await away.keyboard.press('Enter');
 	await waitForAppShell(away);
+	assert(await away.evaluate(() => isSecureContext), `the page at ${away.url()} is no secure one, so it keeps no offline copy`);
 	const copied = () => away.evaluate(async () => {
 		const list = await fetch('/precache-manifest.json').then((response) => response.json());
 		const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
