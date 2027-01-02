@@ -548,7 +548,7 @@
 	}
 
 	async function handleScreenShare() {
-		if (!user || !$socket || user.id === get(currentUser)?.id) return;
+		if (!user || user.id === get(currentUser)?.id) return;
 		try {
 			await startScreenShare($socket);
 			closePopout();

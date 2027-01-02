@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { webLink } from './dispatch.mjs';
+import { head } from './words.mjs';
 
 const LOOK = 8000; // Between two looks at the list while somebody has it open.
 const MOST = 250;
@@ -70,13 +71,13 @@ export const asked = (show, env) => show === 'all' || (Array.isArray(show) && sh
 /** What the person chose, in a file of its own: `show` changes it while the program runs, and the program must not write over it. */
 export class Shown {
 	constructor(file) { this.file = file; }
-	/** `told`: whether Wabi has dropped what it had from before this choice. */
+	/** `told`: whether Wabi has dropped what it had from before this choice. `into`: those that may be written to, when there are any. */
 	read() {
-		try { const { show, told } = JSON.parse(readFileSync(this.file, 'utf8')); return { show: show ?? null, told: !!told }; } catch (error) { return { show: null, told: error.code === 'ENOENT' }; }
+		try { const { show, told, into } = JSON.parse(readFileSync(this.file, 'utf8')); return { show: show ?? null, told: !!told, ...(into ? { into } : {}) }; } catch (error) { return { show: null, told: error.code === 'ENOENT' }; }
 	}
-	write(show, told = false) {
+	write(show, told = false, into = this.read().into) {
 		mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-		writeFileSync(`${this.file}.new`, JSON.stringify({ show, told }, null, 1), { mode: 0o600 });
+		writeFileSync(`${this.file}.new`, JSON.stringify({ show, told, into }, null, 1), { mode: 0o600 });
 		renameSync(`${this.file}.new`, this.file);
 	}
 }
@@ -148,7 +149,7 @@ export class Reader {
 
 	/** What a call brings along, beside a report of `spent` bytes. */
 	async bring(spent = 0) {
-		this.sending = null; this.carried = 0;
+		this.sending = null; this.carried = 0; this.mine = [];
 		const { show, told } = this.shown.read();
 		this.telling = null;
 		if (!told) {
@@ -202,6 +203,7 @@ export class Reader {
 		const place = { threadId, ...(env ? { environmentId: env } : {}) };
 		const forward = open.before === null && open.after !== null;
 		let from = open.after, messages = [], thread, earlier = null;
+		const mine = new Map(); // Written in Wabi: shown there as the person's, without the line for the chat.
 		for (let tries = 0; tries < 5; tries++) {
 			const got = await this.t3.tool('t3_thread_read', { ...place, maxCharsPerItem: 20_000, limit: PAGE, ...(forward ? { afterPosition: from } : open.before !== null ? { beforePosition: open.before } : {}) });
 			({ thread } = got);
@@ -209,10 +211,14 @@ export class Reader {
 			const items = [...got.items].sort((a, b) => a.position - b.position);
 			// Up to the first one that is still being written: what comes after it follows when it is whole.
 			const half = items.findIndex((item) => !written(item) && item.runId === thread.activeRunId);
-			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => ({
-				position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
-				text: clip(item.text.trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
-			}));
+			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => {
+				const own = item.type === 'user_message' && item.messageId ? this.own?.(item, open.key) : null, line = own ? head(own.by, own.number) : '';
+				if (own) mine.set(item.position, own.number);
+				return {
+					position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
+					text: clip((line && item.text.startsWith(line) ? item.text.slice(line.length) : item.text).trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
+				};
+			});
 			if (!forward) earlier = got.earlierPosition != null;
 			if (messages.length || half >= 0 || !forward || !got.hasMore || got.nextPosition == null) break;
 			from = got.nextPosition;
@@ -232,6 +238,7 @@ export class Reader {
 			}
 			kept.push(message); room -= size;
 		}
+		for (const { position } of kept) if (mine.has(position)) this.mine.push({ key: open.key, position, number: mine.get(position) });
 		if (!kept.length && question === open.question && !open.trouble && earlier === null) return null;
 		return { key: open.key, messages: forward ? kept : kept.reverse(), before: open.before, earlier, question, trouble: null };
 	}
@@ -271,16 +278,26 @@ export async function chooseShown(shown, t3, SignedOut, ask) {
 	}
 	console.log('\nWabi can show you your T3 Code chats in your DMs, to read. Nobody else there sees them, and no AI. Names and the chat you have open go through the Wabi server without being saved; whoever runs that server could read along. The same choice holds for !chats and !open in your private chat, and what you open there stays in that chat.');
 	projects.forEach((project, n) => console.log(`${n + 1}. ${project.title}${project.on ? `  (on ${project.on})` : ''}`));
-	let show;
-	for (;;) {
-		const answer = (await ask('Which projects? Enter for all, numbers with commas, or "none": ')).trim().toLowerCase();
-		const picked = [...new Set(answer.split(',').map((n) => projects[Number(n) - 1]))];
-		if (!answer || answer === 'all') show = 'all';
-		else if (answer === 'none') show = null;
-		else if (picked.includes(undefined)) { console.log('There is no such number.'); continue; }
-		else show = picked;
-		break;
+	const choose = async (question, usual) => {
+		for (;;) {
+			const answer = (await ask(question)).trim().toLowerCase() || usual;
+			if (answer === 'all') return 'all';
+			if (answer === 'none') return null;
+			const picked = [...new Set(answer.split(',').map((n) => projects[Number(n) - 1]))];
+			if (!picked.includes(undefined)) return picked;
+			console.log('There is no such number.');
+		}
+	};
+	const show = await choose('Which projects? Enter for all, numbers with commas, or "none": ', 'all');
+	let into = null;
+	if (show) {
+		console.log('\nYou can also write into these chats from Wabi. That is an order to the AI there, so whoever gets into your Wabi account, or runs that server, could give it one too. What you write stays in the memory of the server for a day at most, where your own AIs can look it up.');
+		into = await choose('Which projects may you write to? Enter for none, "all" for all that are shown, or numbers with commas: ', 'none');
+		// Only out of those that are shown.
+		if (Array.isArray(into)) into = into.filter((project) => shows(show, { projectId: project.id, env: project.env }));
+		if (!into?.length) into = null;
 	}
-	shown.write(show);
+	shown.write(show, false, into);
 	console.log(show === 'all' ? 'Wabi may show all of them, new projects too.' : show ? `Wabi may show: ${show.map((project) => project.title).join(', ')}` : 'Wabi shows none of them.');
+	if (show) console.log(into === 'all' ? 'You can write into all of these from Wabi.' : into ? `You can write from Wabi into: ${into.map((project) => project.title).join(', ')}` : 'You cannot write into them from Wabi.');
 }

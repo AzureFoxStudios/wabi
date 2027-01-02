@@ -105,11 +105,7 @@ export async function leaveCall(session: CallSession, room = ''): Promise<boolea
 		revokeGroupCall(session.channelId ?? session.id);
 		return true;
 	}
-	if (!socket) {
-		reportLeaveFailure(room, new Error('No server connection'));
-		return false;
-	}
-	// DM / group calls end through the call lifecycle.
+	// DM / group calls end through the call lifecycle, also while the app makes a new connection and has none.
 	try {
 		endCall(socket);
 		return true;
@@ -180,9 +176,8 @@ export function cameraOff(): void {
 
 /** Leave every connected call (channels + DM/group). */
 export async function leaveAllCalls(): Promise<void> {
-	if (!getSocket() || !(await confirmLeaveWhileRecording())) return;
-	const socket = getSocket();
-	if (!socket) return;
+	if (!(await confirmLeaveWhileRecording())) return;
+	const socket = getSocket(); // null while the app makes a new connection
 	const sessions = callSessionManager.list();
 	let endedCall = false;
 	for (const session of sessions) {

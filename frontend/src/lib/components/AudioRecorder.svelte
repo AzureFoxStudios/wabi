@@ -11,6 +11,7 @@
     formatTime,
     type RecordingState
   } from './audioRecorderEngine';
+  import type { SoundRecorder } from './oggRecorder';
   import BaseModal from './BaseModal.svelte';
   import Notice from './ui/Notice.svelte';
   import Select from './ui/Select.svelte';
@@ -23,7 +24,7 @@
 
   let state: RecordingState = 'idle';
   let stream: MediaStream | null = null;
-  let recorder: MediaRecorder | null = null;
+  let recorder: SoundRecorder | null = null;
   let duration = 0;
   let audioBlob: Blob | null = null;
   let audioUrl: string | null = null;
@@ -53,13 +54,16 @@
   }
 
   let starting = false;
+  /** The room was left with the recorder open. `isOpen` keeps saying yes then. */
+  let gone = false;
   async function startRecording() {
-    if (starting) return;
+    if (starting || gone) return;
     starting = true;
     error = null;
     permissionDenied = false;
     const result = await engineStart({
       deviceId: selectedDeviceId,
+      onStream: (s) => { stream = s; if (!isOpen || gone) cleanup(); },
       onStateChange: (s) => { state = s; },
       onDurationTick: (d) => { duration = d; },
       onLevelTick: (level) => { levels = [...levels.slice(1), level]; },
@@ -71,7 +75,7 @@
     recorder = result.recorder;
     starting = false;
     // Closed while the browser was still asking: the microphone goes straight back off.
-    if (!isOpen) cleanup();
+    if (!isOpen || gone) cleanup();
   }
 
   function stopRecording() {
@@ -124,7 +128,7 @@
     else navigator.mediaDevices?.removeEventListener('devicechange', devicesChanged);
   }
   $: listen(isOpen);
-  onDestroy(() => { listen(false); cleanup(); });
+  onDestroy(() => { gone = true; listen(false); cleanup(); });
 </script>
 
 <svelte:window on:keydown={handleKeydown} />

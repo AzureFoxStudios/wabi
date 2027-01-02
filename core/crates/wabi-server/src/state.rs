@@ -59,9 +59,9 @@ pub struct ComposedIndexCache {
     pub policy: serde_json::Value,
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
-    pub body: Vec<u8>,
+    pub body: String,
     /// The page of `/` where the community has an address of its own: the same without a name on it.
-    pub opening: Option<Vec<u8>>,
+    pub opening: Option<String>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -1758,6 +1758,14 @@ impl AppState {
 
     pub async fn revoke_all_tokens(&self) -> wabidb::error::Result<()> {
         self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
+    }
+
+    /// End what was signed in before this moment (unix seconds) and nothing else. Does not go
+    /// past the accounts' own cutoffs as the one above does: those would take newer sign-ins along.
+    pub async fn revoke_tokens_before(&self, before: u64) -> wabidb::error::Result<()> {
+        use wabidb::projections::auth_revocations::Operation;
+        // An earlier sign-out that reaches further stays as it is.
+        self.update_revocations(move |guard| (before > guard.epoch).then_some(Operation::GlobalFloor { epoch: before })).await
     }
 
     /// `is_token_revoked` for the whole of a session, refresh or step-up token,

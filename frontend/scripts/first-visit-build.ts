@@ -48,8 +48,8 @@ const GROUPS: Group[] = [
 	{ name: 'app', roots: APP }
 ];
 
-/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them. */
-export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
+/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them, and what plays a flow map. */
+export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; flow: string[]; flowWindows: string[]; languages: Record<string, { door: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -103,7 +103,10 @@ export function firstVisitChunks(): Plugin {
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
 				const languages: VisitFiles['languages'] = { en: { door: [], app: words('en') } };
 				for (const code of ['es', 'th']) languages[code] = { door: filesOf(new RegExp(`/src/lib/i18n/door/${code}\\.ts$`)).filter((file) => !door.includes(file)), app: words(code) };
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, languages } satisfies VisitFiles, null, 2) });
+				// Nobody asks for these on a visit. They are named here so that they can be asked for again (src/lib/flow/load.ts).
+				const flow = filesOf(/\/src\/lib\/flow\/FlowCard\.svelte$/).filter((file) => !door.includes(file) && !app.includes(file));
+				const flowWindows = filesOf(/\/src\/lib\/flow\/FlowMaker\.svelte$/, /\/src\/lib\/flow\/FlowSend\.svelte$/, /\/src\/lib\/flow\/board\.ts$/).filter((file) => ![door, app, flow].some((files) => files.includes(file)));
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, flow, flowWindows, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

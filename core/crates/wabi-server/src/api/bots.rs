@@ -48,7 +48,6 @@ use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
-use wabidb::projections::messages::FileAttachmentRecord;
 
 /// The bot account every server made for itself at its first start until December 2026.
 /// Nothing used it, so a new server starts without one. Servers from before keep theirs,
@@ -781,19 +780,6 @@ pub(super) async fn may_answer_now(
     }
 }
 
-/// The checks of a post that nobody called for, before its text is known, and the AI's
-/// key held as after them. A picture for such a post gets no further than the post
-/// would. Call it under the membership gate.
-pub(super) async fn admit_unasked(
-    state: &AppState,
-    auth: &AuthUser,
-    channel_id: &str,
-    member: Member,
-) -> Result<crate::auth_extractor::CurrentAuthorizationGuard> {
-    let question = Answer { channel_id, reply_to: None, text: None };
-    Ok(authorize_bot_post(state, auth, question, Some(member)).await?.credential)
-}
-
 /// The private chat of an AI with the member whose sign-in it works with
 /// (`ai_private_chat`). Never true for a bot that posts with its own key.
 fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
@@ -835,6 +821,13 @@ async fn store_bot_post(
     let sender_id = auth.user_id as u64;
     let sender_username = auth.username.clone();
 
+    // A large file takes a while, and everybody's messages wait for the locks below. What is
+    // wrong with one is told after the questions about the room.
+    let sealed = match member {
+        Some(member) => super::upload::seal_prepared(&state, &auth, member.id, &req.prepared_files).await,
+        None => Ok(()),
+    };
+
     // Hold channel admission from the membership check to the write, as
     // /api/messages does: a revoke takes the writer, so it cannot return
     // while this post is between its check and its commit.
@@ -847,17 +840,20 @@ async fn store_bot_post(
     // Reuse the same WDB write path as REST /api/messages.
     let answer = Answer { channel_id: &req.channel_id, reply_to: req.reply_to.as_deref(), text: Some(&req.content) };
     let admitted = async {
-        // Before the post's own locks, because it moves files.
-        let pictures = finish_pictures(&state, &auth, answer, member, &req.pictures).await?;
+        // Before the post's own locks: whoever waits for a file holds none of them.
+        let held_files = hold_files(&state, &auth, answer, member, &req.prepared_files, sealed).await?;
         let admitted = authorize_bot_post(&state, &auth, answer, member).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
+        // After everything that says no to the message itself, or the file of a refused one would
+        // stay where files are served from. Before the turn, which the room's other messages wait for.
+        held_files.finish(&state).await?;
         // Held until the people in the room have been told, as a person's message
         // does: a DM deleted at this moment is deleted after they were, not between.
         let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         require_still_welcome(&state, &auth, &req.channel_id, member).await?;
-        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
-        Ok::<_, AppError>((admitted, turn, pictures))
+        Ok::<_, AppError>((admitted, turn, held_files))
     };
-    let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_pictures, files)) = match admitted.await {
+    let (Admitted { credential, retention: retention_guard, place, flag }, turn, held_files) = match admitted.await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
@@ -873,6 +869,7 @@ async fn store_bot_post(
             return Err(error);
         }
     };
+    let files = held_files.records();
     let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
@@ -896,7 +893,7 @@ async fn store_bot_post(
     drop(retention_guard);
     drop(credential);
     // Now they belong to this message; until here a post that failed could try again.
-    held_pictures.forget(&state).await;
+    held_files.forget(&state).await;
     drop(membership);
 
     let posted = by_member(
@@ -983,25 +980,30 @@ async fn store_bot_post(
     }))
 }
 
-/// The pictures of a post, moved to where the room's files are. The post is asked about
-/// first, all but its text. Hold what comes back until the message is stored: another
-/// post with the same pictures waits for it, and then finds none.
+/// The files of a post, still where they wait. The post is asked about first, all but its
+/// text. Hold what comes back until the message is stored: another post with the same files
+/// waits for it, and then finds none.
 ///
-/// The AI's key is not held here: a post that has its pictures still waits for the key,
-/// so one that waits for pictures must not have it. The caller's membership reader is
+/// The AI's key is not held here: a post that has its files still waits for the key,
+/// so one that waits for files must not have it. The caller's membership reader is
 /// held, and may be: nobody who has an upload asks for that gate, this function neither.
-async fn finish_pictures(
+async fn hold_files(
     state: &AppState,
     auth: &AuthUser,
     answer: Answer<'_>,
     member: Option<Member>,
-    wanted: &[super::upload::CompleteUploadRequest],
-) -> Result<(super::upload::HeldPictures, Vec<FileAttachmentRecord>)> {
+    wanted: &[String],
+    sealed: Result<()>,
+) -> Result<super::upload::HeldFiles> {
     let Some(member) = member.filter(|_| !wanted.is_empty()) else { return Ok(Default::default()) };
     drop(authorize_bot_post(state, auth, Answer { text: None, ..answer }, Some(member)).await?);
-    let held = super::upload::hold_pictures(state, auth, member.id, answer.channel_id, wanted).await?;
-    let files = held.finish(state, auth).await?;
-    Ok((held, files))
+    sealed?;
+    // In the private chat of an AI with the person it works for, a file is part of what it says to
+    // them. The switch is about bots that work in a chat of other people.
+    if !in_own_chat(auth.user_id as u64, answer.channel_id, Some(member)) {
+        super::conversation_bots::require_write(state, auth.user_id, answer.channel_id, "file_upload").await?;
+    }
+    super::upload::hold_prepared(state, auth, member.id, answer.channel_id, wanted).await
 }
 
 /// The report a flagging word filter opens for a stored bot post. Call it with
@@ -1091,14 +1093,25 @@ fn about_the_bot(error: AppError) -> AppError {
     }
 }
 
+fn busy() -> AppError {
+    AppError::ServiceUnavailable("The server is busy; try again in a moment".into())
+}
+
 /// What staff or the member can have taken away while the post waited for the room's other
-/// messages. The AI's key is held meanwhile, so this waits for no key and no sign-in: one
-/// that is ending at this moment has not ended yet.
+/// messages.
 async fn require_still_welcome(state: &AppState, auth: &AuthUser, channel_id: &str, member: Option<Member>) -> Result<()> {
     if let Some(member) = member {
-        if let Some(signed_in) = member.try_require_allowed(state).await {
-            signed_in?;
+        let mut allowed = member.try_require_allowed(state).await;
+        // Whoever signs out at this moment may be waiting for a lock that this post holds, so it
+        // does not wait for them for long.
+        for _ in 0..20 {
+            if allowed.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            allowed = member.try_require_allowed(state).await;
         }
+        allowed.unwrap_or_else(|| Err(busy()))?;
         if member.keeps.is_none() {
             let channel = crate::channel_access::require_participation_but_rules(state, member.id, channel_id).await?;
             crate::channel_access::require_announcement_poster(state, member.id, channel.channel_kind).await?;
@@ -1143,7 +1156,7 @@ async fn lock_and_credential<'a>(
         }
         drop(auth.admit_current(state).await?);
     }
-    Err(AppError::ServiceUnavailable("The server is busy; try again in a moment".into()))
+    Err(busy())
 }
 
 /// Every check a bot post must pass before it is stored: channel access,
@@ -1218,7 +1231,7 @@ async fn authorize_bot_post<'a>(
         crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
-    crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
+    crate::api::e2ee::require_bot_post_allowed(state, channel_id).await?;
     if state
         .channel_auto_delete_label
         .read()
@@ -1258,6 +1271,8 @@ async fn authorize_bot_post<'a>(
 }
 
 const ONLY_A_PERSON: &str = "Only a person's message can trigger a bot post";
+/// The short list (`ai_short`) says this in other words: there it has no `replyTo`.
+pub(super) const ONLY_WHEN_CALLED: &str = "Bot posts must reply (replyTo) to a recent message that @-mentions the bot";
 const NOT_MARKED: &str = "Only a person's message can trigger a bot post here: AIs answer each other only in a room that is marked as an AI space";
 const SWITCHED_OFF: &str = "Only a person's message can trigger a bot post: the server owner has turned off that AIs answer each other";
 
@@ -1355,7 +1370,7 @@ async fn require_trigger<'a>(
         if unprompted {
             return Ok(Call::None);
         }
-        return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
+        return refuse(ONLY_WHEN_CALLED);
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
     // probe which message IDs exist elsewhere. So does one written while the
@@ -1464,9 +1479,23 @@ pub(super) struct BotSendMessageRequest {
     /// that @-mentions the bot.
     #[serde(default, alias = "replyTo")]
     reply_to: Option<String>,
-    /// Prepared with `ai_chat_post`. No request body can name any.
+    /// Uploads of `ai_files`. No request body can name any.
     #[serde(skip)]
-    pub(super) pictures: Vec<super::upload::CompleteUploadRequest>,
+    prepared_files: Vec<String>,
+}
+
+impl BotSendMessageRequest {
+    /// The `text` and `files` of a tool, for this chat.
+    pub(super) fn from_an_ai(channel_id: String, args: &serde_json::Value, reply_to: Option<String>) -> Self {
+        Self {
+            channel_id,
+            content: args["text"].as_str().unwrap_or_default().to_owned(),
+            message_type: None,
+            is_spoiler: false,
+            reply_to,
+            prepared_files: super::ai_files::named(args),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

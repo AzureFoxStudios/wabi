@@ -14,8 +14,8 @@
 	import { roundFine } from '$lib/whiteboard/penLine';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
-	import { drawFlowDots, drawFlowHandle, drawFlowHints, drawFlowLinkSelected, flowFigures, FLOW_COLORS, type FlowHint } from '$lib/whiteboard/flowDraw';
-	import { isFlowLink, isFlowNode, leadsNowhere, placeFlowLinks, readFlowMap } from '$lib/whiteboard/flowMap';
+	import { drawFlowDots, drawFlowHandle, drawFlowHints, drawFlowLinkSelected, drawFlowWords, flowLook, flowThings, setFlowMostWords, type FlowHint } from '$lib/whiteboard/flowDraw';
+	import { flowSpots, isFlowLink, isFlowNode, leadsNowhere, placeFlowLinks, readFlowMap } from '$lib/whiteboard/flowMap';
 	import { pilingUp } from '$lib/whiteboard/flowSim';
 	import { FLOW_TRAVEL_MS, type FlowView } from '$lib/whiteboard/flowPlayer';
 	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
@@ -212,14 +212,14 @@
 		}
 		if (showGrid) renderPaperPattern(baseCtx, vp, canvasWidth, canvasHeight, paperPattern, paperColor === '#172326', { spacing: paperSpacing, color: paperGuideColor, opacity: paperGuideOpacity });
 		const currentLayers = get(layers);
-		const figures = flow.shown ? flowFigures(readFlowMap(els), flow.shown) : undefined;
+		const look = flowLook(els, paperUnder(), flow.shown);
 		if (currentLayers.length > 0) {
-			sharp = renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, figures, vp.zoom !== drawnZoom);
+			sharp = renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, look, vp.zoom !== drawnZoom);
 			drawnZoom = vp.zoom;
 			if (zoomRests) clearTimeout(zoomRests);
 			zoomRests = sharp ? null : setTimeout(requestRender, 120);
 		} else {
-			renderElements(baseCtx, els, vp, currentLayers, figures);
+			renderElements(baseCtx, els, vp, currentLayers, look);
 		}
 		baseCtx.restore();
 		if (baseStartedAt > 0 && typeof window !== 'undefined' && window.localStorage.getItem('wabi.whiteboard.perf') === '1') {
@@ -278,6 +278,14 @@
 		}
 	}
 
+	/** What the signs of a flow map lie on. Where the background was cleared, the app shows through. */
+	function paperUnder(): string {
+		const own = paperColor || get(boardStore).canvasBgColor;
+		if (own) return own;
+		const behind = getComputedStyle(containerEl.closest('.whiteboard-shell') ?? containerEl).backgroundColor;
+		return /, 0\)$/.test(behind) ? '' : behind;
+	}
+
 	/** What is not part of the board: dots on their way, hints, the handles that pull out a link. */
 	function renderFlowOverlay(ctx: CanvasRenderingContext2D, els: BoardElement[], sel: Set<string>, vp: { x: number; y: number; zoom: number }): void {
 		if (!els.some(isFlowNode)) return;
@@ -287,11 +295,12 @@
 		ctx.save();
 		ctx.scale(vp.zoom, vp.zoom);
 		ctx.translate(-vp.x, -vp.y);
+		const look = flowLook(els, paperUnder(), flow.shown);
 		for (const link of links) if (sel.has(link.id)) drawFlowLinkSelected(ctx, link);
+		for (const el of nodes) if (sel.has(el.id) && !el.rotation) drawFlowWords(ctx, el, look);
 		if (flow.flight && !still) {
 			const along = (performance.now() - flow.flight.at) / FLOW_TRAVEL_MS;
-			const colors = new Map(nodes.map((el) => [el.id, FLOW_COLORS[el.role]]));
-			drawFlowDots(ctx, links, flow.flight.moved, colors, along);
+			drawFlowDots(ctx, links, flow.flight.moved, flowThings(links, nodes), along, look.paper);
 		}
 		if (links.length) {
 			const nowhere = leadsNowhere(readFlowMap(els));
@@ -300,10 +309,10 @@
 				const hints: FlowHint[] = [];
 				if (piling.has(el.id)) hints.push({ text: $_('wb.flow_piling'), tone: 'alert' });
 				if (nowhere.has(el.id)) hints.push({ text: $_('wb.flow_nowhere'), tone: 'warn' });
-				if (hints.length) drawFlowHints(ctx, el, hints, vp.zoom);
+				if (hints.length) drawFlowHints(ctx, el, hints, look, vp.zoom);
 			}
 		}
-		if (!readOnly && get(activeTool) === 'flow') for (const el of flowHandleParts(els)) drawFlowHandle(ctx, el, vp.zoom);
+		if (!readOnly && get(activeTool) === 'flow') for (const el of flowHandleParts(els)) drawFlowHandle(ctx, flowSpots(els).get(el.id)!, vp.zoom);
 		ctx.restore();
 		if (flow.flight && !still) requestAnimationFrame(requestOverlayRender);
 	}
@@ -311,6 +320,8 @@
 	// The numbers are in the drawing of the layer, the dots are above it.
 	$: flow.shown, requestRender();
 	$: flow.flight, still, readOnly, $activeTool, $_, requestOverlayRender();
+	$: paperColor, $boardStore.canvasBgColor, requestRender();
+	$: setFlowMostWords((n) => $_('flow.at_most', { values: { n: String(n) } })), requestRender();
 	$: setFlowNames({ source: $_('wb.flow_source'), store: $_('wb.flow_store'), step: $_('wb.flow_step'), exit: $_('wb.flow_exit'), goal: $_('wb.flow_goal') });
 
 	const unsubEls = elements.subscribe(() => requestRender());

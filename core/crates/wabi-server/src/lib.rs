@@ -58,6 +58,7 @@ pub mod jobs;
 mod kept_file;
 pub mod latest_messages;
 pub mod lan;
+pub(crate) mod link_preview;
 pub mod listener;
 mod limit_log;
 pub mod live_accounts;

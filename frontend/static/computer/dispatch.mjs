@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { Reader } from './chats.mjs';
+import { Writer } from './words.mjs';
 
 const LOOK = 20_000; // Between two looks at T3 Code's list of sessions.
 const GIVE_UP = 5 * 60_000; // T3 Code does not answer for this long: say so instead of waiting.
@@ -104,6 +105,7 @@ export class Desk {
 		state.dispatch.jobs ??= [];
 		state.dispatch.told ??= [];
 		this.reader = new Reader({ shown, t3, log, SignedOut });
+		this.writer = new Writer({ reader: this.reader, shown, t3, log, state, save: this.save, SignedOut });
 		this.updates = []; this.projects = []; this.sessions = []; this.lookedAt = 0;
 	}
 	get set() { return this.state.dispatch; }
@@ -143,9 +145,9 @@ export class Desk {
 		const sent = this.updates.slice(0, 50);
 		const report = { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent };
 		const brought = await this.reader.bring(Buffer.byteLength(JSON.stringify(report)));
-		let requests, chats;
+		let requests, chats, words;
 		try {
-			({ requests, chats } = await this.wabi.tool('sync_computer', { report, chats: brought }));
+			({ requests, chats, words } = await this.wabi.tool('sync_computer', { report, chats: brought, words: this.writer.bring() }));
 		} catch (error) {
 			if (!error.refused) { this.reader.lost(); throw error; }
 			this.reader.refused();
@@ -156,6 +158,7 @@ export class Desk {
 			return this.follow(limits);
 		}
 		this.reader.took(chats);
+		this.writer.took(words);
 		this.refusal = null;
 		this.updates.splice(0, sent.length);
 		for (const request of requests) {
@@ -165,6 +168,7 @@ export class Desk {
 			this.set.jobs.push({ id: request.requestId, stage: 'new', at: Date.now(), request, posts: [] });
 			this.save();
 		}
+		await this.writer.send();
 		await this.follow(limits);
 	}
 

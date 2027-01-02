@@ -1,6 +1,7 @@
 //! How long an answer with messages is: it ends at a number of bytes, and the rest can be asked for.
-use axum::http::StatusCode;
+use axum::{body::{to_bytes, Body}, extract::ConnectInfo, http::{Request, StatusCode}};
 use serde_json::{json, Value};
+use tower::ServiceExt;
 use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore, projections::messages::FileAttachmentRecord};
 
 #[path = "fixtures/socket_connect.rs"]
@@ -97,4 +98,31 @@ async fn the_newest_pins_come_first_when_they_are_very_large() {
     let (_, pins) = ben.ask("load-pins", json!({"channelId": hall}), &["pins-loaded", "pins-error"]).await;
     let pins = ids(&pins["messages"]);
     assert!(pins.len() > 3 && pins.len() < 12 && all.ends_with(&pins), "{}", pins.len());
+}
+
+/// Every browser asks for packed answers, and only the whole server packs them: so this one goes
+/// through all of it.
+#[tokio::test]
+async fn a_large_answer_arrives_whole_when_it_is_packed() {
+    let s = Server::start().await;
+    let (hall, _) = room_with(&s, 3, 100).await;
+    let server = wabi_server::app_router::build_app_router(s.state.clone());
+    let mut lengths = Vec::new();
+    for packing in ["identity", "gzip"] {
+        let mut ask = Request::get(format!("/api/messages/{hall}"))
+            .header("authorization", format!("Bearer {}", s.token(s.ben)))
+            .header("accept-encoding", packing)
+            .body(Body::empty())
+            .unwrap();
+        ask.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1))));
+        let answer = server.clone().oneshot(ask).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let packed = answer.headers().get("content-encoding").is_some();
+        assert_eq!(packed, packing == "gzip");
+        let bytes = to_bytes(answer.into_body(), PAGE).await.unwrap();
+        // The last four bytes of a gzip file say how long it was before.
+        lengths.push(if packed { u32::from_le_bytes(*bytes.last_chunk().unwrap()) as usize } else { bytes.len() });
+    }
+    assert!(lengths[0] > 250_000, "{}", lengths[0]);
+    assert_eq!(lengths[0], lengths[1]);
 }

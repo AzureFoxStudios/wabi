@@ -26,6 +26,7 @@
 	import NativeSlideDesigner from './NativeSlideDesigner.svelte';
 	import OfficeConversion from './OfficeConversion.svelte';
 	import { editionFingerprint } from './versionPreview';
+	import { askedStart, forgetStart } from './askedStart';
 	import { resolveSlideSelection } from './selection';
 	import { slideAnchor, objectAnchor } from '../anchors';
 	import { onMount, onDestroy, tick as settled } from 'svelte';
@@ -488,8 +489,6 @@
 		uploaded = false;
 		startOpen = true;
 	}
-	/** The same start asked for again, because no answer came, must not make a second presentation. */
-	let asked = { id: '', what: '' };
 	async function startRoom() {
 		if (!scope || !active) return;
 		const session = active, targetChannel = channelId, approved = editionFingerprint(startPreview, startAspect);
@@ -504,17 +503,20 @@
 		if (!valid()) return;
 		uploaded = true;
 		if (approved !== editionFingerprint(audienceSlides(session.data), Number(session.data.get('aspect') || 16 / 9))) throw new Said($_('office.present.changed'));
-		const what = JSON.stringify([session.id, targetChannel, approved]);
-		if (asked.what !== what) asked = { id: crypto.randomUUID(), what };
-		const state = await request<AudienceState>(session.scope, '/presentations', { id: asked.id, artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence }).catch((e) => {
+		const begin = () => request<AudienceState>(session.scope, '/presentations', { id: askedStart(session.scope.scopeId, session.id, targetChannel, approved), artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence }).catch((e) => {
 			if (!(e instanceof WorkspaceError)) throw e;
 			console.error('[office] present', e.status, e.message);
 			throw new Said($_(e.status === 403 && targetChannel ? 'office.present.not_there' : serverWords(e), { values: { file: $_('office.trouble.present') } }));
 		});
+		let state = await begin();
+		// The one from before is over by now, or somebody else has its slides.
+		if (state.ended || !state.canControl) { forgetStart(session.scope.scopeId, session.id); state = await begin(); }
+		// It waited for its presenter and paused. Pressing Start again is the sign to go on; if that gets lost too, the page there asks.
+		if (state.controllerLost) await request(session.scope, `/presentations/${state.id}?edition=${encodeURIComponent(state.edition)}`, { action: 'resume', generation: state.generation, sequence: state.sequence }).catch((e) => console.error('[office] present', e));
 		if (!valid()) return;
 		roomId = state.id;
 		await session.rememberPresentation(state.id);
-		asked = { id: '', what: '' };
+		forgetStart(session.scope.scopeId, session.id);
 		if (!valid()) return;
 		startOpen = false;
 		openWorkspace('audience', { sessionId: state.id });
