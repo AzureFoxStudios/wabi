@@ -50,6 +50,8 @@ pub(crate) fn record_of(table: &str, key: &[u8], value: &[u8]) -> Option<Result<
         "lore_promotes" => record(lore::decode_promote_record(value)),
         "lore_repos" => record(lore::decode_repo_record(value)),
         "lore_tokens" => record(lore::decode_token_record(value)),
+        meeting_hours::HOURS_INDEX => record(meeting_hours::decode_given(value)),
+        meeting_hours::INDEX_NAME => record(meeting_hours::decode_question(value)),
         meetings::ANSWER_INDEX => record(meetings::decode_answer(value)),
         meetings::INDEX_NAME => record(meetings::decode_record(value)),
         "payment_account_links" => record(payments::PaymentAccountLinkRecord::decode(value)),

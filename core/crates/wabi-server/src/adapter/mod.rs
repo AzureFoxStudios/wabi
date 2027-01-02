@@ -30,6 +30,7 @@ pub(crate) mod deleted_rooms;
 mod group_commands;
 mod keep_times;
 pub(crate) use group_commands::is_group_name;
+pub(crate) mod meeting_hours;
 pub(crate) mod meetings;
 mod message_writes;
 pub(crate) use message_writes::new_message_id;

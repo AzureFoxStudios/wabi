@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::{album_items, albums, forum, gallery, incidents, meetings, messages::MessagesProjection, project_decisions, project_handovers, project_reviews, project_rules, project_tasks, wiki},
+    projections::{album_items, albums, forum, gallery, incidents, meeting_hours, meetings, messages::MessagesProjection, project_decisions, project_handovers, project_reviews, project_rules, project_tasks, wiki},
 };
 
 use crate::{sidecar_store::SidecarStore, state::AppState, upload_registry::UploadKind};
@@ -412,7 +412,7 @@ fn row_uses(
     // An album belongs to a room or to a private chat; both are named the same way.
     let album_there = |album: &albums::AlbumRecord| !album.is_deleted && there(&album.scope_id);
     let counts = match index {
-        upload_assets::INDEX | upload_revocations::INDEX | meetings::ANSWER_INDEX | "audit_log" => false,
+        upload_assets::INDEX | upload_revocations::INDEX | meetings::ANSWER_INDEX | meeting_hours::HOURS_INDEX | "audit_log" => false,
         "albums" => album_there(&albums::decode_record(value)?),
         "album_items" => {
             let item = album_items::decode_record(value)?;
@@ -450,6 +450,7 @@ fn row_uses(
         }
         project_tasks::INDEX_NAME => gone_rooms.is_empty() || there(&project_tasks::decode_record(value)?.channel_id),
         meetings::INDEX_NAME => gone_rooms.is_empty() || there(&meetings::decode_record(value)?.channel_id),
+        meeting_hours::INDEX_NAME => gone_rooms.is_empty() || there(&meeting_hours::decode_question(value)?.channel_id),
         project_rules::INDEX_NAME => gone_rooms.is_empty() || there(&project_rules::decode_record(value)?.channel_id),
         project_handovers::INDEX_NAME => gone_rooms.is_empty() || there(&project_handovers::decode_record(value)?.channel_id),
         project_reviews::INDEX_NAME => gone_rooms.is_empty() || there(&project_reviews::decode_record(value)?.channel_id),

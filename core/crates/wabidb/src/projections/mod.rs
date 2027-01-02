@@ -27,6 +27,7 @@ pub mod incidents;
 pub mod keep_times;
 pub mod layouts;
 pub mod lore;
+pub mod meeting_hours;
 pub mod meetings;
 pub mod message_lookup;
 pub mod messages;

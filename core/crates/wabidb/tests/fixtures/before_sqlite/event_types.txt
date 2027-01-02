@@ -42,6 +42,9 @@ gallery_work_deleted
 gallery_work_edited
 gallery_work_uploaded
 game_profile_replaced_v1
+hours_asked
+hours_erased
+hours_given
 incident_created
 incident_resolved
 incident_updated

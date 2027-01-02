@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     extract::{Path, Query, State},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -16,7 +16,10 @@ use wabidb::{
     projections::meetings::{Coming, Meeting, MeetingAnswer, MeetingRecord, MeetingState, DAY_MILLIS as DAY},
 };
 
-use super::project_decisions::{linked, text};
+use super::{
+    meeting_hours,
+    project_decisions::{linked, text},
+};
 use crate::{
     adapter::meetings::{MeetingFields, MeetingWriteError},
     auth_extractor::AuthUser,
@@ -37,13 +40,17 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/", get(list_meetings_everywhere))
         .route("/{channel_id}", get(list_meetings).post(create_meeting))
         .route("/{channel_id}/people", get(list_people_to_ask))
+        .route("/{channel_id}/questions", post(meeting_hours::ask_for_hours))
+        .route("/{channel_id}/questions/{meeting_id}", delete(meeting_hours::throw_away_question))
+        .route("/{channel_id}/questions/{meeting_id}/hours", post(meeting_hours::give_hours))
+        .route("/{channel_id}/questions/{meeting_id}/take", post(meeting_hours::take_hour))
         .route("/{channel_id}/{meeting_id}", put(change_meeting).delete(throw_away_meeting))
         .route("/{channel_id}/{meeting_id}/answer", post(answer_meeting))
         .route("/{channel_id}/{meeting_id}/cancel", post(cancel_meeting))
         .route("/{channel_id}/{meeting_id}/keep", post(keep_meeting))
 }
 
-fn write_error(error: MeetingWriteError) -> AppError {
+pub(super) fn write_error(error: MeetingWriteError) -> AppError {
     match error {
         MeetingWriteError::Storage(error) => AppError::Wdb(error),
         MeetingWriteError::NotFound => AppError::NotFound("Meeting not found in this room".into()),
@@ -53,11 +60,11 @@ fn write_error(error: MeetingWriteError) -> AppError {
     }
 }
 
-fn now_millis() -> i64 {
+pub(super) fn now_millis() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn for_people(auth: &AuthUser) -> Result<()> {
+pub(super) fn for_people(auth: &AuthUser) -> Result<()> {
     if auth.is_bot {
         return Err(AppError::Forbidden("Meetings are for people here; an AI account cannot use them yet".into()));
     }
@@ -65,7 +72,7 @@ fn for_people(auth: &AuthUser) -> Result<()> {
 }
 
 /// The server cannot read a private chat, and a meeting is readable text.
-fn has_meetings(room: &Channel) -> Result<()> {
+pub(super) fn has_meetings(room: &Channel) -> Result<()> {
     if channel_access::is_conversation(room.channel_kind) || room.channel_kind == ChannelKind::Category {
         return Err(AppError::BadRequest("There are no meetings here; make it in a room".into()));
     }
@@ -73,7 +80,7 @@ fn has_meetings(room: &Channel) -> Result<()> {
 }
 
 /// Whoever made it, or staff of a higher rank. The switch that lets admins act on other admins doesn't reach this.
-async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
+pub(super) async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
     let made_by = made_by as i64;
     made_by == user_id
         || (state.is_admin(user_id).await || state.has_role(user_id, "Moderator").await)
@@ -81,7 +88,7 @@ async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
 }
 
 /// A room of this account's list, also one they have never been in: a press lets them in.
-async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<Channel>> {
+pub(super) async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<Channel>> {
     let Some(blacklist) = state.get_blacklist().await else {
         return Err(AppError::Internal("the list of bans is not there yet".into()));
     };
@@ -113,9 +120,9 @@ async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Val
     shown
 }
 
-async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[Meeting]) {
+async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[Meeting], questions: &[Value]) {
     if auth.is_guest {
-        let mut people: Vec<i64> = Vec::new();
+        let mut people = meeting_hours::people_in(questions);
         for row in rows {
             people.push(row.created_by_user_id as i64);
             people.extend(row.asked_user_ids.iter().map(|id| *id as i64));
@@ -125,7 +132,7 @@ async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[Meeting]) {
     }
 }
 
-async fn one(state: &AppState, auth: &AuthUser, row: Meeting) -> Json<Value> {
+pub(super) async fn one(state: &AppState, auth: &AuthUser, row: Meeting) -> Json<Value> {
     Json(shown(state, auth, vec![row]).await.remove(0))
 }
 
@@ -150,8 +157,10 @@ async fn list_meetings(State(state): State<Arc<AppState>>, auth: AuthUser, Path(
         rows.extend(past.into_iter().skip(skip));
     }
     let rows = rows.into_iter().map(|row| state.wdb.with_answers(row)).collect::<wabidb::error::Result<Vec<Meeting>>>()?;
-    name_for_guest(&state, &auth, &rows).await;
-    Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "nowMillis": now })))
+    let questions = state.wdb.open_questions(now)?.iter().filter(|row| row.channel_id == channel_id && row.is_open(now)).cloned().collect();
+    let questions = meeting_hours::shown(&state, &auth, questions).await?;
+    name_for_guest(&state, &auth, &rows, &questions).await;
+    Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "questions": questions, "nowMillis": now })))
 }
 
 /// The same for every room that is open to the caller, in one answer, so that opening a
@@ -171,8 +180,18 @@ async fn list_meetings_everywhere(State(state): State<Arc<AppState>>, auth: Auth
             rows.push(state.wdb.with_answers(row.clone())?);
         }
     }
-    name_for_guest(&state, &auth, &rows).await;
-    Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "nowMillis": now })))
+    let mut questions = vec![];
+    for row in state.wdb.open_questions(now)?.iter().filter(|row| row.is_open(now)) {
+        if !open.contains_key(&row.channel_id) {
+            open.insert(row.channel_id.clone(), channel_access::require_access(&state, auth.user_id, &row.channel_id).await.is_ok());
+        }
+        if open[&row.channel_id] {
+            questions.push(row.clone());
+        }
+    }
+    let questions = meeting_hours::shown(&state, &auth, questions).await?;
+    name_for_guest(&state, &auth, &rows, &questions).await;
+    Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "questions": questions, "nowMillis": now })))
 }
 
 /// Whoever is in the room and can be asked by name: no AI, no guest, not the caller.
@@ -207,23 +226,23 @@ async fn can_be_asked(state: &AppState, id: u64, channel_id: &str) -> Result<boo
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MeetingBody {
+pub(super) struct MeetingBody {
     #[serde(default)]
-    operation_id: String,
+    pub(super) operation_id: String,
     #[serde(default)]
-    expected_revision: u64,
-    title: String,
+    pub(super) expected_revision: u64,
+    pub(super) title: String,
     #[serde(default)]
-    note: String,
-    starts_at_millis: i64,
-    length_minutes: u32,
+    pub(super) note: String,
+    pub(super) starts_at_millis: i64,
+    pub(super) length_minutes: u32,
     #[serde(default)]
-    voice_channel_id: Option<String>,
+    pub(super) voice_channel_id: Option<String>,
     #[serde(default)]
-    asked_user_ids: Vec<u64>,
+    pub(super) asked_user_ids: Vec<u64>,
     /// "7d" or "forever", counted from its end. Left out: as it was, or as the room does it.
     #[serde(default)]
-    keep_for: Option<String>,
+    pub(super) keep_for: Option<String>,
 }
 
 /// On the ladder that rooms have, from an hour to a year, in whole hours.
@@ -239,7 +258,7 @@ fn keep_millis(label: &str) -> Result<Option<i64>> {
 
 /// `before` is the meeting as it is stored: what stays as it was needs no second look,
 /// or nobody could rename a meeting that has begun or that asked somebody who left.
-async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: MeetingBody, before: Option<&MeetingRecord>) -> Result<MeetingFields> {
+pub(super) async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: MeetingBody, before: Option<&MeetingRecord>) -> Result<MeetingFields> {
     let now = now_millis();
     let title = linked(&text(&body.title, "What it is for", 120, true)?);
     let note = linked(&text(&body.note, "The note", 2000, false)?);
@@ -298,7 +317,7 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
 
 /// A meeting that is made or changed is stored whole. Cancelling and
 /// throwing away are never refused for it.
-async fn admit(state: &AppState, auth: &AuthUser, fields: &MeetingFields) -> Result<()> {
+pub(super) async fn admit(state: &AppState, auth: &AuthUser, fields: &MeetingFields) -> Result<()> {
     writing_limits::admit_bytes(state, auth.user_id, fields.title.len() + fields.note.len() + fields.asked_user_ids.len() * 8).await
 }
 

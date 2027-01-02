@@ -10,7 +10,10 @@ use std::{sync::Arc, time::Duration};
 use futures::StreamExt;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::meetings::{Coming, Meeting, MeetingRecord, MeetingState},
+    projections::{
+        meeting_hours::QuestionRecord,
+        meetings::{Coming, Meeting, MeetingRecord, MeetingState},
+    },
 };
 
 use crate::{adapter::meetings::KNOCK_BEFORE_MILLIS, api::push, channel_access, state::AppState};
@@ -76,6 +79,46 @@ pub(crate) fn tell_what_changed(state: &Arc<AppState>, before: Option<&Meeting>,
     for (news, people) in who_hears(before, now, by as u64) {
         tell(state, news, now, people, by);
     }
+}
+
+/// To whoever was asked and whoever could at that hour.
+pub(crate) fn tell_of_taken_hour(state: &Arc<AppState>, meeting: &Meeting, people: Vec<u64>, by: i64) {
+    tell(state, News::Asked, meeting, people, by);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionNews {
+    WhenCanYou,
+    AllAnswered,
+}
+
+/// Without holding up whoever pressed the button, and without the title, which is text.
+pub(crate) fn tell_about_question(state: &Arc<AppState>, news: QuestionNews, question: &QuestionRecord, people: Vec<u64>, by: i64) {
+    let people: Vec<u64> = people.into_iter().filter(|id| *id != by as u64).collect();
+    if people.is_empty() {
+        return;
+    }
+    let (state, question) = (state.clone(), question.clone());
+    tokio::spawn(async move {
+        let words = match news {
+            QuestionNews::AllAnswered => "Everybody has answered: pick the hour".to_owned(),
+            QuestionNews::WhenCanYou => {
+                let from = state.wdb.get_user(by as u64).await.ok().flatten().map(|user| user.username).unwrap_or_default();
+                format!("{} asks when you can", if from.trim().is_empty() { "Someone" } else { from.trim() })
+            }
+        };
+        let useful = ((question.ends_at_millis() - chrono::Utc::now().timestamp_millis()) / 1000).clamp(60, 24 * 60 * 60) as u32;
+        let (state, question, words) = (&state, &question, words.as_str());
+        futures::stream::iter(people)
+            .for_each_concurrent(AT_ONCE, |person| async move {
+                let Ok(channel) = channel_access::require_access(state, person as i64, &question.channel_id).await else { return };
+                let is_open = state.wdb.get_question(&question.channel_id, &question.meeting_id).ok().flatten().is_some();
+                if is_open && push::take_meeting_gap(person as i64, by) {
+                    push::notify_about_meeting(state, person as i64, &question.meeting_id, false, channel.name.trim(), words, &question.channel_id, useful).await;
+                }
+            })
+            .await;
+    });
 }
 
 fn tell(state: &Arc<AppState>, news: News, meeting: &MeetingRecord, people: Vec<u64>, by: i64) {

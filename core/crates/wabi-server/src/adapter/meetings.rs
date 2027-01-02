@@ -3,7 +3,7 @@ use std::sync::{atomic::Ordering, Arc};
 
 use wabidb::{
     error::WabiError,
-    projections::deleted_rooms,
+    projections::{deleted_rooms, meeting_hours::{QuestionProjection, QuestionRecord}},
     projections::meetings::{
         encode_answer, encode_ended, encode_event, Coming, EndedMeetings, Meeting, MeetingAnswer, MeetingProjection, MeetingRecord, MeetingState, SavedAnswer, SavedMeeting, ANSWER_EVENT, ENDED_EVENT, EVENT,
     },
@@ -16,15 +16,16 @@ pub const KNOCK_BEFORE_MILLIS: i64 = 10 * 60_000;
 /// One person fills no room with more than this many meetings of now. Cancelled ones
 /// count, and so does everything from the last hour: making short ones or making and
 /// cancelling in turn would otherwise have no end.
-const MOST_OF_NOW: usize = 20;
+pub(super) const MOST_OF_NOW: usize = 20;
 /// So many meetings of a room are ended in one change.
-const ENDED_TOGETHER: usize = 50;
+pub(super) const ENDED_TOGETHER: usize = 50;
 
 /// What was read of all meetings when `meetings_saved` had this value.
 pub(super) struct Read {
     as_of: u64,
     now: Arc<Vec<MeetingRecord>>,
-    /// When the first of all meetings has something to erase.
+    pub(super) questions: Arc<Vec<QuestionRecord>>,
+    /// When the first of all meetings and questions has something to erase.
     next_to_erase: Option<i64>,
 }
 
@@ -61,7 +62,7 @@ const OVER: &str = "This meeting is over";
 const GONE_AT_ONCE: &str = "It would be gone at once; throw it away instead";
 
 /// Whoever hears of a meeting this late sees that it is about to begin.
-fn knock_is_past(starts_at_millis: i64, now: i64) -> Option<i64> {
+pub(super) fn knock_is_past(starts_at_millis: i64, now: i64) -> Option<i64> {
     (starts_at_millis - now <= KNOCK_BEFORE_MILLIS).then_some(starts_at_millis)
 }
 
@@ -93,7 +94,7 @@ impl WdbAdapter {
         self.read_meetings(now_millis, |read| read.now.clone())
     }
 
-    fn read_meetings<T>(&self, now_millis: i64, take: impl FnOnce(&Read) -> T) -> wabidb::error::Result<T> {
+    pub(super) fn read_meetings<T>(&self, now_millis: i64, take: impl FnOnce(&Read) -> T) -> wabidb::error::Result<T> {
         // Read before the meetings are: one that is saved in between is then looked up again.
         let as_of = self.meetings_saved.load(Ordering::Acquire);
         let mut kept = self.meetings_now.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -102,7 +103,9 @@ impl WdbAdapter {
         }
         let (mut rows, next_to_erase) = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis)?;
         rows.sort_by_key(|row| row.starts_at_millis);
-        Ok(take(kept.insert(Read { as_of, now: Arc::new(rows), next_to_erase })))
+        let (questions, next_question) = QuestionProjection::all_open(&self.engine.projection_state(), now_millis)?;
+        let next_to_erase = next_to_erase.into_iter().chain(next_question).min();
+        Ok(take(kept.insert(Read { as_of, now: Arc::new(rows), questions: Arc::new(questions), next_to_erase })))
     }
 
     /// Erases what meetings said whose time is up, and who came. A month later their number
@@ -112,7 +115,7 @@ impl WdbAdapter {
         if self.read_meetings(now_millis, |read| read.next_to_erase)?.is_none_or(|next| next > now_millis) {
             return Ok(false);
         }
-        let mut first_error = None;
+        let mut first_error = self.erase_ended_questions(now_millis).await?;
         for (channel_id, ids) in MeetingProjection::to_erase(&self.engine.projection_state(), now_millis)? {
             // A deleted room is erased with everything in it, and takes no change any more.
             if deleted_rooms::get(&self.engine.projection_state(), &channel_id)?.is_some() {
@@ -319,7 +322,7 @@ impl WdbAdapter {
     }
 }
 
-fn clock() -> (i64, i64) {
+pub(super) fn clock() -> (i64, i64) {
     let micros = now_micros();
     (micros, micros / 1000)
 }

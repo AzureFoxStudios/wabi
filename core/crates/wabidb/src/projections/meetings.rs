@@ -17,7 +17,7 @@ pub const ENDED_EVENT: &str = "meetings_ended";
 pub const DAY_MILLIS: i64 = 24 * 60 * 60_000;
 /// So long the number of a meeting that is gone is known, for a device that asks for it once
 /// more after weeks without a connection. As long as that of a message.
-const KNOWN_MILLIS: i64 = 30 * DAY_MILLIS;
+pub(super) const KNOWN_MILLIS: i64 = 30 * DAY_MILLIS;
 /// One change erases no more rows than these, so that whoever writes does not wait for it.
 const ROWS_AT_ONCE: usize = 100;
 
@@ -205,7 +205,7 @@ pub struct EndedMeetings {
 
 const V1: &[u8] = b"WMT1\0";
 
-fn encode<T: Serialize>(value: &T) -> Vec<u8> {
+pub(super) fn encode<T: Serialize>(value: &T) -> Vec<u8> {
     let mut bytes = V1.to_vec();
     bytes.extend(serde_json::to_vec(value).expect("meeting JSON serialization"));
     bytes
@@ -215,7 +215,7 @@ fn corrupt(detail: String) -> WabiError {
     WabiError::Corrupt { location: "meeting projection".into(), detail }
 }
 
-fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+pub(super) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let json = bytes.strip_prefix(V1).ok_or_else(|| corrupt("unknown meeting format".into()))?;
     serde_json::from_slice(json).map_err(|error| corrupt(error.to_string()))
 }
@@ -250,14 +250,14 @@ pub fn decode_record(bytes: &[u8]) -> Result<MeetingRecord> {
     decode(bytes)
 }
 
-fn channel_prefix(channel_id: &str) -> Vec<u8> {
+pub(super) fn channel_prefix(channel_id: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(8 + channel_id.len());
     key.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
     key.extend_from_slice(channel_id.as_bytes());
     key
 }
 
-fn encode_key(channel_id: &str, meeting_id: &str) -> Vec<u8> {
+pub(super) fn encode_key(channel_id: &str, meeting_id: &str) -> Vec<u8> {
     let mut key = channel_prefix(channel_id);
     key.extend_from_slice(&(meeting_id.len() as u64).to_le_bytes());
     key.extend_from_slice(meeting_id.as_bytes());

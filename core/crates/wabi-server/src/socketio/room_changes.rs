@@ -31,8 +31,9 @@ fn announce_room_changes(app: &Arc<AppState>) {
 /// `tell_readers_among` waits for. Whoever is still shut out is told nothing. When nobody can say
 /// whether it has any, the page looks for itself.
 fn tell_newcomer_of_meetings(state: &AppState, channel_id: &str, newcomer: Option<i64>) {
-    let now = state.wdb.meetings_now(chrono::Utc::now().timestamp_millis());
-    if now.is_ok_and(|meetings| meetings.iter().all(|meeting| meeting.channel_id != channel_id)) { return; }
+    let now = chrono::Utc::now().timestamp_millis();
+    let no_meetings = state.wdb.meetings_now(now).is_ok_and(|meetings| meetings.iter().all(|meeting| meeting.channel_id != channel_id));
+    if no_meetings && state.wdb.open_questions(now).is_ok_and(|questions| questions.iter().all(|question| question.channel_id != channel_id)) { return; }
     let Some(live) = live_state(state) else { return };
     let channel_id = channel_id.to_string();
     let operations = live.app.instance_operations.clone();
