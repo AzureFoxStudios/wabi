@@ -170,6 +170,7 @@ test('a question is answered once, with a mark on every answer', async () => {
 	questions = [{ ...one, allowCustomAnswer: false }]; assert.deepEqual(await answer('n4', { 'Which ones?': ['Beans'] }), ['refused', 'only_t3']);
 	questions = [{ ...one, header: 'Resume session' }]; assert.deepEqual(await answer('n4b', { 'Which ones?': ['Beans'] }), ['refused', 'only_t3']);
 	await look(); forms('q'); assert.equal(forms(null), undefined, 'no room for the mark');
+	for (const doubled of [[one, { ...one, question: 'And now?' }], [{ ...one, options: [...one.options, { label: 'Beans', description: 'Other ones' }] }]]) { questions = doubled; await look(); forms('q'); assert.equal(forms(null), undefined, 'nobody could say which one is meant'); }
 	questions = [one, free]; onList = () => { choice.into = null; }; assert.deepEqual(await answer('n4c', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'taken back just now'); onList = () => {}; choice.into = 'all';
 	questions = [one, free]; assert.equal(given.length, 0);
 	assert.deepEqual(await answer('n5', { 'Which ones?': ['Beans', 'Peas'] }), ['sent', null]);

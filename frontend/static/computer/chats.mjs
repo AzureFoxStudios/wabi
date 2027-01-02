@@ -71,12 +71,16 @@ const doing = (thread) => thread.waitingForInput ? 'asks' : RUNNING.has(thread.s
 /** Whether the person chose this project on this computer. A project of the same number on another machine is another one. */
 export const shows = (show, thread) => show === 'all' || (Array.isArray(show) && show.some((project) => project.id === thread.projectId && (project.env ?? null) === (thread.env ?? null)));
 
-/** A question as the person can answer it in Wabi. None when only T3 Code can: an answer from Wabi has to have room to say so. */
+const twice = (all) => new Set(all).size < all.length;
+/**
+ * A question as the person can answer it in Wabi. None when only T3 Code can: an answer from Wabi has to have room
+ * to say so, and it names questions and options by their words, so none of them may be there twice.
+ */
 function answerable(id, questions) {
 	const form = { id, questions: questions.map(({ id, question, options = [], multiSelect, minSelections, required }) => ({
 		id, text: question, options: options.map(({ label, description }) => ({ label, about: description && description !== label ? description : '' })), several: !!multiSelect, least: minSelections ?? 1, must: required !== false,
 	})) };
-	return questions.length && questions.length <= 10 && !questions.some(exact) && bytes(form) <= 12_000 ? form : null;
+	return questions.length && questions.length <= 10 && !questions.some(exact) && !twice(questions.map(({ id }) => id)) && !questions.some(({ options = [] }) => twice(options.map(({ label }) => label))) && bytes(form) <= 12_000 ? form : null;
 }
 /** A machine without a chosen project is none of Wabi's business, not even that it is away. */
 export const asked = (show, env) => show === 'all' || (Array.isArray(show) && show.some((project) => project.env === env));

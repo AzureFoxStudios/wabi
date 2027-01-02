@@ -211,6 +211,9 @@ pub struct Choice {
 }
 impl Form {
     fn fits(&self) -> bool {
+        // An answer names them by these words, so each may be there only once.
+        fn once<'a>(mut all: impl Iterator<Item = &'a String>) -> bool { let mut seen = std::collections::HashSet::new(); all.all(|one| seen.insert(one)) }
+        once(self.questions.iter().map(|question| &question.id)) && self.questions.iter().all(|question| once(question.options.iter().map(|option| &option.label))) &&
         id(&self.id) && (1..=10).contains(&self.questions.len()) && self.questions.iter().all(|question| !question.id.is_empty()) && serde_json::to_string(self).is_ok_and(|form| form.len() <= 16_000)
     }
 }
@@ -1060,6 +1063,9 @@ mod tests {
         asks(json!("Which ones?"));
         tell(&[], vec![form("q")]);
         assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"]["form"], Value::Null, "only to read");
+        let doubled = |at: &str| { let mut form = form("q"); let all = form.pointer_mut(at).unwrap().as_array_mut().unwrap(); all.push(all[0].clone()); form };
+        tell(&["a"], vec![doubled("/questions"), doubled("/questions/0/options")]);
+        assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"]["form"], Value::Null, "nobody could say which one is meant");
         assert!(tell(&["a"], vec![form("q")]).1);
         assert_eq!(asks(json!("Which ones?")).as_deref(), Some("q"), "the computer need not say it again");
         let seen = desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"].clone();
