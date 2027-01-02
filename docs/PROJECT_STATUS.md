@@ -36,8 +36,8 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 
 ## What runs where (2 January 2027)
 
-- **Live on the owner's server:** `11e941ee2`, since 2 January 2027 at 15:48 UTC. `main` had only documents after it at the time.
-- **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no camera, plays no videos from an iPhone and other videos from phones without their sound; take the `.deb` or the `.rpm` where one of them fits.
+- **Live on the owner's server:** `11e941ee2`, since 2 January 2027 at 15:48 UTC, 22:48 in Bangkok. The times of day further down are Bangkok time. `main` had only documents after it at the time.
+- **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. Don't take v0.8.0 either: its desktop app bans and deletes without waiting for the answer to "are you sure?". **Known trouble:** the Linux AppImage has no camera, plays no videos from an iPhone and other videos from phones without their sound; take the `.deb` or the `.rpm` where one of them fits.
 - **Open pull requests are not in here.** What they bring gets written down after they are live.
 - **Known trouble in calls:** a weak line leaves out pictures on purpose, and the app says so. The Linux app can't record calls, and on Linux Mint it can't share the screen. Some videos from phones play there only after installing the system's codecs. Use headphones with it, because it takes no echo out.
 - **Not checked on the live version:** a real phone, Safari, the desktop app.
@@ -69,7 +69,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
   - **For hosts:** the first start moves the data over, once, and compares it. Don't stop it. The old files stay in `wabidb/before-sqlite` until the server has run on ten different days, longer when there is any doubt. Older backups work on the new version, new backups don't work on an older one. [The move](deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database).
   - **Not encrypted on the disk:** the database isn't. Before, the log was, but the messages lay beside it in the open. If the disk can be stolen, encrypt the disk.
   - **Not tried:** the move on a Mac, on Windows with real data, on a network disk, and with more than 530,000 messages.
-- **Before that, newest first:** 2 January in the afternoon (pull request 636), at noon (628), in the morning (623), early (619, a repair of large answers that broke off) and in the night (618, limits for one account); 1 January in the evening (611) and in the morning (554, 555, 558, 560, 561, 563, 564, 571, 572, 578, 580, 581). What they brought is in the change notes, what each of them left untried in its pull request.
+- **Before that, newest first:** 2 January in the afternoon (pull request 636), at noon (628), in the morning (623), early (619, a repair of large answers that broke off) and in the night (618, limits for one account); 1 January in the evening (611) and in the morning (554, 555, 558, 560, 561, 563, 564, 571, 572, 578, 580, 581). What they brought is in the change notes, what each of them left untried mostly in its pull request.
 
 ## What works, and where it ends
 
@@ -79,7 +79,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 
 - **Rooms:** a guest sees only people in rooms the guest has joined. Announcement channels: moderators and above post, members read and react. A room can be marked as a human space, which keeps AI accounts out; whoever runs the server still reads it. [Roles](architecture/ROLES.md), [security model](SECURITY-MODEL.md).
 - **Private chats and groups:** they have no message search. A friendship counts on one server only. How long messages are kept: [message retention](features/MESSAGE_RETENTION.md).
-- **Encryption of private chats:** experimental. New private chats and groups use it once everybody in them has a registered device; until then nothing goes out unless the sender confirms that the server can read it. Older chats switch over for new messages, what was written before stays readable. A private chat with your own AI is always readable for the server. [What it protects and what not](ENCRYPTION_STATUS.md).
+- **Encryption of private chats:** experimental. New private chats and groups use it once everybody in them has a registered device; until then nothing goes out unless the sender confirms that the server can read it. Older chats switch over for new messages in the same way, unless somebody chose that the server may read them; what was written before stays readable. In a browser it needs an `https` address, like calls and alerts. A private chat with your own AI is always readable for the server. [What it protects and what not](ENCRYPTION_STATUS.md).
 - **Straight from device to device:** a file in a private chat, and a text chat while the server is down. Each shows the other person your IP address. Two real networks are untried. [How it works](features/DIRECT_BETWEEN_DEVICES.md).
 - **Meetings in a room:** not in private chats and groups, and no AI can use them. [Meetings](features/MEETINGS.md).
 - **Activity and notifications:** Activity is no complete inbox for all your servers. Mentions send no push yet, and the Android app only reports something while it runs. [Notifications](features/NOTIFICATIONS.md).
@@ -87,11 +87,11 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 
 ### Calls
 
-- **Between two people** the apps connect directly and fall back to the server; a setting picks only one of the ways. A direct call shows each app the other's network address. Voice rooms never connect directly. [How calls travel](architecture/CALLING_TRANSPORT_ARCHITECTURE.md).
+- **Between two people** the apps connect directly and fall back to the server; a setting picks only one of the ways. A direct call shows each app the other's network address; "Through this server only" prevents that, for calls between two. Group calls go over the server first and can fall back to direct connections with up to six people. Voice and cameras in voice rooms never connect directly; a shared screen there can. [How calls travel](architecture/CALLING_TRANSPORT_ARCHITECTURE.md).
 - **On a weak line** the voice goes first. In a group with cameras on, a line that suddenly drops to one bar can still go silent for a minute or more. Measured with made-up lines and made-up cameras, never on a real phone line.
-- **The Linux app** sends every call over the server, because its web engine has no WebRTC. An own voice engine with echo cancellation can be switched on (`WABI_NATIVE_VOICE=1`); nobody has listened to it.
+- **The Linux app** sends every call over the server, because its web engine has no WebRTC. A voice engine of its own with echo cancellation can be switched on (`WABI_NATIVE_VOICE=1`); nobody has listened to it.
 - **Recording** stays on the device of whoever records, and everybody in the call sees who that is. [Call recording](features/CALL_RECORDING_PLAN.md).
-- **LiveKit and call helper machines:** an experimental build option, off by default, never tried with a real LiveKit server. The room that a helper keeps for a private call closes by itself after about five minutes without anybody in the call; the helper isn't told. [Media Node guide](deployment/SHARED_MEDIA_NODE_SETUP.md).
+- **LiveKit and call helper machines:** an experimental build option, off by default, never tried with a real LiveKit server. The server's note of which helper carries a private call closes by itself after about five minutes without anybody in the call; the helper isn't told, and no screen makes such a note today. [Media Node guide](deployment/SHARED_MEDIA_NODE_SETUP.md).
 
 ### Making things
 
@@ -101,13 +101,13 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 - **3D and CAD:** STEP, IGES, 3MF and DXF open to look at and mark up. DWG needs the program `dwg2dxf` on the server. Nothing can be modelled.
 - **Map:** search, lists and distances. Adding a place is hidden, because no server could store one so far.
 - **Documents, Sheets, Present:** preview. Sheets was compared with LibreOffice, never with Excel itself. [For hosts](operations/office-workspaces.md).
-- **Lore projects** need the optional Lore program. [Lore](addons/lore.md).
+- **Lore projects** (files with all their versions) need the optional Lore program. [Lore](addons/lore.md).
 
 ### Projects, planning, AIs
 
 - **Projects:** boards, wiki, calendar, decisions, reviews and automations. [Project workspace](features/PROJECT_WORKSPACE.md). The page **Assistant** is gone since 26 December 2026; the server's half is still there. The add-on AI Worker Connections is off by default. [Project Assistant](features/PROJECT_ASSISTANT.md), [Connections](features/PROJECT_CONNECTIONS.md).
-- **AIs:** the owner lets them in, room by room; members can bring their own once the owner approves it. Codex and Claude have signed in for real. Chats of a real T3 Code inside Wabi are untried. [AI connections](features/AI_CONNECTIONS.md), [Project plugin](features/PROJECT_PLUGIN.md).
-- **Planner and notes** are on your device only. There is no sync between devices, and they aren't encrypted there. [Planner](features/LOCAL_PLANNER.md), [notes](features/LOCAL_NOTES.md).
+- **AIs:** the owner lets them in. One that is invited for the whole server can post in every room at first, except human spaces and announcement channels, and the owner can take rooms away. Members can bring their own once the owner approves it. Codex and Claude have signed in for real. Chats of a real T3 Code inside Wabi are untried. [AI connections](features/AI_CONNECTIONS.md), [Project plugin](features/PROJECT_PLUGIN.md).
+- **Planner and your own notes** are on your device only. There is no sync between devices, and they aren't encrypted there. **Shared notes** of a private chat or group are on the server and in its backups, and stay when the messages run out. [Planner](features/LOCAL_PLANNER.md), [notes](features/LOCAL_NOTES.md).
 
 ### People and looks
 
@@ -121,14 +121,14 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 - **Inviting somebody from another home** from the desktop app isn't finished: making a place doesn't make it reachable from outside, and an invitation doesn't set up private access. [Desktop hosting](deployment/DESKTOP_HOSTING.md).
 - **Private access** (Tailcat) and **services for roles** are optional; printers, games and remote support aren't set up by themselves. [Private access](features/PRIVATE_ACCESS_GUIDE.md), [service access](features/SERVICE_ACCESS.md).
 - **Payments** show how to pay somebody directly. Wabi moves no money and can't tell whether it arrived. No Stripe, no PayPal. [Payments](payments/DIRECT_TRANSFER_OPERATIONS.md).
-- **Off by default:** Go for two in a channel (`WABI_GAME_SYNC_ENABLED`, a game is gone after a restart), the field pilot with check-ins by hand (`WABI_FIELD_PILOT=1`, [what it keeps](deployment/BACKUP_AND_RECOVERY.md#field-pilot-sessions)) and [Translator Assist](addons/TRANSLATOR_ASSIST.md).
+- **Off by default:** the board game Go, for two people in a channel (`WABI_GAME_SYNC_ENABLED`, a game is gone after a restart), the field pilot with check-ins by hand (`WABI_FIELD_PILOT=1`, [what it keeps](deployment/BACKUP_AND_RECOVERY.md#field-pilot-sessions)) and [Translator Assist](addons/TRANSLATOR_ASSIST.md).
 
 ### More than one computer
 
 - **One server holds the community.** When it is down, the community is down until it is back or somebody restores a backup. Nothing takes over by itself. The unfinished code for that was [taken out on 30 December 2026](NETWORKING.md#no-second-server).
 - **Anchors** (entrances in other places) pass everything on to the one server. Tried with three computers in three networks with few messages, not under load. [Networking](NETWORKING.md#anchor--experimental), [file cache](deployment/REGIONAL_UPLOAD_CACHE.md), [list of entrances](deployment/COMMUNITY_ENTRY_POINTS.md).
 - **Boosters:** members can help deliver files. Small files came slower that way. [Boosters](deployment/VOLUNTEER_BOOSTERS.md).
-- **Backups:** the safe one is made with the server stopped. An encrypted one of a running server can be switched on; it refuses servers with Lore. [Backup and recovery](deployment/BACKUP_AND_RECOVERY.md), [live backup](deployment/LIVE_CHECKPOINT_ARCHIVE.md).
+- **Backups:** make them with the server stopped; only those can be started again. An encrypted backup of a running server can be switched on, but no command makes a running server out of it yet, so it doesn't replace the other one. It refuses servers with Lore. [Backup and recovery](deployment/BACKUP_AND_RECOVERY.md), [live backup](deployment/LIVE_CHECKPOINT_ARCHIVE.md).
 - **Moving a stopped server** to another computer by hand works and was tried between two networks. [The move](deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority).
 - **Which computer owns a room** is written down and checked at each change, but there is no second owner it could go to. [The design](architecture/GEOGRAPHIC_COMMUNITY_WEB.md), [what was tried](testing/ROOM_PLACEMENT_FOUNDATION_2026-09-28.md).
 

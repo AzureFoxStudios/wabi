@@ -28,4 +28,4 @@ Everybody who may draw in a room draws on the same board. Who that is: [the secu
 
 ## A tab from an older version
 
-A tab that is still open from a version before January 2027 stores only its own last stroke of a paint layer, and what others painted there can be lost. It is moved to where the others are, and shows turned things upright but keeps the angle. So everybody should reload the app after an update.
+Everybody should reload the app after an update, because an old tab can lose things. One from before the update of 26 December 2026 stores only its own last stroke of a paint layer, and what others painted there can be lost. An old tab also jumps to where the others are looking, shows turned things upright (the angle stays stored), and doesn't show flow maps, so somebody can erase one there without seeing it. Undo brings it back.

@@ -469,7 +469,7 @@ The receipt is a workflow guard bound to the encrypted archive and its persisted
 
 ### Look into a backup without starting a server from it
 
-`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup, restore it again without `--inactive`.
+`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup of a stopped server, restore it again without `--inactive`. A live backup can't be started as a server, no command does that yet.
 
 A retired machine that comes back does not catch up. Its data tree stays fenced, and every change after the move is only on the new Authority. Restore a new backup of the new Authority there, or remove the old tree.
 
