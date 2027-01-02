@@ -321,6 +321,11 @@ pub(crate) fn has_chat(kind: &str) -> bool {
     !WITHOUT_CHAT.contains(&kind)
 }
 
+/// Whether a room keeps nothing that is said in its chat.
+pub(crate) async fn is_live(state: &AppState, channel_id: &str) -> bool {
+    state.channel_auto_delete_label.read().await.get(channel_id).is_some_and(|label| label == "live")
+}
+
 /// `retention_label` as an app is told it with the room: the label, and null where nothing is
 /// deleted by itself, as in the event about changed room settings. `None` when the server cannot
 /// tell, and for a room without a chat. It then goes without it, because no app may guess a time.

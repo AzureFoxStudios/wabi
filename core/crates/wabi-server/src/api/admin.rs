@@ -2141,6 +2141,7 @@ async fn save_policy(
         // Not stored: whether every bot request that got in before the pause has
         // ended. The settings lock is already released.
         if requested {
+            state.bot_inbox.wake_all();
             let settled = state.wait_for_admitted_bot_work(std::time::Duration::from_secs(10)).await;
             return Json(json!({ "key": key, "config": value, "inFlightSettled": settled })).into_response();
         }

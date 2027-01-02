@@ -83,6 +83,15 @@ impl BotAddresses {
         self.store.get().map_or(true, |file| file.posted.contains(&author))
     }
 
+    /// Whether it has or had one. No while the file cannot be read: a bot is not silenced for that.
+    pub fn was_address(&self, bot: u64) -> bool {
+        self.store.get().is_ok_and(|file| file.posted.contains(&bot))
+    }
+
+    pub fn file_is_damaged(&self) -> bool {
+        self.store.is_damaged()
+    }
+
     /// A new id and secret, and what is stored of the secret.
     pub fn mint() -> (String, String, String) {
         let id = uuid::Uuid::new_v4().simple().to_string();

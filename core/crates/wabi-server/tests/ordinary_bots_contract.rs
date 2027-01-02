@@ -161,6 +161,120 @@ async fn a_bot_hears_a_mention_a_command_and_an_answer_to_it_and_nothing_else() 
     assert_eq!(answer(&w, &bot, &room, "me?", &later).await.0, 403);
 }
 
+/// A live backup waits for everything that is under way, and everybody else waits for the backup.
+#[tokio::test]
+async fn an_open_question_holds_up_no_backup() {
+    let w = world().await;
+    let (bot, _room, cursor) = dice(&w).await;
+    let question = open_question(&w, &bot, &cursor, 10);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let still = tokio::time::timeout(Duration::from_secs(2), w.state.instance_operations.quiesce())
+        .await.expect("the backup waits for a bot that only listens").unwrap();
+    assert!(!question.is_finished());
+    drop(still);
+    let (status, answer) = question.await.unwrap();
+    assert_eq!((status, &answer["events"]), (200, &json!([])), "{answer}");
+}
+
+#[tokio::test]
+async fn a_pause_ends_the_open_questions_at_once_and_loses_nothing() {
+    let w = world().await;
+    let (bot, room, mut cursor) = dice(&w).await;
+    let question = open_question(&w, &bot, &cursor, 25);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = Instant::now();
+    let (status, paused) = w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
+    assert_eq!((status, &paused["inFlightSettled"]), (200, &json!(true)), "{paused}");
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    let (status, refused) = question.await.unwrap();
+    assert_eq!((status, why(&refused)), (403, wabi_server::auth_extractor::BOTS_PAUSED_MESSAGE));
+    say(&w, w.hana, &room, "@dice while it was paused").await;
+    w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": false})).await;
+    assert_eq!(hears(&w, &bot, &mut cursor).await.len(), 1);
+}
+
+/// For staff, for a role, or Live: no bot could work there.
+#[tokio::test]
+async fn a_bot_is_not_put_where_it_cannot_work() {
+    let w = world().await;
+    let owner = w.person(w.owner);
+    let (bot, open, _) = dice(&w).await;
+    let [staff, role_room, live] = [chat_room(&w, "Staff", &[w.owner]).await, chat_room(&w, "Bakers", &[w.owner]).await, chat_room(&w, "Now", &[w.owner]).await];
+    let gate = async |room: &str, gate: Value| assert_eq!(w.call(Method::PUT, &format!("/server-center/channel-gates/{room}"), &owner, gate).await.0, 200);
+    gate(&staff, json!({"minRole": "moderator"})).await;
+    let (status, roles) = w.call(Method::PUT, "/server-center/community-roles", &owner, json!({"expectedRevision": 0, "roles": [{"id": "baker", "name": "Baker", "selfAssignable": false}]})).await;
+    assert_eq!(status, 200, "{roles}");
+    gate(&role_room, json!({"roleIds": ["baker"]})).await;
+    assert_eq!(w.call(Method::PUT, &format!("/channels/{live}/retention"), &owner, json!({"retention": "live"})).await.0, 200);
+
+    for (room, reason) in [(&staff, "a staff channel"), (&role_room, "asks for a role"), (&live, "a Live channel")] {
+        for (path, body) in [
+            ("/bot/addresses", json!({"username": "alerts", "channelId": room})),
+            ("/bot/ais/rights", json!({"botUserId": bot.id, "channelId": room, "rights": "answer"})),
+            ("/bot/channel-access", json!({"botUserId": bot.id, "channelId": room, "allow": true})),
+        ] {
+            let (status, refused) = w.proven(Method::POST, path, body).await;
+            assert!(status == 400 && why(&refused).contains(reason), "{path}: {status} {refused}");
+        }
+    }
+    // Nothing is left behind: the name is still free.
+    let (path, news) = address(&w, "alerts", &open).await;
+    // A channel that became one of these later says so to the owner who tries the address.
+    gate(&open, json!({"minRole": "admin"})).await;
+    assert_eq!(post_to(&w, &path, json!({"text": "hello"})).await.0, 403);
+    let (status, tried) = w.call(Method::POST, "/bot/addresses/try", &owner, json!({"botUserId": news})).await;
+    assert!(status == 400 && why(&tried).contains("a staff channel"), "{tried}");
+    // And what it has can still be taken away.
+    assert_eq!(rights(&w, bot.id, &open, "none").await.0, 200);
+    // A channel for every signed-in member is open to it.
+    gate(&open, json!({"minRole": "member"})).await;
+    assert_eq!(rights(&w, bot.id, &open, "answer").await.0, 200);
+    // So is one whose role staff gave it.
+    let (status, given) = w.call(Method::PUT, &format!("/server-center/members/{}/roles", bot.id), &owner, json!({"roleIds": ["baker"]})).await;
+    assert_eq!(status, 200, "{given}");
+    assert_eq!(rights(&w, bot.id, &role_room, "answer").await.0, 200);
+
+    // An AI app and a member's own AI go on as they were.
+    let ai = ai_of(&w, w.hana, "nova", &[]).await;
+    assert_eq!(grant(&w, &ai, &staff).await.0, 200);
+}
+
+#[tokio::test]
+async fn rules_that_people_accept_do_not_silence_bots_and_addresses() {
+    let w = world().await;
+    let (bot, room, _) = dice(&w).await;
+    let (path, _) = address(&w, "news", &room).await;
+    let ai = ai_of(&w, w.hana, "nova", &[&room]).await;
+    // The owner has nothing to accept, so the calls themselves stay good.
+    let (call, other) = (say(&w, w.owner, &room, "/roll 2d6").await, say(&w, w.hana, &room, "@nova hello").await);
+    let rules = json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true});
+    assert_eq!(w.call(Method::PUT, "/server-center/rules", &w.person(w.owner), rules).await.0, 200);
+    let (status, sent) = post_to(&w, &path, json!({"text": "hello"})).await;
+    assert_eq!(status, 200, "{sent}");
+    let (status, sent) = answer(&w, &bot, &room, "7", &call).await;
+    assert_eq!(status, 200, "{sent}");
+    // Hana has not accepted them, and her own AI does not write in her place.
+    let (status, refused) = answer(&w, &ai, &room, "hello", &other).await;
+    assert!(status == 403 && why(&refused).contains("rules"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_name_with_private_chats_from_before_is_not_given_to_a_new_bot() {
+    let w = world().await;
+    let (bot, room, _) = dice(&w).await;
+    let chat = w.room("Private", ChannelKind::GroupDm, &[w.hana, w.milo, bot.id]).await;
+    stored(&w, w.hana, &chat, "a secret", false, None).await;
+    w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot.id})).await;
+    for (path, body) in [("/bot/create", json!({"username": "dice"})), ("/bot/addresses", json!({"username": "dice", "channelId": room}))] {
+        let (status, refused) = w.proven(Method::POST, path, body).await;
+        assert_eq!((status, why(&refused)), (400, "This name has private chats from before. Take another one"), "{path}");
+    }
+    assert!(w.state.bot_registry.switched_off().await.contains(&bot.id), "and nobody got a key");
+    // Without them it comes back.
+    w.state.wdb.remove_channel_member(&chat, bot.id).await.unwrap();
+    assert_eq!(w.proven(Method::POST, "/bot/create", json!({"username": "dice"})).await.0, 200);
+}
+
 #[tokio::test]
 async fn what_waits_is_checked_again_when_it_is_handed_out() {
     let w = world().await;
@@ -467,11 +581,31 @@ async fn commands_have_rules_and_the_menu_shows_what_works_here() {
         assert_eq!(rights(&w, one.id, &news, given).await.0, 200);
         assert_eq!(in_news().await, shown, "{given}");
     }
+    // Nothing said in a Live channel is kept, so nobody hears it there.
+    let keeps = async |label: &str| assert_eq!(w.call(Method::PUT, &format!("/channels/{room}/retention"), &w.person(w.owner), json!({"retention": label})).await.0, 200);
+    keeps("live").await;
+    assert!(typed().await.is_empty());
+    keeps("forever").await;
+    assert_eq!(typed().await, ["/roll"]);
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
     assert!(typed().await.is_empty());
     w.proven(Method::POST, "/admin/policies/bots_paused", json!({"paused": false})).await;
     w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": one.id})).await;
     assert!(typed().await.is_empty());
+}
+
+/// The page gets a command of its own that a bot has had for months.
+#[tokio::test]
+async fn a_command_the_page_took_later_is_the_pages() {
+    let w = world().await;
+    let (bot, room, _) = dice(&w).await;
+    let poll = wabi_server::bot_inbox::BotCommand { name: "poll".into(), description: "ask everybody".into() };
+    w.state.bot_commands.set(bot.id, vec![poll]).unwrap();
+    let mut cursor = begin(&w, &bot).await;
+    say(&w, w.hana, &room, "/poll pizza or pasta").await;
+    hears_nothing(&w, &bot, &mut cursor, "/poll belongs to the page").await;
+    let listed = w.call(Method::GET, &format!("/bot/channel-commands?channelId={room}"), &w.person(w.hana), Value::Null).await.1;
+    assert_eq!(listed["commands"], json!([]));
 }
 
 #[tokio::test]
@@ -717,6 +851,30 @@ async fn an_address_has_one_right_and_calls_nobody() {
     assert_eq!((&row["kind"], &row["posts"]), (&json!("address"), &json!({"id": room, "name": "Dice"})));
 }
 
+/// In an AI space bots may call each other. What came through an address is nobody's call, also
+/// when the address is gone a moment later; what its account writes as a bot later is.
+#[tokio::test]
+async fn posts_of_an_address_that_is_gone_still_call_nobody() {
+    let w = world().await;
+    let (dice, room, mut cursor) = dice(&w).await;
+    wabi_server::ai_spaces::update(&w.state.config.data_dir, |marks| marks.with_room_mark(&room, &[], Some(SpaceMode::Ai), w.owner as i64, 1)).unwrap();
+    let (path, news) = address(&w, "news", &room).await;
+    assert_eq!(post_to(&w, &path, json!({"text": "/roll 2d6"})).await.0, 200);
+    let posted = w.state.wdb.list_messages_typed(&room, 10).await.unwrap().pop().unwrap().message_id;
+    w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": news})).await;
+    hears_nothing(&w, &dice, &mut cursor, "the address is gone").await;
+    wabi_server::bot_inbox::heard(&w.state, &room, &posted).await.unwrap();
+    hears_nothing(&w, &dice, &mut cursor, "and its post is heard only now").await;
+    assert_eq!(answer(&w, &dice, &room, "8", &posted).await.0, 403);
+
+    let again = make_bot(&w, "news", &room).await;
+    assert_eq!(again.id, news);
+    assert_eq!(answer(&w, &dice, &room, "8", &posted).await.0, 403);
+    let called = say(&w, w.hana, &room, "@news what is new?").await;
+    answered(&w, &again, &room, "/roll 2d6", &called).await;
+    assert_eq!(hears(&w, &dice, &mut cursor).await.len(), 1, "as a bot it calls others");
+}
+
 /// The page draws a preview or a picture for a link, which tells the other side who reads here.
 /// Nobody knows who sent this, so its links are marked, also when the address is long gone.
 #[tokio::test]
@@ -798,4 +956,9 @@ async fn a_changed_picture_reaches_the_pages_that_are_open() {
     assert_eq!(status, 200, "{set}");
     let shown = hana.event("members-visible").await;
     assert!(shown.to_string().contains("/uploads/dice.png"), "{shown}");
+    let log = w.call(Method::GET, &format!("/bot/audit?botUserId={}", bot.id), &w.person(w.owner), Value::Null).await.1;
+    assert!(log["entries"].as_array().unwrap().iter().any(|line| line["event"] == "picture_changed" && line["actorUserId"] == w.owner), "{log}");
+    // A member's AI is not the owner's to dress.
+    let ai = ai_of(&w, w.hana, "nova", &[]).await;
+    assert_eq!(w.call(Method::POST, "/bot/picture", &w.person(w.owner), json!({"botUserId": ai.id, "picture": "/uploads/dice.png"})).await.0, 409);
 }

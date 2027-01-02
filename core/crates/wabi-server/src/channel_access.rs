@@ -566,12 +566,19 @@ async fn require_rules_for_mutation(
     // Nobody can accept them for the bot of an AI connection. The person it works
     // for has to have accepted them, which every write of it asks (`ai_tools`).
     // This holds until the connection is removed, also when only its key changed.
-    if needs_ack && !state.ai_connections.speaks_as(user_id).await {
+    // Nor can a program of the owner's, or an address that posts, agree to anything.
+    // A member's own AI asks its keeper (`require_participation`).
+    if needs_ack && !state.ai_connections.speaks_as(user_id).await && !is_the_owners_bot(state, user_id).await {
         return Err(AppError::Forbidden(
             "Read and acknowledge this server's current rules before posting".into(),
         ));
     }
     Ok(())
+}
+
+/// A bot that belongs to no member. No while nobody can tell.
+async fn is_the_owners_bot(state: &AppState, user_id: i64) -> bool {
+    user_id > 0 && state.bot_registry.is_bot(user_id as u64).await && matches!(state.member_ais.of(user_id as u64), Ok(None))
 }
 
 /// The other half of `require_unrestricted` for a member's AI: its keeper is not

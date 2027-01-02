@@ -27,7 +27,7 @@ use wabidb::{domain::{ChannelKind, UserUpdate}, engine::wabi_store::WabiStore};
 
 use super::{
     ai_list::{give_rights, make_account, Rights},
-    bots::{community_room, post_as_bot, refuse_human_space, require_owner, stepup_header, BotSendMessageRequest},
+    bots::{community_room, post_as_bot, refuse_human_space, refuse_where_no_bot_works, require_owner, stepup_header, BotSendMessageRequest},
 };
 use crate::{
     auth_extractor::AuthUser,
@@ -91,6 +91,7 @@ async fn create(State(state): State<Arc<AppState>>, auth: AuthUser, headers: Hea
         if !super::channels::has_chat(&super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage)) {
             return Err(AppError::BadRequest("An address can only post in a channel with a chat".into()));
         }
+        refuse_where_no_bot_works(&state, None, &channel).await?;
         // In an announcement channel it posts because it was picked for it.
         let rights = if channel.channel_kind == ChannelKind::Announcement { Rights::Answer } else { Rights::Unasked };
         let account = make_account(&state, &username).await?;
@@ -154,6 +155,8 @@ async fn try_it(State(state): State<Arc<AppState>>, auth: AuthUser, Json(req): J
     if state.bots_paused().await {
         return Err(AppError::Forbidden(crate::auth_extractor::BOTS_PAUSED_MESSAGE.into()));
     }
+    // It may have become one of those since.
+    refuse_where_no_bot_works(&state, Some(req.bot_user_id), &community_room(&state, &address.channel_id).await?).await?;
     post(state, bot, &address, "This address works.").await?;
     Ok(Json(bot_addresses::posted()))
 }

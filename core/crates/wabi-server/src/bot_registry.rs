@@ -271,6 +271,13 @@ impl BotRegistry {
         self.keys_made.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Whether this bot had the key it has now at this moment, by the clock. No for one that is
+    /// off. Never waits, as `is_bot`.
+    pub(crate) fn had_its_key_at(&self, bot_user_id: u64, micros: i64) -> bool {
+        self.keys_made.read().unwrap_or_else(PoisonError::into_inner).get(&bot_user_id)
+            .is_some_and(|made| made.rotated_at_micros.unwrap_or(made.created_at_micros) <= micros)
+    }
+
     /// Every bot that is switched on and still has the key it had then, and the
     /// fingerprint of that key. Waits for the registry, as `switched_off`.
     pub(crate) async fn keys_still(&self, then: &BTreeMap<u64, KeyMade>) -> Vec<(u64, String)> {

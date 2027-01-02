@@ -209,6 +209,13 @@ impl BotInbox {
         Question { generation, wake, from, fresh }
     }
 
+    /// Every question that waits looks again, and ends if its bot may not ask any more.
+    pub fn wake_all(&self) {
+        for heard in self.lock().bots.values() {
+            heard.listener.wake.notify_one();
+        }
+    }
+
     /// Its key has ended: the question that waits answers so at once, and nothing is kept for it.
     pub fn stop_listening(&self, bot: u64) {
         if let Some(old) = self.lock().bots.remove(&bot) {
@@ -237,19 +244,27 @@ impl BotCommands {
         self.store.get().ok().and_then(|file| file.bots.get(&bot.to_string()).cloned()).unwrap_or_default()
     }
 
+    /// A name the page took for itself later is no command of a bot any more, here and below.
     pub fn has(&self, bot: u64, name: &str) -> bool {
-        self.store.get().is_ok_and(|file| file.bots.get(&bot.to_string()).is_some_and(|all| all.iter().any(|command| command.name == name)))
+        !reserved(name) && self.store.get().is_ok_and(|file| file.bots.get(&bot.to_string()).is_some_and(|all| all.iter().any(|command| command.name == name)))
     }
 
     /// Whether this text is a command of any bot, in whatever room.
     pub fn is_one(&self, text: &str) -> bool {
-        parse_command(text).is_some_and(|(name, ..)| self.store.get().is_ok_and(|file| file.bots.values().flatten().any(|command| command.name == name)))
+        parse_command(text).is_some_and(|(name, ..)| !reserved(&name) && self.store.get().is_ok_and(|file| file.bots.values().flatten().any(|command| command.name == name)))
     }
 
     /// The bots that registered any.
     fn all(&self) -> Vec<(u64, Vec<BotCommand>)> {
         let file = self.store.get().unwrap_or_default();
-        file.bots.iter().filter_map(|(bot, commands)| Some((bot.parse().ok()?, commands.clone()))).collect()
+        file.bots.iter().filter_map(|(bot, commands)| {
+            let good: Vec<_> = commands.iter().filter(|command| !reserved(&command.name)).cloned().collect();
+            Some((bot.parse().ok()?, good)).filter(|(_, good)| !good.is_empty())
+        }).collect()
+    }
+
+    pub fn file_is_damaged(&self) -> bool {
+        self.store.is_damaged()
     }
 
     pub fn set(&self, bot: u64, commands: Vec<BotCommand>) -> Result<()> {
@@ -388,9 +403,17 @@ async fn meant_for(state: &AppState, bot: &User, message: &Message) -> Result<Op
     Ok(calls(state, bot, &message.content).then_some(Meant::Mention))
 }
 
+/// Whether an address posted this, also when it is gone by now. Its account can have come back as a
+/// bot with a key: what that one writes is its own. Waits for no lock.
+pub fn came_through_an_address(state: &AppState, message: &Message) -> bool {
+    let author = message.author_user_id;
+    state.bot_addresses.is_address(author)
+        || state.bot_addresses.was_address(author) && !state.bot_registry.had_its_key_at(author, message.created_at_micros)
+}
+
 /// A guest's message calls no bot, and neither does what came through an address that posts.
 async fn can_call(state: &AppState, message: &Message) -> Result<Option<User>> {
-    if state.bot_addresses.is_address(message.author_user_id) {
+    if came_through_an_address(state, message) {
         return Ok(None);
     }
     Ok(state.wdb.get_user(message.author_user_id).await?.filter(|author| !crate::guest_departure::is_guest_row(author)))
@@ -467,6 +490,7 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
         return Err(AppError::Forbidden("An address that posts does not listen".into()));
     }
     state.bot_commands.note_program(bot);
+    let aside = state.instance_operations.body_wait();
     let mut stop = state.stopping.clone();
     let question = state.bot_inbox.begin(bot, after, bot_policy::now_micros());
     let end = tokio::time::Instant::now() + Duration::from_secs(wait.min(longest_wait()));
@@ -490,9 +514,10 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
         }
         from = newest;
         let over = *stop.borrow_and_update() || tokio::time::Instant::now() >= end;
+        // A key that was renewed meanwhile, or a pause, ends it here. Also before it waits: a pause
+        // wakes only the questions that are there when it is saved.
+        drop(auth.admit_current(state).await?);
         if over || !events.is_empty() {
-            // A key that was renewed meanwhile, or a pause, ends it here.
-            drop(auth.admit_current(state).await?);
             if state.bot_inbox.look(bot, question.generation, from).is_none() {
                 return Err(ended(state, auth).await);
             }
@@ -501,11 +526,14 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
             let events: Vec<Value> = events.into_iter().map(|(_, event)| event).collect();
             return Ok(json!({ "events": events, "cursor": state.bot_inbox.cursor(newest), "fresh": question.fresh }));
         }
-        tokio::select! {
-            _ = woken => {}
-            _ = tokio::time::sleep_until(end) => {}
-            _ = stop.changed() => {}
-        }
+        // Nothing is begun while it waits, so a live backup does not wait for it.
+        aside.until(async {
+            tokio::select! {
+                _ = woken => {}
+                _ = tokio::time::sleep_until(end) => {}
+                _ = stop.changed() => {}
+            }
+        }, || {}).await;
     }
 }
 
@@ -571,8 +599,13 @@ pub async fn room_commands(state: &AppState, auth: &AuthUser, channel_id: &str) 
     let off = state.bot_registry.switched_off_now();
     let mut bots = state.bot_commands.all();
     bots.retain(|(bot, _)| !off.contains(bot));
-    // A guest's message calls no bot.
-    if bots.is_empty() || auth.is_guest || channel_access::is_conversation(channel.channel_kind) || state.bots_paused().await {
+    // A guest's message calls no bot, and neither does one in a Live channel: it is not kept.
+    if bots.is_empty()
+        || auth.is_guest
+        || channel_access::is_conversation(channel.channel_kind)
+        || crate::api::channels::is_live(state, channel_id).await
+        || state.bots_paused().await
+    {
         return nothing();
     }
     let mut rows = Vec::new();

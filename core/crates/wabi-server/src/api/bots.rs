@@ -526,6 +526,24 @@ pub(super) async fn refuse_human_space(state: &AppState, channel: &wabidb::domai
     Ok(())
 }
 
+/// A bot of the owner's and an address work only where a bot can: not for staff, whose rank no bot
+/// has, not where a role is asked for that this one does not have, and not where nothing is kept.
+/// `None`: one that is not made yet.
+pub(super) async fn refuse_where_no_bot_works(state: &AppState, bot: Option<u64>, channel: &wabidb::domain::Channel) -> Result<()> {
+    let room = channel.channel_id.as_str();
+    let kind = super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage);
+    let closed = if matches!(super::server_center::channel_min_role(state, room).await.as_deref(), Some("moderator" | "admin")) {
+        "a staff channel"
+    } else if !super::server_center::channel_community_role_allows(state, bot.map_or(0, |bot| bot as i64), room).await {
+        "a channel that asks for a role they do not have"
+    } else if super::channels::has_chat(&kind) && super::channels::is_live(state, room).await {
+        "a Live channel, because nothing said there is kept"
+    } else {
+        return Ok(());
+    };
+    Err(AppError::BadRequest(format!("Bots and addresses cannot work in {closed}. Pick another channel")))
+}
+
 /// Take a bot out of a community room; false when it was not in it. A later grant
 /// starts trigger-only again. Call it under the writer of the membership gate.
 pub(super) async fn take_out(state: &Arc<AppState>, bot: u64, channel_id: &str) -> Result<bool> {
@@ -562,7 +580,9 @@ pub(super) async fn refuse_new_grant(state: &AppState, bot: u64, channel: &wabid
     }
     match state.member_ais.of(bot) {
         Ok(Some(ai)) if ai.retired => Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
-        Ok(_) => Ok(()),
+        Ok(Some(_)) => Ok(()),
+        Ok(None) if state.ai_connections.speaks_as(bot as i64).await => Ok(()),
+        Ok(None) => refuse_where_no_bot_works(state, Some(bot), channel).await,
         Err(_) => Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
     }
 }
@@ -1313,13 +1333,7 @@ async fn authorize_bot_post<'a>(
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     crate::api::e2ee::require_bot_post_allowed(state, channel_id).await?;
-    if state
-        .channel_auto_delete_label
-        .read()
-        .await
-        .get(channel_id)
-        .is_some_and(|label| label == "live")
-    {
+    if super::channels::is_live(state, channel_id).await {
         return Err(AppError::BadRequest(
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));
@@ -1490,7 +1504,7 @@ async fn require_trigger<'a>(
         return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }
     // Whoever has an address is unknown, so what they post is nobody's call.
-    if trigger.author_user_id == bot_user_id || state.bot_addresses.is_address(trigger.author_user_id) {
+    if trigger.author_user_id == bot_user_id || crate::bot_inbox::came_through_an_address(state, &trigger) {
         return refuse(ONLY_A_PERSON);
     }
     let limited = match (by_bot, ai_talk) {
@@ -1657,11 +1671,17 @@ async fn handle_picture(State(state): State<Arc<AppState>>, auth: AuthUser, Json
     if !state.bot_registry.is_bot(body.bot_user_id).await {
         return Err(AppError::NotFound("Bot not found".into()));
     }
+    match state.member_ais.of(body.bot_user_id) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Err(AppError::Conflict("This AI belongs to a member: only the server's own bots get a picture here".into())),
+        Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+    }
     let picture = match body.picture.as_deref() {
         None | Some("") => String::new(),
         Some(url) => super::user::profile_image_url(&json!(url), "picture").map_err(AppError::BadRequest)?,
     };
     state.wdb.update_user(body.bot_user_id, wabidb::domain::UserUpdate { profile_picture: Some(picture.clone()), ..Default::default() }).await?;
+    state.bot_policy.record(AuditEvent::new(body.bot_user_id, "picture_changed").actor(auth.user_id)).await;
     crate::socketio::announce_account(&state, body.bot_user_id as i64).await;
     Ok(Json(json!({ "botUserId": body.bot_user_id, "picture": picture })))
 }

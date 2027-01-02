@@ -427,7 +427,8 @@ async fn can_come_back(state: &AppState, user: &User) -> bool {
         }
 }
 
-/// Give a disconnected AI a new key, under this name and in no room, as a new one starts.
+/// Give a disconnected AI a new key, under this name and in no community room, as a new one
+/// starts. It is still in the private chats people had with it.
 /// Call it under GRANTS and the writer of the membership gate.
 pub(super) async fn wake_up(state: &Arc<AppState>, bot: u64, name: &str) -> Result<String> {
     // The key itself is dropped here. Only its fingerprint is used.
@@ -475,7 +476,8 @@ impl MadeAccount {
 }
 
 /// An account for a bot of the owner's under this name. The name of one that was removed is
-/// not taken: that account comes back with a new key, as it does for an AI.
+/// not taken: that account comes back with a new key, as it does for an AI. But whoever gets that
+/// key has nothing to do with the private chats the account is still in.
 /// Call it under GRANTS and the writer of the membership gate.
 pub(super) async fn make_account(state: &Arc<AppState>, name: &str) -> Result<MadeAccount> {
     state.member_ais.refresh();
@@ -483,6 +485,9 @@ pub(super) async fn make_account(state: &Arc<AppState>, name: &str) -> Result<Ma
     match holder(state, &accounts, name).await {
         Holder::Somebody => Err(AppError::BadRequest("Username already taken".into())),
         Holder::Gone(bot) => {
+            if state.wdb.list_channels(Some(bot)).await?.iter().any(|channel| is_conversation(channel.channel_kind)) {
+                return Err(AppError::BadRequest("This name has private chats from before. Take another one".into()));
+            }
             let (key, fingerprint) = wake_up_with_key(state, bot, name).await?;
             Ok(MadeAccount { bot, key, fingerprint, new: false })
         }
