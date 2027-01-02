@@ -26,11 +26,22 @@ export function isNearMessageBottom(
 
 /** How far down each conversation has been read since it last stood at its newest message. */
 const readTo = new WeakMap<object, number>();
+/** How long each conversation was when its newest message was shown, or when `hasGrown` was last asked. */
+const lengths = new WeakMap<object, number>();
 
 /** Put a conversation at its newest message. */
 export function showNewest(viewport: HTMLElement): void {
 	viewport.scrollTop = viewport.scrollHeight;
 	readTo.set(viewport, viewport.scrollTop + viewport.clientHeight);
+	lengths.set(viewport, viewport.scrollHeight);
+}
+
+/** Has it got longer since? On the way to another room both rooms count, until the new one's end is shown. */
+export function hasGrown(viewport: HTMLElement): boolean {
+	const now = viewport.scrollHeight;
+	const grown = now > (lengths.get(viewport) ?? now);
+	lengths.set(viewport, now);
+	return grown;
 }
 
 /**

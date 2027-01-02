@@ -1991,6 +1991,11 @@ pub async fn apply_reaction_role(state: &AppState, user_id: i64, channel_id: &st
         .filter(|entry| entry.channel_id == channel_id)
         .and_then(|entry| entry.rules.iter().find(|rule| rule.emoji_id == emoji_id))
         .map(|rule| rule.role_id.clone());
+    // Nearly every reaction, and every vote in a poll, has nothing to do with a role:
+    // it waits for nothing here and uses up nothing of what is counted below.
+    if rule_role(&state.server_center.read().await.data).is_none() {
+        return;
+    }
     match state.wdb.get_user(user_id.max(0) as u64).await {
         Ok(Some(user)) if user_id > 0 && user.is_active && !user.password_hash.is_empty() => {}
         _ => return,

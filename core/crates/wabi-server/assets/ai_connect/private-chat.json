@@ -24,7 +24,7 @@
   },
   {
     "name": "read_my_private_chat",
-    "description": "Read your private chat in Wabi with the person you work for, newest first. They can use it to talk to you there, so please look at the start of your work and after you asked something. fromYou marks your own messages. A long message is cut: read on with its offset, limit 1 and textOffset.",
+    "description": "Read your private chat in Wabi with the person you work for, newest first. They can use it to talk to you there, so please look at the start of your work and after you asked something. fromYou marks your own messages. A long message is cut: read on with its offset, limit 1 and textOffset. A poll has poll with the question, each answer with its votes, severalAnswers when one person may pick more than one, when it ends, and ended.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -22,6 +22,10 @@ describe('a few words of a message, outside the stream', () => {
 		expect(quotedWords(undefined)).toBe('');
 	});
 
+	test('a poll reads as its question', () => {
+		expect(quotedWords('```poll\nWhen do we play?\n- Friday\n- Saturday\n```')).toBe('Poll: When do we play?');
+	});
+
 	test('a message is asked about before its words are shown', () => {
 		const marked = (_message: unknown, own: boolean, room = false) => own || room;
 		expect(quoteState({ id: 'm', text: 'hi' }, marked)).toBe('open');

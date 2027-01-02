@@ -8,7 +8,7 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { expandInputWithChatAlias } from '$lib/chatEnhancements';
-	import { readRoomLine } from '$lib/commands/roomCommands';
+	import { isForWabi } from '$lib/commands/forWabi';
 	import { readSettingsCommand } from '$lib/commands/settingsCommands';
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { channels } from '$lib/channelStore';
@@ -22,10 +22,15 @@
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { inFewWords, type FewWords } from '$lib/inFewWords';
 	import { quoteState } from '$lib/messageQuote';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentUser } from '$lib/presenceStore';
+	import { pollAside } from '$lib/polls/alone';
+	import { readPollCommand } from '$lib/polls/block';
+	import PollUnder from '$lib/polls/PollUnder.svelte';
 	import type { Message, User } from '$lib/socket-types';
 	import { connected } from '$lib/socketConnectionState';
+	import { isCovered } from '$lib/spoilers';
 	import { showToast, toast } from '$lib/toast';
 	import { unsentActs } from '$lib/unsentActions';
 	import { isOwnMessage } from '$lib/userLookupStore';
@@ -52,7 +57,8 @@
 	let hasKey = $state(false);
 	let keyWaits = $derived(Boolean(policy?.enabled) && !refused && (keyIsNewHere(id, $e2eeStatusRevision) || !(hasKey || hasRoomKey(id, policy!))));
 	let canSend = $derived(!dmSendGate(policy) && !(sealed && refused) && !keyWaits);
-	let channelType = $derived($channels.find((channel) => channel.id === id)?.type || 'dm');
+	let channel = $derived($channels.find((one) => one.id === id));
+	let channelType = $derived(channel?.type || 'dm');
 	// Asked again each time this opens, so a conversation that became ready is not held.
 	onMount(() => { if (policy) void refreshE2eeStatus(id).catch((error) => console.warn('[tray] conversation status unavailable', error)); });
 	$effect(() => { if (!policy || keyIsNewHere(id, $e2eeStatusRevision)) ensureE2eeStatus(id); });
@@ -94,10 +100,10 @@
 
 	/** Commands work in the conversation itself. True when `typed` is one, and the person has been told. */
 	function forWabi(typed: string): boolean {
-		const setting = readSettingsCommand(typed);
-		if (!setting && !readRoomLine(typed, userHasModeratorTools($currentUser))) return false;
+		if (!isForWabi(typed, userHasModeratorTools($currentUser))) return false;
 		const submitted = text;
-		toast($_('qrp.command_elsewhere'), setting ? { tone: 'warning' } : {
+		// Those two are never a message, in the conversation itself neither.
+		toast($_('qrp.command_elsewhere'), readPollCommand(typed) || readSettingsCommand(typed) ? { tone: 'warning' } : {
 			tone: 'warning', timeout: 8000, action: $_('room_cmd.send_as_message'), onAction: () => { if (text === submitted) void send(true); }
 		});
 		return true;
@@ -141,6 +147,12 @@
 		const typed = isUnsentRow(row) && (row.type ?? 'text') === 'text' && quoteState(row, () => false) === 'open';
 		return typed ? { words: row.text, own: true } : $inFewWords(row, id);
 	}
+	/** A poll is the same card as in the conversation, with the other words of the message above it. */
+	function pollOf(row: Message): { source: string; words: string } | null {
+		if (quoteState(row, $isCovered, channel?.forceSpoiler === true) !== 'open') return null;
+		const { poll, rest } = pollAside(row.text ?? '');
+		return poll ? { source: poll, words: rest.trim() ? $inFewWords(row, id, rest).words : '' } : null;
+	}
 
 	function handleKeydown(event: KeyboardEvent): void {
 		// Enter that ends a word of an input method is not Enter.
@@ -157,10 +169,12 @@
 	<div class="micro-dm-list" bind:this={list}>
 		{#each rows as row (row.id || row.clientMessageId)}
 			{@const own = row.senderStableId === $currentUser?.id || isOwnMessage(row, $currentUser)}
-			{@const short = shortOf(row)}
-			<div class="micro-dm-row" class:own>
+			{@const poll = pollOf(row)}
+			{@const short = poll ? { words: poll.words, own: true } : shortOf(row)}
+			<div class="micro-dm-row" class:own class:micro-dm-row--poll={poll}>
 				<span class="micro-dm-meta">{time(row.timestamp)}</span>
-				<span class="micro-dm-text" class:micro-dm-text--quiet={!short.own} id={`${uid}-${row.id}`}>{short.words}</span>
+				{#if short.words}<span class="micro-dm-text" class:micro-dm-text--quiet={!short.own} id={`${uid}-${row.id}`}>{short.words}</span>{/if}
+				{#if poll}<PollUnder id={short.words ? undefined : `${uid}-${row.id}`} source={poll.source} place={{ channelId: id, messageId: row.id, clientMessageId: row.clientMessageId ?? '', authorId: row.userId, canVote: canReactToMessages($currentUser, channel) }} />{/if}
 				<MessageDeliveryRow ownMessage={own} deliveryState={row.deliveryState} deliveryOutcome={row.deliveryOutcome} deliveryError={row.deliveryError} about={`${uid}-${row.id}`} acts={actsOf(row)} />
 			</div>
 		{:else}
@@ -238,6 +252,9 @@
 	.micro-dm-row.own {
 		align-self: flex-end;
 		text-align: end;
+	}
+	.micro-dm-row--poll {
+		width: 92%;
 	}
 	/* The tray is low: the words, what became of them and what can be done fit under each other. */
 	.micro-dm-row :global(.message-delivery-row),

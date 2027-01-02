@@ -2,6 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { arrive, back, channelMessages, drawn, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, until, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
+import en from './i18n/locales/en.json';
 
 /** Private chats seal here with a paper envelope: what is inside can be read in the test, never by the app. */
 const PAPER = 'wabi-e2ee-v1:';
@@ -728,4 +729,161 @@ test('arrow up on a message that waits takes that one back instead', async () =>
 	expect(await editMessage('hall', rows()[1].id, 'x')).toBe(false);
 	expect(told()).toEqual(['This message has not arrived yet. Save it again in a moment.']);
 	expect(unsentActs('hall', rows()[1])?.edit).toBeFunction();
+});
+
+const DINNER = 'Hey, vote:\n```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```';
+const VOTED = { '0031-FE0F-20E3': ['user-9'] };
+test('once somebody has voted, no editor changes the answers of a poll', async () => {
+	const line = await openPage([mine('m1', DINNER, { reactions: VOTED })]);
+	for (const next of [DINNER.replace('Soup\n- Bread', 'Bread\n- Soup'), DINNER.replace('- Bread', '- Bread\n- Cake'), DINNER.replace('one answer', 'several answers'), 'Never mind']) {
+		expect(await editMessage('hall', 'm1', next)).toBe(false);
+		expect(told()).toEqual([en.delivery.poll_locked]);
+		toasts.clear();
+	}
+	expect([edits(line), row('m1')?.text]).toEqual([[], DINNER]);
+	// The question, the end and the words around it are not what people voted for.
+	const next = DINNER.replace('Hey', 'Hello').replace('eat?', 'cook?').replace('one answer', 'one answer\nends: 2027-01-04T20:00Z');
+	expect(await editMessage('hall', 'm1', next)).toBe(true);
+	expect(edits(line)).toEqual([`m1: ${next}`]);
+});
+
+test('without a vote the answers may change, and numbers that people put there before are no votes for a poll that comes later', async () => {
+	const line = await openPage([mine('m1', DINNER, { reactions: { '1F44D': ['user-9'] } }), mine('m2', 'Soup?', { reactions: VOTED })]);
+	expect(await editMessage('hall', 'm1', DINNER.replace('Soup', 'Stew'))).toBe(true);
+	expect(await editMessage('hall', 'm2', DINNER)).toBe(false);
+	expect(told()).toEqual([en.delivery.poll_votes_there]);
+	expect(edits(line)).toHaveLength(1);
+});
+
+test('the lock holds for a poll far back, which only the view has that has read back', async () => {
+	const line = await openPage();
+	const key = historyRun('hall');
+	openRun(key);
+	channelMessages.set({ hall: [mine('m9', 'the latest')], [key]: [mine('m1', DINNER, { reactions: VOTED })] });
+	expect(await editMessage('hall', 'm1', DINNER.replace('Soup', 'Stew'))).toBe(false);
+	expect(edits(line)).toEqual([]);
+	closeRun(key);
+});
+
+const STEW = DINNER.replace('Soup', 'Stew');
+/** A poll in the hall, changed without a line. Nobody had voted yet. */
+async function changedWithoutLine(to: string): Promise<Line> {
+	await openPage([mine('m1', DINNER)]);
+	await lose();
+	expect(await editMessage('hall', 'm1', to)).toBe(true);
+	return back();
+}
+const LOCKED = { words: STEW, reason: en.delivery.poll_locked };
+
+test('somebody votes while a change of the answers waits for the line: it does not go out, and its writer has it back', async () => {
+	const line = await changedWithoutLine(STEW);
+	// That somebody voted is first heard together with the room.
+	line.receive('channel-messages', hall(mine('m1', DINNER, { reactions: VOTED })));
+	await settle();
+	expect(edits(line)).toEqual([]);
+	expect(row('m1')).toMatchObject({ text: DINNER, reactions: VOTED });
+	expect(row('m1')?.deliveryState).toBeUndefined();
+	expect(left()).toMatchObject(LOCKED);
+	expect(told()).toEqual([IN_HALL + en.delivery.poll_locked]);
+	// It is still there after a reload, and says why.
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', reason: 'poll_locked', payload: { newText: STEW } }]);
+	await load();
+	await arrive();
+	await settle();
+	expect(left()).toMatchObject(LOCKED);
+});
+
+test('what may change under votes goes out also after a wait, and so does any change of a poll without one', async () => {
+	const question = DINNER.replace('eat?', 'cook?');
+	for (const [next, reactions] of [[question, VOTED], [STEW, { '1F44D': ['user-9'] }], [STEW, { '0031-FE0F-20E3': [] }]] as const) {
+		const line = await changedWithoutLine(next);
+		line.receive('channel-messages', hall(mine('m1', DINNER, { reactions })));
+		await settle();
+		expect([edits(line), left()]).toEqual([[`m1: ${next}`], undefined]);
+	}
+});
+
+test('a poll too far back for the latest messages: the votes come with the answer to the question about it', async () => {
+	for (const voted of [false, true]) {
+		const line = await changedWithoutLine(STEW);
+		line.receive('channel-messages', hall(mine('m9', 'much later')));
+		found(line, mine('m1', DINNER, voted ? { reactions: VOTED } : {}));
+		await settle();
+		expect(edits(line)).toEqual(voted ? [] : [`m1: ${STEW}`]);
+		if (voted) expect(left()).toMatchObject(LOCKED);
+	}
+});
+
+test('refused already while the device was still writing it down: it stays beside its message', async () => {
+	await openPage([mine('m1', DINNER)]);
+	await lose();
+	let written = () => {};
+	device.late = new Promise<void>((done) => { written = done; });
+	const saving = editMessage('hall', 'm1', STEW);
+	await settle();
+	const line = await back();
+	line.receive('channel-messages', hall(mine('m1', DINNER, { reactions: VOTED })));
+	written();
+	await saving;
+	await settle();
+	expect(edits(line)).toEqual([]);
+	expect(left()).toMatchObject(LOCKED);
+});
+
+test('the server says that somebody has voted: in the words of this person, and the edit is not lost', async () => {
+	const line = await openPage([mine('m1', DINNER)]);
+	await editMessage('hall', 'm1', STEW);
+	refuses(line, 'poll_locked');
+	expect([row('m1')?.text, left()]).toMatchObject([DINNER, LOCKED]);
+});
+
+test('a private chat: somebody votes while the change of a poll is sealed anew, or while its envelope waits', async () => {
+	ROOMS.push({ id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] });
+	const votes = (line: Line) => line.receive('emoji-reaction-added', { channelId: 'dm-1-2', messageId: 'd1', userId: 2, emojiId: '0031-FE0F-20E3' });
+	const envelope = seal({ text: DINNER, type: 'text' });
+	const there = (text: string, more = {}) => ({ channelId: 'dm-1-2', messages: [mine('d1', text, more)] });
+	try {
+		// The server asks for an envelope: what it refused goes out once more by itself.
+		for (const voted of [false, true]) {
+			sealing.key = 0;
+			const line = await openPage();
+			line.receive('channel-messages', there(DINNER));
+			await settle();
+			await editMessage('dm-1-2', 'd1', STEW);
+			sealing.key = 1;
+			sealing.meanwhile = () => voted && votes(line);
+			line.receive('edit-error', { messageId: 'd1', error: 'Encrypted conversation: messages must be encrypted' });
+			await settle();
+			expect(line.all('edit-message')).toHaveLength(voted ? 1 : 2);
+			expect(left('d1')).toEqual(voted ? expect.objectContaining(LOCKED) : undefined);
+			expect(row('d1', 'dm-1-2')?.text).toBe(voted ? DINNER : STEW);
+		}
+
+		// Somebody votes while the first envelope is being made: the words stay in the field they were written in.
+		let line = await openPage();
+		line.receive('channel-messages', there(envelope));
+		await settle();
+		sealing.meanwhile = () => votes(line);
+		expect(await editMessage('dm-1-2', 'd1', STEW)).toBe(false);
+		expect([line.all('edit-message'), told()]).toEqual([[], [en.delivery.poll_locked]]);
+
+		// The page was loaded again since. This device has only envelopes then, of the poll and of the change.
+		for (const [next, far, goes] of [[STEW, false, 0], [STEW, true, 0], [DINNER.replace('eat?', 'cook?'), false, 1], [DINNER.replace('eat?', 'cook?'), true, 1]] as const) {
+			line = await openPage();
+			line.receive('channel-messages', there(envelope));
+			await settle();
+			await lose();
+			await editMessage('dm-1-2', 'd1', next);
+			await load();
+			line = await arrive();
+			if (far) {
+				line.receive('channel-messages', { channelId: 'dm-1-2', messages: [mine('d9', 'much later')] });
+				await settle();
+				line.receive('history-loaded', { channelId: 'dm-1-2', requestId: looks(line).at(-1).requestId, messages: [mine('d1', envelope, { reactions: VOTED })] });
+			} else line.receive('channel-messages', there(envelope, { reactions: VOTED }));
+			await settle();
+			expect(line.all('edit-message')).toHaveLength(goes);
+			expect(left('d1')).toEqual(goes ? undefined : expect.objectContaining(LOCKED));
+		}
+	} finally { ROOMS.pop(); Object.assign(sealing, { key: 1, meanwhile: null }); }
 });

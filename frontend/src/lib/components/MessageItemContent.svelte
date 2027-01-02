@@ -28,6 +28,8 @@
 	import { isUnsentRow } from '$lib/messageStore';
 	import { intoOwnBox, refusedEditActs, unsentActs } from '$lib/unsentActions';
 	import type { RefusedEdit } from '$lib/messageEdits';
+	import { pollAlone, pollIn, votedOn } from '$lib/polls/block';
+	import { openPollMaker } from '$lib/polls/make';
 
 	export let message: Message;
 	export let messageDomId = '';
@@ -120,6 +122,16 @@
 	};
 
 
+	let pollEditOpened = '';
+	$: if (editingMessageId === message.id && pollAlone(message.text) && pollEditOpened !== message.id) {
+		pollEditOpened = message.id;
+		const poll = pollIn(message.text);
+		queueMicrotask(() => {
+			void openPollMaker({ channelId: currentChannel, poll, messageId: message.id });
+			onCancelEdit();
+		});
+	}
+	$: if (editingMessageId !== message.id) pollEditOpened = '';
 	$: writtenByAi = $isAiAuthor(message, author);
 	$: if (writtenByAi) wantAiAuthor(currentChannel, message.userId);
 	$: aiWhose = writtenByAi ? whoseAi($_, accountOf($roomAiListOf(currentChannel), message.userId)) : null;
@@ -323,10 +335,11 @@
 		{/if}
 
 		<!-- Message Content or Edit Mode -->
-		{#if editingMessageId === message.id}
+		{#if editingMessageId === message.id && !pollAlone(message.text)}
 			<MessageEditForm
 				messageId={message.id}
 				{editText}
+				note={pollIn(message.text) && votedOn(message.reactions) ? $_('delivery.poll_locked') : ''}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
 			/>

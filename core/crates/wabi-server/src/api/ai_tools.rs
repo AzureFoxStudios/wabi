@@ -352,6 +352,9 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
         done => done.map_err(words)?,
     };
     name_people(&server, &mut out).await;
+    if name == "read_chat" {
+        super::ai_polls::attach(&server, &mut out).await;
+    }
     say_if_empty(name, &mut out);
     if !everywhere {
         // This kind of connection was given the cards and the wiki, not the forum.
@@ -519,6 +522,7 @@ async fn private_chat(state: Arc<AppState>, bot: AuthUser, member: Member, name:
         row["fromYou"] = json!(message["user_id"] == own.to_string());
         row
     });
+    super::ai_polls::attach(&state, &mut out).await;
     if none {
         out["note"] = json!(NO_CHAT);
     } else {
@@ -804,7 +808,12 @@ fn chat_message(message: &Value, args: &Value) -> Value {
         row["text"] = Value::Null;
         row["unreadable"] = json!("encrypted");
     } else {
-        long_text(&mut row, message["content"].as_str().unwrap_or(""), args);
+        let text = message["content"].as_str().unwrap_or("");
+        long_text(&mut row, text, args);
+        // From the whole text, also where the part above leaves it out.
+        if let Some(poll) = super::ai_polls::told(text, chrono::Utc::now()) {
+            row["poll"] = poll;
+        }
     }
     row
 }

@@ -64,3 +64,16 @@ test('a GIF says what it is, hidden words stay hidden, and what its writer still
 	expect(shown).toContain('It was •••');
 	expect(shown).toContain('Ask ||the cook||');
 });
+
+test('a poll is the card, with the other words of the message above it', () => {
+	const poll = '```poll\nWhat do we eat?\n- Soup\n- Bread\n```';
+	const shown = (text: string, more = {}) => { channelMessages.set({ 'dm-kai': [mine('m1', text, more)] }); return tray('dm-kai'); };
+	expect(shown(poll)).toContain('<pre class="language-poll">');
+	expect(shown(poll)).not.toContain('Poll:');
+	expect(shown(`Hey, vote:\n${poll}`)).toMatch(/>Hey, vote:\s*<\/span>[^]*<pre class="language-poll">/);
+	// Nothing can be uncovered here, so a covered one tells nothing.
+	for (const covered of [shown(poll, { isSpoiler: true }), shown(`Look ||\n${poll}\n||`)]) {
+		expect(covered).not.toContain('language-poll');
+		expect(covered).not.toContain('What do we eat?');
+	}
+});

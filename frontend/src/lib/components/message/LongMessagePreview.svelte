@@ -6,6 +6,9 @@
 	import { readPost } from '$lib/posts/postParts';
 	import { quotedWords } from '$lib/messageQuote';
 	import { veiled } from '$lib/hiddenWords';
+	import { pollAside } from '$lib/polls/alone';
+	import PollUnder from '$lib/polls/PollUnder.svelte';
+	import type { PollPlace } from '$lib/polls/show';
 	import { coverOfAll, uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
@@ -15,11 +18,14 @@
 	export let spoiler = false;
 	/** Kept content (privacy/contentEgress.ts): the Reader renders media from other hosts as links. */
 	export let keepReason: KeepReason | null = null;
+	/** Where the poll of this message takes votes. */
+	export let pollPlace: Omit<PollPlace, 'html'> = {};
 
-	$: title = spoiler ? '' : quotedWords(readPost(text).title);
+	$: title = spoiler ? '' : quotedWords(readPost(aside.rest).title);
 	// The title is the first line. The rest is shown as plain words, so the signs for bold go. Hidden
 	// words go before anything is cut: a block of them can begin in the title.
-	$: shown = veiled(text);
+	$: aside = pollAside(text);
+	$: shown = veiled(aside.rest);
 	$: excerpt = createLongMessageExcerpt((title ? shown.trim().replace(/^.*\n?(?:[=-]+[ \t]*\n)?/, '') : shown).replace(/\*\*([^\n]+?)\*\*/g, '$1'));
 	$: stats = getLongMessageStats(text);
 
@@ -39,6 +45,7 @@
 	{:else}
 		{#if title}<h3>{title}</h3>{/if}
 		<p class="long__start">{excerpt}</p>
+		{#if aside.poll}<PollUnder source={aside.poll} place={pollPlace} />{/if}
 	{/if}
 	<button type="button" class="w-btn w-btn--sm" title={$_('lmp.hint')} on:click|stopPropagation={openInReader}>{spoiler ? $_('lmp.reveal') : $_('lmp.open')}</button>
 </article>

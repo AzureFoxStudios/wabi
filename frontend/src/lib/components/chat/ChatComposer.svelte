@@ -21,6 +21,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { CommandRefusal, readRoomLine, type RoomLine } from '$lib/commands/roomCommands';
+	import { isForWabi } from '$lib/commands/forWabi';
 	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
 	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
@@ -51,6 +52,9 @@ import type { MediaAlbum } from '$lib/api';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { makeFlowIn } from '$lib/flow/make';
+	import { openPollMaker } from '$lib/polls/make';
+	import { readPollCommand } from '$lib/polls/block';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -360,6 +364,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
 		if (!editingMessage) items.push({ id: 'flow', label: $_('flow.map'), icon: 'flow', onSelect: addFlowMap });
+		if (!editingMessage && canReactToMessages($currentUser, roomChannel)) items.push({ id: 'poll', label: $_('poll.new'), icon: 'poll', onSelect: () => void addPoll() });
 		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
@@ -373,6 +378,14 @@ import type { MediaAlbum } from '$lib/api';
 		ensureEmojiPickerLoaded();
 	}
 	function addFlowMap(): void { makeFlowIn(textareaElement, (text) => { messageInput = text; syncComposerEntities(); }); }
+	/** From the menu, or from `/poll Where do we eat?`. Those words stay in the field until the form is there, and when somebody wrote on meanwhile. */
+	async function addPoll(question = '', typedAs = ''): Promise<void> {
+		if (!canReactToMessages($currentUser, roomChannel)) { showToast($_('poll.live_no'), 'info'); return; }
+		const replyTo = replyingTo?.id;
+		const opened = await openPollMaker({ channelId: effectiveChannel, replyTo, question, onsent: () => { if (replyTo && replyingTo?.id === replyTo) cancelReply(); } });
+		// The form has the focus now, and keeps it.
+		if (opened && typedAs && messageInput === typedAs && operationCurrent()) clearAfterSend(false);
+	}
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
@@ -518,7 +531,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function cancelEdit() { editingMessage = null; messageInput = ''; resetComposerEntityState(); if (textareaElement) textareaElement.style.height = 'auto'; }
 	function cancelReply() { replyingTo = null; }
-	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
+	function clearAfterSend(focus = true) { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; if (focus) textareaElement?.focus(); }
 	/** Before something opens that may close this field: until it is drawn empty, a closing field still reads the old words and would keep them as its draft. */
 	async function emptyField(): Promise<void> { clearAfterSend(); await tick(); }
 	function admitSend(): boolean {
@@ -605,6 +618,12 @@ import type { MediaAlbum } from '$lib/api';
 		// The person's own shortcut first, so that it can stand for a command. The field keeps what was typed.
 		const typed = editingMessage || corrected ? messageInput : expandInputWithChatAlias(messageInput);
 		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
+		const pollCommand = !editingMessage ? readPollCommand(typed) : null;
+		if (pollCommand) {
+			suggestions?.close();
+			await addPoll(pollCommand.question, messageInput);
+			return;
+		}
 		const forABot = isForABot(typed, botCommands);
 		const settingsCommand = forABot ? null : readSettingsCommand(typed);
 		if (settingsCommand) {
@@ -759,7 +778,7 @@ import type { MediaAlbum } from '$lib/api';
 		} finally { transaction.finish(); recheckRoomPrivacy(); }
 	}
 	/** A line that asks Wabi for something. It is never the caption of a GIF, a photo or a recording. */
-	const forWabi = (typed: string) => !isForABot(typed, botCommands) && Boolean(readSettingsCommand(typed) || readRoomLine(typed, userHasModeratorTools($currentUser)));
+	const forWabi = (typed: string) => isForWabi(typed, userHasModeratorTools($currentUser), botCommands);
 	async function handleGifSelect(event: CustomEvent<string>) {
 		if (isSending || isUploading || !operationCurrent()) return;
 		const submittedInput = messageInput;
@@ -769,6 +788,7 @@ import type { MediaAlbum } from '$lib/api';
 		const typed = dedicatedCaption ? gifCaptionInput : expandInputWithChatAlias(messageInput);
 		const captioned = gifCaptionerEnabled && typed.trim().length <= MAX_GIF_CAPTION_LENGTH
 			&& (dedicatedCaption || (!editingMessage && !selectedFiles.length && !forWabi(typed)));
+		const pollCommand = gifCaptionerEnabled && !dedicatedCaption && !editingMessage ? readPollCommand(typed) : null;
 		const out = outgoingWords(captioned ? typed : '');
 		if (!out) return;
 		const caption = out.text;
@@ -804,6 +824,8 @@ import type { MediaAlbum } from '$lib/api';
 		if (typingTimeout) clearTimeout(typingTimeout);
 		if (textareaElement) textareaElement.style.height = 'auto';
 		textareaElement?.focus();
+		// `/poll` beside it is not its caption: that line gets its form, as it does with Enter.
+		if (pollCommand && messageInput === submittedInput) void addPoll(pollCommand.question, messageInput);
 		} finally { transaction.finish(); recheckRoomPrivacy(); }
 	}
 	// Stickers take the normal guarded send path, independent of text, files,

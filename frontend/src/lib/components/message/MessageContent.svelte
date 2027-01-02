@@ -4,6 +4,8 @@
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
 	import { flowMaps } from '$lib/flow/show';
+	import { pollCards } from '$lib/polls/show';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
 	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
@@ -126,6 +128,8 @@
 	$: drawing = { remoteImages: !contentOnDevice && !message.plainLinks, reader: $currentUser?.username };
 	// A flow map can be sent on from the map itself: the same rule as Forward.
 	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
+	$: pollVote = canReactToMessages($currentUser, channels.find((channel) => channel.id === currentChannel));
+	$: pollPlace = { channelId: currentChannel, messageId: message.id, clientMessageId: message.clientMessageId ?? '', authorId: message.userId, canVote: pollVote };
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	// A covered one waits behind its own plate: the gate would print its address.
@@ -234,6 +238,7 @@
 			// A table is looked over at one glance, so it gets twice the room before it folds.
 			// A flow map is for looking at whole, and its player has its own way to open big. Not when it is only its lines.
 			if (body.querySelector('.flow-place') && !body.querySelector('.flow-raw, pre.language-flow:not([style*="none"])')) { textCollapsible = false; return; }
+			if (body.querySelector('.poll-place, .poll')) { textCollapsible = false; return; }
 			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
@@ -470,6 +475,7 @@
 			{picked}
 			pictures={announcedPictures}
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
+			canVote={pollVote}
 			onEnlarge={onEnlargeImage}
 			onPictureMenu={onImageContextMenu}
 			onWordsClick={onHandleMarkdownContentClick}
@@ -520,7 +526,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			{@const beside = showTranslation ? '' : dress(parseMessage(messageText, picked, drawing))}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} use:flowMaps={{ html: covered ? '' : beside, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} use:flowMaps={{ html: covered ? '' : beside, kept: mapKept }} use:pollCards={{ ...pollPlace, html: covered ? '' : beside }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html beside}{/if}
 			</div>
 		{/if}
@@ -548,13 +554,14 @@
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			spoiler={covered}
 			{keepReason}
+			{pollPlace}
 		/>
 	{:else}
 		{@const body = showTranslation ? '' : parseMessage(messageText, picked, drawing)}
 		{@const drawn = showTranslation ? '' : dress(body)}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: covered ? '' : drawn, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: covered ? '' : drawn, kept: mapKept }} use:pollCards={{ ...pollPlace, html: covered ? '' : drawn }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html drawn}{/if}
 			</div>
 		</div>

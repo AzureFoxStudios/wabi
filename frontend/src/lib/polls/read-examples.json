@@ -1,0 +1,242 @@
+[
+	{
+		"name": "a proper poll",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\none answer\nends: 2027-01-04T20:00:00.000Z\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": "2027-01-04T20:00:00.000Z" }
+	},
+	{
+		"name": "several answers",
+		"text": "```poll\nPick some\n- Bread\n- Soup\nseveral answers\n```",
+		"poll": { "question": "Pick some", "answers": ["Bread", "Soup"], "one": false, "ends": null }
+	},
+	{
+		"name": "Thai answers within the length",
+		"text": "```poll\nไปกินที่ไหน\n- ร้านก๋วยเตี๋ยวใกล้บ้านที่เปิดถึงดึก\n- ตลาดนัด\n```",
+		"poll": { "question": "ไปกินที่ไหน", "answers": ["ร้านก๋วยเตี๋ยวใกล้บ้านที่เปิดถึงดึก", "ตลาดนัด"], "one": true, "ends": null }
+	},
+	{
+		"name": "Spanish answers within the length",
+		"text": "```poll\n¿Dónde comemos?\n- El puesto de fideos junto al río que abre hasta tarde todos los días\n- En casa\n```",
+		"poll": { "question": "¿Dónde comemos?", "answers": ["El puesto de fideos junto al río que abre hasta tarde todos los días", "En casa"], "one": true, "ends": null }
+	},
+	{
+		"name": "one answer is not a poll",
+		"text": "```poll\nOnly this\n- A\n```",
+		"poll": null
+	},
+	{
+		"name": "no question is not a poll",
+		"text": "```poll\n- A\n- B\n```",
+		"poll": null
+	},
+	{
+		"name": "a quote is not a poll to vote in",
+		"text": "> ```poll\n> When do we play?\n> - Friday\n> - Saturday\n> ```",
+		"poll": null
+	},
+	{
+		"name": "words around the poll stay",
+		"text": "Hey all, please vote:\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```\nThanks!",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "the word with a capital letter",
+		"text": "```Poll\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "blanks around the word",
+		"text": "``` poll \nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "more behind the word",
+		"text": "```poll for Friday\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "waves in place of ticks",
+		"text": "~~~poll\nWhen do we play?\n- Friday\n- Saturday\n~~~",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "a fence of four, with three in it",
+		"text": "````poll\nWhat does ``` do?\n- A fence\n- Nothing\n````",
+		"poll": { "question": "What does ``` do?", "answers": ["A fence", "Nothing"], "one": true, "ends": null }
+	},
+	{
+		"name": "its last line may be longer than its first",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\n`````\nSee you there!",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "another word that begins like it",
+		"text": "```pollen\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": null
+	},
+	{
+		"name": "a good one behind a broken one",
+		"text": "```poll\nOnly this\n- A\n```\n\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "a good one behind a quoted one",
+		"text": "> ```poll\n> What did they ask?\n> - This\n> - That\n> ```\n\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "only the first of two",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\n```\n\n```poll\nWhat do we eat?\n- Soup\n- Bread\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "one shown inside a longer block of code",
+		"text": "````\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```\n````",
+		"poll": null
+	},
+	{
+		"name": "one shown inside another block of code",
+		"text": "~~~md\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```\n~~~",
+		"poll": null
+	},
+	{
+		"name": "without its last line, it goes on to the end",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "lines that end the Windows way",
+		"text": "```poll\r\nWhen do we play?\r\n- Friday\r\n- Saturday\r\none answer\r\n```\r\nThanks!",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "three blanks in front",
+		"text": "   ```poll\n   When do we play?\n   - Friday\n   - Saturday\n   ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "only the fence stands further in",
+		"text": "  ```poll\nWhen do we play?\n- Friday\n- Saturday\n  ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "four blanks in front are ordinary code",
+		"text": "    ```poll\n    When do we play?\n    - Friday\n    - Saturday\n    ```",
+		"poll": null
+	},
+	{
+		"name": "four blanks in front, behind other words",
+		"text": "Please vote:\n\n    ```poll\n    When do we play?\n    - Friday\n    - Saturday\n    ```",
+		"poll": null
+	},
+	{
+		"name": "a tab in front is ordinary code",
+		"text": "\t```poll\n\tWhen do we play?\n\t- Friday\n\t- Saturday\n\t```",
+		"poll": null
+	},
+	{
+		"name": "in a list",
+		"text": "- Please vote:\n\n  ```poll\n  When do we play?\n  - Friday\n  - Saturday\n  ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "right behind the mark of a list",
+		"text": "- ```poll\n  When do we play?\n  - Friday\n  - Saturday\n  ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "in a list with numbers, four blanks in",
+		"text": "10. Please vote:\n\n    ```poll\n    When do we play?\n    - Friday\n    - Saturday\n    ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "in a list in a list",
+		"text": "- This week\n  - Please vote:\n\n    ```poll\n    When do we play?\n    - Friday\n    - Saturday\n    ```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "code in a list",
+		"text": "- Please vote:\n\n      ```poll\n      When do we play?\n      - Friday\n      - Saturday\n      ```",
+		"poll": null
+	},
+	{
+		"name": "behind a list",
+		"text": "- Bring dice\n- Bring bread\n\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "an end without seconds",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-01-04T20:00Z\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": "2027-01-04T20:00:00.000Z" }
+	},
+	{
+		"name": "an end with the time zone of Bangkok",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nEnds:2027-01-05T03:00:30+07:00\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": "2027-01-04T20:00:30.000Z" }
+	},
+	{
+		"name": "an end west of Greenwich, over midnight",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2026-12-31T20:30:00.123456-05:00\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": "2027-01-01T01:30:00.123Z" }
+	},
+	{
+		"name": "an end without a zone is another moment for everybody",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-01-05T20:00\n```",
+		"poll": null
+	},
+	{
+		"name": "an end with a blank in it",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-01-05 20:00Z\n```",
+		"poll": null
+	},
+	{
+		"name": "an end that is only a day",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-01-05\n```",
+		"poll": null
+	},
+	{
+		"name": "an end that is a number",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 5\n```",
+		"poll": null
+	},
+	{
+		"name": "an end that is a word",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: tomorrow\n```",
+		"poll": null
+	},
+	{
+		"name": "an end on a day there is not",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-02-30T20:00Z\n```",
+		"poll": null
+	},
+	{
+		"name": "an end at an hour there is not",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nends: 2027-01-05T25:00Z\n```",
+		"poll": null
+	},
+	{
+		"name": "answers with stars, and blanks in front",
+		"text": "```poll\n  When do we play?\n  * Friday\n  *   Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "a line that is nothing of a poll",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\nsee you there\n```",
+		"poll": null
+	},
+	{
+		"name": "one answer and several at once",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\none answer\nseveral answers\n```",
+		"poll": null
+	},
+	{
+		"name": "80 signs for an answer, as the page counts them",
+		"text": "```poll\nWhen do we play?\n- 🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲\n- Saturday\n```",
+		"poll": { "question": "When do we play?", "answers": ["🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲🎲", "Saturday"], "one": true, "ends": null }
+	},
+	{
+		"name": "81 signs are too many",
+		"text": "```poll\nWhen do we play?\n- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n- Saturday\n```",
+		"poll": null
+	}
+]

@@ -32,3 +32,22 @@ test('files that are not going up stay in their card, and “Remove all” there
 	expect(composer).toContain('onCancelUpload={() => { waitingFiles.forEach(removeFile); noAlbum(); }}');
 	expect(between('async function uploadDraft(', 'function stopUpload(')).toContain('goingUp = submitted.files;');
 });
+
+// `/poll Where do we eat?` went out as the caption of the GIF somebody picked next.
+test('`/poll` is not the caption of a GIF: that line gets its form, and stays in the field until the form is there', () => {
+	expect(composer).toContain('const forWabi = (typed: string) => isForWabi(typed, ');
+	const gif = between('async function handleGifSelect(', 'async function sendSticker(');
+	expect(gif).toContain('!forWabi(typed)');
+	// A field of its own for captions holds no commands, and an edit is no new message.
+	expect(gif).toContain('const pollCommand = gifCaptionerEnabled && !dedicatedCaption && !editingMessage ? readPollCommand(typed) : null;');
+	expect(gif).toContain('if (pollCommand && messageInput === submittedInput) void addPoll(pollCommand.question, messageInput);');
+});
+
+// A bot's command is a message, so it may be a caption. Asked first, a bot could have taken `/poll` along.
+test('`/poll` opens its form before a bot, a file or a command of the room gets the line', () => {
+	expect(composer).toContain('const forWabi = (typed: string) => isForWabi(typed, userHasModeratorTools($currentUser), botCommands);');
+	const submit = between('async function handleSubmit(', 'async function handleGifSelect(');
+	const order = ['readPollCommand(typed)', 'await addPoll(pollCommand.question, messageInput);', 'isForABot(typed, botCommands)', 'readSettingsCommand(typed)', 'readRoomLine(typed, ', 'uploadSelectedFiles()'].map((step) => submit.indexOf(step));
+	expect(order).not.toContain(-1);
+	expect(order).toEqual([...order].sort((a, b) => a - b));
+});

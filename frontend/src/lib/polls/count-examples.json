@@ -1,0 +1,8 @@
+[
+	{"name": "one answer each", "one": true, "answers": 3, "votes": [[1, 0], [2, 0], [3, 1]], "counts": [2, 1, 0]},
+	{"name": "two votes from one person, the higher one first", "one": true, "answers": 3, "votes": [[1, 1], [1, 0], [2, 1]], "counts": [1, 1, 0]},
+	{"name": "two votes from one person, the lower one first", "one": true, "answers": 3, "votes": [[1, 0], [1, 1], [2, 1]], "counts": [1, 1, 0]},
+	{"name": "three votes from one person", "one": true, "answers": 3, "votes": [[1, 2], [1, 1], [1, 2]], "counts": [0, 1, 0]},
+	{"name": "several answers all count", "one": false, "answers": 3, "votes": [[1, 1], [1, 0], [2, 1]], "counts": [1, 2, 0]},
+	{"name": "a sign past the last answer counts for nothing", "one": true, "answers": 2, "votes": [[1, 6], [2, 1]], "counts": [0, 1]}
+]

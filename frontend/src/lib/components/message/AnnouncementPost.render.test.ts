@@ -71,3 +71,26 @@ describe('a post in an announcement room', () => {
 		expect(draw('Shared 2 files', { files: pictures })).not.toContain('Shared 2 files');
 	});
 });
+
+describe('a poll that the card of a message does not show', () => {
+	const poll = '```poll\nWhat do we plant?\n- Beans\n- Peas\n```';
+	const alone = /<div class="poll-under[^>]*>\s*<pre class="language-poll"><code>What do we plant\?/;
+	test('under a later heading of a post it stands below the words', () => {
+		expect(draw(`**Winter**\n\nCold.\n\n## Vote\n\n${poll}`, { files: pictures })).toMatch(alone);
+		expect(draw(`**Winter**\n\n${poll}`, { files: pictures })).not.toMatch(alone);
+	});
+	test('in a post that is cut short, the card takes the place of its words', () => {
+		const html = draw(`${poll}\n\n${'Dug over. '.repeat(250)}`);
+		expect(isPost(html)).toBe(true);
+		expect(html).toMatch(alone);
+		expect(html).not.toContain('Poll: What do we plant?');
+	});
+	test('and in any message that only opens in the Reader, unless it is hidden', () => {
+		const talk = { channels: [{ ...news, type: 'text' }] };
+		const html = draw(`${'Dug over. '.repeat(250)}\n\n${poll}`, {}, talk);
+		expect(html).toMatch(alone);
+		expect(html).not.toContain('Poll: What do we plant?');
+		expect(draw(`${'Dug over. '.repeat(250)}\n\n${poll}`, { isSpoiler: true }, talk)).not.toContain('What do we plant?');
+		expect(draw(`${'Dug over. '.repeat(250)}\n\n||\n${poll}\n||`, {}, talk)).not.toContain('What do we plant?');
+	});
+});

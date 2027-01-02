@@ -12,6 +12,8 @@
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
+	import { answersIn, voteIndex } from '$lib/polls/block';
+	import { fetchQuietly } from '$lib/flow/load';
 	import { refusedEdits } from '$lib/messageEdits';
 	import { isLiveRoom } from '$lib/channelTypes';
 	import { staffPeerActions } from '$lib/staffPeerActions';
@@ -1368,6 +1370,11 @@
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
 		if (!canReact) return;
 		const message = messages.find(m => m.id === messageId);
+		const answer = voteIndex(emojiId);
+		if (answer !== null && answer < answersIn(message?.text)) {
+			void votePoll(channelId, messageId, answer);
+			return;
+		}
 		if (!message || !message.reactions) {
 			addReaction(channelId, messageId, emojiId);
 			return;
@@ -1377,6 +1384,16 @@
 			removeReaction(channelId, messageId, emojiId);
 		} else {
 			addReaction(channelId, messageId, emojiId);
+		}
+	}
+	/** The sign of an answer is a vote: it goes by the rules of the card (polls/votes.ts). */
+	async function votePoll(channelId: string, messageId: string, answer: number): Promise<void> {
+		try {
+			const { pressVote } = await fetchQuietly(() => import('$lib/polls/votes'));
+			pressVote(channelId, messageId, answer);
+		} catch (error) {
+			console.warn('[poll] the votes did not load', error);
+			showToast(get(_)('poll.vote_failed'), 'warning');
 		}
 	}
 	$: if (showReactionPicker && reactionPickerChannelId && activeChannelId !== reactionPickerChannelId) {

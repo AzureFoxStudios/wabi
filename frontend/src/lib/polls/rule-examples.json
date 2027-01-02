@@ -1,0 +1,41 @@
+{
+	"edits": [
+		{"name": "another answer", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Stew\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "the same answers in another order", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Bread\n- Soup\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "one answer more", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\n- Cake\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "one answer less", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\n- Cake\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "several answers instead of one", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\nseveral answers\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "one answer instead of several", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\nseveral answers\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "no poll any more", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Never mind", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "only quoted any more", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "> ```poll\n> What do we eat?\n> - Soup\n> - Bread\n> one answer\n> ```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "not a proper poll any more", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "another poll before it", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Red\n- Blue\none answer\n```\n\n```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "locked"},
+		{"name": "another question", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we cook?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "an end", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "a later end, after it was over", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2020-01-04T20:00Z\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2099-01-04T20:00Z\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "no end any more", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "other words around it", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Hungry?\n```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```\nTell me soon.", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "one answer, said or not", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "another poll behind it", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```\n\n```poll\nWhat do we eat?\n- Red\n- Blue\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "nobody has voted", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Never mind", "reactions": [], "breaks": null},
+		{"name": "a reaction that is no vote", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Never mind", "reactions": ["1F44D", "emo_one"], "breaks": null},
+		{"name": "a sign past the last answer", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\n- Cake\n- Rice\n- Stew\n- Salad\n- Pizza\none answer\n```", "reactions": ["0037-FE0F-20E3"], "breaks": "locked"},
+		{"name": "the tenth sign", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Never mind", "reactions": ["1F51F"], "breaks": "locked"},
+		{"name": "a sign as another app writes it", "before": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "next": "Never mind", "reactions": ["0032-20e3"], "breaks": "locked"},
+		{"name": "numbers under words that become a poll", "before": "Soup or bread?", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["0031-FE0F-20E3"], "breaks": "votes_there"},
+		{"name": "words that become a poll", "before": "Soup or bread?", "next": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "reactions": ["1F44D"], "breaks": null},
+		{"name": "numbers under words that stay words", "before": "Soup or bread?", "next": "Soup, bread or cake?", "reactions": ["0031-FE0F-20E3"], "breaks": null},
+		{"name": "numbers under a quoted poll", "before": "> ```poll\n> What do we eat?\n> - Soup\n> - Bread\n> one answer\n> ```", "next": "Never mind", "reactions": ["0031-FE0F-20E3"], "breaks": null}
+	],
+	"votes": [
+		{"name": "before the end", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "sign": "0031-FE0F-20E3", "now": "2027-01-04T19:59:59Z", "late": false},
+		{"name": "at the end", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "sign": "0031-FE0F-20E3", "now": "2027-01-04T20:00:00Z", "late": true},
+		{"name": "long after the end", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "sign": "0032-FE0F-20E3", "now": "2028-01-01T00:00:00Z", "late": true},
+		{"name": "a sign past the last answer", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "sign": "0033-FE0F-20E3", "now": "2028-01-01T00:00:00Z", "late": false},
+		{"name": "no vote", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-04T20:00Z\n```", "sign": "1F44D", "now": "2028-01-01T00:00:00Z", "late": false},
+		{"name": "no end", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```", "sign": "0031-FE0F-20E3", "now": "2028-01-01T00:00:00Z", "late": false},
+		{"name": "an end in another zone", "text": "```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\nends: 2027-01-05T03:00:00+07:00\n```", "sign": "0031-FE0F-20E3", "now": "2027-01-04T20:00:00Z", "late": true},
+		{"name": "no poll", "text": "Soup or bread?", "sign": "0031-FE0F-20E3", "now": "2028-01-01T00:00:00Z", "late": false},
+		{"name": "a quoted poll", "text": "> ```poll\n> What do we eat?\n> - Soup\n> - Bread\n> one answer\n> ends: 2027-01-04T20:00Z\n> ```", "sign": "0031-FE0F-20E3", "now": "2028-01-01T00:00:00Z", "late": false}
+	]
+}

@@ -163,6 +163,9 @@ async function drainOnce(): Promise<void> {
 				catch { messageDeliveries.unconfirm(sock, { channelId, clientMessageId }); return; }
 				continue;
 			}
+			// A vote in a poll that has ended meanwhile, given or taken back. After the end none counts, and none goes out.
+			const { until } = (action.payload ?? {}) as { until?: string };
+			if (until && Date.parse(until) <= Date.now()) { await db.markSynced(action.id); continue; }
 			if (isKeptDelete(action)) {
 				// It stays until the server has answered: the line can go while it is on its way.
 				const payload = action.payload as DeletePayload;
