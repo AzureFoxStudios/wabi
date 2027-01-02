@@ -920,7 +920,13 @@ pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsCl
     let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
     let (open, closed) = state.upload_registry.files_of_rooms(&gone.rooms).await;
     let uploads = Path::new(&state.config.uploads_dir);
-    let closed: Vec<String> = closed.into_iter().filter(|name| uploads.join(name).exists()).collect();
+    let (closed, away): (Vec<String>, Vec<String>) = closed.into_iter().partition(|name| uploads.join(name).exists());
+    // Almost all of these were erased already. One that is only away, as with its disk, goes
+    // when it comes back.
+    let away_is_noted = state.upload_registry.erase_when_back(&away).await;
+    if let Err(error) = &away_is_noted {
+        tracing::warn!(%error, files = away.len(), "which files of a deleted room are to go when they come back could not be saved; it is tried again at the next start");
+    }
     if !closed.is_empty() {
         state.pending_closings.change(|pending| pending.room_files.push(RoomFiles { deleter: gone.deleter, files: closed }));
     }
@@ -928,7 +934,7 @@ pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsCl
     if result != Closed::default() {
         tracing::info!(rooms = ?gone.rooms, deleter = gone.deleter, ?result, "the files of deleted rooms are closed");
     }
-    if result.not_saved == 0 {
+    if result.not_saved == 0 && away_is_noted.is_ok() {
         state.pending_closings.forget_rooms(noted);
     }
     result
@@ -1277,6 +1283,13 @@ fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<
     add_to_erase_log(data_dir, &line)?;
     tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
     Ok(())
+}
+
+/// The same for one that was not there when it should have gone, and came back. Who deleted it
+/// is not known any more.
+pub(crate) fn log_late_erase(data_dir: &str, name: &str) -> std::io::Result<()> {
+    let at = chrono::Utc::now().timestamp_micros();
+    add_to_erase_log(data_dir, &serde_json::json!({ "atMicros": at, "filename": name, "cameBack": true }))
 }
 
 /// One line for a file that is about to be erased, on the disk before it goes.

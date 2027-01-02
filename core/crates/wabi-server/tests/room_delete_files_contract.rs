@@ -58,6 +58,35 @@ async fn deleting_a_room_erases_its_files_and_keeps_what_another_room_uses() {
     assert_eq!(opens(&again, &forwarded).await, StatusCode::OK);
 }
 
+/// With a disk that was away, or from a backup: nobody may open them, and nobody would
+/// have erased them.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_are_away_when_their_room_is_deleted_go_when_they_come_back() {
+    let server = Server::start().await;
+    erase_rule(&server, false);
+    let room = community_room(&server, "on another disk").await;
+    let (closed_before, message) = post(&server, server.anna, &room).await;
+    deleted(&server, server.anna, &room, &message).await;
+    let (still_open, _) = post(&server, server.anna, &room).await;
+    let names = [closed_before, still_open];
+    let uploads = server.file("uploads");
+    for name in &names {
+        std::fs::rename(uploads.join(name), server.file(name)).unwrap();
+    }
+    delete_room(&server, &room).await;
+    finish_pending(&server.state).await;
+    assert_eq!((erase_log(&server).len(), noted(&server)), (0, json!({"closings": []})));
+
+    for name in &names {
+        std::fs::rename(server.file(name), uploads.join(name)).unwrap();
+        assert_eq!(opens(&server, name).await, StatusCode::GONE);
+    }
+    wabi_server::lost_uploads::look_again(&server.state).await;
+    assert!(names.iter().all(|name| !on_disk(&server, name)));
+    let log = erase_log(&server);
+    assert!(log.len() == 2 && log.iter().all(|line| line["cameBack"] == true), "{log:?}");
+}
+
 /// The log first: no file goes without a line that says who did it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_cannot_be_erased_yet_is_tried_again() {

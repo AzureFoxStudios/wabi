@@ -766,9 +766,15 @@ impl AppState {
         crate::api::retention_policy::take_over(&wdb, &config.data_dir, &seen_files).await?;
         crate::moved_files::take_over(&wdb, &config.data_dir, &seen_files).await?;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
-        upload_registry
-            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
-            .await?;
+        let looked_for = upload_registry
+            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine(), crate::upload_registry::accepted_losses())
+            .await;
+        if let Err(error) = looked_for {
+            if let Some(most) = error.get_ref().and_then(|why| why.downcast_ref::<crate::upload_registry::MostAreLost>()) {
+                anyhow::bail!(most.refuses_to_start(desktop_bootstrap_token.is_some()));
+            }
+            return Err(error.into());
+        }
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies
             .forget_erased(Path::new(&config.uploads_dir), |name| {

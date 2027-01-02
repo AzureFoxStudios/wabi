@@ -2863,7 +2863,8 @@ mod dashboard_tests {
     }
 }
 
-fn dashboard_health(state: &AppState) -> Value {
+/// `lost_uploads`: uploaded files that are not there any more.
+fn dashboard_health(state: &AppState, lost_uploads: usize) -> Value {
     let engine = state.wdb.engine();
     let projection = engine.projection_state();
     let writer_running = engine.is_writer_running();
@@ -2873,6 +2874,7 @@ fn dashboard_health(state: &AppState) -> Value {
         "writerRunning": writer_running,
         "projectionHealthy": projection_healthy,
         "diskFull": engine.disk_is_full(),
+        "lostUploads": lost_uploads,
         "olderFilesStay": engine.older_files_stay(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
@@ -3081,7 +3083,7 @@ async fn get_dashboard_stats(
             "activeUsers": active_users,
             "usersSeenLast24h": seen_24h,
             "channelsByKind": kind_counts,
-            "health": dashboard_health(&state),
+            "health": dashboard_health(&state, state.upload_registry.how_many_lost().await),
             "auditCoverage": ["server_roles", "channel_settings"],
             // Additive read-model metadata: zero/empty placeholders below do
             // not claim real counts or an absence of activity. Old clients

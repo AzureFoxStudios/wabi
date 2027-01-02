@@ -32,13 +32,14 @@ describe('administration snapshot boundary', () => {
 		expect(() => parseDashboardStats(badCount)).toThrow('invalid');
 		const badHealth = dashboardFixture(); badHealth.extra.health.writerRunning = false;
 		expect(() => parseDashboardStats(badHealth)).toThrow('invalid');
-		const health = (diskFull: unknown) => { const it = dashboardFixture(); Object.assign(it.extra.health, { diskFull }); return it; };
-		expect(parseDashboardStats(health(true)).extra?.health?.diskFull).toBe(true);
-		expect(() => parseDashboardStats(health('yes'))).toThrow('invalid');
-		const doubt = (olderFilesStay: unknown) => { const it = dashboardFixture(); Object.assign(it.extra.health, { olderFilesStay }); return it; };
-		expect(parseDashboardStats(doubt(null)).extra?.health?.olderFilesStay).toBeNull();
-		expect(parseDashboardStats(doubt('perhaps')).extra?.health?.olderFilesStay).toBe('perhaps');
-		expect(() => parseDashboardStats(doubt(true))).toThrow('invalid');
+		const health = (more: object) => { const it = dashboardFixture(); Object.assign(it.extra.health, more); return it; };
+		expect(parseDashboardStats(health({ diskFull: true })).extra?.health?.diskFull).toBe(true);
+		expect(() => parseDashboardStats(health({ diskFull: 'yes' }))).toThrow('invalid');
+		expect(parseDashboardStats(health({ lostUploads: 2 })).extra?.health?.lostUploads).toBe(2);
+		expect(() => parseDashboardStats(health({ lostUploads: '2' }))).toThrow('invalid');
+		expect(parseDashboardStats(health({ olderFilesStay: null })).extra?.health?.olderFilesStay).toBeNull();
+		expect(parseDashboardStats(health({ olderFilesStay: 'perhaps' })).extra?.health?.olderFilesStay).toBe('perhaps');
+		expect(() => parseDashboardStats(health({ olderFilesStay: true }))).toThrow('invalid');
 	});
 	test('missing measurements are not formatted as zero', () => {
 		expect(formatDashboardBytes(null)).toBe('Not available');
