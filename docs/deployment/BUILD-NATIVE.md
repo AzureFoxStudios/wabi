@@ -148,6 +148,8 @@ Without the variable the bundler takes every media part of an Ubuntu or Debian c
 
 `scripts/linux-appimage-media/smoke.sh FILE.AppImage` runs the engine out of the finished file with a made-up microphone: it has to hear the tone, make sound, read a sound in one go, pack the pictures of a call and play a video. It also looks for parts that are not on the list, and for libraries they need that are not in the file. Run it in a container or on a build machine, never on the computer you sit at: of the packages it needs (`smoke.sh --packages`), PulseAudio pushes out the sound of PipeWire.
 
+`node scripts/desktop-call-smoke.mjs FILE.AppImage` starts that file twice and lets the two talk to each other in a voice room, 20 rounds, on the server that comes with it. Each has to hear the other out of its speakers every time, also after a reload and when it comes later. A second file as a second word puts an older app on the other side. GitHub runs it on every Linux installer before it is published, six rounds on a pull request.
+
 `.deb` and `.rpm` use the engine and the media parts of the system and need none of this.
 
 The `.deb` recommends `gstreamer1.0-libav`: without it no video and no voice recording from a phone (MP4, M4A) plays on a fresh Linux Mint. `apt install ./FILE.deb` takes it along; Mint's own installer, which opens on a double click, does not. It must not become a requirement: the app updates itself with `dpkg -i`, which fetches nothing. Where the package is missing, such an update stops half-way, and `apt` refuses everything until `apt --fix-broken install`.

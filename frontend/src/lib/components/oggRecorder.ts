@@ -1,4 +1,5 @@
 import type OpusRecorder from 'opus-recorder';
+import { headerFirst } from '../oggPages';
 
 /** What is used of a MediaRecorder here, so that the one below can stand in for it. */
 export type SoundRecorder = Pick<MediaRecorder, 'state' | 'mimeType' | 'ondataavailable' | 'onstop' | 'stop'> & { start(timeslice?: number): void | Promise<void> };
@@ -22,11 +23,13 @@ export class OggRecorder implements SoundRecorder {
 		try {
 			const encoder = this.encoder = new Encoder({
 				sourceNode: context.createMediaStreamSource(this.stream),
-				numberOfChannels: 1, encoderSampleRate: 48000, encoderBitRate: this.bitsPerSecond, monitorGain: 0,
+				numberOfChannels: 1, encoderSampleRate: 48000, encoderBitRate: this.bitsPerSecond, monitorGain: 0, streamPages: true,
 				encoderPath: new URL('opus-recorder/dist/encoderWorker.min.js', import.meta.url).href
 			});
-			encoder.ondataavailable = (file) => this.ondataavailable?.call(this as never, { data: new Blob([file as BlobPart], { type: this.mimeType }) } as BlobEvent);
+			const pages: Uint8Array[] = [];
+			encoder.ondataavailable = headerFirst((page) => { pages.push(page); });
 			encoder.onstop = () => {
+				this.ondataavailable?.call(this as never, { data: new Blob(pages as BlobPart[], { type: this.mimeType }) } as BlobEvent);
 				void encoder.close().catch(() => undefined);
 				void context.close().catch(() => undefined);
 				this.onstop?.call(this as never, new Event('stop'));
