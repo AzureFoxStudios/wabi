@@ -36,6 +36,8 @@ struct Surface {
     top: HWND,
     host: HWND,
     page: Option<ICoreWebView2Controller>,
+    /// The engine was asked for and hasn't answered yet.
+    starting: bool,
     place: Place,
     /// How large Wabi's page was when it said the place.
     seen: (i32, i32),
@@ -87,6 +89,7 @@ fn say(app: &AppHandle, what: &str, news: impl serde::Serialize + Clone) {
 fn trouble(turn: u32, why: &dyn std::fmt::Display) {
     log::warn!("Discord's page: {why}");
     if current(turn) {
+        with(|surface| surface.starting = false);
         tell(|news| (news.ready, news.trouble) = (false, Some("stopped")));
     }
 }
@@ -134,7 +137,7 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
     let turn = TURN.get().wrapping_add(1);
     TURN.set(turn);
     Ok(Surface {
-        app: app.clone(), turn, top, host, page: None, place, seen: (0, 0), zoom: 0.0, front: true, typing: true,
+        app: app.clone(), turn, top, host, page: None, starting: false, place, seen: (0, 0), zoom: 0.0, front: true, typing: true,
         touched: Instant::now(), settled: false, full: false, news: News { running: true, ..News::default() },
     })
 }
@@ -163,7 +166,7 @@ fn watch(main: &tauri::WebviewWindow) {
 
 /// Starts the engine: first its surroundings with a folder of their own, then the view.
 fn begin() {
-    let Some((app, turn, host)) = with(|surface| (surface.app.clone(), surface.turn, surface.host)) else { return };
+    let Some(Some((app, turn, host))) = with(|surface| (!std::mem::replace(&mut surface.starting, true)).then(|| (surface.app.clone(), surface.turn, surface.host))) else { return };
     let folder = match app.path().app_local_data_dir().map(|data| data.join("discord")) {
         Ok(folder) => folder,
         Err(error) => return trouble(turn, &error),
@@ -400,7 +403,7 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
             })),
             token,
         )?;
-        with(|surface| surface.page = Some(controller.clone()));
+        with(|surface| (surface.page, surface.starting) = (Some(controller.clone()), false));
         stand();
         show();
         page.Navigate(&HSTRING::from(START))
@@ -438,6 +441,7 @@ fn inside(window: HWND) -> (i32, i32) {
 }
 
 pub fn place(place: Place) {
+    let was = with(|surface| surface.place.dim > 0.0);
     let Some(now) = with(|surface| surface.top).map(inside) else { return };
     let changed = with(|surface| {
         let changed = surface.place != place || surface.seen != now;
@@ -446,6 +450,21 @@ pub fn place(place: Place) {
     });
     if changed == Some(true) {
         stand();
+    }
+    // A dialog of Wabi's has the keyboard as long as it is open, also one that came up by itself.
+    match was.zip(with(|surface| (surface.place.dim > 0.0, surface.front))) {
+        Some((false, (true, true))) => keys_to_wabi(),
+        Some((true, (false, true))) => {
+            with(|surface| surface.typing = true);
+            take_keys();
+        }
+        _ => {}
+    }
+}
+
+fn keys_to_wabi() {
+    if let Some(main) = with(|surface| surface.app.clone()).and_then(|app| app.get_webview_window("main")) {
+        let _ = AsRef::<tauri::Webview>::as_ref(&main).set_focus();
     }
 }
 
@@ -504,14 +523,9 @@ fn show() {
 }
 
 pub fn hide() {
-    let Some(app) = with(|surface| {
-        (surface.front, surface.typing, surface.touched) = (false, false, Instant::now());
-        surface.app.clone()
-    }) else { return };
+    with(|surface| (surface.front, surface.typing, surface.touched) = (false, false, Instant::now()));
     show();
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = AsRef::<tauri::Webview>::as_ref(&main).set_focus();
-    }
+    keys_to_wabi();
 }
 
 pub fn close() {

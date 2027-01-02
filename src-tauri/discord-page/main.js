@@ -6,8 +6,9 @@ const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog } = require
 const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
 
-const { folder, downloads, start, version } = JSON.parse(process.argv.at(-1));
-app.setVersion(version);
+const { folder, downloads, start } = JSON.parse(process.argv.at(-1));
+// Electron puts a program's own name in front of its own. Wabi's is nobody's business there.
+app.userAgentFallback = app.userAgentFallback.replace(` ${app.name}/${app.getVersion()}`, '');
 app.setPath('userData', folder);
 app.setPath('downloads', downloads);
 Menu.setApplicationMenu(null);
@@ -24,7 +25,12 @@ const words = () => WORDS[app.getLocale().slice(0, 2)] ?? WORDS.en;
 
 // What the person said yes to, kept beside the sign-in.
 const kept = join(folder, 'allowed.json');
-const allowed = new Set(existsSync(kept) ? JSON.parse(readFileSync(kept, 'utf8')) : []);
+const allowed = new Set();
+try {
+	for (const what of JSON.parse(readFileSync(kept, 'utf8'))) allowed.add(what);
+} catch {
+	// Not there yet, or cut off while it was written: then it asks once more.
+}
 function allow(what) {
 	allowed.add(what);
 	writeFileSync(kept, JSON.stringify([...allowed]));
@@ -42,7 +48,7 @@ async function mayUse(window, what, details) {
 		allow(what);
 		return true;
 	}
-	if (what !== 'media' || !details.mediaTypes?.length) return false;
+	if (what !== 'media' || !details.mediaTypes?.length || details.mediaTypes.some((kind) => kind !== 'audio' && kind !== 'video')) return false;
 	for (const kind of details.mediaTypes) {
 		if (allowed.has(kind)) continue;
 		const { response } = await dialog.showMessageBox(window, { message: words()[kind], buttons: [words().allow, words().no], defaultId: 0, cancelId: 1 });
@@ -121,11 +127,12 @@ app.whenReady().then(() => {
 		answer(true);
 		if (!picking) process.kill(page.getOSProcessId(), 'SIGKILL');
 	});
-	let picking = false;
+	let picking = false, choosing = false;
 	session.setDisplayMediaRequestHandler((request, answer) => {
 		picking = true;
-		if (!isDiscord(request.securityOrigin)) return answer({});
-		pickSource(window).then((video) => answer(video ? { video } : {}), () => answer({}));
+		if (!isDiscord(request.securityOrigin) || choosing) return answer({});
+		choosing = true;
+		pickSource(window).then((video) => answer(video ? { video } : {}), () => answer({})).finally(() => { choosing = false; });
 	});
 	const coming = new Set();
 	session.on('will-download', (_, item) => {

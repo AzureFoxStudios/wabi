@@ -230,13 +230,18 @@ try {
 		await picture('dock');
 	});
 
-	await step('the admin pages take its place, and it is back behind them', async () => {
+	await step('the admin pages take its place, and behind them is Wabi', async () => {
 		await page.evaluate(() => window.surface.told.length = 0);
 		await page.getByRole('button', { name: 'Admin dashboard' }).click();
 		await page.locator('.admin-center-stage').waitFor();
 		await page.waitForTimeout(300);
 		assert.equal((await surface()).shown, false, 'nothing of Discord lies over them');
 		await page.locator('.admin-center-stage').locator('.admin-back-btn').click();
+		await page.locator('.composer__input').waitFor();
+		await page.waitForTimeout(300);
+		assert.equal(await page.locator('.discord-stage').count(), 0, 'whoever asked for Wabi gets Wabi');
+		assert.equal((await surface()).shown, false);
+		await tile().click();
 		await page.locator('.discord-stage').waitFor();
 		await settled();
 		assert.equal((await surface()).shown, true);

@@ -43,6 +43,7 @@ struct Surface {
     orders: Option<ChildStdin>,
     /// Chromium's window.
     page: Option<xlib::Window>,
+    fetching: Option<tauri::async_runtime::JoinHandle<()>>,
     place: Place,
     /// How large Wabi's page was when it said the place.
     seen: (i32, i32),
@@ -159,7 +160,7 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
     let turn = TURN.get().wrapping_add(1);
     TURN.set(turn);
     Ok(Surface {
-        app: app.clone(), turn, window, wabi, frame, orders: None, page: None, place, seen: (0, 0), zoom: 1.0,
+        app: app.clone(), turn, window, wabi, frame, orders: None, page: None, fetching: None, place, seen: (0, 0), zoom: 1.0,
         front: true, typing: true, touched: Instant::now(), full: false, news: News { running: true, ..News::default() },
     })
 }
@@ -206,7 +207,9 @@ fn files_let_go(wabi: &gtk::Widget) {
             let (dx, dy) = surface.wabi.translate_coordinates(&surface.window, 0, 0).unwrap_or_default();
             let (x, y) = (x + dx - left, y + dy - top);
             let inside = surface.front && surface.news.ready && surface.place.dim <= 0.0 && x >= 0 && y >= 0 && x < wide && y < high;
-            inside.then(|| (f64::from(x) / scale, f64::from(y) / scale))
+            // A menu of Wabi's that lies over it takes its own.
+            let covered = !surface.full && cut_boxes(&surface.place, scale).iter().any(|[left, top, right, bottom]| x >= *left && y >= *top && x < *right && y < *bottom);
+            (inside && !covered).then(|| (f64::from(x) / scale, f64::from(y) / scale))
         })
         .flatten()
     }
@@ -263,7 +266,7 @@ fn begin() {
         return;
     }
     tell(|news| (news.fetching, news.trouble) = (Some(0), None));
-    tauri::async_runtime::spawn(async move {
+    let fetching = tauri::async_runtime::spawn(async move {
         let fetched = engine::fetch(&home, |part| {
             glib::MainContext::default().invoke(move || {
                 if current(turn) {
@@ -281,6 +284,7 @@ fn begin() {
             Err(error) => trouble(turn, "line", &error),
         });
     });
+    with(|surface| surface.fetching = Some(fetching));
 }
 
 fn current(turn: u32) -> bool {
@@ -312,7 +316,6 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
         "folder": folder(data.join("discord-chromium"))?,
         "downloads": app.path().download_dir().or_else(|_| app.path().home_dir()).map_err(|error| error.to_string())?,
         "start": START,
-        "version": app.package_info().version.to_string(),
     });
     let mut helper = Command::new(program)
         .arg("--ozone-platform=x11")
@@ -503,6 +506,7 @@ fn uncovered(place: &Place, scale: f64, wide: i32, high: i32) -> cairo::Region {
 }
 
 pub fn place(place: Place) {
+    let was = with(|surface| surface.place.dim > 0.0);
     let changed = with(|surface| {
         let now = (surface.wabi.allocated_width(), surface.wabi.allocated_height());
         let changed = surface.place != place || surface.seen != now;
@@ -511,6 +515,15 @@ pub fn place(place: Place) {
     });
     if changed == Some(true) {
         stand();
+    }
+    // A dialog of Wabi's has the keyboard as long as it is open, also one that came up by itself.
+    match was.zip(with(|surface| surface.place.dim > 0.0)) {
+        Some((false, true)) => give_keys_back(),
+        Some((true, false)) => {
+            with(|surface| surface.typing = surface.front);
+            take_keys();
+        }
+        _ => {}
     }
 }
 
@@ -590,6 +603,10 @@ pub fn close() {
     if let Some(surface) = SURFACE.with(|slot| slot.borrow_mut().take()) {
         // Its orders end with it, and with them the helper.
         drop(surface.orders);
+        // What has arrived of Chromium stays, and the next time goes on from there.
+        if let Some(fetching) = surface.fetching {
+            fetching.abort();
+        }
         // GDK lets go of the window here, and so does Rust when `surface` ends. One more hold makes that come out even.
         std::mem::forget(surface.frame.clone());
         surface.frame.destroy();
@@ -597,6 +614,10 @@ pub fn close() {
 }
 
 pub fn again() {
+    // Still being fetched, or started and not there yet.
+    if with(|surface| surface.news.fetching.is_some() || (surface.orders.is_some() && surface.page.is_none())).unwrap_or(true) {
+        return;
+    }
     tell(|news| news.trouble = None);
     if with(|surface| surface.page.is_some()).unwrap_or(false) {
         order(serde_json::json!({ "go": START }));

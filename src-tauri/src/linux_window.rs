@@ -51,7 +51,8 @@ pub fn choose_backend(identifier: &str) {
 /// Wayland is still tried if X11 doesn't answer.
 const THROUGH_X11: &str = "x11,wayland";
 /// In the app's data folder. `new`: chosen, and not tried yet. `trying`: a start
-/// with it that nobody has pressed into. `seen`: somebody did, so it works.
+/// with it that nobody has pressed into. `seen`: somebody did, so it works. The
+/// number behind it counts the starts since then that nobody pressed into.
 const CHOICE: &str = "window-through-x11";
 static TRYING: AtomicBool = AtomicBool::new(false);
 static CHANGED: AtomicBool = AtomicBool::new(false);
@@ -89,11 +90,18 @@ fn data_folder(identifier: &str) -> Option<PathBuf> {
 }
 
 /// A window that never came up must not keep anybody out: the start after one
-/// that nobody pressed into is the usual one again.
+/// that nobody pressed into is the usual one again. Once it has worked it takes
+/// three of those, because Wabi may also have started with the computer.
 fn wants_x11(folder: &Path) -> bool {
     let path = folder.join(CHOICE);
-    match std::fs::read_to_string(&path).unwrap_or_default().trim() {
-        "seen" => true,
+    let said = std::fs::read_to_string(&path).unwrap_or_default();
+    let unseen = said.trim().strip_prefix("seen").map(|count| count.trim().parse().unwrap_or(0));
+    match said.trim() {
+        _ if unseen.is_some_and(|count: u8| count < 3) => {
+            let _ = std::fs::write(&path, format!("seen {}", unseen.unwrap_or(0) + 1));
+            TRYING.store(true, Ordering::Relaxed);
+            true
+        }
         "new" if std::fs::write(&path, "trying").is_ok() => {
             TRYING.store(true, Ordering::Relaxed);
             CHANGED.store(true, Ordering::Relaxed);
@@ -264,7 +272,10 @@ mod tests {
         // Nobody pressed into it.
         assert!(!wants_x11(&folder) && !path.exists());
         std::fs::write(&path, "seen").unwrap();
-        assert!(wants_x11(&folder) && wants_x11(&folder));
+        for start in 1..=3 {
+            assert!(wants_x11(&folder), "start {start} that nobody pressed into");
+        }
+        assert!(!wants_x11(&folder) && !path.exists(), "a window that stopped coming up keeps nobody out either");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

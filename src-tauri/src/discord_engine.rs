@@ -45,6 +45,12 @@ pub fn ready(home: &Path) -> Option<PathBuf> {
 /// Goes on where it stopped, also after Wabi was closed. `told` hears how much
 /// of it is there, in percent.
 pub async fn fetch(home: &Path, told: impl Fn(u8)) -> Result<(), String> {
+    // One at a time: closed and pressed again, the one before may still be unpacking.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let alone = ONE.lock().await;
+    if ready(home).is_some() {
+        return Ok(());
+    }
     let (machine, wanted) = PACKAGE.ok_or("There is no Chromium for this kind of computer")?;
     let name = format!("electron-v{VERSION}-linux-{machine}.zip");
     let address = format!("https://github.com/electron/electron/releases/download/v{VERSION}/{name}");
@@ -71,7 +77,10 @@ pub async fn fetch(home: &Path, told: impl Fn(u8)) -> Result<(), String> {
         }
     }
     let home = home.to_path_buf();
-    tokio::task::spawn_blocking(move || unpack(&home, &part, wanted)).await.map_err(|error| error.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let _alone = alone;
+        unpack(&home, &part, wanted)
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn length(path: &Path) -> u64 {
@@ -82,9 +91,14 @@ async fn receive(client: &reqwest::Client, address: &str, part: &Path, told: &im
     let words = |error: reqwest::Error| error.to_string();
     let have = length(part);
     let mut answer = client.get(address).header("Range", format!("bytes={have}-")).send().await.map_err(words)?;
-    // All of it was there already.
+    // All of it was there already, or more than there is: then from the start.
     if answer.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && have > 0 {
-        return Ok(());
+        let whole = answer.headers().get("Content-Range").and_then(|range| range.to_str().ok()?.rsplit('/').next()?.parse::<u64>().ok());
+        if whole.is_none_or(|whole| whole == have) {
+            return Ok(());
+        }
+        std::fs::remove_file(part).map_err(|error| error.to_string())?;
+        return Err("more was here than was published".into());
     }
     answer = answer.error_for_status().map_err(words)?;
     let goes_on = answer.status() == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -209,7 +223,7 @@ mod tests {
                 let asked = String::from_utf8_lossy(&asked[..read]).to_lowercase();
                 let from: usize = asked.split("bytes=").nth(1).and_then(|rest| rest.split('-').next()).and_then(|from| from.parse().ok()).unwrap_or(0);
                 if from >= body.len() {
-                    let _ = caller.write_all(b"HTTP/1.1 416 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = caller.write_all(format!("HTTP/1.1 416 No\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
                     continue;
                 }
                 let rest = &body[from..];
@@ -233,6 +247,10 @@ mod tests {
         assert_eq!(std::fs::read(&part).unwrap(), b"ten letters and some more");
         receive(&client, &address, &part, &|_| {}).await.unwrap();
         assert_eq!(length(&part), 25, "asked again, it is all there");
+        std::fs::write(&part, b"something else, and longer than what there is").unwrap();
+        assert!(receive(&client, &address, &part, &|_| {}).await.is_err());
+        receive(&client, &address, &part, &|_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), b"ten letters and some more", "too much begins from the start");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

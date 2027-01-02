@@ -834,12 +834,12 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: discordShown = $discordOpen && DiscordStageCmp !== null;
 	$: if ($discordOpen) enterDiscord();
 	$: if (!$discordOpen) discordOver = '';
-	$: if (discordOver && (stagePlace !== discordOver || $channelCallPanelOpen)) leaveDiscord();
+	$: if (discordOver && (stagePlace !== discordOver || $channelCallPanelOpen || $centerPanelView === 'admin')) leaveDiscord();
 	function enterDiscord(): void {
 		if (discordOver) return;
+		if ($centerPanelView === 'admin') centerPanelView.set('chat');
 		discordOver = stagePlace;
 		dockCallForNavigation();
-		if ($centerPanelView === 'admin') centerPanelView.set('chat');
 		if (DiscordStageCmp) return;
 		void import('./DiscordStage.svelte').then(
 			(part) => (DiscordStageCmp = part.default),
