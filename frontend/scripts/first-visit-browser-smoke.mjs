@@ -225,7 +225,7 @@ try {
 		await page.keyboard.press('Enter');
 		await page.locator(WRITE).fill('sent before the rest was here');
 		await page.keyboard.press('Enter');
-		const sent = page.locator('.message-list, .messages-container, main').getByText('sent before the rest was here').first();
+		const sent = page.locator('.chat-container .message').getByText('sent before the rest was here').first();
 		await sent.waitFor();
 		assert.deepEqual(await rawKeys(page), [], `the room, ${language}`);
 		await sent.click({ button: 'right' });
