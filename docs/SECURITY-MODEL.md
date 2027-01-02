@@ -464,6 +464,29 @@ nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.r
 An invitation can be for a group and carry one listed role, which opens rooms and gives no power over the
 server. Everybody who holds the link gets that role. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md#coming-in).
 
+**Invitations the owner can follow (built 2 January 2027).**
+
+- Only the owner makes, sees, changes and ends links (`/api/invites`). Admins get 403. A link lasts 1 hour to a year or
+  has no end, and lets in 1 to 500 people or has no limit. A link without an end and without a limit lets in anybody
+  who gets hold of it until the owner takes it back; the form says so.
+- Who comes in is decided by `join-invites-v1.json` alone, in the shape an older version reads: "no end" is a date far
+  away, "no limit" a number nobody reaches. What only the list shows (for whom, opened, who joined) is in
+  `join-invites-notes.json`. If that one is damaged, links still work and the list says what it doesn't know.
+- The secret of a link is an HMAC of the server's signing key and the link's id, and only its digest is stored. So the
+  owner can copy a link again, and the file alone lets nobody in. **Whoever has the signing key and the file can make
+  the links again**; with that key they could already sign in as anybody. After the key changed, links that are out
+  still work and can't be copied any more. The same goes for links from before this change.
+- `POST /api/invites/look` tells a friend's page whether a link still works, before anything is typed. It asks for no
+  sign-in. The secret is in the body, so it stands in no log of addresses. Whoever doesn't have one gets
+  `unknown` and nothing else, and one home may ask 300 times an hour. With a good secret it says waiting, used, ran out
+  (and when), taken back or closed: never who made it, who it is for or who came in.
+- Each such question counts as "opened", with the time of the last one. Who asked is not kept. A preview or a second
+  look counts too, so it is a hint and no proof.
+- Taken back is final. A link that ran out or is used up can get more time or places, and then the same link lets
+  people in again, also those who still have it from before.
+
+Contract: `tests/invitations_contract.rs`.
+
 **The password proof from the desktop app (in `main` since 24 December 2026).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may
@@ -1081,6 +1104,20 @@ cut-off gets a plain 401 and writes nothing. Changing one's own password answers
 with a new token pair that continues the caller's sign-in; every other session is
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
+
+**A guest's place waits, and can be kept (built 2 January 2027).** A guest whose connection ends is no longer deleted
+at once. The account stays for 24 hours from when the minute sweep first finds them gone, which is as long as a guest's sign-in lives
+(`guest_places.rs`, `guest-places.json`). Only the device that holds that sign-in gets back in. It ends at once when
+the guest signs out, is signed out or banned, or when guest access closes, and at most 500 places wait: above that
+the one who has been away longest goes first. While it waits, the name stays taken and the lists of people don't show the
+guest. What that costs: a guest's account, and what hangs on it, is there for up to a day longer than before.
+
+`POST /api/auth/keep-place` gives the signed-in guest's own account a password and makes it a member's. It keeps its
+number, name, messages and rooms. The join rules are those for a new account at that moment (closed, invite only,
+raid mode, the limit for sign-ups), read again after the password was hashed, and an invitation is used up as in a sign-up. It
+runs under the same lock as the sweep that deletes guests, so an account is either kept or gone. Every older token of
+the guest stops working, and the answer carries a member's pair. A second try answers 409 and never changes the
+password. Contract: `tests/guest_places_contract.rs`.
 
 One exception, since 30 December 2026 (`lost_renewals.rs`): when the answer to a renewal got lost on
 the way, the device only has the spent token. For 24 hours from the moment it was spent, or until it expires

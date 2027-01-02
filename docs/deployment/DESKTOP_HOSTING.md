@@ -39,7 +39,7 @@ to loopback; enabling LAN binds all IPv4 interfaces and says that others on the
 network could read what is written. Internet/private access remains a separately configured
 step. The invitation asks for LAN sharing, enumerates active
 non-point-to-point RFC1918 IPv4 interfaces and uses the owned server port. The
-first address makes a one-use 24-hour invitation; the others wait under the code,
+first address makes an invitation for one person and 7 days; the others wait under the code,
 because an invitation does not depend on the address. `src-tauri/src/hosting/lan.rs`
 puts a Wi-Fi's address first, then the one with the route to the outside, and
 interfaces of virtual machines, containers and VPNs last. It goes by the names of
@@ -76,7 +76,7 @@ app's own storage, so a later start can tell that it has changed.
   random bootstrap secret. It is not exposed to frontend scripts. Community
   naming uses existing metadata storage, not a changed WabiDB record format.
 - Desktop-managed servers enforce invitation admission after setup and refuse
-  guests. Owner-only invitations expire and admit one account. Only their
+  guests. Only the owner makes invitations: for one person and 7 days unless they choose otherwise. Only their
   digests are stored; consumption is durable before account creation. An
   uncertain/failed creation can consume a token and requires a replacement.
 - Invitation links put admission tokens in the fragment, which the join page

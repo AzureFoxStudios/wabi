@@ -67,7 +67,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     // Members sign their AI apps in to one of these; there is no server-wide
     // setting for that.
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
-    ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
+    ("invitations", "per_item", "settings:admin", &["join-invites-v1.json", "join-invites-notes.json"]),
     ("forum_labels", "per_item", "none", &["forum_extras.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),
     ("lore_git_backups", "per_item", "lore", &["lore_backups.json"]),
@@ -623,7 +623,7 @@ mod tests {
     /// Files that hold what people did or made, or what machines are paired:
     /// no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "job_queue.json",
+        "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "guest-places.json", "job_queue.json",
         "media_rooms.json", "node_registry.json", "owner_handover.json", "staff-password-resets-v1.json",
         "tailcat/invitations.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];

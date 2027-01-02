@@ -68,7 +68,7 @@ pub fn joining_only(method: &http::Method, path: &str) -> bool {
         "/api/setup/status" | "/api/public/launch-page" | "/api/addons/tailcat/connect" => {
             http::Method::GET
         }
-        "/api/auth/register" | "/api/auth/login" | "/api/addons/tailcat/keys" => http::Method::POST,
+        "/api/auth/register" | "/api/auth/login" | "/api/invites/look" | "/api/addons/tailcat/keys" => http::Method::POST,
         _ => return false,
     };
     // A page asks with OPTIONS first whether it may.
@@ -319,6 +319,7 @@ mod tests {
             (Method::POST, "/api/auth/register"),
             (Method::OPTIONS, "/api/auth/register"),
             (Method::POST, "/api/auth/login"),
+            (Method::POST, "/api/invites/look"),
             (Method::POST, "/api/addons/tailcat/keys"),
             (Method::GET, "/api/addons/tailcat/connect"),
         ] {
@@ -338,6 +339,8 @@ mod tests {
             (Method::POST, "/api/auth/%72egister"),
             (Method::POST, "/api/auth/../auth/register"),
             (Method::POST, "/api/auth/guest"),
+            (Method::POST, "/api/invites"),
+            (Method::GET, "/api/invites"),
             (Method::OPTIONS, "/api/messages"),
         ] {
             assert!(!joining_only(&method, path), "{method} {path}");

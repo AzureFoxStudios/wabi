@@ -167,7 +167,8 @@ async fn nobody_loses_their_sign_in_while_the_server_misses_a_file() {
     }
     // Later a guest who does not come back goes, as always.
     let gone = w.guest("gone", &hall).await;
-    assert!(sweep(&w, 600).await >= 1);
+    assert_eq!(sweep(&w, 10).await, 0);
+    assert!(sweep(&w, 10 + 24 * 60).await >= 1);
     assert!(!wabidb::engine::wabi_store::WabiStore::get_user(&*w.state.wdb, gone).await.unwrap().is_some_and(|user| user.is_active));
     // Somebody who is banned hears that, as always.
     assert_eq!(w.call(Method::GET, "/channels", &w.person(w.milo), Value::Null).await.0, 401);
@@ -187,7 +188,8 @@ async fn a_guest_has_the_time_to_come_back_after_the_file_was_put_back() {
     assert_eq!(w.call(Method::GET, "/channels", &w.as_guest(guest), Value::Null).await.0, 200);
     assert_eq!(sweep(&w, 4).await, 0);
     // The account is older than the time a new one has: after that it goes, as always.
-    assert_eq!(sweep(&w, 600).await, 1);
+    assert_eq!(sweep(&w, 10).await, 0);
+    assert_eq!(sweep(&w, 10 + 24 * 60).await, 1);
 }
 
 // ── A setting that waited over a handover ───────────────────────────────────

@@ -27,6 +27,8 @@ function accountId(value: unknown): string | null {
 	return value;
 }
 
+const guestId = (account: string) => `guest-account:${account}`;
+
 interface Identity { server: string; generation: number; kind: 'account' | 'guest' | 'offline'; id: string }
 
 function identity(): Identity {
@@ -41,7 +43,7 @@ function identity(): Identity {
 		// A socket from a previous account/server can briefly remain mounted.
 		// Stored identity belongs to the explicitly scoped authentication record.
 		// A guest carries a token but never a stored account: theirs is the live one.
-		if (isTemporaryGuestSession(endpoint) && user?.isRegistered === false && liveId) return { server: endpoint, generation, kind: 'guest', id: `guest-account:${liveId}` };
+		if (isTemporaryGuestSession(endpoint) && user?.isRegistered === false && liveId) return { server: endpoint, generation, kind: 'guest', id: guestId(liveId) };
 		if (!storedId || (liveId && liveId !== storedId) || user?.isRegistered === false) {
 			throw new NotebookError('unavailable', 'Waiting for your account identity before opening Notes.');
 		}
@@ -125,21 +127,29 @@ if (typeof window !== 'undefined') {
 	});
 }
 
+const scopeOf = (server: string, kind: Identity['kind'], id: string) => `notebook:v1:${encodeURIComponent(server)}:${kind}:${encodeURIComponent(id)}`;
+/** Only a digest of what names a guest is written down. */
+const digestOf = async (id: string) =>
+	Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id))), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+const endpointOf = (address: string) => normalizeServerUrl(address) ?? address;
+/** Where the notes of a guest with this account number lie, and where the same account's lie once it is a member's. */
+export const guestNotebook = async (server: string, account: number): Promise<string> => scopeOf(endpointOf(server), 'guest', await digestOf(guestId(String(account))));
+export const accountNotebook = (server: string, account: number): string => scopeOf(endpointOf(server), 'account', String(account));
+
 /** Captures ownership before asynchronous reads/writes; never recalculate it at save time. */
 export async function captureNotebookOwner(): Promise<NotebookOwner> {
 	observeBoundary();
 	const captured = identity();
 	const epoch = ownershipEpoch;
 	// Guest session identifiers can authenticate requests. Persist only a digest.
-	const id = captured.kind === 'guest'
-		? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(captured.id))), (byte) => byte.toString(16).padStart(2, '0')).join('')
-		: captured.id;
+	const id = captured.kind === 'guest' ? await digestOf(captured.id) : captured.id;
 	const isCurrent = () => {
 		observeBoundary();
 		try { return epoch === ownershipEpoch && sameIdentity(captured, identity()); } catch { return false; }
 	};
 	if (!isCurrent()) throw new NotebookError('retired', 'Your Notes account changed. Reopen the notebook.');
-	return { scopeId: `notebook:v1:${encodeURIComponent(captured.server)}:${captured.kind}:${encodeURIComponent(id)}`, isCurrent };
+	return { scopeId: scopeOf(captured.server, captured.kind, id), isCurrent };
 }
 
 /** User-selected, separate notebook; never merges or exposes a signed-out account. */

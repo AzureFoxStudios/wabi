@@ -326,6 +326,16 @@ pub(crate) fn validate_password_only_update(
     user_id: i64,
     state: &ProjectionState,
 ) -> Result<()> {
+    validate_new_password(event, user_id, state, false)
+}
+
+/// `first`: the account may be a guest's, which has no password yet.
+fn validate_new_password(
+    event: &EventToWrite,
+    user_id: i64,
+    state: &ProjectionState,
+    first: bool,
+) -> Result<()> {
     let record = super::users::decode_record(&event.plaintext)?;
     let current = state
         .get("users", &super::users::encode_key(user_id as u64))
@@ -335,7 +345,7 @@ pub(crate) fn validate_password_only_update(
     if event.stream_id != format!("user:{user_id}")
         || record.user_id != user_id as u64
         || !current.is_active
-        || current.password_hash.is_empty()
+        || (current.password_hash.is_empty() && !first)
         || record.password_hash.is_empty()
         || !record.username.is_empty()
         || !record.color.is_empty()
@@ -386,7 +396,8 @@ fn validate_credential_command(
     }
     match events[0].event_type.as_str() {
         "user_updated" if events.len() == 2 => {
-            validate_password_only_update(&events[0], *user_id, state)?;
+            // A reset by staff clears the sign-ins; a guest keeps their own.
+            validate_new_password(&events[0], *user_id, state, !*clear_legacy)?;
             if exempt_jtis.len() > 1 || (*clear_legacy && !exempt_jtis.is_empty()) {
                 return Err(bad("invalid credential-only account update"));
             }

@@ -691,6 +691,24 @@ pub async fn host_account(
     )
     .await
 }
+/// What the owner picked: for whom, how many, how long and a role. The server
+/// decides what is allowed (`api/invites.rs`); this only names the fields that go there.
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Invitation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_in_hours: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forever: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uses: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    no_limit: Option<bool>,
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    for_whom: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role_id: Option<String>,
+}
 /// The invitation works over the home network and, with `anywhere`, with a key of
 /// its own from other homes too (`docs/plans/2026-09-01-tailcat-private-access.md`). Without a way out
 /// of this home it still works at home: then `door` is missing and `doorProblem`
@@ -701,11 +719,11 @@ pub async fn host_invite(
     app: tauri::AppHandle,
     state: tauri::State<'_, HostState>,
     token: String,
-    expires_in_hours: u32,
+    invitation: Invitation,
     anywhere: Option<bool>,
 ) -> Result<Value> {
     authorize(&window)?;
-    invite(&state.0, || crate::tailcat::mint(&app), &token, expires_in_hours, anywhere == Some(true)).await
+    invite(&state.0, || crate::tailcat::mint(&app), &token, &invitation, anywhere == Some(true)).await
 }
 /// The way out of this home can take 20 seconds. Nobody waits for the host's state
 /// meanwhile: the page asks for it all the time, and "Stop" needs it.
@@ -713,9 +731,10 @@ async fn invite(
     state: &tokio::sync::Mutex<Host>,
     mint: impl FnOnce() -> Result<(String, String)>,
     token: &str,
-    expires_in_hours: u32,
+    invitation: &Invitation,
     anywhere: bool,
 ) -> Result<Value> {
+    let wanted = serde_json::to_value(invitation).map_err(|error| error.to_string())?;
     let host = {
         let now = state.lock().await;
         Host { address: now.address, open: now.open, ..Host::default() }
@@ -729,12 +748,14 @@ async fn invite(
         }
         let (private, public) = mint()?;
         local_request(&host, "/api/addons/tailcat/enable", Some(json!({"confirm": true})), Some(token)).await?;
-        let body = json!({"expiresInHours": expires_in_hours, "doorKey": public});
+        let mut body = wanted.clone();
+        body["doorKey"] = json!(public);
         let mut made = local_request(&host, "/api/invites", Some(body), Some(token)).await?;
         if !made["door"].is_object() {
             return Err("The server gave no address".to_string());
         }
-        // From here it goes into the message, and nowhere else.
+        // From here it goes into the message, and the owner's own app keeps it to write the message again
+        // (`frontend/src/lib/invitationWay.ts`). The server never gets it.
         made["door"]["key"] = json!(private);
         Ok(made)
     };
@@ -750,7 +771,7 @@ async fn invite(
     } else {
         None
     };
-    let mut made = local_request(&host, "/api/invites", Some(json!({"expiresInHours": expires_in_hours})), Some(token)).await?;
+    let mut made = local_request(&host, "/api/invites", Some(wanted.clone()), Some(token)).await?;
     if let Some(problem) = problem {
         log::warn!("[hosting] this invitation works at home only: {problem}");
         made["doorProblem"] = json!(problem);
@@ -879,7 +900,7 @@ pub async fn shutdown(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access_on, Host, Open};
+    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access_on, Host, Invitation, Open};
     use std::{ffi::OsStr, path::Path};
 
     /// "Open to friends in other houses" stands there only while that is so.
@@ -915,10 +936,25 @@ mod tests {
             }
             asked
         };
+        let invitation = Invitation { expires_in_hours: Some(24), uses: Some(1), ..Invitation::default() };
         let mint = || Ok(("private".to_string(), "nodekey:public".to_string()));
-        let (made, asked) = tokio::join!(invite(&state, mint, "token", 24, true), answers);
+        let (made, asked) = tokio::join!(invite(&state, mint, "token", &invitation, true), answers);
         assert_eq!(made.unwrap()["door"]["key"], "private");
         assert_eq!(asked, ["/api/setup/status", "/api/addons/tailcat/enable", "/api/invites"]);
+    }
+
+    /// The server gets the page's words as they are, and no field that was not picked.
+    #[test]
+    fn an_invitation_goes_to_the_server_as_it_was_picked() {
+        for picked in [
+            serde_json::json!({"expiresInHours": 168, "uses": 1}),
+            serde_json::json!({"forever": true, "noLimit": true, "for": "Mia", "roleId": "community-a"}),
+        ] {
+            let read: Invitation = serde_json::from_value(picked.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&read).unwrap(), picked);
+        }
+        // The key for other homes comes from this app, never from the page.
+        assert!(serde_json::from_value::<Invitation>(serde_json::json!({"doorKey": "nodekey:x"})).is_err());
     }
 
     #[test]

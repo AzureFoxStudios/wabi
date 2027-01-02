@@ -9,10 +9,10 @@ const at = '2026-12-22T10:15:00Z';
 describe('the notice a guest gets when the server closes to guests', () => {
 	test('the next step follows what the server still takes', () => {
 		for (const registration of ['open', 'invite', 'closed']) {
-			expect(readGuestClosing({ signOutAt: at, registration })).toEqual({ signOutAt: Date.parse(at), nextStep: `guest_closing.next_${registration}`, canRegister: registration === 'open' });
+			expect(readGuestClosing({ signOutAt: at, registration })).toEqual({ signOutAt: Date.parse(at), nextStep: `guest_closing.next_${registration}`, registration: registration as 'open' | 'invite' | 'closed' });
 		}
 		expect(readGuestClosing({ signOutAt: at, registration: 'maybe' })?.nextStep).toBe('guest_closing.next_closed');
-		expect(readGuestClosing({ signOutAt: at })?.canRegister).toBe(false);
+		expect(readGuestClosing({ signOutAt: at })?.registration).toBe('closed');
 	});
 
 	test('no usable time means no banner; that is also how the server takes a notice back', () => {
@@ -21,7 +21,7 @@ describe('the notice a guest gets when the server closes to guests', () => {
 
 	test('the words exist in every language', () => {
 		const texts = ['en', 'es', 'th'].map((locale) => JSON.parse(source(`i18n/locales/${locale}.json`)).guest_closing);
-		for (const key of ['title', 'next_open', 'next_invite', 'next_closed', 'register', 'dismiss']) {
+		for (const key of ['title', 'next_open', 'next_invite', 'next_closed', 'dismiss']) {
 			expect(new Set(texts.map((entry) => entry[key])).size).toBe(3);
 		}
 		for (const entry of texts) expect(entry.title).toContain('{time}');

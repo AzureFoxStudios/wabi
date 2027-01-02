@@ -676,6 +676,13 @@
   },
   {
    "method": "POST",
+   "path": "/ai-connections/{id}/move",
+   "handler": "move_here",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/ai-connections/{id}/remove",
    "handler": "remove",
    "source": "core/crates/wabi-server/src/api/ai_connect.rs",
@@ -776,6 +783,13 @@
    "method": "POST",
    "path": "/auth/guest",
    "handler": "handle_guest",
+   "source": "core/crates/wabi-server/src/api/auth.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/keep-place",
+   "handler": "handle_keep_place",
    "source": "core/crates/wabi-server/src/api/auth.rs",
    "gate": null
   },
@@ -1872,9 +1886,37 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/invites/look",
+   "handler": "look",
+   "source": "core/crates/wabi-server/src/api/invites.rs",
+   "gate": null
+  },
+  {
    "method": "DELETE",
    "path": "/invites/{id}",
    "handler": "revoke",
+   "source": "core/crates/wabi-server/src/api/invites.rs",
+   "gate": null
+  },
+  {
+   "method": "PATCH",
+   "path": "/invites/{id}",
+   "handler": "change",
+   "source": "core/crates/wabi-server/src/api/invites.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/invites/{id}/link",
+   "handler": "copy_again",
+   "source": "core/crates/wabi-server/src/api/invites.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/invites/{id}/remove",
+   "handler": "remove",
    "source": "core/crates/wabi-server/src/api/invites.rs",
    "gate": null
   },

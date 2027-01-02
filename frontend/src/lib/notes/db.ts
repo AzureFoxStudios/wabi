@@ -91,6 +91,61 @@ async function transaction<T>(owner: NotebookOwner, mode: IDBTransactionMode, wo
 	}
 }
 
+/**
+ * Everything one owner has on this device goes to another: a guest's account became a member's. All of it
+ * or nothing. A note that is there already under the same title gets a number, and nothing is overwritten.
+ */
+export async function moveNotebook(from: string, to: string): Promise<void> {
+	if (from === to) return;
+	const db = await openNotebookDatabase();
+	const tx = db.transaction([...STORES, 'recovery', 'profileNotes', 'notebookSettings', 'migrationReceipts'], 'readwrite');
+	const complete = new Promise<void>((resolve, reject) => {
+		tx.oncomplete = () => resolve();
+		tx.onabort = () => reject(tx.error ?? new NotebookError('unavailable', 'The local note transaction was interrupted.'));
+	});
+	void complete.catch(() => {});
+	const store = (name: string) => tx.objectStore(name);
+	try {
+		for (const note of await request(store('notes').index('scope').getAll(from)) as NotebookNote[]) {
+			const moved = { ...note, scopeId: to };
+			for (let number = 2; await request(store('notes').index('title').get([to, moved.normalizedTitle])); number++) {
+				Object.assign(moved, checkedTitle(`${note.title.slice(0, 180)} (${number})`));
+			}
+			const links = await request(store('links').index('source').getAll([from, note.id])) as NotebookLink[];
+			await request(store('notes').delete([from, note.id]));
+			await request(store('notes').add(moved));
+			for (const link of links) {
+				await request(store('links').delete([from, link.sourceId, link.normalizedTitle]));
+				await request(store('links').put({ ...link, scopeId: to }));
+			}
+		}
+		for (const row of await request(store('recovery').index('scope').getAll(from)) as Array<{ id: string }>) {
+			await request(store('recovery').delete(row.id));
+			await request(store('recovery').put({ ...row, scopeId: to, id: row.id.replace(`draft:${from}:`, `draft:${to}:`) }));
+		}
+		const everyOf = IDBKeyRange.bound([from], [from, []]);
+		for (const row of await request(store('profileNotes').getAll(everyOf)) as Array<{ subjectId: string }>) {
+			await request(store('profileNotes').delete([from, row.subjectId]));
+			if (!(await request(store('profileNotes').get([to, row.subjectId])))) await request(store('profileNotes').put({ ...row, scopeId: to }));
+		}
+		const settings = await request(store('notebookSettings').get(from));
+		if (settings) {
+			await request(store('notebookSettings').delete(from));
+			if (!(await request(store('notebookSettings').get(to)))) await request(store('notebookSettings').put({ ...settings, scopeId: to }));
+		}
+		for (const receipt of await request(store('migrationReceipts').getAll()) as Array<{ fingerprint: string; scopeId: string }>) {
+			if (receipt.scopeId !== from) continue;
+			await request(store('migrationReceipts').delete(receipt.fingerprint));
+			await request(store('migrationReceipts').put({ ...receipt, scopeId: to, fingerprint: receipt.fingerprint.replace(`backup:${from}:`, `backup:${to}:`) }));
+		}
+	} catch (error) {
+		try { tx.abort(); } catch { /* already completed/aborted */ }
+		await complete.catch(() => {});
+		throw error;
+	}
+	await complete;
+}
+
 function checkedTitle(title: string): { title: string; normalizedTitle: string } {
 	const display = title.normalize('NFKC').replace(/\s+/gu, ' ').trim();
 	if (!display || display.length > 200 || /[\[\]|\u0000-\u001f]/u.test(display)) {

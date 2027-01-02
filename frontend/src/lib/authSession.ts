@@ -53,7 +53,6 @@ const SESSION_AUTH_TOKEN_KEY_PREFIX = 'wabi_auth_token:';
 const SESSION_GUEST_SESSION_ID_KEY_PREFIX = 'wabi_guest_session_id:';
 const SESSION_SIGNED_OUT_KEY_PREFIX = 'wabi_signed_out_here:';
 const SESSION_TEMP_GUEST_KEY_PREFIX = 'wabi_temp_guest:';
-const SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX = 'wabi_guest_stays_until:';
 const PERSISTED_AUTH_TOKEN_KEY_PREFIX = 'wabi_persisted_auth_token:';
 const PERSISTED_REFRESH_TOKEN_KEY_PREFIX = 'wabi_persisted_refresh_token:';
 const STORED_USERNAME_KEY_PREFIX = 'wabi_username:';
@@ -158,6 +157,12 @@ function signedOutHereKey(serverUrl?: string | null): string {
 export function adoptIdentityFromToken(serverUrl?: string | null): void {
 	const claims = tokenClaims(getAuthToken(serverUrl));
 	const id = Number(claims?.sub);
+	if (claims?.is_guest === true && typeof claims.username === 'string') {
+		// A guest has no stored account number, and their name is the one in the token.
+		setStoredDbUserId(null, serverUrl);
+		setStoredUsername(claims.username, serverUrl);
+		return;
+	}
 	if (!claims || claims.is_guest === true || !Number.isInteger(id) || id <= 0) return;
 	if (getStoredDbUserId(serverUrl) === id && getStoredUsername(serverUrl)) return;
 	setStoredDbUserId(id, serverUrl);
@@ -411,27 +416,19 @@ export function setGuestSessionId(sessionId: string | null | undefined, serverUr
 	safeLocalSet(LEGACY_SESSION_ID_KEY, null);
 }
 
-/** Guest accounts are reaped when their last socket leaves. A page reload starts a new visit. */
+/**
+ * Whether this tab is a guest's. The token says so, as long as there is one: another tab may have kept
+ * the place meanwhile, and this tab then goes on with the member's. Without one it is what the tab was.
+ */
 export function isTemporaryGuestSession(serverUrl?: string | null): boolean {
-	return browser && safeSessionGet(scopedKey(SESSION_TEMP_GUEST_KEY_PREFIX, resolveServerScope(serverUrl))) === '1';
+	if (!browser) return false;
+	const guest = tokenClaims(getAuthToken(serverUrl))?.is_guest;
+	return typeof guest === 'boolean' ? guest : safeSessionGet(scopedKey(SESSION_TEMP_GUEST_KEY_PREFIX, resolveServerScope(serverUrl))) === '1';
 }
 
 export function setTemporaryGuestSession(active: boolean, serverUrl?: string | null): void {
 	if (!browser) return;
 	safeSessionSet(scopedKey(SESSION_TEMP_GUEST_KEY_PREFIX, resolveServerScope(serverUrl)), active ? '1' : null);
-}
-
-/**
- * While the server gives notice that it is closing to guests, it keeps a guest who is away until
- * the time it named. A reload then goes on with the same visit; a new one would be refused.
- */
-export function setGuestStaysUntil(time: number | null, serverUrl?: string | null): void {
-	if (!browser) return;
-	safeSessionSet(scopedKey(SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX, resolveServerScope(serverUrl)), time === null ? null : String(time));
-}
-
-export function guestStays(serverUrl?: string | null, now = Date.now()): boolean {
-	return browser && Number(safeSessionGet(scopedKey(SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX, resolveServerScope(serverUrl)))) > now;
 }
 
 export function clearGuestSessionId(serverUrl?: string | null): void {
@@ -487,7 +484,6 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
 	setTemporaryGuestSession(false, serverUrl);
-	setGuestStaysUntil(null, serverUrl);
 	if (browser) {
 		// Unscoped session keys from older clients must not hydrate into a new
 		// address after logout or a private tunnel's proxy-port change.

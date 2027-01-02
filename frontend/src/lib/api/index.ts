@@ -82,7 +82,7 @@ export {
 	register,
 	login,
 	joinAsGuest,
-	upgradeToRegistered,
+	keepPlace,
 	changePassword,
 	adminResetUserPassword,
 	adminClearUserLoginLockout,

@@ -798,7 +798,9 @@ async fn guest_deleted_by_idle_sweep_is_announced_like_a_group_removal() {
     let later = chrono::Utc::now().timestamp_micros()
         + wabi_server::socketio::GUEST_REAP_GRACE_MICROS
         + 1_000_000;
-    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later).await, 1);
+    // Their place waits a day, and then nobody is left in the call for them.
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later).await, 0);
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&sio, later + 24 * 3_600_000_000).await, 1);
     let calls = sio.group_call_sessions.read().await;
     let session = calls.get(f.id).expect("owner is still in the call");
     assert!(!session.connected_participants.contains(&guest));

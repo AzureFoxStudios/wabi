@@ -95,7 +95,9 @@ impl InviteDoor {
             // One that was taken back stays listed until its time is up: it stands in
             // a message, so `knows` has to go on refusing it as a device. It takes no
             // room, and the invitation it belongs to can be made again.
-            list.keys.retain(|key| key.ends_at > now && (key.public_key != public_key || key.used || counts(key)));
+            // So does one whose invitation is still listed: the owner can give that one more time.
+            let kept = |key: &Entry| key.ends_at > now || invitations.get(&key.invitation).is_some_and(|one| !one.revoked);
+            list.keys.retain(|key| kept(key) && (key.public_key != public_key || key.used || counts(key)));
             if list.keys.iter().any(|key| key.public_key == public_key) {
                 return Err(AppError::Conflict("This key belongs to another invitation".into()));
             }
@@ -108,13 +110,46 @@ impl InviteDoor {
     }
 
     /// Somebody is joining with it. The key goes on for a while, or it would cut
-    /// off the very answer that says they are in.
-    pub(crate) fn used(&self, invitation: &str) {
+    /// off the very answer that says they are in. `spent`: nobody else comes with it.
+    pub(crate) fn used(&self, invitation: &str, spent: bool) {
         let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
         self.change(|key| key.invitation == invitation, |key| {
             key.used = true;
-            key.ends_at = if key.for_one { until } else { key.ends_at.max(until) };
+            key.ends_at = if spent { until } else { key.ends_at.max(until) };
         });
+    }
+
+    /// The invitation has another end or other places. Its key, if it has one, lasts
+    /// as long and is anybody's again who comes with it.
+    /// Caller holds GRANTS.
+    pub(crate) fn renew(&self, invitation: &str, ends_at: i64, for_one: bool, owner: i64) -> Result<()> {
+        // A damaged list opens nothing; the invitation itself goes on working at home.
+        if !self.list.get().is_ok_and(|list| list.keys.iter().any(|key| key.invitation == invitation)) {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().timestamp();
+        let invitations = invites::standing(&self.data_dir)?;
+        self.list.update(|list| {
+            let others = list.keys.iter().filter(|key| key.invitation != invitation && key.counts(now, invitations.get(&key.invitation), Some(owner))).count();
+            if others >= MOST_KEYS {
+                return Err(AppError::Conflict("Too many open invitations. Take one back first".into()));
+            }
+            for key in list.keys.iter_mut().filter(|key| key.invitation == invitation) {
+                *key = Entry { ends_at, for_one, used: false, joined_user_id: None, ..key.clone() };
+            }
+            Ok(())
+        }).map_err(not_saved)?
+    }
+
+    /// The invitation leaves the list. Whoever just joined with it keeps the way in for the usual while.
+    pub(crate) fn forget(&self, invitation: &str) {
+        let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
+        self.change(|key| key.invitation == invitation && key.ends_at > until, |key| key.ends_at = until);
+    }
+
+    /// Every invitation that brought a key.
+    pub(crate) fn invitations(&self) -> std::collections::HashSet<String> {
+        self.list.get().map(|list| list.keys.iter().map(|key| key.invitation.clone()).collect()).unwrap_or_default()
     }
 
     pub(crate) fn joined(&self, invitation: &str, user_id: i64) {
@@ -206,7 +241,7 @@ mod tests {
         assert!(door.add("two", "nodekey:a", now + 60, true, 1).is_err(), "one key, one invitation");
         let ends = |n: usize| door.list.get().unwrap().keys[n].ends_at - now;
         for invitation in ["one", "group"] {
-            door.used(invitation);
+            door.used(invitation, invitation == "one");
             door.joined(invitation, 7);
         }
         assert!((AFTER_JOINING..AFTER_JOINING + 5).contains(&ends(0)));
@@ -249,7 +284,7 @@ mod tests {
         std::fs::write(dir.path().join(FILE), "broken").unwrap();
         let door = InviteDoor::open(dir.path().to_str().unwrap());
         assert!(door.file_is_damaged() && door.open_keys(Some(1)).is_err());
-        door.used("one");
+        door.used("one", true);
         assert!(door.file_is_damaged(), "a mere note never writes over it");
         door.add("one", "nodekey:a", chrono::Utc::now().timestamp() + 60, true, 1).unwrap();
         assert!(!door.file_is_damaged() && door.knows("nodekey:a"));

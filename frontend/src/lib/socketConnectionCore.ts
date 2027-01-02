@@ -5,6 +5,8 @@
 
 import { aiListChanged } from './aiListNews';
 import { awayForUpdate, setDowntime } from './downtime';
+import { isGuestAccount } from './guestAccount';
+import { guestPlace, placeIsKept, readGuestPlace } from './guestPlace';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
@@ -302,6 +304,7 @@ export class SocketManager {
 
 	private clearAccountRoster(): void {
 		clearServerEmotes();
+		guestPlace.set(null);
 		_setUsers([]);
 		_setServerMembers([]);
 		_setCurrentUser(null);
@@ -583,6 +586,15 @@ export class SocketManager {
 		setDowntime(null);
 	}
 
+	/** The same person goes on under another sign-in: a guest who became a member. Rooms, messages and a call stay. */
+	continueAs(token: string): void {
+		const { username } = this;
+		if (!username) return;
+		this.forceReset();
+		this.shouldSyncAfterReconnect = true;
+		this.connect(username, token);
+	}
+
 	private forceReset(): void {
 		console.warn('[SocketManager] Force resetting from state:', this.state);
 		this.reconnect.cancelReconnect();
@@ -713,11 +725,12 @@ export class SocketManager {
 		// The socket token is dead even if the TCP layer is fine: try one silent refresh (which rotates the
 		// access token), then reconnect with the fresh credential. If refresh
 		// fails there is no valid session left — surface session-expired so
-		// the app routes to login instead of retry-looping. A guest cannot refresh:
-		// the visit is over (authRejection.ts).
+		// the app routes to login instead of retry-looping. For a guest that is
+		// the end of the visit (authRejection.ts).
 		const handleAuthRejection = async (event: string, payload?: { reason?: string } | null) => {
 			console.warn(`[SocketManager] ${event}:`, payload?.reason || 'unknown reason');
 			try { sock.disconnect(); } catch { /* already down */ }
+			await placeIsKept();
 			const server = getServerUrl();
 			const generation = authSessionGeneration(server);
 			const refused = (sock.auth as { token?: string } | undefined)?.token;
@@ -804,7 +817,9 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
 			downtime?: unknown;
+			guestPlace?: unknown;
 		}) => {
+			guestPlace.set(readGuestPlace(payload?.guestPlace));
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();
@@ -1545,7 +1560,8 @@ export class SocketManager {
 			if (!payload?.id) return;
 			users.update((current) => current.filter((user) => user.id !== payload.id));
 			serverMembers.update((current) => current.map((user) =>
-				user.id === payload.id ? { ...user, status: 'offline' } : user
+				// A guest who left stays as a name on what they wrote, and out of the lists of people.
+				user.id === payload.id ? { ...user, status: 'offline', ...(isGuestAccount(user) && { nameOnly: true }) } : user
 			));
 		});
 

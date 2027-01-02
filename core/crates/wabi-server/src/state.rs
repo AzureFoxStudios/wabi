@@ -298,6 +298,8 @@ pub struct AppState {
     pub tailcat: Arc<wabi_tailcat::TailcatManager>,
     /// The invitations that open private access for somebody without an account.
     pub(crate) invite_door: Arc<crate::invite_door::InviteDoor>,
+    pub(crate) invite_notes: Arc<crate::invite_notes::InviteNotes>,
+    pub(crate) guest_places: Arc<crate::guest_places::GuestPlaces>,
     /// Parsed profile_media per user (t_55544bc2). The init payload builds a
     /// UserView for every registered user on every socket connect; each used
     /// to serde_json-parse that user's whole layout_json. Cache maps
@@ -396,6 +398,12 @@ impl RevocationStore {
             self.epoch,
             self.user_iat_revoked.get(&user_id).copied().unwrap_or(0),
         )
+    }
+
+    /// Whether every sign-in this account had was ended by somebody since it was made.
+    pub(crate) fn ended_everywhere_since(&self, user_id: i64, made: i64) -> bool {
+        let (epoch, floor) = self.account_watermark(user_id);
+        self.users.contains(&user_id) || floor > 0 || epoch > made.max(0) as u64
     }
 
     pub(crate) fn next_user_floor(&self, user_id: i64, now: i64) -> u64 {
@@ -833,6 +841,8 @@ impl AppState {
             }));
         }
         let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
+        let invite_notes = Arc::new(crate::invite_notes::InviteNotes::open(&config.data_dir));
+        let guest_places = Arc::new(crate::guest_places::GuestPlaces::open(&config.data_dir));
         {
             let (door, owner) = (invite_door.clone(), owner_user_id.clone());
             tailcat.set_invited_keys(Arc::new(move || {
@@ -956,6 +966,8 @@ impl AppState {
             push_store,
             tailcat,
             invite_door,
+            invite_notes,
+            guest_places,
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),

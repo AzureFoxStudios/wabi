@@ -204,7 +204,7 @@ pub(crate) async fn running_notice(app: &AppState) -> Option<Value> {
 
 /// Whether a guest who is told to leave can make an account instead, in the
 /// words of the "guest-access-closing" event.
-fn registration_now(app: &AppState) -> &'static str {
+pub(crate) fn registration_now(app: &AppState) -> &'static str {
     let Ok(rule) = crate::api::auth::sign_up_rule(app) else { return "closed" };
     if rule.closed {
         return "closed";
@@ -295,8 +295,7 @@ pub async fn admit_new_guest(app: &AppState, user_id: i64) -> crate::error::Resu
     refusal
 }
 
-/// Is this account one the guest reaper treats as a guest? Same rule as
-/// `reap_disconnected_guests_at`: no password hash. Bots are never guests.
+/// Is this account a guest's? It has no password. Bots are never guests.
 pub(crate) fn is_guest_row(user: &wabidb::domain::User) -> bool {
     user.password_hash.is_empty() && !user.is_bot
 }

@@ -1352,6 +1352,9 @@ pub async fn list_users(
         let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
         users.retain(|user| visible.contains(&(user.user_id as i64)));
     }
+    // A guest who is not here is nobody to pick; their place only waits for them.
+    let here = crate::socketio::people_here().await;
+    users.retain(|user| !crate::guest_departure::is_guest_row(user) || here.contains(&(user.user_id as i64)));
     let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users

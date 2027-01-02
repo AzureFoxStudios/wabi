@@ -95,7 +95,8 @@ What exists today, plainly:
 
 - **The default is open registration.** With no admission policy saved (or **Open** chosen on the setup screen), anyone who can reach the server's address can create an account without an invitation. Send them the address; they choose **Create account**.
 - **Guests (joining without a password).** Since December 2026 (in `main` since 22 December 2026) guests are refused until the owner switches them on in Settings › Admin › Who can join, including on a server that never saved that setting; a server that already saved "allow guests" keeps it. The first-run setup screen's "Allow guest access" box starts unticked. Closing guest access signs out guests already inside, so a server that never saved the setting signs out its guests at its first start after the update. In `main` since 24 December 2026 (built 23 December 2026): an admin can no longer switch guests on, only off, unless the owner turns on "Admins can turn guest access on" in the same place (off by default). In versions before that an admin can do both. **After that update** an admin who switches guests off cannot switch them back on without the owner.
-- **Invitation links** come from the desktop app's hosting screen (`/host`, Tauri builds). While **Who can join** is set to **Invite only**, the owner also makes them in any browser: Settings › Admin › Who can join, except on `localhost`, which nobody else can open.
+- **A guest's place waits a day.** When a guest closes the tab or loses the line, the same device gets back to the same place within 24 hours. With **Keep this place** they set a password and are a member, with the same name and messages, if your join rules let in new members at that moment. Whoever signs out as a guest gives the place up.
+- **Invitation links** are made by the owner: in any browser under Settings › Admin › Who can join, except on `localhost`, which nobody else can open, and on the desktop app's hosting screen (`/host`). Both lead to the same list. It shows who a link is for, whether it was opened, who joined with it and until when it works. The owner can copy a link again, give it more time or places, and take it back. A link can also last forever and have no limit: then anybody who gets hold of it can join until you take it back.
 - **Invite-only admission** (`auth_policy` mode `invite`) is not offered on the browser setup screen. **Closed** refuses every registration, invitations included.
 - **An invitation link only opens over HTTPS**, or over plain HTTP on `localhost` or a private LAN address (`10.x`, `172.16–31.x`, `192.168.x`). A friend on the internet therefore needs the server behind HTTPS (see *Public HTTPS* above and [NETWORKING.md](../NETWORKING.md)).
 
@@ -110,7 +111,7 @@ curl -s -X POST http://127.0.0.1:3000/api/invites \
   -d '{"expiresInHours":24}'
 ```
 
-The answer contains `"token":"<64 hex characters>"`. The link to send is `https://<your server>/join#invite=<token>` (or `http://<LAN address>:3000/join#invite=<token>` on a LAN). It works once and expires after the hours you chose (1–168).
+The answer contains `"token":"<64 hex characters>"`. The link to send is `https://<your server>/join#invite=<token>` (or `http://<LAN address>:3000/join#invite=<token>` on a LAN). It works once and for the hours you chose (1 to 8760). Instead of the hours you can say `"forever":true`. `"uses":25` lets in 25 people, `"noLimit":true` any number, and `"for":"Mia"` puts a name into your list.
 
 ---
 

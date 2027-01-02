@@ -100,6 +100,42 @@ try {
 	assert.match(visit.guest, /:guest:[a-f0-9]{64}$/);
 	assert.notEqual(visit.guest, visit.member);
 	assert.equal(visit.current, true);
+	// The place is kept: what the guest wrote down here is the member's, in every shelf, and nothing of it stays behind.
+	const moved = await a.evaluate(async () => {
+		const { LocalNotebook, moveNotebook, openNotebookDatabase } = await import('/src/lib/notes/db.ts');
+		const { accountNotebook, guestNotebook } = await import('/src/lib/notes/scope.ts');
+		const { getUserNote, setUserNote } = await import('/src/lib/userNotes.ts');
+		const server = 'https://visit.test';
+		const guest = await window.scope.captureNotebookOwner();
+		const book = new LocalNotebook(guest);
+		const second = await book.create('Second', 'words');
+		const first = await book.create('First', 'see [[Second]]');
+		const pad = await book.getScratchpad();
+		await book.keepDraft({ id: 'one', noteId: first.id, baseRevision: first.revision, title: 'First', text: 'half' });
+		await setUserNote(guest, '5', 'met on Monday', 0);
+		const from = await guestNotebook(server, 41), to = accountNotebook(server, 41);
+		await moveNotebook(from, to);
+		await moveNotebook(from, to);
+		window.account(server, 41);
+		window.auth.setTemporaryGuestSession(false, server);
+		const owner = await window.scope.captureNotebookOwner();
+		const mine = new LocalNotebook(owner);
+		const db = await openNotebookDatabase();
+		const left = [];
+		for (const name of db.objectStoreNames) {
+			const rows = await new Promise((resolve) => { const all = db.transaction(name).objectStore(name).getAll(); all.onsuccess = () => resolve(all.result); });
+			if (JSON.stringify(rows).includes(from)) left.push(name);
+		}
+		return {
+			same: guest.scopeId === from && owner.scopeId === to, left,
+			titles: (await mine.list()).map((note) => note.title).sort(),
+			link: (await mine.outgoing(first.id))[0]?.targetId === second.id,
+			pad: (await mine.getScratchpad()).id === pad.id,
+			drafts: (await mine.listRecoveredDrafts()).map((draft) => draft.text),
+			about: (await getUserNote(owner, '5')).text
+		};
+	});
+	assert.deepEqual(moved, { same: true, left: [], titles: ['First', 'Scratchpad', 'Second'], link: true, pad: true, drafts: ['half'], about: 'met on Monday' });
 	const offline = await a.evaluate(async () => {
 		window.server.activeServerUrl.set('https://offline.test');
 		window.presence.currentUser.set(null);

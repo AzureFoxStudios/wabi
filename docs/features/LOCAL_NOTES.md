@@ -4,7 +4,7 @@
 
 ## Where writing lives
 
-Notes and scratchpad writing live in this browser/device's IndexedDB database, `wabi-local-notes`. A notebook belongs to a normalized server address and account. Guest notebooks are separate. Signed-out use requires an explicit, separate offline notebook; it does not open a signed-out account's writing.
+Notes and scratchpad writing live in this browser/device's IndexedDB database, `wabi-local-notes`. A notebook belongs to a normalized server address and account. Guest notebooks are separate; when a guest keeps the place and becomes a member, their notebook goes along into the member's. Signed-out use requires an explicit, separate offline notebook; it does not open a signed-out account's writing.
 
 This is local storage, not server synchronization, collaboration or end-to-end encryption. Browser storage eviction, clearing site data, losing a device, or changing browser profiles can remove access. Keep backups outside the browser. Server backups do not include local Notes.
 
