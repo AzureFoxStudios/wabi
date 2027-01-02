@@ -87,26 +87,21 @@ export async function sealPiece(piece: Piece, sender: Sender, sending: SendingKe
 /** So many numbers back it is still known whether one has come. That is some seconds of voice and pictures. */
 const REMEMBERS = 1024;
 
-/** A key of somebody else, and which numbers have come under it: each one is taken once. */
+/** A key of somebody else, and which numbers have come under it. */
 export class ReceivingKey {
 	private highest = -1;
 	private readonly came = new Float64Array(REMEMBERS).fill(-1);
 
 	constructor(readonly key: FrameKey) {}
 
-	private had(counter: number): boolean { return counter <= this.highest - REMEMBERS || this.came[counter % REMEMBERS] === counter; }
-
-	/** null: it was here before, it is too old to know, or it does not fit. */
-	async open(header: FrameHeader, open: Bytes, frame: Bytes): Promise<Bytes | null> {
-		const { counter } = header;
-		if (this.had(counter)) return null;
-		const inside = await openFrame(this.key, header, open, frame);
-		// Only what fits counts, and only now: a made-up piece takes no number away from a real one, and neither does one of an
-		// earlier call, also when both are here at the same time. Of two that are the same the first counts.
-		if (!inside || this.had(counter)) return null;
+	/** Whether this number counts: each one does once. Only what fits is asked about, so a made-up piece takes no number away from a
+	 *  real one, and neither does one of an earlier call, also when both are here at the same time. */
+	takes(counter: number): boolean {
+		// It was here before, or it is too old to know.
+		if (counter <= this.highest - REMEMBERS || this.came[counter % REMEMBERS] === counter) return false;
 		this.came[counter % REMEMBERS] = counter;
 		this.highest = Math.max(this.highest, counter);
-		return inside;
+		return true;
 	}
 }
 
@@ -114,7 +109,7 @@ export class ReceivingKey {
 const WAITS_MS = 2_000;
 const MOST_WAIT = 400;
 
-interface Opened { piece: Piece; records: boolean }
+interface Opened { piece: Piece; records: boolean; key: ReceivingKey }
 interface Waiting { piece: Piece; header: FrameHeader; frame: Bytes; until: number; begun?: true; done?: true; clear?: Opened }
 
 /** The first two pieces of a sound say how it is to be read. Without them nothing of it can be heard. */
@@ -186,12 +181,13 @@ export class Arriving {
 
 	private passOn(): void {
 		while (this.line.length) {
-			const first = this.line[0];
+			const first = this.line[0], { clear } = first;
 			if (!first.done && (first.begun || this.now() < first.until)) return;
 			this.line.shift();
 			if (!first.done) this.giveUp(first);
-			else if (first.clear) {
-				const { piece, records } = first.clear;
+			// Of two that are the same the one that came first is heard, whichever was opened sooner.
+			else if (clear?.key.takes(first.header.counter)) {
+				const { piece, records } = clear;
 				if (isBeginning(piece)) {
 					const sound = soundOf(piece), before = piece.seq ? this.begun.get(sound) ?? [] : [];
 					remember(this.begun, sound, [...before.slice(0, 1), piece]);
@@ -211,13 +207,13 @@ export class Arriving {
 	private async opened({ piece, header, frame }: Waiting, key: ReceivingKey): Promise<Opened | undefined> {
 		const { sessionId, userId, senderSocket, source, seq = 0 } = piece, kind = piece.kind === 'video' ? 'video' : 'audio', words = typeof piece.lock === 'string';
 		const sender = this.sender();
-		const inside = await key.open(header, words ? inTheOpen(sender, 'words', '', 0) : inTheOpen(sender, kind, source, seq), frame);
+		const inside = await openFrame(key.key, header, words ? inTheOpen(sender, 'words', '', 0) : inTheOpen(sender, kind, source, seq), frame);
 		const clear = inside && unpacked(inside);
 		if (!clear) return undefined;
 		const from = { sessionId, userId, senderSocket, ...(clear.at !== undefined && { at: clear.at }) };
 		const open: Piece = words
 			? { ...clear.words, ...from, kind: 'video', seq: 0, payload: '', ended: true }
 			: { ...clear.words, ...from, kind, source, seq, payload: toBase64(clear.media) };
-		return { piece: open, records: clear.records };
+		return { piece: open, records: clear.records, key };
 	}
 }

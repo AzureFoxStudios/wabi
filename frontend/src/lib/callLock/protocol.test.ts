@@ -91,12 +91,26 @@ describe('a piece', () => {
 	});
 
 	test('too old to know whether it has come before, it does not count', async () => {
-		const { sending, opening } = await keys(), key = new ReceivingKey(opening), nothing = new Uint8Array(0);
-		const number = async (counter: number) => { const frame = await sealFrame(sending.key, counter, nothing, utf8('x')); return () => key.open(readHeader(frame)!, nothing, frame); };
-		const [first, second, later] = [await number(0), await number(1), await number(1024)];
-		expect(await first()).not.toBeNull();
-		expect(await later()).not.toBeNull();
-		expect(await first()).toBeNull(); // the place where that was written down has another number now
-		expect(await second()).not.toBeNull();
+		const key = new ReceivingKey((await keys()).opening);
+		expect([0, 1024, 0, 1].map((counter) => key.takes(counter))).toEqual([true, true, false, true]); // the place of the first has another number now
+	});
+
+	test('the same one twice: it is heard where the first came, whichever is opened sooner', async () => {
+		const { sending, opening } = await keys(), key = new ReceivingKey(opening), out: string[] = [], real = Object.getOwnPropertyDescriptor(crypto.subtle, 'decrypt')!;
+		const [one, two] = await Promise.all([7, 8].map((seq) => sealPiece({ ...head, seq, payload: spoken(`${seq}`) }, from, sending)));
+		const arriving = new Arriving(() => from, () => key, ({ payload }) => out.push(atob(payload!)));
+		let opens = 0, now = () => {};
+		const later = new Promise<void>((done) => { now = done; });
+		Object.defineProperty(crypto.subtle, 'decrypt', { configurable: true, value: (...all: unknown[]) => (opens++ ? real.value(...all) : later.then(() => real.value(...all))) });
+		for (const piece of [one, two, one]) arriving.came(piece);
+		Object.defineProperty(crypto.subtle, 'decrypt', real);
+		await settled();
+		expect([opens, out]).toEqual([3, []]);
+		now();
+		await settled();
+		expect(out).toEqual(['7', '8']);
+		arriving.came(one);
+		await settled();
+		expect(out).toEqual(['7', '8']);
 	});
 });
