@@ -96,8 +96,10 @@ function freeName(name) {
 }
 
 app.whenReady().then(() => {
+	// The desktop never gets to draw the frame, because Wabi takes the window in before anybody sees it. Without one,
+	// Chromium would leave an empty edge of 10 pixels for a shadow of its own.
 	const window = new BrowserWindow({
-		show: false, width: 1000, height: 700, frame: false, hasShadow: false, roundedCorners: false, skipTaskbar: true, fullscreenable: false, backgroundColor: '#1c1c1f',
+		show: false, width: 1000, height: 700, frame: true, skipTaskbar: true, fullscreenable: false, backgroundColor: '#1c1c1f',
 		webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false }
 	});
 	const page = window.webContents;
