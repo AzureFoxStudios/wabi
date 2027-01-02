@@ -78,7 +78,7 @@ try {
 	assert.equal(policy.enabled, false);
 	assert.equal(policy.rules[0].name, 'Fixture rule');
 
-	// Alerts while the app is closed: turning off calls leaves the choice about private messages alone.
+	// Alerts while the app is closed: turning off calls leaves the choices about private messages and meetings alone.
 	await store('POST', '/server-center/rules/ack', { revision: (await stored('/server-center/rules')).rules.revision });
 	await store('PUT', '/push/preferences', { directMessages: false, calls: true });
 	const phone = await app.device();
@@ -96,7 +96,7 @@ try {
 	const settings = await openSettings(alerts, 'Notifications');
 	await settings.getByRole('switch', { name: 'Incoming calls', exact: true }).click();
 	await settings.locator('[role="switch"][aria-labelledby="notif-push-calls-label"][aria-checked="false"]:enabled').waitFor();
-	assert.deepEqual(await stored('/push/preferences'), { directMessages: false, calls: false });
+	assert.deepEqual(await stored('/push/preferences'), { directMessages: false, calls: false, meetings: true });
 	console.log('- alerts while the app is closed');
 
 	// Role reactions on a message: with the roles unread the empty list says nothing, so it cannot be saved.

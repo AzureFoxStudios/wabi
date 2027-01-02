@@ -259,6 +259,32 @@ async fn deleted_text_is_in_no_file() {
     assert_eq!(files(dir.path())[3..], ["wabi.sqlite3-shm", "wabi.sqlite3-wal"], "and nothing else was made");
 }
 
+/// The same for a meeting that is thrown away: what it said, and who came.
+#[tokio::test]
+async fn a_meeting_that_is_thrown_away_is_in_no_file() {
+    use crate::projections::meetings::{encode_answer, encode_event, tests, MeetingState, ANSWER_EVENT, EVENT};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let gone = |text: &str| files_with(dir.path(), text).is_empty();
+    let save = |kind: &str, payload: Vec<u8>| engine.run_command(command(vec![event(kind, "ch_a", payload)]));
+    let (mut stays, mut goes, mut comes) = (tests::saved("ch_a"), tests::saved("ch_a"), tests::answered("ch_a"));
+    (stays.meeting.meeting_id, stays.meeting.title) = ("meeting_b".into(), "turnip fair".into());
+    (goes.meeting.title, goes.meeting.note) = ("turnip harvest".into(), "bring the wheelbarrow".into());
+    comes.answer.at_millis = 7_777_123_456;
+    for (kind, payload) in
+        [(EVENT, encode_event(&stays)), (EVENT, encode_event(&goes)), (ANSWER_EVENT, encode_answer(&comes))]
+    {
+        save(kind, payload).await.unwrap();
+    }
+    let said = ["turnip harvest", "bring the wheelbarrow", "7777123456"];
+    assert!(said.iter().all(|text| !gone(text)), "the test can find it");
+    (goes.meeting.state, goes.answer) = (MeetingState::Gone, None);
+    (goes.meeting.title, goes.meeting.note) = Default::default();
+    save(EVENT, encode_event(&goes)).await.unwrap();
+    assert!(said.iter().all(|text| gone(text)));
+    assert!(!gone("turnip fair"), "the other one stays");
+}
+
 /// Whoever was cut off before the answer sends the same thing once more.
 #[tokio::test]
 async fn a_repeated_command_is_not_saved_twice() {

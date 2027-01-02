@@ -717,18 +717,27 @@ async fn place(state: &AppState, kind: &OfOne, user_id: i64, time: &Waiting) -> 
 }
 
 async fn turn(places: Arc<tokio::sync::Semaphore>, time: &Waiting) -> tokio::sync::OwnedSemaphorePermit {
-    let mut place = std::pin::pin!(places.acquire_owned());
-    loop {
-        match tokio::time::timeout((time.0.step / 4).max(std::time::Duration::from_millis(100)), &mut place).await {
-            Ok(place) => return place.expect("never closed"),
-            // It waits for its turn; that is no request that hangs.
-            Err(_) => time.0.give(time.0.step),
+    time.stopped(places.acquire_owned()).await.expect("never closed")
+}
+
+/// The time this request has. It does not run while the request waits for others or while
+/// Lore works for it: every Lore program has a limit of its own.
+#[derive(Clone)]
+struct Waiting(crate::app_router::TimeLimit);
+
+impl Waiting {
+    /// `others` takes as long as it takes, and afterwards the request has its whole time again.
+    async fn stopped<F: std::future::Future>(&self, others: F) -> F::Output {
+        let mut others = std::pin::pin!(others);
+        loop {
+            self.0.give(self.0.step);
+            if let Ok(done) = tokio::time::timeout((self.0.step / 4).max(std::time::Duration::from_millis(100)), &mut others).await {
+                self.0.give(self.0.step);
+                return done;
+            }
         }
     }
 }
-
-/// The time this request has, which does not run while it waits for a place.
-struct Waiting(crate::app_router::TimeLimit);
 
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Waiting {
     type Rejection = std::convert::Infallible;
@@ -758,6 +767,7 @@ pub(crate) async fn end_changes() {
 
 struct LoreChange {
     auth: AuthUser,
+    time: Waiting,
     admission: crate::channel_access::ChannelMutationGuard,
     turn: (Turn, Turn),
 }
@@ -773,9 +783,10 @@ impl Rights {
     }
 }
 
-async fn admit_change(state: &AppState, auth: &AuthUser) -> Result<LoreChange> {
-    let turn = turn_to_change(auth.user_id).await;
-    Ok(LoreChange { auth: auth.clone(), admission: crate::channel_access::admit_mutation(state, auth).await?, turn })
+async fn admit_change(state: &AppState, auth: &AuthUser, time: &Waiting) -> Result<LoreChange> {
+    // As in `place`: nothing was begun yet, so a live backup does not wait for this.
+    let turn = state.instance_operations.body_wait().until(time.stopped(turn_to_change(auth.user_id)), || time.0.give(time.0.step * 10)).await;
+    Ok(LoreChange { auth: auth.clone(), time: time.clone(), admission: crate::channel_access::admit_mutation(state, auth).await?, turn })
 }
 
 impl LoreChange {
@@ -787,13 +798,12 @@ impl LoreChange {
         F: FnOnce(Rights) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
     {
-        let Self { auth, admission, turn } = self;
-        let made = state
-            .instance_operations
-            .spawn(async move {
+        let Self { auth, time, admission, turn } = self;
+        let made = time
+            .stopped(state.instance_operations.spawn(async move {
                 let _turn = turn;
                 change(Rights(Some(admission))).await
-            })
+            }))
             .await
             .map_err(|_| AppError::Internal("Lore change task failed".into()))??;
         state.lore_backups.note_change();
@@ -912,10 +922,11 @@ fn mirror_read_only_response() -> axum::response::Response {
 async fn create_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
@@ -991,11 +1002,12 @@ async fn create_repo(
 async fn link_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -1155,11 +1167,12 @@ struct DeleteRepoQuery {
 async fn delete_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Query(query): Query<DeleteRepoQuery>,
 ) -> Result<Json<serde_json::Value>> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -1224,11 +1237,12 @@ struct UpdateRepoPayload {
 async fn update_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Json(payload): Json<UpdateRepoPayload>,
 ) -> Result<Json<serde_json::Value>> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -1477,6 +1491,7 @@ fn promote_target_path(base_path: &str, file_name: &str) -> Result<String> {
 async fn promote_from_message(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Json(payload): Json<PromoteFromMessagePayload>,
 ) -> Result<Json<serde_json::Value>> {
     // A promote posts a chat announcement as the caller. Bots post only
@@ -1487,7 +1502,7 @@ async fn promote_from_message(
         ));
     }
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, move |mut rights| async move {
     let message = state
@@ -1878,11 +1893,12 @@ struct ExternalMirrorPayload {
 async fn register_external_mirror(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Json(payload): Json<ExternalMirrorPayload>,
 ) -> Result<Json<serde_json::Value>> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, move |mut rights| async move {
@@ -1934,9 +1950,10 @@ async fn register_external_mirror(
 async fn refresh_mirror_cache(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -2004,10 +2021,11 @@ async fn import_adoption_allowed(
 async fn import_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Json(payload): Json<ImportRepoPayload>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, move |mut rights| async move {
     ensure_channel_addition(&state, payload.channel_id, &auth).await?;
@@ -2086,11 +2104,12 @@ struct SnapshotPayload {
 async fn snapshot(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Json(payload): Json<SnapshotPayload>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -2282,7 +2301,7 @@ async fn change_set(
         wabi_lore::validate_repo_path(path).map_err(|_| AppError::BadRequest(format!("Invalid repository file path: {path}")))?;
     }
 
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
@@ -2821,7 +2840,7 @@ async fn upload_file(
         return Ok(blob_too_large_response(max_bytes));
     };
 
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
@@ -3138,7 +3157,7 @@ async fn upload_recording(
         return Ok(blob_too_large_response(max_bytes));
     };
 
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
             let (_place, room) = (place, room);
@@ -3517,12 +3536,13 @@ struct DeleteFilePayload {
 async fn delete_file(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     headers: axum::http::HeaderMap,
     Json(payload): Json<DeleteFilePayload>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3606,10 +3626,11 @@ async fn delete_file(
 async fn lock_file(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3638,10 +3659,11 @@ async fn lock_file(
 async fn unlock_file(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3798,11 +3820,12 @@ async fn list_branches(
 async fn create_branch(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3837,10 +3860,11 @@ async fn create_branch(
 async fn merge_branch(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3881,10 +3905,11 @@ async fn merge_branch(
 async fn approve_review_branch(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
@@ -3916,10 +3941,11 @@ async fn approve_review_branch(
 async fn reject_review_branch(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
     refuse_guest_lore_file_change(&state, &auth)?;
-    let admission = admit_change(&state, &auth).await?;
+    let admission = admit_change(&state, &auth, &time).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
