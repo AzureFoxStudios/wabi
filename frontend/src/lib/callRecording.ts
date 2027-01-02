@@ -18,7 +18,7 @@ import { nativeVoiceEnabled } from './nativeVoice';
 import { createCallRecorder, NotInCall, RecordingCancelled, type RecordedCall, type RecorderEnd } from './callRecorder';
 import { CallRecordingSession, type SavedRecording } from './callRecordingSession';
 import { NoRoom, NothingRecorded } from './callRecordingFile';
-import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources } from './callRecordingSnapshot';
+import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources, sessionIdsOf } from './callRecordingSnapshot';
 import { copyMayGo, getDefaultMode, getDefaultPreset, noRecorderHere, triggerBrowserDownload } from './callRecordingUtils';
 import { unlockAudioContext } from './callRecordingAudio';
 import { lengthSpotIn, withLength } from './webmLength';
@@ -41,7 +41,7 @@ class OldServer extends Error {}
 
 /** Everybody in the call sees who records. Counts only when the server has said so. */
 function sign(on: RecordedCall | null, recordingId: string): Promise<string[] | void> {
-	recordsHere(on?.key ?? null, recordingId); // a locked call says it by itself too, also when the server hears nothing
+	recordsHere(on ? sessionIdsOf(on) : [], recordingId); // a locked call says it by itself too, also when the server hears nothing
 	return new Promise((resolve, reject) => {
 		const socket = getSocket();
 		// Without a connection it would wait in line and go out at some later time.

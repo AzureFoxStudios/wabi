@@ -24,8 +24,20 @@ import { stableUserPrefix } from '../pictureStreams';
 
 /** What one device says to another about keys. `begins`: how the sounds began that are on their way already. */
 export interface GroupWords extends KeyWords { begins?: Piece[] }
-/** A connection to the server, for these words: for each connection in the call its own. false: it is gone, and nothing was said. */
-export interface KeyLine { say(to: Record<string, GroupWords>): boolean }
+/** A connection to the server, for these words: for each connection in the call its own. `first`: somebody among them has never heard
+ *  from here. false: it is gone, and nothing was said. */
+export interface KeyLine { say(to: Record<string, GroupWords>, first?: boolean): boolean }
+/** How long something takes here, in ms. A voice room has other times (roomLock.ts). */
+export interface Times {
+	/** Whose line has dropped may be back before the others make new keys. */
+	readonly back: number;
+	/** And so long who has hung up or was sent away. */
+	readonly left: number;
+	/** The last one who could not lock it has left, and it stays open for so long. */
+	readonly quiet: number;
+	/** What went out under a key from before may still be on its way for so long. */
+	readonly late: number;
+}
 
 export interface GroupHost {
 	/** null, or a refusal: this device can keep no key. */
@@ -43,30 +55,25 @@ export interface GroupHost {
 	now?(): number;
 }
 
-const REPEAT_MS = 1_000;
-const AGAIN_MS = 3_000;
-const LATER_MS = 5_000;
-/** Somebody is here, and their key is not: after so long it is not coming any more. */
+export const REPEAT_MS = 1_000;
+export const AGAIN_MS = 3_000;
+export const LATER_MS = 5_000;
 const PATIENCE_MS = 15_000;
 /** Mostly the key of who comes is here in a moment. So long the sign stays as it was. */
-const MOMENT_MS = 1_500;
-/** Whose line has dropped may be back before the others make new keys. Nobody waits for who hangs up or is sent away. */
-const BACK_MS = 5_000;
-/** The last one who could not lock it has left. The server keeps the door open for them for a while (30 seconds), so this is longer. */
-const QUIET_MS = 45_000;
-/** So long what went out under a key from before may still be on its way. */
-const LATE_MS = 5_000;
+export const MOMENT_MS = 1_500;
+/** Nobody waits for who hangs up. And the server keeps the door open for a while (30 seconds) for who could not lock it, so that is longer. */
+const TIMES: Times = { back: 5_000, left: 0, quiet: 45_000, late: 5_000 };
 /** Somebody else's app says these things, and each costs some work. */
 const MOST_WORDS = 8;
 const MOST_DEVICES = 512;
 const MOST_BEGINS = 4;
 
 /** What a device said about itself to the server: its card, `false` where it can keep no key, null from an app that knows nothing of
- *  locks. undefined: nobody has told yet. */
-type Card = string | false | null | undefined;
+ *  locks. true: it has one, which is not here. undefined: nobody has told yet. */
+export type Card = string | boolean | null | undefined;
 
 /** A device. Its connection may drop and be another one later: what belongs to its keys stays. */
-interface Theirs {
+export interface Theirs {
 	readonly end: End;
 	/** It was known with other keys. */
 	readonly changed: boolean;
@@ -84,7 +91,7 @@ interface Theirs {
 }
 
 /** A connection in the call. */
-interface Member {
+export interface Member {
 	readonly socket: string;
 	readonly user: string;
 	card: Card;
@@ -101,8 +108,8 @@ interface Member {
 	readonly arriving: Arriving;
 }
 
-const cannotLock = ({ card }: Member): boolean => card === null || card === false;
-const readCard = (raw: unknown): Card => (typeof raw === 'string' || raw === false ? raw : null);
+export const cannotLock = ({ card }: Pick<Member, 'card'>): boolean => card === null || card === false;
+export const readCard = (raw: unknown): Card => (typeof raw === 'string' || typeof raw === 'boolean' ? raw : null);
 const helloIn = (card: Card): Hello | undefined => {
 	try { return typeof card === 'string' ? readWords(JSON.parse(card)).hello : undefined; } catch { return undefined; }
 };
@@ -111,40 +118,43 @@ const readBegins = (raw: unknown): Piece[] => (Array.isArray(raw) ? raw : []).sl
 
 export class GroupLock {
 	readonly session: string;
-	private readonly start: Promise<Mine | null>;
-	private sending: Promise<OwnKey | null>;
-	private made = 0;
-	private readonly members = new Map<string, Member>();
-	private readonly devices = new Map<string, Theirs>();
+	protected readonly times: Times = TIMES;
+	/** A locked one may be open later. */
+	protected readonly opensAgain: boolean = false;
+	protected readonly start: Promise<Mine | null>;
+	protected sending: Promise<OwnKey | null>;
+	protected made = 0;
+	protected readonly members = new Map<string, Member>();
+	protected readonly devices = new Map<string, Theirs>();
 
-	private line: KeyLine | null = null;
+	protected line: KeyLine | null = null;
 	/** Over this line the server has said who is in the call. */
-	private told = false;
+	protected told = false;
 	/** And these have come since, and these have left. Something of them may still be on its way. */
-	private readonly fresh = new Set<string>();
-	private readonly gone = new Set<string>();
+	protected readonly fresh = new Set<string>();
+	protected readonly gone = new Set<string>();
 
 	/** Why it is open. `somebody`: whoever in the call cannot lock it. */
-	private openFor: 'somebody' | 'no-key-here' | 'older-server' | null = null;
+	protected openFor: 'somebody' | 'no-key-here' | 'older-server' | null = null;
 	/** The last of them who has left, and since when nobody in the call is like that. */
 	private before: Member | null = null;
 	private quietSince: number | null = null;
 	/** The sign says that it is open, so it may be. */
-	private openly = false;
+	protected openly = false;
 	private mayOpen: boolean;
 	/** It never opens any more. */
 	private fast = false;
 	/** With these a direct connection stands that nobody has signed for. */
 	private readonly loose = new Set<string>();
-	private over = false;
+	protected over = false;
 
 	/** When to look whether everybody who has the own key is still in the call. */
-	private lookAt: number | null = null;
-	private records = false;
+	protected lookAt: number | null = null;
+	protected records = false;
 	private readonly recorders = new Set<string>();
 	/** How the own sounds began that go out now. */
-	private readonly begins = new Map<string, Piece[]>();
-	private wire: LockWire | null = null;
+	protected readonly begins = new Map<string, Piece[]>();
+	protected wire: LockWire | null = null;
 	private work: Promise<unknown> = Promise.resolve();
 	private shown = '';
 	private readonly held: (() => void)[] = [];
@@ -157,12 +167,12 @@ export class GroupLock {
 		this.sending = this.start.then((mine) => mine && ownKey(this.made));
 	}
 
-	private now(): number { return this.host.now?.() ?? performance.now(); }
-	private get all(): Member[] { return [...this.members.values()]; }
-	private sender({ user, hello }: End): Sender { return { session: this.session, user, device: hello.device }; }
+	protected now(): number { return this.host.now?.() ?? performance.now(); }
+	protected get all(): Member[] { return [...this.members.values()]; }
+	protected sender({ user, hello }: End): Sender { return { session: this.session, user, device: hello.device }; }
 
 	/** One after the other: each may change what the next one meets. */
-	private next(task: () => unknown): Promise<unknown> {
+	protected next(task: () => unknown): Promise<unknown> {
 		return this.work = this.work.then(() => (this.over ? undefined : task())).catch(() => undefined);
 	}
 
@@ -188,14 +198,17 @@ export class GroupLock {
 		return { state: 'locked', ...(twice && { twice }) };
 	}
 
-	private stateOf(member: Member): LockState {
+	protected stateOf(member: Member): LockState {
 		const { device, since } = member;
 		if (cannotLock(member)) return 'missing'; // the server lets nobody like that into a locked call
 		if (device?.changed) return 'left-out';
 		if (device && !device.accepted) return 'new-device';
 		if (device?.keys.size) return 'locked';
-		return this.now() - since >= PATIENCE_MS ? 'missing' : 'waiting';
+		return this.now() - since >= this.patience ? 'missing' : 'waiting';
 	}
+
+	/** Somebody is here, and their key is not: after so long it is not coming any more. */
+	protected get patience(): number { return PATIENCE_MS; }
 
 	/** Somebody who is in the call with more than one device. Each of them has the keys, so that is said. */
 	private get twice(): string | undefined {
@@ -208,7 +221,7 @@ export class GroupLock {
 		return undefined;
 	}
 
-	private async changed(): Promise<void> {
+	protected async changed(): Promise<void> {
 		const { view } = this, text = JSON.stringify(view);
 		if (this.over || text === this.shown) return;
 		this.shown = text;
@@ -245,7 +258,7 @@ export class GroupLock {
 				if (!Array.isArray(one) || typeof one[0] !== 'string' || typeof one[1] !== 'string' || this.gone.has(one[1]) || this.fresh.has(one[1])) continue;
 				if (this.comes(one[0], one[1], readCard(one[2]))) there.add(one[1]);
 			}
-			if (Array.isArray(list)) for (const one of this.all) if (!there.has(one.socket)) this.goes(one, BACK_MS);
+			if (Array.isArray(list)) for (const one of this.all) if (!there.has(one.socket)) this.goes(one, this.times.back);
 			await Promise.all(this.all.map((one) => this.meets(one)));
 			this.told = true;
 			const why = !mine ? 'no-key-here' : !Array.isArray(list) ? 'older-server' : open || this.all.some(cannotLock) ? 'somebody' : null;
@@ -280,20 +293,20 @@ export class GroupLock {
 			if (member && member.user !== user) continue;
 			this.fresh.delete(socket);
 			this.gone.add(socket);
-			if (member) this.goes(member, dropped ? BACK_MS : 0);
+			if (member) this.goes(member, dropped ? this.times.back : this.times.left);
 		}
 		this.looksWhenDue();
 		void this.changed();
 	}
 
 	/** undefined: the server says of one connection that it is two people's. */
-	private comes(user: string, socket: string, card: Card): Member | undefined {
+	protected comes(user: string, socket: string, card: Card): Member | undefined {
 		const before = this.members.get(socket), now = this.now();
 		if (before) {
 			if (before.user !== user) return undefined;
-			if (card === undefined || card === before.card) return before;
-			if (before.card === undefined && (!before.device || before.device.end.hello.call === helloIn(card)?.call)) { before.card = card; return before; }
-			this.goes(before, 0); // they have left and come back over the same connection
+			if (card === undefined || card === before.card || (card === true && typeof before.card === 'string')) return before;
+			if ((before.card === undefined || before.card === true) && (card === true || !before.device || before.device.end.hello.call === helloIn(card)?.call)) { before.card = card; return before; }
+			this.goes(before, this.times.left); // they have left and come back over the same connection
 		}
 		const member: Member = {
 			socket, user, card, since: now, askedAt: now, toldAt: -Infinity, words: 0, records: false, early: new Map(),
@@ -305,27 +318,30 @@ export class GroupLock {
 		return member;
 	}
 
-	private goes(member: Member, wait: number): void {
+	protected goes(member: Member, wait: number): void {
 		this.members.delete(member.socket);
 		this.says(member, false);
 		if (cannotLock(member)) this.before = member;
 		if (member.device) this.lookAt = Math.min(this.lookAt ?? Infinity, this.now() + wait);
 	}
 
+	/** Somebody has shown that they can lock it. */
+	private canLock(): void { this.fast = !this.opensAgain; }
+
 	/** Which device this is, and whether it is who it says. */
-	private async meets(member: Member, hello = helloIn(member.card)): Promise<void> {
+	protected async meets(member: Member, hello = helloIn(member.card)): Promise<void> {
 		const mine = await this.start;
 		if (!mine || !hello || member.device) return;
 		if (hello.call === mine.end.hello.call) { this.members.delete(member.socket); return; } // this device itself, over its line of before
 		member.device = await this.device(mine, member.user, hello);
 		if (!member.device) return;
-		if (this.told && !this.openFor) this.fast = true;
+		if (this.told && !this.openFor) this.canLock();
 		const { parked } = member;
 		member.parked = undefined;
 		if (parked) await this.takeKeys(member, parked);
 	}
 
-	private async device(mine: Mine, user: string, hello: Hello): Promise<Theirs | undefined> {
+	protected async device(mine: Mine, user: string, hello: Hello): Promise<Theirs | undefined> {
 		const name = JSON.stringify([user, hello.device, hello.enc, hello.sign, hello.call]), before = this.devices.get(name);
 		if (before) return before;
 		if (this.devices.size >= MOST_DEVICES || !await helloFits(this.session, user, hello, mine.identity)) return undefined;
@@ -343,7 +359,7 @@ export class GroupLock {
 	// ---------------------------------------------------------------------------
 
 	/** The own key for those of them who do not have it. `asked`: also for the others, and with a word about who this is. */
-	private async give(to: readonly Member[], asked = false): Promise<void> {
+	protected async give(to: readonly Member[], asked = false): Promise<void> {
 		const sending = await this.sending;
 		if (!sending || !this.line || !this.told || this.openFor) return;
 		const lacks = ({ device }: Member) => device!.given !== generationOf(sending.key.kid);
@@ -365,30 +381,41 @@ export class GroupLock {
 
 	/** What goes out is locked with this key from now on, and they have it before the first piece of that. */
 	private async hand(sending: OwnKey, to: readonly Member[], comes: readonly Member[], asked: boolean): Promise<void> {
-		const mine = (await this.start)!, { line } = this, { kid } = sending.key;
-		const words = await Promise.all(to.map(async (one): Promise<[Member, GroupWords] | null> => {
-			try {
-				const keys = await handOver(this.session, mine.end, [one.device!.end], kid, sending.secret, mine.identity);
-				if (!comes.includes(one)) return [one, { keys }];
-				const begins = await Promise.all([...this.begins.values()].flat().map((piece) => sealPiece(piece, this.sender(mine.end), sending, this.records)));
-				return [one, { ...(asked && { hello: mine.end.hello }), keys, ...(begins.length && { begins }) }];
-			} catch { return null; } // nothing can be locked for this one, and the others are not to suffer for it
-		})), ready = words.filter((one) => one !== null);
-		if (ready.length && this.line === line && line?.say(Object.fromEntries(ready.map(([{ socket }, said]) => [socket, said])))) {
-			for (const [one] of ready) { one.device!.given = generationOf(kid); one.toldAt = this.now(); }
-		}
+		const begun = [...this.begins.values()].flat();
+		await this.tell(sending, to, (one) => (comes.includes(one) ? begun : []), (one) => asked && comes.includes(one));
 		// Also when nobody has heard it: a step that was taken is never taken again, or two pieces would have the same number.
 		this.sending = Promise.resolve(sending);
 	}
 
-	/** Somebody has left, and has not come back: then what goes out from now on is not for them. */
-	private async look(): Promise<void> {
-		this.lookAt = null;
-		const sending = await this.sending, here = new Set(this.all.map(({ device }) => device));
-		if (sending && [...this.devices.values()].some((device) => device.given === generationOf(sending.key.kid) && !here.has(device))) await this.renew();
+	/** This key for each of them, with how the sounds began that they have missed, and for some with a word about who this is. */
+	protected async tell(key: OwnKey, to: readonly Member[], missed: (one: Member) => readonly Piece[], introduced: (one: Member) => boolean): Promise<void> {
+		const mine = (await this.start)!, { line } = this, { kid } = key.key;
+		const words = await Promise.all(to.map(async (one): Promise<[Member, GroupWords] | null> => {
+			try {
+				const keys = await handOver(this.session, mine.end, [one.device!.end], kid, key.secret, mine.identity);
+				const begins = await Promise.all(missed(one).map((piece) => sealPiece(piece, this.sender(mine.end), key, this.records)));
+				return [one, { ...(introduced(one) && { hello: mine.end.hello }), keys, ...(begins.length && { begins }) }];
+			} catch { return null; } // nothing can be locked for this one, and the others are not to suffer for it
+		})), ready = words.filter((one) => one !== null), first = ready.some(([{ device }]) => device!.given < 0);
+		if (ready.length && this.line === line && line?.say(Object.fromEntries(ready.map(([{ socket }, said]) => [socket, said])), first)) {
+			for (const [one] of ready) { one.device!.given = generationOf(kid); one.toldAt = this.now(); }
+		}
 	}
 
-	private looksWhenDue(): void { if (this.line && this.told && this.lookAt !== null && this.now() >= this.lookAt) void this.next(() => this.look()); }
+	/** Somebody has left, and has not come back: then what goes out from now on is not for them. */
+	protected async look(): Promise<void> {
+		this.lookAt = null;
+		const sending = await this.sending;
+		if (sending && this.outside(generationOf(sending.key.kid))) await this.renew();
+	}
+
+	/** Somebody has the own key of this generation and is not here. */
+	protected outside(generation: number): boolean {
+		const here = new Set(this.all.map(({ device }) => device));
+		return [...this.devices.values()].some((device) => device.given === generation && !here.has(device));
+	}
+
+	protected looksWhenDue(): void { if (this.line && this.told && this.lookAt !== null && this.now() >= this.lookAt) void this.next(() => this.look()); }
 
 	// ---------------------------------------------------------------------------
 	// Their keys
@@ -396,7 +423,7 @@ export class GroupLock {
 
 	/** What another device in the call says to this one. The server writes on it whose it is, and over which connection it came, as it
 	 *  does on every piece. */
-	heard(userId: string, socket: string, raw: unknown): void {
+	heard(userId: string, socket: string, raw: unknown, _card?: unknown): void {
 		const member = this.over || this.gone.has(socket) ? undefined : this.comes(stableUserPrefix(userId), socket, undefined);
 		if (!member || member.words >= MOST_WORDS) return;
 		const words = readWords(raw), begins = readBegins((raw as GroupWords | null)?.begins);
@@ -411,7 +438,7 @@ export class GroupLock {
 		}).finally(() => { member.words--; });
 	}
 
-	private async takeKeys(member: Member, keys: Keys): Promise<void> {
+	protected async takeKeys(member: Member, keys: Keys): Promise<void> {
 		const mine = await this.start, { device } = member, generation = generationOf(keys.kid);
 		if (!mine) return;
 		if (!device?.accepted) { if (!device?.changed) member.parked = keys; return; }
@@ -421,15 +448,18 @@ export class GroupLock {
 		device.bases.set(generation, { kid: keys.kid, secret });
 		device.keys.set(keys.kid, new ReceivingKey(await frameKey(secret, keys.kid, 'decrypt')));
 		device.newest = generation;
-		device.until = this.now() + LATE_MS;
+		device.until = this.now() + this.times.late;
 		if (!device.kept) {
 			device.kept = true;
 			await mine.identity.keep(device.end.user, deviceOf(device.end.hello)).catch(() => undefined);
 		}
 		this.keyCame(device);
 		// In an open call nobody hands out a key. So to them it is locked, and then it is for this device as well.
-		if (this.openFor) await this.closes();
+		if (this.openFor && this.mayClose()) await this.closes();
 	}
+
+	/** Whether what goes on openly here can be locked as soon as somebody else does it. */
+	protected mayClose(): boolean { return true; }
 
 	private keyCame(device: Theirs): void { for (const member of this.members.values()) if (member.device === device) member.arriving.look(); }
 
@@ -457,7 +487,7 @@ export class GroupLock {
 	}
 
 	/** What was locked before their newest key is too old by now, and who has left may still have that key. */
-	private retire(device: Theirs): void {
+	protected retire(device: Theirs): void {
 		if (this.now() < device.until) return;
 		device.until = Infinity;
 		for (const generation of device.bases.keys()) if (generation < device.newest) device.bases.delete(generation);
@@ -486,12 +516,17 @@ export class GroupLock {
 		return this.openFor ? null : this.sealed(piece);
 	}
 
-	private async sealed(piece: Piece): Promise<Piece | null> {
+	protected async sealed(piece: Piece): Promise<Piece | null> {
 		try {
 			const mine = await this.start, sending = await this.sending;
-			return sending && mine && await sealPiece(piece, this.sender(mine.end), sending, this.records);
+			if (!mine || !sending) return null;
+			this.goesOut(piece, sending);
+			return await sealPiece(piece, this.sender(mine.end), sending, this.records);
 		} catch { return null; }
 	}
+
+	/** This piece goes out now, under this key. */
+	protected goesOut(_piece: Piece, _sending: OwnKey): void {}
 
 	/** Everything that comes in for this call. The server writes on it who sent it. */
 	came(piece: Piece): void {
@@ -503,7 +538,7 @@ export class GroupLock {
 			// and it is not missed: it comes once more with the key.
 			if (!isBeginning(piece) || this.members.has(socket)) this.comes(stableUserPrefix(String(piece.userId)), socket, undefined)?.arriving.came(piece);
 		} else if (this.openly) this.wire?.pass(piece);
-		else if (this.openFor && isBeginning(piece)) this.members.get(socket)?.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece);
+		else if ((this.openFor || this.opensAgain) && isBeginning(piece)) this.members.get(socket)?.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece);
 	}
 
 	/** Every half a second. */
@@ -517,17 +552,17 @@ export class GroupLock {
 		this.looksWhenDue();
 		if (this.openFor === 'somebody') {
 			this.quietSince = all.some(cannotLock) ? null : this.quietSince ?? now;
-			if (this.quietSince !== null && now - this.quietSince >= QUIET_MS) void this.next(() => { if (!this.all.some(cannotLock)) return this.closes(); });
+			if (this.quietSince !== null && now - this.quietSince >= this.times.quiet) void this.next(() => { if (!this.all.some(cannotLock)) return this.closes(); });
 		}
 		if (!this.openFor) void this.ask(all.filter((one) => this.misses(one, now)));
 		void this.changed();
 	}
 
 	/** Something of theirs is not here, or cannot be read. */
-	private misses(member: Member, now: number): boolean {
+	protected misses(member: Member, now: number): boolean {
 		const { device, askedAt, arriving, since } = member;
 		if (cannotLock(member) || (device && !device.accepted)) return false;
-		if (!device?.keys.size) return now - askedAt >= (now - since >= PATIENCE_MS ? LATER_MS : AGAIN_MS);
+		if (!device?.keys.size) return now - askedAt >= (now - since >= this.patience ? LATER_MS : AGAIN_MS);
 		const lost = arriving.waitsSince;
 		return lost !== null && now - lost >= REPEAT_MS && now - askedAt >= AGAIN_MS;
 	}
@@ -542,7 +577,7 @@ export class GroupLock {
 	// Open and locked
 	// ---------------------------------------------------------------------------
 
-	private async opens(why: 'somebody' | 'no-key-here' | 'older-server'): Promise<void> {
+	protected async opens(why: 'somebody' | 'no-key-here' | 'older-server'): Promise<void> {
 		this.openFor = why;
 		this.quietSince = null;
 		await this.changed();
@@ -558,14 +593,14 @@ export class GroupLock {
 	}
 
 	/** Everybody can lock it: so it is locked from now on, until its end. */
-	private async closes(): Promise<void> {
+	protected async closes(): Promise<void> {
 		if (!await this.start) return;
 		const wasOpen = this.openFor !== null;
 		for (const user of this.loose) this.host.cut(user);
 		this.loose.clear();
 		this.openFor = null;
 		this.openly = false;
-		this.fast ||= wasOpen || this.all.some(({ device }) => device);
+		if (wasOpen || this.all.some(({ device }) => device)) this.canLock();
 		if (wasOpen) this.begins.clear();
 		await this.give(this.all);
 		if (wasOpen) this.wire?.beginAnew();
@@ -610,8 +645,9 @@ export class GroupLock {
 	recordsNow(on: boolean): void {
 		if (on === this.records) return;
 		this.records = on;
-		this.wire?.send({ sessionId: this.session, kind: 'video', seq: 0, payload: '', ended: true, here: 'yes' });
+		this.saysRecords();
 	}
+	protected saysRecords(): void { this.wire?.send({ sessionId: this.session, kind: 'video', seq: 0, payload: '', ended: true, here: 'yes' }); }
 
 	private says(member: Member, records: boolean): void {
 		if (member.records === records) return;
@@ -655,6 +691,7 @@ export class GroupLock {
 			if (may) this.loose.add(user);
 			return may;
 		}
+		await this.introduced(user);
 		const member = this.all.find((one) => one.user === user && one.device?.accepted && one.device.end.hello.call === hello.call);
 		if (!member || typeof sig !== 'string') return false;
 		const { end } = member.device!, text = descriptionText(this.session, end, `${what} to ${this.me}`, plain, Boolean(records));
@@ -662,6 +699,9 @@ export class GroupLock {
 		this.says(member, Boolean(records));
 		return true;
 	}
+
+	/** Done when it is known which devices of theirs are here. In the call of a group that is so from the start. */
+	protected introduced(_user: string): Promise<void> { return Promise.resolve(); }
 
 	private settle(): void { for (const done of this.held.splice(0)) done(); }
 }

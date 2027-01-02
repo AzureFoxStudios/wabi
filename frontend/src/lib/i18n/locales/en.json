@@ -1516,7 +1516,11 @@
     "lock_left_out_why": "It may not be them, so you and {name} don’t hear each other. Ask them another way.",
     "lock_twice": "{name} is here on more than one device.",
     "lock_somebody": "Somebody",
-    "lock_outside": "This call is encrypted, and this device can’t keep a key, so it can’t join."
+    "lock_outside": "This call is encrypted, and this device can’t keep a key, so it can’t join.",
+    "lock_older_room": "{name}’s Wabi is older. The room is encrypted once they have reloaded, updated or left.",
+    "lock_no_key_there_room": "{name}’s device can’t keep a key. The room is encrypted once they have left.",
+    "lock_no_key_here_room": "This device can’t keep a key, so the room isn’t encrypted while you are in it.",
+    "lock_missing_room": "Until it does, you and {name} may not hear each other."
   },
   "recording": {
     "record": "Record",

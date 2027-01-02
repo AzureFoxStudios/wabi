@@ -124,7 +124,7 @@ import {
 	type ExperimentalWabidbCallScope
 } from './experimentalWabidbCalls';
 import { clearAllRecordingPresence, recordedHere, removeDirectRecordingParticipant } from './callRecordingPresence';
-import { beginGroupLock, beginLock, bringLocks, endGroupLock, endLock, groupLockOf, groupLockOver, groupLockWaits, livekitCarries, lockFor, signed, taken, whenForged } from './callLocks';
+import { beginGroupLock, beginLock, bringLocks, channelLockOf, channelLockOver, channelLockWaits, endChannelLock, endChannelLocks, endLock, livekitCarries, lockFor, roomLockFor, signed, taken, whenForged } from './callLocks';
 import { stableUserPrefix } from './pictureStreams';
 import {
 	PERFORMANCE_GUARD_SAMPLE_MS,
@@ -591,26 +591,44 @@ function checkGroupRun(run: GroupCallRun): void {
 	}
 }
 
+/** What the page does for the lock of a channel (callLocks.ts). Whoever can hear what goes on there stands in it, whatever else this page
+ * was told: that is what `here` is for. */
+const pageOf = (channelId: string, here: (userId: string) => void) => ({
+	here,
+	cut(userId: string): void {
+		for (const [key, state] of peerConnections) if (state.channelId === channelId && stableUserPrefix(state.targetId) === userId) cleanupPeerConnection(key);
+	}
+});
+
 /** Asks the server to be let into the call of a group, or back into it, with what this device says about its keys. When this is done,
  * it is clear whether the call is locked, and the sign says so. The lock stays when the connection to the server is a new one. */
 async function admitted(run: GroupCallRun, ask: (card: GroupCard) => Promise<GroupAdmission>): Promise<GroupAdmission> {
 	const { channelId } = run;
 	await bringLocks();
 	checkGroupRun(run);
-	const lock = groupLockOf(channelId) ?? beginGroupLock(channelId, {
-		// Whoever can hear this call stands in it, whatever else this page was told.
-		here: (userId) => { if (callSessionManager.get(channelId)?.participants.every((one) => one.userId !== userId)) showInGroupCall(channelId, userId); },
-		cut: (userId) => {
-			for (const [key, state] of peerConnections) if (state.channelId === channelId && stableUserPrefix(state.targetId) === userId) cleanupPeerConnection(key);
-		}
-	});
-	const card = await groupLockOver(run.socket);
+	const lock = channelLockOf(channelId) ?? beginGroupLock(channelId, pageOf(channelId, (userId) => {
+		if (callSessionManager.get(channelId)?.participants.every((one) => one.userId !== userId)) showInGroupCall(channelId, userId);
+	}));
+	const card = await channelLockOver(channelId, run.socket);
 	checkGroupRun(run);
 	const admission = await ask(card);
 	checkGroupRun(run);
 	await lock.with(admission.with, admission.open);
 	checkGroupRun(run);
 	return admission;
+}
+
+/** The same for a voice room. */
+async function admittedToRoom(socket: Socket, channelId: string, listenOnly: boolean, signal?: AbortSignal, staying = false): Promise<void> {
+	await bringLocks();
+	signal?.throwIfAborted();
+	const lock = roomLockFor(channelId, pageOf(channelId, (userId) => showInRoom(channelId, userId)));
+	const card = await channelLockOver(channelId, socket);
+	signal?.throwIfAborted();
+	const reply = await requestVoiceAdmission(socket, channelId, listenOnly, ensureChannelMembership, signal, undefined, staying, card);
+	signal?.throwIfAborted();
+	await lock.with(reply.with);
+	signal?.throwIfAborted();
 }
 
 /** Synchronous local revocation. Network cleanup must not own local state
@@ -626,7 +644,7 @@ export function revokeGroupCall(channelId: string): void {
 		run.socket.off('disconnect', run.disconnected);
 		run.controller.abort();
 		run.rejectReady(new DOMException('Group call ended', 'AbortError'));
-		endGroupLock(channelId);
+		endChannelLock(channelId);
 	}
 	const peers = new Set(callSessionManager.get(channelId)?.participants.map(p => p.userId) ?? []);
 	for (const state of peerConnections.values()) if (state.channelId === channelId) peers.add(state.targetId);
@@ -692,7 +710,7 @@ function suspendGroupCall(socket: Socket): void {
 	run.controller.abort();
 	run.rejectReady(new DOMException('Call connection interrupted', 'AbortError'));
 	socket.off('disconnect', run.disconnected);
-	groupLockWaits();
+	channelLockWaits(run.channelId);
 	retireChannelMedia(run.channelId);
 	connectionState.set('reconnecting');
 }
@@ -1279,7 +1297,7 @@ async function tellPeer(
 recordedHere.subscribe(() => {
 	for (const [key, state] of peerConnections) {
 		const socket = getSocket();
-		if (!socket || state.type !== 'call' || (state.channelId && !groupLockOf(state.channelId))) continue;
+		if (!socket || state.type !== 'call' || (state.channelId && !channelLockOf(state.channelId))) continue;
 		void workOn(key, state, async () => {
 			state.saidCamera = undefined;
 			await tellPeer(key, state, socket);
@@ -1424,6 +1442,7 @@ function rememberVoiceParticipantLabel(userId: string, username?: string | null)
 function finalizeLocalCallEndState(): void {
 	endDirectRoute();
 	if (groupCallRun) revokeGroupCall(groupCallRun.channelId);
+	endChannelLocks();
 	// Phase 2: full call teardown ends every session and audio chain.
 	callSessionManager.leaveAll();
 	detachAllSessionAudioChains();
@@ -2095,6 +2114,7 @@ function suspendVoiceCalls(socket: Socket): void {
 		previous?.controller.abort();
 		voiceRecoveries.set(session.id, { socket, joinedAt: session.joinedAt,
 			realm: groupMembership.realm(), controller: new AbortController(), suspended: true });
+		channelLockWaits(session.id);
 		retireChannelMedia(session.id);
 	}
 }
@@ -2124,7 +2144,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 	const listenOnly = activeVoiceChannelId !== id;
 	run.operation = (async () => {
 		try {
-			await requestVoiceAdmission(socket, id, listenOnly, ensureChannelMembership, run.controller.signal, undefined, true);
+			await admittedToRoom(socket, id, listenOnly, run.controller.signal, true);
 			check();
 			await ensureLocalAudioStream();
 			check();
@@ -2136,6 +2156,8 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 				surface: 'channel', stillWanted: wanted, peerConnections: hasPeerConnection(),
 				expectedParticipants: Math.max(get(voiceChannelMembers)[id]?.length ?? 1, 1),
 				connect: async candidate => {
+					check();
+					await livekitCarries(id, candidate === 'sfu');
 					check();
 					if (candidate === 'wabidb') await connectWabidbCall(socket, id, `${brandName} User`, undefined, undefined, listenOnly);
 					else if (candidate === 'sfu') await connectLivekitSfu(id, `${brandName} User`, run.controller.signal);
@@ -2217,7 +2239,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			channels.includes(channelId) ? channels : [...channels, channelId]
 		));
 		try {
-			await requestVoiceAdmission(socket, channelId, false, ensureChannelMembership, signal, undefined, true);
+			await admittedToRoom(socket, channelId, false, signal, true);
 			voiceSocketOwners.set(channelId, socket);
 		} catch (error) {
 			await handleForcedVoiceLeave(socket, channelId);
@@ -2245,7 +2267,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		assertMediaDevicesAvailable();
 		// Admission precedes microphone permission, optimistic UI and all media
 		// routes. Socket.IO handlers are async: emit order is not completion.
-		await requestVoiceAdmission(socket, channelId, alreadyInCall || hasPrimaryVoiceChannel, ensureChannelMembership, signal);
+		await admittedToRoom(socket, channelId, alreadyInCall || hasPrimaryVoiceChannel, signal);
 		voiceSocketOwners.set(channelId, socket);
 		// Leaving, or being taken out, ends the attempt at once, not when a slow answer comes.
 		await untilAborted(prefetchTurnCredentials().catch((err) => {
@@ -2315,6 +2337,8 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			peerConnections: hasPeerConnection(),
 			expectedParticipants: Math.max(rosterSize, 1),
 			connect: async (transport) => {
+				await livekitCarries(channelId, transport === 'sfu'); // the sign first, then the first sound
+				signal.throwIfAborted();
 				if (transport === 'sfu') {
 					await connectLivekitSfu(channelId, `${brandName} User`, signal);
 				} else if (transport === 'wabidb') {
@@ -2362,6 +2386,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			notifyServer: socket.id === socketId,
 			notice: `Voice connection failed: ${error instanceof Error ? error.message : 'setup unavailable'}`
 		});
+		if (!cancelled && isFailedModuleLoad(error)) callOfflineNotice.set('Could not join the voice room. Check your connection and try again.');
 		if (!cancelled && told) showToast(told, 'info');
 		else if (!cancelled) handleMediaError(error as DOMException, 'starting');
 		throw error;
@@ -2380,6 +2405,7 @@ export async function leaveVoiceChannel(socket: Socket | null, channelId: string
 		socket.emit('voice-channel-unsubscribe', { channelId });
 	}
 	cancelChannelScreenShare(channelId);
+	endChannelLock(channelId);
 	for (const [key, peer] of peerConnections) if (peer.channelId === channelId) cleanupPeerConnection(key);
 	void disconnectWabidbChannel(channelId);
 	if (getLivekitChannelId() === channelId) void disconnectLivekitSfu({ preserveCallState: true });
@@ -2489,6 +2515,7 @@ export async function handleForcedVoiceMove(
 	cancelVoiceJoin(socket, fromChannelId);
 	pendingVoiceJoins.delete(fromChannelId);
 	voiceSocketOwners.delete(fromChannelId);
+	endChannelLock(fromChannelId);
 	retireChannelMedia(fromChannelId, true);
 	cancelVoiceJoin(socket, toChannelId);
 	pendingVoiceJoins.delete(toChannelId);
@@ -3347,11 +3374,21 @@ export function handleRemoteDirectCallEnded(userId: string): void {
 	wabidbStopRemoteVideo(userId);
 }
 
+const nameOf = (userId: string): string => resolveVoiceParticipantLabel(userId) ?? personById([...get(users), ...get(serverMembers)], userId)?.username ?? '';
+
+/** The server left this person out of the list of a voice room. */
+function showInRoom(channelId: string, userId: string): void {
+	if (get(voiceChannelMembers)[channelId]?.some((one) => one.userId === userId)) return;
+	const username = nameOf(userId);
+	_updateVoiceChannelMember(channelId, userId, username ? { username } : {});
+	callSessionManager.upsertParticipant(channelId, { userId, username });
+}
+
 /** This person is on the screen of the group call from now on, also when their voice comes over the server
  *  and no connection of their own says so. */
 function showInGroupCall(channelId: string, userId: string, username?: string): void {
 	rememberVoiceParticipantLabel(userId, username);
-	const name = resolveVoiceParticipantLabel(userId) ?? personById([...get(users), ...get(serverMembers)], userId)?.username ?? '';
+	const name = nameOf(userId);
 	const shown = callSessionManager.get(channelId)?.participants.find((one) => one.userId === userId);
 	if (!shown || shown.username !== name) callSessionManager.upsertParticipant(channelId, { userId, username: name });
 }
@@ -4393,7 +4430,7 @@ export function refreshLocalAudioMuteState(): void {
 
 export async function addVoiceChannelListen(socket: Socket, channelId: string): Promise<void> {
 	if (!channelId) return;
-	await requestVoiceAdmission(socket, channelId, true, ensureChannelMembership);
+	await admittedToRoom(socket, channelId, true);
 	listeningVoiceChannels.update((channels) => (
 		channels.includes(channelId) ? channels : [...channels, channelId]
 	));
@@ -4402,6 +4439,7 @@ export async function addVoiceChannelListen(socket: Socket, channelId: string): 
 export function removeVoiceChannelListen(socket: Socket, channelId: string): void {
 	if (!channelId) return;
 	cancelVoiceJoin(socket, channelId);
+	endChannelLock(channelId);
 	socket.emit('voice-channel-unsubscribe', { channelId });
 	listeningVoiceChannels.update((channels) => channels.filter((id) => id !== channelId));
 }

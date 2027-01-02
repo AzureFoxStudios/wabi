@@ -16,6 +16,8 @@ export type VoiceAdmissionReply = {
   mutedOnEntry?: boolean;
   serverMuted?: boolean;
   serverDeafened?: boolean;
+  /** Every other device in the room: [account, connection, whether it can lock]. undefined: an older server, which doesn't say it. */
+  with?: unknown;
   [reason: string]: unknown;
 };
 type Reply = VoiceAdmissionReply;
@@ -32,6 +34,8 @@ export async function requestVoiceAdmission(
   timeoutMs = 10_000,
   /** True when this device was already in a call: moved, or joining again after a dropped connection. */
   staying = false,
+  /** What this device says about its keys. Without it the others take this for an older app, and the room is open. */
+  lock?: GroupCard,
 ): Promise<VoiceAdmissionReply> {
   // The person's own mute and deafen go with the request, so the server never
   // takes them for unmuted in between. A mute the last room caused stays behind,
@@ -53,7 +57,7 @@ export async function requestVoiceAdmission(
     listeningOnly ? 'voice-channel-subscribe' : 'voice-channel-join',
     'voice-channel-admitted',
     'voice-channel-error',
-    () => (sent = own()),
+    () => ({ ...(sent = own()), lock }),
     ensureMembership,
     signal,
     timeoutMs,
@@ -74,8 +78,8 @@ export async function requestVoiceAdmission(
   return reply;
 }
 
-/** What a device says about itself when it wants to come into the call of a group (callLock/groupLock.ts): its card, or `false` where
- * it can keep no key. */
+/** What a device says about itself when it wants to come into the call of a group or a voice room (callLock/groupLock.ts): its card, or
+ * `false` where it can keep no key. */
 export type GroupCard = string | false;
 /** The server has let this device in. */
 export interface GroupAdmission {

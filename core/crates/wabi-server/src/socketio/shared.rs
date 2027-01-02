@@ -877,6 +877,9 @@ pub struct VoiceParticipant {
     /// channel and `listening` in several others.
     pub is_listening_only: bool,
     pub profile_picture: Option<String>,
+    /// What its app said about keys as it came in (`group_call_card`). `true`: it has a card, but for the room it
+    /// was moved from. Its app says the one for this room in a moment, and nobody has to speak openly until then.
+    pub lock: Value,
 }
 
 /// channel_id → Vec<VoiceParticipant>.
@@ -3163,7 +3166,13 @@ fn voice_participant_to_view(p: &VoiceParticipant) -> Value {
         "transmitMode": p.transmit_mode,
         "isListeningOnly": p.is_listening_only,
         "profilePicture": p.profile_picture,
+        "lock": can_lock(&p.lock),
     })
+}
+
+/// What a list of people says about a card (`group_call_card`): only whether there is one. Who needs it asks for it.
+fn can_lock(card: &Value) -> Value {
+    if card.is_string() { json!(true) } else { card.clone() }
 }
 
 #[allow(dead_code)]
@@ -3294,6 +3303,7 @@ mod tests {
                 transmit_mode: "primary".to_string(),
                 is_listening_only: false,
                 profile_picture: None,
+                lock: Value::Null,
             }],
         );
 

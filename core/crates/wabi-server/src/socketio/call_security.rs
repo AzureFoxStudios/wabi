@@ -787,6 +787,7 @@ mod call_security_tests {
             transmit_mode: "primary".to_string(),
             is_listening_only: false,
             profile_picture: None,
+            lock: Value::Null,
         }
     }
 

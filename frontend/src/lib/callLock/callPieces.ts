@@ -94,6 +94,9 @@ export class ReceivingKey {
 
 	constructor(readonly key: FrameKey) {}
 
+	/** Something came that was locked with it. */
+	get used(): boolean { return this.highest >= 0; }
+
 	/** Whether this number counts: each one does once. Only what fits is asked about, so a made-up piece takes no number away from a
 	 *  real one, and neither does one of an earlier call, also when both are here at the same time. */
 	takes(counter: number): boolean {
@@ -138,8 +141,11 @@ export class Arriving {
 		private readonly now: () => number = () => performance.now()) {}
 
 	/** Since when something waits for a key that is not here, or null. */
-	get waitsSince(): number | null {
-		const first = this.line.find(({ begun }) => !begun);
+	get waitsSince(): number | null { return this.since(() => true); }
+	/** The same for sound and pictures, without the words. */
+	get missesSince(): number | null { return this.since(({ piece }) => Boolean(piece.payload)); }
+	private since(counts: (one: Waiting) => boolean): number | null {
+		const first = this.line.find((one) => !one.begun && counts(one));
 		return first ? first.until - WAITS_MS : null;
 	}
 

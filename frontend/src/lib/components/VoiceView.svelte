@@ -499,7 +499,7 @@
 						</header>
 
 						{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
-						{#if session.kind !== 'channel'}<CallLockLine callId={session.id} name={room} onleave={() => leaveCall(session, room)} />{/if}
+						<CallLockLine callId={session.id} name={room} onleave={() => leaveCall(session, room)} />
 						<WeakLineNote callId={session.id} />
 
 						{#if recorders.length > 0}

@@ -114,7 +114,7 @@ async fn tell_device_joined(socket: &SocketRef, channel_id: &str, account: &str,
 const MOST_CALL_KEYS: usize = 128;
 const LONGEST_CALL_KEYS: usize = 8_192;
 
-/// `call-keys {sessionId, to: {device: words, ...}}`: what the devices in an encrypted call say to each
+/// `call-keys {sessionId, to: {device: words, ...}, card?: 1}`: what the devices in an encrypted call say to each
 /// other about its keys, each word for one device. It is signed and sealed by the app and nothing is read out
 /// of it here. This only looks whether both are in the call, and says who it comes from. Who is muted or only
 /// listens may send it as well: without a hello they get no keys, and would hear nobody.
@@ -130,13 +130,19 @@ async fn on_call_keys(socket: SocketRef, data: Value, state: SioState, io: Socke
         &format!("user-{user_id}"), device, session_id, Some(channel_id), &voice, &groups).is_ok();
     let me = socket.id.to_string();
     if !in_call(identity.user_id, &me) { return; }
+    // In a voice room only who speaks asks for cards. So who hears them for the first time gets theirs from here, and it
+    // does not have to go out over the line of the voice once more.
+    let card = voice.get(channel_id).filter(|_| data["card"] == 1).and_then(|members| members.iter().find(|p| p.socket_id == me))
+        .map(|p| &p.lock).filter(|card| card.is_string());
     for (device, words) in to.iter().filter(|(_, words)| json_size_hint(words) <= LONGEST_CALL_KEYS) {
         let Some(device) = device.parse().ok().and_then(|id| io.get_socket(id)) else { continue; };
         let Some(person) = device.extensions.get::<SioIdentity>().map(|person| person.user_id) else { continue; };
         if !in_call(person, &device.id.to_string()) || !can_access_channel(&state, person, channel_id).await { continue; }
-        let _ = device.emit("call-keys", &json!({
+        let mut said = json!({
             "sessionId": session_id, "userId": identity.user_id.to_string(), "senderSocket": me, "words": words,
-        }));
+        });
+        if let Some(card) = card { said["lock"] = card.clone(); }
+        let _ = device.emit("call-keys", &said);
     }
 }
 

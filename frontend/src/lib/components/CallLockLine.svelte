@@ -1,5 +1,5 @@
-<!-- Whether a call is locked from device to device (callLocks.ts), in the words of the chats, and the question where the lock needs an
-     answer. Voice rooms have no lock yet: nothing stands there. -->
+<!-- Whether a call or a voice room is locked from device to device (callLocks.ts), in the words of the chats, and the question where the
+     lock needs an answer. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { callLockWords } from '$lib/callLockWords';
@@ -12,9 +12,9 @@
 	let { callId, name, onleave }: { callId: string; name: string; onleave: () => void } = $props();
 	const view = $derived($callLockViews[callId]);
 	const call = $derived($callSessions.get(callId));
-	const group = $derived(call?.kind === 'group');
-	const words = $derived(callLockWords(view, group));
-	/** In a group it is about one of them, and never about somebody else. */
+	const group = $derived(call !== undefined && call.kind !== 'direct');
+	const words = $derived(callLockWords(view, call?.kind));
+	/** In a group or a voice room it is about one of them, and never about somebody else. */
 	const whose = $derived(call && group ? $peopleInCall(call).find(({ userId }) => userId === (view?.who ?? view?.twice))?.username || $_('calls.lock_somebody') : name);
 	const say = (...keys: (string | undefined)[]) => keys.flatMap((key) => (key ? $_(key, { values: { name: whose } }) : [])).join(' ');
 	const said = $derived([say(words?.state), say(words?.sentence, words?.more)]);

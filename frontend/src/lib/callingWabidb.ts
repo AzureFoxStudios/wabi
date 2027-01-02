@@ -31,7 +31,7 @@ import {
 } from './callAudioGraph';
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
 import type { PieceLock } from './callLock/lockedWire';
-import { groupLockOf, lockedLine, lockFor } from './callLocks';
+import { channelLockOf, lockedLine, lockFor } from './callLocks';
 import { hasWebCodecs } from './mediaCapabilities';
 import { joinRelayRoom } from './relayRoom';
 import { voiceRoom } from './thinVoice';
@@ -572,9 +572,9 @@ async function doConnectWabidbCall(
 		const isDirectCall = Boolean(peerUserId);
 		const { wabidbChannelSessionKey: channelKey } = await import('./wabidbMediaRelay');
 		check();
-		// A call of two and the call of a group are locked from device to device (callLocks.ts). What the relay and the lane send and get
+		// A call is locked from device to device (callLocks.ts), and so is a voice room. What the relay and the lane send and get
 		// goes through this line; everything else of the connection is as it was. When it is another lock that counts, both begin anew.
-		const lock: PieceLock | null = peerUserId ? lockFor(peerUserId) : groupLockOf(targetChannelId);
+		const lock: PieceLock | null = peerUserId ? lockFor(peerUserId) : channelLockOf(targetChannelId);
 		let lane: WabidbVideoLane | undefined;
 		const line = lock ? lockedLine(socket, lock, () => {
 			relay?.beginAnew().catch((error: Error) => console.error('[Wabidb] the sound could not begin anew:', error));

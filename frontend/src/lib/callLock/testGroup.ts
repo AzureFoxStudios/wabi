@@ -3,7 +3,7 @@ import { fromBase64 } from './bytes';
 import type { CallIdentity } from './callKeys';
 import type { LockView } from './callLock';
 import { isBeginning, type Piece } from './callPieces';
-import { GroupLock, type KeyLine } from './groupLock';
+import { GroupLock, type GroupHost, type KeyLine } from './groupLock';
 import { LockedWire } from './lockedWire';
 import { readHeader } from './sframe';
 import { settled } from './testCall';
@@ -30,7 +30,7 @@ export class Person {
 
 	/** `drawing`: how long it takes until a sign can be seen. */
 	constructor(readonly group: Group, readonly user: string, readonly identity: CallIdentity | null | 'older', { lockedBefore = false, drawing = (): unknown => undefined } = {}) {
-		if (identity !== 'older') this.lock = new GroupLock('trip', user, {
+		if (identity !== 'older') this.lock = group.lock(user, {
 			identity: Promise.resolve(identity), lockedBefore, now: () => group.now,
 			show: (view) => { this.views.push(view); return drawing(); },
 			here: (who) => { if (!this.diary.includes(`sees ${who}`)) this.diary.push(`sees ${who}`); },
@@ -55,12 +55,11 @@ export class Person {
 		const { group, lock } = this;
 		this.socket = socket;
 		this.online = true;
-		const line: KeyLine = { say: (to) => { if (this.line !== line || !this.online) return false; group.say(to, this); return true; } };
-		this.line = line;
-		lock?.arrives(line);
+		this.line = group.line(this);
+		lock?.arrives(this.line);
 		if (lock) this.card = await lock.card();
-		const there = [...group.inside], list = copy(there.map(([at, one]) => [one.user, at, one.card]));
-		for (const [, one] of there) if (one !== this) one.lock?.joined(this.user, socket, this.card);
+		const there = [...group.inside], list = copy(there.map(([at, one]) => [one.user, at, group.about(one)]));
+		for (const [, one] of there) if (one !== this) one.lock?.joined(this.user, socket, group.about(this));
 		group.inside.set(socket, this);
 		if (lock) {
 			await meanwhile();
@@ -68,6 +67,7 @@ export class Person {
 			this.listens();
 		}
 		for (const piece of group.kept.values()) if (piece.senderSocket !== socket) this.hears(piece);
+		group.entered(this);
 	}
 
 	/** Its relay begins. */
@@ -109,6 +109,17 @@ export class Group {
 	passes: (piece: any, from: Person, to: Person) => any = (piece) => piece;
 	speaks: (words: any, from: Person, to: Person) => any = (words) => words;
 
+	// What is different in a voice room (testRoom.ts).
+	lock(user: string, host: GroupHost): GroupLock { return new GroupLock('trip', user, host); }
+	line(of: Person): KeyLine {
+		const line: KeyLine = { say: (to, first) => { if (of.line !== line || !of.online) return false; this.say(to, of, first); return true; } };
+		return line;
+	}
+	/** What the others are told about the device of this one. */
+	about(one: Person): unknown { return one.card; }
+	entered(_one: Person): void {}
+	protected reach(to: Person, from: Person, words: any, _first?: boolean): void { to.lock?.heard(from.user.slice(5), from.socket, words); }
+
 	person(user: string, identity: CallIdentity | null | 'older', how?: ConstructorParameters<typeof Person>[3]): Person {
 		const one = new Person(this, user, identity, how);
 		this.people.push(one);
@@ -133,13 +144,13 @@ export class Group {
 		}
 	}
 
-	say(to: Record<string, any>, from: Person): void {
+	say(to: Record<string, any>, from: Person, first?: boolean): void {
 		for (const [socket, words] of Object.entries(copy(to))) {
 			this.said.push({ from, to: socket, words });
 			for (const piece of words.begins ?? []) this.counts(piece, from);
 			if (words.keys) from.diary.push(`gives ${this.inside.get(socket)?.user}`);
 			const other = this.inside.get(socket), passed = other && this.speaks(words, from, other);
-			if (passed) other.lock?.heard(from.user.slice(5), from.socket, copy(passed));
+			if (passed) this.reach(other, from, copy(passed), first);
 		}
 	}
 

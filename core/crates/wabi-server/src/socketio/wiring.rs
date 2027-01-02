@@ -723,6 +723,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
+            socket.on("voice-channel-cards", {
+                let s = state.clone();
+                move |socket: SocketRef, Data(data): Data<Value>| {
+                    let s = s.clone();
+                    scoped_socket_event(Event::new(Kind::Ordinary, "voice-channel-cards", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_voice_channel_cards(socket, data, s).await })
+                }
+            });
+
             // Answered with an ack. None comes from an older server, or when the line is full.
             socket.on("wabidb-pictures", {
                 let s = state.clone();

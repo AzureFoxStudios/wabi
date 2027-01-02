@@ -1516,7 +1516,11 @@
     "lock_left_out_why": "Puede que no sea esa persona, así que {name} no te oye y tú tampoco oyes a {name}. Pregúntale por otro medio.",
     "lock_twice": "{name} está aquí con más de un dispositivo.",
     "lock_somebody": "Alguien",
-    "lock_outside": "Esta llamada está cifrada y este dispositivo no puede guardar una clave, así que no puede entrar."
+    "lock_outside": "Esta llamada está cifrada y este dispositivo no puede guardar una clave, así que no puede entrar.",
+    "lock_older_room": "El Wabi de {name} es más antiguo. La sala se cifrará cuando recargue la página, actualice la app o se vaya.",
+    "lock_no_key_there_room": "El dispositivo de {name} no puede guardar una clave. La sala se cifrará cuando se vaya.",
+    "lock_no_key_here_room": "Este dispositivo no puede guardar una clave, así que la sala no está cifrada mientras estés en ella.",
+    "lock_missing_room": "Hasta que llegue, puede que {name} no te oiga o que tú no oigas a {name}."
   },
   "recording": {
     "record": "Grabar",

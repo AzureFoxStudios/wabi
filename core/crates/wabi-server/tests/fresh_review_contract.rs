@@ -737,6 +737,127 @@ async fn the_others_hear_which_device_left_a_group_call() {
     assert!(computer.heard("call-cancelled").await.is_empty());
 }
 
+// ── A voice room that is locked from device to device ───────────────────────
+
+/// Whoever sees a voice room reads who in it can lock it. The cards themselves are for those in the room,
+/// when they ask. And who comes in with an older app reads that the room is open because of it.
+#[tokio::test]
+async fn the_devices_in_a_voice_room_know_who_can_lock_it_and_ask_for_their_cards() {
+    let s = apart().await;
+    let voice = room(&s, "voice", ChannelKind::Voice, &[s.owner, s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut anna, mut phone, mut third) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await, s.socket(s.outsider).await);
+    let enter = |card: Value| json!({"channelId": voice, "requestId": "r", "lock": card});
+    let leave = json!({"channelId": voice});
+    let answers = ["voice-channel-admitted", "voice-channel-error"];
+
+    // Alone in a room an older app opens nothing for anybody.
+    assert_eq!(third.ask("voice-channel-join", enter(Value::Null), &answers).await.1["with"], json!([]));
+    third.emit("voice-channel-leave", leave.clone()).await;
+    assert!(third.heard("join-error").await.is_empty());
+    ben.first(&["voice-channel-user-left"]).await;
+
+    assert_eq!(ben.ask("voice-channel-join", enter(json!("Ben's card")), &answers).await.1["with"], json!([]));
+    let bens = ben.first(&["voice-channel-state"]).await.1["members"][0]["socketId"].clone();
+    // One who only listens is a device in the room as well.
+    let with = anna.ask("voice-channel-subscribe", enter(json!("her card")), &answers).await.1["with"].clone();
+    assert_eq!(with, json!([[user(s.ben), bens, true]]));
+    let state = ben.first(&["voice-channel-state"]).await.1;
+    let can: Vec<_> = state["members"].as_array().unwrap().iter().map(|one| (&one["userId"], &one["lock"])).collect();
+    assert_eq!(can, [(&json!(user(s.ben)), &json!(true)), (&json!(user(s.anna)), &json!(true))]);
+    assert!(!state.to_string().contains("card"), "the list of people is not the place for cards: {state}");
+    let hers = state["members"][1]["socketId"].clone();
+
+    let cards = |of: Value| json!({"channelId": voice, "of": of});
+    let got = ben.ask("voice-channel-cards", cards(json!([hers, "nobody", bens, 7])), &["voice-channel-cards"]).await.1;
+    assert_eq!(got, json!({"channelId": voice, "cards": {(hers.as_str().unwrap()): "her card", (bens.as_str().unwrap()): "Ben's card"}}));
+    assert_eq!(anna.ask("voice-channel-cards", cards(json!([bens])), &["voice-channel-cards"]).await.1["cards"], json!({(bens.as_str().unwrap()): "Ben's card"}));
+    // Her phone is not in the room, and nobody needs so many at once.
+    phone.emit("voice-channel-cards", cards(json!([bens]))).await;
+    ben.emit("voice-channel-cards", cards(json!(vec![hers.clone(); 33]))).await;
+    for device in [&mut ben, &mut anna, &mut phone] { assert!(device.heard("voice-channel-cards").await.is_empty()); }
+
+    // What they say to each other about keys goes through, also to one who only listens, and from them.
+    let call = format!("channel:{voice}");
+    ben.emit("call-keys", json!({"sessionId": call, "to": {(hers.as_str().unwrap()): "his"}})).await;
+    assert_eq!(anna.first(&["call-keys"]).await.1, json!({"sessionId": call, "userId": s.ben.to_string(), "senderSocket": bens, "words": "his"}));
+    anna.emit("call-keys", json!({"sessionId": call, "to": {(bens.as_str().unwrap()): "hers"}})).await;
+    assert_eq!(ben.first(&["call-keys"]).await.1["words"], "hers");
+    // Who has never heard from him gets his card with it, from the server.
+    ben.emit("call-keys", json!({"sessionId": call, "card": 1, "to": {(hers.as_str().unwrap()): "his"}})).await;
+    assert_eq!(anna.first(&["call-keys"]).await.1, json!({"sessionId": call, "userId": s.ben.to_string(), "senderSocket": bens, "words": "his", "lock": "Ben's card"}));
+    // He speaks there, and his app asks once more to listen as well: his newest card counts.
+    assert_eq!(ben.ask("voice-channel-subscribe", enter(json!("Ben's next card")), &answers).await.1["listeningOnly"], false);
+    assert_eq!(anna.ask("voice-channel-cards", cards(json!([bens])), &["voice-channel-cards"]).await.1["cards"], json!({(bens.as_str().unwrap()): "Ben's next card"}));
+    for device in [&mut ben, &mut anna] { device.drain().await; }
+    phone.emit("call-keys", json!({"sessionId": call, "to": {(bens.as_str().unwrap()): "not from outside"}})).await;
+    assert!(ben.heard("call-keys").await.is_empty());
+
+    for (way, back) in [("voice-channel-join", "voice-channel-leave"), ("voice-channel-subscribe", "voice-channel-unsubscribe")] {
+        for (cannot, reads) in [(Value::Null, Value::Null), (json!({"a": 1}), Value::Null), (json!(true), Value::Null), (json!(false), json!(false))] {
+            let with = third.ask(way, enter(cannot.clone()), &answers).await.1["with"].clone();
+            assert_eq!(with, json!([[user(s.ben), bens, true], [user(s.anna), hers, true]]));
+            let told = third.heard("join-error").await;
+            // An app that knows of locks says it in its own words.
+            assert_eq!(told.len(), usize::from(reads.is_null()), "{way} {cannot}: {told:?}");
+            if let Some(told) = told.first() {
+                assert!(told["error"].as_str().unwrap().contains("Reload or update") && told["channelId"].is_null(), "{told}");
+            }
+            let state = if way == "voice-channel-join" { ben.first(&["voice-channel-joined"]).await.1["user"].clone() }
+                else { ben.first(&["voice-channel-state"]).await.1["members"][2].clone() };
+            assert_eq!((&state["userId"], &state["lock"]), (&json!(user(s.outsider)), &reads), "{way} {cannot}");
+            // The room is open for somebody else already.
+            let with = phone.ask("voice-channel-join", enter(Value::Null), &answers).await.1["with"].clone();
+            assert_eq!(with[2][2], reads);
+            assert!(phone.heard("join-error").await.is_empty());
+            phone.emit("voice-channel-leave", leave.clone()).await;
+            ben.first(&["voice-channel-user-left"]).await;
+            third.emit(back, leave.clone()).await;
+            ben.first(&[if way == "voice-channel-join" { "voice-channel-user-left" } else { "voice-channel-state" }]).await;
+            for device in [&mut phone, &mut third, &mut ben, &mut anna] { device.drain().await; }
+        }
+    }
+
+    anna.emit("voice-channel-unsubscribe", leave.clone()).await;
+    ben.first(&["voice-channel-state"]).await;
+    assert_eq!(ben.ask("voice-channel-cards", cards(json!([hers])), &["voice-channel-cards"]).await.1["cards"], json!({}));
+}
+
+/// A card is signed for one room. Somebody who is moved to another one can lock that as well, and everybody
+/// there reads so at once. The card itself comes when their app joins.
+#[tokio::test]
+async fn somebody_who_is_moved_to_another_voice_room_brings_no_card_of_the_first() {
+    let s = apart().await;
+    let here = room(&s, "here", ChannelKind::Voice, &[s.owner, s.anna]).await;
+    let there = room(&s, "there", ChannelKind::Voice, &[s.owner, s.anna]).await;
+    let (mut owner, mut anna) = (s.socket(s.owner).await, s.socket(s.anna).await);
+    let enter = |room: &str, card: Value| json!({"channelId": room, "requestId": "r", "lock": card});
+    let answers = ["voice-channel-admitted", "voice-channel-error"];
+    owner.ask("voice-channel-join", enter(&there, json!("the owner's card")), &answers).await;
+    for (card, reads) in [(json!("for here"), json!(true)), (json!(false), json!(false)), (Value::Null, Value::Null)] {
+        anna.ask("voice-channel-join", enter(&here, card.clone()), &answers).await;
+        owner.drain().await;
+        owner.emit("move-user-to-voice-channel", json!({"targetUserId": user(s.anna), "toChannelId": there})).await;
+        assert_eq!(anna.first(&["voice-self-moved"]).await.1["toChannelId"], json!(there));
+        let at = loop {
+            let state = owner.first(&["voice-channel-state"]).await.1;
+            if state["channelId"] != json!(there) { continue; }
+            let Some(moved) = state["members"].as_array().unwrap().iter().find(|one| one["userId"] == json!(user(s.anna))) else { continue; };
+            assert_eq!(moved["lock"], reads, "{card}");
+            break moved["socketId"].clone();
+        };
+        let ask = json!({"channelId": there, "of": [at]});
+        assert_eq!(owner.ask("voice-channel-cards", ask.clone(), &["voice-channel-cards"]).await.1["cards"], json!({}), "{card}");
+        owner.drain().await;
+        let at_hers = json!({"sessionId": format!("channel:{there}"), "card": 1, "to": {(at.as_str().unwrap()): 1}});
+        anna.emit("call-keys", at_hers).await; // to herself, which says that no card of the first room goes along
+        assert!(anna.first(&["call-keys"]).await.1.get("lock").is_none());
+        anna.ask("voice-channel-join", enter(&there, json!("for there")), &answers).await;
+        assert_eq!(owner.ask("voice-channel-cards", ask, &["voice-channel-cards"]).await.1["cards"], json!({(at.as_str().unwrap()): "for there"}));
+        anna.emit("voice-channel-leave", json!({"channelId": there})).await;
+        owner.first(&["voice-channel-user-left"]).await;
+    }
+}
+
 /// Who is taken out of a voice room shares no screen there any more: the others' apps are told,
 /// as after a mute.
 #[tokio::test]

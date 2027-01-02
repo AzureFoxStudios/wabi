@@ -41,6 +41,41 @@ async fn add_voice_reasons(state: &SioState, channel_id: &str, user_id: i64, rep
     }
 }
 
+/// Everybody else in the room, as `[account, device, can it lock]`. With it an app knows what it is in before it
+/// says a word there. A server that leaves it out knows nothing of keys.
+fn others_in_room(members: &[VoiceParticipant], device: &str) -> Vec<Value> {
+    members.iter().filter(|p| p.socket_id != device).map(|p| json!([p.stable_id, p.socket_id, can_lock(&p.lock)])).collect()
+}
+
+/// An older app came into a room that everybody else there can keep encrypted. While it is there they speak openly,
+/// and an older app says nothing of that. So it is told here, in the one way such an app shows a line of ours.
+fn tell_older_app(socket: &SocketRef, card: &Value, with: &[Value]) {
+    if !card.is_null() || with.is_empty() || with.iter().any(|other| other[2] != true) { return; }
+    let _ = socket.emit("join-error", &json!({
+        "error": "This room is only encrypted (experimental) while everybody in it has a newer Wabi. Reload or update yours, and it is again.",
+    }));
+}
+
+/// Devices in one `voice-channel-cards`.
+const MOST_CALL_CARDS: usize = 32;
+
+/// `voice-channel-cards {channelId, of: [device, ...]}`: who speaks in an encrypted room seals its key for each device
+/// there, and needs the card of each for that. Cards are far longer than the list of people, which goes to everybody
+/// who sees the room. So it only says who has one, and somebody in the room asks here for those they need.
+async fn on_voice_channel_cards(socket: SocketRef, data: Value, state: SioState) {
+    if resolve_identity(&socket, &state).await.is_none() { return; }
+    let Some(channel_id) = data.get("channelId").and_then(Value::as_str) else { return; };
+    let Some(of) = data.get("of").and_then(Value::as_array).filter(|of| of.len() <= MOST_CALL_CARDS) else { return; };
+    let me = socket.id.to_string();
+    let voice = state.voice_channels.read().await;
+    let Some(members) = voice.get(channel_id).filter(|members| members.iter().any(|p| p.socket_id == me)) else { return; };
+    let cards: serde_json::Map<String, Value> = members.iter()
+        .filter(|p| p.lock.is_string() && of.iter().any(|device| device == p.socket_id.as_str()))
+        .map(|p| (p.socket_id.clone(), p.lock.clone()))
+        .collect();
+    let _ = socket.emit("voice-channel-cards", &json!({ "channelId": channel_id, "cards": cards }));
+}
+
 #[allow(dead_code)]
 async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
@@ -116,9 +151,10 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         transmit_mode: if forced_listen_only { "listening" } else { "primary" }.to_string(),
         is_listening_only: forced_listen_only,
         profile_picture,
+        lock: group_call_card(&data),
     };
 
-    let current_members: Vec<Value> = {
+    let (current_members, with): (Vec<Value>, Vec<Value>) = {
         let mut voice = state.voice_channels.write().await;
         if !voice_intent_current(&socket, &channel_id, false, epoch) { return; }
         let members = voice.entry(channel_id.clone()).or_default();
@@ -146,7 +182,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
 
         members.retain(|p| p.socket_id != socket_id);
         members.push(participant.clone());
-        members.iter().map(voice_participant_to_view).collect()
+        (members.iter().map(voice_participant_to_view).collect(), others_in_room(members, &socket_id))
     };
 
     // Exact-device admission is the bridge from Socket.IO control-plane consent
@@ -171,6 +207,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         "mutedOnEntry": muted_on_entry,
         "serverMuted": server_muted,
         "serverDeafened": server_deafened,
+        "with": with,
     });
     if policy_listen_only {
         reply["listenOnlyReason"] = json!("room");
@@ -178,6 +215,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
     }
     add_voice_reasons(&state, &channel_id, user_id_num, &mut reply).await;
     let _ = socket.emit("voice-channel-admitted", &reply);
+    tell_older_app(&socket, &participant.lock, &with);
     let _ = socket.emit(
         "voice-channel-state",
         &json!({
@@ -268,18 +306,20 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
     };
 
     let own = own_voice_state(&channel_id, &socket_id, &data);
+    let card = group_call_card(&data);
     let mut actual_listening_only = true;
-    let current_members: Vec<Value> = {
+    let (current_members, with): (Vec<Value>, Vec<Value>) = {
         let mut voice = state.voice_channels.write().await;
         if !voice_intent_current(&socket, &channel_id, true, epoch) { return; }
         let members = voice.entry(channel_id.clone()).or_default();
         // If this socket is already a primary participant in the channel, a
         // redundant subscribe must not demote its media admission.
         let already_primary = members
-            .iter()
-            .any(|p| p.socket_id == socket_id && !p.is_listening_only);
-        if already_primary {
+            .iter_mut()
+            .find(|p| p.socket_id == socket_id && !p.is_listening_only);
+        if let Some(already) = already_primary {
             actual_listening_only = false;
+            already.lock = card.clone();
         } else {
             if let Some(limit) = policy.user_limit {
                 let already_present = members.iter().any(|p| p.stable_id == stable_id);
@@ -310,9 +350,10 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
                 transmit_mode: "listening".to_string(),
                 is_listening_only: true,
                 profile_picture: profile_picture.clone(),
+                lock: card.clone(),
             });
         }
-        members.iter().map(voice_participant_to_view).collect()
+        (members.iter().map(voice_participant_to_view).collect(), others_in_room(members, &socket_id))
     };
 
     // Preserve a primary admission when a legacy/redundant subscribe arrives.
@@ -339,9 +380,11 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         "listeningOnly": actual_listening_only,
         "serverMuted": server_muted,
         "serverDeafened": server_deafened,
+        "with": with,
     });
     add_voice_reasons(&state, &channel_id, user_id_num, &mut reply).await;
     let _ = socket.emit("voice-channel-admitted", &reply);
+    tell_older_app(&socket, &card, &with);
     tell_who_records(&io, &channel_id, &socket_id, &stable_id).await;
     emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
         "channelId": channel_id,

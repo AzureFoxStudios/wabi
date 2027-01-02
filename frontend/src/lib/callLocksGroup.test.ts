@@ -1,13 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, connect, keys, liveTracks, lose, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, connect, keys, liveTracks, lose, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { App, comes, lockedApp, MINE, overTheWire, quiet, says, share, tick, until, voices } from '../../test/callLockFixture';
 import type { LockView } from './callLock/callLock';
-import type { Piece } from './callLock/callPieces';
 import type { KeyLine } from './callLock/groupLock';
 import { GroupLock } from './callLock/groupLock';
-import { LockedWire } from './callLock/lockedWire';
-import { device, settled } from './callLock/testCall';
-import { Group, GROUP, Person } from './callLock/testGroup';
+import { Group, GROUP } from './callLock/testGroup';
 
 const { SocketManager } = await import('./socketConnectionCore');
 const calling = await import('./calling_impl_core');
@@ -15,27 +13,18 @@ const { callSocketInitialized } = await import('./callSocketLifecycle');
 const { callSessionManager } = await import('./callSessionManager');
 const { groupMembership } = await import('./groupAccess');
 const { disconnectWabidbCall } = await import('./callingWabidb');
-const { answerLock, beginGroupLock, endGroupLock, groupLockOf, groupLockOver, livekitCarries } = await import('./callLocks');
+const { answerLock, beginGroupLock, channelLockOf, channelLockOver, endChannelLock, endChannelLocks, livekitCarries } = await import('./callLocks');
 const { callLockViews, callOfflineNotice, incomingCall, outgoingCall } = await import('./callingStateStores');
 const { applyRemoteRecordingPresence, groupCallRecordingParticipants, recordsHere } = await import('./callRecordingPresence');
 
-const TRIP = 'trip', KEPT = 'wabi.calls.locked:https://one.example|1', WAY = 'wabi_call_transport_mode', MINE = btoa('\x01\x02\x03');
+const TRIP = 'trip', KEPT = 'wabi.calls.locked:https://one.example|1', WAY = 'wabi_call_transport_mode';
 const SAM = 'user-2', ANN = 'user-3', TOM = 'user-4';
 const view = (): LockView | undefined => get(callLockViews)[TRIP];
-const overTheWire = <Words>(words: Words): Words => JSON.parse(JSON.stringify(words ?? null));
-/** Until the app and the keys have nothing to do any more. */
-const quiet = async () => { for (let turn = 0; turn < 4; turn++) { await settle(); await settled(); } };
-/** Something that is there only after a while, for the app or for the keys. */
-async function until(there: () => unknown): Promise<void> {
-	for (let turn = 0; turn < 400 && !there(); turn++) { await settle(); await settled(); }
-	expect(there()).toBeTruthy();
-}
 
-/** The app's own place in the call: for the others it is somebody with a card, and the server writes down what goes to it. */
-class App extends Person {
-	socketOfIt!: FixtureSocket;
+/** The app in the call of a group. */
+class InGroup extends App {
 	constructor(group: Group, readonly server: { older?: boolean; open?: boolean; hides?: string; refuses?: boolean } = {}) {
-		super(group, 'user-1', 'older');
+		super(group);
 		const tell = (event: string, words: object) => this.socketOfIt.receive(event, { channelId: TRIP, channelName: 'Trip', ...words });
 		const about = (user: string) => ({ userId: user, stableUserId: user, username: user });
 		const mine = (user: string, other: string, device: string) => (user === this.user ? device : other);
@@ -44,27 +33,12 @@ class App extends Person {
 			left: (user: string, [socketId]: string[], dropped: boolean) => tell(mine(user, 'group-call-participant-left', 'group-call-device-left'), { ...about(user), socketId, dropped }),
 			heard: (userId: string, senderSocket: string, words: unknown) => this.socketOfIt.receive('call-keys', { sessionId: GROUP, userId, senderSocket, words })
 		} });
-		this.down = (piece) => this.socketOfIt.receive('wabidb-media', piece);
 	}
 
-	/** From now on the app has this connection. */
-	over(socket: FixtureSocket): FixtureSocket {
-		this.socketOfIt = socket;
-		const emit = socket.emit.bind(socket);
-		socket.emit = (event, data) => {
-			emit(event, data);
-			if (socket.connected) this.asks(event, overTheWire(data), socket);
-			return socket;
-		};
-		return socket;
-	}
-
-	private asks(event: string, data: any, socket: FixtureSocket): void {
+	protected override asks(event: string, data: any, socket: FixtureSocket): void {
+		super.asks(event, data, socket);
 		const { group } = this;
-		if (event === 'call-keys') group.say(data.to, this);
-		if (event === 'wabidb-media' && data.sessionId === GROUP) group.pass(data, this);
 		if (event === 'group-call-leave') this.leaves();
-		if (event === 'join-wabidb-call') queueMicrotask(() => { for (const piece of group.kept.values()) if (piece.senderSocket !== socket.id) this.hears(piece); });
 		if ((event === 'call-initiate' || event === 'call-answer') && data.channelId === TRIP) queueMicrotask(() => {
 			const { requestId, lock } = data, { older, open, hides, refuses } = this.server;
 			if (refuses) return socket.receive('call-error', { code: 'call_is_locked', message: 'Reload or update it, then join again.', channelId: TRIP, requestId, targetUserId: TRIP });
@@ -78,32 +52,12 @@ class App extends Person {
 			});
 		});
 	}
-
-	get sent(): any[] { return this.socketOfIt.all('wabidb-media').filter(({ sessionId }) => sessionId === GROUP); }
-	get voice(): any[] { return this.sent.filter(({ kind }) => kind === 'audio'); }
 }
-
-/** What came out of a lock here, for the app's own relay. */
-let heard: Piece[] = [];
-const wires = new Set<LockedWire>();
-const pass = LockedWire.prototype.pass;
-/** So much later, the app and the others look how it is. All of them do so every half a second. */
-let every: ReturnType<typeof spyOn<typeof globalThis, 'setInterval'>>, clock: ReturnType<typeof spyOn<Performance, 'now'>>, later = 0, others: Person[] = [];
-async function tick(ms = 0): Promise<void> {
-	later += ms;
-	for (const [run, each] of [...every.mock.calls]) if (each === 500) (run as () => void)();
-	for (const { lock } of others) lock?.tick();
-	await quiet();
-}
-const passes = spyOn(LockedWire.prototype, 'pass');
-beforeAll(() => { passes.mockImplementation(function (this: LockedWire, piece: Piece) { if (!wires.has(this)) heard.push(piece); pass.call(this, piece); }); });
-afterAll(() => { passes.mockRestore(); });
 
 /** The app, in a group that can be called, and the server it is connected to. */
-function app(server: App['server'] = {}): { group: Group; me: App; socket: FixtureSocket; manager: any } {
-	const group = new Group(), me = new App(group, server), socket = me.over(connect()), manager = new SocketManager() as any;
-	Object.defineProperty(group, 'now', { get: () => performance.now() });
-	others = group.people;
+function app(server: InGroup['server'] = {}): { group: Group; me: InGroup; socket: FixtureSocket; manager: any } {
+	const group = new Group(), me = new InGroup(group, server), socket = me.over(connect()), manager = new SocketManager() as any;
+	share(group);
 	manager.socketInstance = socket;
 	manager.bindStateEventListeners(socket);
 	groupMembership.beginConnection();
@@ -112,39 +66,18 @@ function app(server: App['server'] = {}): { group: Group; me: App; socket: Fixtu
 	groupMembership.finishInit(realm);
 	return { group, me, socket, manager };
 }
-async function comes(group: Group, user: string, identity?: 'older'): Promise<Person> {
-	const one = group.person(user, identity ?? await device(`of ${user}`));
-	await one.enters();
-	if (one.lock) wires.add(one.wire);
-	await quiet();
-	return one;
-}
 /** This side calls the group, or goes into its call. */
 async function calls(socket: FixtureSocket): Promise<void> {
 	await calling.startGroupCall(socket as never, TRIP, 'Trip');
 	await quiet();
 }
-async function says(): Promise<void> { speak(); await quiet(); }
 
-beforeEach(async () => {
-	keys.device = await device('mine');
-	heard = [];
-	later = 0;
-	const now = performance.now.bind(performance);
-	every = spyOn(globalThis, 'setInterval');
-	clock = spyOn(performance, 'now').mockImplementation(() => now() + later);
-});
-afterEach(async () => {
+lockedApp(async () => {
 	calling.cleanupAllConnections();
 	await disconnectWabidbCall();
 	callOfflineNotice.set(null);
-	recordsHere(null, 'one');
+	recordsHere([], 'one');
 	for (const key of [KEPT, WAY]) localStorage.removeItem(key);
-	wires.clear();
-	FixturePeer.all = [];
-	keys.device = null;
-	every.mockRestore();
-	clock.mockRestore();
 });
 
 describe('the call of a group over the server', () => {
@@ -162,12 +95,12 @@ describe('the call of a group over the server', () => {
 		sam.says('from Sam');
 		ann.says('from Ann');
 		await quiet();
-		expect(heard.filter(({ payload }) => payload).map(({ userId, payload }) => `${userId} ${atob(payload!)}`)).toEqual(['2 from Sam', '3 from Ann']);
+		expect(voices()).toEqual(['2 from Sam', '3 from Ann']);
 		expect([group.twice, JSON.parse(localStorage.getItem(KEPT)!)]).toEqual([[], [GROUP]]);
 
 		calling.endCall(socket as never);
 		await quiet();
-		expect([get(callLockViews), liveTracks('audio'), groupLockOf(TRIP)]).toEqual([{}, 0, null]);
+		expect([get(callLockViews), liveTracks('audio'), channelLockOf(TRIP)]).toEqual([{}, 0, null]);
 		const before = group.said.length;
 		await comes(group, TOM);
 		await tick(5_000);
@@ -312,7 +245,7 @@ describe('the call of a group over the server', () => {
 		const { group, socket } = app();
 		await calls(socket);
 		const sam = await comes(group, SAM);
-		await groupLockOver(connect() as never);
+		await channelLockOver(TRIP, connect() as never);
 		socket.receive('group-call-device-left', { channelId: TRIP, userId: SAM, socketId: sam.socket });
 		await quiet();
 		expect(view()).toEqual({ state: 'locked' });
@@ -357,13 +290,13 @@ describe('the call of a group over the server', () => {
 	test('a call that has ended is not ended again by the next one, and an older one of another group ends with it', async () => {
 		const { socket } = app();
 		await calls(socket);
-		endGroupLock('other');
-		expect(groupLockOf(TRIP)).not.toBeNull();
-		const first = groupLockOf(TRIP)!, page = { here() {}, cut() {} }, second = beginGroupLock('other', page);
-		expect([groupLockOf(TRIP), groupLockOf('other') === second, get(callLockViews)]).toEqual([null, true, {}]);
+		endChannelLock('other');
+		expect(channelLockOf(TRIP)).not.toBeNull();
+		const first = channelLockOf(TRIP)!, page = { here() {}, cut() {} }, second = beginGroupLock('other', page);
+		expect([channelLockOf(TRIP), channelLockOf('other') === second, get(callLockViews)]).toEqual([null, true, {}]);
 		expect(await first.takes('call-offer', {}, SAM)).toBe(false);
-		endGroupLock();
-		expect(groupLockOf('other')).toBeNull();
+		endChannelLocks();
+		expect(channelLockOf('other')).toBeNull();
 	});
 
 	test('words for more devices than the server takes at once go out in parts, and none over another line', async () => {
@@ -426,13 +359,13 @@ describe('who records the call of a group', () => {
 		applyRemoteRecordingPresence({ active: false, scope: 'group', channelIds: [TRIP], recorder: { userId: SAM } });
 		expect(names()).toEqual([SAM]);
 
-		recordsHere('group:other', 'one');
+		recordsHere(['other'], 'one');
 		await quiet();
 		expect(sam.records).toEqual([]);
-		recordsHere(`group:${TRIP}`, 'one');
+		recordsHere([TRIP], 'one');
 		await quiet();
 		expect(sam.records).toEqual([['user-1', true]]);
-		recordsHere(null, 'one');
+		recordsHere([], 'one');
 		await quiet();
 		expect(sam.records.at(-1)).toEqual(['user-1', false]);
 		sam.lock!.recordsNow(false);
@@ -449,7 +382,7 @@ describe('who records the call of a group', () => {
 
 	test('one that runs already when the call begins is said in it', async () => {
 		const { group, socket } = app();
-		recordsHere(`group:${TRIP}`, 'one');
+		recordsHere([TRIP], 'one');
 		await calls(socket);
 		const sam = await comes(group, SAM);
 		await until(() => sam.records.length || (speak(), false));
@@ -485,7 +418,7 @@ describe('the call of a group from device to device', () => {
 
 		// That this device records goes out with a word of its own, to each of them.
 		const before = socket.all('call-offer').length;
-		recordsHere(`group:${TRIP}`, 'one');
+		recordsHere([TRIP], 'one');
 		await quiet();
 		expect(socket.all('call-offer').slice(before).map((one) => one.offer.lock.records)).toEqual([1, 1]);
 	});

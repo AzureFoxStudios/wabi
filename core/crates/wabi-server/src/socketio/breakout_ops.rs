@@ -125,6 +125,8 @@ impl RoomEntry {
             p.transmit_mode = "primary".into();
         }
         p.is_listening_only = chose_to_listen || self.policy_listen_only;
+        // A card is signed for one room. That its app can lock holds here too, so the room stays locked when they come.
+        p.lock = can_lock(&p.lock);
         let own = own.entering(self.muted_on_entry);
         p.is_muted = self.server_muted || own.muted;
         p.is_deafened = self.server_deafened || own.deafened;

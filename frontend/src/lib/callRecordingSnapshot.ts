@@ -38,7 +38,8 @@ export function recordedCall(): RecordedCall | null {
 	return rooms.size ? { key: 'voice', scope: 'channel', rooms: [...rooms].sort() } : null;
 }
 
-const sessionIdsOf = (call: RecordedCall): string[] => (call.scope === 'channel' ? call.rooms : [call.channelId ?? call.key]);
+/** The calls it takes, by their names in callSessionManager. */
+export const sessionIdsOf = (call: RecordedCall): string[] => (call.scope === 'channel' ? call.rooms : [call.channelId ?? call.key]);
 
 /** Another call can be heard beside this one. Its people see no sign, so nothing of theirs is taken. */
 export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot {

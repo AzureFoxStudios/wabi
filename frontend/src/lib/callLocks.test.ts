@@ -66,8 +66,8 @@ afterEach(async () => {
 	await disconnectWabidbCall();
 	callOfflineNotice.set(null);
 	incomingCall.set(null);
-	recordsHere(null, 'one');
-	recordsHere(null, 'two');
+	recordsHere([], 'one');
+	recordsHere([], 'two');
 	localStorage.removeItem(KEPT);
 	FixturePeer.all = [];
 	keys.device = null;
@@ -213,16 +213,16 @@ describe('a call of two over the server', () => {
 		expect(names()).toEqual(['Sam']);
 
 		// Record, Stop and Record again: the end of the first one comes after the beginning of the second.
-		recordsHere(CALL, 'one');
-		recordsHere(CALL, 'two');
-		recordsHere(null, 'one');
+		recordsHere([CALL], 'one');
+		recordsHere([CALL], 'two');
+		recordsHere([], 'one');
 		await quiet();
 		expect(sam.records).toEqual([true]);
 		expect(JSON.stringify(media(socket))).not.toContain('record');
-		recordsHere(CALL, 'two'); // it says so again and again, as long as it runs
+		recordsHere([CALL], 'two'); // it says so again and again, as long as it runs
 		await quiet();
 		const before = media(socket).length;
-		recordsHere(CALL, 'two');
+		recordsHere([CALL], 'two');
 		await quiet();
 		expect(media(socket).length).toBe(before);
 
@@ -233,7 +233,7 @@ describe('a call of two over the server', () => {
 
 	test('a recording that runs already when the call begins is said in it', async () => {
 		const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
-		recordsHere(CALL, 'one');
+		recordsHere([CALL], 'one');
 		await rings(socket, sam);
 		expect(sam.records).toEqual([true]);
 	});
@@ -241,8 +241,8 @@ describe('a call of two over the server', () => {
 	test('a recording of another call is not said in this one', async () => {
 		const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
 		await rings(socket, sam);
-		recordsHere('direct:user-9', 'one');
-		recordsHere('room-1', 'two');
+		recordsHere(['direct:user-9'], 'one');
+		recordsHere(['room-1'], 'two');
 		await quiet();
 		expect(sam.records).toEqual([]);
 	});
@@ -272,7 +272,7 @@ describe('a call of two from device to device', () => {
 
 		// That this device records goes out with a word of its own.
 		const before = socket.all('call-offer').length;
-		recordsHere(CALL, 'one');
+		recordsHere([CALL], 'one');
 		await quiet();
 		expect(socket.all('call-offer').length).toBe(before + 1);
 		expect(last(socket.all('call-offer')).offer.lock).toMatchObject({ records: 1 });

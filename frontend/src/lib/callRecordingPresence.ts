@@ -1,4 +1,4 @@
-import { derived, writable, type Readable } from 'svelte/store';
+import { derived, get, writable, type Readable } from 'svelte/store';
 
 export type CallRecordingScope = 'direct' | 'group' | 'channel';
 
@@ -10,15 +10,15 @@ export interface RecordingPresenceParticipant {
 }
 
 export const directCallRecordingParticipants = writable<RecordingPresenceParticipant[]>([]);
-const here = writable<string | null>(null);
-/** The call that this device records, by its key (RecordedCall), or null. A locked call says it to the others by itself as well. */
-export const recordedHere: Readable<string | null> = here;
+const here = writable<readonly string[]>([]);
+/** The calls that this device records, by their names in callSessionManager. A locked one says it to the others by itself as well. */
+export const recordedHere: Readable<readonly string[]> = here;
 let recordingHere = '';
 /** An end that comes only after the next recording has begun leaves that one alone. */
-export function recordsHere(call: string | null, recordingId: string): void {
-	if (!call && recordingId !== recordingHere) return;
+export function recordsHere(calls: readonly string[], recordingId: string): void {
+	if (!calls.length && recordingId !== recordingHere) return;
 	recordingHere = recordingId;
-	here.set(call);
+	if (get(here).join() !== calls.join()) here.set(calls);
 }
 export const groupCallRecordingParticipants = writable<Record<string, RecordingPresenceParticipant[]>>({});
 export const voiceCallRecordingParticipants = writable<Record<string, RecordingPresenceParticipant[]>>({});
@@ -146,13 +146,13 @@ export function removeDirectRecordingParticipant(userId: string): void {
  *  nor take it back. */
 const underLock = new Map<string, Set<string>>();
 const saysItself = (channelId: string, userId: string): boolean => underLock.get(channelId)?.has(userId) === true;
-/** `channelId`: in the call of this group. */
-export function recordsUnderLock(who: RecordingPresenceParticipant, on: boolean, channelId = ''): void {
+/** `channelId`: in the call of this group, or in this voice room. */
+export function recordsUnderLock(who: RecordingPresenceParticipant, on: boolean, channelId = '', scope: CallRecordingScope = 'group'): void {
 	const said = underLock.get(channelId) ?? new Set<string>();
 	if (on) underLock.set(channelId, said.add(who.userId)); else said.delete(who.userId);
 	const now = (list: RecordingPresenceParticipant[]) => (!on ? list.filter((one) => one.userId !== who.userId) : list.some((one) => one.userId === who.userId) ? list : [...list, who]);
 	if (!channelId) { directCallRecordingParticipants.update(now); return; }
-	groupCallRecordingParticipants.update(({ [channelId]: before = [], ...others }) => {
+	(scope === 'group' ? groupCallRecordingParticipants : voiceCallRecordingParticipants).update(({ [channelId]: before = [], ...others }) => {
 		const list = now(before);
 		return list.length ? { ...others, [channelId]: list } : others;
 	});
