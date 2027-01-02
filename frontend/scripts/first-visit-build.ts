@@ -3,21 +3,24 @@
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 import { textKeys, textsWith } from './text-keys.mjs';
-import { DOOR_SECTIONS, doorPart, lightPart, LIGHT_SECTIONS, OPENING_SECTIONS, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections';
+import { DOOR_SECTIONS, doorPart, FIRST_SECTIONS, lightPart, LIGHT_SECTIONS, OPENING_SECTIONS, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections';
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, an invitation's in light/*.ts, and the opening page's in opening/*.ts. */
+const PARTS = { door: DOOR_SECTIONS, opening: OPENING_SECTIONS, first: FIRST_SECTIONS };
+
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, an invitation's in light/*.ts, the opening page's in opening/*.ts and those of a new server's set-up in first/*.ts. The whole file, which comes with the app, goes without what only one page says. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const [, kind, code] = /\/src\/lib\/i18n\/(door|light|opening)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
+			const [, kind, code] = /\/src\/lib\/i18n\/(door|light|opening|first|locales)\/([a-z]{2,3})\.(?:ts|json)$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
 			const all = JSON.parse(readFileSync(file, 'utf8'));
-			const part = kind === 'light' ? lightPart(all) : doorPart(all, kind === 'door' ? DOOR_SECTIONS : OPENING_SECTIONS);
+			if (kind === 'locales') return JSON.stringify(doorPart(all, Object.keys(all).filter((section) => !SECTIONS_OF_ONE_PAGE.includes(section))));
+			const part = kind === 'light' ? lightPart(all) : doorPart(all, PARTS[kind as keyof typeof PARTS]);
 			// Every page has the light words in English already.
 			if (kind === 'door' && code === 'en') for (const section of LIGHT_SECTIONS) delete part[section];
 			return `export default JSON.parse(${JSON.stringify(JSON.stringify(part))});`;
@@ -126,7 +129,8 @@ export function appMessages(): Plugin {
  *
  * A page of its own (the Allow page, the invitation, hosting, a window beside the app) shares a few
  * parts with the door or the app and must not fetch all of them for that, so those parts are taken
- * out first: `small` from the door, `pages` and `window` from the app.
+ * out first: `small` from the door, `pages` and `window` from the app. So does the set-up of a new
+ * server, which opens before there is an app: `first`.
  *
  * Everything that is loaded later on demand keeps its own files.
  */
@@ -136,6 +140,7 @@ const SHELL = [/\/src\/routes\/\(app\)\/\+layout\.svelte$/, /\/src\/routes\/\(ap
 const DOOR = [/\/src\/routes\/\(app\)\/\+page\.svelte$/];
 const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/, /\/src\/lib\/firstRoom\/appSide\.ts$/];
 const OWN_PAGES = [/\/src\/routes\/\(app\)\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
+const FIRST = [/\/src\/lib\/firstSteps\/(?:(?:FirstSteps|Building|Ready)\.svelte|build\.ts)$/];
 const GROUPS: Group[] = [
 	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/client-optimized\/nodes\/[01]\.js$/] },
 	{ name: 'light', roots: INVITATION, sharedWith: [...SHELL, ...DOOR, ...OWN_PAGES] },
@@ -144,6 +149,7 @@ const GROUPS: Group[] = [
 	{ name: 'small', roots: DOOR, sharedWith: OWN_PAGES },
 	{ name: 'door', roots: DOOR },
 	{ name: 'pages', roots: APP, sharedWith: OWN_PAGES },
+	{ name: 'first', roots: APP, sharedWith: FIRST },
 	{ name: 'window', roots: APP, sharedWith: [/\/src\/routes\/\(app\)\/detached\/\+page\.svelte$/] },
 	{ name: 'app', roots: APP }
 ];
