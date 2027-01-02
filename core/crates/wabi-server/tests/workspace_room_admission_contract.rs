@@ -4,8 +4,9 @@ mod writer_drain;
 
 use wabi_server::adapter::WdbAdapter;
 use wabidb::{
-    domain::ChannelKind,
+    domain::{ChannelKind, IncidentUpdate},
     engine::{wabi_store::WabiStore, WabiDbConfig},
+    error::WabiError,
     projections::{forum::ForumProjection, incidents::IncidentProjection, room_placement},
     command::{CommandCommit, EventToWrite},
     store::ProjectionState,
@@ -127,11 +128,12 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
         .update_incident(
             &incident_room,
             &incident,
-            "Updated issue",
-            "Details",
-            "high",
-            "open",
-            Some(1),
+            IncidentUpdate {
+                title: Some("Updated issue".into()),
+                severity: Some("high".into()),
+                assigned_user_id: Some(Some(1)),
+                ..IncidentUpdate::default()
+            },
             1,
         )
         .await
@@ -187,12 +189,8 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
         .update_incident(
             &incident_room,
             &incident,
-            "Must refuse",
-            "Details",
-            "low",
-            "open",
-            None,
-            1
+            IncidentUpdate { title: Some("Must refuse".into()), ..IncidentUpdate::default() },
+            1,
         )
         .await
         .is_err());
@@ -227,4 +225,45 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
     assert_eq!(reopened.engine().applied_commit_seq(), watermark);
     assert_eq!(rows(&reopened.engine().projection_state()), expected);
     assert!(reopened.engine().is_healthy());
+}
+
+/// Each change reads the incident and writes it back whole. Two at the same moment must
+/// not undo each other, and when it was over is the first time, until it is open again.
+#[tokio::test]
+async fn changes_of_one_incident_at_the_same_moment_all_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into()).await.unwrap();
+    let room = store.create_channel("Incidents", ChannelKind::Incident, 1, false).await.unwrap();
+    let incident = store.create_incident(&room, "Stairs", "By the door", "low", 1).await.unwrap();
+    let change = |change: IncidentUpdate| store.update_incident(&room, &incident, change, 2);
+    let (title, severity, person, over) = tokio::join!(
+        change(IncidentUpdate { title: Some("Wet stairs".into()), ..IncidentUpdate::default() }),
+        change(IncidentUpdate { severity: Some("high".into()), ..IncidentUpdate::default() }),
+        change(IncidentUpdate { assigned_user_id: Some(Some(7)), ..IncidentUpdate::default() }),
+        store.resolve_incident(&room, &incident, 3),
+    );
+    for done in [title, severity, person, over] {
+        done.unwrap();
+    }
+    let now = || IncidentProjection::get_incident(store.engine().projection_state(), &room, &incident).unwrap().unwrap();
+    let all = now();
+    assert_eq!((all.title.as_str(), all.description.as_str(), all.severity.as_str()), ("Wet stairs", "By the door", "high"));
+    assert_eq!((all.assigned_user_id, all.status.as_str()), (Some(7), "resolved"));
+    assert!(all.resolved_at_micros.is_some());
+
+    let status = |status: &str| IncidentUpdate { status: Some(status.into()), ..IncidentUpdate::default() };
+    change(status("resolved")).await.unwrap();
+    assert_eq!(now().resolved_at_micros, all.resolved_at_micros, "said again, it is not over a second time");
+    change(status("open")).await.unwrap();
+    assert_eq!((now().status.as_str(), now().resolved_at_micros), ("open", None));
+    change(status("resolved")).await.unwrap();
+    assert!(now().resolved_at_micros > all.resolved_at_micros);
+
+    for missing in [
+        store.update_incident(&room, "nobody-reported-this", status("resolved"), 2).await,
+        store.resolve_incident(&room, "nobody-reported-this", 2).await,
+    ] {
+        assert!(matches!(missing, Err(WabiError::NotFound { .. })), "{missing:?}");
+    }
+    assert_eq!(store.list_incidents(&room).await.unwrap().len(), 1, "a change makes no incident out of nothing");
 }

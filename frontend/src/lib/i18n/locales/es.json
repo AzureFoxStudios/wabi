@@ -397,6 +397,7 @@
     "media": {
       "click_enlarge": "Clic para ampliar",
       "click_enlarge_with_options": "Clic para ampliar, clic derecho para opciones",
+      "small_copy_only": "No se pudo cargar la foto. Lo que ves es una copia pequeña.",
       "audio_not_supported": "Tu navegador no admite el elemento de audio.",
       "embedded_image_alt": "Imagen incrustada",
       "model_fallback_name": "modelo 3D",
@@ -9844,7 +9845,7 @@
     "remove_from_voice": "Quitar a {name} de la voz",
     "rec": "Rec",
     "nsfw": "NSFW",
-    "bookmarked_title": "Marcado para el cambio rápido",
+    "bookmarked_title": "Marcado",
     "whiteboard_live": "Alguien está en esta pizarra",
     "recording_count": "{n} grabación en esta llamada",
     "bookmarked": "marcado",

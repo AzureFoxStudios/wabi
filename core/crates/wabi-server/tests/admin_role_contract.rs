@@ -617,8 +617,8 @@ async fn dashboard_returns_real_health_and_bounded_sanitized_durable_activity_wi
     state.wdb.ingest_event("rbac", "remove_role", &json!({"userId":member,
         "workspaceId":"default-workspace", "role":"Member"})).await.unwrap();
     for channel in [&public, &private] {
-        state.wdb.ingest_event("channel", "update_settings", &json!({"row":{
-            "channel_id":channel, "description":"PRIVATE-PAYLOAD-CANARY", "token":"SECRET-TOKEN-CANARY"}})).await.unwrap();
+        state.wdb.ingest_event("channel", "update_settings", &json!({"channelId":channel, "changedBy":owner,
+            "changed":["PRIVATE-PAYLOAD-CANARY"], "description":"PRIVATE-PAYLOAD-CANARY", "token":"SECRET-TOKEN-CANARY"})).await.unwrap();
     }
     let before_read = state.wdb.engine().projection_state().applied_commit_seq();
     let (status, stats) = dashboard(&app, Some(&token(&state, owner))).await;
@@ -633,7 +633,7 @@ async fn dashboard_returns_real_health_and_bounded_sanitized_durable_activity_wi
     assert!(rows.iter().all(|row| row["createdAt"].is_null()));
     assert_eq!(rows[0]["action"], "channel_settings_updated");
     assert!(rows[0]["targetChannel"].is_null());
-    assert_eq!(rows[1]["targetChannel"], "public channel");
+    assert_eq!((&rows[1]["targetChannel"], &rows[1]["performedBy"]), (&json!("public channel"), &json!("owner")));
     assert_eq!(rows[2]["action"], "role_removed");
     assert_eq!(rows[2]["targetUser"], "member");
     assert!(rows[2]["performedBy"].is_null());
