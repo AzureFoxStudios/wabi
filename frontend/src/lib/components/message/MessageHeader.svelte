@@ -27,19 +27,19 @@
 	export let formatTimeTooltip: (timestamp: number) => string;
 
 	/** The role word after a name (D5): a word, never a glyph, never accent or seal. */
-	function roleWord(user: User | undefined, bot: boolean, t: (key: string) => string): { word: string; title: string } | null {
+	function roleWord(user: User | undefined, bot: boolean, t: (key: string) => string, toneOf = getTopRoleBadgeTone, staffTag = shouldShowStaffTag, labelOf = getTopRoleBadgeLabel): { word: string; title: string } | null {
 		if (bot) return { word: t('room_ai.bot'), title: t('room_ai.title_bot') };
 		if (!user) return null;
-		const tone = getTopRoleBadgeTone(user);
-		const shown = shouldShowStaffTag(user) || (tone === 'owner' && Boolean(getTopRoleBadgeLabel(user)));
+		const tone = toneOf(user);
+		const shown = staffTag(user) || (tone === 'owner' && Boolean(labelOf(user)));
 		if (!shown) return null;
-		if (tone === 'owner') return { word: 'Owner', title: 'Community owner' };
-		if (tone === 'admin') return { word: 'Admin', title: 'Community admin' };
-		if (tone === 'mod') return { word: 'Mod', title: 'Moderator' };
+		if (tone === 'owner') return { word: t('upop.role_owner'), title: t('msg_item.title_owner') };
+		if (tone === 'admin') return { word: t('upop.role_admin'), title: t('msg_item.title_admin') };
+		if (tone === 'mod') return { word: t('msg_item.mod_short'), title: t('ulist.role_title_mod') };
 		return null;
 	}
 
-	$: role = roleWord(author, isBot, $_);
+	$: role = roleWord(author, isBot, $_, getTopRoleBadgeTone, shouldShowStaffTag, getTopRoleBadgeLabel);
 	// Compact is the clock the gutter already shows; Complete and Detailed carry the date as well,
 	// so that stamp is shown after the name at every width (styles/stream.css).
 	$: fullStamp = Boolean(displayEnhancementSettingsStore?.timestampDisplayMode && displayEnhancementSettingsStore.timestampDisplayMode !== 'compact');

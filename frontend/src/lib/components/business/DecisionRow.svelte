@@ -1,7 +1,8 @@
 <!-- One decision: what was asked, the answer, why, who agreed. An idea never looks agreed. -->
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
-	import { reviewDecision, sourceLink, WorkflowError, type Decision } from '$lib/business/projectWorkflow';
+	import { whyNot, WorkflowError } from '$lib/business/projectRefusal';
+	import { reviewDecision, sourceLink, type Decision } from '$lib/business/projectWorkflow';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 
@@ -23,9 +24,8 @@
 		error = '';
 		try { await reviewDecision(channelId, row, approve); onchanged(); }
 		catch (cause) {
-			const status = cause instanceof WorkflowError ? cause.status : 0;
-			error = status === 409 ? $_('pflow.save_changed') : status === 403 ? $_('pflow.not_allowed') : $_('pflow.save_failed');
-			if (status === 409) onchanged();
+			error = whyNot(cause, { notAllowed: $_('pflow.not_allowed') });
+			if (cause instanceof WorkflowError && cause.status === 409) onchanged();
 		} finally { saving = false; }
 	}
 </script>

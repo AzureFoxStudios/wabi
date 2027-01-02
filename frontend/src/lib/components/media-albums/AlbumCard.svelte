@@ -3,9 +3,11 @@
 	import Icon from '../ui/Icon.svelte';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
 	import { formatTimestamp, isVideoAlbumItem, listedAlbumPicture, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import type { MediaAlbum, MediaAlbumItem } from '$lib/api';
 
 	export let album: MediaAlbum;
+	export let menu: Thing;
 	export let selected = false;
 	export let uploading = false;
 	export let previewItems: MediaAlbumItem[] = [];
@@ -15,18 +17,15 @@
 
 	/** The whole album, or one of the pictures on its cover. */
 	export let onOpen: (item?: MediaAlbumItem) => void = () => {};
-	export let onContextMenu: (event: MouseEvent, opener: HTMLElement) => void = () => {};
 	export let onAdd: () => void = () => {};
 	export let onDelete: () => void = () => {};
-
-	let name: HTMLButtonElement;
 </script>
 
 <!-- The name is the button for the whole card (its ::after lies over it); what lies above that has its own. -->
-<li class="album-card" class:selected aria-busy={uploading} on:contextmenu|preventDefault={(event) => onContextMenu(event, name)}>
+<li class="album-card" class:selected aria-busy={uploading} use:thing={menu}>
 	<div class="album-card-preview-row">
 		{#each previewItems as item, index (item.id)}
-			<button type="button" class="album-card-preview" aria-label={$_('ac.open_preview', { values: { name: album.name, index: index + 1 } })} on:click={() => onOpen(item)}>
+			<button type="button" class="album-card-preview" data-thing-link aria-label={$_('ac.open_preview', { values: { name: album.name, index: index + 1 } })} on:click={() => onOpen(item)}>
 				<SpoilerCover on={covered(item)} small>
 					{#if isVideoAlbumItem(item)}
 						<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /></video>
@@ -41,7 +40,7 @@
 	</div>
 	<div class="album-name-row">
 		<div class="album-name-stack">
-			<button bind:this={name} type="button" class="album-name" aria-current={selected || undefined} title={album.name} on:click={() => onOpen()}>{album.name}</button>
+			<button type="button" class="album-name" data-thing-link aria-current={selected || undefined} title={album.name} on:click={() => onOpen()}>{album.name}</button>
 			{#if uploading}<span class="album-row-status">{$_('media_albums.uploading')}</span>{/if}
 		</div>
 		<div class="album-card-actions">

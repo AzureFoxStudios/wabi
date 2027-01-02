@@ -244,7 +244,9 @@ try {
 		await viewer(page).locator('.lightbox-feedback-input').fill('');
 		// A comment in the list brings its dot into sight.
 		for (let turn = 0; turn < 4; turn++) await page.evaluate(() => document.activeElement?.blur()).then(() => page.keyboard.press('Shift+ArrowRight'));
+		const away = JSON.stringify(await settled(page));
 		await viewer(page).locator('.said').first().click();
+		for (let tries = 0; tries < 50 && JSON.stringify(await zoomed(page)) === away; tries++) await page.waitForTimeout(20);
 		const there = await settled(page), its = await dot(page);
 		assert.ok(its.x > there.frame.left && its.x < there.frame.right && its.y > there.frame.top && its.y < there.frame.bottom, 'the dot is in sight');
 		await page.keyboard.press('ArrowRight');

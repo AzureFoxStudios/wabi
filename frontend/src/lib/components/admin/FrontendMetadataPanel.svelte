@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import type { FrontendAppMetadataPolicy } from '$lib/api';
 	import type { DeskPosterBlock } from '../../../../../shared/adminPolicyContracts';
 	import { onMount } from 'svelte';
@@ -158,7 +159,7 @@
 							onclick={() => (target === 'icon' ? iconInput : bannerInput)?.click()}
 							ondragover={event => dragAsset(target, event)} ondragleave={() => dragTarget = null}
 							ondrop={event => dropAsset(target, event)}>
-							<span class="branding-asset-preview" class:banner={target === 'banner'}>{#if source}<img src={source} alt="" />{:else}<span>{target === 'icon' ? $_('map.icon') : $_('profile_settings.banner')}</span>{/if}</span>
+							<span class="branding-asset-preview" class:banner={target === 'banner'}>{#if source}<img src={source} alt="" use:inkLogo />{:else}<span>{target === 'icon' ? $_('map.icon') : $_('profile_settings.banner')}</span>{/if}</span>
 							<strong>{frontendMetadataUploadTarget === target ? $_('wb.uploading') : target === 'icon' ? $_('fmp.server_icon') : $_('fmp.server_banner')}</strong>
 							<span>{target === 'icon' ? $_('fmp.square') : $_('fmp.wide')} · {$_('fmp.choose_drop')}</span>
 						</button>
@@ -215,7 +216,7 @@
 			<div class="branding-preview" style:--branding-preview-accent={safeAccent}>
 				{#if resolveFrontendMetadataAssetUrl(frontendAppMetadata.bannerUrl)}<img class="branding-preview-banner" src={resolveFrontendMetadataAssetUrl(frontendAppMetadata.bannerUrl) ?? undefined} alt="" />{/if}
 				<div class="branding-preview-copy">
-					<div class="branding-preview-avatar">{#if resolveFrontendMetadataAssetUrl(frontendAppMetadata.iconUrl)}<img src={resolveFrontendMetadataAssetUrl(frontendAppMetadata.iconUrl) ?? undefined} alt="" />{:else}<span>{(frontendAppMetadata.displayName || 'W').charAt(0).toUpperCase()}</span>{/if}</div>
+					<div class="branding-preview-avatar">{#if resolveFrontendMetadataAssetUrl(frontendAppMetadata.iconUrl)}<img src={resolveFrontendMetadataAssetUrl(frontendAppMetadata.iconUrl) ?? undefined} alt="" use:inkLogo />{:else}<span>{(frontendAppMetadata.displayName || 'W').charAt(0).toUpperCase()}</span>{/if}</div>
 					<div><strong>{frontendAppMetadata.displayName || $_('fmp.your_server')}</strong>{#if frontendAppMetadata.description}<p>{frontendAppMetadata.description}</p>{/if}{#if frontendAppMetadata.tagline}<small>{frontendAppMetadata.tagline}</small>{/if}</div>
 				</div>
 			</div>

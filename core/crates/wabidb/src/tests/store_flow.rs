@@ -1,6 +1,6 @@
 //! What the server relies on, tried on the whole engine.
 
-use super::{command, config, event, files_with, open};
+use super::{command, config, event, files_with, numbered, numbers_in, open};
 use crate::command::{CommandCommit, EventToWrite};
 use crate::engine::{WabiDbEngine, LIVE_CHECKPOINT_MARKER, PLAUSIBLE_AHEAD};
 use crate::error::{DatabaseFault, Result, WabiError};
@@ -152,22 +152,11 @@ async fn old_copies_of_deleted_text_go_too() {
     // Many rooms in turns, so that rows come in the middle of the tables.
     let row = |n: usize| {
         let id = blake3::hash(&n.to_le_bytes()).to_hex();
-        message(&format!("ch_{:02}", n % 40), &format!("msg_{}", &id[..32]), &format!("<{n:05}>").repeat(1 + n % 90))
+        message(&format!("ch_{:02}", n % 40), &format!("msg_{}", &id[..32]), &numbered(n))
     };
     let (deleted, stay): (BTreeSet<_>, BTreeSet<_>) = (0..MESSAGES).partition(|n| n % 3 > 0);
     for restarted in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let in_the_files = || -> BTreeSet<usize> {
-            let mut found = BTreeSet::new();
-            for file in std::fs::read_dir(dir.path()).unwrap() {
-                for window in std::fs::read(file.unwrap().path()).unwrap().windows(7) {
-                    if let [b'<', digits @ .., b'>'] = window {
-                        found.extend(std::str::from_utf8(digits).ok().and_then(|digits| digits.parse::<usize>().ok()));
-                    }
-                }
-            }
-            found
-        };
         let mut engine = open(dir.path()).await;
         // After a start it looks at all pages. This was that; from now on it is only
         // the ones that are written.
@@ -185,13 +174,13 @@ async fn old_copies_of_deleted_text_go_too() {
             drop(engine);
             engine = open(dir.path()).await;
         }
-        let left = in_the_files().intersection(&deleted).count();
+        let left = numbers_in(dir.path()).intersection(&deleted).count();
         assert!(left > 0, "SQLite left nothing behind, so this test shows nothing");
         engine.look_at_pages_now();
         // The log has them until it is emptied.
         let until = std::time::Instant::now() + Duration::from_secs(20);
-        while in_the_files() != stay {
-            let now = in_the_files().intersection(&deleted).count();
+        while numbers_in(dir.path()) != stay {
+            let now = numbers_in(dir.path()).intersection(&deleted).count();
             assert!(std::time::Instant::now() < until, "restarted: {restarted}; {now} of {left} are still there");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

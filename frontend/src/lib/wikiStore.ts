@@ -69,7 +69,7 @@ export function createWikiWorkspace() {
 	 return () => !disposed && generation === version && get(wikiChannelId) === channelId
 	  && getAuthToken() === token && getServerUrl() === server;
 	}
-	const stopAuth = onAuthSessionCleared(clear);
+	const stopAuth = onAuthSessionCleared((server) => { if (server === getServerUrl()) clear(); });
 	const stopContext = groupMembership.onContextChanged(clear);
 	const stopRevocation = groupMembership.onRevoked(event => {
 	 if (event.channelId === get(wikiChannelId)) clear();
@@ -259,7 +259,7 @@ export function createWikiWorkspace() {
 	async function updateWikiPage(
 		channelId: string,
 		pageId: string,
-		data: { expectedUpdatedAtMicros: number; title?: string; body?: string; parentPageId?: string; slug?: string; orderIndex?: number },
+		data: { expectedUpdatedAtMicros: number; title: string; body: string; parentPageId?: string; slug?: string; orderIndex?: number },
 		refused?: (refusal: WikiRefusal) => void
 	): Promise<WikiPage | null> {
 	 const isCurrent = capture(channelId);

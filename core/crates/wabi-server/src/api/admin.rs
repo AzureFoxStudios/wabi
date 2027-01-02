@@ -2919,9 +2919,10 @@ async fn get_dashboard_stats(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
-    }
+    let reader = match admin_auth(&headers, &state).await {
+        Ok(user_id) => user_id,
+        Err(resp) => return resp,
+    };
 
     // ── Users: real counts from the user projection ──
     let users = match state.wdb.list_users().await {
@@ -3048,7 +3049,7 @@ async fn get_dashboard_stats(
             total_emojis: 0, // emoji projection not wired to a count yet
             total_messages,
             total_audit_entries,
-            open_reports: 0, // no moderation report intake/read model exists
+            open_reports: super::server_center::open_reports_for(&state, reader).await,
         },
         extra: Some(json!({
             "registeredUsers": registered_users,
@@ -3061,8 +3062,7 @@ async fn get_dashboard_stats(
             // Additive read-model metadata: zero/empty placeholders below do
             // not claim real counts or an absence of activity. Old clients
             // keep their response shape; new clients can label these honestly.
-            "unavailableMetrics": ["totalMessages", "totalEmojis", "mutedUsers",
-                "openReports", "topUsers"],
+            "unavailableMetrics": ["totalMessages", "totalEmojis", "mutedUsers", "topUsers"],
         })),
         role_distribution,
         status_distribution: vec![StatusDistEntry {

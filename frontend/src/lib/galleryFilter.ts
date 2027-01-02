@@ -1,7 +1,10 @@
 import type { GalleryItem } from './galleryStore';
+import { isShaderFile } from './shaders/shaderFile';
 
-export type GalleryMediaTypeFilter = 'all' | 'image' | 'video' | 'document' | 'model';
-export type GalleryMediaKind = 'image' | 'video' | 'document' | 'model' | 'unknown';
+export type GalleryMediaTypeFilter = 'all' | 'image' | 'video' | 'document' | 'model' | 'shader';
+export type GalleryMediaKind = 'image' | 'video' | 'document' | 'model' | 'shader' | 'unknown';
+/** Whether its file is something to look at. Everything else is a sheet with its name, and its file waits until somebody opens it. */
+export const showsPicture = (kind: GalleryMediaKind): boolean => kind === 'image' || kind === 'video';
 
 export interface GalleryFilterState {
 	query: string;
@@ -49,6 +52,7 @@ export function guessGalleryMediaKind(mime: string | null, name: string): Galler
 	if (ext && VIDEO_EXTENSIONS.has(ext)) return 'video';
 	if (ext && DOCUMENT_EXTENSIONS.has(ext)) return 'document';
 	if (ext && MODEL_EXTENSIONS.has(ext)) return 'model';
+	if (isShaderFile(name)) return 'shader';
 	return 'unknown';
 }
 
@@ -59,7 +63,8 @@ export function guessGalleryMediaKind(mime: string | null, name: string): Galler
  */
 export function filterGalleryItems(
 	items: GalleryItem[],
-	filter: GalleryFilterState
+	filter: GalleryFilterState,
+	covered: (item: GalleryItem) => boolean = () => false
 ): GalleryItem[] {
 	const query = filter.query.trim().toLowerCase();
 	return items.filter((item) => {
@@ -71,8 +76,10 @@ export function filterGalleryItems(
 		if (filter.uploaderId !== null && item.uploadedBy !== filter.uploaderId) return false;
 		if (query) {
 			const creatorName = (item.creator?.username || '').toLowerCase();
-			const caption = (item.caption || '').toLowerCase();
-			const name = item.attachmentName.toLowerCase();
+			// A covered one is not found by its words: being there would already tell them.
+			const hidden = covered(item);
+			const caption = hidden ? '' : (item.caption || '').toLowerCase();
+			const name = hidden ? '' : item.attachmentName.toLowerCase();
 			if (!creatorName.includes(query) && !caption.includes(query) && !name.includes(query)) {
 				return false;
 			}

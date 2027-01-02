@@ -69,6 +69,7 @@ use crate::{
     packet::Packet,
     peekable::PeekableReceiver,
     service::{ProtocolVersion, TransportType},
+    visitor::{Queue, Visitor},
 };
 use bytes::Bytes;
 use engineioxide_core::Str;
@@ -78,7 +79,7 @@ use tokio::{
     sync::{
         mpsc::{self},
         mpsc::{error::TrySendError, Receiver},
-        Mutex,
+        Mutex, OwnedMutexGuard,
     },
     task::JoinHandle,
 };
@@ -133,17 +134,22 @@ fn announced(msg: &str) -> Option<usize> {
 /// A permit holds a place in the internal channel to send one packet to the client.
 pub struct Permit<'a> {
     inner: mpsc::Permit<'a, PacketBuf>,
+    queue: &'a Queue,
 }
 impl Permit<'_> {
+    fn send(self, packets: PacketBuf) {
+        self.queue.add(bytes_of(&packets));
+        self.inner.send(packets);
+    }
     /// Consume the permit and emit a message to the client.
     #[inline]
     pub fn emit(self, msg: Str) {
-        self.inner.send(smallvec![Packet::Message(msg)]);
+        self.send(smallvec![Packet::Message(msg)]);
     }
     /// Consume the permit and emit a binary message to the client.
     #[inline]
     pub fn emit_binary(self, data: Bytes) {
-        self.inner.send(smallvec![Packet::Binary(data)]);
+        self.send(smallvec![Packet::Binary(data)]);
     }
 
     /// Consume the permit and emit a message with multiple binary data to the client.
@@ -155,7 +161,7 @@ impl Permit<'_> {
         for d in data {
             packets.push(Packet::Binary(d));
         }
-        self.inner.send(packets);
+        self.send(packets);
     }
 
     /// Consume the permit and emit a message with multiple binary data to the client.
@@ -167,12 +173,12 @@ impl Permit<'_> {
         for d in data {
             packets.push(Packet::Binary(d));
         }
-        self.inner.send(packets);
+        self.send(packets);
     }
 }
 
-/// What the binary packets of one message may come to.
-const MAX_BINARY_BYTES: usize = 8 * 1024 * 1024;
+/// What the binary packets of one message may come to. Wabi's apps send none.
+const MAX_BINARY_BYTES: usize = 256 * 1024;
 const MAX_BINARY_PIECES: usize = 1_000;
 
 /// Buffered packets to send to the client.
@@ -181,6 +187,16 @@ const MAX_BINARY_PIECES: usize = 1_000;
 /// The [`PacketBuf`] stack size will impact the dynamically allocated buffer
 /// of the internal mpsc channel.
 pub(crate) type PacketBuf = SmallVec<[Packet; 2]>;
+
+/// What packets take while they wait. The short ones that keep a connection going don't count.
+pub(crate) fn bytes_of(packets: &PacketBuf) -> usize {
+    let bytes = |packet: &Packet| match packet {
+        Packet::Message(msg) => msg.len(),
+        Packet::Binary(data) | Packet::BinaryV3(data) => data.len(),
+        _ => 0,
+    };
+    packets.iter().map(bytes).sum()
+}
 
 /// A [`Socket`] represents a client connection to the server.
 /// It is agnostic to the [`TransportType`].
@@ -208,6 +224,12 @@ where
     /// Whether the socket is currently upgrading to a new transport.
     upgrading: AtomicBool,
 
+    /// Held by the websocket that wants to become the transport.
+    takes_over: Arc<Mutex<()>>,
+
+    /// Held by the polling request that sends something.
+    pub(crate) sending: Mutex<()>,
+
     /// Channel to send [`PacketBuf`] to the connection
     ///
     /// It is used and managed by the [`EngineIo`](crate::engine) struct depending on the transport type
@@ -227,6 +249,10 @@ where
 
     /// Channel to send [PacketBuf] to the internal connection
     internal_tx: mpsc::Sender<PacketBuf>,
+    /// How much waits in it.
+    pub(crate) queue: Arc<Queue>,
+    /// What came in and is no whole message yet.
+    pub(crate) arriving: Arc<Queue>,
 
     /// Internal channel to receive Pong [`Packets`](Packet) (v4 protocol) or Ping (v3 protocol) in the heartbeat job
     /// which is running in a separate task
@@ -272,15 +298,23 @@ where
     ) -> Self {
         let (internal_tx, internal_rx) = mpsc::channel(config.max_buffer_size);
         let (heartbeat_tx, heartbeat_rx) = mpsc::channel(1);
+        let queue = Arc::new(Queue::new(Visitor::of(&req_parts)));
+        let arriving = Arc::new(Queue::new(Visitor::of(&req_parts)));
+        let taken = queue.clone();
+        let internal_rx = PeekableReceiver::telling(internal_rx, move |packets| taken.remove(bytes_of(packets)));
 
         Self {
             id: Sid::new(),
             protocol,
             transport: AtomicU8::new(transport as u8),
             upgrading: AtomicBool::new(false),
+            takes_over: Arc::default(),
+            sending: Mutex::default(),
 
-            internal_rx: Mutex::new(PeekableReceiver::new(internal_rx)),
+            internal_rx: Mutex::new(internal_rx),
             internal_tx,
+            queue,
+            arriving,
 
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,
@@ -310,13 +344,20 @@ where
     pub(crate) fn send(&self, packet: Packet) -> Result<(), TrySendError<Packet>> {
         #[cfg(feature = "tracing")]
         tracing::debug!("[sid={}] sending packet: {:?}", self.id, packet);
-        self.internal_tx
-            .try_send(smallvec![packet])
-            .map_err(|p| match p {
+        let packets = smallvec![packet];
+        let bytes = bytes_of(&packets);
+        self.queue.add(bytes);
+        self.internal_tx.try_send(packets).map_err(|p| {
+            self.queue.remove(bytes);
+            match p {
                 TrySendError::Full(mut p) => TrySendError::Full(p.pop().unwrap()),
                 TrySendError::Closed(mut p) => TrySendError::Closed(p.pop().unwrap()),
-            })?;
-        Ok(())
+            }
+        })
+    }
+    /// For the websocket that wants to become the transport. `None`: another one is at it.
+    pub(crate) fn take_over(&self) -> Option<OwnedMutexGuard<()>> {
+        self.takes_over.clone().try_lock_owned().ok()
     }
     pub(crate) fn is_upgrading(&self) -> bool {
         self.upgrading.load(Ordering::Relaxed)
@@ -366,7 +407,12 @@ where
         let socket = self.clone();
 
         let handle = tokio::spawn(async move {
-            if let Err(_e) = socket.heartbeat_job(interval, timeout).await {
+            let ended = tokio::select! {
+                ended = socket.heartbeat_job(interval, timeout) => ended,
+                // Its account lets too much wait here.
+                _ = socket.queue.over.cancelled() => Err(Error::HeartbeatTimeout),
+            };
+            if let Err(_e) = ended {
                 socket.close(DisconnectReason::HeartbeatTimeout);
                 #[cfg(feature = "tracing")]
                 tracing::debug!("[sid={}] heartbeat error: {:?}", socket.id, _e);
@@ -502,7 +548,7 @@ where
             return Err(TrySendError::Closed(()));
         }
         let permit = self.internal_tx.try_reserve()?;
-        Ok(Permit { inner: permit })
+        Ok(Permit { inner: permit, queue: &self.queue })
     }
 
     /// Emits a message to the client.
@@ -621,9 +667,13 @@ where
             protocol: ProtocolVersion::V4,
             transport: AtomicU8::new(TransportType::Websocket as u8),
             upgrading: AtomicBool::new(false),
+            takes_over: Arc::default(),
+            sending: Mutex::default(),
 
             internal_rx: Mutex::new(PeekableReceiver::new(internal_rx)),
             internal_tx,
+            queue: Arc::default(),
+            arriving: Arc::default(),
 
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,

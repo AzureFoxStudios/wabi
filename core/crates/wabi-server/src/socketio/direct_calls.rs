@@ -299,6 +299,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             "channelId": channel_id, "requestId": data.get("requestId"),
             "established": !existing_connected.is_empty(),
         }));
+        tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
         for participant in existing_connected {
             let _ = io.to(participant).emit("group-call-participant-joined", &json!({
                 "channelId": channel_id, "channelName": ch_name,
@@ -395,8 +396,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
 /// app that rings already answers it with "busy", and that ends the call.
 /// `rooms` are the rooms in `init`: a group call in any other does not ring.
 async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms: &HashSet<String>, mut init: Value) {
-    // Both are held until init is out: the word that a call is over comes after it.
+    // All three are held until init is out: the word that a call is over, or that a room has
+    // another time for its messages, comes after it. A save waits for `kept`, so no `await` after it.
     let groups = state.group_call_sessions.read().await;
+    let kept = state.app.channel_auto_delete_label.read().await;
+    for room in init["channels"].as_array_mut().into_iter().flatten().filter(|room| room.get("autoDeleteAfter").is_some()) {
+        if let Some(label) = room["id"].as_str().and_then(|id| kept.get(id)) {
+            room["autoDeleteAfter"] = crate::api::channels::retention_to_tell(label);
+        }
+    }
     let direct = dm_call_rings().read().expect("dm ring lock");
     let now = std::time::Instant::now();
     init["ringing"] = direct.iter()
@@ -413,6 +421,9 @@ async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms:
     if let Err(e) = socket.emit("init", &init) {
         warn!("[sio] init emit failed: {}", e);
     }
+    recording_presence_direct(stable_id, |entry| {
+        let _ = socket.emit("call-recording-presence-changed", &recording_presence_payload(entry, None, true));
+    });
 }
 
 /// Whom this device rang last.
@@ -422,6 +433,16 @@ struct Ringing(String);
 /// Whose call this device took. The other devices of the account are not in it.
 #[derive(Clone)]
 struct Answered(String);
+
+/// Who took the call this device made. The other devices of the account are not in it.
+#[derive(Clone)]
+struct Called(String);
+
+/// Whether this device is in a direct call with `peer`, or was in the last one of these two.
+fn in_direct_call_with(device: &SocketRef, peer: &str) -> bool {
+    device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == peer)
+        || device.extensions.get::<Called>().is_some_and(|called| called.0 == peer)
+}
 
 /// One device of this account took or declined the call: the account's other devices stop ringing.
 /// The device that acted is left out, so its own call is never taken for a cancelled one.
@@ -500,6 +521,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
         let _ = socket.emit("group-call-admitted", &json!({
             "channelId": channel_id, "requestId": data.get("requestId"),
         }));
+        tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
         for existing_id in existing_connected {
             let _ = io
                 .to(existing_id)
@@ -546,11 +568,17 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 if device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == *peer) {
                     device.extensions.remove::<Answered>();
                 }
+                if device.extensions.get::<Called>().is_some_and(|called| called.0 == *peer) {
+                    device.extensions.remove::<Called>();
+                }
             }
         }
         socket.extensions.insert(Answered(caller_id.clone()));
         stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await;
         for device in io.within(caller_id.clone()).sockets() {
+            if device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == my_stable_id) {
+                device.extensions.insert(Called(my_stable_id.clone()));
+            }
             device.extensions.remove::<Ringing>();
         }
 
@@ -721,7 +749,7 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
                 )
                 .await;
         }
-        leave_wabidb_channel_room_if_unrostered(&socket, &state, &channel_id).await;
+        leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
     } else if let Some(target_id) = data
         .get("targetUserId")
         .and_then(|v| v.as_str())

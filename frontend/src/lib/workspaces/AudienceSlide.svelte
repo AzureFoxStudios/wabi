@@ -12,6 +12,7 @@
 -->
 <script lang="ts">
 	import type { AudienceSlide } from './bridge';
+	import { _ } from '$lib/i18n';
 	import SceneView from './SceneView.svelte';
 	let { slide, aspect = 16 / 9, blank = false }: { slide: AudienceSlide | null; aspect?: number; blank?: boolean } = $props();
 	const safeImage = $derived(slide?.image && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(slide.image) && slide.image.length <= 2 * 1024 * 1024 ? slide.image : null);
@@ -26,7 +27,7 @@
 	class:image-slide={slide?.layout === 'image'}
 	class:quote={slide?.layout === 'quote'}
 	style:aspect-ratio={ratio}
-	aria-label={blank ? 'Screen blanked by presenter' : slide?.title || 'Slide'}
+	aria-label={blank ? $_('office.slides.is_black') : slide?.title || $_('office.slides.slide')}
 >
 	{#if !blank && slide}
 		{#if slide.layout === 'canvas' && slide.design}
@@ -36,7 +37,7 @@
 				<h1>{slide.title}</h1>
 				{#if slide.body}<p>{slide.body}</p>{/if}
 			</div>
-			{#if safeImage}<img src={safeImage} alt={slide.title || 'Presentation image'} draggable="false" />{/if}
+			{#if safeImage}<img src={safeImage} alt={slide.title || $_('office.slides.image')} draggable="false" />{/if}
 		{/if}
 	{/if}
 </section>
@@ -73,7 +74,11 @@
 		position: relative;
 		z-index: 1;
 		min-width: 0;
-		max-height: 100%;
+		/* Thai marks stand above the line box. The room for them is outside the layout, so nothing moves. */
+		box-sizing: border-box;
+		margin-block: -2cqw;
+		padding-block: 2cqw;
+		max-height: calc(100% + 4cqw);
 		overflow: hidden;
 	}
 	h1 {
@@ -123,6 +128,8 @@
 	.image-slide .slide-text {
 		position: absolute;
 		inset: auto 4% 3%;
+		max-height: 100%;
+		margin: 0;
 		padding: 1.2%;
 		background: color-mix(in srgb, var(--slide-paper) 91%, transparent);
 	}

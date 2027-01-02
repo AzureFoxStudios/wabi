@@ -29,7 +29,6 @@ use std::{
         Arc,
     },
 };
-use tokio::sync::RwLock;
 
 pub const FILE: &str = "ai_connections.json";
 pub const ACCESS_SECONDS: i64 = 60 * 60;
@@ -238,7 +237,23 @@ impl From<Data> for Stored {
     }
 }
 
+/// The id of a connection in a form that is copied about easily.
+pub(crate) fn short_of(id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Data {
+    /// Renewing its tokens leaves a sign-in what it is.
+    fn has(&self, connection: u64, member: i64, approved_at: i64) -> bool {
+        let now = now();
+        self.sessions.iter().any(|s| {
+            s.user_id == member && s.approved_at == approved_at && s.refresh_expires > now && short_of(&s.connection_id) == connection
+        })
+    }
+
     /// What was used of the sign-in that this token once belonged to, when the
     /// token is not the one that is good now.
     fn used_of(&self, connection_id: &str, token: &str) -> Option<&Used> {
@@ -275,7 +290,11 @@ pub struct Tokens {
 
 pub struct AiConnections {
     path: PathBuf,
-    data: Arc<RwLock<Data>>,
+    /// Reading it never waits: a change that is being written has not happened yet. So it can be
+    /// read with any other lock in hand.
+    data: Arc<std::sync::RwLock<Arc<Data>>>,
+    /// One change after another.
+    changing: Arc<tokio::sync::Mutex<()>>,
     healthy: Arc<AtomicBool>,
     codes: std::sync::Mutex<HashMap<String, (i64, Approval)>>,
     /// (bot, member) -> when the AI wrote to its member, in microseconds. Memory
@@ -318,12 +337,17 @@ impl AiConnections {
         let data = read_file(data_dir)?;
         Ok(Self {
             path: data_dir.join(FILE),
-            data: Arc::new(RwLock::new(data)),
+            data: Arc::new(std::sync::RwLock::new(Arc::new(data))),
+            changing: Default::default(),
             healthy: Arc::new(AtomicBool::new(true)),
             codes: Default::default(),
             written: Default::default(),
             operations,
         })
+    }
+
+    fn data(&self) -> Arc<Data> {
+        self.data.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// How often this AI wrote to its member after `since`, forgetting the rest.
@@ -343,22 +367,22 @@ impl AiConnections {
     }
 
     pub async fn connection(&self, id: &str) -> Option<Connection> {
-        self.data.read().await.connections.iter().find(|c| c.id == id).cloned()
+        self.data().connections.iter().find(|c| c.id == id).cloned()
     }
 
     /// True for the bot account of a connection. Its key never leaves the server.
     pub async fn speaks_as(&self, user_id: i64) -> bool {
-        self.data.read().await.connections.iter().any(|c| c.bot_user_id as i64 == user_id)
+        self.data().connections.iter().any(|c| c.bot_user_id as i64 == user_id)
     }
 
     /// Whether this bot still has the key it got with a connection. That one was
     /// never shown to anybody.
     pub(crate) async fn holds_key(&self, bot: u64, fingerprint: &str) -> bool {
-        self.data.read().await.connections.iter().any(|c| c.bot_user_id == bot && c.bot_key == fingerprint)
+        self.data().connections.iter().any(|c| c.bot_user_id == bot && c.bot_key == fingerprint)
     }
 
     pub async fn reaching(&self, reach: &Reach) -> Vec<(Connection, Vec<Session>)> {
-        let data = self.data.read().await;
+        let data = self.data();
         let now = now();
         data.connections
             .iter()
@@ -373,9 +397,16 @@ impl AiConnections {
             .collect()
     }
 
+    /// Whether a sign-in is still there, for a call that has waited since it came in. It goes when
+    /// its app signs out, and with its connection: when that is ended or gets another address.
+    /// `connection` is `short_of` its id.
+    pub(crate) fn is_signed_in(&self, connection: u64, member: i64, approved_at: i64) -> bool {
+        self.healthy.load(Ordering::Acquire) && self.data().has(connection, member, approved_at)
+    }
+
     /// Every connection there is, with the sign-ins that have not run out.
     pub async fn all(&self) -> Vec<(Connection, Vec<Session>)> {
-        let data = self.data.read().await;
+        let data = self.data();
         let now = now();
         data.connections.iter().map(|c| {
             let sessions = data.sessions.iter().filter(|s| s.connection_id == c.id && s.refresh_expires > now).cloned().collect();
@@ -396,6 +427,19 @@ impl AiConnections {
             }
             data.connections.push(connection);
             Ok(())
+        })
+        .await
+    }
+
+    /// Put one connection in the place of another and end every session made with the old one.
+    /// False, and nothing changed, when the old one is gone meanwhile.
+    pub async fn replace(&self, id: &str, connection: Connection) -> Result<bool> {
+        let id = id.to_owned();
+        self.change(move |data| {
+            let Some(at) = data.connections.iter().position(|c| c.id == id) else { return Ok(false) };
+            data.sessions.retain(|s| s.connection_id != id);
+            data.connections[at] = connection;
+            Ok(true)
         })
         .await
     }
@@ -476,7 +520,7 @@ impl AiConnections {
         if !self.healthy.load(Ordering::Acquire) {
             return None;
         }
-        self.data.read().await.sessions.iter()
+        self.data().sessions.iter()
             .find(|s| s.connection_id == connection_id && s.access_hash == wanted && s.access_expires > now())
             .cloned()
     }
@@ -486,7 +530,7 @@ impl AiConnections {
         if !self.healthy.load(Ordering::Acquire) {
             return None;
         }
-        self.data.read().await.sessions.iter()
+        self.data().sessions.iter()
             .find(|s| s.connection_id == connection_id && s.refresh_hash == wanted && s.refresh_expires > now())
             .cloned()
     }
@@ -532,7 +576,7 @@ impl AiConnections {
     /// next sign-in (`DOUBT_SECONDS`). The member whose sign-in ended, if one did.
     pub async fn refuse_used(&self, connection_id: &str, token: &str) -> Result<Option<i64>> {
         // Looked at first, so that a made-up token never writes the file.
-        match self.data.read().await.used_of(connection_id, token) {
+        match self.data().used_of(connection_id, token) {
             None => return Ok(None),
             Some(used) if used.doubted_at >= used.last_at && is_lost_answer(used, token, now()) => return Ok(None),
             Some(_) => {}
@@ -558,7 +602,7 @@ impl AiConnections {
         let (id, wanted) = (connection_id.to_owned(), hash(token));
         let token = token.to_owned();
         {
-            let data = self.data.read().await;
+            let data = self.data();
             if data.used_of(&id, &token).is_none()
                 && !data.sessions.iter().any(|s| s.connection_id == id && (s.access_hash == wanted || s.refresh_hash == wanted))
             {
@@ -581,13 +625,14 @@ impl AiConnections {
         F: FnOnce(&mut Data) -> Result<T> + Send + 'static,
     {
         let (path, data, healthy) = (self.path.clone(), self.data.clone(), self.healthy.clone());
+        let changing = self.changing.clone();
         self.operations
             .spawn(async move {
-                let mut guard = data.write().await;
+                let _changing = changing.lock().await;
                 if !healthy.load(Ordering::Acquire) {
                     bail!("the AI connection file is uncertain; restart and check it");
                 }
-                let mut candidate = guard.clone();
+                let mut candidate = Data::clone(&data.read().unwrap_or_else(|e| e.into_inner()));
                 let now = now();
                 candidate.sessions.retain(|s| s.refresh_expires > now);
                 let result = edit(&mut candidate)?;
@@ -595,7 +640,7 @@ impl AiConnections {
                 let Data { sessions, used, .. } = &mut candidate;
                 used.retain(|u| sessions.iter().any(|s| s.connection_id == u.connection_id && s.refresh_hash == u.refresh_hash));
                 persist(&path, &candidate, &healthy)?;
-                *guard = candidate;
+                *data.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(candidate);
                 crate::ai_news::changed();
                 Ok(result)
             })
@@ -662,6 +707,24 @@ mod tests {
         assert!(old.reaching(&Reach::WholeServer).await.is_empty());
     }
 
+    #[tokio::test]
+    async fn a_connection_takes_the_place_of_another_and_ends_its_sign_ins() {
+        let (_dir, store) = kept();
+        store.insert(serde_json::from_value(entry("b", "ch_1")).unwrap()).await.unwrap();
+        let signed_in = store.open(approval()).await.unwrap();
+        let other = store.open(Approval { connection_id: "b".into(), ..approval() }).await.unwrap();
+        let moved = Connection { id: "c".into(), origin: "https://new.example".into(), ..store.connection("a").await.unwrap() };
+        assert!(store.replace("a", moved.clone()).await.unwrap());
+        assert!(!store.replace("a", moved).await.unwrap(), "it is gone already");
+        for store in [&store, &restarted(&store, 0)] {
+            let all = store.reaching(&Reach::Project("ch_1".into())).await;
+            let all: Vec<_> = all.iter().map(|(c, sessions)| (c.id.as_str(), sessions.len())).collect();
+            assert_eq!(all, [("c", 0), ("b", 1)], "the first one stays the first");
+            assert!(store.by_access("a", &signed_in.access).await.is_none() && store.by_access("c", &signed_in.access).await.is_none());
+            assert!(store.by_access("b", &other.access).await.is_some());
+        }
+    }
+
     /// What an older server knows of the file: these fields and no others.
     #[test]
     fn a_whole_server_connection_is_written_in_the_shape_an_older_server_reads() {
@@ -718,7 +781,7 @@ mod tests {
         assert!(later.by_access("a", &second.access).await.is_none());
         assert!(later.by_refresh("a", &second.refresh).await.is_none());
         let after = restarted(&later, 0);
-        assert!(after.data.read().await.sessions.is_empty() && after.data.read().await.used.is_empty());
+        assert!(after.data().sessions.is_empty() && after.data().used.is_empty());
     }
 
     /// A thief renews first; the app's own try comes within the minute, and its
@@ -742,7 +805,7 @@ mod tests {
 
         // Without a repeat, and long after one, a new sign-in leaves the others alone.
         let next = store.renew("a", &again.refresh).await.unwrap().unwrap();
-        store.data.write().await.used[0].doubted_at = now() - DOUBT_SECONDS - 5;
+        Arc::make_mut(&mut store.data.write().unwrap()).used[0].doubted_at = now() - DOUBT_SECONDS - 5;
         store.open(approval()).await.unwrap();
         assert!(store.by_access("a", &next.access).await.is_some());
 

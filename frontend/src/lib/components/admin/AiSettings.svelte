@@ -6,12 +6,13 @@
 	 */
 	import { tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { aiAppName, reachableFromTheWeb, serverSetupLine, setupLine } from '$lib/aiConnections';
+	import { aiAppName, forSmallModel, madeElsewhere, moveAiConnection, reachableFromTheWeb, serverSetupLine, setupLine } from '$lib/aiConnections';
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
 	import { promptPassword } from '$lib/confirm';
 	import { channels, currentUser } from '$lib/socket';
+	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
 	import BotRoomList from '../BotRoomList.svelte';
 
 	let { ai, deps, work, fresh = null, onchanged, onpause, unsaved = $bindable(false) }: {
@@ -50,9 +51,19 @@
 	/** The pause this owner sets and lifts: the keeper's one for their own AI. */
 	const paused = $derived(keeper ? (keeper.id === me ? keeper.pausedByKeeper : keeper.pausedByOwner) : false);
 	const connection = $derived(ai.kind === 'server' || ai.kind === 'project' ? ai.connections[0] ?? null : null);
+	/** Claude and ChatGPT open an address from their own servers, so they cannot follow to a private one. */
+	const fromTheWeb = $derived(connection?.app === 'claude' || connection?.app === 'chatgpt');
+	/** Where its invite leads, when that is not where the owner is and it could come here. */
+	const away = $derived.by(() => {
+		const here = work().origin;
+		return connection && !isCurrentTailcatProxy() && (!fromTheWeb || reachableFromTheWeb(here)) ? madeElsewhere(connection.url, here) : null;
+	});
+	/** The invite is for an app with a small model in it. An AI of one Project has a list of its own. */
+	let small = $state(false);
+	const canBeSmall = $derived(connection?.app === 'other' && !ai.project);
 	const invite = $derived.by(() => {
 		if (!connection) return '';
-		const { app, url } = connection;
+		const { app } = connection, url = small && canBeSmall ? forSmallModel(connection.url) : connection.url;
 		const [words, line] = ai.project
 			? [$_(`pai.invite_${app}`, { values: { project: ai.project.name } }), setupLine(app, ai.project.name, url)]
 			: [$_(`server_ai.invite_${app}`), serverSetupLine(app, url, ai.name)];
@@ -122,6 +133,27 @@
 		}
 	}
 
+	/** The server has another address now: the same AI goes there and gets a new invite. */
+	async function move() {
+		if (saving || !connection || !away) return;
+		const mine = work(), { id } = connection, values = { ai: ai.shown, ...away };
+		const text = { password: $_('bot_rooms.ns_password'), signIn: $_('bot_rooms.ns_signIn'), setup: $_('member_ai.failed') };
+		let wrong = '';
+		note = null; failed = [];
+		for (;;) {
+			const password = await promptPassword({ title: $_('ai_list.move_title', { values }), body: wrong || $_('ai_list.move_body', { values }), label: $_('bot_rooms.password'), confirm: $_('ai_list.move_confirm'), cancel: $_('common.cancel') });
+			if (!password || !mine.isCurrent()) return;
+			saving = true;
+			// Any other kind of error comes from the line: nobody knows then whether it was done.
+			wrong = await moveAiConnection({ id, origin: mine.origin, password }, deps, text).then(() => '', (cause: Error) => (cause.name === 'Error' ? cause.message : $_('member_ai.unsure')));
+			if (!mine.isCurrent()) return;
+			saving = false;
+			if (wrong === text.password) continue;
+			await onchanged();
+			return say(wrong || $_('ai_list.moved', { values }), Boolean(wrong));
+		}
+	}
+
 	async function copy(text: string) {
 		try { await navigator.clipboard.writeText(text); copied = text; }
 		catch { await say($_('pai.err_copy'), true); }
@@ -134,9 +166,13 @@
 
 {#snippet address()}
 	{#if connection}
-		{#if (connection.app === 'claude' || connection.app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p class="sc-note is-warning">{$_('pai.private_address', { values: { app: aiAppName(connection.app) } })}</p>{/if}
+		{#if fromTheWeb && !reachableFromTheWeb(connection.url)}<p class="sc-note is-warning">{$_('pai.private_address', { values: { app: aiAppName(connection.app) } })}</p>{/if}
+		{#if canBeSmall}
+			<label class="small"><input type="checkbox" class="w-check" bind:checked={small} aria-describedby="{uid}-small" />{$_('pai.small')}</label>
+			<p id="{uid}-small" class="small-hint">{$_('pai.small_hint')}</p>
+		{/if}
 		<pre>{invite}</pre>
-		<div class="line"><button type="button" class="w-btn" class:w-btn--primary={!ai.people.length} onclick={() => void copy(invite)}>{copied === invite ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
+		<div class="line"><button type="button" class="w-btn" class:w-btn--primary={!ai.people.length && !away} onclick={() => void copy(invite)}>{copied === invite ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
 	{/if}
 {/snippet}
 
@@ -152,6 +188,13 @@
 	{/if}
 
 	{#if ai.computer}<p>{$_('ai_list.computer_hint')}</p>{/if}
+
+	{#if away}
+		<section>
+			<p>{$_('ai_list.away', { values: { ai: ai.shown, ...away } })}</p>
+			<div class="line"><button type="button" class="w-btn" disabled={saving} onclick={() => void move()}>{$_('ai_list.move', { values: away })}</button></div>
+		</section>
+	{/if}
 
 	{#if connection && !ai.people.length}
 		<section><h3 class="part">{$_('ai_list.invite')}</h3><p>{$_('ai_list.invite_send')}</p>{@render address()}</section>
@@ -209,6 +252,8 @@
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.line .w-field { flex: 0 1 18rem; min-width: 0; }
 	.save { margin-top: 6px; }
+	.small { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; color: var(--w-text); font: var(--w-t-small); cursor: pointer; }
+	.small-hint { padding-inline-start: 26px; }
 	.news { outline: none; }
 	.news:not(:has(p)) { display: none; }
 	.problem, .problem :is(p, li) { color: var(--w-danger); }
@@ -222,7 +267,8 @@
 	pre { margin: 0; padding: 12px 14px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); color: var(--w-text); font: var(--w-t-small); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 	@media (max-width: 640px) {
 		.settings { padding: 14px 12px 16px; }
-		.line > button { min-height: 44px; }
+		.line > button, .small { min-height: 44px; }
+		.small { align-items: center; }
 		.line .w-field { flex: 1 1 100%; }
 		summary { padding: 12px 0; }
 	}

@@ -1,3 +1,5 @@
+import { isWebKitGtk } from '../mediaCapabilities';
+
 export type VideoCompressionPresetId = 'mobile_540p' | 'balanced_720p' | 'quality_1080p';
 
 interface VideoCompressionPreset {
@@ -9,7 +11,7 @@ interface VideoCompressionPreset {
 }
 
 type CaptureCapableVideoElement = HTMLVideoElement & {
-	captureStream?: () => MediaStream;
+	captureStream: () => MediaStream;
 };
 
 export interface CompressVideoForUploadOptions {
@@ -116,6 +118,15 @@ const PRESETS: Record<VideoCompressionPresetId, VideoCompressionPreset> = {
 
 function isMediaRecorderSupported(): boolean {
 	return typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined';
+}
+
+/**
+ * Whether a video made smaller here keeps its sound. Only Chromium hands over a video's sound (Windows and
+ * Android app). The Linux app stays out of it even if its engine learns that one day: the recorder of
+ * WebKitGTK 2.52 writes a file without one readable picture as soon as it gets sound as well.
+ */
+export function smallerVideoKeepsSound(): boolean {
+	return typeof HTMLVideoElement !== 'undefined' && 'captureStream' in HTMLVideoElement.prototype && !isWebKitGtk();
 }
 
 function supportsMimeType(mimeType: string): boolean {
@@ -230,7 +241,7 @@ export function estimateCompressedVideoOutput(
 }
 
 function compressedFileName(originalName: string, mimeType: string): string {
-	const ext = mimeType.includes('webm') ? 'webm' : 'bin';
+	const ext = mimeType.includes('webm') ? 'webm' : mimeType.includes('mp4') ? 'mp4' : 'bin';
 	const base = originalName.replace(/\.[^.]+$/, '') || 'video';
 	return `${base}-compressed.${ext}`;
 }
@@ -278,6 +289,34 @@ function waitForEvent(
 	});
 }
 
+/**
+ * Behind another tab a browser draws nothing, and the file would show one picture for all that time.
+ * So the video and the recorder wait there until the person is back.
+ */
+async function playToTheEnd(video: HTMLVideoElement, recorder: MediaRecorder, drawFrame: () => void, signal: AbortSignal): Promise<void> {
+	let playOrWait = (): void => {};
+	try {
+		await new Promise<unknown>((resolve, reject) => {
+			playOrWait = () => {
+				if (document.hidden) {
+					recorder.pause();
+					video.pause();
+					return;
+				}
+				recorder.resume();
+				video.play().then(drawFrame, (error) => {
+					if (!document.hidden) reject(error); // else it was the pause that stopped it
+				});
+			};
+			waitForEvent(video, 'ended', signal).then(resolve, reject);
+			document.addEventListener('visibilitychange', playOrWait);
+			playOrWait();
+		});
+	} finally {
+		document.removeEventListener('visibilitychange', playOrWait);
+	}
+}
+
 function buildRecorderOptions(
 	preset: VideoCompressionPreset,
 	mimeType: string
@@ -310,6 +349,9 @@ export async function compressVideoFileForUpload(
 			false
 		);
 	}
+	if (!smallerVideoKeepsSound()) {
+		throw createVideoCompressionError('unsupported_runtime', 'The video would lose its sound here.', false);
+	}
 	if (!isVideoFile(file)) {
 		throw createVideoCompressionError('not_video_file', 'Only video files can be compressed.', false);
 	}
@@ -324,7 +366,11 @@ export async function compressVideoFileForUpload(
 	const linkedAbortController = new AbortController();
 	const activeSignal = linkedAbortController.signal;
 	let didTimeout = false;
-	const timeoutId = window.setTimeout(() => timeoutController.abort(), timeoutMs);
+	/** Only what goes by in front of the person counts: behind another tab the work waits for them. */
+	let secondsLeft = Math.ceil(timeoutMs / 1000);
+	const timeoutId = window.setInterval(() => {
+		if (!document.hidden && --secondsLeft <= 0) timeoutController.abort();
+	}, 1000);
 	const handleTimeoutAbort = () => {
 		didTimeout = true;
 		linkedAbortController.abort();
@@ -373,12 +419,9 @@ export async function compressVideoFileForUpload(
 		}
 
 		canvasStream = canvas.captureStream(preset.frameRate);
-		const captureCapableVideo = video as CaptureCapableVideoElement;
-		if (typeof captureCapableVideo.captureStream === 'function') {
-			sourceStream = captureCapableVideo.captureStream();
-			for (const audioTrack of sourceStream.getAudioTracks()) {
-				canvasStream.addTrack(audioTrack);
-			}
+		sourceStream = (video as CaptureCapableVideoElement).captureStream();
+		for (const audioTrack of sourceStream.getAudioTracks()) {
+			canvasStream.addTrack(audioTrack);
 		}
 
 		const mimeType = pickMimeType();
@@ -404,6 +447,7 @@ export async function compressVideoFileForUpload(
 		});
 
 		const drawFrame = (): void => {
+			window.cancelAnimationFrame(animationFrameId); // after a pause the round from before it is still waiting
 			if (activeSignal.aborted || video.paused || video.ended) return;
 			context.drawImage(video, 0, 0, width, height);
 			if (options.onProgress) {
@@ -414,9 +458,7 @@ export async function compressVideoFileForUpload(
 		};
 
 		recorder.start(500);
-		await video.play();
-		drawFrame();
-		await waitForEvent(video, 'ended', activeSignal);
+		await playToTheEnd(video, recorder, drawFrame, activeSignal);
 		if (animationFrameId) {
 			window.cancelAnimationFrame(animationFrameId);
 			animationFrameId = 0;
@@ -460,7 +502,7 @@ export async function compressVideoFileForUpload(
 		if (animationFrameId) {
 			window.cancelAnimationFrame(animationFrameId);
 		}
-		window.clearTimeout(timeoutId);
+		window.clearInterval(timeoutId);
 		timeoutController.signal.removeEventListener('abort', handleTimeoutAbort);
 		options.signal?.removeEventListener('abort', handleExternalAbort);
 

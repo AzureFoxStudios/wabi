@@ -9,6 +9,7 @@
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
   import ModelInspectorPanel from './model-viewer/ModelInspectorPanel.svelte';
   import { createModelInspectorRuntime, type ModelInspectorRuntime } from './modelInspectorRuntime';
+  import { createModelGlide } from './modelGlide';
   import { createModelRenderLoop } from './modelRenderLoop';
   import { EMPTY_INSPECTOR, frameDistance, extensionOf, modelFormatMessage, formatLength, type ModelUnit, type InspectorSnapshot, type ModelView } from './modelInspector';
   import {
@@ -231,6 +232,17 @@
     const skeletonHelpers: any[] = [];
     const rigOverlays: RigOverlay[] = [];
     let frameLoop: ReturnType<typeof createModelRenderLoop> | null = null;
+    /** The viewer rests while nothing changes: whatever changes the picture says so here. */
+    const redraw = () => frameLoop?.request();
+    /** Between pressing and letting go: a move too small for the controls to report still counts. */
+    let holding = false;
+    /** Takes a glide to its end at once. What is left of it would otherwise turn the view later, under somebody's next click. */
+    const endGlide = () => {
+      if (!controls) return;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+    };
     let worker: Worker | null = null;
     let loadedRoot: any = null;
     let fitCameraToObjectRef: ((object: any, THREE: any) => void) | null = null;
@@ -621,6 +633,7 @@
       const direction = new ThreeNs.Vector3(0.53, 0.31, 1).normalize();
       const distance = frameDistance(size, camera.fov, aspect, direction);
       if (distance === null) throw new Error('This model has invalid or excessively large bounds.');
+      endGlide();
       camera.position.copy(center).addScaledVector(direction, distance);
       camera.near = Math.max(distance / 1000, 1e-7);
       camera.far = Math.max(distance * 100, 1);
@@ -679,6 +692,7 @@
           placeGrid();
           grid.visible = showGrid;
           scene.add(grid);
+          redraw();
         };
         applyTheme();
         stopThemeWatch = onThemeChange(applyTheme);
@@ -694,6 +708,9 @@
         controls.maxDistance = 200;
         controls.autoRotate = autoRotate;
         controls.autoRotateSpeed = 1.0;
+        controls.addEventListener('start', () => { holding = true; redraw(); });
+        controls.addEventListener('end', () => { holding = false; redraw(); });
+        controls.addEventListener('change', redraw);
 
         const ext = extensionOf(fileName);
         threadingNotice = '';
@@ -787,12 +804,14 @@
         };
         fitCameraToObjectRef = fitCameraToObject;
 
-        applyViewModeRuntime = (mode: ViewMode) => applyViewMode(mode);
+        applyViewModeRuntime = (mode: ViewMode) => { applyViewMode(mode); redraw(); };
         toggleGridRuntime = (visible: boolean) => {
           if (grid) grid.visible = visible;
+          redraw();
         };
         toggleAxesRuntime = (visible: boolean) => {
           if (axes) axes.visible = visible;
+          redraw();
         };
         toggleRigRuntime = (visible: boolean) => {
           for (const helper of skeletonHelpers) helper.visible = visible;
@@ -801,15 +820,19 @@
             for (const stick of overlay.sticks) stick.visible = visible;
             for (const joint of overlay.joints) joint.visible = visible;
           }
+          redraw();
         };
         setAutoRotateRuntime = (enabled: boolean) => {
           if (controls) controls.autoRotate = enabled;
+          redraw();
         };
         resetViewRuntime = () => {
           if (loadedRoot && fitCameraToObjectRef) fitCameraToObjectRef(loadedRoot, THREE);
+          redraw();
         };
         setAnimationClipRuntime = (index: number) => {
           playAnimationClip(index);
+          redraw();
         };
         seekClip = (seconds) => {
           if (!activeAction || !Number.isFinite(seconds)) return;
@@ -823,16 +846,19 @@
           activeAction.paused = true;
           activeAction.time = clipTime = Math.min(duration, Math.max(0, seconds));
           mixer.update(0);
+          redraw();
         };
         setAnimationPlayingRuntime = (playing: boolean) => {
           if (!activeAction) return;
           if (playing && activeAction.time >= duration) playAnimationClip(selectedAnimationIndex);
           activeAction.paused = !playing;
           clipTime = poseTime();
+          redraw();
         };
         setAnimationSpeedRuntime = (speed: number) => {
           if (!activeAction) return;
           activeAction.setEffectiveTimeScale(speed);
+          redraw();
         };
         setAnimationLoopRuntime = (mode: AnimationLoopMode) => {
           if (!activeAction) return;
@@ -842,6 +868,7 @@
           activeAction.time = time;
           activeAction.paused = !animationPlaying;
           applyAnimationLoopModeToAction(activeAction, mode);
+          redraw();
         };
 
         if (ext === 'glb' || ext === 'gltf') {
@@ -944,7 +971,7 @@
         inspector = createModelInspectorRuntime({
           THREE, root: loadedRoot, scene, camera, controls, renderer, canvas,
           onFrame: (size) => { referenceSize = size; },
-          onChange: (snapshot) => { inspectorSnapshot = snapshot; }, onInspect: pauseForInspection
+          onChange: (snapshot) => { inspectorSnapshot = snapshot; redraw(); }, onInspect: pauseForInspection
         });
 
         const resize = () => {
@@ -952,6 +979,8 @@
           const stage = canvas.parentElement;
           const width = Math.max(stage.clientWidth, 1);
           const nextHeight = Math.max(stage.clientHeight, 1);
+          const before = renderer.getSize(new THREE.Vector2());
+          if (before.x === width && before.y === nextHeight) return;
           const nextAspect = width / nextHeight;
           const eye = camera.position.clone().sub(controls.target);
           const oldFit = frameDistance(referenceSize, camera.fov, camera.aspect, eye);
@@ -965,13 +994,16 @@
           renderer.setSize(width, nextHeight, false);
           camera.aspect = nextAspect;
           camera.updateProjectionMatrix();
+          glide.moved(); // a step of the new size, not of somebody's hand
+          frameLoop?.drawNow();
         };
 
         let inViewport = true;
         let minimized = false;
+        const glide = createModelGlide(camera, controls);
         frameLoop = createModelRenderLoop(() => {
-          if (mixer && clock) {
-            const delta = clock.getDelta();
+          const delta = clock.getDelta();
+          if (mixer) {
             mixer.update(delta);
             if (activeAction && (!animationPlaying || Math.abs(poseTime() - clipTime) >= 1 / 30)) {
               clipTime = poseTime();
@@ -979,9 +1011,11 @@
           }
           loadedRoot?.updateMatrixWorld?.(true);
           updateRigOverlays();
-          controls?.update?.();
-          renderer?.render?.(scene, camera);
-        }, () => { clock?.getDelta(); });
+          const goesOn = glide.step(delta) || holding || controls.autoRotate || (duration > 0 && !!activeAction?.isRunning());
+          if (!goesOn) endGlide();
+          renderer.render(scene, camera);
+          return goesOn;
+        }, () => { clock.getDelta(); });
         const updateRenderVisibility = () => {
           frameLoop?.setActive(!disposed && !document.hidden && !minimized && inViewport);
         };
@@ -994,6 +1028,7 @@
         });
         visibilityObserver.observe(canvas);
         document.addEventListener('visibilitychange', updateRenderVisibility);
+        canvas.addEventListener('webglcontextrestored', redraw);
         let cleanedUp = false;
         let unlistenWindowState = () => {};
         void import('$lib/tauri-window').then(({ listenForWindowStateChanges }) =>
@@ -1013,6 +1048,7 @@
           resizeObserver.disconnect();
           visibilityObserver.disconnect();
           document.removeEventListener('visibilitychange', updateRenderVisibility);
+          renderer.domElement.removeEventListener('webglcontextrestored', redraw);
         };
       } catch (e) {
         if (!disposed) {

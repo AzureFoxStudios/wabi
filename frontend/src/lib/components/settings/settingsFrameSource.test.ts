@@ -54,7 +54,7 @@ describe('Search settings', () => {
 	/** The sources that render each page (Settings.svelte draws the Privacy & security intro). */
 	const pageSources: Record<SettingsTab, string[]> = {
 		profile: ['./ProfileSettingsTab.svelte'],
-		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte'],
+		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte', './PhotoPlaceRow.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
 		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte', '../../effects/CRTSettings.svelte', '../../uploadArrival/UploadArrivalSettings.svelte', '../../projectNews/NewsSettings.svelte'],
 		chat: ['./ChatSettingsTab.svelte'],
@@ -161,7 +161,7 @@ describe('Appearance', () => {
 });
 
 test('every place that opens Settings at a page names it the way the listener reads it', () => {
-	const callers = ['../../../routes/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
+	const callers = ['../../../routes/(app)/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
 	for (const caller of callers) {
 		// A bare string was ignored, so the low-power notice's link opened Profile.
 		expect(read(caller)).not.toMatch(/'wabi:open-settings', \{ detail: '/);

@@ -55,6 +55,7 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         role_ids: Vec::new(),
         ai_space: None,
         joined: None,
+        auto_delete_after: None,
     }
 }
 
@@ -63,7 +64,9 @@ async fn response_for(state: &AppState, user_id: i64, mut channel: wabidb::domai
     if crate::channel_access::parent_is_hidden(state, user_id, &channel).await {
         channel.parent_id = None;
     }
-    channel_to_response(channel)
+    let mut response = channel_to_response(channel);
+    response.auto_delete_after = told_retention(state, &response.id, &response.channel_type).await;
+    response
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -111,6 +114,9 @@ struct ChannelResponse {
     /// that an app does not ask for the rules of a room that are refused until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     joined: Option<bool>,
+    /// `told_retention`, under the name it has over the live connection too.
+    #[serde(rename = "autoDeleteAfter", skip_serializing_if = "Option::is_none")]
+    auto_delete_after: Option<serde_json::Value>,
 }
 
 async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<ChannelListResponse>> {
@@ -118,6 +124,9 @@ async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Re
         .into_iter().map(channel_to_response).collect::<Vec<_>>();
     for channel in channels.iter_mut().filter(|c| c.channel_type == "voice") {
         channel.joined = Some(crate::channel_access::is_member(&state, auth.user_id, &channel.id).await?);
+    }
+    for channel in &mut channels {
+        channel.auto_delete_after = told_retention(&state, &channel.id, &channel.channel_type).await;
     }
     channels.sort_by_key(|c| c.position);
     Ok(Json(ChannelListResponse { channels }))
@@ -266,6 +275,39 @@ pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Strin
     chosen.unwrap_or_else(|| crate::api::retention_policy::WITHOUT_A_CHOICE.into())
 }
 
+/// Kinds of rooms without a chat. A new one gets the server's usual time too, but nothing in it
+/// goes by that: a thread, a page or a picture stays. And an app opens a room that is "live" as
+/// a live chat, whatever else it is.
+const WITHOUT_CHAT: [&str; 7] = ["forum", "wiki", "gallery", "whiteboard", "incident", "category", "reception"];
+
+/// `retention_label` as an app is told it with the room: the label, and null where nothing is
+/// deleted by itself, as in the event about changed room settings. `None` when the server cannot
+/// tell, and for a room without a chat. It then goes without it, because no app may guess a time.
+pub(crate) async fn told_retention(state: &AppState, channel_id: &str, kind: &str) -> Option<serde_json::Value> {
+    if WITHOUT_CHAT.contains(&kind) {
+        return None;
+    }
+    let exact = state.channel_auto_delete_label.read().await.contains_key(channel_id);
+    // Without the list a room that keeps everything looks like one that keeps a day.
+    if !exact && state.seen_files.waits_for("channel_retention.json") {
+        return None;
+    }
+    Some(retention_to_tell(&retention_label(state, channel_id).await))
+}
+
+pub(crate) fn retention_to_tell(label: &str) -> serde_json::Value {
+    if label == "forever" { serde_json::Value::Null } else { label.into() }
+}
+
+/// Adds `told_retention` to a room as it goes out over the live connection.
+pub(crate) async fn tell_retention(state: &AppState, room: &mut serde_json::Value) {
+    let kept = match (room["id"].as_str(), room["type"].as_str()) {
+        (Some(id), Some(kind)) => told_retention(state, id, kind).await,
+        _ => None,
+    };
+    if let Some(kept) = kept { room["autoDeleteAfter"] = kept; }
+}
+
 /// A deleted room has no rule about its chat any more.
 pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
     let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
@@ -298,6 +340,11 @@ async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWrit
         labels.insert(channel_id.to_string(), label.clone());
         if let Some(ms) = timer { timers.insert(channel_id.to_string(), ms); }
         else { timers.remove(channel_id); }
+    }
+    // What was said live ends with it, and a room that becomes live begins with nothing. No message
+    // is being written now: each holds the lock the caller has here. What the room keeps is stored.
+    if (previous_label == "live") != (label == "live") {
+        state.session_messages.write().await.remove(channel_id);
     }
     let fast = crate::api::retention_policy::epochs(&state.config.data_dir, channel_id)?
         .is_some_and(|epochs| epochs.iter().any(|epoch| crate::api::retention_policy::timed_ms(&epoch.label)
@@ -579,6 +626,7 @@ async fn create_channel(
         crate::socketio::emit_to_channel_viewers(&io, &state, &[channel_id.as_str()], None, "channel-created", &created).await;
     }
 
+    let auto_delete_after = told_retention(&state, &channel_id, &response_type).await;
     Ok(Json(ChannelResponse {
         id: channel_id,
         name,
@@ -593,6 +641,7 @@ async fn create_channel(
         role_ids,
         ai_space: req.ai_space,
         joined: None,
+        auto_delete_after,
     }))
 }
 
@@ -927,11 +976,12 @@ async fn list_channel_reactions(
 ) -> Result<Json<Vec<serde_json::Value>>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
-    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+    let messages = state.wdb.latest_messages(&channel_id, 100, |message| {
+        (!crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)).then_some(message.message_id)
+    }).await?;
     let mut all_reactions = Vec::new();
-    for msg in &messages {
-        for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }
+    for message_id in messages.iter().flatten() {
+        for r in state.wdb.list_reactions(message_id).await? { all_reactions.push(serde_json::json!(r)); }
     }
     Ok(Json(all_reactions))
 }

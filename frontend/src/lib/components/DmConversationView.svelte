@@ -18,23 +18,28 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
   import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { get, writable } from 'svelte/store';
+  import { writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
   import { followGrowth } from '$lib/actions/followGrowth';
   import { isOwnMessage } from '$lib/messageDelivery';
   import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, socket, updateChannelSettings } from '$lib/socket';
   import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+  import { roomRetention } from '$lib/retentionDisplay';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
   import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
   import { hasBotMember } from '$lib/dm/botSwitch';
   import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
   import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
+  import { activeTransfers, incomingFileOffers, showFullList, transferHistory } from '$lib/fileTransfers';
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
   import { inkFor } from '$lib/theme/identity';
   import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
+  import { createRetentionPick } from '$lib/dm/retentionPick';
+  import { leaveRow } from '$lib/dm/leaveConversation';
+  import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -56,6 +61,7 @@
   import { createHistoryReader } from '$lib/historyView';
   import { isNearMessageBottom } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
+  import { holdOwnBox } from '$lib/composerHandoff';
   import PinnedMessagesModal from './PinnedMessagesModal.svelte';
   import ConversationPayment, { type PaymentPrefill } from '$lib/payments/ConversationPayment.svelte';
   import { askPaymentAccess, paymentAccessStore, paymentRefusalKey } from '$lib/payments/paymentAccessStore';
@@ -77,6 +83,7 @@
   export let otherUserProp: User | null = null;
   export let channelProp: Channel | null = null;
   const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
+  holdOwnBox();
 
   let lastJoinedChannelId = '';
   /** Below a 720px conversation the Shared notes / Group settings words hide (see the
@@ -133,22 +140,17 @@
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
   $: pinnedMessages = pinnedIn(messages, $channelPins[channelId ?? '']);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
-  $: selectedRetention = dmRetentionChoice(channel);
-  // The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
-  let retentionValue = '';
-  $: retentionValue = selectedRetention;
-  $: retentionWords = dmRetentionPhrase(retentionValue, $_);
-  // The popover's Kept fact only when the room says (never a guessed default).
-  $: retentionKnown = Boolean(channel) && channel?.autoDeleteAfter !== undefined;
-  $: retentionPolicy = retentionKnown ? (selectedRetention || 'forever') : null;
+  // The control shows what the server says about this chat (null: it has not said), never a pick that is
+  // not saved yet. The menu ticks the pick meanwhile.
+  const retentionPick = createRetentionPick((id, value) => updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) }));
+  $: savingRetention = $retentionPick?.id === channel?.id ? $retentionPick : null;
+  $: retentionValue = dmRetentionChoice(channel);
+  $: retentionTicked = savingRetention ? savingRetention.value : retentionValue;
+  $: retentionWords = savingRetention?.slow ? $_('profile_settings.saving') : dmRetentionPhrase(retentionValue, $_);
   $: retentionOptions = dmRetentionOptions($_);
 
-  async function setRetention(value: string): Promise<void> {
-    if (!channelId || !channel || value === retentionValue) return;
-    retentionValue = value;
-    await updateChannelSettings(channelId, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-    await tick();
-    retentionValue = dmRetentionChoice(get(channels).find((entry) => entry.id === channelId) ?? channel);
+  function setRetention(value: string): void {
+    if (channel && value !== retentionTicked) void retentionPick.pick(channel.id, value);
   }
 
   // "Keep new messages for": one radio menu, the same rows on desktop and in the phone sheet.
@@ -157,9 +159,9 @@
     id: `kept-${option.value || 'forever'}`,
     label: option.label,
     role: 'menuitemradio',
-    checked: option.value === retentionValue,
+    checked: option.value === retentionTicked,
     keepCase: true,
-    onSelect: () => void setRetention(option.value)
+    onSelect: () => setRetention(option.value)
   }) as MenuEntry);
 
   // Phones: the ⋯ sheet has one "Kept 24 hours" row that opens the choices as their own sheet.
@@ -178,7 +180,6 @@
   $: phone = $isMobile;
 
   let replyingTo: Message | null = null;
-  let composerVisible = true;
   let isTextareaFocused = false;
   let chatContainer: HTMLDivElement | undefined;
   let chatComposer: ChatComposer;
@@ -269,7 +270,7 @@
   // It cannot turn encryption on either, so it is not asked what that does to an AI.
   $: noKey = whyNoKeyHere($e2eeStatusRevision);
   $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
+  $: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -429,8 +430,8 @@
   afterUpdate(() => {
     const newest = messages.at(-1);
     const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
-    // What this person sends is shown to them, also from further up.
-    if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && newest?.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
+    // What this person sends is shown to them, also from further up. What was refused earlier only stays last.
+    if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && !lastMessageKey.endsWith(`:${newest?.id}`) && newest?.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
     // Also when nothing was added: an encrypted message gets its height when it is opened.
     if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight; });
     lastMessages = messages;
@@ -607,7 +608,12 @@
     ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry] : []),
     ...(channelId && channel
       ? [{ id: 'kept', label: retentionWords, icon: 'clock', keepCase: true, hint: $_('login.auth.change_server_link'), onSelect: openKeptSheet } as MenuEntry]
-      : [])
+      : []),
+    // There is no row of side panels over a private chat on a phone, so this is the way back to a file somebody offered.
+    ...($incomingFileOffers.length || $activeTransfers.length || $transferHistory.length
+      ? [{ id: 'transfers', label: $_('places.transfers'), icon: 'transfers', hint: $incomingFileOffers.length ? $_('rstub.incoming', { values: { count: $incomingFileOffers.length } }) : undefined, onSelect: () => { showFullList(); layoutStore.openRightPanel('transfers'); } } as MenuEntry]
+      : []),
+    ...(channel ? [leaveRow(channel, $_)] : [])
   ];
 </script>
 
@@ -637,7 +643,7 @@
                 <PrivacyBadge
           variant="popover-trigger"
           input={{ channelType: isGroup ? 'group' : 'dm', policy: e2eeStatus }}
-          retention={retentionPolicy}
+          retention={roomRetention(channel)}
           showRetention={false}
           room={channelDisplayName}
           placement="bottom"
@@ -712,7 +718,8 @@
               <Menu
                 items={retentionItems}
                 label={$_('dmconv.keep_new_for')}
-                triggerLabel={dmRetentionControlLabel(retentionValue, $_)}
+                triggerLabel={savingRetention?.slow ? retentionWords : dmRetentionControlLabel(retentionValue, $_)}
+                aria-busy={savingRetention?.slow || undefined}
                 class="w-select dm-header-kept"
                 align="end"
                 heading={$_('dmconv.keep_new_for')}
@@ -824,7 +831,7 @@
     <div class="dm-shared-notes" class:hidden={!showNotes} aria-label={$_('shared_notes.aria_section')}><SharedConversationNotes {channelId} surface="center" /></div>
   {/if}
 
-  <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)}>
+  <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)} use:cornerBar={MESSAGE_BOX_ZONE}>
     {#if dmNotice === 'error' && e2eeError}
       <div class="w-notice dm-notice" role="alert" data-dm-notice="error">
         <Icon name="alert" size={16} />
@@ -845,7 +852,7 @@
         </div>
       </div>
     {:else if channelId}
-      <AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />
+      <AlbumsAgreement {channelId} variant="notice" onOpenAlbums={() => openMediaAlbumsSurface(channelId)} />
     {/if}
     {#if !sendGate}
     {#key `${context}:${$currentUser?.dbUserId || $currentUser?.id || ''}:${channelId}`}
@@ -858,7 +865,6 @@
       encryptSend={e2eeEnabled}
       e2eeStatus={e2eeStatus}
       bind:replyingTo
-      bind:composerVisible
       bind:isTextareaFocused
       onOpenPaymentSheet={openPaymentSheet}
     />
@@ -1091,7 +1097,7 @@
   }
   .dm-header--phone .dm-header-a {
     flex: 1 1 auto;
-    height: 52px;
+    min-height: 52px;
   }
   .dm-header--phone .dm-header-name {
     font: 600 calc(20px * var(--w-fs)) / calc(26px * var(--w-fs)) var(--w-serif);
@@ -1101,8 +1107,21 @@
     width: 44px;
     height: 44px;
   }
+  /* The name over the seal chip: side by side, a phone has no room for both, and the chip's words are never cut. */
   .dm-header--phone .dm-header-lead {
-    gap: 8px;
+    display: grid;
+    grid-template: auto auto / auto minmax(0, 1fr);
+    align-content: center;
+    gap: 0 8px;
+  }
+  .dm-header--phone .dm-header-lead :global(.dm-header-avatar) {
+    grid-row: 1 / 3;
+  }
+  .dm-header--phone .dm-header-name,
+  .dm-header--phone .dm-header-lead :global(.dm-header-seal) {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
   }
 
   /* Below a 640px stage the presence line gives way to the tools; the words stay in ⋯ on phones.
@@ -1200,10 +1219,12 @@
     min-height: var(--w-foot, 80px);
   }
   .dm-gate,
-  .dm-notice {
+  .dm-notice,
+  .dm-composer :global(.albums-agreement-notice) {
     margin: 0 var(--w-gutter, 32px) 12px;
   }
-  .dm-notice {
+  .dm-notice,
+  .dm-composer :global(.albums-agreement-notice) {
     margin-top: 8px;
   }
   .dm-gate {
@@ -1228,7 +1249,8 @@
       margin-top: 8px;
     }
     .dm-gate,
-    .dm-notice {
+    .dm-notice,
+    .dm-composer :global(.albums-agreement-notice) {
       margin-inline: 16px;
     }
     .dm-jump-latest {

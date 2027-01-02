@@ -61,7 +61,7 @@ const messages = async (room, person) => {
 	return body.messages;
 };
 
-/** The app opens on its Welcome page. */
+/** A member meets Welcome first, the owner the first room: go to the room by the channel list. */
 async function openRoom(page) {
 	await page.getByRole('button', { name: 'Channels', exact: true }).last().click();
 	await page.getByRole('button', { name: /holiday-pictures/ }).first().click();

@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
-import { derived, writable, type Readable } from 'svelte/store';
+import { derived, type Readable } from 'svelte/store';
 
+import { listOfAllWindows } from '$lib/listOfAllWindows';
 import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 
 /**
@@ -66,37 +66,11 @@ function sanitizeServerSettingsState(value: unknown): ServerSettingsState {
 	return nextState;
 }
 
-function loadServerSettingsState(): ServerSettingsState {
-	if (!browser) return DEFAULT_STATE;
-	try {
-		const raw = localStorage.getItem(SERVER_SETTINGS_KEY);
-		if (!raw) return DEFAULT_STATE;
-		return sanitizeServerSettingsState(JSON.parse(raw));
-	} catch {
-		return DEFAULT_STATE;
-	}
-}
-
-function persistServerSettingsState(state: ServerSettingsState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(SERVER_SETTINGS_KEY, JSON.stringify(state));
-	} catch {
-		// Best effort only.
-	}
-}
-
 export function getActiveServerUrl(): string {
 	return normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url;
 }
 
-export const serverSettings = writable<ServerSettingsState>(loadServerSettingsState());
-
-if (browser) {
-	serverSettings.subscribe((value) => {
-		persistServerSettingsState(value);
-	});
-}
+export const serverSettings = listOfAllWindows<ServerSettingsState>(SERVER_SETTINGS_KEY, sanitizeServerSettingsState, DEFAULT_STATE);
 
 /** Read the merged settings for a server (falls back to defaults). */
 export function getServerSettings(serverUrl: string = getActiveServerUrl()): ServerSettings {

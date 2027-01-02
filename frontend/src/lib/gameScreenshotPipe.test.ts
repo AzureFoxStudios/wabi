@@ -1,10 +1,13 @@
 /** Which screenshots are sent, where to, and when it stops. The computer and the server are pretended. */
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
+import { RequestTimeoutError } from './apiRequest';
 
 let server = 'https://a.invalid', account = 7, token: string | null = 't', agreed = true;
 let folder: { name: string; size: number; modified: number }[] | null = [];
 let refuse: ((name: string) => unknown) | null = null;
+/** The picture is added, but the answer does not get through. */
+let lost: Error | null = null;
 const uploaded: string[] = [], added: [number, string][] = [];
 const kept = new Map<string, string>();
 const before = globalThis.localStorage;
@@ -19,7 +22,7 @@ mock.module('@tauri-apps/api/core', () => ({
 		return folder.filter((one) => one.modified > args.since);
 	}
 }));
-mock.module('$lib/api', () => ({ addMediaAlbumItem: async (_token: string, album: number, item: { attachmentName: string }) => { added.push([album, item.attachmentName]); } }));
+mock.module('$lib/api', () => ({ addMediaAlbumItem: async (_token: string, album: number, item: { attachmentName: string }) => { added.push([album, item.attachmentName]); if (lost) throw lost; } }));
 mock.module('$lib/authSession', () => ({ getAuthToken: () => token, getStoredDbUserId: () => account }));
 mock.module('$lib/components/media-albums/mediaAlbumUpload', () => ({
 	uploadAlbumFile: async (_room: string, file: File) => {
@@ -38,7 +41,7 @@ const album = { channelId: 'ch_1', conversation: false, albumId: 5, albumName: '
 const later = (name: string, ms = 1000) => ({ name, size: 1, modified: Date.now() + ms });
 
 beforeEach(() => {
-	server = 'https://a.invalid'; account = 7; token = 't'; agreed = true; folder = []; refuse = null;
+	server = 'https://a.invalid'; account = 7; token = 't'; agreed = true; folder = []; refuse = lost = null;
 	uploaded.length = 0; added.length = 0;
 	stopSendingScreenshots();
 });
@@ -52,6 +55,16 @@ test('nothing is sent until an album is chosen, and the older pictures never are
 	await sendNewScreenshots();
 	expect(added).toEqual([[5, 'new.png']]);
 	expect(get(screenshotState).sent).toBe(1);
+});
+
+test('a picture whose answer broke off halfway is in the album, so it does not go there again', async () => {
+	sendScreenshotsTo(album);
+	folder = [later('one.png')];
+	lost = new RequestTimeoutError(true);
+	await sendNewScreenshots();
+	await sendNewScreenshots();
+	expect(added).toEqual([[5, 'one.png']]);
+	expect(get(screenshotState)).toMatchObject({ sent: 1, problem: null });
 });
 
 test('after a restart it goes on where it was, without sending anything twice', async () => {

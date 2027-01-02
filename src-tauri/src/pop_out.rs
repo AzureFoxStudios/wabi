@@ -75,7 +75,18 @@ pub async fn open_panel_window(
     #[cfg(not(mobile))]
     {
         let (width, height) = if wide { (960.0, 760.0) } else { (460.0, 720.0) };
-        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(address.into()))
+        let new = tauri::WebviewWindowBuilder::new(
+            &app,
+            &label,
+            tauri::WebviewUrl::App(address.into()),
+        );
+        #[cfg(target_os = "linux")]
+        let bare = crate::linux_window::begins_bare();
+        // Shown when it has its title bar: a window that gets its frame while it is on the screen
+        // grows by the frame's shadow.
+        #[cfg(target_os = "linux")]
+        let new = new.decorations(!bare).visible(!bare);
+        let _opened = new
             .title(title)
             .inner_size(width, height)
             .min_inner_size(300.0, 320.0)
@@ -85,6 +96,22 @@ pub async fn open_panel_window(
             .disable_drag_drop_handler()
             .build()
             .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        {
+            let window = _opened.clone();
+            _opened
+                .run_on_main_thread(move || {
+                    if let Err(error) = crate::linux_window::show_title_bar(&window) {
+                        log::warn!("A panel's window has no title bar: {error}");
+                    }
+                    if bare {
+                        if let Err(error) = window.show() {
+                            log::warn!("A panel's window did not come up: {error}");
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
         Ok(label)
     }
     #[cfg(mobile)]

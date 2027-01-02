@@ -26,10 +26,12 @@
     return undefined;
   }
 
-  $: displayTitle = entity.previewTitle || record?.title || entity.label;
+  // A work that was covered after somebody linked it: the message still has its name and could have its picture.
+  $: isWork = entity.kind === 'gallery_work';
+  $: displayTitle = (isWork && record?.covered && record.title) || entity.previewTitle || record?.title || entity.label;
   $: displaySubtitle = entity.previewSubtitle || record?.subtitle || $channels.find((channel) => channel.id === record?.channelId)?.name || '';
   $: displayStatus = entity.previewStatus || record?.status;
-  $: thumbUrl = entity.previewThumbUrl || record?.thumbUrl;
+  $: thumbUrl = (!isWork && entity.previewThumbUrl) || record?.thumbUrl;
   $: hasContent = !!(displayTitle || thumbUrl);
 
   const KINDS: Record<string, { icon: IconName; key: string }> = {

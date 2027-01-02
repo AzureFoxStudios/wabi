@@ -109,7 +109,7 @@ fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
 }
 
 fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()> {
-    let sql = open_to_fill(target)?;
+    let sql = open_to_fill(target, false)?;
     let fill = || -> rusqlite::Result<()> {
         sql.execute("ATTACH DATABASE ?1 AS here", [at_rest(database).map_err(|error| {
             rusqlite::Error::ToSqlConversionFailure(Box::new(error))

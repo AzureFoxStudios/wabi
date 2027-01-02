@@ -452,7 +452,7 @@ async fn a_reader_is_told_of_every_change_an_ai_connection_makes() {
     assert_eq!(reader.changes_until(&w.project).await, [changed(&w.project, "tasks")]);
 
     // Preparing an upload shows nothing yet; publishing it does.
-    let receipt = tool("prepare_gallery_image", json!({"roomId": w.gallery, "fileName": "beans.png", "fileSize": PNG.len(), "mimeType": "image/png"})).await;
+    let receipt = tool("prepare_file", json!({"fileName": "beans.png", "fileSize": PNG.len()})).await;
     let url = format!("{}0", receipt["chunkUrl"].as_str().unwrap());
     let request = Request::builder().method(Method::PUT).uri(url.strip_prefix(ORIGIN).unwrap())
         .header("content-type", "application/octet-stream")
@@ -461,7 +461,7 @@ async fn a_reader_is_told_of_every_change_an_ai_connection_makes() {
     assert_eq!(w.app.clone().oneshot(from_somewhere(request)).await.unwrap().status(), StatusCode::OK);
     w.change_the_square().await;
     assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")]);
-    tool("publish_gallery_image", json!({"roomId": w.gallery, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).await;
+    tool("publish_gallery_file", json!({"roomId": w.gallery, "uploadId": receipt["uploadId"]})).await;
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
 }
 

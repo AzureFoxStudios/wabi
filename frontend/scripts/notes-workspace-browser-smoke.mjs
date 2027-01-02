@@ -92,6 +92,13 @@ try {
 	await saved();
 	await center.locator('.note-links-row').getByRole('button', { name: 'Arrival', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
+	// A title the notebook does not take: the text is saved under the old one, and the page says why.
+	await center.getByRole('textbox', { name: 'Note title', exact: true }).fill('[idea] boss | phase 2');
+	await center.getByText('The new title isn’t saved').waitFor();
+	await center.getByText('without brackets, pipes', { exact: false }).waitFor();
+	await center.getByRole('button', { name: 'Keep the old title' }).click();
+	await center.getByText('The new title isn’t saved').waitFor({ state: 'detached' });
+	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 	assert.ok((await center.getByRole('textbox', { name: 'Note text', exact: true }).innerText()).includes('[[First pilot|what comes next]]'));
 	const editorBox = await center.getByRole('textbox', { name: 'Note text', exact: true }).boundingBox();
 	assert.ok(editorBox.height > 300, 'editor uses available center height');
@@ -139,6 +146,11 @@ try {
 		element.innerHTML = renderNote('![Handwritten note](data:image/png;base64,iVBORw0KGgo=)\n\n![remote](https://images.example/pixel.png)\n\n<img src="https://images.example/pixel.png">');
 		return [...element.querySelectorAll('img')].map(image => image.getAttribute('src'));
 	}), ['data:image/png;base64,iVBORw0KGgo=']);
+	// From the list too: the first menu of the page, whose entry takes the list away, and the menu goes with it.
+	await center.locator('[data-thing=note]').filter({ hasText: 'Arrival' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Open a copy in Reader', exact: true }).click();
+	await page.getByRole('button', { name: 'Return to note', exact: true }).click();
+	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 	await noteAction('Open a copy in Reader');
 	await page.getByRole('button', { name: 'Return to note', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');

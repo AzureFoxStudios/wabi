@@ -10,7 +10,7 @@ const ts = require('typescript');
 const source = await readFile(new URL('../src/lib/loreLocalWorkspace.ts', import.meta.url), 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
-async function fixture() {
+async function fixture({ linkedAt, verdict = 'same', how = 'connect' } = {}) {
 	const state = { version: 1, identity: 'identity', staged: { 'art.png': { path: 'art.png', localHash: 'selected', remoteEtag: 'base' } }, baselines: {} };
 	const f = { active: true, state, scans: 0, requests: 0, calls: [], failRemote: false, failScan: false, scanWait: null, probeWait: null,
 		changes: [{ path: 'art.png', kind: 'modified', localHash: 'new-save', remoteEtag: 'base' }] };
@@ -30,13 +30,16 @@ async function fixture() {
 	const forbidden = () => { throw new Error('Detection invoked a mutation'); };
 	const model = await synthetic({
 		parseState: (s) => s,
+		sameFiles: () => ({ known: 2, same: 1, verdict }),
 		planChanges: () => ({ changes: f.changes, reconciled: { 'art.png': { localHash: 'new-save', remoteEtag: 'base' } } }),
 		publishStaged: forbidden, stageChange: forbidden, keepLocal: forbidden
 	});
 	const native = await synthetic({ invoke: async (name, args) => {
 		f.calls.push([name, args]);
 		switch (name) {
-			case 'lore_local_choose': return { handle: 'grant', folder: '/project', identity: 'identity', state };
+			case 'lore_local_choose': case 'lore_local_restore': return { handle: 'grant', folder: '/project', identity: 'identity', state, linkedAt };
+			case 'lore_local_adopt': if (f.failAdopt) throw new Error('no longer there'); return { handle: 'grant', folder: '/project', identity: 'identity', state };
+			case 'lore_local_forget': return;
 			case 'lore_local_scan': f.scans++; if (f.scanWait) await f.scanWait; if (f.failScan) throw new Error('scan failed'); return { files: [], ignore: '' };
 			case 'lore_local_watch_poll': if (f.probeWait) await f.probeWait; return { subscription: 'watch-1', revision: '7', quietForMs: 1000, error: null };
 			case 'lore_local_watch_stop': return;
@@ -52,7 +55,9 @@ async function fixture() {
 		throw new Error(`Unexpected import ${name}`);
 	});
 	await mod.evaluate();
-	f.workspace = await mod.namespace.LocalWorkspace.connect('https://example.test', 225, 'account', () => f.active);
+	f.LocalWorkspace = mod.namespace.LocalWorkspace;
+	f.open = () => f.LocalWorkspace[how]('https://example.test', 225, 'account', () => f.active, () => 'token');
+	if (!linkedAt) f.workspace = await f.open();
 	return f;
 }
 
@@ -99,4 +104,36 @@ test('inactive workspace cannot probe, scan, or contact a server', async () => {
 	const f = await fixture(); f.active = false;
 	await assert.rejects(f.workspace.probeChanges()); await assert.rejects(f.workspace.detect('old-token', true));
 	assert.equal(f.calls.length, 1); assert.equal(f.requests, 0);
+});
+
+const OLD = 'https://old.example.org/';
+const names = (f) => f.calls.map(([name]) => name);
+test('a folder from another address is a question, and only yes opens it', async () => {
+	const f = await fixture({ linkedAt: OLD }); const before = JSON.stringify(f.state);
+	const asked = await f.open();
+	assert.ok(!(asked instanceof f.LocalWorkspace)); assert.equal(asked.linkedAt, OLD); assert.equal(asked.same, 1); assert.equal(asked.known, 2);
+	assert.deepEqual(names(f), ['lore_local_choose']); assert.equal(JSON.stringify(f.state), before);
+	assert.ok(await asked.goOn() instanceof f.LocalWorkspace);
+	assert.deepEqual(names(f), ['lore_local_choose', 'lore_local_adopt']);
+});
+test('no lets go of the folder and writes nothing', async () => {
+	const f = await fixture({ linkedAt: OLD }); await (await f.open()).leave();
+	assert.deepEqual(names(f), ['lore_local_choose', 'lore_local_forget']);
+});
+test('no answer from the server lets go of the folder and says why', async () => {
+	const f = await fixture({ linkedAt: OLD }); f.failRemote = true;
+	await assert.rejects(f.open(), /offline/); assert.deepEqual(names(f), ['lore_local_choose', 'lore_local_forget']);
+});
+test('yes after another account signed in opens nothing', async () => {
+	const f = await fixture({ linkedAt: OLD }); const asked = await f.open(); f.active = false;
+	await assert.rejects(asked.goOn(), /account, server, or project changed/); assert.ok(!names(f).includes('lore_local_adopt'));
+});
+test('a folder nobody chose is offered only when the server has its files', async () => {
+	assert.equal((await (await fixture({ linkedAt: OLD, how: 'restore' })).open()).verdict, 'same');
+	for (const verdict of ['unknown', 'other']) {
+		const f = await fixture({ linkedAt: OLD, how: 'restore', verdict });
+		assert.equal(await f.open(), null); assert.deepEqual(names(f), ['lore_local_restore', 'lore_local_forget']);
+	}
+	const away = await fixture({ linkedAt: OLD, how: 'restore' }); away.failRemote = true;
+	await assert.rejects(away.open(), /offline/); assert.deepEqual(names(away), ['lore_local_restore', 'lore_local_forget']);
 });
