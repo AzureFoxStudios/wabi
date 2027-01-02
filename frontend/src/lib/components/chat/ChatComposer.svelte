@@ -49,6 +49,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { makeFlowIn } from '$lib/flow/make';
+	import { openPollMaker } from '$lib/polls/make';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -338,6 +339,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
 		if (!editingMessage) items.push({ id: 'flow', label: $_('flow.map'), icon: 'flow', onSelect: addFlowMap });
+		if (!editingMessage) items.push({ id: 'poll', label: $_('poll.new'), icon: 'poll', onSelect: addPoll });
 		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
@@ -351,6 +353,7 @@ import type { MediaAlbum } from '$lib/api';
 		ensureEmojiPickerLoaded();
 	}
 	function addFlowMap(): void { makeFlowIn(textareaElement, (text) => { messageInput = text; syncComposerEntities(); }); }
+	function addPoll(): void { void openPollMaker({ channelId: effectiveChannel, replyTo: replyingTo?.id }); }
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
@@ -583,6 +586,12 @@ import type { MediaAlbum } from '$lib/api';
 		// The person's own shortcut first, so that it can stand for a command. The field keeps what was typed.
 		const typed = editingMessage || corrected ? messageInput : expandInputWithChatAlias(messageInput);
 		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
+		if (!editingMessage && /^\/poll(?:\s|$)/i.test(typed.trim())) {
+			suggestions?.close();
+			await emptyField();
+			void openPollMaker({ channelId: effectiveChannel, replyTo: replyingTo?.id });
+			return;
+		}
 		const settingsCommand = readSettingsCommand(typed);
 		if (settingsCommand) {
 			suggestions?.close();

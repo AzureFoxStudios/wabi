@@ -3,7 +3,18 @@
  * drawn. Nothing heavy is imported, so previews and the message list can use it before the renderer
  * is loaded. Flow maps are handled the same way: named in a preview, not counted as words to read.
  */
+import { get } from 'svelte/store';
+import { _ } from './i18n';
 import { flowsAsWords, outsideFlows } from './flow/fences';
+import { outsidePolls, pollsAsWords } from './polls/block';
+
+const pollPreview = (question: string) => {
+	try {
+		const say = get(_);
+		if (typeof say === 'function') return say('poll.preview', { values: { question } });
+	} catch { /* Tests and the first paint may have no language yet. */ }
+	return `Poll: ${question}`;
+};
 
 /** The line under the headings, such as `| --- | :-: |`. It holds at least one pipe. */
 const DELIMITER = /^ {0,3}\|?(?: *:?-+:? *\|)+(?: *:?-+:? *)?$/;
@@ -70,7 +81,7 @@ function mapTables(text: string, change: (table: string) => string): string {
 
 /** For one-line previews: `Day · Gathering` in place of pipes and dashes, and a flow map by its title. */
 export function tablesAsText(text: string): string {
-	return mapTables(flowsAsWords(text), (table) => {
+	return mapTables(pollsAsWords(flowsAsWords(text), pollPreview), (table) => {
 		const lines = table.split('\n');
 		lines.splice(1, 1);
 		return lines.map((line) => (line ? tableCells(line).filter(Boolean).join(' · ').replace(/\\\|/g, '|') : line)).join('\n');
@@ -79,5 +90,5 @@ export function tablesAsText(text: string): string {
 
 /** The words around tables and flow maps. Those are looked at, not read, so they do not make a message long. */
 export function outsideTables(text: string): string {
-	return mapTables(outsideFlows(text), () => '\n');
+	return mapTables(outsidePolls(outsideFlows(text)), () => '\n');
 }

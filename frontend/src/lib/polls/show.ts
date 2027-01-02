@@ -1,0 +1,177 @@
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+import { CLOSED } from '$lib/copiedText';
+import { hasPoll, readPoll } from './block';
+import { NotLoaded, fetchQuietly, waitAfter } from '$lib/flow/load';
+
+// ---------------------------------------------------------------------------
+// The one door between a text and its polls. A poll starts as its question and
+// answers. The card is only fetched when somebody comes near.
+// ---------------------------------------------------------------------------
+
+export interface PollPlace {
+	html: string;
+	channelId?: string;
+	messageId?: string;
+	authorId?: string;
+	canVote?: boolean;
+	reactions?: Record<string, string[]>;
+}
+
+interface Shown {
+	pre: HTMLElement;
+	host: HTMLElement;
+	source: string;
+	stop: () => void;
+}
+
+const MARKS = 'pre.language-poll, pre[data-reader-language="poll"]';
+
+export const holdsPoll = (html: string): boolean => html.includes('language-poll') || html.includes('data-reader-language="poll"') || hasPoll(html);
+
+export function pollCards(node: HTMLElement, place: PollPlace) {
+	let shown: Shown[] = [];
+	let html = place.html;
+	let gone = false;
+	let current = place;
+
+	const look = () => {
+		if (gone) return;
+		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest(`.poll-place, ${CLOSED}`));
+		const lost = shown.filter((one) => !found.includes(one.pre) || one.pre.textContent !== one.source);
+		const staying = shown.filter((one) => !lost.includes(one));
+		shown = found.map((pre) => {
+			const same = staying.find((one) => one.pre === pre);
+			if (same) return same;
+			const at = lost.findIndex((one) => one.source === pre.textContent);
+			if (at < 0) return show(pre, current);
+			const [moved] = lost.splice(at, 1);
+			moved.pre = pre;
+			pre.style.display = 'none';
+			pre.after(moved.host);
+			return moved;
+		});
+		for (const one of lost) one.stop();
+	};
+	const clear = () => {
+		for (const one of shown) one.stop();
+		shown = [];
+	};
+	if (holdsPoll(html)) look();
+	return {
+		update(next: PollPlace) {
+			current = next;
+			if (next.html === html) {
+				if (shown.length) queueMicrotask(look);
+				return;
+			}
+			html = next.html;
+			if (shown.length || holdsPoll(html)) queueMicrotask(look);
+		},
+		destroy() {
+			gone = true;
+			clear();
+		}
+	};
+}
+
+const fetchCard = () => fetchQuietly(() => Promise.all([import('svelte'), import('./PollCard.svelte')]));
+let card: ReturnType<typeof fetchCard> | null = null;
+let failures = 0;
+let old = 0;
+function getCard(): ReturnType<typeof fetchCard> {
+	return (card ??= fetchCard().catch((error) => {
+		card = null;
+		failures++;
+		if (error instanceof NotLoaded && error.old) old++;
+		throw error;
+	}));
+}
+
+function show(pre: HTMLElement, place: PollPlace): Shown {
+	const source = pre.textContent ?? '';
+	const poll = readPoll(source);
+	const host = document.createElement('div');
+	host.className = 'poll-place';
+	pre.style.display = 'none';
+	pre.after(host);
+	if (!poll) {
+		pre.style.display = '';
+		host.remove();
+		return { pre, host, source, stop() {} };
+	}
+	const quoted = Boolean(pre.closest('blockquote'));
+	host.append(sketch(poll.question, poll.answers));
+
+	let stopped = false;
+	let off: (() => void) | null = null;
+	let forget = () => {};
+	const again = () => {
+		if (old >= 2 && !host.querySelector('.poll-sketch__lost')) host.append(Object.assign(document.createElement('span'), { className: 'poll-sketch__lost', textContent: get(_)('poll.reload') }));
+		const retry = () => {
+			forget();
+			watch.observe(host);
+		};
+		const timer = setTimeout(retry, waitAfter(failures) * 1000);
+		addEventListener('online', retry);
+		forget = () => {
+			clearTimeout(timer);
+			removeEventListener('online', retry);
+		};
+	};
+	const play = async () => {
+		watch.disconnect();
+		const loaded = await getCard().catch((error) => console.warn('[poll] the card did not load', error));
+		if (stopped) return;
+		if (!loaded) return again();
+		const [{ mount, unmount }, { default: PollCard }] = loaded;
+		const box = document.createElement('div');
+		try {
+			const app = mount(PollCard, {
+				target: box,
+				props: {
+					source,
+					channelId: place.channelId ?? '',
+					messageId: place.messageId ?? '',
+					authorId: place.authorId ?? '',
+					canVote: Boolean(place.canVote) && !quoted && Boolean(place.messageId),
+					quoted
+				}
+			});
+			host.replaceChildren(box);
+			off = () => void unmount(app);
+		} catch (error) {
+			console.error('[poll] this poll cannot be shown', error);
+			host.hidden = true;
+			pre.style.display = '';
+		}
+	};
+	const watch = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && void play(), { rootMargin: '240px 0px' });
+	watch.observe(host);
+	const one: Shown = {
+		pre, host, source,
+		stop() {
+			stopped = true;
+			forget();
+			watch.disconnect();
+			off?.();
+			host.remove();
+			one.pre.style.display = '';
+		}
+	};
+	return one;
+}
+
+function sketch(question: string, answers: string[]): HTMLElement {
+	const box = document.createElement('div');
+	box.className = 'poll-sketch';
+	const title = document.createElement('strong');
+	title.textContent = question;
+	box.append(title);
+	for (const answer of answers) {
+		const row = document.createElement('div');
+		row.textContent = answer;
+		box.append(row);
+	}
+	return box;
+}

@@ -13,6 +13,7 @@
 	import { pressCover } from './spoilerClick';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { flowMaps } from '$lib/flow/show';
+	import { pollCards } from '$lib/polls/show';
 	import { outsideFlows } from '$lib/flow/fences';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
 	import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from '$lib/posts/postParts';
@@ -89,7 +90,7 @@
 <article class="post" onclick={onWordsClick} onkeydown={pressCover}>
 	{#if placed.cover}{@render key(placed.cover, 'cover', placed.cover.alt)}{/if}
 	{#if post.title}<h3>{quotedWords(post.title)}</h3>{/if}
-	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }}>{@html drawn}</div>{/each}
+	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }} use:pollCards={{ html: drawn, channelId: room.id, messageId: message.id, authorId: message.userId, canVote: true }}>{@html drawn}</div>{/each}
 	{#if tiles.length}
 		<ul class="tiles">
 			{#each tiles as entry, index (entry)}

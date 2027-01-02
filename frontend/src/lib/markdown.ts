@@ -13,6 +13,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { flowBlock } from './flow/fences';
+import { pollBlock } from './polls/block';
 import { readTable } from './messageTables';
 import { BLOCK, holdsPlace, holdUnderCovers, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip } from './hiddenWords';
 
@@ -109,6 +110,8 @@ const renderer = {
     // A flow map: lib/flow/show.ts draws it over these lines.
     const map = flowBlock(lang, code);
     if (map) return map;
+    const poll = pollBlock(lang, code);
+    if (poll) return poll;
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {

@@ -4,6 +4,8 @@
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
 	import { flowMaps } from '$lib/flow/show';
+	import { pollCards } from '$lib/polls/show';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
 	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
@@ -126,6 +128,8 @@
 	$: drawing = { remoteImages: !contentOnDevice, reader: $currentUser?.username };
 	// A flow map can be sent on from the map itself: the same rule as Forward.
 	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
+	$: pollVote = canReactToMessages($currentUser, channels.find((channel) => channel.id === currentChannel));
+	$: pollPlace = { html: '', channelId: currentChannel, messageId: message.id, authorId: message.userId, canVote: pollVote };
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	// A covered one waits behind its own plate: the gate would print its address.
@@ -519,7 +523,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			{@const beside = showTranslation ? '' : dress(parseMessage(messageText, picked, drawing))}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} use:flowMaps={{ html: covered ? '' : beside, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} use:flowMaps={{ html: covered ? '' : beside, kept: mapKept }} use:pollCards={{ ...pollPlace, html: covered ? '' : beside }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html beside}{/if}
 			</div>
 		{/if}
@@ -553,7 +557,7 @@
 		{@const drawn = showTranslation ? '' : dress(body)}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: covered ? '' : drawn, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: covered ? '' : drawn, kept: mapKept }} use:pollCards={{ ...pollPlace, html: covered ? '' : drawn }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html drawn}{/if}
 			</div>
 		</div>

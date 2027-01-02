@@ -58,6 +58,7 @@ export const ICONS = {
 	box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
 	pulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
 	flow: '<path d="M7 3.5 11 11H3zM10.5 13l2 2M13 11.9v3.6H9.4"/><circle cx="17" cy="17" r="4"/>',
+	poll: '<path d="M5 19V9M12 19V5M19 19v-6"/><path d="M3 19h18"/>',
 	branch: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M6 7.5v9M18 9.5a5 5 0 0 1-5 5H8.5"/>',
 	transfers: '<path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/>',
 	server: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
