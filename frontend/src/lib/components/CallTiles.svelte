@@ -133,12 +133,14 @@
 	const places = $derived(new Map(shown?.tiles.map((tile) => [tile.id, tile])));
 	const hidden = $derived(shown?.more ? tiles.filter(({ id }) => shown.more!.ids.includes(id)) : []);
 
+	const byId = $derived(new Map(tiles.map((tile) => [tile.id, tile])));
 	/** In the page they stand in the order they came, whatever order they are handed over in. */
 	let came: string[] = [];
 	const steady = $derived.by(() => {
-		const byId = new Map(tiles.map((tile) => [tile.id, tile]));
-		came = [...came.filter((id) => byId.has(id)), ...[...byId.keys()].filter((id) => !came.includes(id))];
-		return came.map((id) => byId.get(id)!);
+		const known = new Set(came);
+		came = [...came.filter((id) => byId.has(id)), ...[...byId.keys()].filter((id) => !known.has(id))];
+		// Whoever stands behind "+n" without a picture needs no tile. A picture keeps its own, so that it plays on.
+		return came.map((id) => byId.get(id)!).filter(({ id, kind }) => kind !== 'person' || !shown || places.has(id));
 	});
 
 	// ---------- clicks ----------
@@ -174,10 +176,9 @@
 	let carried = $state.raw<{ id: string; x: number; y: number; over: string | null } | null>(null);
 	let pulled = false;
 
-	const tileOf = (id: string) => tiles.find((tile) => tile.id === id);
 	function tradable(a: string, b: string) {
-		const one = tileOf(a), two = tileOf(b);
-		return one && two && shown && places.has(a) && places.has(b) && canTrade(one, two, shown) ? ([one, two] as const) : null;
+		const one = places.has(a) && byId.get(a), two = places.has(b) && byId.get(b);
+		return one && two && shown && canTrade(one, two, shown) ? ([one, two] as const) : null;
 	}
 	function trade(a: string, b: string) {
 		const both = tradable(a, b);
@@ -287,7 +288,7 @@
 				whole: tile.kind === 'camera' ? () => change((now) => applyWhole(now, id)) : undefined,
 				isWhole: memory.whole.includes(id),
 				same: memory.picked.length ? same : undefined,
-				move: filled || !tiles.some((one) => tradable(id, one.id)) ? undefined : () => (moving = id)
+				move: filled || !shown?.tiles.some((one) => tradable(id, one.id)) ? undefined : () => (moving = id)
 			}
 		});
 	}
