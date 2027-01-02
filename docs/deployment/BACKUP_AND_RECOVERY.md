@@ -698,7 +698,7 @@ When a host fails, preserve evidence before experimenting:
 A power cut or a crash does not damage it. A failing disk can, or a program that wrote into the file. Wabi says so when it finds it, writes nothing more, and still lets people read what can be read.
 
 1. Stop the server and copy the whole data folder. Work on nothing but copies from here on.
-2. `wabidb-cli check <data>/wabidb` lists what is wrong. Build the tool from the same version as the server: `cargo build --release -p wabidb --bin wabidb-cli`. The server image does not contain it.
+2. `wabidb-cli check <data>/wabidb` lists what is wrong. It only reads, so it also looks at a backup on a disk that is write-protected. Build the tool from the same version as the server: `cargo build --release -p wabidb --bin wabidb-cli`. The server image does not contain it.
 3. Put back the newest backup, on another disk if this one is failing.
 4. If the backup is too old to lose what came after it, SQLite's own tool can save what is still readable, from the copy: `sqlite3 wabi.sqlite3 .recover | sqlite3 saved.sqlite3`. Then move `wabi.sqlite3`, `wabi.sqlite3-wal` and `wabi.sqlite3-shm` of the copy away, all three, and give `saved.sqlite3` the name `wabi.sqlite3`. Look at it with `check` before you use it, and expect gaps.
 

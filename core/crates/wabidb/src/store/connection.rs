@@ -158,7 +158,7 @@ fn prepare_writer(sql: &Connection) -> rusqlite::Result<()> {
     sql.pragma_update(None, "temp_store", "MEMORY")
 }
 
-/// For one look from outside, also into the database of a running server.
+/// For one look from outside into the database of a running server.
 pub(super) fn open_for_reading(path: &Path) -> Result<Connection> {
     prepare_sqlite();
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
