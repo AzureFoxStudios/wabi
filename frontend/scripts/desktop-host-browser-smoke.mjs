@@ -358,6 +358,7 @@ try {
     switchedOff();slowBegin=()=>{};const stops=calls('host_stop');await page.goto('about:blank');await page.goto(origin+'/host');
     const slow=page.getByRole('status').filter({hasText:'can take several minutes'});await slow.waitFor();await shot('22-begins-slowly');
     await slow.getByRole('button',{name:'Stop',exact:true}).click();await title("Your friends can't get in yet");assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
+    Object.assign(host,{running:true,ready:true,setupRequired:false});
   });
   await check('The Wi-Fi and a backup start the server again too, and that can be stopped as well',async()=>{
     const stopIt=async()=>{
