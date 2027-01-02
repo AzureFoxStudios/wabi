@@ -16,20 +16,22 @@
 	import { firstWords } from './words';
 	import { smallPicture } from './smallPicture';
 	import { withRetries, withStyles } from '$lib/withRetries';
-	import type { Owner, Trouble } from './build';
+	import type { Owner, Standing, Trouble } from './build';
 	import { keepPlan, workLeft, type Plan, type Work } from './plan';
 	import {
-		DOORS, forgetAnswers, handleOf, keepAnswers, keptAnswers, KEEPS, missing, noAnswers, PARTS, PASSWORD_LEAST, PURPOSES, roomCount, roomProblem, startRooms, stepAt, STEPS,
+		DOORS, forgetAnswers, handleOf, keepAnswers, keptAnswers, KEEPS, missing, noAnswers, PARTS, PASSWORD_LEAST, passwordTooLong, PURPOSES, roomCount, roomProblem, startRooms, stepAt, STEPS,
 		type Answers, type Door, type Purpose, type StepId
 	} from './answers';
 
-	let { server, address = '', onserver, resume, ondone, onsignin }: {
+	let { server, address = '', onserver, resume, invitesOnly = false, ondone, onsignin }: {
 		server: string;
 		/** Shown with a way to another server, where somebody may have picked this one by mistake. */
 		address?: string;
 		onserver?: () => void;
 		/** The owner signed in again and something of what they asked for is missing still. */
 		resume?: Plan;
+		/** The Wabi app on a computer runs this server. It always asks for an invitation, so nobody just walks in. */
+		invitesOnly?: boolean;
 		/** They go in. Without an owner they are in already. */
 		ondone: (owner: Owner | null) => void;
 		/** To the sign-in page: somebody else owns this server, or the sign-in ended. */
@@ -52,11 +54,16 @@
 	let picker = $state<HTMLInputElement | null>(null);
 	let houseRules = $state<HouseRules | null>(null);
 
-	let phase = $state<'ask' | 'build' | 'ready'>('ask');
+	let phase = $state<'ask' | 'stopped' | 'build' | 'ready'>('ask');
 	let plan = $state<Plan | null>(null);
 	let now = $state<Work | null>(null);
 	let trouble = $state<Trouble | null>(null);
 	let owner = $state.raw<Owner | null>(null);
+	/** How the server stands for somebody who came back. */
+	let standing = $state.raw<Standing | null>(null);
+	let beside = $state(false);
+	/** One press builds once, and goes in once. */
+	let busy = $state(false);
 	/** What builds and what comes after it. Fetched while they answer, so that nobody waits for it at the end. */
 	type Rest = { build: typeof import('./build'); Building: typeof import('./Building.svelte').default; Ready: typeof import('./Ready.svelte').default };
 	let rest = $state.raw<Rest | null>(null);
@@ -79,6 +86,7 @@
 	const asksHandle = $derived(answers.ownHandle || (answers.name.trim().length > 1 && missing('name', answers, [], '', '') === 'handle'));
 	const initials = $derived((answers.place.trim().split(/\s+/).map((one) => [...one][0] ?? '').join('').slice(0, 2) || 'W').toUpperCase());
 	const guests = $derived(answers.door === 'open' && answers.guests);
+	const doors = $derived(DOORS.filter((door) => door !== 'open' || !invitesOnly));
 	const closedFolders = $derived(rooms.filter((room) => room.closedFor));
 	const past = (id: StepId) => at >= stepAt(id);
 
@@ -103,31 +111,75 @@
 	}
 	/** Builds what isn't there yet: all of it at first, and after trouble only the rest. */
 	async function construct(): Promise<void> {
+		if (busy) return;
+		busy = true;
+		try { await work(); } finally { busy = false; }
+	}
+	async function work(): Promise<void> {
 		notLoaded = false;
 		const found = await fetchRest().catch(() => null);
 		if (!found) { notLoaded = true; return; }
 		plan ??= { answers: { ...$state.snapshot(answers), pasted: '' }, done: [] };
-		const work = $state.snapshot(plan) as Plan, first = phase !== 'build';
+		const mine = $state.snapshot(plan) as Plan, first = phase !== 'build';
 		phase = 'build'; trouble = null;
 		if (first) await toHeading();
-		const met = await found.build.build(server, work, async () => { owner = await found.build.makeOwner(server, work, password); }, (made, doing) => {
+		const met = await found.build.build(server, mine, async () => { owner = await found.build.makeOwner(server, mine, password); }, (made, doing) => {
 			// The answers were for the time before there was an account.
 			if (made.done.includes('account')) forgetAnswers(sessionStorage, server);
 			plan = { ...made }; now = doing;
-		});
-		plan = { ...work }; now = null; trouble = met;
+		}, word('general'));
+		plan = { ...mine }; now = null; trouble = met;
 		if (!met) phase = 'ready';
 		if (met?.why === 'owned') forgetAnswers(sessionStorage, server);
 		await toHeading();
 	}
 	/** What doesn't work can wait: Settings has it too. */
-	function leaveOut(): void {
-		if (!plan || !trouble) return;
-		// Without an answer from its owner a new server lets everybody in, and the last page has to say so.
-		if (trouble.at === 'door') { answers.door = 'open'; answers.guests = false; plan.answers = { ...plan.answers, door: 'open', guests: false }; }
-		plan.done = [...plan.done, trouble.at];
-		keepPlan(localStorage, server, $state.snapshot(plan) as Plan);
+	async function leaveOut(): Promise<void> {
+		if (!plan || !trouble || !rest || busy) return;
+		// Somewhere to write has to be: one channel made the ordinary way takes the place of the planned ones.
+		if (trouble.at === 'rooms') plan.one = true;
+		else {
+			// The last page says who gets in, so it has to be what the server really does.
+			const wanted = plan.answers;
+			if (trouble.at === 'door') { const really = await rest.build.doorNow(); Object.assign(answers, really); plan.answers = { ...wanted, ...really }; }
+			// A newer server took the door together with the account, so it can stand all the same.
+			if (trouble.at === 'door' && wanted.door === plan.answers.door && (wanted.door === 'open' && wanted.guests) === plan.answers.guests) plan.done = [...plan.done, 'door'];
+			else plan.left = [...(plan.left ?? []), trouble.at];
+		}
+		keep();
 		void construct();
+	}
+	const keep = () => keepPlan(localStorage, server, $state.snapshot(plan) as Plan);
+	/** Somebody came back to an unfinished set-up: first they see how it stands. Nothing is written until they say so. */
+	async function look(): Promise<void> {
+		if (!resume || busy) return;
+		busy = true; notLoaded = false; trouble = null;
+		try {
+			const found = await fetchRest();
+			if (!workLeft(resume).length) { plan = { ...resume }; phase = 'ready'; }
+			else {
+				standing = await found.build.lookAt(server, $state.snapshot(resume) as Plan);
+				plan = standing.plan;
+				phase = workLeft(plan).length ? 'stopped' : 'ready';
+			}
+		} catch { notLoaded = true; }
+		finally { busy = false; }
+		await toHeading();
+	}
+	function goOn(): void {
+		if (!plan) return;
+		if (standing?.others && !beside) plan.kept = [...(plan.kept ?? []), 'rooms'];
+		standing = null;
+		void construct();
+	}
+	/** In, or back to the app. The server hears that the set-up is over, and until it did, it is kept in mind here. */
+	async function leave(): Promise<void> {
+		if (busy) return;
+		busy = true;
+		const last = $state.snapshot(plan ?? resume) as Plan;
+		try { await (rest ?? await fetchRest()).build.settle(server, last); } catch { /* the next visit says it */ }
+		busy = false;
+		ondone(owner);
 	}
 	/** There is no account yet, so everything can still be changed. */
 	async function backToCheck(): Promise<void> {
@@ -136,8 +188,9 @@
 	}
 	async function next(event?: Event): Promise<void> {
 		event?.preventDefault();
+		if (phase === 'stopped') return goOn();
 		if (phase === 'build') { if (trouble?.why === 'owned' || trouble?.why === 'signed_out') onsignin(); else if (trouble) void construct(); return; }
-		if (phase === 'ready') return ondone(owner);
+		if (phase === 'ready') return leave();
 		// A text in the box becomes the list first, so that they see what it turned into.
 		if (step === 'rules' && houseRules?.take()) return;
 		const lacks = missing(step, answers, rooms, password, again);
@@ -145,10 +198,14 @@
 			await tick();
 			problem = lacks;
 			await tick();
-			page?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+			const field = page?.querySelector<HTMLElement>('[aria-invalid="true"]');
+			if (field) field.focus();
+			// No field is to blame. Under a long list the sentence would stand where nobody sees it.
+			else page?.querySelector('#fs-wrong')?.scrollIntoView({ block: 'nearest' });
 			return;
 		}
 		if (step === 'rules') answers.rules = rules;
+		if (step === 'door' && !doors.includes(answers.door)) answers.door = 'invite';
 		if (step === 'check') {
 			if (!password) return changeOne('password');
 			return construct();
@@ -198,7 +255,7 @@
 		const fit = () => page?.closest<HTMLElement>('.first-steps')?.style.setProperty('--fs-view', view && view.scale < 1.05 ? `${Math.round(view.height)}px` : '100dvh');
 		fit();
 		view?.addEventListener('resize', fit);
-		if (resume) { plan = { ...resume }; void construct(); }
+		if (resume) void look();
 		else if (step !== 'hello') page?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
 		return () => view?.removeEventListener('resize', fit);
 	});
@@ -209,7 +266,7 @@
 	<h1 tabindex="-1" onkeydown={fromHeading}><span class="sr-only">{$_('first_steps.count', { values: { at, all: STEPS.length - 1 } })}. </span>{$_(`first_steps.${step}_title`)}</h1>
 	<p class="sub">{$_(`first_steps.${step}_text`)}</p>
 {/snippet}
-{#snippet wrong(ids: string[])}{#if ids.includes(problem)}<p class="wrong" id="fs-wrong" role="alert">{$_(problem === 'picture' ? 'first_steps.picture_bad' : `first_steps.miss_${problem}`)}</p>{/if}{/snippet}
+{#snippet wrong(ids: string[])}{#if ids.includes(problem)}<p class="wrong" id="fs-wrong" role="alert">{$_(problem === 'picture' ? 'first_steps.picture_bad' : problem === 'rules_left' ? 'house_rules.left_first' : `first_steps.miss_${problem}`)}</p>{/if}{/snippet}
 {#snippet row(what: string, id: StepId, value: import('svelte').Snippet)}
 	<div><dt>{what}</dt><dd>{@render value()}</dd><button type="button" class="link" aria-label={$_('first_steps.change_what', { values: { what } })} onclick={() => void changeOne(id)}>{$_('first_steps.change')}</button></div>
 {/snippet}
@@ -233,11 +290,11 @@
 		</aside>
 		<form class="stage" novalidate onsubmit={next} autocomplete="on">
 			<div class="page" class:back bind:this={page}>
-				{#key `${phase} ${step}`}
+				{#key `${phase === 'stopped' ? 'build' : phase} ${step}`}
 					<div class="leaf" class:hello={step === 'hello'}>
-						{#if phase === 'build' && rest && plan}<rest.Building {plan} {now} {trouble} {server} />
-						{:else if phase === 'ready' && rest}<rest.Ready {server} {answers} {password} />
-						{:else if resume}<h1 tabindex="-1">{$_('first_steps.building_title', { values: { name: answers.place } })}</h1>
+						{#if (phase === 'build' || phase === 'stopped') && rest && plan}<rest.Building {plan} {now} {trouble} {server} {standing} bind:beside />
+						{:else if phase === 'ready' && rest && plan}<rest.Ready {server} {plan} {password} oninvited={() => { if (!plan) return; plan.invited = true; keep(); }} />
+						{:else if resume}<h1 tabindex="-1">{$_('first_steps.stuck_title', { values: { name: answers.place } })}</h1><p class="sub" role="status">{$_(notLoaded ? 'first_steps.look_failed' : 'first_steps.looking')}</p>
 						{:else if step === 'hello'}
 							<h1 tabindex="-1">{$_('first_steps.hello_title_1')}<br />{$_('first_steps.hello_title_2')}</h1>
 							<p class="sub">{$_('first_steps.hello_text')}</p>
@@ -248,10 +305,10 @@
 							{#if onserver}<p class="elsewhere login-server-address">{#if address}<Icon name="server" size={14} /><span>{address}</span>{/if}<button type="button" class="link login-change-server" onclick={onserver}>{$_('login.auth.change_server_button')}</button></p>{/if}
 						{:else if step === 'name'}
 							{@render heading()}
-							<label class="field">{$_('first_steps.name_label')}<input class="w-field first" value={answers.name} oninput={(event) => named(event.currentTarget.value)} maxlength="32" autocomplete="name" enterkeyhint="next" placeholder={$_('first_steps.name_ph')} aria-invalid={problem === 'name' || undefined} aria-describedby={problem === 'name' ? 'fs-wrong' : undefined} /></label>
-							{@render wrong(['name'])}
+							<label class="field">{$_('first_steps.name_label')}<input class="w-field first" value={answers.name} oninput={(event) => named(event.currentTarget.value)} maxlength="32" autocomplete="name" enterkeyhint="next" placeholder={$_('first_steps.name_ph')} aria-invalid={problem.startsWith('name') || undefined} aria-describedby={problem.startsWith('name') ? 'fs-wrong' : undefined} /></label>
+							{@render wrong(['name', 'name_hidden', 'name_at'])}
 							{#if asksHandle}
-								<label class="field">{$_('first_steps.handle_label')}<span class="w-field at"><span aria-hidden="true">@</span><input id="{uid}-handle" value={answers.handle} oninput={(event) => (event.currentTarget.value = takeHandle(event.currentTarget.value))} maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={problem === 'handle' || undefined} aria-describedby="{uid}-handle-rule" /></span></label>
+								<label class="field">{$_('first_steps.handle_label')}<span class="w-field at"><span aria-hidden="true">@</span><input id="{uid}-handle" value={answers.handle} oninput={(event) => (event.currentTarget.value = takeHandle(event.currentTarget.value))} maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={problem === 'handle' || undefined} aria-describedby={problem === 'handle' ? 'fs-wrong' : `${uid}-handle-rule`} /></span></label>
 								<p class="hint" id="{uid}-handle-rule">{$_('first_steps.handle_rule')}</p>
 								{@render wrong(['handle'])}
 							{:else if answers.handle}
@@ -261,23 +318,23 @@
 							{@render heading()}
 							<!-- For the browser that keeps the password. -->
 							<input class="sr-only" tabindex="-1" aria-hidden="true" autocomplete="username" value={answers.handle} readonly />
-							<label class="field">{$_('first_steps.password_label')}<span class="w-field secret first"><input type={shown ? 'text' : 'password'} bind:value={password} autocomplete="new-password" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={problem === 'password' || undefined} aria-describedby="{uid}-long" /><button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={shown} onclick={() => (shown = !shown)}>{$_(shown ? 'first_steps.hide' : 'first_steps.show')}</button></span></label>
+							<label class="field">{$_('first_steps.password_label')}<span class="w-field secret first"><input type={shown ? 'text' : 'password'} bind:value={password} autocomplete="new-password" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={problem.startsWith('password') || passwordTooLong(password) || undefined} aria-describedby={problem.startsWith('password') || passwordTooLong(password) ? 'fs-wrong' : `${uid}-long`} /><button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={shown} onclick={() => (shown = !shown)}>{$_(shown ? 'first_steps.hide' : 'first_steps.show')}</button></span></label>
 							<label class="field">{$_('first_steps.password_again')}<span class="w-field secret"><input type={shown ? 'text' : 'password'} bind:value={again} autocomplete="new-password" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={problem === 'again' || undefined} aria-describedby={problem === 'again' ? 'fs-wrong' : undefined} /></span></label>
 							<p class="ticks">
 								{#each [{ key: 'password_long', yes: [...password].length >= PASSWORD_LEAST }, { key: 'password_same', yes: password !== '' && password === again }] as one (one.key)}<span class:yes={one.yes} id={one.key === 'password_long' ? `${uid}-long` : undefined}><Icon name={one.yes ? 'check' : 'shapeEllipse'} size={13} />{$_(`first_steps.${one.key}`)}</span>{/each}
 							</p>
-							{@render wrong(['password', 'again'])}
+							{#if passwordTooLong(password)}<p class="wrong" id="fs-wrong" role="alert">{$_('first_steps.miss_password_most')}</p>{:else}{@render wrong(['password', 'again'])}{/if}
 						{:else if step === 'place'}
 							{@render heading()}
 							<div class="sign">
 								<button type="button" class="picture" aria-busy={picking} aria-label={$_(answers.picture ? 'first_steps.picture_change' : 'first_steps.picture_add')} onclick={() => picker?.click()}>
 									{#if answers.picture}<img src={answers.picture} alt="" />{:else}<span aria-hidden="true">{initials}</span>{/if}<small aria-hidden="true">{$_(answers.picture ? 'first_steps.change' : 'first_steps.picture_add')}</small>
 								</button>
-								<label class="field">{$_('first_steps.place_label')}<input class="w-field first" bind:value={answers.place} maxlength="80" autocomplete="off" enterkeyhint="next" placeholder={$_('first_steps.place_ph')} aria-invalid={problem === 'place' || undefined} aria-describedby={problem === 'place' ? 'fs-wrong' : undefined} /></label>
+								<label class="field">{$_('first_steps.place_label')}<input class="w-field first" bind:value={answers.place} maxlength="80" autocomplete="off" enterkeyhint="next" placeholder={$_('first_steps.place_ph')} aria-invalid={problem.startsWith('place') || undefined} aria-describedby={problem.startsWith('place') ? 'fs-wrong' : undefined} /></label>
 							</div>
 							{#if answers.picture}<button type="button" class="link" onclick={() => (answers.picture = '')}>{$_('first_steps.picture_remove')}</button>{/if}
 							<input type="file" accept="image/*" hidden bind:this={picker} onchange={(event) => void picture(event.currentTarget.files?.[0])} />
-							{@render wrong(['place', 'picture'])}
+							{@render wrong(['place', 'place_hidden', 'picture'])}
 						{:else if step === 'purpose'}
 							{@render heading()}
 							<div class="cards two" role="radiogroup" aria-label={$_('first_steps.purpose_title')}>
@@ -286,11 +343,11 @@
 						{:else if step === 'rooms'}
 							{@render heading()}
 							<RoomRows {rooms} wrong={wrongRoom?.id ?? null} onchange={(changed) => (answers.rooms[answers.purpose] = changed)} />
-							{@render wrong(['room_empty', 'room_twice'])}
+							{@render wrong(['room_empty', 'room_twice', 'room_hidden', 'rooms_none'])}
 						{:else if step === 'door'}
 							{@render heading()}
 							<div class="cards" role="radiogroup" aria-label={$_('first_steps.door_title')}>
-								{#each DOORS as one (one)}<label class="card"><input type="radio" name="{uid}-door" value={one} bind:group={answers.door} /><Icon name={DOOR_ICON[one]} size={22} /><b>{$_(`first_steps.door_${one}`)}{#if one === 'invite'}<span class="tag">{$_('first_steps.door_tag')}</span>{/if}</b><small>{$_(`first_steps.door_${one}_text`)}</small></label>{/each}
+								{#each doors as one (one)}<label class="card"><input type="radio" name="{uid}-door" value={one} bind:group={answers.door} /><Icon name={DOOR_ICON[one]} size={22} /><b>{$_(`first_steps.door_${one}`)}{#if one === 'invite'}<span class="tag">{$_('first_steps.door_tag')}</span>{/if}</b><small>{$_(`first_steps.door_${one}_text`)}</small></label>{/each}
 							</div>
 							<!-- A server that asks for an invitation, or is shut, takes no guests. -->
 							{#if answers.door === 'open'}<div class="switch"><Switch id="{uid}-guests" labelledby="{uid}-guests-label" describedby="{uid}-guests-text" bind:checked={answers.guests} /><label for="{uid}-guests"><span id="{uid}-guests-label">{$_('first_steps.guests')}</span><small id="{uid}-guests-text">{$_('first_steps.guests_text')}</small></label></div>{/if}
@@ -299,12 +356,12 @@
 							<div class="ladder" role="radiogroup" aria-label={$_('first_steps.keep_title')}>
 								{#each KEEPS as one, number (one)}<label class:full={number <= KEEPS.indexOf(answers.keep)}><input type="radio" name="{uid}-keep" value={one} bind:group={answers.keep} /><span>{$_(`first_steps.keep_${one}`)}</span></label>{/each}
 							</div>
-							<p class="say" aria-live="polite">{$_(`first_steps.keep_${answers.keep}_text`)}</p>
+							<div class="say" aria-live="polite"><p>{$_(`first_steps.keep_${answers.keep}_text`)}</p>{#if answers.keep !== 'live' && answers.keep !== 'forever'}<p class="disk">{$_('first_steps.keep_disk')}</p>{/if}</div>
 						{:else if step === 'rules'}
 							{@render heading()}
-							<HouseRules bind:this={houseRules} rules={answers.rules} bind:pasted={answers.pasted} onchange={(changed) => (answers.rules = changed)} />
+							<HouseRules bind:this={houseRules} rules={answers.rules} bind:pasted={answers.pasted} bind:left={answers.left} onchange={(changed) => (answers.rules = changed)} />
 							{#if rules.length}<div class="switch"><Switch id="{uid}-yes" labelledby="{uid}-yes-label" bind:checked={answers.sayYes} /><label for="{uid}-yes" id="{uid}-yes-label">{$_('house_rules.say_yes')}</label></div>{/if}
-							{@render wrong(['rules_long'])}
+							{@render wrong(['rules_long', 'rules_left'])}
 						{:else}
 							{@render heading()}
 							<div class="sum">
@@ -314,7 +371,7 @@
 								</dl></section>
 								<section><h2>{$_('first_steps.part_place')}</h2><dl>
 									{#snippet place()}{#if answers.picture}<img src={answers.picture} alt="" />{/if}{answers.place.trim()}{/snippet}{@render row($_('first_steps.check_server'), 'place', place)}
-									{#snippet inside()}{rooms.filter((room) => room.kind !== 'folder').map((room) => room.name.trim()).join(', ') || $_('first_steps.check_rooms_none')}{#each closedFolders as folder (folder.id)}<small class="under">{$_('first_steps.check_closed', { values: { folder: folder.name.trim(), role: folder.closedFor } })}</small>{/each}{/snippet}{@render row($_('first_steps.check_rooms', { values: { count: roomCount(rooms) } }), 'rooms', inside)}
+									{#snippet inside()}{rooms.filter((room) => room.kind !== 'folder').map((room) => room.name.trim()).join(', ')}{#each closedFolders as folder (folder.id)}<small class="under">{$_('first_steps.check_closed', { values: { folder: folder.name.trim(), role: folder.closedFor } })}</small>{/each}{/snippet}{@render row($_('first_steps.check_rooms', { values: { count: roomCount(rooms) } }), 'rooms', inside)}
 								</dl></section>
 								<section><h2>{$_('first_steps.part_house')}</h2><dl>
 									{#snippet who()}{@const name = $_(`first_steps.door_${answers.door}`)}{guests ? $_('first_steps.check_guests', { values: { door: name } }) : name}{/snippet}{@render row($_('first_steps.check_door'), 'door', who)}
@@ -335,14 +392,16 @@
 					{:else}
 						{#if trouble.at === 'account'}<button type="button" class="w-btn" onclick={() => void backToCheck()}>{$_('first_steps.back')}</button>
 						{:else if trouble.at === 'door' && trouble.why === 'line'}<span></span>
-						{:else}<button type="button" class="w-btn" onclick={leaveOut}>{$_('first_steps.leave_out')}</button>{/if}
+						{:else if trouble.at !== 'rooms' || !plan?.one}<button type="button" class="w-btn" onclick={() => void leaveOut()}>{$_(trouble.at === 'rooms' ? 'first_steps.one_channel' : 'first_steps.leave_out')}</button>{:else}<span></span>{/if}
 						<button type="submit" class="w-btn w-btn--primary">{$_('first_steps.again')}</button>
 					{/if}
 				</div>
+			{:else if phase === 'stopped'}
+				<div class="bar"><button type="button" class="w-btn" disabled={busy} onclick={() => void leave()}>{$_('first_steps.leave')}</button><button type="submit" class="w-btn w-btn--primary">{$_('first_steps.go_on')}</button></div>
 			{:else if phase === 'ready'}
-				<div class="bar"><span></span><button type="submit" class="w-btn w-btn--primary">{$_('first_steps.go_in')}</button></div>
+				<div class="bar"><span></span><button type="submit" class="w-btn w-btn--primary" disabled={busy}>{$_('first_steps.go_in')}</button></div>
 			{:else if resume}
-				{#if notLoaded}<div class="bar"><span class="count">{$_('first_steps.not_loaded')}</span><button type="button" class="w-btn w-btn--primary" onclick={() => void construct()}>{$_('first_steps.again')}</button></div>{/if}
+				{#if notLoaded}<div class="bar"><button type="button" class="w-btn" disabled={busy} onclick={() => ondone(null)}>{$_('first_steps.later')}</button><button type="button" class="w-btn w-btn--primary" onclick={() => void look()}>{$_('first_steps.again')}</button></div>{/if}
 			{:else if step !== 'hello'}
 				<div class="bar" class:long={step === 'check'}>
 					<button type="button" class="w-btn" onclick={() => void previous()}>{$_(before ? 'first_steps.cancel' : 'first_steps.back')}</button>

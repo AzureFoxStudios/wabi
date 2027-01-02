@@ -97,7 +97,8 @@ In `main` since 24 December 2026 (built 23 December 2026):
   cannot switch them back on without the owner.
 - **The set-up of a new server** is nine short pages in the browser, with Back on each and a
   check at the end. Nothing is made before the last press. If the line breaks while it builds,
-  what is made stays, and **Try again** makes only the rest.
+  what is made stays, and **Try again** makes only the rest. After a closed browser it
+  asks the owner first and then goes on.
 - **Every other choice** is under Settings › Admin › Rules overview, "Review set-up choices":
   eight short parts about rooms, admins, moderators, guests, bots, the rules
   for members, roles and recovery codes. Everything can be skipped, and what is not

@@ -11,7 +11,13 @@
 	import { dragRows } from './dragRows.svelte';
 	import { cutRules, MOST_RULE_TEXT, newRule, rulesToText, type Rule } from './ruleText';
 
-	let { rules, onchange, pasted = $bindable('') }: { rules: Rule[]; onchange: (rules: Rule[]) => void; /** What stands in the box for a text of their own. */ pasted?: string } = $props();
+	let { rules, onchange, pasted = $bindable(''), left = $bindable([]) }: {
+		rules: Rule[]; onchange: (rules: Rule[]) => void;
+		/** What stands in the box for a text of their own. */
+		pasted?: string;
+		/** Lines of it that didn't look like rules. Nothing is saved before each is a rule or left out. */
+		left?: string[];
+	} = $props();
 	const uid = $props.id();
 	/** Each with a text of its own in the language files, and for some a second one (`_more`). */
 	const READY = ['kind', 'spam', 'private', 'spoilers', 'right_room', 'adults', 'ask'] as const;
@@ -19,10 +25,9 @@
 
 	let way = $state<'list' | 'paste'>('list');
 	let list = $state<HTMLElement | null>(null);
-	let left = $state.raw<string[]>([]);
 	let said = $state('');
 	const cut = $derived(way === 'paste' && pasted.trim() ? cutRules(pasted) : null);
-	const size = $derived([...rulesToText(rules)].length);
+	const size = $derived([...rulesToText(rules)].length), space = $derived(MOST_RULE_TEXT - size);
 	const focus = (id: number, what: string) => tick().then(() => list?.querySelector<HTMLElement>(`[data-id="${id}"] ${what}`)?.focus());
 
 	const drag = dragRows<Rule>({
@@ -54,7 +59,7 @@
 		const { rules: found, left: over } = cutRules(pasted);
 		if (!found.length) return false;
 		onchange([...rules.filter((rule) => rule.name.trim() || rule.more.trim()), ...found]);
-		left = over;
+		left = [...left, ...over];
 		pasted = '';
 		way = 'list';
 		void focus(found[0].id, '.name');
@@ -70,14 +75,14 @@
 
 <div class="house-rules">
 	<Segmented label={$_('house_rules.ways')} options={[{ value: 'list', label: $_('house_rules.way_list') }, { value: 'paste', label: $_('house_rules.way_paste') }]} bind:value={way} />
+	{#if left.length}
+		<div class="left" role="status">
+			<p>{$_('house_rules.left', { values: { count: left.length } })}</p>
+			<ul>{#each left as line, at (at)}<li><span>{line}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { onchange([...rules, newRule(line)]); left = left.filter((_line, index) => index !== at); }}>{$_('house_rules.left_add')}</button></li>{/each}</ul>
+			<button type="button" class="w-btn w-btn--sm" onclick={() => (left = [])}>{$_('house_rules.left_drop', { values: { count: left.length } })}</button>
+		</div>
+	{/if}
 	{#if way === 'list'}
-		{#if left.length}
-			<div class="left" role="status">
-				<p>{$_('house_rules.left', { values: { count: left.length } })}</p>
-				<ul>{#each left as line, at (at)}<li><span>{line}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { onchange([...rules, newRule(line)]); left = left.filter((_line, index) => index !== at); }}>{$_('house_rules.left_add')}</button></li>{/each}</ul>
-				<button type="button" class="w-btn w-btn--sm" onclick={() => (left = [])}>{$_('house_rules.left_drop', { values: { count: left.length } })}</button>
-			</div>
-		{/if}
 		{#if rules.length}
 			<ol class="rows" bind:this={list}>
 				{#each rules as rule, at (rule.id)}
@@ -85,15 +90,15 @@
 						<button type="button" class="grip" aria-label={$_('house_rules.move', { values: { number: at + 1 } })} aria-roledescription="↑ ↓" onpointerdown={(event) => drag.grab(event, at)} onkeydown={(event) => drag.key(event, at)}><Icon name="grip" size={16} /></button>
 						<span class="number" aria-hidden="true">{at + 1}</span>
 						<span class="words">
-							<input class="name" value={rule.name} maxlength="200" autocomplete="off" placeholder={$_('house_rules.rule_ph')} aria-label={$_('house_rules.rule', { values: { number: at + 1 } })} oninput={(event) => change(rule.id, { name: event.currentTarget.value })} />
-							<textarea class="more" rows="1" value={rule.more} maxlength="2000" placeholder={$_('house_rules.more_ph')} aria-label={$_('house_rules.more', { values: { number: at + 1 } })} use:grows={rule.more} oninput={(event) => change(rule.id, { more: event.currentTarget.value })}></textarea>
+							<input class="name" value={rule.name} autocomplete="off" placeholder={$_('house_rules.rule_ph')} aria-label={$_('house_rules.rule', { values: { number: at + 1 } })} oninput={(event) => change(rule.id, { name: event.currentTarget.value })} />
+							<textarea class="more" rows="1" value={rule.more} placeholder={$_('house_rules.more_ph')} aria-label={$_('house_rules.more', { values: { number: at + 1 } })} use:grows={rule.more} oninput={(event) => change(rule.id, { more: event.currentTarget.value })}></textarea>
 						</span>
 						<button type="button" class="out" aria-label={$_('house_rules.remove', { values: { number: at + 1 } })} onclick={() => remove(at)}><Icon name="x" size={16} /></button>
 					</li>
 				{/each}
 			</ol>
 		{/if}
-		{#if size > MOST_RULE_TEXT}<p class="wrong" role="alert">{$_('house_rules.too_long', { values: { most: MOST_RULE_TEXT, now: size } })}</p>{/if}
+		{#if size > MOST_RULE_TEXT}<p class="wrong" role="alert">{$_('house_rules.too_long', { values: { most: MOST_RULE_TEXT, now: size } })}</p>{:else if space < 2000}<p class="space" role="status">{$_('house_rules.space', { values: { count: space } })}</p>{/if}
 		<button type="button" class="w-btn w-btn--sm write" onclick={add}><Icon name="plus" size={14} />{$_('house_rules.add')}</button>
 		<p class="cap" id="{uid}-ready">{$_('house_rules.ready')}</p>
 		<div class="chips" role="group" aria-labelledby="{uid}-ready">
@@ -116,6 +121,7 @@
 	.words { display: grid; min-width: 0; padding-block: 2px 4px; }
 	.rows .name { font-weight: 500; }
 	.rows .more { display: block; padding-block: 2px 4px; resize: none; field-sizing: content; overflow: hidden; color: var(--w-mute); font-size: calc(13.5px * var(--w-fs, 1)); }
+	.space { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.cap { margin: 4px 0 -4px; color: var(--w-mute); font: var(--w-t-small); }
 	.chips { display: flex; flex-wrap: wrap; gap: 7px; }
 	.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 1px dashed var(--w-line-strong); border-radius: 20px; background: none; color: var(--w-mute); font: var(--w-t-small); text-align: start; cursor: pointer; }

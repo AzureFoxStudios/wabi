@@ -5,18 +5,22 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { getAuthToken } from '$lib/authSession';
-	import { canShareServerAddress, createInviteLink } from '$lib/inviteLink';
+	import { canShareServerAddress, createInviteLink, withdrawUnanswered } from '$lib/inviteLink';
 	import { inGroups, makeRecoveryCodes } from '$lib/recoveryCodes';
 	import { saveToComputer } from '$lib/workspaces/fileExport';
-	import type { Answers } from './answers';
+	import { noAnswer } from '$lib/signingIn';
+	import { lacking, type Plan } from './plan';
 
-	let { server, answers, password }: { server: string; answers: Answers; /** Empty after a reload: then the codes wait in Wabi. */ password: string } = $props();
+	let { server, plan, password, oninvited }: { server: string; plan: Plan; /** Empty after a reload: then the codes wait in Wabi. */ password: string; oninvited: () => void } = $props();
+	const answers = $derived(plan.answers), missing = $derived(lacking(plan));
 
 	const DAYS = 7;
 	// svelte-ignore state_referenced_locally
 	const shareable = canShareServerAddress(server);
 	let link = $state('');
-	let linkState = $state<'making' | 'made' | 'failed'>('making');
+	let linkState = $state<'asked' | 'making' | 'made' | 'failed'>('making');
+	/** When a link was asked for whose answer never came. */
+	let unanswered = 0;
 	let codes = $state.raw<string[]>([]);
 	let codesState = $state<'closed' | 'making' | 'open'>('closed');
 	let problem = $state('');
@@ -28,9 +32,12 @@
 		return getAuthToken(server) ?? '';
 	}
 	async function makeLink(): Promise<void> {
+		if (link) return;
 		linkState = 'making';
-		try { link = (await createInviteLink(server, await token(), fetch, DAYS * 24)).link; linkState = 'made'; }
-		catch { linkState = 'failed'; }
+		const key = await token(), at = Date.now();
+		if (unanswered) await withdrawUnanswered(server, key, unanswered, DAYS * 24);
+		try { link = (await createInviteLink(server, key, fetch, DAYS * 24)).link; linkState = 'made'; unanswered = 0; oninvited(); }
+		catch (error) { linkState = 'failed'; unanswered = noAnswer(error) || (error as Error)?.name === 'TimeoutError' ? at : 0; }
 	}
 	async function showCodes(): Promise<void> {
 		codesState = 'making'; problem = '';
@@ -53,20 +60,27 @@
 		if (end === 'error') problem = $_('first_steps.codes_not_saved');
 		else if (end !== 'cancelled') copied = 'file';
 	}
-	onMount(() => { if (answers.door === 'invite' && shareable) void makeLink(); });
+	onMount(() => { if (answers.door !== 'invite' || !shareable) return; if (plan.invited) linkState = 'asked'; else void makeLink(); });
 </script>
 
 {#snippet toCopy(text: string)}
 	<div class="copy"><code translate="no">{text}</code><button type="button" class="w-btn w-btn--sm" onclick={() => void copy('link', text)}>{$_(copied === 'link' ? 'first_steps.copied' : 'first_steps.copy')}</button></div>
 {/snippet}
 
-<h1 tabindex="-1">{$_('first_steps.ready_title', { values: { name: answers.place.trim() } })}</h1>
-<p class="sub">{$_(password ? 'first_steps.ready_text' : 'first_steps.ready_text_short')}</p>
+<h1 tabindex="-1">{$_(missing.length ? 'first_steps.ready_title_left' : 'first_steps.ready_title', { values: { name: answers.place.trim() } })}</h1>
+<p class="sub">{$_(missing.length ? 'first_steps.ready_text_left' : password ? 'first_steps.ready_text' : 'first_steps.ready_text_short')}</p>
+{#if missing.length}
+	<section>
+		<h2>{$_('first_steps.lacks')}</h2>
+		<ul>{#each missing as work (work)}<li>{$_(`first_steps.lacks_${work}`)}</li>{/each}</ul>
+	</section>
+{/if}
 <section>
 	<h2>{$_(answers.door === 'closed' ? 'first_steps.ready_closed' : 'first_steps.ready_bring')}</h2>
 	{#if answers.door === 'closed'}<p>{$_('first_steps.ready_closed_text')}</p>
 	{:else if !shareable}<p>{$_('first_steps.ready_not_yet', { values: { server } })}</p>
 	{:else if answers.door === 'open'}<p>{$_('first_steps.ready_open_text')}</p>{@render toCopy(server)}
+	{:else if linkState === 'asked'}<p>{$_('first_steps.link_asked')}</p><button type="button" class="w-btn w-btn--sm" onclick={() => void makeLink()}>{$_('first_steps.link_make')}</button>
 	{:else if linkState === 'failed'}<p>{$_('first_steps.link_failed')}</p><button type="button" class="w-btn w-btn--sm" onclick={() => void makeLink()}>{$_('first_steps.again')}</button>
 	{:else}<p>{$_('first_steps.link_text', { values: { days: DAYS } })}</p>{@render toCopy(linkState === 'made' ? link : '…')}{/if}
 </section>
@@ -98,6 +112,7 @@
 	code { font: 400 calc(13.5px * var(--w-fs, 1)) / 1.5 var(--w-mono); user-select: all; }
 	[role='group'] { display: grid; gap: 10px; outline: 0; }
 	.once { color: var(--w-text); }
+	ul { display: grid; gap: 6px; margin: 0; padding-left: 1.2em; color: var(--w-mute); }
 	ol { display: grid; gap: 6px; margin: 0; padding-left: 1.7em; color: var(--w-mute); }
 	ol code { color: var(--w-text); overflow-wrap: anywhere; }
 	.buttons { display: flex; flex-wrap: wrap; gap: 8px; }

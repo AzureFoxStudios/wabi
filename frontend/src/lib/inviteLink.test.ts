@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { parseInvitation } from './hostInvites';
-import { canCreateInvites, canShareServerAddress, createGroupLink, createInviteLink, listGroupLinks } from './inviteLink';
+import { canCreateInvites, canShareServerAddress, createGroupLink, createInviteLink, listGroupLinks, withdrawUnanswered } from './inviteLink';
 
 const TOKEN = 'ab'.repeat(32);
 
@@ -21,6 +21,18 @@ describe('invite links in Settings', () => {
 		expect(JSON.parse(String(calls[0].init?.body))).toEqual({ expiresInHours: 24 });
 		expect(parseInvitation(made.link)).toEqual({ server: 'https://wabi.example', token: TOKEN });
 		expect(made.expiresAt).toBe(1_800_000_000_000);
+	});
+
+	test('a link whose answer got lost is taken back, and no other one', async () => {
+		const asked = 1_800_000_000_000, ends = asked / 1000 + 7 * 86_400, gone: string[] = [];
+		const one = { id: 'lost', roleId: null, uses: 1, used: 0, consumed: false, revoked: false, expiresAt: ends + 2 };
+		const request = (async (url: string, init?: RequestInit) => {
+			if (init?.method === 'DELETE') { gone.push(url.split('/').pop()!); return Response.json({}); }
+			return Response.json({ invites: [one, { ...one, id: 'older', expiresAt: ends - 86_400 }, { ...one, id: 'group', roleId: 'a', uses: 30 }, { ...one, id: 'used', consumed: true }] });
+		}) as unknown as typeof fetch;
+		await withdrawUnanswered('https://wabi.example', 'owner-token', asked, 168, request);
+		expect(gone).toEqual(['lost']);
+		await withdrawUnanswered('https://wabi.example', 'owner-token', asked, 168, (async () => { throw new TypeError('no line'); }) as unknown as typeof fetch);
 	});
 
 	test('one link for a group carries its role and how many people it lets in', async () => {

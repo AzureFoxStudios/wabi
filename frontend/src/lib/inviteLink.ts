@@ -41,6 +41,21 @@ export async function createInviteLink(
 	return { link: makeInvitation(server, data.token), expiresAt: Number(data.expiresAt) * 1000 };
 }
 
+/**
+ * The server may have made a link whose answer got lost, and nobody will ever see it. So before the next one is
+ * made, it is taken back: one person's, unused, and made about when this page asked for it. If even that
+ * doesn't work it stays, lets in one person and ends by itself.
+ */
+export async function withdrawUnanswered(server: string, token: string, askedAt: number, hours: number, request: typeof fetch = fetch): Promise<void> {
+	try {
+		const data = await invites(server, token, 'GET', '', undefined, request), ends = askedAt + hours * 3600_000;
+		for (const one of (data?.invites ?? []) as Array<Record<string, unknown>>) {
+			const late = Number(one.expiresAt) * 1000 - ends;
+			if (!one.roleId && one.uses === 1 && !one.consumed && !one.revoked && late > -60_000 && late < 120_000) await withdrawInvite(server, token, String(one.id), request);
+		}
+	} catch { /* then it ends by itself */ }
+}
+
 /** The most people one link lets in, and the most days it can last, as the server has it. */
 export const GROUP_LINK_LIMITS = { people: 500, days: 7 } as const;
 

@@ -1,6 +1,6 @@
 // The set-up of a new server, from nothing to the first channel: nine pages in every language at 320 pixels and
 // on a desktop, a reload in the middle, and the building itself with a line that drops answers, somebody who was
-// faster, and a browser that was closed halfway. It starts empty servers of its
+// faster, a browser that was closed halfway, and the same server from another device. It starts empty servers of its
 // own. WABI_SMOKE_SCREENSHOTS names a folder for pictures, WABI_SMOKE_ONLY some of the parts below.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -15,12 +15,14 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
 if (pictures) await mkdir(pictures, { recursive: true });
 const PASSWORD = 'lantern-hill-7';
-const only = process.env.WABI_SMOKE_ONLY?.split(',');
+const only = process.env.WABI_SMOKE_ONLY && process.env.WABI_SMOKE_ONLY.split(',');
 // An address in a home network, so that there is something to invite people to.
 const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--host-resolver-rules=MAP 10.0.0.5 127.0.0.1'] });
 process.env.VITE_WABI_LOCAL_MOCK = '0';
 process.env.VITE_ALLOW_REMOTE_DEV = 'true';
 
+/** One part that fails doesn't hide the next. */
+const failed = [];
 async function part(name, { size = [1180, 700], at, locale = 'en-US' }, run) {
 	if (only && !only.includes(name)) return;
 	const server = await emptyServer();
@@ -45,8 +47,10 @@ async function part(name, { size = [1180, 700], at, locale = 'en-US' }, run) {
 		assert.deepEqual(errors, [], `${name}: no uncaught errors`);
 		await context.close();
 		console.log(`${name}: good`);
-	} finally { await vite?.close(); await server.stop(); }
+	} catch (error) { failed.push(name); console.error(error); }
+	finally { await vite?.close(); await server.stop(); }
 }
+const signIn = async (page) => { await page.locator('input[autocomplete=username]').fill('miastone'); await page.locator('input[type=password]').fill(PASSWORD); await page.keyboard.press('Enter'); };
 /** What somebody does on the pages. */
 function over(page, address, name) {
 	const steps = page.locator('.first-steps');
@@ -90,7 +94,7 @@ for (const [locale, size] of [['en-US', [320, 568]], ['es-ES', [320, 568]], ['th
 		assert.equal(await steps.locator('input.first').inputValue(), 'Mia Stone', 'typing from the heading lands in the field');
 		await fits('1-name'); await page.keyboard.press('Enter'); await at(2);
 		const [one, two] = await steps.locator('input[autocomplete=new-password]').all();
-		await one.fill('short'); await next(); await page.locator('#fs-wrong').waitFor(); await one.fill(PASSWORD); await two.fill(PASSWORD); await fits('2-password'); await next(); await at(3);
+		await one.fill('short'); await next(); await page.locator('#fs-wrong').waitFor(); await one.fill('ก'.repeat(25)); await page.locator('#fs-wrong').waitFor(); await one.fill(PASSWORD); await two.fill(PASSWORD); await fits('2-password'); await next(); await at(3);
 		await steps.locator('.sign input').fill('The Long Boat Club'); await fits('3-place'); await next(); await at(4);
 		await pick('school'); await fits('4-purpose'); await next(); await at(5);
 		// The second channel goes up with an arrow key, and stays there after Back.
@@ -130,12 +134,11 @@ await part('everything', {}, async ({ page, steps, next, title, answer, picture,
 	assert.deepEqual(await channels(pupil), ['class notes', 'general', 'homework', 'news']);
 	const { rules } = await ask('/server-center/rules', { token });
 	assert.deepEqual([rules.text, rules.requireAckBeforePosting], ['1. **Be kind**  \n   no insults.\n2. No spam', true]);
+	await next(); await waitForAppShell(page, { timeout: 90_000 }); await page.locator('.composer__input').waitFor(); await page.waitForTimeout(2000);
+	assert.equal(await page.getByRole('dialog').count(), 0, 'nothing jumps up, not even their own rules'); await picture('in');
 	assert.equal((await ask('/server-center/reception', { token })).ownerSetupPending, false, 'Admin does not offer a set-up any more');
 	const kept = await page.evaluate(() => [{ ...localStorage }, { ...sessionStorage }]);
 	assert.ok(!JSON.stringify(kept).includes(PASSWORD)); assert.ok(!Object.keys({ ...kept[0], ...kept[1] }).some((key) => key.startsWith('wabi.firstSteps')), 'the answers are put away');
-	await next(); await waitForAppShell(page, { timeout: 90_000 }); await page.locator('.composer__input').waitFor(); await page.waitForTimeout(2000);
-	assert.equal(await page.getByRole('dialog').count(), 0, 'nothing jumps up, not even their own rules'); await picture('in');
-
 });
 
 await part('weak line', { size: [390, 760] }, async ({ page, context, steps, next, title, answer, picture, ask, owner, channels }) => {
@@ -149,16 +152,40 @@ await part('weak line', { size: [390, 760] }, async ({ page, context, steps, nex
 	const token = await owner();
 	assert.deepEqual(await channels(token), ['Talk', 'couch', 'games', 'general', 'pictures'], 'none twice');
 	assert.equal((await ask('/admin/policies/auth_policy', { token })).config.mode, 'invite');
+	// A stranger reads that they need an invitation, and is offered no form that can't work.
+	const stranger = await (await context.browser().newContext({ viewport: { width: 390, height: 760 } })).newPage();
+	await stranger.goto(page.url()); await stranger.getByText('You need an invitation link').waitFor({ timeout: 90_000 }); await picture('stranger', stranger);
+	assert.equal(await stranger.getByRole('button', { name: /create/i }).count(), 0); await stranger.context().close();
+});
+
+await part('one channel', {}, async ({ page, context, steps, next, next0, back, pick, title, start, picture, owner, channels }) => {
+	await start(); await next0(); await steps.locator('input.first').fill('Mia Stone'); await next();
+	for (const box of await steps.locator('input[autocomplete=new-password]').all()) await box.fill(PASSWORD);
+	await next(); await steps.locator('.sign input').fill('The Long Boat Club'); await next(); await pick('empty'); await next(); await title('Your channels');
+	// Somewhere to write has to be, and a text of their own loses no line without them knowing.
+	await steps.locator('.out').click(); await next(); await steps.getByText('Keep at least one channel').waitFor(); await back(); await pick('friends'); await next(); await next();
+	await next(); await next(); await steps.getByText('Paste my own').click(); await steps.locator('.house-rules textarea').fill('Welcome to the boat\n\n1. Be kind\n2. No spam'); await next();
+	await steps.locator('.left').waitFor(); await next(); await steps.getByText('Some lines aren’t sorted yet').waitFor(); assert.ok(await steps.locator('#fs-wrong').evaluate((words) => words.getBoundingClientRect().bottom <= document.querySelector('.stage .bar').getBoundingClientRect().top + 1), 'the sentence is in sight'); await picture('lines'); await steps.locator('.left > button').click(); await next(); await title('All good?');
+	await context.route('**/community-setup/apply', (route) => route.fulfill({ status: 400, json: { error: 'Something only a program understands.' } }));
+	await next(); const one = steps.getByRole('button', { name: 'Start with one channel' }); await one.waitFor({ timeout: 60_000 });
+	assert.equal(await steps.getByText('only a program').count(), 0); assert.equal(await steps.getByRole('button', { name: 'Go on without it' }).count(), 0); await picture('stuck');
+	await one.click(); await title('Something’s still missing'); await steps.getByText('there’s just one for now').waitFor(); await picture('ready');
+	assert.deepEqual(await channels(await owner()), ['general']);
+	// The last page comes back until it was really seen.
+	await page.reload(); await title('Something’s still missing'); await next(); await steps.waitFor({ state: 'detached' });
+	await page.reload(); await waitForAppShell(page, { timeout: 90_000 }); await page.waitForTimeout(3000); assert.equal(await steps.count(), 0);
 });
 
 await part('door stuck', { at: '10.0.0.5' }, async ({ context, steps, next, title, answer, picture, owner, ask }) => {
 	await answer({ door: 'invite', purpose: 'empty' });
+	// A server from before this set-up lets everybody in until the second step.
+	await context.route('**/auth/register', (route) => { const { whoCanJoin: _not, ...body } = route.request().postDataJSON(); return route.continue({ postData: JSON.stringify(body) }); });
 	await context.route('**/policies/auth_policy', (route) => route.abort());
-	await next(); await steps.getByText('anyone who has the address can make an account').waitFor({ timeout: 60_000 }); await picture('no line');
+	await next(); await steps.getByText('Who gets in isn’t certain yet').waitFor({ timeout: 60_000 }); await picture('no line');
 	assert.equal(await steps.getByRole('button', { name: 'Go on without it' }).count(), 0, 'nobody walks past an open door because of a bad line');
 	await context.unroute('**/policies/auth_policy');
 	await context.route('**/policies/auth_policy', (route) => route.fulfill({ status: 400, json: { error: 'No.' } }));
-	await next(); await steps.getByRole('button', { name: 'Go on without it' }).click(); await title('is ready');
+	await next(); await steps.getByRole('button', { name: 'Go on without it' }).click(); await title('Something’s still missing'); await steps.getByText('that wasn’t saved').waitFor();
 	await steps.getByText('Whoever opens it can make an account').waitFor(); await steps.locator('.copy code', { hasText: /:\d+$/ }).waitFor(); await picture('ready');
 	assert.notEqual((await ask('/admin/policies/auth_policy', { token: await owner() })).config?.mode, 'invite');
 });
@@ -174,11 +201,51 @@ await part('browser closed', {}, async ({ page, context, open, address, steps, n
 	await context.route('**/community-setup/**', (route) => route.abort());
 	await next(); await steps.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 60_000 }); await page.close(); await context.unroute('**/community-setup/**');
 	const later = await open(); await later.goto(address);
-	await later.locator('input[autocomplete=username]').fill('miastone'); await later.locator('input[type=password]').fill(PASSWORD); await later.keyboard.press('Enter');
-	await later.locator('.first-steps').getByRole('heading', { name: 'is ready' }).waitFor({ timeout: 90_000 }); await picture('went on', later);
+	await signIn(later);
+	// Nothing goes on by itself.
+	const pages = later.locator('.first-steps'), writes = []; later.on('request', (request) => { if (/community-setup|policies|rules/.test(request.url()) && !['GET', 'OPTIONS'].includes(request.method())) writes.push(request.url()); });
+	await pages.getByRole('button', { name: 'Leave it as it is' }).waitFor({ timeout: 90_000 }); await picture('stopped', later); await later.waitForTimeout(1500); assert.deepEqual(writes, []);
+	await pages.getByRole('button', { name: 'Go on' }).click();
+	await pages.getByRole('heading', { name: 'is ready' }).waitFor({ timeout: 90_000 }); await picture('went on', later);
 	await later.locator('.first-steps .bar [type=submit]').click(); await later.locator('.first-steps').waitFor({ state: 'detached' });
 	await later.waitForTimeout(1000); assert.equal(await later.getByRole('dialog').count(), 0);
 	const token = await owner(); assert.equal((await channels(token)).length, 5); assert.equal((await ask('/server-center/reception', { token })).ownerSetupPending, false);
+});
+
+await part('changed meanwhile', { size: [390, 760] }, async ({ page, context, open, address, steps, next, answer, picture, ask, owner, channels }) => {
+	await answer({ door: 'invite', rules: '1. Be kind' });
+	await context.route('**/community-setup/**', (route) => route.abort());
+	await next(); await steps.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 60_000 }); await page.close(); await context.unroute('**/community-setup/**');
+	// A channel, and rules, made by hand while it stood still. Both stay.
+	const token = await owner();
+	await ask('/channels', { method: 'POST', token, body: { name: 'by-hand', type: 'text' } });
+	await ask('/server-center/rules', { method: 'PUT', token, body: { text: 'Mine.', requireAckBeforePosting: false, materialChange: true } });
+	assert.deepEqual(await channels(token), ['by-hand']);
+	const later = await open(), pages = later.locator('.first-steps'); await later.goto(address);
+	await signIn(later);
+	await pages.getByText('There’s 1 channel already').waitFor({ timeout: 90_000 }); await pages.getByText('Changed by hand since then').waitFor(); await picture('asked', later);
+	await pages.getByRole('button', { name: 'Go on' }).click(); await pages.getByRole('heading', { name: 'is ready' }).waitFor({ timeout: 60_000 });
+	assert.deepEqual(await channels(token), ['by-hand'], 'theirs is enough, unless they say so');
+	assert.equal((await ask('/server-center/rules', { token })).rules.text, 'Mine.');
+});
+
+await part('another device', { size: [390, 760] }, async ({ page, address, picture, ask, owner, channels }) => {
+	await ask('/auth/register', { method: 'POST', body: { username: 'Mia Stone', handle: 'miastone', password: PASSWORD, communityName: 'The Long Boat Club', starterChannels: [] } });
+	await page.goto(address); await signIn(page);
+	await page.getByText('The set-up stopped on another device').waitFor({ timeout: 90_000 }); await picture('line');
+	await page.locator('.owner-reminder').getByRole('button', { name: 'Go on' }).click(); await page.locator('.owner-reminder').waitFor({ state: 'detached' });
+	const token = await owner(); assert.deepEqual(await channels(token), ['general']); assert.equal((await ask('/server-center/reception', { token })).ownerSetupPending, false);
+});
+
+await part('lost link', { at: '10.0.0.5' }, async ({ page, context, steps, next, answer, picture, ask, owner }) => {
+	await answer({ purpose: 'empty' });
+	await context.route('**/api/invites', async (route) => { if (route.request().method() !== 'POST') return route.fallback(); await route.fetch({ url: route.request().url().replace('10.0.0.5', '127.0.0.1') }); await route.abort(); }, { times: 1 });
+	await next(); await steps.getByText('The link didn’t come').waitFor({ timeout: 60_000 }); await steps.locator('section').getByRole('button', { name: 'Try again' }).click();
+	await steps.locator('.copy code').waitFor(); const { invites } = await ask('/invites', { token: await owner() });
+	assert.deepEqual(invites.filter((one) => !one.revoked).length, 1, 'the one nobody saw is taken back');
+	// Coming back to this page makes no second one by itself.
+	await page.reload(); await steps.getByRole('button', { name: 'Make another link' }).waitFor({ timeout: 90_000 }); await picture('again');
+	assert.equal((await ask('/invites', { token: await owner() })).invites.filter((one) => !one.revoked).length, 1);
 });
 
 for (const [name, door, size, link] of [['link', 'invite', [1180, 700], /^http:\/\/10\.0\.0\.5:\d+\/join#invite=[0-9a-f]{64}$/], ['address', 'open', [390, 760], /^http:\/\/10\.0\.0\.5:\d+$/]]) {
@@ -191,4 +258,5 @@ for (const [name, door, size, link] of [['link', 'invite', [1180, 700], /^http:\
 	});
 }
 await browser.close();
+assert.deepEqual(failed, [], 'every part is good');
 console.log('The first set-up holds.');

@@ -8,7 +8,7 @@
 	import { setupWaits } from '$lib/adminNavigationState';
 	import { askForCodesLater, codesAreDue, ownPlaceShut, type OwnPlace } from '$lib/ownerReminder';
 	import { loadFirstSteps } from '$lib/firstSteps/load';
-	import { forgetPlan, keptPlan, workLeft, type Plan } from '$lib/firstSteps/plan';
+	import { forgetPlan, keptPlan, type Plan } from '$lib/firstSteps/plan';
 	import { portal } from '$lib/actions/portal';
 	import { communityRulesOpen, communityRulesWait } from '$lib/communityRulesUi';
 	import { finishOwnerSetup } from '$lib/api/ownerSetup';
@@ -53,7 +53,7 @@
 		})();
 	});
 
-	/** The server was being built when its page went away: it goes on here, now that the owner is back. */
+	/** The server was being built when its page went away, or nobody saw the end of it: the owner is back, and picks how it goes on. */
 	let unbuilt = $state.raw<{ server: string; plan: Plan; Steps: Awaited<ReturnType<typeof loadFirstSteps>> } | null>(null);
 	$effect(() => {
 		const server = $activeServerUrl, handle = $currentUser?.handle;
@@ -61,12 +61,34 @@
 		if (!owner || !$connected || $setupWaits !== server || unbuilt) return;
 		const kept = keptPlan(localStorage, server);
 		// Somebody else's answers on a device they share are no plan for this owner.
-		if (!kept || (handle && kept.answers.handle !== handle)) return;
+		if (!kept || (handle && kept.answers.handle !== handle)) return askElsewhere(server);
 		// Whoever is signed in has the account.
 		const plan: Plan = { ...kept, done: [...new Set([...kept.done, 'account' as const])] };
-		if (!workLeft(plan).length) { void finishOwnerSetup(server).then((noted) => { if (noted) { forgetPlan(localStorage, server); setupWaits.set(null); } }); return; }
+		if (plan.seen) { void finishOwnerSetup(server).then((noted) => { if (noted) { forgetPlan(localStorage, server); setupWaits.set(null); } }); return; }
 		void loadFirstSteps($currentLocale).then((Steps) => { if (server === $activeServerUrl && owner) unbuilt = { server, plan, Steps }; }, () => showToast($_('owner_reminder.not_loaded'), 'error'));
 	});
+	/** It was begun on another device, which has the answers. Here they can only finish what the server knows of. */
+	const NOT_HERE = 'wabi.setupElsewhere.notNow:';
+	let elsewhere = $state.raw<{ server: string; how: 'half' | 'none' } | null>(null);
+	let finishing = $state(false);
+	const builder = () => import('$lib/firstSteps/build');
+	function askElsewhere(server: string): void {
+		if (sessionStorage.getItem(NOT_HERE + server)) return;
+		void builder().then((build) => build.stoppedElsewhere(server)).then((how) => { if (how && server === $activeServerUrl && owner) elsewhere = { server, how }; }, () => { /* asked again at the next visit */ });
+	}
+	$effect(() => { if (elsewhere && elsewhere.server !== $activeServerUrl) elsewhere = null; });
+	async function finishElsewhere(goOn: boolean): Promise<void> {
+		if (!elsewhere || finishing) return;
+		const { server, how } = elsewhere;
+		finishing = true;
+		try {
+			if (goOn) await (await builder()).finishHere(server, how, $_('owner_reminder.first_channel'));
+			elsewhere = null;
+			try { sessionStorage.setItem(NOT_HERE + server, '1'); } catch { /* it is said again after the next loading */ }
+			if (await finishOwnerSetup(server) && $setupWaits === server) setupWaits.set(null);
+		} catch { showToast($_('owner_reminder.stopped_failed'), 'error'); }
+		finally { finishing = false; }
+	}
 	$effect(() => {
 		communityRulesWait.set(unbuilt !== null);
 		return () => communityRulesWait.set(false);
@@ -98,9 +120,16 @@
 	}
 </script>
 
-{#if place || codes}
+{#if place || codes || elsewhere}
 	<div class="owner-reminder">
-		{#if place}
+		{#if elsewhere}
+			<Notice tone="info" icon="server" title={$_('owner_reminder.stopped_title')} text={$_(`owner_reminder.stopped_${elsewhere.how}`)}>
+				{#snippet actions()}
+					<button type="button" class="w-btn w-btn--sm" disabled={finishing} aria-busy={finishing} onclick={() => void finishElsewhere(true)}>{$_('owner_reminder.go_on')}</button>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={finishing} onclick={() => void finishElsewhere(false)}>{$_('owner_reminder.leave')}</button>
+				{/snippet}
+			</Notice>
+		{:else if place}
 			<Notice tone="info" icon="server" title={$_(`owner_reminder.${place.state}_title`, { values: { name: place.name } })} text={$_(`owner_reminder.${place.state}_text`)}>
 				{#snippet actions()}
 					<a class="w-btn w-btn--sm" href="/host#invite">{$_('host_page.let_in_again')}</a>

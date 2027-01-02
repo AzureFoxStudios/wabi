@@ -292,7 +292,8 @@
     "footer_note": "Each server is an independent community.",
     "personal_title": "A calendar, tasks and journal that stay on this device. No account needed.",
     "offline_planner": "Offline planner",
-    "setup_lost": "The set-up didn’t load"
+    "setup_lost": "The set-up didn’t load",
+    "invite_needed": "You need an invitation link to make an account here. Ask whoever runs this place."
   },
   "chat": {
     "drag": {
@@ -12404,7 +12405,14 @@
     "codes_title": "You have no recovery codes yet",
     "codes_text": "Forget your password and one of these codes gets you back in. Without one, only somebody at the server machine itself can help you. It takes a minute.",
     "not_loaded": "That did not load. Try again when the connection is better.",
-    "invite_shut": "New accounts are switched off here, so an invitation would not get anybody in. The owner can switch them on in Admin."
+    "invite_shut": "New accounts are switched off here, so an invitation would not get anybody in. The owner can switch them on in Admin.",
+    "stopped_title": "The set-up stopped on another device",
+    "stopped_half": "Its channels are half made, and nobody gets into them yet. “Go on” finishes them. Your other answers are only on that device.",
+    "stopped_none": "There’s no channel yet, so there’s nowhere to write. “Go on” makes one. Your answers are only on that device.",
+    "stopped_failed": "That didn’t work. Try again when the connection is better.",
+    "go_on": "Go on",
+    "leave": "Leave it as it is",
+    "first_channel": "general"
   },
   "owner_setup": {
     "title": "First-time set-up",
@@ -13883,7 +13891,7 @@
     "purpose_empty_text": "One channel, the rest is up to you",
     "rooms_title": "Your channels",
     "rooms_text": "Rename, drag, add, throw out. In Wabi it looks just like this.",
-    "rooms_none": "No channels. That works too, you can make some later.",
+    "rooms_none": "No channels yet. You need at least one.",
     "room_name": "Name of channel {number}",
     "folder_name": "Name of folder {number}",
     "room_kind": "What kind of channel is {name}?",
@@ -13960,7 +13968,6 @@
     "check_password_again": "Type it once more. Wabi never writes it down, not even here.",
     "check_server": "Server",
     "check_rooms": "{count, plural, =0 {Channels} one {1 channel} other {# channels}}",
-    "check_rooms_none": "none yet",
     "check_door": "Who gets in",
     "check_guests": "{door}, and guests",
     "check_keep": "Messages stay",
@@ -13993,9 +14000,9 @@
     "stuck_text": "What has a check mark stands and stays. Only the rest is made when you try again.",
     "stuck_text_none": "Your answers are all still here.",
     "trouble_line": "No answer came. The signal may be weak. Try again, nothing gets made twice.",
-    "trouble_door": "Until this is saved, anyone who has the address can make an account.",
+    "trouble_door": "Who gets in isn’t certain yet. Until this is saved, it may be anyone who has the address.",
     "trouble_signed_out": "Your sign-in ended. Sign in again and it goes on from here.",
-    "trouble_said": "The server said no.",
+    "trouble_said": "The server said no. Wait a moment and try again.",
     "owned_title": "Somebody was faster",
     "owned_text": "{server} already has an owner. Nothing of yours was made.",
     "again": "Try again",
@@ -14025,7 +14032,41 @@
     "codes_how": "Lost the password? On the sign-in page choose “I run this server and lost my password” and type one code. Each one works once.",
     "copy": "Copy",
     "copied": "Copied",
-    "copy_failed": "Copying isn’t allowed here. Mark it and copy it yourself."
+    "copy_failed": "Copying isn’t allowed here. Mark it and copy it yourself.",
+    "keep_disk": "They leave the screen. The server’s disk still keeps them.",
+    "miss_name_hidden": "There’s something invisible in that name. Type it again by hand.",
+    "miss_name_at": "Leave out the @ at the start. Wabi puts it in front of your @name.",
+    "miss_password_most": "That password is too long. Make it shorter.",
+    "miss_place_hidden": "There’s something invisible in that name. Type it again by hand.",
+    "miss_room_hidden": "There’s something invisible in that name. Type it again by hand.",
+    "miss_rooms_none": "Keep at least one channel, or there’s nowhere to write.",
+    "trouble_name": "The server doesn’t take this name. Go back and pick another one.",
+    "trouble_password": "The server doesn’t take this password. Go back and pick another one.",
+    "trouble_busy": "Too many tries in a short time. Wait a minute, then try again.",
+    "trouble_hosted": "The Wabi app on the computer that runs this server makes this account. Go on there.",
+    "stopped_text": "You were in the middle of it. What has a check mark stands. The rest is only made when you say so.",
+    "looking": "Looking how far it got…",
+    "look_failed": "No answer came, so we can’t see how far it got.",
+    "go_on": "Go on",
+    "later": "Later",
+    "leave": "Leave it as it is",
+    "one_channel": "Start with one channel",
+    "one_instead": "One channel instead",
+    "left_out": "Left out",
+    "kept": "Changed by hand since then. It stays that way.",
+    "door_open_now": "Until this is saved, it may be open to anyone.",
+    "half_made": "Begun, and shut until they’re finished.",
+    "beside": "{count, plural, one {Make the planned channel too} other {Make the # planned channels too}}",
+    "beside_text": "{count, plural, one {There’s 1 channel already. Yours would stand next to it.} other {There are # channels already. Yours would stand next to them.}}",
+    "ready_title_left": "{name} is up. Something’s still missing.",
+    "ready_text_left": "You can go in. What’s missing you can do there.",
+    "lacks": "Still missing",
+    "lacks_door": "Who gets in: that wasn’t saved. Settings › Admin › Who can join",
+    "lacks_rooms": "Your channels: there’s just one for now. Settings › Admin › Channels",
+    "lacks_picture": "The picture. Settings › Admin › Branding",
+    "lacks_rules": "The house rules. Settings › Admin › Moderation",
+    "link_asked": "You already made a link. If it got lost, make another one.",
+    "link_make": "Make another link"
   },
   "house_rules": {
     "ways": "How to write them",
@@ -14058,6 +14099,8 @@
     "spoilers": "Mark spoilers",
     "right_room": "Right channel, right thing",
     "adults": "Nothing for adults only",
-    "ask": "When in doubt, ask a moderator"
+    "ask": "When in doubt, ask a moderator",
+    "left_first": "Some lines aren’t sorted yet. Make each one a rule or leave it out.",
+    "space": "{count, plural, one {1 character left} other {# characters left}}"
   }
 }

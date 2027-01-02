@@ -46,13 +46,15 @@ export interface Answers {
 	rules: Rule[];
 	/** A text of their own that isn't cut into rules yet. */
 	pasted: string;
+	/** Lines of a pasted text that didn't look like rules, until somebody says what becomes of each. */
+	left: string[];
 	/** Nobody posts before they said yes to the rules. */
 	sayYes: boolean;
 }
 
 export const noAnswers = (): Answers => ({
 	step: 'hello', name: '', handle: '', ownHandle: false, place: '', picture: '', purpose: 'friends', rooms: {},
-	door: 'invite', guests: false, keep: '30d', rules: [], pasted: '', sayYes: false
+	door: 'invite', guests: false, keep: '30d', rules: [], pasted: '', left: [], sayYes: false
 });
 
 let lastId = 0;
@@ -81,16 +83,23 @@ export function handleOf(name: string): string {
 }
 export const handleFits = (handle: string): boolean => /^[a-z][a-z0-9_]{1,31}$/.test(handle);
 export const PASSWORD_LEAST = 8;
+/** The server takes 72 bytes. A Thai letter has three of them, so this can't be said as a number of letters. */
+export const passwordTooLong = (password: string): boolean => new TextEncoder().encode(password).length > 72;
+/** What can't be seen and would turn a line around or make one name look like another. The server refuses it. */
+const HIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
+/** A person's name takes even less. What holds an emoji together (U+200D, U+FE0F) stays. */
+const HIDDEN_IN_NAME = /[\p{Cc}\u00AD\u034F\u061C\u115F\u1160\u200B\u200C\u200E\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF0-\uFFFB]/u;
 
 export const roomCount = (rooms: readonly Room[]): number => rooms.filter((room) => room.kind !== 'folder').length;
 /** The first room that can't be made like this, and why. */
-export function roomProblem(rooms: readonly Room[]): { id: number; why: 'empty' | 'twice' } | null {
+export function roomProblem(rooms: readonly Room[]): { id: number; why: 'empty' | 'twice' | 'hidden' } | null {
 	const seen = new Set<string>();
 	let folder = 0;
 	for (const room of rooms) {
 		if (room.kind === 'folder') folder = room.id;
 		const name = room.name.trim();
 		if (!name) return { id: room.id, why: 'empty' };
+		if (HIDDEN.test(name)) return { id: room.id, why: 'hidden' };
 		const key = `${room.inside ? folder : 0} ${room.kind} ${name.toLowerCase()}`;
 		if (seen.has(key)) return { id: room.id, why: 'twice' };
 		seen.add(key);
@@ -100,11 +109,11 @@ export function roomProblem(rooms: readonly Room[]): { id: number; why: 'empty' 
 
 /** What is missing on a page, as the end of a text key. Nothing: on to the next one. */
 export function missing(step: StepId, answers: Answers, rooms: readonly Room[], password: string, again: string): string | null {
-	if (step === 'name') return answers.name.trim().length < 2 ? 'name' : handleFits(answers.handle) ? null : 'handle';
-	if (step === 'password') return [...password].length < PASSWORD_LEAST ? 'password' : password === again ? null : 'again';
-	if (step === 'place') return answers.place.trim() ? null : 'place';
-	if (step === 'rooms') { const problem = roomProblem(rooms); return problem && `room_${problem.why}`; }
-	if (step === 'rules') return [...rulesToText(answers.rules)].length > MOST_RULE_TEXT ? 'rules_long' : null;
+	if (step === 'name') return answers.name.trim().length < 2 ? 'name' : HIDDEN_IN_NAME.test(answers.name.trim()) ? 'name_hidden' : /^[@＠﹫]/.test(answers.name.trim()) ? 'name_at' : handleFits(answers.handle) ? null : 'handle';
+	if (step === 'password') return [...password].length < PASSWORD_LEAST ? 'password' : passwordTooLong(password) ? 'password_most' : password === again ? null : 'again';
+	if (step === 'place') return !answers.place.trim() ? 'place' : HIDDEN.test(answers.place.trim()) ? 'place_hidden' : null;
+	if (step === 'rooms') { if (!roomCount(rooms)) return 'rooms_none'; const problem = roomProblem(rooms); return problem && `room_${problem.why}`; }
+	if (step === 'rules') return answers.left.length ? 'rules_left' : [...rulesToText(answers.rules)].length > MOST_RULE_TEXT ? 'rules_long' : null;
 	return null;
 }
 
@@ -142,7 +151,7 @@ export function readAnswers(kept: unknown): Answers | null {
 		purpose: one(found.purpose, PURPOSES, empty.purpose), rooms,
 		door: one(found.door, DOORS, empty.door), guests: found.guests === true, keep: one(found.keep, KEEPS, empty.keep),
 		rules: list(found.rules).map((rule) => ({ id: newId(), name: text(rule.name, MOST_RULE_TEXT), more: text(rule.more, MOST_RULE_TEXT) })),
-		pasted: text(found.pasted, 20_000), sayYes: found.sayYes === true
+		pasted: text(found.pasted, 20_000), left: Array.isArray(found.left) ? found.left.filter((line) => typeof line === 'string').slice(0, 500) : [], sayYes: found.sayYes === true
 	};
 }
 const ROOM_KINDS: readonly RoomKind[] = ['folder', 'text', 'voice', 'announcement', 'forum', 'wiki', 'gallery', 'planning'];

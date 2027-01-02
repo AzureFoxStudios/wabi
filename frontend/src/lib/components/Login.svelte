@@ -93,8 +93,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			if (gone || mine !== asking) return;
 			if (policy) {
 				authPolicy = policy;
-				if (openOnRegister && policy.allowRegister) authMode = 'register';
-				if (!policy.allowRegister && !wizardMode) authMode = 'login';
+				if (openOnRegister && policy.allowRegister && policy.mode !== 'invite') authMode = 'register';
+				if ((!policy.allowRegister || policy.mode === 'invite') && !wizardMode) authMode = 'login';
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, wait));
@@ -454,7 +454,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 								<details class="connection-details"><summary>Connection details</summary><pre>{connectionDetails}</pre></details>
 							{/if}
 							<p class="auth-alt-prompt">
-								{#if authPolicy.allowRegister}
+								{#if authPolicy.allowRegister && authPolicy.mode === 'invite'}
+									{$_('login.invite_needed')}
+								{:else if authPolicy.allowRegister}
 									{$_('login.auth.create_account_prompt')} <button type="button" class="auth-link" on:click={() => switchAuthMode('register')}>{$_('login.auth.create_account_link')}</button>
 								{:else}
 									{$_('login.registration_closed')}

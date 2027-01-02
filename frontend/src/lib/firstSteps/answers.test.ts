@@ -38,3 +38,17 @@ test('each page says what it still needs', () => {
 	expect(missing('place', answers, [], '', '')).toBe('place');
 	expect(missing('rules', answers, [], '', '')).toBeNull();
 });
+test('what the server would refuse is said on its own page', () => {
+	const answers = { ...noAnswers(), name: 'Mia', handle: 'mia', place: 'Boat' };
+	expect(missing('name', { ...answers, name: 'Mia\u202Eaim' }, [], '', '')).toBe('name_hidden');
+	expect(missing('name', { ...answers, name: '@Mia' }, [], '', '')).toBe('name_at');
+	expect(missing('name', { ...answers, name: 'Mia 👩\u200D🚀' }, [], '', '')).toBeNull();
+	expect(missing('place', { ...answers, place: 'Bo\u2066at' }, [], '', '')).toBe('place_hidden');
+	expect(roomProblem([newRoom('text', 'ge\u202Dneral')])?.why).toBe('hidden');
+	expect(missing('rooms', answers, [newRoom('folder', 'Talk')], '', '')).toBe('rooms_none');
+	expect(missing('rules', { ...answers, left: ['Welcome to the boat'] }, [], '', '')).toBe('rules_left');
+	// 72 bytes, whatever the letters are. 24 Thai ones are all that fits.
+	expect(missing('password', answers, [], 'a'.repeat(72), 'a'.repeat(72))).toBeNull();
+	expect(missing('password', answers, [], 'ก'.repeat(24), 'ก'.repeat(24))).toBeNull();
+	expect(missing('password', answers, [], 'ก'.repeat(25), 'ก'.repeat(25))).toBe('password_most');
+});
