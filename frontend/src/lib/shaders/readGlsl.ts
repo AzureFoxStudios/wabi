@@ -33,6 +33,15 @@ precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 precision highp samplerCube;
+precision highp sampler2DArray;
+precision highp isampler2D;
+precision highp isampler3D;
+precision highp isamplerCube;
+precision highp isampler2DArray;
+precision highp usampler2D;
+precision highp usampler3D;
+precision highp usamplerCube;
+precision highp usampler2DArray;
 `;
 
 interface HeaderInput { NAME?: unknown; TYPE?: unknown; LABEL?: unknown; MIN?: unknown; MAX?: unknown; DEFAULT?: unknown; VALUES?: unknown; LABELS?: unknown }

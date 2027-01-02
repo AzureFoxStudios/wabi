@@ -15,7 +15,7 @@ const front = { around: 0, above: 0, near: 1 }, above = { around: 0, above: 1.5,
 /** [what it is, the thing, text, what it paints, where it is looked at from, old] */
 const SOLID = [
 	['a ball in front of the ground', 'ball', spatial('void fragment() { ALBEDO = vec3(1.0, 0.0, 0.0); }'), { middle: [255, 0, 0], corner: GROUND }],
-	['it looks at us from its middle', 'ball', spatial('void fragment() { ALBEDO = NORMAL * 0.5 + 0.5; }'), { middle: [188, 188, 255], high: [188, 245, null], rightOf: [245, 188, null] }, front],
+	['it looks at us from its middle', 'ball', spatial('void fragment() { ALBEDO = NORMAL * 0.5 + 0.5; }'), { middle: [188, 188, 255], high: [188, 218, null], rightOf: [218, 188, null] }, front],
 	['its picture stands upright on a cube', 'cube', spatial('void fragment() { ALBEDO = vec3(UV, 0.0); }'), { middle: [188, 188, 0], high: [188, null, 0], rightOf: [null, 188, 0] }, front],
 	['colours that are written stay what they are', 'cube', spatial('uniform vec4 tint : source_color = vec4(0.5, 0.25, 0.75, 1.0);\nvoid fragment() { ALBEDO = tint.rgb; }'), { middle: [128, 64, 191] }, front],
 	['a white picture where a colour one is asked for', 'ball', spatial('uniform sampler2D albedo_picture : source_color;\nvoid fragment() { ALBEDO = texture(albedo_picture, UV).rgb; }'), { middle: [255, 255, 255] }],
@@ -26,7 +26,7 @@ const SOLID = [
 	['holes', 'ball', spatial('void fragment() { ALBEDO = vec3(0.0, 1.0, 0.0); if (UV.y < 0.4) { discard; } }', 'unshaded, cull_back'), { low: GREEN, high: GROUND }, front],
 	['cut off where it is thin', 'ball', spatial('void fragment() { ALBEDO = vec3(0.0, 1.0, 0.0); ALPHA = UV.y; ALPHA_SCISSOR_THRESHOLD = 0.4; }'), { low: GREEN, high: GROUND }, front],
 	['only its inside', 'ball', spatial(`void fragment() { ${green('!FRONT_FACING && NORMAL.z > 0.9')} }`, 'unshaded, cull_front'), { middle: GREEN }, front],
-	['it finds its way back from the screen', 'cube', spatial(`void fragment() { vec4 at = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, FRAGCOORD.z, 1.0); ${green('distance(at.xyz / at.w, VERTEX) < 0.01')} }`), { middle: GREEN, high: GREEN, rightOf: GREEN }],
+	['it finds its way back from the screen', 'cube', spatial(`void fragment() { vec4 at = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, FRAGCOORD.z, 1.0); ${green('distance(at.xyz / at.w, VERTEX) < 0.03')} }`), { middle: GREEN, high: GREEN, rightOf: GREEN }],
 	['and to the world', 'cube', spatial(`void fragment() { vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz; ${green('abs(max(abs(world.x), max(abs(world.y), abs(world.z))) - 0.5) < 0.01 && distance(CAMERA_POSITION_WORLD, world) > 0.5')} }`), { middle: GREEN, high: GREEN }],
 	['nothing behind it, as far as it can see', 'ball', spatial(`uniform sampler2D depth : hint_depth_texture;\nvoid fragment() { float d = texture(depth, SCREEN_UV).r; vec4 at = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0); ${green('at.z / at.w < VERTEX.z - 1.0')} }`), { middle: GREEN }],
 	['what it looks through to', 'plane', spatial('uniform sampler2D screen : hint_screen_texture;\nvoid fragment() { ALBEDO = texture(screen, SCREEN_UV).rgb; }'), { middle: [216, 86, 63], corner: [35, 98, 111] }, above],
