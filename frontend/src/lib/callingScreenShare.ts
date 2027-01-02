@@ -328,7 +328,7 @@ export async function createScreenShareOffer(socket: Socket, targetId: string, r
 	const owner = shareOwner;
 	if (!owner || !screenShareTargetsCurrent(requestId)) return;
 	const { peerConnections, createPeerConnection, cleanupPeerConnection, addTrackWithOptimizations, directAllowed } = requireDeps();
-	if (!owner.scope.channelId && !directAllowed(targetId)) return;
+	if (!owner.scope.channelId && (targetId !== owner.scope.peerUserId || !directAllowed(targetId))) return;
 	await prefetchTurnCredentials();
 	if (!ownerCurrent(owner)) return;
 	const key = getConnectionKey(targetId, 'screen-out');

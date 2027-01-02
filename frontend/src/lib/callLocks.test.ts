@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { FixturePeer, connect, keys, liveTracks, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
 import { device, settled } from './callLock/testCall';
@@ -11,6 +11,7 @@ const { SocketManager } = await import('./socketConnectionCore');
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
 const { answerLock } = await import('./callLocks');
+const { WabidbVideoLane } = await import('./wabidbVideoLane');
 const { callLockViews, callOfflineNotice, incomingCall, outgoingCall } = await import('./callingStateStores');
 const { applyRemoteRecordingPresence, directCallRecordingParticipants, recordsHere } = await import('./callRecordingPresence');
 
@@ -19,6 +20,8 @@ const KEPT = 'wabi.calls.locked:https://one.example|1';
 const view = () => get(callLockViews)[CALL];
 const media = (socket: FixtureSocket) => socket.all('wabidb-media');
 const voices = (socket: FixtureSocket) => media(socket).filter((piece) => piece.kind === 'audio');
+const last = <One>(list: One[]): One => list.at(-1)!;
+const overTheWire = <Words>(words: Words): Words => JSON.parse(JSON.stringify(words));
 /** Until the app and the keys have nothing to do any more. */
 const quiet = async () => { for (let turn = 0; turn < 4; turn++) { await settle(); await settled(); } };
 
@@ -80,6 +83,10 @@ describe('a call of two over the server', () => {
 		const mine = voices(socket);
 		expect(mine.length).toBeGreaterThan(0);
 		for (const piece of mine) expect(piece).toMatchObject({ lock: 1 });
+		// The pictures have words of their own, from the first moment.
+		expect(sam.heard.some(({ kind }) => kind === 'video')).toBe(true);
+		for (const piece of media(socket)) expect(piece.lock).toBeTruthy();
+		expect(JSON.parse(socket.all('call-initiate')[0].lock)).toMatchObject({ hello: { device: 'mine' } });
 		expect(sam.heard.filter(({ kind, payload }) => kind === 'audio' && payload === btoa('\x01\x02\x03')).length).toBe(mine.length);
 		expect(sam.views.concat(view()).some(({ state }) => state === 'open' || state === 'ask')).toBe(false);
 		expect(JSON.parse(localStorage.getItem(KEPT)!)).toEqual([SAM]);
@@ -126,6 +133,26 @@ describe('a call of two over the server', () => {
 		expect(voices(socket).at(-1)).toMatchObject({ payload: btoa('\x01\x02\x03') });
 		expect(voices(socket).at(-1).lock).toBeUndefined();
 		expect(localStorage.getItem(KEPT)).toBeNull();
+	});
+
+	test('an older app that is only found out in the call: the voice begins anew, and so do the pictures', async () => {
+		const socket = connect(), pictures = spyOn(WabidbVideoLane.prototype, 'beginAnew');
+		await calling.startCall(socket as never, SAM, false, { displayName: 'Sam' });
+		calling.beginEstablishedDirectCall();
+		await calling.createCallOffer(socket as never, SAM, 'Sam', { plan: SERVER_WAY }); // the server is older as well
+		await quiet();
+		for (let page = 0; page < 3; page++) speak();
+		await quiet();
+		expect([view(), voices(socket).filter(({ lock }) => !lock)]).toEqual([{ state: 'asking' }, []]);
+		pictures.mockClear();
+		socket.receive('wabidb-media', { sessionId: SESSION, kind: 'audio', seq: 9, payload: btoa('hello'), userId: '2', senderSocket: 'socket-sam' });
+		await quiet();
+		for (let page = 0; page < 3; page++) speak();
+		await quiet();
+		expect(view()).toEqual({ state: 'open', why: 'older-app' });
+		expect(voices(socket).filter(({ lock }) => !lock).map(({ seq }) => seq)).toEqual([0, 1, 2]);
+		expect(pictures).toHaveBeenCalled();
+		pictures.mockRestore();
 	});
 
 	test('where calls with Sam were locked before, it asks, and until then nothing goes out', async () => {
@@ -202,6 +229,13 @@ describe('a call of two over the server', () => {
 		expect(names()).toEqual([]);
 	});
 
+	test('a recording that runs already when the call begins is said in it', async () => {
+		const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
+		recordsHere(CALL, 'one');
+		await rings(socket, sam);
+		expect(sam.records).toEqual([true]);
+	});
+
 	test('a recording of another call is not said in this one', async () => {
 		const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
 		await rings(socket, sam);
@@ -213,7 +247,11 @@ describe('a call of two over the server', () => {
 });
 
 describe('a call of two from device to device', () => {
-	const last = <One>(list: One[]): One => list.at(-1)!;
+	const DIRECT = { primary: 'p2p', fallback: 'wabidb' } as const, used = (sdp: string) => FixturePeer.all.some(({ remoteDescription }) => (remoteDescription as { sdp?: string } | null)?.sdp === sdp);
+	/** Nothing of it was used, and both sides hear that the call is over. */
+	function ended(socket: FixtureSocket, sdp: string) {
+		expect([used(sdp), get(calling.isInCall), liveTracks('audio'), socket.all('call-end')]).toEqual([false, false, 0, [{ participants: [SAM] }]]);
+	}
 	async function connected() {
 		const socket = connect(), sam = new Sam(socket, 'caller', await device('sams'));
 		incomingCall.set({ userId: SAM, username: 'Sam', isVideoCall: false, routes: ['p2p'], lock: await sam.lock.card() });
@@ -227,8 +265,7 @@ describe('a call of two from device to device', () => {
 		await calling.handleCallOffer(socket as never, SAM, 'Sam', await sam.lock.signed('call-offer', { type: 'offer', sdp: 'theirs', keepsConnection: true } as const));
 		await quiet();
 		expect(last(FixturePeer.all).remoteDescription).toMatchObject({ sdp: 'theirs' });
-		const { answer } = last(socket.all('call-answer-sdp'));
-		expect(await sam.lock.takes('call-answer-sdp', JSON.parse(JSON.stringify(answer)))).toBe(true);
+		expect(await sam.lock.takes('call-answer-sdp', overTheWire(last(socket.all('call-answer-sdp')).answer))).toBe(true);
 		expect([view(), sam.lock.view]).toEqual([{ state: 'locked' }, { state: 'locked' }]);
 
 		// That this device records goes out with a word of its own.
@@ -239,14 +276,56 @@ describe('a call of two from device to device', () => {
 		expect(last(socket.all('call-offer')).offer.lock).toMatchObject({ records: 1 });
 	});
 
+	test('a shared screen goes to the person in the call, and only their answer connects it', async () => {
+		const { socket, sam } = await connected();
+		await calling.handleCallOffer(socket as never, SAM, 'Sam', await sam.lock.signed('call-offer', { type: 'offer', sdp: 'theirs', keepsConnection: true } as const));
+		await calling.startScreenShare(socket as never);
+		const { requestId } = last(socket.all('start-screen-share'));
+		await calling.createScreenShareOffer(socket as never, 'user-9', requestId);
+		expect([socket.all('webrtc-offer'), view()]).toEqual([[], { state: 'locked' }]);
+		await calling.createScreenShareOffer(socket as never, SAM, requestId);
+		expect(await sam.lock.takes(`webrtc-offer:${requestId}`, overTheWire(last(socket.all('webrtc-offer')).offer))).toBe(true);
+
+		// And only Sam's own answer connects it.
+		const answer = (sdp: string) => sam.lock.signed(`webrtc-answer:${requestId}`, { type: 'answer', sdp } as const);
+		await calling.handleScreenShareAnswer(SAM, await answer('their screen'), undefined, requestId);
+		expect(used('their screen')).toBe(true);
+		await calling.handleScreenShareAnswer(SAM, { ...await answer('theirs again'), sdp: 'somebody else' } as never, undefined, requestId);
+		await quiet();
+		ended(socket, 'somebody else');
+	});
+
+	test('a screen that Sam shares: theirs is taken, with an answer that is signed, and one that was changed on the way ends the call', async () => {
+		const { socket, sam } = await connected();
+		await calling.handleCallOffer(socket as never, SAM, 'Sam', await sam.lock.signed('call-offer', { type: 'offer', sdp: 'theirs', keepsConnection: true } as const));
+		const offer = (id: string) => sam.lock.signed(`webrtc-offer:${id}`, { type: 'offer', sdp: id } as const);
+		await calling.handleScreenShareOffer(socket as never, SAM, 'Sam', await offer('screen-1'), undefined, 'screen-1');
+		expect(used('screen-1')).toBe(true);
+		expect(await sam.lock.takes('webrtc-answer:screen-1', overTheWire(last(socket.all('webrtc-answer')).answer))).toBe(true);
+		await calling.handleScreenShareOffer(socket as never, SAM, 'Sam', { ...await offer('screen-2'), sdp: 'somebody else' } as never, undefined, 'screen-2');
+		await quiet();
+		ended(socket, 'somebody else');
+	});
+
+	test.each([['theirs', true], ['somebody else', false]] as const)('the answer to our offer, with %p in it', async (sdp, good) => {
+		const socket = connect(), sam = new Sam(socket, 'called', await device('sams'));
+		await calling.startCall(socket as never, SAM, false, { displayName: 'Sam' });
+		await sam.lock.met(socket.all('call-initiate')[0].lock);
+		calling.beginEstablishedDirectCall();
+		await calling.createCallOffer(socket as never, SAM, 'Sam', { plan: DIRECT, lock: await sam.lock.card() });
+		await quiet();
+		expect(await sam.lock.takes('call-offer', overTheWire(last(socket.all('call-offer')).offer))).toBe(true);
+		await calling.handleCallAnswer(SAM, { ...await sam.lock.signed('call-answer-sdp', { type: 'answer', sdp: 'theirs' } as const), sdp });
+		await quiet();
+		if (good) expect([used(sdp), view()]).toEqual([true, { state: 'locked' }]); else ended(socket, sdp);
+	});
+
 	test('a description that was changed on the way is not used, and the call ends', async () => {
 		const { socket, sam } = await connected();
 		const offer = await sam.lock.signed('call-offer', { type: 'offer', sdp: 'theirs', keepsConnection: true } as const);
 		await calling.handleCallOffer(socket as never, SAM, 'Sam', { ...offer, sdp: 'somebody else' });
 		await quiet();
-		expect(FixturePeer.all.filter(({ remoteDescription }) => remoteDescription)).toEqual([]);
 		expect(socket.all('call-answer-sdp')).toEqual([]);
-		expect(socket.all('call-end')).toEqual([{ participants: [SAM] }]);
-		expect([get(calling.isInCall), liveTracks('audio')]).toEqual([false, 0]);
+		ended(socket, 'somebody else');
 	});
 });

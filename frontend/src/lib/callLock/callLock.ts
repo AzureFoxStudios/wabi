@@ -99,6 +99,8 @@ export class CallLock {
 	private openly = false;
 	private wrong: WhyWrong | null = null;
 	private mayOpen: boolean;
+	/** A connection stands that nobody has signed for. No key changes that, so this call stays open until its end. */
+	private loose = false;
 	private over = false;
 
 	private wire: LockWire | null = null;
@@ -318,8 +320,10 @@ export class CallLock {
 	private async takeHello(hello: Hello): Promise<void> {
 		const mine = await this.start, before = this.theirs;
 		if (!mine || (before && before.end.hello.device === hello.device && before.end.hello.call === hello.call)) return;
-		if (before && (before.signed || before.keys.size)) return; // they are here already, with another device
-		if (!await helloFits(this.session, this.other, hello, mine.identity)) { this.breaks('signature'); return; }
+		const fits = await helloFits(this.session, this.other, hello, mine.identity);
+		// Looked at only now, because it may just have changed. They are here already, with another device.
+		if (this.loose || (before && (before.signed || before.keys.size))) return;
+		if (!fits) { this.breaks('signature'); return; }
 		const known = mine.identity.knows(this.other, deviceOf(hello));
 		if (known === 'changed') { this.breaks('changed-keys'); return; }
 		this.theirs = { end: { user: this.other, hello }, accepted: known === 'yes' || mine.identity.takesNew(), signed: false, kept: known === 'yes', keys: new Map() };
@@ -400,7 +404,9 @@ export class CallLock {
 		const { theirs } = this;
 		if (!theirs) {
 			if (!this.wrong) await this.opens(words.none ? 'no-key-there' : 'older-app');
-			return this.mayTalk();
+			// Meanwhile the other app may have shown that it can lock after all. Then what nobody has signed is not from there.
+			if (!await this.mayTalk() || !this.openly) return false;
+			return this.loose = true;
 		}
 		// Another device of theirs, or somebody who puts himself in between.
 		if (words.hello && words.hello.call !== theirs.end.hello.call) return false;
@@ -409,7 +415,7 @@ export class CallLock {
 			this.breaks('signature');
 			return false;
 		}
-		if (!await this.mayTalk()) return false;
+		if (!await this.mayTalk() || this.theirs !== theirs) return false; // it may be another device that was let in
 		theirs.signed = true;
 		this.theySay(Boolean(records));
 		await this.keep(mine, theirs);

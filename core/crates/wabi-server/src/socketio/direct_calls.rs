@@ -18,6 +18,8 @@
 // carries those words between the two accounts of a live direct call. It
 // forwards this fixed vocabulary, never client JSON, and it does not choose or
 // enforce the route: relay admission and P2P signalling consent are unchanged.
+// The one thing it passes on unread is the card below: a text that is signed by
+// the device it comes from and has no meaning here.
 
 /// One route word of the direct-call handshake.
 fn direct_call_route(value: &Value) -> Option<&'static str> {

@@ -1505,7 +1505,7 @@
     "lock_new_device": "{name} está en un dispositivo con el que no has hablado antes.",
     "lock_new_device_why": "Hasta que lo aceptes, nadie oye nada.",
     "lock_accept": "Aceptar",
-    "lock_needs_you": "Falta tu respuesta",
+    "lock_needs_you": "Te espera",
     "lock_wrong": "Wabi terminó la llamada: la clave del otro lado no es correcta, así que puede que no sea esa persona. Si vuelve a pasar, pregúntale por otro medio."
   },
   "recording": {

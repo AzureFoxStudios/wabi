@@ -1103,7 +1103,8 @@ function cameraBelongsToPeer(channelId: string | undefined, peerId: string): boo
 function shouldTransmitToChannel(channelId?: string): boolean {
 	if (!channelId) return true;
 	if (!groupMembership.acceptsContent(channelId)) return false;
-	if (get(voiceTransmitMode) === 'all-listening') return true;
+	// To every room this person hears.
+	if (get(voiceTransmitMode) === 'all-listening' && get(listeningVoiceChannels).includes(channelId)) return true;
 	// While a DM/group call is active, the primary voice channel becomes
 	// listen-only (TeamSpeak style): audio goes to the call, not the channel.
 	if (get(activeCallSessionId)) {

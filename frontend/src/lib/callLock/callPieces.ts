@@ -121,6 +121,14 @@ interface Waiting { piece: Piece; header: FrameHeader; frame: Bytes; until: numb
 export const isBeginning = ({ kind, seq, payload }: Piece): boolean => kind !== 'video' && (seq ?? 0) <= 1 && !!payload;
 const soundOf = ({ source, senderSocket }: Piece): string => JSON.stringify([source === 'screen', senderSocket ?? '']);
 
+/** So many sounds of somebody are remembered: voice and screen, over the last few connections. */
+const MOST_SOUNDS = 8;
+function remember<One>(sounds: Map<string, One>, sound: string, one: One): void {
+	sounds.delete(sound);
+	sounds.set(sound, one);
+	if (sounds.size > MOST_SOUNDS) sounds.delete([...sounds.keys()][0]);
+}
+
 /** The pieces of one sender: opened as they come, and passed on in the same order. */
 export class Arriving {
 	private line: Waiting[] = [];
@@ -186,7 +194,7 @@ export class Arriving {
 				const { piece, records } = first.clear;
 				if (isBeginning(piece)) {
 					const sound = soundOf(piece), before = piece.seq ? this.begun.get(sound) ?? [] : [];
-					this.begun.set(sound, [...before.slice(0, 1), piece]);
+					remember(this.begun, sound, [...before.slice(0, 1), piece]);
 				}
 				this.recording(records);
 				this.pass(piece);
@@ -197,7 +205,7 @@ export class Arriving {
 	private giveUp(one: Waiting): void {
 		if (one.begun || !isBeginning(one.piece)) return;
 		const sound = soundOf(one.piece);
-		this.unread.set(sound, [...(one.piece.seq ? (this.unread.get(sound) ?? []).slice(0, 1) : []), one]);
+		remember(this.unread, sound, [...(one.piece.seq ? (this.unread.get(sound) ?? []).slice(0, 1) : []), one]);
 	}
 
 	private async opened({ piece, header, frame }: Waiting, key: ReceivingKey): Promise<Opened | undefined> {

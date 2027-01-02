@@ -26,8 +26,9 @@ export class LockedWire implements LockWire {
 
 	on(event: string, listener: any): void {
 		if (event !== MEDIA) { this.under.on(event, listener); return; }
-		if (!this.listeners.size) this.under.on(MEDIA, this.came);
 		this.listeners.add(listener);
+		if (this.listeners.size > 1) return;
+		this.under.on(MEDIA, this.came);
 		this.lock.attach(this);
 	}
 

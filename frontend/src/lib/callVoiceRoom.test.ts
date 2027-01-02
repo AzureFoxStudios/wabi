@@ -7,6 +7,7 @@ const { brokenShare } = await import('./callingScreenShare');
 const { groupMembership } = await import('./groupAccess');
 const { disconnectWabidbCall, serverWay } = await import('./callingWabidb');
 const { callSessionManager } = await import('./callSessionManager');
+const { microphoneOf } = await import('./peerMicrophone');
 
 afterEach(async () => {
 	jest.useRealTimers();
@@ -257,6 +258,15 @@ describe('the own mute in a voice room, and a call taken from it', () => {
 		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
 		calling.endCall(socket as never);
 		expect([get(calling.isMuted), told(socket), await heardIn(socket)]).toEqual([true, true, []]);
+	});
+
+	test('somebody whose voice goes to every room: to those they hear', async () => {
+		calling.voiceTransmitMode.set('all-listening');
+		const socket = await room(true);
+		await ways['a call I make'](socket);
+		expect(['room', 'room-2', undefined].map((where) => calling.shouldSendAudioToChannel(where))).toEqual([true, false, true]);
+		await calling.handleCallOffer(socket as never, 'user-3', 'Ben', { type: 'offer', sdp: '' }, 'room-2');
+		expect(microphoneOf(FixturePeer.all.at(-1) as never)?.track?.enabled).toBe(false);
 	});
 
 	test('a call that fails while it is answered gives the mute and the room back', async () => {

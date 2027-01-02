@@ -1505,7 +1505,7 @@
     "lock_new_device": "{name} is on a device you haven’t talked to before.",
     "lock_new_device_why": "Until you accept it, nobody hears anything.",
     "lock_accept": "Accept",
-    "lock_needs_you": "Needs your answer",
+    "lock_needs_you": "Waiting for you",
     "lock_wrong": "Wabi ended the call: the key from the other side didn’t check out, so it may not be them. If it happens again, ask them another way."
   },
   "recording": {

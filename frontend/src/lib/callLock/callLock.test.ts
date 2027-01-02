@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { handOver } from './callKeys';
 import { Call, device, SESSION, settled, spoken, words, type Side } from './testCall';
 
 const seen = ({ line }: Side) => line.sent.filter(({ event }) => event === 'wabidb-media').map(({ data }) => data);
@@ -77,6 +78,20 @@ describe('a call of two over the server', () => {
 		expect(a.views.filter((view) => view.state === 'open')).toEqual([]);
 	});
 
+	test('after many dropped lines only the last beginnings are played again', async () => {
+		const { call, a, b } = await locked();
+		for (let line = 0; line < 12; line++) {
+			call.join(1);
+			b.lock.ready();
+			b.send({ seq: 0, payload: spoken(`head ${line}`) });
+			b.send({ seq: 1, payload: spoken(`tags ${line}`) });
+			await settled();
+		}
+		a.heard.length = 0;
+		call.join(0);
+		expect(words(a)).toEqual([4, 5, 6, 7, 8, 9, 10, 11].flatMap((line) => [`head ${line}`, `tags ${line}`]));
+	});
+
 	test('what the server kept of the call before this one takes no place from the voice of now', async () => {
 		const before = await locked();
 		for (const [seq, text] of ['old head', 'old tags'].entries()) before.a.send({ seq, payload: spoken(text) });
@@ -132,6 +147,26 @@ describe('a call of two over the server', () => {
 		expect(b.heard.filter(({ here }) => here === 'gone').length).toBe(1);
 	});
 
+	test('what goes out just when the call opens stays in its order', async () => {
+		const call = new Call(), b = call.add(1, await device('b'));
+		b.lock.ready();
+		await settled();
+		b.send({ seq: 2, payload: spoken('locked') });
+		await b.lock.met(null);
+		b.send({ seq: 3, payload: spoken('open') });
+		await settled();
+		expect(seen(b).filter(({ payload }) => payload).map(({ seq, lock }) => [seq, lock])).toEqual([[2, 1], [3, undefined]]);
+	});
+
+	test('what the same person says in a voice room is no sign of anything in this call', async () => {
+		const call = new Call(), b = call.add(1, await device('b'));
+		b.lock.met(undefined);
+		b.lock.ready();
+		b.line.down({ sessionId: 'channel:room', userId: '1', senderSocket: 'x', kind: 'audio', seq: 9, payload: spoken('hello, room') });
+		await settled();
+		expect([state(b), b.heard]).toEqual(['asking', []]);
+	});
+
 	test('a piece that a dropped line was meant for does not go over the next one', async () => {
 		const { a } = await locked(), { line } = a, before = line.sent.length;
 		a.send({ seq: 9, payload: spoken('late') });
@@ -173,6 +208,38 @@ describe('a server that cheats', () => {
 		await settled();
 		expect(words(b)).toEqual(['yes']);
 		expect(words(a)).toEqual([]);
+	});
+
+	test('cannot play it twice by handing over the key once more', async () => {
+		const sams = await device('a'), { a, b } = await locked(new Call(), sams), hello = JSON.parse(await a.lock.card()).hello, mine = JSON.parse(await b.lock.card()).hello;
+		const from = { userId: '1', senderSocket: 'another' }, keys = { ...seen(a).find(({ lock }) => lock?.keys), ...from };
+		a.send({ seq: 10, payload: spoken('yes') });
+		await settled();
+		const piece = { ...seen(a).at(-1), ...from };
+		b.line.down(keys);
+		await settled();
+		b.line.down(piece);
+		await settled();
+		// Nor when so many newer ones have come that the first one is forgotten.
+		for (const kid of [16, 32, 48, 64]) {
+			await b.lock.met(JSON.stringify({ keys: await handOver(SESSION, { user: 'user-1', hello }, [{ user: 'user-2', hello: mine }], kid, new Uint8Array(32), sams) }));
+		}
+		b.line.down(keys);
+		await settled();
+		b.line.down(piece);
+		await settled();
+		expect([state(b), words(b)]).toEqual(['locked', ['yes']]);
+	});
+
+	test('cannot hand over a key of its own in the name of the other one', async () => {
+		const sams = await device('a'), call = new Call(), a = call.add(0, sams), b = call.add(1, await device('b'));
+		const hello = JSON.parse(await a.lock.card()).hello, mine = JSON.parse(await b.lock.card()).hello;
+		const key = async (signedBy: typeof sams) => JSON.stringify({ hello, keys: await handOver(SESSION, { user: 'user-1', hello }, [{ user: 'user-2', hello: mine }], 0, new Uint8Array(32), signedBy) });
+		b.lock.ready();
+		await b.lock.met(await key(await device('a')));
+		expect(state(b)).toBe('waiting');
+		await b.lock.met(await key(sams));
+		expect(state(b)).toBe('locked');
 	});
 
 	test('cannot open a call that was locked, with no message in the open and no story about an older app', async () => {
@@ -261,6 +328,22 @@ describe('an older app, or a device without a key', () => {
 		]);
 		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'audio', seq: 4, payload: spoken('hi') });
 		expect(words(b)).toEqual(['hi']);
+	});
+
+	test('as long as the sign is not on the screen, nothing goes out in the open', async () => {
+		let drawn = () => {};
+		const call = new Call(), b = call.add(1, await device('b'), { drawing: () => new Promise<void>((done) => { drawn = done; }) });
+		b.lock.met(null);
+		b.lock.ready();
+		await settled();
+		expect(state(b)).toBe('open');
+		b.send({ seq: 2, payload: spoken('hello') });
+		await settled();
+		expect(JSON.stringify(seen(b))).not.toContain(spoken('hello'));
+		drawn();
+		await settled();
+		b.send({ seq: 2, payload: spoken('hello') });
+		expect(seen(b).at(-1).payload).toBe(spoken('hello'));
 	});
 
 	test('found out in the call: nothing was in the open before, and its voice is heard from its beginning', async () => {
@@ -372,6 +455,8 @@ describe('whose device it is', () => {
 		const mine = await device('b', { takesNew: false }), { call, a, b } = await locked(new Call(), await device('a'), mine);
 		expect(state(b)).toBe('new-device');
 		expect(mine.known.size).toBe(0);
+		expect(JSON.parse(await b.lock.card()).keys).toBeUndefined();
+		expect(seen(b).filter(({ lock }) => lock?.keys)).toEqual([]);
 		a.send({ seq: 2, payload: spoken('hello') });
 		await settled();
 		expect(words(b)).toEqual([]);
@@ -390,6 +475,26 @@ describe('whose device it is', () => {
 		await settled();
 		expect(words(a)).toEqual(['for one']);
 		expect(JSON.stringify(seen(b).filter(({ lock }) => lock?.keys))).not.toContain('"a2"');
+	});
+
+	test('the first that has shown that it is theirs stays, also when another one says hello in the same moment', async () => {
+		const mine = await device('b'), { verify } = mine, go: Record<string, () => void> = {};
+		mine.verify = async (sign, text, signature) => {
+			for (const slow of ['wabi-call-sdp-v1', '"a2"']) if (text.includes(slow)) await new Promise<void>((done) => { go[slow] = done; });
+			return verify(sign, text, signature);
+		};
+		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, mine), second = new Call().add(0, await device('a2'));
+		await b.lock.met(await a.lock.card());
+		const taken = b.lock.takes('call-offer', await a.lock.signed('call-offer', { type: 'offer', sdp: 'hers' }));
+		await settled();
+		const other = b.lock.met(await second.lock.card());
+		await settled();
+		go['wabi-call-sdp-v1']();
+		expect(await taken).toBe(true);
+		go['"a2"']();
+		await other;
+		b.lock.detach(b.wire);
+		expect(state(b)).toBe('locked');
 	});
 
 	test('the one that takes the place of a device that said nothing more gets a new key', async () => {
@@ -436,6 +541,12 @@ describe('from device to device', () => {
 		expect(b.lock.view).toEqual({ state: 'wrong', why: 'signature' });
 	});
 
+	test('an offer from another device of theirs is passed over, and the call goes on', async () => {
+		const { b } = await locked(), second = new Call().add(0, await device('a2'));
+		expect(await b.lock.takes('call-offer', await second.lock.signed('call-offer', offer))).toBe(false);
+		expect(state(b)).toBe('locked');
+	});
+
 	test('a fingerprint that somebody has changed ends the call; so does an answer that is no answer', async () => {
 		for (const change of [(one: any) => ({ ...one, sdp: 'a=fingerprint:sha-256 CC' }), (one: any) => ({ ...one, number: 4 }), ({ lock: _, ...one }: any) => one]) {
 			const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
@@ -459,6 +570,40 @@ describe('from device to device', () => {
 		before.lock.talkAnyway();
 		await waits;
 		expect(taken as boolean | null).toBe(true);
+	});
+
+	test('what waits for the person is let in by their yes to this very device, and by nothing else', async () => {
+		/** What becomes of a description while the person is asked, and then a device says hello that needs no question. */
+		const waits = async (b: Side, description: object) => {
+			let taken: boolean | null = null;
+			const done = b.lock.takes('call-offer', description).then((may) => { taken = may; });
+			await settled();
+			expect(taken).toBeNull();
+			return async () => { await done; return taken; };
+		};
+		// A device that is new, and then the one that is known.
+		const known = await device('a'), mine = await device('b', { takesNew: false });
+		await mine.keep('user-1', known.device);
+		const a = new Call().add(0, known), b = new Call().add(1, mine), stranger = new Call().add(0, await device('x'));
+		const first = await waits(b, await stranger.lock.signed('call-offer', offer));
+		expect(state(b)).toBe('new-device');
+		await b.lock.met(await a.lock.card());
+		expect(await first()).toBe(false);
+		// Nobody has signed it, and then the other app can lock after all.
+		const asks = new Call().add(1, await device('b'), { lockedBefore: true }), second = await waits(asks, offer);
+		expect(state(asks)).toBe('ask');
+		await asks.lock.met(await a.lock.card());
+		expect(await second()).toBe(false);
+	});
+
+	test('a call with a connection that nobody signed for stays open until its end, and says so', async () => {
+		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
+		expect(await b.lock.takes('call-offer', offer)).toBe(true);
+		await b.lock.met(await a.lock.card());
+		expect(await b.lock.takes('call-offer', await a.lock.signed('call-offer', offer))).toBe(true);
+		b.lock.ready();
+		await settled();
+		expect(b.lock.view).toEqual({ state: 'open', why: 'older-app' });
 	});
 
 	test('when it gives way to the one through the server, the keys go over there first', async () => {
