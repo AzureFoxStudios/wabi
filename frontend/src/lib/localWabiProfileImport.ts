@@ -78,7 +78,7 @@ export function getLocalWabiProfileImportPreview(
 
 /** "display name and profile picture", in the person's language. */
 export function importedFieldWords(fields: readonly ImportedField[], t: (key: string) => string, locale?: string | null): string {
-	const words = fields.map((field) => t(field === 'displayName' ? 'profile_settings.copied_name' : 'profile_settings.copied_picture'));
+	const words = fields.map((field) => t(field === 'displayName' ? 'app_page.imported_name' : 'app_page.imported_picture'));
 	return new Intl.ListFormat(locale || undefined, { type: 'conjunction' }).format(words);
 }
 

@@ -100,7 +100,8 @@ function save(slot: Slot): void {
 		const sent = [...waiting].map((one) => [one, wordNow(one)] as const);
 		const token = getAuthToken();
 		// Both at once: a server's address is taken together with its key. They still go one after the other.
-		if (token) await Promise.all(sent.map(([one, word]) => mergeIntoServerContainer(token, one, word)));
-		for (const [one, word] of sent) if (wordNow(one) === word) waiting.delete(one);
+		const taken = token ? await Promise.all(sent.map(([one, word]) => mergeIntoServerContainer(token, one, word))) : [];
+		// What didn't get through goes along with the next change.
+		sent.forEach(([one, word], at) => { if (taken[at] && wordNow(one) === word) waiting.delete(one); });
 	}, PERSIST_DEBOUNCE_MS);
 }

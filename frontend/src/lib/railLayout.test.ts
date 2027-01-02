@@ -11,7 +11,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => 'key', getStoredDbU
 let holds: Record<string, unknown> | null = null;
 let answers = true;
 const written: [string, unknown][] = [];
-mock.module('./docking/layoutPersistence', () => ({ mergeIntoServerContainer: async (_key: string, slot: string, value: unknown) => { written.push([slot, value]); holds = { ...holds, [slot]: value }; return true; } }));
+mock.module('./docking/layoutPersistence', () => ({ mergeIntoServerContainer: async (_key: string, slot: string, value: unknown) => { if (!answers) return false; written.push([slot, value]); holds = { ...holds, [slot]: value }; return true; } }));
 globalThis.fetch = (async () => answers ? Response.json({ layoutJson: holds && JSON.stringify(holds), updatedAt: 1 }) : new Response('', { status: 502 })) as never;
 
 const { railDensity, railEdge, railLayoutLoaded, navDock } = await import('./layoutStoreStates');
@@ -66,4 +66,17 @@ test('the account’s answer does not undo what was just chosen', async () => {
 	expect(get(railDensity)).toBe('icons-only');
 	await saved();
 	expect(holds).toMatchObject({ railDensity: 'icons-only' });
+});
+
+test('a change that did not get through stays on the page and goes along with the next one', async () => {
+	holds = { railSide: 'left', railDensity: 'full' };
+	answers = false;
+	setRailSide('right');
+	await saved();
+	answers = true;
+	await loadRailLayout();
+	expect(get(railEdge)).toBe('right');
+	setRailDensity('full');
+	await saved();
+	expect(holds).toMatchObject({ railSide: 'right', railDensity: 'full' });
 });

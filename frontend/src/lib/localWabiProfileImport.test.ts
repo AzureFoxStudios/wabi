@@ -11,11 +11,11 @@ mock.module('./localWabiAccounts', () => ({ getLocalWabiAccountByKey: () => null
 mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://a.test' }));
 const { importedFieldWords } = await import('./localWabiProfileImport');
 
-const words = (catalog: { profile_settings: Record<string, string> }) => (key: string) => catalog.profile_settings[key.replace('profile_settings.', '')];
+const words = (catalog: { app_page: Record<string, string> }) => (key: string) => catalog.app_page[key.replace('app_page.', '')];
 
 test('what was copied from another account is said in the language of the app', () => {
-	expect(importedFieldWords(['displayName', 'profilePicture'], words(en), 'en')).toBe(`${en.profile_settings.copied_name} and ${en.profile_settings.copied_picture}`);
-	expect(importedFieldWords(['displayName', 'profilePicture'], words(es), 'es')).toBe(`${es.profile_settings.copied_name} y ${es.profile_settings.copied_picture}`);
-	expect(importedFieldWords(['profilePicture'], words(th), 'th')).toBe(th.profile_settings.copied_picture);
+	expect(importedFieldWords(['displayName', 'profilePicture'], words(en), 'en')).toBe(`${en.app_page.imported_name} and ${en.app_page.imported_picture}`);
+	expect(importedFieldWords(['displayName', 'profilePicture'], words(es), 'es')).toBe(`${es.app_page.imported_name} y ${es.app_page.imported_picture}`);
+	expect(importedFieldWords(['profilePicture'], words(th), 'th')).toBe(th.app_page.imported_picture);
 	expect(importedFieldWords(['displayName', 'profilePicture'], words(th), 'th')).not.toMatch(/[a-z]/i);
 });
