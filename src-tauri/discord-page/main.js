@@ -29,8 +29,8 @@ function allow(what) {
 	allowed.add(what);
 	writeFileSync(kept, JSON.stringify([...allowed]));
 }
-/** Chromium asks for these only after a press, or they take nothing. Sharing a screen has its own question (pickSource). */
-const FREE = ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection', 'display-capture'];
+/** Chromium asks for these only after a press, or they take nothing. */
+const FREE = ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
 
 async function mayUse(window, what, details) {
 	if (FREE.includes(what)) return true;
@@ -38,7 +38,6 @@ async function mayUse(window, what, details) {
 		allow(what);
 		return true;
 	}
-	// Without a kind it is neither microphone nor camera but an old way to the whole screen, with no question of its own.
 	if (what !== 'media' || !details.mediaTypes?.length) return false;
 	for (const kind of details.mediaTypes) {
 		if (allowed.has(kind)) continue;
@@ -109,9 +108,17 @@ app.whenReady().then(() => {
 	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || what === 'media' || allowed.has(what)));
 	session.setPermissionRequestHandler((asking, what, answer, details) => {
 		if (!isDiscord(details.requestingUrl ?? asking.getURL())) return answer(false);
-		mayUse(window, what, details).then(answer, () => answer(false));
+		if (what !== 'display-capture') return mayUse(window, what, details).then(answer, () => answer(false));
+		// Two ways to the screen ask for this, and nothing tells them apart before the yes. After it, the one that
+		// browsers have goes on to our picker, still inside `answer`. Electron's own older one (`chromeMediaSource`)
+		// would take the whole screen with no question at all, so that page ends here, before it gets a picture.
+		picking = false;
+		answer(true);
+		if (!picking) page.forcefullyCrashRenderer();
 	});
+	let picking = false;
 	session.setDisplayMediaRequestHandler((request, answer) => {
+		picking = true;
 		if (!isDiscord(request.securityOrigin)) return answer({});
 		pickSource(window).then((video) => answer(video ? { video } : {}), () => answer({}));
 	});
