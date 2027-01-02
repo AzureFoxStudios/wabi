@@ -14192,6 +14192,7 @@
       "wrong_type": "Something doesn't fit together at {word}",
       "unreadable": "Wabi can't read this shader",
       "heavy": "This one is too heavy for your computer",
+      "taken": "Your graphics card dropped this one",
       "no_drawing": "Your browser can't play shaders",
       "not_loaded": "The file didn't load",
       "too_long": "This file is too long for a shader",
