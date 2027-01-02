@@ -131,7 +131,7 @@ try {
 		const { page, field } = await app(PHONE);
 		await asksForServer(page, field);
 		await pick(field, bare);
-		await page.locator('.wizard .login-server-address', { hasText: host(bare) }).waitFor({ timeout: 15_000 });
+		await page.locator('.first-steps .login-server-address', { hasText: host(bare) }).waitFor({ timeout: 15_000 });
 		await page.screenshot({ path: `${shots}/5-nobody-there.png` });
 		// And an answer that comes in after the next server was picked is dropped.
 		await page.route(`${night.origin}/api/**`, async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue().catch(() => {}); });

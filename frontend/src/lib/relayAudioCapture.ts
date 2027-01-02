@@ -1,4 +1,5 @@
 import OpusRecorder from 'opus-recorder';
+import { headerFirst } from './oggPages';
 import { retireStreamSource } from './streamSourceRetire';
 
 type RecorderFactory = (config: ConstructorParameters<typeof OpusRecorder>[0]) => OpusRecorder;
@@ -24,6 +25,8 @@ const PAUSE_AT_LATEST_S = 2;
 const FINISHES_IN_MS = 500;
 /** Of the pieces in which nobody speaks one in so many goes out, about one a second: they say that the microphone is on. */
 const ONE_IN = 8;
+/** So much of what was said before the head of a voice was there still goes out behind it. More would only come late. */
+const EARLY_MS = 200;
 
 /** One piece of a voice. `goesOn`: the first one of a stream that goes on with the same voice in another shape. */
 type Emit = (page: Uint8Array, seq: number, goesOn?: boolean) => void;
@@ -101,7 +104,8 @@ export class RelayAudioCapture {
 		const send = (page: Uint8Array) => { emit(page, seq, goesOn && seq === 0); seq++; };
 		const ear = shape === 'thin' ? new Ear(ctx, source) : null;
 		const capture: Capture = {
-			ctx, track, shape, source, recorder, ear, send: ear ? leavingPausesOut(ear, send) : send, sends: !goesOn, held: [],
+			ctx, track, shape, source, recorder, ear, sends: !goesOn, held: [],
+			send: headerFirst(ear ? leavingPausesOut(ear, send) : send, Math.ceil(EARLY_MS / pieceMsOf(shape))),
 			readyAt: null, inAPause, leaves: false, over: false, ready: Promise.resolve(), cancel
 		};
 		this.current = capture;

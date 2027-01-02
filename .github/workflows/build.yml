@@ -32,6 +32,7 @@ on:
       - 'frontend/scripts/build.mjs'
       - 'frontend/scripts/on-demand-assets.mjs'
       - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/text-keys.mjs'
       - 'frontend/scripts/ui-size-css.ts'
   workflow_dispatch:
 
@@ -248,6 +249,12 @@ jobs:
         run: |
           hear() { scripts/linux-appimage-media/smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage; }
           hear || { echo "::warning::The AppImage's media check failed once, now again"; hear; }
+
+      - name: Two finished AppImages hear each other in a voice room
+        if: matrix.artifact-platform == 'linux'
+        env:
+          ROUNDS: ${{ github.event_name == 'pull_request' && '6' || '20' }}
+        run: node scripts/desktop-call-smoke.mjs src-tauri/target/release/bundle/appimage/*.AppImage
 
       - name: Upload desktop installers (Linux)
         if: matrix.artifact-platform == 'linux'

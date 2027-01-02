@@ -157,7 +157,7 @@ pub async fn create_account_link(
             }
             // The existing durable record uses postcard, whose decoder cannot read
             // serde_json::Value. Refuse metadata before submitting a durable command:
-            // accepting it would fail projection application and poison replay.
+            // accepting it would save a row that nobody can read again.
             if input.metadata.is_some() {
                 return json_error(
                     StatusCode::BAD_REQUEST,

@@ -110,7 +110,7 @@ pub(super) async fn list_threads(
     threads.retain(|thread| !crate::ai_spaces::is_hidden(cutoff, thread.created_at_micros));
     let replies = ForumProjection::replies_by_thread(&state.wdb.engine().projection_state(), &channel_id, |at| {
         !crate::ai_spaces::is_hidden(cutoff, at)
-    });
+    })?;
     if auth.is_guest {
         let last = threads.iter().filter_map(|thread| replies.get(&thread.thread_id)).map(|replies| replies.last_user_id as i64);
         let authors = threads.iter().map(|thread| thread.author_user_id as i64).chain(last);
@@ -412,7 +412,7 @@ async fn vote_post(
         }
         admit_write(&state, &auth, &channel_id).await?;
         // The same vote again changes nothing, so nothing is written.
-        if forum_votes::vote_of(&state, &existing, auth.user_id as u64).as_deref() == Some(payload.direction.as_str()) {
+        if forum_votes::vote_of(&state, &existing, auth.user_id as u64)?.as_deref() == Some(payload.direction.as_str()) {
             return Ok(Json(forum_votes::view(&state, &auth, existing).await?));
         }
         state

@@ -221,12 +221,12 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
     // would otherwise drop each other's audio/video as "self-echo".
     payload["senderSocket"] = json!(socket.id.to_string());
 
-    // Round 6: cache header envelopes (audio, seq <= 1) for late-joiner
-    // replay — see wabidb_header_cache_remember for the convention. The key
-    // is STREAM-qualified: screen-share audio is a second opus stream from
+    // Round 6: cache header envelopes for late-joiner replay — see
+    // wabidb_header_cache_remember for the convention. The key is
+    // STREAM-qualified: screen-share audio is a second opus stream from
     // the same user and must not evict the mic stream's headers.
     if data.get("kind").and_then(|v| v.as_str()) != Some("video") {
-        if let Some(seq) = data.get("seq").and_then(|v| v.as_u64()) {
+        if let Some(seq) = header_place(&mut payload) {
             let stream = if data.get("source").and_then(|v| v.as_str()) == Some("screen") {
                 "screen"
             } else {

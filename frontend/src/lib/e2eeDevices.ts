@@ -42,6 +42,9 @@ export function lastSeenWords(iso: string | null | undefined, now = Date.now(), 
 	return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** As many keys as one account may have at once (`MAX_DEVICES_PER_USER` on the server). */
+export const MAX_DEVICES = 8;
+
 export const STALE_AFTER_DAYS = 30;
 
 /** Keys other than this device's that have not opened Wabi in `STALE_AFTER_DAYS`. */

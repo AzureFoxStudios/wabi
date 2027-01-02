@@ -5,7 +5,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { socket, currentUser } from '$lib/socket';
-	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
+	import { communityRulesAvailable, communityRulesOpen, communityRulesWait } from '$lib/communityRulesUi';
 	import BaseModal from './BaseModal.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
 	import Notice from './ui/Notice.svelte';
@@ -88,7 +88,7 @@
 </script>
 
 <BaseModal
-	isOpen={$communityRulesOpen && Boolean(rules?.text?.trim() || loading || error)}
+	isOpen={$communityRulesOpen && !$communityRulesWait && Boolean(rules?.text?.trim() || loading || error)}
 	onClose={() => communityRulesOpen.set(false)}
 	size="lg"
 	padded

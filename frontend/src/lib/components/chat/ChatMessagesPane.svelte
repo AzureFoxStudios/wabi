@@ -16,6 +16,7 @@
 	import type { ChannelPaneAnimation } from './types';
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
+	import type { Meeting } from '$lib/meetings/meeting';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
 	import AiSeenLine from './AiSeenLine.svelte';
 
@@ -36,6 +37,7 @@
 	/** Only a project's Discussion has these. */
 	export let projectCards: ProjectCardsState = NO_CARDS;
 	export let projectNews: ProjectNews = NO_NEWS;
+	export let meetings: Meeting[] = [];
 	export let channelPaneAnimation: ChannelPaneAnimation;
 	export let searchBackfillBusy = false;
 	export let currentChannelPersistMessages = false;
@@ -53,6 +55,8 @@
 	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
 	export let channelPaneOutTransition: PaneTransition;
+	/** The room before has faded and is taken out now, with the height it had above this one. */
+	export let onRoomBeforeGoes: () => void = () => {};
 	export let formatTypingUsers: (users: string[]) => string;
 	export let onSearchCurrentQueryInBrowser: () => void;
 	export let onToggleFullHistorySearchBackfill: () => void;
@@ -165,6 +169,7 @@
 		class="messages-pane"
 		in:channelPaneInTransition={channelPaneAnimation}
 		out:channelPaneOutTransition={channelPaneAnimation}
+		on:outroend={onRoomBeforeGoes}
 	>
 		{#if !searchInput}
 			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
@@ -227,6 +232,7 @@
 			{firstUnreadMessageId}
 			projectCards={searchInput ? NO_CARDS : projectCards}
 			projectNews={searchInput ? NO_NEWS : projectNews}
+			meetings={searchInput ? [] : meetings}
 			on:openSettings={onOpenSettings}
 		/>
 

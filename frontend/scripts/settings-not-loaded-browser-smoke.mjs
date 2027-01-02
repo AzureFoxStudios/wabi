@@ -18,10 +18,10 @@ try {
 	const page = await app.tab(await app.device(), owner);
 	const admin = page.locator('.admin-center-stage');
 	const screens = [
-		{ section: 'safety', path: '/server-center/safety', screen: admin.locator('.safety-center'), back: (screen) => screen.locator('article input.name'), shows: 'Fixture rule' },
-		{ section: 'moderation', path: '/server-center/rules', screen: admin.locator('.rules-editor'), back: (screen) => screen.locator('textarea'), shows: 'Be kind to each other.' }
+		{ section: 'safety', path: '/server-center/safety', screen: admin.locator('.safety-center'), back: (screen) => screen.locator('article input.name'), shows: 'Fixture rule', says: 'The fixture is not ready.' },
+		{ section: 'moderation', path: '/server-center/rules', screen: admin.locator('.rules-editor'), back: (screen) => screen.locator('textarea'), shows: 'Be kind to each other.', says: 'The rules didn’t load.' }
 	];
-	for (const { section, path, screen, back, shows } of screens) {
+	for (const { section, path, screen, back, shows, says } of screens) {
 		const before = await stored(path);
 		const writes = [];
 		let reads = 0;
@@ -34,7 +34,7 @@ try {
 		await page.evaluate(async (section) => (await import('/src/lib/adminNavigationState.ts')).openAdminSection(section), section);
 		await screen.waitFor();
 		await screen.evaluate((element) => { if (element instanceof HTMLDetailsElement) element.open = true; });
-		await screen.getByText('The fixture is not ready.').waitFor();
+		await screen.getByText(says).waitFor();
 		await app.picture(screen, `not-loaded-${section}`);
 
 		// What can still be pressed; the choice about admins is stored and read on its own.
@@ -49,6 +49,24 @@ try {
 		console.log(`- ${section}`);
 	}
 
+	// A text somebody wrote by hand stays one until they want a list, and nothing of it goes missing without a word.
+	await store('PUT', '/server-center/rules', { text: 'Hello there.\n\n1) No shouting: not even in capitals\n2) No spoilers', requireAckBeforePosting: false, materialChange: false });
+	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('safety'));
+	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('moderation'));
+	const house = admin.locator('.rules-editor');
+	await house.evaluate((element) => { element.open = true; });
+	await house.getByRole('button', { name: 'Make a list of it' }).click();
+	await house.getByText('This line didn’t look like a rule:').waitFor();
+	await app.picture(house, 'rules-as-a-list');
+	assert.equal(await house.getByRole('button', { name: 'Save rules' }).isEnabled(), false, 'a line nobody decided about is not lost');
+	await house.getByText('Some lines aren’t sorted yet').waitFor();
+	await house.getByRole('button', { name: 'Leave it out' }).click();
+	assert.deepEqual(await house.locator('input.name').evaluateAll((all) => all.map((one) => one.value)), ['No shouting', 'No spoilers']);
+	await house.getByText('Ask everybody again').waitFor();
+	await house.getByRole('button', { name: 'Save rules' }).click();
+	await house.locator('.sc-note').waitFor();
+	assert.equal((await stored('/server-center/rules')).rules.text, '1. **No shouting**  \n   not even in capitals\n2. No spoilers');
+
 	// With the rules on screen, saving works as before.
 	await page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('safety'));
 	const safety = admin.locator('.safety-center');
@@ -60,7 +78,7 @@ try {
 	assert.equal(policy.enabled, false);
 	assert.equal(policy.rules[0].name, 'Fixture rule');
 
-	// Alerts while the app is closed: turning off calls leaves the choice about private messages alone.
+	// Alerts while the app is closed: turning off calls leaves the choices about private messages and meetings alone.
 	await store('POST', '/server-center/rules/ack', { revision: (await stored('/server-center/rules')).rules.revision });
 	await store('PUT', '/push/preferences', { directMessages: false, calls: true });
 	const phone = await app.device();
@@ -78,7 +96,7 @@ try {
 	const settings = await openSettings(alerts, 'Notifications');
 	await settings.getByRole('switch', { name: 'Incoming calls', exact: true }).click();
 	await settings.locator('[role="switch"][aria-labelledby="notif-push-calls-label"][aria-checked="false"]:enabled').waitFor();
-	assert.deepEqual(await stored('/push/preferences'), { directMessages: false, calls: false });
+	assert.deepEqual(await stored('/push/preferences'), { directMessages: false, calls: false, meetings: true });
 	console.log('- alerts while the app is closed');
 
 	// Role reactions on a message: with the roles unread the empty list says nothing, so it cannot be saved.

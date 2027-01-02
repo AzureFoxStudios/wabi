@@ -497,16 +497,8 @@ async fn invalid_saved_policy_and_storage_failures_never_enable_or_report_succes
             StatusCode::BAD_REQUEST
         );
     }
-    // Test-local irreversible stream-key destruction makes real WabiDB writes
-    // fail before acknowledgement; no runtime fault hooks or live data.
-    state
-        .wdb
-        .engine()
-        .key_registry()
-        .lock()
-        .await
-        .destroy_stream("payments")
-        .unwrap();
+    // A closed database can still be read, but nothing is saved any more.
+    state.wdb.engine().close();
     assert_eq!(
         request(&app, "POST", ADMIN_PATH, &owner, Some(policy(true)))
             .await

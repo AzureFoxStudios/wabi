@@ -7,7 +7,7 @@ export const HOST_KNOWN: KnownAnswers = [
 	['Start the community first', 'host_page.problem_stopped'],
 	['The community stopped', 'host_page.problem_stopped'],
 	['Start the community before finding its network address', 'host_page.problem_stopped'],
-	['Authority startup timed out', 'host_page.problem_start'],
+	['Stopped while it was starting', 'host_page.problem_start'],
 	['Authority stopped during startup', 'host_page.problem_start'],
 	['Authority exited before becoming ready', 'host_page.problem_start'],
 	['Authority did not become ready', 'host_page.problem_start'],
@@ -18,6 +18,9 @@ export const HOST_KNOWN: KnownAnswers = [
 	['Owner access required to manage invitations', 'host_page.owner_text'],
 	['This address cannot identify your computer to a guest', 'host_page.problem_own_address']
 ];
+
+/** Somebody pressed Stop while it was starting: that is no problem to tell them about. */
+export const wasStopped = (cause: unknown) => /^(Error: )?Stopped while it was starting/.test(String(cause));
 
 export function hostProblem(cause: unknown): Problem {
 	const problem = plainProblem(cause, 'join_page.problem_unknown', [...HOST_KNOWN, ...KNOWN]);

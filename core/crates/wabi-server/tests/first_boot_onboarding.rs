@@ -541,7 +541,7 @@ async fn legacy_roster_imports_once_and_database_wins_over_stale_sidecar() {
         .wdb
         .engine()
         .projection_state()
-        .get(projection::INDEX, projection::KEY)
+        .get(projection::INDEX, projection::KEY).unwrap()
         .is_some());
     state
         .community_roster
@@ -876,7 +876,7 @@ async fn admin_upload_revocation_commits_before_success_response() {
         .wdb
         .engine()
         .projection_state()
-        .get(projection::INDEX, b"private.bin")
+        .get(projection::INDEX, b"private.bin").unwrap()
         .expect("revocation event applied before API acknowledgement");
     assert_eq!(projection::decode(&event).unwrap().filename, "private.bin");
 }
@@ -1215,19 +1215,14 @@ async fn incomplete_existing_database_is_preserved_without_replacement_key() {
     let config = test_config(dir.path());
     let state = AppState::new(config.clone()).await.unwrap();
     drop(state);
-    let key_path = dir.path().join("wabidb/root_key");
-    let original_key = std::fs::read(&key_path).unwrap();
-    std::fs::remove_file(&key_path).unwrap();
-    assert!(AppState::new(config.clone()).await.is_err());
-    assert!(!key_path.exists());
-    std::fs::write(&key_path, &original_key).unwrap();
-    let manifest = dir.path().join("wabidb/storage-manifest.json");
-    let original_manifest = std::fs::read(&manifest).unwrap();
-    std::fs::remove_file(&manifest).unwrap();
-    assert!(AppState::new(config.clone()).await.is_err());
-    assert!(!manifest.exists());
-    assert_eq!(std::fs::read(&key_path).unwrap(), original_key);
-    std::fs::write(&manifest, original_manifest).unwrap();
+    wait_for_writer_drain(dir.path()).await;
+    for part in ["root_key", "wabi.sqlite3"] {
+        let (path, aside) = (dir.path().join("wabidb").join(part), dir.path().join("aside"));
+        std::fs::rename(&path, &aside).unwrap();
+        assert!(AppState::new(config.clone()).await.is_err(), "started without {part}");
+        assert!(!path.exists(), "made a new {part}");
+        std::fs::rename(&aside, &path).unwrap();
+    }
     writer_drain::app_state(&config).await.unwrap();
 }
 
@@ -1552,7 +1547,7 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
     let key: [u8; 32] = hex::decode(key_hex.trim()).unwrap().try_into().unwrap();
     let inactive = wabidb::engine::WabiDbEngine::open(wabidb::engine::WabiDbConfig::new(
         rejoined_data.join("wabidb"),
-        wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
+        key,
     ))
     .await
     .unwrap();
@@ -1562,7 +1557,7 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
         if let Ok(user) = wabidb::projections::users::decode_record(value) {
             after_move_user |= user.username == "after-move";
         }
-    });
+    }).unwrap();
     assert!(
         after_move_user,
         "the inactive copy lost the new Authority's write"
@@ -2089,13 +2084,16 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
     // Accounts from before the look-alike rule can clash. The name wins.
     {
         use wabidb::projections::users::{decode_record, encode_record};
-        let projections = state.wdb.engine().projection_state();
-        let mut named = decode_record(&projections.get("users", &shared.to_be_bytes()).unwrap()).unwrap();
+        let row = state.wdb.engine().projection_state().get("users", &shared.to_be_bytes()).unwrap().unwrap();
+        let mut named = decode_record(&row).unwrap();
         named.user_id = shared + 1000;
         named.username = "older_a".into();
         named.handle = None;
         named.password_hash = bcrypt::hash("named-password", 4).unwrap();
-        projections.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named), state.wdb.engine().barrier().current());
+        let change = state.wdb.engine().change_tables(move |tables| {
+            tables.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named))
+        });
+        change.await.unwrap();
     }
     for (typed, password, expected) in [
         ("older_a", "password123", StatusCode::UNAUTHORIZED),

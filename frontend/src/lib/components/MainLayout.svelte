@@ -36,6 +36,8 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
+	import { meetingBook } from '$lib/meetings/book';
+	import { meetingNews } from '$lib/meetings/later';
 	import OwnerReminder from '$lib/components/OwnerReminder.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
@@ -112,6 +114,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
 	// activation. Only .svelte components go lazy; utility-module imports
 	// above (stores and navigation) stay static.
+	$: if ($meetingBook.me !== null && $meetingBook.available !== false) meetingNews.bring();
 	let ModelViewportTabCmp: typeof import('./ModelViewportTab.svelte').default | null = null;
 	let ReaderTabCmp: typeof import('./ReaderTab.svelte').default | null = null;
 	let MapWorkspaceCmp: typeof import('./MapWorkspace.svelte').default | null = null;
@@ -160,6 +163,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Connection details (ping, loss, route) from the call's Call options and the Calls page.
 	const callDebugPanelEnabled = import.meta.env.DEV;
 	let showServerSwitcher = false;
+	/** How often the desktop menu asked for "All servers · Join or create" since the list was last closed. */
+	let joinOrCreateAsked = 0;
 	let serverHubWelcome = newlyRegistered;
 	const dispatch = createEventDispatcher<{ logout: void }>();
 	// Root navigation is structural chrome (§8.12): present whenever the phone shell is, never
@@ -510,7 +515,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if ($voiceViewOpen && !VoiceViewCmp) void import('./VoiceView.svelte').then((m) => (VoiceViewCmp = m.default));
 	// If the admin screen cannot be loaded, go back to chat: it replaces the whole layout, so a
 	// loading line that never ends would leave no way out. The app-wide notice says what happened.
-	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => { layoutStore.setCenterPanelView('chat'); return Promise.reject(error); });
+	// Only the latest visit may do that: whoever left and came back is waiting for a newer try.
+	let adminVisit = 0;
+	function loadAdminStage(visit = ++adminVisit): void {
+		void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => {
+			if (visit === adminVisit && $centerPanelView === 'admin') layoutStore.setCenterPanelView('chat');
+			return Promise.reject(error);
+		});
+	}
+	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) loadAdminStage();
 	$: if (isGalleryChannel && !GalleryChannelCmp) void import('./GalleryChannel.svelte').then((m) => (GalleryChannelCmp = m.default));
 	$: if (showSettings && !SettingsCmp) void import('./Settings.svelte').then((m) => (SettingsCmp = m.default));
 	$: if (showCallDebugPanel && !CallDebugPanelCmp) void import('./CallDebugPanel.svelte').then((m) => (CallDebugPanelCmp = m.default));
@@ -612,7 +625,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			if ($centerPanelView === 'admin') return;
 			event.preventDefault();
 			openServerSwitcher();
-			requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.server-switcher-overlay .switcher-close')?.focus());
+			// The list may stand there already: then too the press has to show.
+			joinOrCreateAsked += 1;
 		};
 		window.addEventListener('wabi:open-settings', openDesktopSettings);
 		window.addEventListener('wabi:open-server-switcher', openDesktopServers);
@@ -926,7 +940,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function openServerHub(): void {
 		dockCallForNavigation();
-		showServerSwitcher = false;
+		closeServerSwitcher();
 		serverHubWelcome = false;
 		activeView = 'server';
 	}
@@ -1030,6 +1044,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function closeServerSwitcher(): void {
 		showServerSwitcher = false;
+		joinOrCreateAsked = 0;
 	}
 
 	onMount(() => {
@@ -1509,7 +1524,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{#if AdminCenterStageCmp}
 		<svelte:component this={AdminCenterStageCmp} />
 	{:else}
-		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
+		<!-- It stands in place of everything else, and on a weak line it takes its time: there is a way back. -->
+		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span>
+			<button type="button" class="w-btn way-back" on:click={() => layoutStore.setCenterPanelView('chat')}>{$_('common.cancel')}</button></div>
 	{/if}
 {:else}
 {#if mobileNavShown}
@@ -1622,13 +1639,18 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{/if}
 
 	{#if showServerSwitcher}
+		{#if joinOrCreateAsked && !$layoutStore.isMobile}
+			<!-- Pointer-only affordance: Escape and the list's own close button cover the keyboard. -->
+			<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+			<div class="server-switcher-scrim" on:click={closeServerSwitcher}></div>
+		{/if}
 		<div
 			class="server-switcher-overlay"
 			class:mobile={$layoutStore.isMobile}
 			class:dock-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
 			style:width={!$layoutStore.isMobile ? `${desktopServerRailOffset + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
 		>
-			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={$layoutStore.navDock} on:close={closeServerSwitcher} />
+			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={$layoutStore.navDock} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
 		</div>
 	{/if}
 
@@ -1862,6 +1884,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
+	{#if $meetingNews}<svelte:component this={$meetingNews} />{/if}
 	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
@@ -1940,8 +1963,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			requestedPasswordChangeRequest={requestedSettingsPasswordChangeRequest}
 			on:logout
 		/>
-	{:else}
-		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
 {/if}
 
@@ -1959,6 +1980,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		color: var(--w-faint);
 		font: var(--w-t-small);
 	}
+
+	.way-back { margin: calc(env(safe-area-inset-top, 0px) + 16px) 16px; }
 
 	.center-dm-layout {
 		display: flex;
