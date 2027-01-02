@@ -13,6 +13,7 @@ import { E2eeUnansweredError } from './e2eeSendFailure';
 import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/src';
 
 import { E2EE_MESSAGE_PREFIX, forgetE2eeRead, markE2eeObserved, rememberE2eeRead, sealedFields } from './e2eeEnvelope';
+import { sayPlaceOnce } from './e2eePlaces';
 import { describeDevice } from './e2eeDevices';
 import { autoUpdateKeysChosen } from './dm/dmSendPreferences';
 export { E2EE_MESSAGE_PREFIX };
@@ -210,6 +211,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 	const request = async (): Promise<Response> => {
 		const token = getAuthToken(r.server) || getAuthToken();
 		if (!token) throw new Error('Your session expired. Sign in again before using E2EE.');
+		if (decodeJwtUserId(token) !== r.userId) throw new Error('This request is from somebody else.');
 		return fetch(`${r.server}${path}`, {
 			// Safari before 16 has no such clock. There a request waits for as long as it takes.
 			signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
@@ -331,10 +333,17 @@ async function postDevice(identity: LocalIdentity): Promise<Response> {
 	});
 }
 
+/** The window may have moved on to another account while an answer was on its way. Nothing of the first one is written or sent for the second. */
+function stillAt(account: string): void {
+	if (e2eeClientRealmKey() !== account) throw new Error('This answer is for somebody else.');
+}
+
 async function registerCurrentDevice(): Promise<LocalIdentity> {
-	const account = e2eeClientRealmKey(); // the window may have moved on to another one when the answer is in
+	const account = e2eeClientRealmKey();
 	let identity = await loadLocalIdentity();
+	stillAt(account);
 	let response = await postDevice(identity);
+	stillAt(account);
 	if (response.status === 409) {
 		// The server will not take this identity back: it was removed from the account (from the
 		// device list, on this or another device), or its id is held with other keys. It never
@@ -342,15 +351,18 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 		// Room keys already cached here stay; new ones arrive at the next key update.
 		const previous = JSON.parse(safeLocalGet(deviceStorageKey()) || 'null') as StoredDeviceIdentity | null;
 		const fresh = await createIdentity();
+		stillAt(account);
 		if (previous?.label) fresh.label = previous.label;
 		safeLocalSet(deviceStorageKey(), JSON.stringify(fresh));
 		identity = await loadLocalIdentity();
+		stillAt(account);
 		response = await postDevice(identity);
 	}
 	const device = (await responseJson(response))?.device;
 	// New here: whoever takes one of the last places hears it. An older device was seen later than it was added.
 	if (device?.createdAt && device.createdAt === device.lastSeenAt) {
-		void import('./e2eePlaces').then(({ sayPlaceOnce }) => sayPlaceOnce(identity.deviceId, account)).catch(() => {});
+		// Not fetched when it is needed: it would bring the app's own file along while somebody signs in, and a start that loses that one never opens.
+		void sayPlaceOnce(identity.deviceId, account, { realm: e2eeClientRealmKey, devices: listMyE2eeDevices }).catch(() => {});
 	}
 	return identity;
 }
@@ -830,6 +842,7 @@ function normalizeMessageUserId(value: string | undefined): number {
 }
 
 async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoomStatus): Promise<Uint8Array> {
+	const account = e2eeClientRealmKey();
 	const cached = await cachedRoomKey(channelId, epoch);
 	if (cached) return cached;
 	const room = status ?? await getE2eeRoomStatus(channelId);
@@ -859,6 +872,7 @@ async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoo
 	);
 	const keyBytes = new Uint8Array(clear);
 	if (keyBytes.length !== 32) throw new Error('Invalid E2EE room key length.');
+	stillAt(account);
 	await cacheRoomKey(channelId, epoch, keyBytes);
 	return keyBytes;
 }
@@ -876,6 +890,7 @@ async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epo
 }
 
 async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
 	const identity = await ensureE2eeDeviceRegistered();
 	const status = await askHowItIs(channelId, false, true);
 	if (status.enabled && !rekey && !status.needsRekey) return status;
@@ -886,6 +901,7 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
 	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
 	const endpoint = rekey ? 'rekey' : 'enable';
+	stillAt(account);
 	// From here on only the server knows whether the conversation is still readable: the answer can get lost.
 	if (!status.enabled) forgetReadable(channelId);
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/${endpoint}`, {
@@ -899,7 +915,9 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 			...(rekey ? {} : { withoutAiAccountUserIds: withoutAiAccounts }),
 		})
 	}));
+	stillAt(account);
 	await cacheRoomKey(channelId, epoch, roomKey);
+	stillAt(account);
 	// It is on. That stays known here, whatever becomes of the last question, or of one from before.
 	newest.set(roomStatusStorageKey(channelId), ++questions);
 	cacheRoomStatus(channelId, {

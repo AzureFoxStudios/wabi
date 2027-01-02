@@ -16,7 +16,7 @@
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
-	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, keyIsNewHere, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, deviceHasKey, e2eeStatusRevision, ensureE2eeStatus, keyIsNewHere, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { inFewWords, type FewWords } from '$lib/inFewWords';
@@ -46,8 +46,10 @@
 	let canSend = $derived(!dmSendGate(policy) && !(policy?.enabled && (whyNoKeyHere($e2eeStatusRevision) || keyIsNewHere(id, $e2eeStatusRevision))));
 	let channelType = $derived($channels.find((channel) => channel.id === id)?.type || 'dm');
 	// Asked again each time this opens, so a conversation that became ready is not held.
+	// A device that was refused a key may hear it here first.
+	onMount(() => { if (policy?.enabled) void deviceHasKey().catch((error) => console.warn('[tray] no answer about the key yet', error)); });
 	onMount(() => { if (policy) void refreshE2eeStatus(id).catch((error) => console.warn('[tray] conversation status unavailable', error)); });
-	$effect(() => { if (!policy) ensureE2eeStatus(id); });
+	$effect(() => { if (!policy || keyIsNewHere(id, $e2eeStatusRevision)) ensureE2eeStatus(id); });
 
 	const draft = composerDrafts.open(id, captureGroupAccess(id), 'tray');
 	let text = $state(draft.initial?.text ?? '');

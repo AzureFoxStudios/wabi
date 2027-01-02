@@ -21,9 +21,12 @@ import { writable } from 'svelte/store';
 const statusCache = new Map<string, E2eeRoomStatus>();
 /** Why this device gets no key, by account: it has as many devices as it may, or this browser keeps none. */
 const refusals = new Map<string, unknown>();
-/** By account whose device was refused a key and has one now: the rooms looked at since. What was known before says nothing about this key. */
-const lookedSinceKey = new Map<string, Set<string>>();
-const looked = (): Set<string> | undefined => lookedSinceKey.get(cacheKey('') ?? '');
+/**
+ * By account whose device was refused a key and has one now: the rooms looked at since. What was known before says nothing
+ * about this key. Null: it asked again and heard nothing yet, so no room counts.
+ */
+const lookedSinceKey = new Map<string, Set<string> | null>();
+const looked = (): Set<string> | null | undefined => lookedSinceKey.get(cacheKey('') ?? '');
 
 /**
  * Bumps whenever the cache above changes, so components that gate on a room's status
@@ -137,10 +140,12 @@ export function ensureE2eeStatus(channelId: string): void {
 	const run = (): void => {
 		state.timer = null;
 		state.inFlight = true;
+		const since = looked();
 		refreshE2eeStatus(channelId)
 			.then(() => {
-				freshStatus.add(key);
 				statusRequests.delete(key);
+				if (looked() === since) freshStatus.add(key);
+				else { freshStatus.delete(key); ensureE2eeStatus(channelId); } // the key came while this was on its way
 			})
 			.catch(() => {
 				state.inFlight = false;
@@ -172,11 +177,11 @@ export function whyNoKeyHere(_revision?: number): unknown {
 /** This device just got the key it was refused, and nobody has asked since how this room stands: an encrypted one stays shut until then. */
 export function keyIsNewHere(channelId: string, _revision?: number): boolean {
 	const since = looked(), key = cacheKey(channelId);
-	return Boolean(since && key && !since.has(key));
+	return since === null || Boolean(since && key && !since.has(key));
 }
 
 /** Asks for this device's key. False where it gets none; a line that dropped throws, and what was known stays. */
-async function deviceHasKey(): Promise<boolean> {
+export async function deviceHasKey(): Promise<boolean> {
 	const key = cacheKey('');
 	let refusal: unknown = null;
 	try { await ensureE2eeDeviceRegistered(); }
@@ -185,17 +190,28 @@ async function deviceHasKey(): Promise<boolean> {
 		console.warn('[E2EE] This device gets no key:', error);
 		refusal = error;
 	}
-	if (key && Boolean(refusal) !== refusals.has(key)) {
+	const before = key ? refusals.get(key) : undefined;
+	if (key && (refusal ? String(before) !== String(refusal) : before || lookedSinceKey.get(key) === null)) {
 		if (refusal) { refusals.set(key, refusal); lookedSinceKey.delete(key); }
-		else { refusals.delete(key); lookedSinceKey.set(key, new Set()); }
+		else { refusals.delete(key); lookedSinceKey.set(key, new Set()); freshStatus.clear(); }
 		e2eeStatusRevision.update((value) => value + 1);
 	}
 	return !refusal;
 }
 
-/** One of the account's devices was removed: where this one was refused a key, it asks again. */
-export async function askForKeyAgain(): Promise<void> {
-	if (whyNoKeyHere()) await deviceHasKey();
+/** One of the account's devices was removed: where this one was refused a key, or is `missing` in the list, it asks again. */
+export async function askForKeyAgain(missing = false): Promise<void> {
+	if (!missing && !whyNoKeyHere()) return;
+	const key = cacheKey('');
+	try { await deviceHasKey(); }
+	catch (error) {
+		// There is a place now, so the refusal says nothing any more. The views stay shut and ask again by themselves.
+		if (key && refusals.delete(key)) {
+			lookedSinceKey.set(key, null);
+			e2eeStatusRevision.update((value) => value + 1);
+		}
+		throw error;
+	}
 }
 
 /** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */

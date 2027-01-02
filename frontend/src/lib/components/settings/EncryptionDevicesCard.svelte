@@ -35,11 +35,11 @@
 	async function refresh() {
 		const run = ++sequence;
 		phase = 'loading';
-		failure = '';
 		try {
 			const next = await listMyE2eeDevices();
 			if (run !== sequence) return;
 			devices = next;
+			confirmId = ''; // it was asked about the list from before
 			phase = 'ready';
 		} catch (error) {
 			if (run !== sequence) return;
@@ -49,7 +49,7 @@
 	}
 
 	$effect(() => {
-		if (scope !== $activeServerUrl) { scope = $activeServerUrl; confirmId = ''; editing = false; notice = ''; void refresh(); }
+		if (scope !== $activeServerUrl) { scope = $activeServerUrl; confirmId = ''; editing = false; notice = ''; failure = ''; void refresh(); }
 	});
 	onMount(() => () => { sequence++; });
 
@@ -72,10 +72,10 @@
 				? $_('device_keys.removed_some', { values: { done: removed, count: targets.length } })
 				: $_('device_keys.remove_failed');
 		} finally {
-			busyId = '';
 			confirmId = '';
-			if (removed) await askForKeyAgain().catch((error) => console.warn('[e2ee] no key yet:', error));
+			if (removed) await askForKeyAgain(others.length === devices.length).catch((error) => console.warn('[e2ee] no key yet:', error));
 			await refresh();
+			busyId = '';
 		}
 	}
 

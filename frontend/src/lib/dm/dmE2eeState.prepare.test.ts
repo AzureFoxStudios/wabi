@@ -25,7 +25,7 @@ mock.module('$lib/e2ee', () => ({
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, ensureE2eeStatus, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 const { dmEncryptionError } = await import('./dmConversationCopy');
 
 let heard: Array<E2eeRoomStatus | null> = [];
@@ -155,6 +155,43 @@ test('after a refusal a room stays shut until its status was asked for with the 
 	expect([keyIsNewHere('dm-1'), keyIsNewHere('dm-2')]).toEqual([false, true]);
 	clearE2eeCache();
 	expect(keyIsNewHere('dm-2')).toBe(false);
+});
+
+test('the line drops while it asks for the key again: shut, and the next look asks once more', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	device = async () => { throw new TypeError('Failed to fetch'); };
+	await expect(askForKeyAgain()).rejects.toThrow('fetch');
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1')]).toEqual([null, true]);
+	// A status alone opens nothing: the key is not there yet.
+	answers = [encrypted];
+	await refreshE2eeStatus('dm-1');
+	expect(keyIsNewHere('dm-1')).toBe(true);
+	device = async () => {};
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1')]).toEqual([null, false]);
+});
+
+test('the small chat hears it too: whoever only asks for the status gets a new one once the key is there', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	device = async () => {};
+	await askForKeyAgain();
+	answers = [encrypted];
+	ensureE2eeStatus('dm-1');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	expect(keyIsNewHere('dm-1')).toBe(false);
+});
+
+test('a device that is missing in the list asks also where nobody heard of a refusal', async () => {
+	let asked = 0;
+	device = async () => { asked += 1; };
+	await askForKeyAgain();
+	await askForKeyAgain(true);
+	expect(asked).toBe(1);
 });
 
 test('looked at again by itself: what nobody knows yet, and what still waits for somebody', () => {
