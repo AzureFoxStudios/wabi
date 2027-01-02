@@ -4368,6 +4368,14 @@
     "reconnecting": "Reconnecting your folder…",
     "disconnect": "Disconnect",
     "confirm_disconnect_title": "Stop using this folder for {project}?",
+    "elsewhere_title": "Is {here} the same server as {at}?",
+    "elsewhere_body": "{folder} is linked to {project} at {at}. If the server just has a new address, you can go on with the folder here.",
+    "elsewhere_same": "{same} of the {known} files this folder knows from {at} are here too, in the same version. Wabi can't check more than that, so only say yes if you know the server moved.",
+    "elsewhere_unknown": "This folder doesn't know any files from {at} yet, so Wabi can't check whether it is the same server. Only say yes if you know it is.",
+    "elsewhere_yes": "Yes, go on with this folder",
+    "elsewhere_no": "No, leave it alone",
+    "elsewhere_note": "With yes, everything you changed and ticked stays, and nothing is sent. With no, the folder stays as it is.",
+    "elsewhere_other": "{folder} is linked to a project at {at}, and {here} doesn't have the files it knows from there. Wabi left the folder as it is, with everything you changed in it. If it should be the same project, ask whoever runs the server before you start with an empty folder.",
     "confirm_disconnect_body": "{folder} stays exactly as it is. Wabi stops watching it and won't reconnect it next time."
   },
   "shared_notes": {

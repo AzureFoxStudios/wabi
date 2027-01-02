@@ -4368,6 +4368,14 @@
     "reconnecting": "Reconectando su carpeta…",
     "disconnect": "Desconectar",
     "confirm_disconnect_title": "¿Dejar de usar esta carpeta para {project}?",
+    "elsewhere_title": "¿Es {here} el mismo servidor que {at}?",
+    "elsewhere_body": "{folder} está vinculada a {project} en {at}. Si el servidor simplemente tiene una dirección nueva, puede seguir con la carpeta aquí.",
+    "elsewhere_same": "{same} de los {known} archivos que esta carpeta conoce de {at} también están aquí, en la misma versión. Wabi no puede comprobar más, así que diga que sí solo si sabe que el servidor cambió de dirección.",
+    "elsewhere_unknown": "Esta carpeta todavía no conoce ningún archivo de {at}, así que Wabi no puede comprobar si es el mismo servidor. Diga que sí solo si lo sabe.",
+    "elsewhere_yes": "Sí, seguir con esta carpeta",
+    "elsewhere_no": "No, dejarla como está",
+    "elsewhere_note": "Con «Sí» se conserva todo lo que cambió y marcó, y no se envía nada. Con «No» la carpeta queda como está.",
+    "elsewhere_other": "{folder} está vinculada a un proyecto en {at}, y {here} no tiene los archivos que la carpeta conoce de allí. Wabi dejó la carpeta como está, con todo lo que usted cambió en ella. Si debería ser el mismo proyecto, pregunte a quien administra el servidor antes de empezar con una carpeta vacía.",
     "confirm_disconnect_body": "{folder} queda exactamente como está. Wabi deja de vigilarla y no la reconectará la próxima vez."
   },
   "shared_notes": {
