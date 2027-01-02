@@ -83,8 +83,9 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 		addMessages('es', es as never);
 		locale.set('es');
 		try {
-			const rows = [status({ pendingDefault: true, missingUserIds: [2] }), status({ enabled: true, needsRekey: true }), status({ serverReadableSelected: true }), null].map((room) => dmSendGate(room, 'Mia'));
-			expect(rows.map((row) => row?.title)).toEqual(['Cifrado pendiente', 'Hay que actualizar las claves de cifrado', 'Legible por el servidor', 'Comprobando la privacidad…']);
+			const again = (startsAgain: E2eeRoomStatus['startsAgain']) => status({ enabled: true, needsRekey: true, startsAgain });
+			const rows = [status({ pendingDefault: true, missingUserIds: [2] }), status({ enabled: true, needsRekey: true }), again('itself'), again('asked'), status({ serverReadableSelected: true }), null].map((room) => dmSendGate(room, 'Mia'));
+			expect(rows.map((row) => row?.title)).toEqual(['Cifrado pendiente', 'Hay que actualizar las claves de cifrado', es.dmconv.again_title, es.dmconv.again_title, 'Legible por el servidor', 'Comprobando la privacidad…']);
 			expect(JSON.stringify(rows)).not.toMatch(/\b(the|devices?|Waiting|Check|Send|encryption)\b/);
 		} finally { locale.set('en'); }
 	});
@@ -100,6 +101,24 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 	test('an encrypted room with changed membership asks for a key update; an unencrypted one keeps checking', () => {
 		expect(dmSendGate(status({ enabled: true, needsRekey: true }))?.kind).toBe('rekey');
 		expect(dmSendGate(status({ enabled: false, needsRekey: true }))?.kind).toBe('checking');
+	});
+
+	test('keys that wait for somebody say for whom, and only offer to look again', () => {
+		const waits = dmSendGate(status({ enabled: true, needsRekey: true, missingUserIds: [2] }), 'Theo');
+		expect(waits).toMatchObject({ kind: 'rekey', title: 'Encryption keys need an update', detail: 'Waiting for Theo.' });
+		expect(waits?.actions.map((action) => action.id)).toEqual(['check']);
+	});
+
+	test('a conversation that the server has forgotten says so, and that nothing is sent until encryption starts again', () => {
+		const again = (over: Partial<E2eeRoomStatus>) => dmSendGate(status({ enabled: true, needsRekey: true, ...over }), 'Theo');
+		const itself = again({ startsAgain: 'itself' });
+		expect(itself).toMatchObject({ kind: 'rekey', title: 'Encryption has to start again', detail: 'Newly added devices may not open earlier encrypted messages.' });
+		expect(itself?.text).toStartWith('The server lost the encryption of this conversation');
+		expect(itself?.actions.map((action) => action.id)).toEqual(['rekey']);
+		expect(again({ startsAgain: 'itself', missingUserIds: [2] })).toMatchObject({ title: itself!.title, detail: 'Waiting for Theo.', actions: [{ id: 'check' }] });
+		const asked = again({ startsAgain: 'asked' });
+		expect(asked).toMatchObject({ kind: 'rekey', title: itself!.title, actions: [{ id: 'rekey' }] });
+		expect(asked?.text).toStartWith('On the server this conversation is server-readable now. This device still encrypts it');
 	});
 
 	test('a paused-row button follows its own request: a failed check re-enables "Check again"', () => {
@@ -154,7 +173,9 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 			dmSendGate(null),
 			dmSendGate(status({ pendingDefault: true, missingUserIds: [1] }), 'Ana'),
 			dmSendGate(status({ serverReadableSelected: true })),
-			dmSendGate(status({ enabled: true, needsRekey: true }))
+			dmSendGate(status({ enabled: true, needsRekey: true })),
+			dmSendGate(status({ enabled: true, needsRekey: true, startsAgain: 'itself' })),
+			dmSendGate(status({ enabled: true, needsRekey: true, startsAgain: 'asked', missingUserIds: [1] }), 'Ana')
 		];
 		for (const gate of gates) {
 			const words = [gate?.title, gate?.text, gate?.detail, ...(gate?.actions ?? []).flatMap((a) => [a.label, a.busyLabel])].join(' ');

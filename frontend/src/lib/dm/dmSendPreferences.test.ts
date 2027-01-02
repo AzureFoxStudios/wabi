@@ -19,6 +19,15 @@ test('an encrypted conversation only ever gets a key update, never a step toward
 	expect(automaticGateAction({ ...base, enabled: true, pendingDefault: true, serverReadableSelected: true }, both)).toBeNull();
 });
 
+test('a conversation that the server has forgotten starts again by itself, unless somebody chose server-readable there since', () => {
+	const again = { ...base, enabled: true, needsRekey: true, startsAgain: 'itself' as const };
+	expect(automaticGateAction(again, both)).toBe('rekey');
+	expect(automaticGateAction(again, neither)).toBeNull();
+	expect(automaticGateAction({ ...again, startsAgain: 'asked' }, both)).toBeNull();
+	// A key update that was tried there before does not count as this one.
+	expect(automaticGateKey('dm-1', 'rekey', again)).not.toBe(automaticGateKey('dm-1', 'rekey', { ...again, startsAgain: undefined }));
+});
+
 test('without https this device has no key to update with, and what the person chose for new chats still holds', () => {
 	const { crypto } = globalThis;
 	const put = (value: unknown) => Object.defineProperty(globalThis, 'crypto', { configurable: true, writable: true, value });

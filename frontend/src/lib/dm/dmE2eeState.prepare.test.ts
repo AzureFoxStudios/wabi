@@ -8,6 +8,7 @@ let who = 1;
 let answers: Array<E2eeRoomStatus | Error> = [];
 let turnOn: (how: { byItself?: boolean }) => Promise<E2eeRoomStatus> = async () => encrypted;
 let device: () => Promise<void> = async () => {};
+let rekeyed: unknown[][] = [];
 /** What the real one writes down of every answer, for the next start. */
 let stored: E2eeRoomStatus | null = null;
 
@@ -22,11 +23,11 @@ mock.module('$lib/e2ee', () => ({
 		return stored = answer;
 	},
 	enableE2eeRoom: (_channel: string, _ai: number[], how: { byItself?: boolean }) => turnOn(how),
-	rekeyE2eeRoom: async () => encrypted,
+	rekeyE2eeRoom: async (...how: unknown[]) => { rekeyed.push(how); return encrypted; },
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, ensureE2eeStatus, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, ensureE2eeStatus, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, rekeyE2ee, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 const { dmEncryptionError } = await import('./dmConversationCopy');
 
 let heard: Array<E2eeRoomStatus | null> = [];
@@ -99,6 +100,19 @@ test('when the server says that it is on, an older "readable" counts no longer, 
 	await prepareNewConversationEncryption('dm-1');
 	encryptionIsOn('dm-1');
 	expect(cachedE2eeStatus('dm-1')).toEqual(encrypted);
+	// Somebody made the new keys that it waited for. What is written down for the next start has none of that.
+	answers = [{ ...encrypted, needsRekey: true, startsAgain: 'itself' }];
+	await refreshE2eeStatus('dm-1');
+	stored = encrypted;
+	encryptionIsOn('dm-1');
+	expect(cachedE2eeStatus('dm-1')).toEqual(encrypted);
+});
+
+test('new keys: the button accepts the devices that are shown, and what nobody pressed says so', async () => {
+	rekeyed = [];
+	expect(await rekeyE2ee('dm-1')).toEqual(encrypted);
+	await rekeyE2ee('dm-1', true);
+	expect(rekeyed).toEqual([['dm-1', true, false], ['dm-1', true, true]]);
 });
 
 test('a device that gets no key: what needs none is open, the rest says why, and a dropped line changes neither', async () => {
@@ -223,6 +237,10 @@ test('looked at again by itself: what nobody knows yet, and what still waits for
 	const chosen = { ...readable, serverReadableSelected: true };
 	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, null))).toEqual([true, true, false, false]);
 	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, new Error('no key')))).toEqual([true, false, false, false]);
+	// New keys: with everybody there this device makes them, or a person does.
+	const needs = { ...encrypted, needsRekey: true };
+	expect([needs, { ...needs, missingUserIds: [7] }].map((status) => worthAnotherLook(status, null))).toEqual([false, true]);
+	expect(worthAnotherLook({ ...needs, missingUserIds: [7] }, new Error('no key'))).toBe(false);
 });
 
 test('the longer nothing changes, the more seldom a view looks, until something happens', () => {

@@ -1,0 +1,359 @@
+/**
+ * A server can lose what it knew about an encrypted conversation, or be put back to an earlier day. Played through with
+ * real keys, several devices, and a made-up server that goes by the rules of the real one (wabi-server, api/e2ee.rs).
+ */
+import { afterAll, beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
+import type { Message } from '$lib/socket-types';
+
+const CHANNEL = 'dm-user-2-user-3';
+const ANNA = 2;
+const BEN = 3;
+const AN_AI = 9;
+
+type Device = { userId: number; deviceId: string; label: string; encryptionPublicKey: string; signingPublicKey: string; createdAt: string; lastSeenAt: string; revokedAt: null };
+type SealedKey = { recipientUserId: number; recipientDeviceId: string };
+type Known = { devices: Device[]; room: { epoch: number; keys: SealedKey[] } | null; chose: 'pending' | 'readable' | null };
+/** What the server knows, and what is the same in a whole test. */
+let server: Known;
+let ais: number[] = [];
+let freeEpochs = true;
+/** What gets in the way of a request, if anything. */
+let between: (path: string) => unknown = () => null;
+/** Every change somebody asked for, and every word that went out. */
+let changes: string[] = [];
+let wentOut = '';
+
+const pairs = (list: Array<[number, string]>): string => list.map(String).sort().join(' ');
+const listed = () => pairs(server.devices.map(({ userId, deviceId }) => [userId, deviceId]));
+const served = (keys: SealedKey[]) => pairs(keys.map(({ recipientUserId, recipientDeviceId }) => [recipientUserId, recipientDeviceId]));
+const waitedFor = () => [ANNA, BEN].filter((id) => !server.devices.some(({ userId }) => userId === id));
+
+function statusFor(user: number) {
+	const { room, chose, devices } = server;
+	return {
+		enabled: Boolean(room), pendingDefault: !room && chose === 'pending', serverReadableSelected: !room && chose === 'readable', serverReadableAllowedByMe: false,
+		epoch: room?.epoch ?? 0, ...(freeEpochs ? { freeEpochs } : {}), membershipRevision: 'r1', currentMembershipRevision: 'r1',
+		needsRekey: Boolean(room && served(room.keys) !== listed()), devices, missingUserIds: [...waitedFor(), ...(room ? [] : ais)], aiAccountUserIds: ais,
+		keyEnvelopes: room?.keys.filter(({ recipientUserId }) => recipientUserId === user) ?? [], downgradeAllowed: false
+	};
+}
+
+/** `set_room` */
+function setRoom(input: { epoch: number; basedOnEpoch?: number; envelopes: SealedKey[]; withoutAiAccountUserIds?: number[] }, rekey: boolean): Response {
+	const refused = (status: number, error: string) => Response.json({ error }, { status });
+	if (waitedFor().length || (!rekey && String(input.withoutAiAccountUserIds ?? []) !== String(ais))) return refused(409, 'Every participant needs an E2EE device');
+	if (served(input.envelopes) !== listed()) return refused(409, 'Room keys must be wrapped to every active participant device');
+	if (Boolean(server.room) !== rekey) return refused(409, rekey ? 'E2EE is not enabled for this conversation yet' : 'This conversation is already E2EE');
+	const last = server.room?.epoch ?? 0;
+	if ((input.basedOnEpoch ?? input.epoch - 1) !== last) return refused(409, `The last E2EE epoch here is ${last}`);
+	if (input.epoch <= last || input.epoch - last > 0xffffffff) return refused(400, 'The next E2EE epoch must be higher');
+	server.room = { epoch: input.epoch, keys: input.envelopes };
+	return Response.json({});
+}
+
+let store = new Map<string, string>();
+Object.assign(globalThis, { localStorage: {
+	getItem: (key: string) => store.get(key) ?? null,
+	setItem: (key: string, value: string) => { store.set(key, value); },
+	removeItem: (key: string) => { store.delete(key); }
+} });
+let person = ANNA;
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+	const path = new URL(url).pathname.replace(`/api/e2ee/channels/${CHANNEL}`, '').replace('/api/e2ee', '');
+	const user = person;
+	const way = await between(path || 'status');
+	if (way instanceof Response) return way;
+	const body = init?.body ? JSON.parse(String(init.body)) : null;
+	wentOut += init?.body ?? '';
+	if (path === '/devices') {
+		if (!server.devices.some(({ deviceId }) => deviceId === body.deviceId)) server.devices.push({ ...body, userId: user, createdAt: '', lastSeenAt: '', revokedAt: null });
+		return Response.json({});
+	}
+	if (!path) return Response.json(statusFor(user));
+	changes.push(path.slice(1));
+	return setRoom(body, path === '/rekey');
+}) as typeof fetch;
+
+const token = (sub: number) => `e30.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.sig`;
+mock.module('$app/environment', () => ({ browser: true }));
+mock.module('$lib/authSession', () => ({ keyOfAccount: () => null, onAuthSessionCleared: () => () => {}, getAuthToken: () => token(person) }));
+mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
+mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
+const { connected, socket } = await import('./socketConnectionState');
+const { noteKnowsRepeats } = await import('./messageDelivery');
+const { setDmAutoUpdateKeys } = await import('./dm/dmSendPreferences');
+/** A new connection, and the account is signed in over it. */
+function newLine(): void { const sock = {}; noteKnowsRepeats(sock, undefined); socket.set(sock as never); connected.set(true); }
+
+/** A browser or app of somebody: what it keeps, and the Wabi that is open in it. */
+type Browser = { user: number; store: Map<string, string>; wabi: typeof import('./e2ee') };
+let starts = 0;
+const open = async (user: number, kept = new Map<string, string>()): Promise<Browser> => ({ user, store: kept, wabi: await import(`./e2ee?start=${++starts}`) });
+/** One after the other: only one of them does something at a time. */
+function at(browser: Browser): Browser['wabi'] { store = browser.store; person = browser.user; return browser.wabi; }
+
+let clock = 0;
+function later(seconds = 60): void { setSystemTime(new Date(clock += seconds * 1000)); }
+afterAll(() => { setSystemTime(); });
+beforeEach(() => {
+	clock = Date.UTC(2027, 0, 2, 12);
+	later(0);
+	server = { devices: [], room: null, chose: null };
+	[ais, freeEpochs, between, changes, wentOut] = [[], true, () => null, [], ''];
+	setDmAutoUpdateKeys(true);
+	newLine();
+});
+
+const signsIn = (browser: Browser) => at(browser).ensureE2eeDeviceRegistered();
+async function writes(browser: Browser, words: string): Promise<Message> {
+	const sealed = await at(browser).encryptMessageForChannel(CHANNEL, words, 'text');
+	if (!sealed) throw new Error(`"${words}" would have gone out readable.`);
+	wentOut += sealed.wireText;
+	expect(wentOut).not.toContain(words);
+	// `validate_outbound_message`
+	const { epoch, senderDeviceId } = JSON.parse(sealed.wireText.slice(at(browser).E2EE_MESSAGE_PREFIX.length));
+	if (epoch !== server.room?.epoch || served(server.room!.keys) !== listed() || !server.devices.some(({ deviceId }) => deviceId === senderDeviceId)) throw new Error('The server refused it.');
+	return { id: words, text: sealed.wireText, userId: `user-${browser.user}`, user: 'x', timestamp: 0 } as unknown as Message;
+}
+const reads = async (browser: Browser, message: Message): Promise<string | undefined> => (await at(browser).prepareIncomingE2eeMessage(CHANNEL, message)).text;
+async function everybodyReads(browsers: Browser[], messages: Message[]): Promise<void> {
+	for (const browser of browsers) for (const message of messages) expect([browser.user, await reads(browser, message)]).toEqual([browser.user, String(message.id)]);
+}
+
+/** Anna and Ben have been writing for a while. */
+async function anEncryptedChat() {
+	const [anna, ben] = [await open(ANNA), await open(BEN)];
+	await signsIn(anna);
+	await signsIn(ben);
+	await at(anna).enableE2eeRoom(CHANNEL, ais);
+	const before = await writes(anna, 'from before');
+	await everybodyReads([anna, ben], [before]);
+	later();
+	changes = [];
+	return { anna, ben, before };
+}
+function forgets(chose: Known['chose'] = null): void { server = { devices: [], room: null, chose }; later(); }
+
+for (const chose of [null, 'pending'] as const) {
+	test(`the server has forgotten the chat (${chose ?? 'not encrypted'}): it goes on by itself once everybody is there again, and the old messages stay open`, async () => {
+		const { anna, ben, before } = await anEncryptedChat();
+		const old = server.room!.epoch;
+		forgets(chose);
+		await expect(writes(anna, 'too early')).rejects.toThrow('Every participant must open');
+		await signsIn(ben);
+		const after = await writes(anna, 'from afterwards');
+		const answer = await writes(ben, 'an answer');
+		expect(changes).toEqual(['enable']);
+		expect(server.room!.epoch).toBeGreaterThan(old);
+		await everybodyReads([anna, ben, await open(ANNA, anna.store), await open(BEN, ben.store)], [before, after, answer]);
+		expect([...anna.store.values(), ...ben.store.values()].join()).not.toContain('startsAgain');
+	});
+}
+
+test('somebody has chosen server-readable since: nothing starts for a message or a file, and the button does it', async () => {
+	const { anna, ben, before } = await anEncryptedChat();
+	forgets('readable');
+	await signsIn(ben);
+	const file = new File(['words'], 'x.txt');
+	await expect(writes(anna, 'not yet')).rejects.toThrow('when the conversation is opened');
+	await expect(at(anna).encryptAttachmentForChannel(CHANNEL, file)).rejects.toThrow('when the conversation is opened');
+	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBe('asked');
+	expect(changes).toEqual([]);
+	await at(anna).rekeyE2eeRoom(CHANNEL, true);
+	expect(changes).toEqual(['enable']);
+	await everybodyReads([anna, ben], [before, await writes(anna, 'now it does')]);
+	expect((await at(ben).encryptAttachmentForChannel(CHANNEL, file))?.metadata.epoch).toBe(server.room!.epoch);
+});
+
+test('a device that nobody knows gets a key there only the way it does in any key update', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	await signsIn(anna);
+	await signsIn(ben);
+	await signsIn(await open(BEN));
+	later();
+	setDmAutoUpdateKeys(false);
+	await expect(writes(anna, 'who is that')).rejects.toBeInstanceOf(anna.wabi.E2eeTrustError);
+	// Turning encryption on accepts every device. That is for conversations that never had it.
+	expect(await at(anna).enableE2eeRoom(CHANNEL)).toMatchObject({ enabled: true, needsRekey: true, startsAgain: 'itself' });
+	expect(changes).toEqual([]);
+	setDmAutoUpdateKeys(true);
+	await everybodyReads([anna, ben], [await writes(anna, 'all right')]);
+});
+
+test('without an answer of the server itself nothing starts, and an older server is left alone', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	await signsIn(ben);
+	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBe('itself');
+	for (const way of [() => { throw new TypeError('Failed to fetch'); }, () => new Response('<html>', { status: 502 }), () => Response.json({})]) {
+		between = (path) => path === 'status' ? way() : null;
+		await expect(at(anna).rekeyE2eeRoom(CHANNEL, true)).rejects.toThrow();
+		// What it remembers is the conversation as it was, and the message is sealed with that.
+		await expect(writes(anna, 'with the old key')).rejects.toThrow('The server refused it.');
+	}
+	between = () => null;
+	freeEpochs = false;
+	await expect(writes(anna, 'with the old key')).rejects.toThrow('The server refused it.');
+	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBeUndefined();
+	expect(changes).toEqual([]);
+});
+
+test('no key ever gets the number of another one: the server is put back to a day in between, and a clock is wrong', async () => {
+	const { anna, ben, before } = await anEncryptedChat();
+	const copy = structuredClone(server);
+	const phone = await open(BEN);
+	await signsIn(phone);
+	later();
+	const lost = await writes(anna, 'not in the copy');
+	await everybodyReads([anna, ben, phone], [lost]);
+	const taken = [copy.room!.epoch, server.room!.epoch];
+	server = copy;
+	later();
+	await signsIn(phone);
+	const after = await writes(ben, 'after the copy');
+	expect(taken).not.toContain(server.room!.epoch);
+	await everybodyReads([anna, ben], [before, lost, after]);
+	await everybodyReads([phone], [lost, after]);
+
+	// 1970: then it can only count on, and a number in the future is nothing special either.
+	setSystemTime(new Date(5000));
+	const last = server.room!.epoch;
+	await signsIn(await open(ANNA));
+	await everybodyReads([ben, phone], [await writes(anna, 'with a wrong clock')]);
+	expect(server.room!.epoch).toBe(last + 1);
+});
+
+test('a device that never knew the chat starts it: the others go on with that key and still read what was', async () => {
+	const { anna, ben, before } = await anEncryptedChat();
+	forgets();
+	const phone = await open(BEN);
+	for (const browser of [anna, ben, phone]) await signsIn(browser);
+	await at(phone).enableE2eeRoom(CHANNEL, [], { byItself: true });
+	later();
+	await everybodyReads([anna, ben, phone], [await writes(phone, 'from the phone'), await writes(anna, 'from the old one')]);
+	await everybodyReads([anna, ben], [before]);
+	expect(changes).toEqual(['enable']);
+});
+
+test('two devices start at the same time: the server takes one key, and both go on with that', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	await signsIn(anna);
+	await signsIn(ben);
+	later();
+	let first: Message | null = null;
+	between = async (path) => {
+		if (path !== '/enable' || first) return;
+		between = () => null;
+		first = await writes(ben, 'Ben was quicker');
+		at(anna);
+	};
+	const second = await writes(anna, 'Anna a moment later');
+	expect(changes).toEqual(['enable', 'enable']);
+	await everybodyReads([anna, ben], [first!, second]);
+
+	// The same with an ordinary key update.
+	await signsIn(await open(BEN));
+	later();
+	changes = [];
+	first = null;
+	between = async (path) => {
+		if (path !== '/rekey' || first) return;
+		between = () => null;
+		first = await writes(ben, 'quicker again');
+		at(anna);
+	};
+	await everybodyReads([anna, ben], [await writes(anna, 'and later again'), first!]);
+	expect(changes).toEqual(['rekey', 'rekey']);
+
+	// Somebody else has done it before the question went out: it is not done twice.
+	changes = [];
+	const now = server.room!.epoch;
+	expect((await at(anna).rekeyE2eeRoom(CHANNEL, true)).epoch).toBe(now);
+	expect(changes).toEqual([]);
+});
+
+test('a refusal that stays one is said, and a dead line is not asked a second time', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	await signsIn(ben);
+	later();
+	let asked = 0;
+	between = (path) => {
+		if (path === 'status') asked += 1;
+		return path === '/enable' ? Response.json({ error: 'Conversation membership changed.' }, { status: 409 }) : null;
+	};
+	await expect(at(anna).rekeyE2eeRoom(CHANNEL, true)).rejects.toThrow('membership changed');
+	expect(asked).toBe(2);
+	between = (path) => {
+		if (path === 'status') asked += 1;
+		if (path === '/enable') throw new TypeError('Failed to fetch');
+	};
+	await expect(at(anna).rekeyE2eeRoom(CHANNEL, true)).rejects.toThrow('Failed to fetch');
+	expect(asked).toBe(3);
+	// This time the key gets there, and only then the line dies. What is known by now is enough for the message.
+	between = (path) => { if (path === '/enable') between = () => { throw new TypeError('Failed to fetch'); }; };
+	const after = await writes(anna, 'it goes on');
+	between = () => null;
+	await everybodyReads([anna, ben], [after]);
+});
+
+test('an AI account in the chat had no key before and gets none now, and nobody waits for it', async () => {
+	ais = [AN_AI];
+	const { anna, ben } = await anEncryptedChat();
+	forgets('pending');
+	await signsIn(ben);
+	const after = await writes(anna, 'without the AI');
+	expect(served(server.room!.keys)).not.toContain(`${AN_AI},`);
+	await everybodyReads([anna, ben], [after]);
+});
+
+test('an old message opens with what this device remembers, also where its key is only in the last answer', async () => {
+	const { ben, before } = await anEncryptedChat();
+	forgets();
+	for (const key of ben.store.keys()) if (key.includes('e2ee-room-key')) ben.store.delete(key);
+	await everybodyReads([await open(BEN, ben.store)], [before]);
+});
+
+test('an answer from before the loss that comes late changes nothing, and nobody else can say "it starts again"', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	const old = Response.json(statusFor(ANNA));
+	let arrives: (answer: Response) => void = () => {};
+	between = () => new Promise((resolve) => { arrives = resolve; });
+	const early = at(anna).getE2eeRoomStatus(CHANNEL);
+	between = () => null;
+	forgets();
+	await signsIn(ben);
+	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBe('itself');
+	arrives(old);
+	expect((await early).startsAgain).toBe('itself');
+	await writes(anna, 'goes on');
+	between = (path) => path === 'status' ? Response.json({ ...statusFor(ANNA), startsAgain: 'itself' }) : null;
+	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBeUndefined();
+});
+
+test('the line changes at any moment while the answer arrives: the words never go out readable', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	await signsIn(anna);
+	await signsIn(ben);
+	for (let moment = 0; moment < 30; moment += 1) {
+		server.room = null;
+		later(1);
+		newLine();
+		between = () => {
+			between = () => null;
+			newLine();
+			const answer = Response.json(statusFor(ANNA));
+			const words = answer.json();
+			answer.json = async () => {
+				const value = await words;
+				void (async () => { for (let step = 0; step < moment; step += 1) await null; connected.set(false); })();
+				return value;
+			};
+			return answer;
+		};
+		expect([moment, await at(anna).encryptMessageForChannel(CHANNEL, 'hello', 'text')]).toEqual([moment, expect.objectContaining({ epoch: server.room!.epoch })]);
+	}
+});

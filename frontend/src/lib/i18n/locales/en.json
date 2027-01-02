@@ -10600,6 +10600,9 @@
     "rekey_title": "Encryption keys need an update",
     "rekey_text": "Membership or devices changed. Review the participant devices before you trust the new key.",
     "rekey_detail": "Newly added devices may not open earlier encrypted messages.",
+    "again_title": "Encryption has to start again",
+    "again_text": "The server lost the encryption of this conversation, for example because an older backup was put back. Nothing is sent until everyone's devices have a new key.",
+    "again_asked": "On the server this conversation is server-readable now. This device still encrypts it, so nothing is sent from here until encryption starts again.",
     "rekey": "Trust devices and update keys",
     "rekeying": "Updating keys…"
   },

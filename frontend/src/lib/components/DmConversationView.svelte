@@ -290,7 +290,7 @@
     if (autoGateTried.has(key)) return;
     autoGateTried.add(key);
     if (action === 'rekey') {
-      void updateEncryptionKeys().then((updated) => { if (updated) showToast($_('dmconv.keys_updated'), 'info'); });
+      void updateEncryptionKeys(true).then((updated) => { if (updated) showToast($_('dmconv.keys_updated'), 'info'); });
     } else {
       void useServerReadable();
     }
@@ -371,14 +371,14 @@
   }
 
   /** Says whether the conversation on screen has new keys now. */
-  async function updateEncryptionKeys(): Promise<boolean> {
+  async function updateEncryptionKeys(byItself = false): Promise<boolean> {
     let updated = false;
     await changeConversation(channelId, async (targetChannelId) => {
       e2eeError = null;
       try {
-        const status = await rekeyE2ee(targetChannelId);
+        const status = await rekeyE2ee(targetChannelId, byItself);
         if (channelId !== targetChannelId) return;
-        if (status) { e2eeStatus = status; updated = true; }
+        if (status) { e2eeStatus = status; updated = !status.needsRekey; }
         else e2eeError = failed('rekey', null);
       } catch (error) {
         if (channelId === targetChannelId) e2eeError = failed('rekey', error);

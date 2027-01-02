@@ -62,7 +62,7 @@ globalThis.window?.addEventListener?.('storage', (event) => {
 
 export type AutomaticGateAction = 'rekey' | 'server-readable';
 
-type GateStatus = Pick<E2eeRoomStatus, 'enabled' | 'needsRekey' | 'pendingDefault' | 'serverReadableSelected'
+type GateStatus = Pick<E2eeRoomStatus, 'enabled' | 'needsRekey' | 'startsAgain' | 'pendingDefault' | 'serverReadableSelected'
 	| 'serverReadableAllowedByMe' | 'missingUserIds' | 'currentMembershipRevision' | 'devices'>;
 
 /** What these choices do about a paused conversation, or null when a person has to decide. */
@@ -74,7 +74,8 @@ export function automaticGateAction(
 	if (status.enabled) {
 		// Encryption on: the only automatic step is a key update, and only when every participant
 		// has a device to receive the new key and this one can make it. Never a step toward server-readable.
-		return status.needsRekey && choices.autoUpdateKeys && !status.missingUserIds?.length && canKeepKeys() ? 'rekey' : null;
+		// Where somebody chose server-readable messages since the server lost the conversation, a person decides.
+		return status.needsRekey && status.startsAgain !== 'asked' && choices.autoUpdateKeys && !status.missingUserIds?.length && canKeepKeys() ? 'rekey' : null;
 	}
 	if (!choices.readableByDefault) return null;
 	if (status.pendingDefault) return 'server-readable';
@@ -85,5 +86,5 @@ export function automaticGateAction(
 /** One automatic attempt per conversation state: a failure leaves the manual button, not a loop. */
 export function automaticGateKey(channelId: string, action: AutomaticGateAction, status: GateStatus): string {
 	const devices = (status.devices ?? []).map((device) => `${device.userId}:${device.deviceId}`).sort().join(',');
-	return `${channelId}|${action}|${status.currentMembershipRevision ?? ''}|${devices}`;
+	return `${channelId}|${status.startsAgain ? 'again' : action}|${status.currentMembershipRevision ?? ''}|${devices}`;
 }

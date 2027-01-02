@@ -66,6 +66,11 @@ const say = (key: string, values?: Record<string, string>): string => get(_)(`dm
 const check = (): DmSendGateAction => ({ id: 'check', label: say('check_again'), busyLabel: say('checking_again') });
 const sendReadable = (): DmSendGateAction => ({ id: 'server-readable', label: say('no_crypto_send'), busyLabel: say('no_crypto_sending') });
 const rekey = (): DmSendGateAction => ({ id: 'rekey', label: say('rekey'), busyLabel: say('rekeying') });
+/** Whose devices get no key yet. Over plain http some of them may never get one. */
+const waitsFor = (names: string): string => [
+	names ? say('waits_for', { names }) : say('waits_for_devices'),
+	...(get(activeServerUrl).startsWith('http:') ? [say('waits_http')] : [])
+].join(' ');
 
 /**
  * The composer-replacement row for a conversation, or null when the composer may show.
@@ -96,13 +101,15 @@ export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = 
 		return null;
 	}
 	if (status?.enabled && status.needsRekey) {
+		// The keys need every device, so until then a button for them would only fail.
+		const waits = Boolean(status.missingUserIds?.length);
 		return {
 			kind: 'rekey',
 			glyph: 'lock',
-			title: say('rekey_title'),
-			text: say('rekey_text'),
-			detail: say('rekey_detail'),
-			actions: [rekey()]
+			title: say(status.startsAgain ? 'again_title' : 'rekey_title'),
+			text: say(status.startsAgain === 'asked' ? 'again_asked' : status.startsAgain ? 'again_text' : 'rekey_text'),
+			detail: waits ? waitsFor(missing.trim()) : say('rekey_detail'),
+			actions: [waits ? check() : rekey()]
 		};
 	}
 	if (status?.pendingDefault) {
@@ -117,15 +124,12 @@ export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = 
 				actions: [{ id: 'enable', label: ai.turnOn, busyLabel: ai.turningOn }, sendReadable()]
 			};
 		}
-		const names = missing.trim();
-		const waitsFor = names ? say('waits_for', { names }) : say('waits_for_devices');
 		return {
 			kind: 'pending',
 			glyph: 'hourglass',
 			title: words.word,
 			text: words.sentence,
-			detail: !status.missingUserIds?.length ? say('devices_ready')
-				: get(activeServerUrl).startsWith('http:') ? `${waitsFor} ${say('waits_http')}` : waitsFor,
+			detail: status.missingUserIds?.length ? waitsFor(missing.trim()) : say('devices_ready'),
 			actions: [check(), sendReadable()]
 		};
 	}

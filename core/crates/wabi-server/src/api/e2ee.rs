@@ -30,6 +30,10 @@ const MAX_SALT: usize = 128;
 /// Everybody who sends a message reads this list, and a removed device stays in it, because its
 /// key still checks old messages.
 const NEW_DEVICES_AN_HOUR: usize = 20;
+/// How much higher than the last one the number of a new room key may be. Apps take the time in
+/// seconds. Without an end one member could take the highest number there is, and no key could
+/// follow it.
+const MAX_EPOCH_STEP: u64 = u32::MAX as u64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +121,10 @@ struct RegisterDeviceInput {
 struct SetRoomInput {
     sender_device_id: String,
     epoch: u64,
+    /// The number of the key that this one follows, 0 when there is none. Older apps leave it out
+    /// and count one on.
+    #[serde(default)]
+    based_on_epoch: Option<u64>,
     membership_revision: String,
     envelopes: Vec<WrappedRoomKey>,
     /// The AI accounts the person was told get no key, when turning encryption on.
@@ -491,6 +499,8 @@ async fn room_status(
         "albumsAgreedUserIds": albums_agreed_user_ids,
         "memberUserIds": members.iter().copied().collect::<Vec<i64>>(),
         "epoch": room.as_ref().map(|r| r.epoch).unwrap_or(0),
+        // The number of a new key only has to be higher (`set_room`).
+        "freeEpochs": true,
         "membershipRevision": room.as_ref().map(|r| r.membership_revision.to_string()).unwrap_or_else(|| current_revision.to_string()),
         "currentMembershipRevision": current_revision.to_string(),
         "needsRekey": needs_rekey,
@@ -692,13 +702,18 @@ async fn set_room(
             if !valid_recipient { return Err(AppError::BadRequest("Wrapped room key names a device outside this conversation".into())); }
         }
         match data.rooms.get(&channel_id) {
-            Some(existing) if !rekey => return Err(AppError::Conflict("This conversation is already E2EE. Downgrades are not supported; rotate the key instead.".into())),
+            Some(_) if !rekey => return Err(AppError::Conflict("This conversation is already E2EE. Downgrades are not supported; rotate the key instead.".into())),
             None if rekey => return Err(AppError::Conflict("E2EE is not enabled for this conversation yet".into())),
-            Some(existing) if rekey && input.epoch != existing.epoch.saturating_add(1) => {
-                return Err(AppError::Conflict(format!("Next E2EE epoch must be {}", existing.epoch.saturating_add(1))))
-            }
-            None if !rekey && input.epoch != 1 => return Err(AppError::BadRequest("The first E2EE epoch must be 1".into())),
             _ => {}
+        }
+        // Of two devices that make a key at the same time only one gets through: the key that the
+        // other one follows is not the last any more.
+        let last = data.rooms.get(&channel_id).map_or(0, |room| room.epoch);
+        if input.based_on_epoch.unwrap_or(input.epoch.saturating_sub(1)) != last {
+            return Err(AppError::Conflict(format!("The last E2EE epoch here is {last}. Refresh before making a new room key.")));
+        }
+        if input.epoch <= last || input.epoch - last > MAX_EPOCH_STEP {
+            return Err(AppError::BadRequest("The next E2EE epoch must be higher than the last one, and not by too much".into()));
         }
         let before = data.rooms.get(&channel_id).map_or(0, |room| stored_bytes(&room.envelopes));
         crate::writing_limits::admit_more_keys(&state, auth.user_id, stored_bytes(&input.envelopes).saturating_sub(before))?;

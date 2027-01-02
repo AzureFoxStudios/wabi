@@ -30,7 +30,9 @@ const THROWN = [
 	'signal timed out',
 	'Unexpected end of JSON input',
 	'E2EE devices are limited to 8 active devices per account',
-	'Encryption is pending. It starts when this conversation is opened.'
+	'Encryption is pending. It starts when this conversation is opened.',
+	'Encryption has to start again. There is a button for that when the conversation is opened.',
+	'The last E2EE epoch here is 4. Refresh before making a new room key.'
 ];
 
 test('no thrown message is ever shown as it is, and none says E2EE', () => {
@@ -59,7 +61,7 @@ test('each cause gets its own plain sentence', () => {
 	expect(say(THROWN[12])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
 	for (const raw of THROWN.slice(13, 17)) expect(say(raw)).toBe('Couldn’t check who can read this conversation. Nothing was sent. Try again.');
 	expect(say(THROWN[17])).toBe('This device has no key yet: 8 other devices of your account have one, and that is the most. Remove one you no longer use in Settings › Privacy & security › This device. Nothing was sent.');
-	expect(say(THROWN[18])).toBe('Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.');
+	for (const raw of THROWN.slice(18, 20)) expect(say(raw)).toBe('Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.');
 	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
 });
 

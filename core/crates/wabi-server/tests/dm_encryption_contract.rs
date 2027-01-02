@@ -2552,6 +2552,57 @@ async fn room_key_changes_require_current_revision_registered_sender_next_epoch_
     assert_eq!(status["enabled"], false);
 }
 
+/// Apps take the time for the number of a new key, so that none comes twice when the server lost a
+/// conversation or was put back to an earlier day. They say which key it follows, and of two devices
+/// that follow the same one only the first gets through.
+#[tokio::test]
+async fn a_new_room_key_takes_any_higher_number_and_names_the_key_it_follows() {
+    async fn set(app: &Router, state: &AppState, room: &Room, member: usize, step: &str, epoch: u64, follows: Option<u64>) -> StatusCode {
+        let (uid, sender) = room.device(member);
+        let envelopes: Vec<Value> = room.recipients(&[0, 1]).iter().map(|(uid, device)| wrapped(*uid, device, sender)).collect();
+        let revision = current_revision(app, state, uid, &room.ch).await;
+        request(app, Method::POST, &format!("/e2ee/channels/{}/{step}", room.ch), &bearer(state, uid),
+            json!({"senderDeviceId":sender,"epoch":epoch,"basedOnEpoch":follows,"membershipRevision":revision,"envelopes":envelopes})).await.0
+    }
+    const NOW: u64 = 1_798_867_200;
+    const FURTHEST: u64 = u32::MAX as u64;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    // The same people and devices, in a conversation that was never encrypted.
+    let room = Room { ch: "group-numbers-first".into(), ..encrypted_group(&app, &state, "numbers", &["a", "b"]).await };
+    state.wdb.create_group(&room.ch, "first", room.users[0], &room.users).await.unwrap();
+    assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await.1["freeEpochs"], true);
+
+    for (epoch, follows, expected, why) in [
+        (NOW, Some(1), StatusCode::CONFLICT, "it follows a key that never was"),
+        (NOW, None, StatusCode::CONFLICT, "an app that says nothing counts one on"),
+        (0, Some(0), StatusCode::BAD_REQUEST, "0 says that there is no key"),
+        (FURTHEST + 1, Some(0), StatusCode::BAD_REQUEST, "too far"),
+        (NOW, Some(0), StatusCode::OK, "the time"),
+    ] {
+        assert_eq!(set(&app, &state, &room, 0, "enable", epoch, follows).await, expected, "{why}");
+    }
+    assert_eq!(set(&app, &state, &room, 1, "rekey", NOW + 60, Some(NOW)).await, StatusCode::OK, "the first of two");
+    for (epoch, follows, expected, why) in [
+        (NOW + 61, Some(NOW), StatusCode::CONFLICT, "the second of two"),
+        (NOW + 60, Some(NOW + 60), StatusCode::BAD_REQUEST, "the same number again"),
+        (NOW, Some(NOW + 60), StatusCode::BAD_REQUEST, "a lower one"),
+        (u64::MAX, Some(NOW + 60), StatusCode::BAD_REQUEST, "nothing could follow it"),
+        (u64::MAX, None, StatusCode::CONFLICT, "nor this"),
+    ] {
+        assert_eq!(set(&app, &state, &room, 0, "rekey", epoch, follows).await, expected, "{why}");
+    }
+    let send = async |epoch: u64| {
+        let content = room.envelope(&app, &state, 0, epoch).await;
+        request(&app, Method::POST, "/messages", &bearer(&state, room.users[0]), json!({"channel_id":room.ch,"content":content})).await.0
+    };
+    assert_eq!(send(NOW + 60).await, StatusCode::OK, "the key that counts is the one that got through");
+    assert_ne!(send(NOW + 61).await, StatusCode::OK);
+    assert_eq!(set(&app, &state, &room, 0, "rekey", NOW + 61, None).await, StatusCode::OK, "an older app goes on from any number");
+    assert_eq!(set(&app, &state, &room, 0, "rekey", NOW + 61 + FURTHEST, Some(NOW + 61)).await, StatusCode::OK, "the furthest step");
+}
+
 #[tokio::test]
 async fn staff_cannot_replace_a_members_ciphertext_even_with_a_valid_envelope() {
     let dir = tempfile::tempdir().unwrap();

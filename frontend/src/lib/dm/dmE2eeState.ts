@@ -220,8 +220,9 @@ export async function askForKeyAgain(missing = false): Promise<void> {
 	}
 }
 
-/** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */
-export const worthAnotherLook = (status: E2eeRoomStatus | null, noKey: unknown): boolean => !status || (!noKey && !status.enabled && !status.serverReadableSelected);
+/** Worth another look by itself: nothing is known yet, or encryption or its next key waits for somebody and this device could make it. */
+export const worthAnotherLook = (status: E2eeRoomStatus | null, noKey: unknown): boolean => !status
+	|| (!noKey && (status.enabled ? Boolean(status.needsRekey && status.missingUserIds?.length) : !status.serverReadableSelected));
 
 /** When a view that has seen nothing new looks again: soon, then ever more seldom, down to once a minute. A weak line has better things to carry. */
 export function timesToLook(first = 4_000, longest = 60_000) {
@@ -325,20 +326,21 @@ export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] 
 	}
 }
 
-/** The server says that encryption is on in a conversation now. An older "server-readable" no longer counts here, also without a line. */
+/** The server says that encryption is on in a conversation now, or has a new key. An older "server-readable" no longer counts here, also without a line. */
 export function encryptionIsOn(channelId: string): void {
 	const key = cacheKey(channelId);
-	if (!key || statusCache.get(key)?.enabled) return;
+	const known = key ? statusCache.get(key) : null;
+	if (!key || (known?.enabled && !known.needsRekey)) return;
 	forgetReadable(channelId);
 	statusCache.delete(key);
 	freshStatus.delete(key);
 	e2eeStatusRevision.update((value) => value + 1);
 }
 
-/** Rekey after membership changes (or when the server reports needsRekey). */
-export async function rekeyE2ee(channelId: string): Promise<E2eeRoomStatus> {
+/** Rekey after membership changes (or when the server reports needsRekey). `byItself`: nobody pressed a button for it, so it can still need keys afterwards (`rekeyE2eeRoom`). */
+export async function rekeyE2ee(channelId: string, byItself = false): Promise<E2eeRoomStatus> {
 	const account = cacheKey('');
-	return remember(account, channelId, await rekeyE2eeRoom(channelId, true));
+	return remember(account, channelId, await rekeyE2eeRoom(channelId, true, byItself));
 }
 
 /** Clear cached state (e.g. account/session switch). */

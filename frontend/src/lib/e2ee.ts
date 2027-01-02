@@ -76,6 +76,13 @@ export type E2eeRoomStatus = {
 	membershipRevision: string;
 	currentMembershipRevision: string;
 	needsRekey: boolean;
+	/** The server takes any higher number for a new key. An older one only takes the next. */
+	freeEpochs?: boolean;
+	/**
+	 * Said by this device and never written down: it knows that the conversation is encrypted, and the server does not
+	 * any more. So it needs new keys. `asked`: somebody chose server-readable messages there, so a person starts it.
+	 */
+	startsAgain?: 'itself' | 'asked';
 	devices: E2eeDeviceBundle[];
 	/** Who the room waits for. Before encryption is on, AI accounts are named here too. */
 	missingUserIds: number[];
@@ -236,7 +243,7 @@ async function responseJson(response: Response): Promise<any> {
 	// A good answer cut off in the middle is no answer. Read as an empty one it would say "not encrypted".
 	if (response.ok) return response.json();
 	const value = await response.json().catch(() => ({}));
-	throw new Error(value?.error || `E2EE request failed (${response.status}).`);
+	throw Object.assign(new Error(value?.error || `E2EE request failed (${response.status}).`), { status: response.status });
 }
 
 function deviceStorageKey(account: string): string { return `wabi:e2ee-device:v${DEVICE_VERSION}:${account}`; }
@@ -573,13 +580,34 @@ async function pinDevices(account: string, devices: E2eeDeviceBundle[], allowNew
 	if (unknown.length) throw new E2eeTrustError('New or changed E2EE devices require verification before rekeying.', unknown);
 }
 
+/**
+ * The server lost what it knew about an encrypted conversation, or was put back to a day before that. Here it stays
+ * encrypted, whatever the answer says beside that. It needs new keys, as after any change of its members or devices.
+ */
+const keysStartAgain = (prior: E2eeRoomStatus, status: E2eeRoomStatus): E2eeRoomStatus => ({
+	...status, enabled: true, pendingDefault: false, serverReadableSelected: false, serverReadableAllowedByMe: false,
+	epoch: prior.epoch, keyEnvelopes: [], needsRekey: true, startsAgain: status.serverReadableSelected ? 'asked' : 'itself',
+	// An AI account never had a key there, so nobody waits for its device.
+	missingUserIds: status.missingUserIds.filter((id) => !status.aiAccountUserIds?.includes(id)),
+});
+
+/** Where the newest answer said so. What stays written down is the conversation as it was. */
+const startingAgain = new Map<string, E2eeRoomStatus>();
+
 /** Writes the answer down and returns the status that counts on this device. */
 function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
+	const key = roomStatusStorageKey(channelId);
 	const prior = cachedRoomStatus(channelId);
 	// E2EE has no downgrade endpoint. Never let a stale/lying disabled
 	// response erase a locally observed encrypted-room boundary.
-	if (prior?.enabled && !status.enabled) return prior;
-	const key = roomStatusStorageKey(channelId);
+	if (prior?.enabled && !status.enabled) {
+		// An older server takes only the first number there, which an old key has already.
+		if (!status.freeEpochs) return prior;
+		const again = keysStartAgain(prior, status);
+		startingAgain.set(key, again);
+		return again;
+	}
+	startingAgain.delete(key);
 	keep(key, JSON.stringify(status));
 	if (status.enabled && !prior?.enabled && unwritten.has(key)) {
 		// Nothing may say "not encrypted" here after the next start. The bare fact fits where that stood.
@@ -668,10 +696,11 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		code = response.status;
 		const status = await responseJson(response) as E2eeRoomStatus;
 		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
+		delete status.startsAgain;
 		stillAt(account);
 		if (!status.enabled && !counts()) return status;
 		const known = cachedRoomStatus(channelId);
-		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return known;
+		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return startingAgain.get(key) ?? known;
 		newest.set(key, turn);
 		const now = cacheRoomStatus(channelId, status);
 		if (over && over === line()) {
@@ -707,7 +736,7 @@ async function askHowItIs(channelId: string, allowCached: boolean | 'sealed', it
 		const counts = () => (itself || !turningOn.has(key)) && forgotten.get(key) === before &&
 			(allowCached !== 'sealed' || line() === over || line() === null);
 		const status = await askForRoomStatus(channelId, allowCached, counts);
-		if (status.enabled || counts()) return status;
+		if (status.enabled || (counts() && !cachedRoomStatus(channelId)?.enabled)) return status;
 		if (!itself) await turnedOn(key);
 		stillAt(account);
 	}
@@ -754,7 +783,9 @@ async function roomStatusWithin(channelId: string, patience: number, allowCached
  * never left waiting on the network forever.
  */
 const READ_STATUS_TIMEOUT_MS = 12_000;
-const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, READ_STATUS_TIMEOUT_MS);
+const roomStatusForReading = async (channelId: string) => forReading(channelId, await roomStatusWithin(channelId, READ_STATUS_TIMEOUT_MS));
+/** What was sealed before the server lost the conversation opens with what this device knew then: its devices, and the key that was sealed for this one. */
+const forReading = (channelId: string, status: E2eeRoomStatus): E2eeRoomStatus => (status.startsAgain && cachedRoomStatus(channelId)) || status;
 
 /**
  * Sealing asks first, because that saves a refusal. A conversation that this device knows to be encrypted is
@@ -875,7 +906,7 @@ async function currentRoomKey(account: string, channelId: string, epoch: number,
 	const cached = await cachedRoomKey(account, channelId, epoch);
 	stillAt(account);
 	if (cached) return cached;
-	const room = status ?? await getE2eeRoomStatus(channelId);
+	const room = status ?? forReading(channelId, await getE2eeRoomStatus(channelId));
 	if (!room.enabled || room.epoch !== epoch) {
 		throw new E2eeNoKeyError('This device does not have the historical E2EE key for that message epoch.');
 	}
@@ -918,19 +949,29 @@ async function buildRoomEnvelopes(account: string, channelId: string, status: E2
 	)));
 }
 
+/**
+ * The number of a new key. Keys are looked up by it, so none may ever come twice. Counting on is not enough: a device
+ * that was away, or a server that was put back to an earlier day, knows a lower number than the others. So it is the time.
+ */
+const freeEpoch = (after: number): number => Math.max(after + 1, Math.min(Math.floor(Date.now() / 1000), 0xffffffff));
+
 async function setRoom(account: string, channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
 	const identity = await ensureE2eeDeviceRegistered(account);
 	stillAt(account);
 	const status = await askHowItIs(channelId, false, true);
 	stillAt(account);
-	if (status.enabled && !rekey && !status.needsRekey) return status;
+	// Somebody else was quicker. Or what it needs is a key update, and that asks about devices this one does not know.
+	if (status.enabled && (!rekey || !status.needsRekey)) return status;
 	// The server would turn it on all the same, and there is no way back.
-	if (byItself && status.serverReadableSelected) return status;
+	if (byItself && (status.serverReadableSelected || status.startsAgain === 'asked')) return status;
 	if (!status.enabled && rekey) throw new Error('E2EE is not enabled in this conversation.');
-	const epoch = rekey ? status.epoch + 1 : 1;
+	// Where the server lost the conversation this is its first key, and for the devices it is the next one.
+	const first = !rekey || Boolean(status.startsAgain);
+	const last = status.enabled ? status.epoch : 0;
+	const epoch = status.freeEpochs ? freeEpoch(last) : last + 1;
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
 	const envelopes = await buildRoomEnvelopes(account, channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
-	const endpoint = rekey ? 'rekey' : 'enable';
+	const endpoint = first ? 'enable' : 'rekey';
 	stillAt(account);
 	// From here on only the server knows whether the conversation is still readable: the answer can get lost.
 	if (!status.enabled) forgetReadable(channelId);
@@ -939,10 +980,11 @@ async function setRoom(account: string, channelId: string, rekey: boolean, allow
 		body: JSON.stringify({
 			senderDeviceId: identity.deviceId,
 			epoch,
+			...(status.freeEpochs ? { basedOnEpoch: first ? 0 : last } : {}),
 			membershipRevision: status.currentMembershipRevision,
 			envelopes,
 			// The server turns encryption on only when these are exactly the AI accounts there now.
-			...(rekey ? {} : { withoutAiAccountUserIds: withoutAiAccounts }),
+			...(first ? { withoutAiAccountUserIds: status.startsAgain ? status.aiAccountUserIds ?? [] : withoutAiAccounts } : {}),
 		})
 	}));
 	await cacheRoomKey(account, channelId, epoch, roomKey);
@@ -951,7 +993,7 @@ async function setRoom(account: string, channelId: string, rekey: boolean, allow
 	newest.set(roomStatusStorageKey(channelId), ++questions);
 	cacheRoomStatus(channelId, {
 		...status, enabled: true, pendingDefault: false, serverReadableSelected: false, serverReadableAllowedByMe: false,
-		epoch, membershipRevision: status.currentMembershipRevision, needsRekey: false, missingUserIds: [],
+		epoch, membershipRevision: status.currentMembershipRevision, needsRekey: false, startsAgain: undefined, missingUserIds: [],
 		keyEnvelopes: envelopes.filter((envelope) => envelope.recipientDeviceId === identity.deviceId),
 	});
 	return askForRoomStatus(channelId, true);
@@ -981,9 +1023,32 @@ export async function enableE2eeRoom(channelId: string, withoutAiAccounts: numbe
 	finally { if (turningOn.get(key) === through) turningOn.delete(key); }
 }
 
-/** Rekey refuses newly introduced device identities unless the caller explicitly approves them. */
-export async function rekeyE2eeRoom(channelId: string, allowNewDevices = false): Promise<E2eeRoomStatus> {
-	return setRoom(e2eeClientRealmKey(), channelId, true, allowNewDevices);
+/**
+ * Rekey refuses newly introduced device identities unless the caller explicitly approves them. What starts `byItself` gives back
+ * how things stand where somebody chose server-readable messages since the server lost the conversation.
+ */
+export async function rekeyE2eeRoom(channelId: string, allowNewDevices = false, byItself = false): Promise<E2eeRoomStatus> {
+	const account = e2eeClientRealmKey();
+	try { return await setRoom(account, channelId, true, allowNewDevices, [], byItself); }
+	catch (error) {
+		stillAt(account);
+		// Of two devices that make a key at the same time the server takes one. The other goes on with that.
+		const now = error.status === 409 ? await askHowItIs(channelId, false, true) : null;
+		stillAt(account);
+		if (now?.enabled && !now.needsRekey) return now;
+		throw error;
+	}
+}
+
+/**
+ * New keys, because something is to be sent. The same standing choice the conversation view acts on (dm/dmSendPreferences.ts):
+ * a device that appeared since the view last looked must not fail the send when the member chose to have keys updated for
+ * the devices the server lists.
+ */
+async function keysToSendWith(channelId: string): Promise<E2eeRoomStatus> {
+	const status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen(), true);
+	if (status.startsAgain) throw new Error('Encryption has to start again. There is a button for that when the conversation is opened.');
+	return status;
 }
 
 export async function getE2eeSecuritySummary(channelId: string): Promise<{ status: E2eeRoomStatus; devices: Array<E2eeDeviceBundle & { fingerprint: string }> }> {
@@ -1019,10 +1084,7 @@ export async function encryptMessageForChannel(
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages on your own device before sending.');
 		return null;
 	}
-	// The same standing choice the conversation view acts on (dm/dmSendPreferences.ts): a device
-	// that appeared since the view last looked must not fail the send when the member chose to
-	// have keys updated for the devices the server lists.
-	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
+	if (status.needsRekey) status = await keysToSendWith(channelId);
 	const identity = await identityIn(status, account);
 	const roomKeyBytes = await currentRoomKey(account, channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -1226,10 +1288,7 @@ export async function encryptAttachmentForChannel(
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages before uploading a file.');
 		return null;
 	}
-	// The same standing choice the conversation view acts on (dm/dmSendPreferences.ts): a device
-	// that appeared since the view last looked must not fail the send when the member chose to
-	// have keys updated for the devices the server lists.
-	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
+	if (status.needsRekey) status = await keysToSendWith(channelId);
 	const keyBytes = await currentRoomKey(account, channelId, status.epoch, status);
 	if (before?.metadata.epoch === status.epoch) return before;
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
