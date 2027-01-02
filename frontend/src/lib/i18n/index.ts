@@ -103,10 +103,17 @@ const loadPack = async (pack: LanguagePack, part: 'app' | 'later'): Promise<void
 	else if (loadLater) await loadPart(pack.code, 'later', loadLater);
 };
 
-/** Everything Wabi says, in the language in use. For a page of its own, which opens without the app. */
+/**
+ * Everything Wabi says, in the language in use. For a page of its own, which opens without the app. Each part
+ * is there as soon as its own files are: one that got lost keeps no other from the screen.
+ */
 export async function loadAllMessages(): Promise<void> {
-	await Promise.all([loadMessages('app'), loadMessages('later')]);
+	const first = async () => { await script()?.__wabiFetchText?.(); await loadMessages('app'); };
+	await Promise.all([first(), laterOf(inUse())]);
 }
+/** What src/app.html offers. Nothing in a test without a page. */
+const script = () => (typeof window === 'undefined' ? undefined : window);
+const inUse = () => normalizeLocale(chosen ?? getInitialLocale());
 
 /**
  * What the app says when it opens, in the language in use. The sign-in page starts with its own few parts
@@ -128,16 +135,21 @@ const later = new Map<string, Promise<void>>();
 function laterOf(code: string): Promise<void> {
 	let words = later.get(code);
 	if (!words) {
-		words = withRetries(async () => { await window.__wabiFetchLaterText?.(code); await loadMessages('later', code); })
-			// Said like a lost file of the screen itself, so that whoever opens one tells it the same way (failedScreenLoad.ts).
-			.catch((cause) => { throw new Error('error loading dynamically imported module: its words', { cause }); });
-		words.catch(() => later.delete(code));
+		words = withRetries(async () => { await script()?.__wabiFetchLaterText?.(code); await loadMessages('later', code); })
+			.catch((cause) => {
+				later.delete(code); // whoever opens the next screen asks again
+				// English stands in, as it does for a whole language that got lost: it may be on the device already.
+				if (code !== BASE_LOCALE) return laterOf(BASE_LOCALE);
+				// Said like a lost file of the screen itself, so that whoever opens one tells it the same way (failedScreenLoad.ts).
+				throw new Error('error loading dynamically imported module: its words', { cause });
+			});
+		words.catch(() => {});
 		later.set(code, words);
 	}
 	return words;
 }
 /** In the language on the screen, and in the one that is about to take its place. */
-const laterWords = () => Promise.all([...new Set([shown, normalizeLocale(chosen ?? getInitialLocale())])].map(laterOf));
+const laterWords = () => Promise.all([...new Set([shown, inUse()])].map(laterOf));
 
 /** After the words got lost for good. Two and a half minutes together, sooner when the connection is back. */
 const AGAIN_AFTER_MS = [5000, 10_000, 15_000, 30_000, 30_000, 60_000];

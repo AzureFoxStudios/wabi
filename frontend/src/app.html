@@ -201,7 +201,7 @@
 				};
 				const page = files[first]; // none for the other pages
 				window.__wabiFetchRoom = () => Promise.all(files.room.map((href) => bring(href, true))); // src/lib/firstRoom
-				window.__wabiFetchText = () => Promise.all([...words().door, ...words().app, ...words().later].map((href) => bring(href)));
+				window.__wabiFetchText = () => Promise.all([...words().door, ...words().app].map((href) => bring(href)));
 				// What the screens say that nobody opens in the first minute (src/lib/i18n/index.ts).
 				window.__wabiFetchLaterText = (code) => Promise.all((files.languages[code] || words()).later.map((href) => bring(href)));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
