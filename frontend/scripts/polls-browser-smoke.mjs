@@ -160,7 +160,6 @@ const findHas = async (who, locator) => {
 	throw new Error(`nowhere in the room: ${locator}`);
 };
 const findPoll = (who, text) => findHas(who, who.locator('.poll').filter({ hasText: text }));
-const see = async (who) => { await who.scrollIntoViewIfNeeded(); return who; };
 
 await signIn(page, 'beekeeper');
 await go(page, chat);
