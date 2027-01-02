@@ -298,7 +298,7 @@ export async function member(tools) {
 		const { items } = await world.ask(`/albums/${albums[0].id}/items`, 'mira');
 		for (const item of items.slice(1, 3)) await world.ask(`/albums/${albums[0].id}/items/${item.id}/spoiler`, 'mira', { spoiler }, 'PUT');
 	};
-	await stop('Other rooms', 'Gallery, covered pictures', async () => { await cover(true); await open.room('sketches'); await page.locator('.gallery-card .cover').nth(1).waitFor(FIRST); }, () => cover(false));
+	await stop('Other rooms', 'Gallery, covered pictures', async () => { await cover(true); await open.room('sketches'); await page.locator('.gallery-card .cover').nth(1).waitFor(FIRST); await page.locator('.gallery-card .cover').last().scrollIntoViewIfNeeded(); }, () => cover(false));
 
 	await stop('Project', 'Board', () => open.project('Board'));
 	await stop('Project', 'Board, as a table', async () => { await open.project('Board'); await button('Table').click(); await page.locator('.planner-table').waitFor(FIRST); }, () => button('Cards').click());
