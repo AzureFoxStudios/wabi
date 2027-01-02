@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import { discordNews, placeDiscord, showDiscord, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
+	import { discordNews, hideDiscord, placeDiscord, showDiscord, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
 	import { whatCovers, type Box } from '$lib/discord/whatCovers';
 
 	/** The parts of Wabi it stands over. */
@@ -21,7 +21,7 @@
 		if (!main?.width) return null;
 		const column = list?.getBoundingClientRect();
 		// On a narrow window the list is a drawer that lies over the stage or outside of the window.
-		const beside = column && column.width > 0 && (Math.abs(column.right - main.left) < 2 || Math.abs(column.left - main.right) < 2) ? column : main;
+		const beside = column && column.width > 0 && column.left > -2 && column.right < window.innerWidth + 2 && (Math.abs(column.right - main.left) < 2 || Math.abs(column.left - main.right) < 2) ? column : main;
 		const left = Math.min(main.left, beside.left);
 		const right = Math.max(main.right, beside.right);
 		const bar = stack?.querySelector(':scope > .docked-bar')?.getBoundingClientRect();
@@ -50,6 +50,8 @@
 		try {
 			if (opened) await placeDiscord(place);
 			else await showDiscord(place);
+			// Somebody went back to Wabi while the app was still opening it.
+			if (gone) hideDiscord();
 			opened = true;
 			missing = false;
 			sent = now;
@@ -93,6 +95,7 @@
 			for (const kind of moved) window.removeEventListener(kind, look, true);
 			clearTimeout(timer);
 			gone = true;
+			hideDiscord();
 		};
 	});
 

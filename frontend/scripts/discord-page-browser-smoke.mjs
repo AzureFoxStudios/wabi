@@ -181,6 +181,34 @@ try {
 		await picture('dock');
 	});
 
+	await step('the admin pages take its place, and it is back behind them', async () => {
+		await page.evaluate(() => window.surface.told.length = 0);
+		await page.getByRole('button', { name: 'Admin dashboard' }).click();
+		await page.locator('.admin-center-stage').waitFor();
+		await page.waitForTimeout(300);
+		assert.equal((await surface()).shown, false, 'nothing of Discord lies over them');
+		await page.locator('.admin-center-stage').locator('.admin-back-btn').click();
+		await page.locator('.discord-stage').waitFor();
+		await settled();
+		assert.equal((await surface()).shown, true);
+	});
+
+	await step('a narrow window: Discord is on the page “You”, and the bar at the bottom leads back', async () => {
+		await tile().click();
+		await page.setViewportSize({ width: 560, height: 800 });
+		await page.locator('.mobile-bottom-nav').getByRole('button', { name: /You/ }).click();
+		await page.locator('.you-row', { hasText: 'Discord' }).click();
+		await page.locator('.discord-stage').waitFor();
+		const place = await settled(), bar = await box('.mobile-bottom-nav');
+		assert.ok(place.left === 0 && place.width === 560 && place.top + place.height <= bar[1] + 1, JSON.stringify([place, bar]));
+		await picture('narrow');
+		await page.locator('.mobile-bottom-nav').getByRole('button', { name: /Chat/ }).click();
+		await page.locator('.discord-stage').waitFor({ state: 'detached' });
+		await page.setViewportSize({ width: 1280, height: 860 });
+		await tile().click();
+		await settled();
+	});
+
 	await step('“Close Discord” ends it', async () => {
 		await tile().click({ button: 'right' });
 		await page.getByRole('menuitem', { name: 'Close Discord' }).click();

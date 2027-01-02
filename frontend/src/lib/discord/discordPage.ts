@@ -72,6 +72,11 @@ export function openDiscord(): void {
 export function leaveDiscord(): void {
 	if (!get(discordOpen)) return;
 	discordOpen.set(false);
+	hideDiscord();
+}
+
+/** Its stage is gone, whatever took it away: the surface must never stay behind alone. */
+export function hideDiscord(): void {
 	void invoke('discord_hide').catch(() => {});
 }
 

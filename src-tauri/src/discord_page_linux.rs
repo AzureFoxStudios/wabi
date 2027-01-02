@@ -115,6 +115,7 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
         cookies.set_persistent_storage(&data.join("cookies.sqlite").to_string_lossy(), CookiePersistentStorage::Sqlite);
     }
     let context = WebContext::builder().website_data_manager(&manager).build();
+    context.set_spell_checking_enabled(true);
     // A yes to notifications is kept: WebKit asks for it again at every start.
     let may_notify = data.join("notifications");
     let kept = may_notify.clone();
