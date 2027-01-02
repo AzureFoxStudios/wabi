@@ -513,7 +513,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if ($voiceViewOpen && !VoiceViewCmp) void import('./VoiceView.svelte').then((m) => (VoiceViewCmp = m.default));
 	// If the admin screen cannot be loaded, go back to chat: it replaces the whole layout, so a
 	// loading line that never ends would leave no way out. The app-wide notice says what happened.
-	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => { layoutStore.setCenterPanelView('chat'); return Promise.reject(error); });
+	// Only the latest visit may do that: whoever left and came back is waiting for a newer try.
+	let adminVisit = 0;
+	function loadAdminStage(visit = ++adminVisit): void {
+		void import('./AdminCenterStage.svelte').then((m) => (AdminCenterStageCmp = m.default)).catch((error) => {
+			if (visit === adminVisit && $centerPanelView === 'admin') layoutStore.setCenterPanelView('chat');
+			return Promise.reject(error);
+		});
+	}
+	$: if ($centerPanelView === 'admin' && !AdminCenterStageCmp) loadAdminStage();
 	$: if (isGalleryChannel && !GalleryChannelCmp) void import('./GalleryChannel.svelte').then((m) => (GalleryChannelCmp = m.default));
 	$: if (showSettings && !SettingsCmp) void import('./Settings.svelte').then((m) => (SettingsCmp = m.default));
 	$: if (showCallDebugPanel && !CallDebugPanelCmp) void import('./CallDebugPanel.svelte').then((m) => (CallDebugPanelCmp = m.default));
@@ -1512,7 +1520,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{#if AdminCenterStageCmp}
 		<svelte:component this={AdminCenterStageCmp} />
 	{:else}
-		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
+		<!-- It stands in place of everything else, and on a weak line it takes its time: there is a way back. -->
+		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span>
+			<button type="button" class="w-btn way-back" on:click={() => layoutStore.setCenterPanelView('chat')}>{$_('common.cancel')}</button></div>
 	{/if}
 {:else}
 {#if mobileNavShown}
@@ -1944,8 +1954,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			requestedPasswordChangeRequest={requestedSettingsPasswordChangeRequest}
 			on:logout
 		/>
-	{:else}
-		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
 {/if}
 
@@ -1963,6 +1971,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		color: var(--w-faint);
 		font: var(--w-t-small);
 	}
+
+	.way-back { margin: calc(env(safe-area-inset-top, 0px) + 16px) 16px; }
 
 	.center-dm-layout {
 		display: flex;

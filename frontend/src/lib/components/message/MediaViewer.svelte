@@ -30,7 +30,7 @@
 </script>
 
 <div class="viewer" class:viewer--aside={aside} class:viewer--tall={aside && tall} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
-	<header class="viewer__bar">
+	<header class="viewer__bar" class:viewer__bar--two={actions}>
 		<div class="viewer__what">
 			<span class="viewer__name" title={name}>{name}</span>
 			{#if facts.length}<span class="viewer__facts">{facts.join(' · ')}</span>{/if}
@@ -137,13 +137,16 @@
 	}
 	@media (max-width: 640px) {
 		.viewer__bar {
-			flex-wrap: wrap;
 			padding: calc(8px + env(safe-area-inset-top)) 8px 4px 12px;
 		}
-		.viewer__what {
+		/* What can be done with it gets a row of its own. Only the cross does not need one. */
+		.viewer__bar--two {
+			flex-wrap: wrap;
+		}
+		.viewer__bar--two .viewer__what {
 			flex: 1 1 100%;
 		}
-		.viewer__acts {
+		.viewer__bar--two .viewer__acts {
 			flex: 1;
 			justify-content: flex-end;
 		}

@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
 import { addressIsToBlame } from './canKeepKeys';
+import { MAX_DEVICES } from './e2eeDevices';
 import { _ } from './i18n';
 
 /**
@@ -11,6 +12,11 @@ export class E2eeUnansweredError extends Error {
 		super(cause instanceof Error ? cause.message : 'The server did not answer.');
 		this.name = 'E2eeUnansweredError';
 	}
+}
+
+/** Somebody else is signed in since it was begun. The view it was for is gone, so nobody is told. */
+export class E2eeElsewhereError extends Error {
+	constructor() { super('This is for somebody else.'); this.name = 'E2eeElsewhereError'; }
 }
 
 /**
@@ -29,7 +35,7 @@ export function encryptionFailureText(error: unknown, what: 'message' | 'edit'):
 	if (raw.includes('webcrypto') && addressIsToBlame()) return get(_)(what === 'message' ? 'messages.no_crypto_send' : 'messages.no_crypto_edit');
 	if (raw.includes('webcrypto') || raw.includes('persist') || raw.includes('key material')) return `This browser can’t keep encryption keys. Try another browser, or leave private browsing. ${nothing}`;
 	if (raw.includes('missing') && raw.includes('device')) return `Some devices aren’t ready yet: everyone needs an updated Wabi first. ${nothing}`;
-	if (raw.includes('active devices')) return `This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. ${nothing}`;
+	if (raw.includes('active devices')) return get(_)(what === 'message' ? 'device_keys.full_send' : 'device_keys.full_edit', { values: { count: MAX_DEVICES } });
 	if (raw.includes('conversation is opened') && what === 'message') return get(_)('messages.open_first_send');
 	if (raw.includes('pending')) return `Encryption pending: waiting for everyone's devices. ${nothing} You can choose to send server-readable instead.`;
 	if (raw.includes('confirm server-readable')) return `Confirm server-readable for your account first. ${nothing}`;

@@ -112,6 +112,8 @@ struct Client {
     app: Router,
     sid: String,
     events: Vec<Value>,
+    /// What `init` said about messages that come twice.
+    knows_repeats: Value,
 }
 impl Client {
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
@@ -173,6 +175,7 @@ impl Client {
             app: app.clone(),
             sid: handshake["sid"].as_str().unwrap().into(),
             events: vec![],
+            knows_repeats: Value::Null,
         };
         Self::transport(
             app,
@@ -185,7 +188,7 @@ impl Client {
         assert!(connected.starts_with("40"), "{connected}");
         if !token.is_empty() {
             client.emit("join", json!("test client")).await;
-            client.event("init").await;
+            client.knows_repeats = client.event("init").await["knowsRepeats"].clone();
         }
         client
     }
@@ -528,6 +531,7 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
         app: app.clone(),
         sid: handshake["sid"].as_str().unwrap().into(),
         events: vec![],
+        knows_repeats: Value::Null,
     };
     Client::transport(&app, Method::POST, &anonymous.path(), "40{}".into()).await;
     let denied = anonymous.namespace_answer().await;
@@ -677,6 +681,37 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
         let there = state.wdb.list_messages_typed(place, 10).await.unwrap();
         assert_eq!(there.iter().map(|message| message.content.as_str()).collect::<Vec<_>>(), [text]);
     }
+}
+
+/// Somebody writes before the app is here (frontend/src/lib/firstRoom): over plain requests, and the app goes on with it
+/// over its live connection when the page closes in the middle. So the list of messages says what `init` says.
+#[tokio::test]
+async fn a_message_sent_over_http_is_the_same_one_when_the_app_sends_it_again() {
+    async fn ask(app: &Router, token: &str, method: Method, path: &str, body: Value) -> Value {
+        let request = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap()).unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender, _, channel) = seed(&state).await;
+    let (app, token) = (router(&state), token(&state, sender));
+    let list = format!("/messages/{channel}");
+    let said = ask(&app, &token, Method::GET, &list, Value::Null).await["knows_repeats"].clone();
+    assert!(said.as_str().is_some_and(|run| !run.is_empty()), "{said}");
+
+    let name = "optimistic:1-2-3-4";
+    let message = json!({"channel_id": channel, "content": "hello", "client_message_id": name});
+    let first = ask(&app, &token, Method::POST, "/messages", message.clone()).await;
+    assert_eq!(ask(&app, &token, Method::POST, "/messages", message).await["id"], first["id"]);
+    let mut client = Client::connect(&app, &token).await;
+    assert_eq!(client.knows_repeats, said);
+    client.join_channel(&channel).await;
+    client.emit("message", json!({"channelId": channel, "text": "hello", "type": "text", "clientMessageId": name})).await;
+    assert_eq!(client.event("message-accepted").await["messageId"], first["id"]);
+    assert_eq!(ask(&app, &token, Method::GET, &list, Value::Null).await["messages"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
