@@ -254,6 +254,6 @@
 	@container (max-width: 760px) { .stage { flex: none; } }
 	@media (max-width: 860px) {
 		.shader--big { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-		.shader--big .stage { width: min(100%, 52cqh * var(--shape)); }
+		.shader--big .stage { width: min(100%, 48cqh * var(--shape)); }
 	}
 </style>

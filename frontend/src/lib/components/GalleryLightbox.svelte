@@ -345,7 +345,7 @@
 
 {#if visible && currentItem}
 	{@const item = currentItem}
-	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close}>
+	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close} tall={shaderHere && !isHidden}>
 		{#snippet actions()}
 			{#if canZoom}<ZoomButtons {zoom} />{/if}
 			{#if shareRecord}
