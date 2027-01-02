@@ -43,12 +43,15 @@ export const playTime = (minutes: number, words: Words): string => {
 
 const touched = (choices: FlowChoices, id: string) => Object.keys(choices.edits ?? {}).some((key) => key.startsWith(`${id}.`) && !key.slice(id.length + 1).includes('.'));
 
-/** The small words under a part. */
-export function noteOf(doc: FlowDoc, part: Part, choices: FlowChoices, words: Words): string {
+/** The small words of a part. `share`: what is left for a way without odds of its own, in percent. */
+export function noteOf(doc: FlowDoc, part: Part, choices: FlowChoices, words: Words, share: (link: string) => number | undefined = () => undefined): string {
 	const { say, locale } = words;
 	const edit = (field: string, num: Num | undefined, fallback: number) => valueOf(choices.edits?.[`${part.id}.${field}`] ?? num, dialValues(doc, choices), fallback);
 	if (part.kind === 'rule') return '';
-	if (part.note !== undefined && !touched(choices, part.id)) return part.note;
+	// Its odds and its prices belong to its lines, and they stand beside the sign.
+	const own = part.kind === 'chance' ? doc.links.filter((link) => link.from === part.id) : part.kind === 'step' ? doc.links.filter((link) => link.to === part.id) : [];
+	if (part.note !== undefined && !touched(choices, part.id) && !own.some((link) => touched(choices, link.id))) return part.note;
+	if (part.kind === 'chance') return own.filter((link) => !link.remark).map((link) => link.label || oddsOf(doc, link, choices, words, share(link.id))).filter(Boolean).join(',\n');
 	if (part.kind === 'source') {
 		const every = choices.edits?.[`${part.id}.every`];
 		const span = every !== undefined ? { from: every, to: every, unit: part.every?.unit ?? ('round' as const) } : part.every;
@@ -65,37 +68,41 @@ export function noteOf(doc: FlowDoc, part: Part, choices: FlowChoices, words: Wo
 		const limit = edit('limit', part.limit, 0);
 		return limit > 0 ? say('flow.at_most', { values: { n: amount(limit, locale) } }) : '';
 	}
-	if (part.kind === 'step' && part.takes) return say('flow.takes', { values: { time: howLong(part.takes, words, doc.cycle.name) } });
+	if (part.kind === 'step') return [...own.filter((link) => !link.remark).map((link) => link.label || priceOf(doc, link, choices, words)), part.takes ? say('flow.takes', { values: { time: howLong(part.takes, words, doc.cycle.name) } }) : ''].filter(Boolean).join('\n');
 	return '';
 }
 
-/** The words on a line. */
-export function wireWords(doc: FlowDoc, link: Link, choices: FlowChoices, words: Words, rest?: number): string {
-	const { say, locale } = words;
-	if (link.label) return link.label;
-	if (link.remark) return '';
+/** "45% coins". */
+function oddsOf(doc: FlowDoc, link: Link, choices: FlowChoices, { locale }: Words, rest?: number): string {
 	const dials = dialValues(doc, choices);
+	const thing = link.thing ? ` ${link.thing}` : '';
+	const share = choices.edits?.[`${link.id}.share`] ?? (link.share === undefined ? rest : valueOf(link.share, dials, 0));
+	const many = valueOf(link.amount, dials, 1);
+	const wins = many === 1 ? thing : `${share === undefined ? '' : ', '}${amount(many, locale)}${thing}`;
+	return share === undefined ? wins.trim() : `${percent(share, locale)}${wins}`;
+}
+
+/** "70 coins, first one 20". Nothing for a single one of nothing in particular. */
+function priceOf(doc: FlowDoc, link: Link, choices: FlowChoices, { say, locale }: Words): string {
+	const dials = dialValues(doc, choices);
+	const n = valueOf(choices.edits?.[`${link.id}.amount`] ?? link.amount, dials, 1);
+	const price = `${amount(n, locale)}${link.thing ? ` ${link.thing}` : ''}`;
+	if (link.first !== undefined) return say('flow.first_one', { values: { price, n: amount(valueOf(link.first, dials, 0), locale) } });
+	if (link.more !== undefined) return say('flow.then_more', { values: { price, n: amount(valueOf(link.more, dials, 0), locale) } });
+	return link.amount === 1 && n === 1 ? '' : price;
+}
+
+/** The words on a line: only what doesn't stand beside one of its two signs already. */
+export function wireWords(doc: FlowDoc, link: Link, choices: FlowChoices, words: Words): string {
 	const from = doc.parts.find((part) => part.id === link.from);
 	const to = doc.parts.find((part) => part.id === link.to);
-	if (!from || !to) return '';
-	const thing = link.thing ? ` ${link.thing}` : '';
-	if (from.kind === 'chance') {
-		const share = choices.edits?.[`${link.id}.share`] ?? (link.share === undefined ? rest : valueOf(link.share, dials, 0));
-		const many = valueOf(link.amount, dials, 1);
-		const wins = many === 1 ? thing : `${share === undefined ? '' : ', '}${amount(many, locale)}${thing}`;
-		return share === undefined ? wins.trim() : `${percent(share, locale)}${wins}`;
-	}
-	const n = valueOf(choices.edits?.[`${link.id}.amount`] ?? link.amount, dials, 1);
-	if (from.kind === 'choice' || (to.kind === 'step' && (link.first !== undefined || link.more !== undefined))) {
-		const price = `${amount(n, locale)}${thing}`;
-		if (link.first !== undefined) return say('flow.first_one', { values: { price, n: amount(valueOf(link.first, dials, 0), locale) } });
-		if (link.more !== undefined) return say('flow.then_more', { values: { price, n: amount(valueOf(link.more, dials, 0), locale) } });
-		return price;
-	}
-	if (link.amount === 1 && n === 1) return '';
-	// "2 for 1 coin" is already written under the step, and nobody needs to know how fast a store empties.
-	if (choices.edits?.[`${link.id}.amount`] === undefined && ((to.kind === 'step' && to.note) || from.note || (from.kind === 'store' && to.kind !== 'step'))) return '';
-	return `${amount(n, locale)}${thing}`;
+	if (!link.remark && (from?.kind === 'chance' || (to?.kind === 'step' && to.note === undefined))) return '';
+	if (link.label) return link.label;
+	if (link.remark || !from || !to || to.kind === 'step') return '';
+	if (from.kind === 'choice') return priceOf(doc, link, choices, words);
+	// Nobody needs to know how fast a store empties.
+	if (choices.edits?.[`${link.id}.amount`] === undefined && (from.note || from.kind === 'store')) return '';
+	return priceOf(doc, link, choices, words);
 }
 
 /** "7 today, slows at 20". */
