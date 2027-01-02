@@ -114,8 +114,7 @@ function removeLanguageClasses(element: Element): void {
 /** What a block of code says to whoever looks at it now: ••• for what nobody opened there. */
 export function readableCode(pre: Element): string {
 	const code = pre.querySelector('code');
-	if (!code) return '';
-	return pre.closest(CLOSED) ? '•••' : readableText(code);
+	return code ? readableText(code) : '';
 }
 
 /**

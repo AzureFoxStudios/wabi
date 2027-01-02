@@ -6,7 +6,7 @@
 	import { readPost } from '$lib/posts/postParts';
 	import { quotedWords } from '$lib/messageQuote';
 	import { veiled } from '$lib/hiddenWords';
-	import { uncover } from '$lib/spoilers';
+	import { coverOfAll, uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
 	export let message: Message;
@@ -24,7 +24,7 @@
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {
-		if (spoiler) uncover(message.id);
+		if (spoiler) uncover(coverOfAll(message));
 		openPostInReader(message, text, room, { keepReason });
 	}
 </script>

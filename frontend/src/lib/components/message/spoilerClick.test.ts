@@ -31,12 +31,19 @@ test('a link is called by what stands readable on it, and the page stays as it i
 	/** A link with a cover in its words, or with that cover open. */
 	const link = (open: boolean, cover = { textContent: 'butler' }): Element => {
 		const closed = open ? [] : [cover];
-		return { get textContent() { return `Rose, the ${cover.textContent}`; }, querySelector: () => closed[0] ?? null, querySelectorAll: () => closed, cloneNode: () => link(open, { ...cover }) } as unknown as Element;
+		return { get textContent() { return `Rose, the ${cover.textContent}`; }, querySelector: () => closed[0] ?? null, querySelectorAll: () => closed, cloneNode: () => link(open, { ...cover }), closest: () => null } as unknown as Element;
 	};
 	const shut = link(false);
 	expect(readableText(shut)).toBe('Rose, the •••');
 	expect(shut.textContent).toBe('Rose, the butler');
 	expect(readableText(link(true))).toBe('Rose, the butler');
+});
+
+test('what lies under a closed cover itself is called •••, and by its words once that is open', () => {
+	for (const [open, called] of [[false, '•••'], [true, 'the butler']] as const) {
+		const cover = new SmallElement('span', { class: open ? 'spoiler revealed' : 'spoiler', 'data-spoiler': 'true' }, [new SmallElement('pre', {}, ['the butler'])]);
+		expect(readableText(cover.querySelector('pre') as unknown as Element)).toBe(called);
+	}
 });
 
 test('a formula is called by what was written, also once it is drawn and beside a cover', () => {

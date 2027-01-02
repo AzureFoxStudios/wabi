@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { addMessages, locale } from 'svelte-i18n';
+import { clearAuthSession } from './authSession';
 import { displayEnhancementSettingsStore } from './displayEnhancements';
 import { galleryRef, listedGalleryRef, sharedGalleryRef } from './galleryRef';
 import type { GalleryItem } from './galleryStore';
-import { coverAgain, isCovered, isCoveredForAll, uncover } from './spoilers';
+import { coverAgain, coverOfAll, isCovered, isCoveredForAll, uncover } from './spoilers';
 
 const before = get(displayEnhancementSettingsStore);
 afterEach(() => displayEnhancementSettingsStore.set(before));
@@ -16,6 +17,22 @@ test('a marked picture is covered until this person opens it, and again when it 
 	expect(covered()).toEqual([false, true, false]);
 	coverAgain('a');
 	expect(covered()).toEqual([true, true, false]);
+});
+
+test('a message is open with the words it had: once its writer changes them it is covered again, and its quotes with it', () => {
+	const message = { id: 'm-1', text: 'the lake' };
+	const covered = (text: string | null) => get(isCovered)({ ...message, text }, true);
+	uncover(coverOfAll(message));
+	expect([covered('the lake'), covered('the butler did it'), covered(null)]).toEqual([false, true, true]);
+	// Nobody has to open what nobody covered.
+	expect(get(isCovered)({ id: 'm-1', text: 'the butler did it' }, false)).toBe(false);
+});
+
+test('whoever signs out leaves nothing open for the next person on this page', () => {
+	uncover('e');
+	expect(get(isCovered)('e', true)).toBe(false);
+	clearAuthSession();
+	expect(get(isCovered)('e', true)).toBe(true);
 });
 
 test('a spoiler channel and "spoiler all" cover what nobody marked', () => {
