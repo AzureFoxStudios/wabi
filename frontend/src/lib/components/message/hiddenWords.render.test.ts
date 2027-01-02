@@ -69,7 +69,7 @@ test('a picture in hidden words is loaded once they are open, and one beside the
 	// The writer or the room covers all of it: then none.
 	const whole = message('||one ![](/uploads/1.png)|| and ![](/uploads/2.png)', { isSpoiler: true });
 	expect(whole.draw()).not.toContain(' src=');
-	uncover(whole.id);
+	uncover(whole.whole);
 	expect(whole.draw().match(/ src="/g)?.length).toBe(2);
 });
 
