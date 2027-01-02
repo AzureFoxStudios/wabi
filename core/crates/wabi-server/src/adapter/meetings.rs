@@ -3,6 +3,7 @@ use std::sync::{atomic::Ordering, Arc};
 
 use wabidb::{
     error::WabiError,
+    projections::deleted_rooms,
     projections::meetings::{
         encode_answer, encode_ended, encode_event, Coming, EndedMeetings, Meeting, MeetingAnswer, MeetingProjection, MeetingRecord, MeetingState, SavedAnswer, SavedMeeting, ANSWER_EVENT, ENDED_EVENT, EVENT,
     },
@@ -105,13 +106,18 @@ impl WdbAdapter {
     }
 
     /// Erases what meetings said whose time is up, and who came. A month later their number
-    /// goes too. Nobody is told: a page hides them by itself when their time is up.
-    pub async fn erase_ended_meetings(&self, now_millis: i64) -> wabidb::error::Result<()> {
+    /// goes too. Nobody is told: a page hides them by itself when their time is up. `false`:
+    /// none was due, and for that the database was not read.
+    pub async fn erase_ended_meetings(&self, now_millis: i64) -> wabidb::error::Result<bool> {
         if self.read_meetings(now_millis, |read| read.next_to_erase)?.is_none_or(|next| next > now_millis) {
-            return Ok(());
+            return Ok(false);
         }
         let mut first_error = None;
         for (channel_id, ids) in MeetingProjection::to_erase(&self.engine.projection_state(), now_millis)? {
+            // A deleted room is erased with everything in it, and takes no change any more.
+            if deleted_rooms::get(&self.engine.projection_state(), &channel_id)?.is_some() {
+                continue;
+            }
             for ids in ids.chunks(ENDED_TOGETHER) {
                 let ended = EndedMeetings { channel_id: channel_id.clone(), meeting_ids: ids.to_vec(), at_millis: now_millis };
                 // What stands in the way of this room is nothing of the others'.
@@ -121,7 +127,7 @@ impl WdbAdapter {
             }
         }
         self.meetings_saved.fetch_add(1, Ordering::AcqRel);
-        first_error.map_or(Ok(()), Err)
+        first_error.map_or(Ok(true), Err)
     }
 
     async fn end_meetings(&self, ended: &EndedMeetings) -> wabidb::error::Result<()> {

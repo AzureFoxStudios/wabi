@@ -138,7 +138,7 @@ async fn all_workspace_events_accept_local_and_legacy_writes_and_stay_after_a_re
     }
     let before = engine.applied_commit_seq();
     let expected = rows(&engine.projection_state());
-    assert_eq!(engine.applied_commit_seq(), 63); // One placement plus 2 × (29 events + 2 legacy task encodings).
+    assert_eq!(engine.applied_commit_seq(), 65); // One placement plus 2 × (30 events + 2 legacy task encodings).
     for index in INDEXES {
         assert!(engine.projection_state().index_len(index).unwrap() >= 2, "{index}");
     }
