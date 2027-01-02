@@ -21,6 +21,7 @@ const { get } = await import('svelte/store');
 const { E2EE_OBSERVED } = await import('$lib/e2eeEnvelope');
 const { NO_KEY_TEXT } = await import('$lib/e2eeUnreadable');
 const { inFewWords } = await import('$lib/inFewWords');
+const { coverOfAll, uncover } = await import('$lib/spoilers');
 const { channels, channelMessages, channelUnreadCounts, currentUser } = await import('$lib/socket');
 const { followChannel, unfollowChannel } = await import('$lib/following');
 const { followSnapshots, syncFollowedChannelSnapshot } = await import('$lib/followingSnapshots');
@@ -101,6 +102,14 @@ test('a report that sends the words shows exactly them, a spoiler too: the perso
 test('what Wabi says about a message is not set like the words of whoever wrote it', () => {
 	const own = (fields: Fields) => get(inFewWords)(message(fields), 'room').own;
 	expect([own({ text: 'Soup at seven' }), own({ text: 'Soup at seven', isSpoiler: true }), own({ text: NO_KEY_TEXT, e2eeUnreadable: 'no-key' })]).toEqual([true, false, false]);
+});
+
+test('a message whose words went through the word filter is covered and opened as it was sent', () => {
+	const sent = message({ id: 'm-7', text: 'The butler did it', isSpoiler: true });
+	const words = () => get(inFewWords)(sent, 'room', 'The ••• did it').words;
+	expect(words()).toBe('Spoiler');
+	uncover(coverOfAll(sent));
+	expect(words()).toBe('The ••• did it');
 });
 
 test('files and albums are named by what they are, never by the English line the app put there', () => {
