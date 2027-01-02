@@ -294,6 +294,47 @@ async fn whoever_makes_it_says_how_long_it_is_kept_and_can_throw_it_away() {
     assert_eq!(ask(&w, &room, &hana, json!({"operationId": operation})).await.0, 404);
 }
 
+/// Every file below `folder` with this text in it.
+fn files_with(folder: &std::path::Path, text: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if std::fs::read(&path).unwrap().windows(text.len()).any(|piece| piece == text.as_bytes()) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// The server answers a press only when the words have left the disk.
+#[tokio::test]
+async fn thrown_away_it_is_in_no_file_of_the_server() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let (hana, said) = (w.person(w.hana), ["Turnip harvest", "Bring the wheelbarrow."]);
+    let id = format!("meeting_{}", uuid::Uuid::new_v4().simple());
+    let fields = MeetingFields {
+        title: said[0].into(),
+        note: said[1].into(),
+        starts_at_millis: now() - 2 * HOUR,
+        length_minutes: 60,
+        voice_channel_id: None,
+        asked_user_ids: vec![],
+        keep_millis: None,
+    };
+    w.state.wdb.create_meeting(&room, &id, fields, w.hana).await.unwrap();
+    was(&w, &room, None).await;
+    let found = |text: &str| files_with(w.dir.path(), text);
+    assert!(said.iter().all(|text| !found(text).is_empty()), "the test can find it");
+    assert_eq!(w.call(Method::DELETE, &format!("/meetings/{room}/{id}"), &hana, Value::Null).await.0, 200);
+    for text in said {
+        assert_eq!(found(text), Vec::<std::path::PathBuf>::new(), "{text}");
+    }
+    assert!(!found("Plan the field").is_empty(), "the other one stays");
+}
+
 #[tokio::test]
 async fn only_people_of_the_room_and_not_in_private_chats() {
     let w = world().await;

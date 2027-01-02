@@ -3373,7 +3373,6 @@ async fn failed_retention_write_preserves_policy_and_rolls_back_new_channel() {
     let path = dir.path().join("channel_retention.json");
     let original = std::fs::read(&path).unwrap();
     let count = state.wdb.list_channels(None).await.unwrap().len();
-    let prior_mirror = state.wdb.get_channel_retention(&room).await.unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
     let update = request(
         &app,
@@ -3407,10 +3406,6 @@ async fn failed_retention_write_preserves_policy_and_rolls_back_new_channel() {
     assert_eq!(
         state.channel_auto_delete_ms.read().await.get(&room),
         Some(&5000)
-    );
-    assert_eq!(
-        state.wdb.get_channel_retention(&room).await.unwrap(),
-        prior_mirror
     );
     assert_eq!(state.wdb.list_channels(None).await.unwrap().len(), count);
 }
@@ -3492,12 +3487,14 @@ async fn damaged_server_defaults_reject_channel_creation_without_new_state() {
 }
 
 #[tokio::test]
-async fn exact_retention_overrides_stale_database_day_count() {
+async fn a_room_keeps_its_messages_for_the_time_somebody_chose_or_a_day() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, _, owner) = users(&state).await;
     let room = channel(&state, member, ChannelKind::Text).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
+    use wabi_server::api::retention_policy::channel_expiry_micros;
+    assert_eq!(channel_expiry_micros(&state, &room).await, Some(86_400_000_000));
     for (label, expected) in [
         ("forever", None),
         ("live", None),
@@ -3516,37 +3513,8 @@ async fn exact_retention_overrides_stale_database_day_count() {
             .0,
             StatusCode::OK
         );
-        // Seed an actual compatibility record: the current legacy writer has no
-        // projection handler, so invoking it alone would not exercise stale data.
-        state.wdb.engine().projection_state().insert(
-            "channel_retention",
-            room.as_bytes().to_vec(),
-            serde_json::to_vec(&wabidb::domain::RetentionPolicy {
-                channel_id: room.clone(),
-                days: 1,
-                set_at_micros: 0,
-                set_by_user_id: owner,
-            })
-            .unwrap(),
-            0,
-        );
-        assert_eq!(
-            state
-                .wdb
-                .get_channel_retention(&room)
-                .await
-                .unwrap()
-                .unwrap()
-                .days,
-            1
-        );
         let _guard = state.retention_policy_lock.write().await;
-        assert_eq!(
-            wabi_server::api::retention_policy::channel_expiry_micros(&state, &room)
-                .await
-                .unwrap(),
-            expected
-        );
+        assert_eq!(channel_expiry_micros(&state, &room).await, expected, "{label}");
     }
 }
 

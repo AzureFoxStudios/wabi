@@ -8,6 +8,7 @@ use crate::state::AppState;
 use clap::Parser;
 use std::future::IntoFuture;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::signal;
@@ -40,6 +41,11 @@ struct Args {
     #[arg(long, default_value = "./data")]
     data_dir: String,
 
+    /// To go back to the last version before the SQLite database: write the data
+    /// of this stopped server into a new folder, as that version reads it
+    #[arg(long, value_name = "NEW_FOLDER", conflicts_with = "helper_mode")]
+    write_older_files: Option<PathBuf>,
+
     /// Emit the reserved listener address as JSON for a supervising desktop app
     #[arg(long, conflicts_with = "helper_mode")]
     print_bound_address: bool,
@@ -71,77 +77,30 @@ struct Args {
     lan_reachable_at: Option<String>,
 }
 
-/// Maintenance: delete messages whose author has no corresponding user
-/// record. These "ghost" messages render as `Unknown user` / `1` because the
-/// author id (e.g. an early/test account) was never persisted as a profile.
-/// Run with `WABI_PURGE_ORPHANS=1 wabi-server --data-dir ./data`.
-async fn purge_orphaned_messages(data_dir: &str) -> anyhow::Result<()> {
-    use crate::adapter::WdbAdapter;
-    use wabidb::engine::wabi_store::WabiStore;
-
-    info!("purge-orphans: opening store at {}", data_dir);
-    let adapter = WdbAdapter::open(std::path::Path::new(data_dir)).await?;
-    let channels = adapter.list_channels(None).await?;
-    info!("purge-orphans: channels found = {}", channels.len());
-    for ch in &channels {
-        info!(
-            "purge-orphans: channel_id={} name={:?}",
-            ch.channel_id, ch.name
-        );
-    }
-    let all = adapter.list_all_messages_typed().await?;
-    info!(
-        "purge-orphans: total messages in projection = {}",
-        all.len()
+fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
+    use wabidb::error::WabiError;
+    let newest = wabidb::inspect::older_files_from_database(database, target).map_err(|error| match error {
+        WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
+        // Most often nothing is damaged, and the place is only not a good one.
+        WabiError::Corrupt { location, detail } => anyhow::anyhow!("{location}: {detail}"),
+        other => other.into(),
+    })?;
+    println!(
+        "Written and compared, up to change {newest}: {target}\n\
+         To start the version before SQLite (Git tag before-sqlite) with it, do this in this order. Then no version \
+         begins an empty server, also when it is started in between:\n\
+         1. Move the folder {target} into {database}.\n\
+         2. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
+         there, the folder before-sqlite to another place.\n\
+         3. In {database}, move the folder projections out of the folder {name} to where the file of that name was, \
+         and last the file storage-manifest.json. The folder {name} is empty then; delete it.\n\
+         The file root_key stays where it is, and so does everything beside {database}.\n\
+         {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \
+         delete it: a backup takes it along when it is in the data folder.",
+        target = target.display(),
+        database = database.display(),
+        name = target.file_name().unwrap_or(target.as_os_str()).display(),
     );
-    let users = adapter.list_users().await?;
-    info!("purge-orphans: total users = {}", users.len());
-    for u in &users {
-        info!(
-            "purge-orphans: USER id={} username={:?}",
-            u.user_id, u.username
-        );
-    }
-    for m in &all {
-        let author = adapter.get_user(m.author_user_id).await.ok().flatten();
-        info!(
-            "purge-orphans: ALL msg={} channel_id={} author_user_id={} has_author={} content={:?}",
-            m.message_id,
-            m.channel_id,
-            m.author_user_id,
-            author.is_some(),
-            m.content.chars().take(20).collect::<String>()
-        );
-    }
-    let mut purged = 0usize;
-    for ch in channels {
-        let msgs = adapter.list_messages_typed(&ch.channel_id, 100_000).await?;
-        for m in msgs {
-            let author = adapter.get_user(m.author_user_id).await.ok().flatten();
-            let username = author
-                .as_ref()
-                .map(|u| u.username.clone())
-                .unwrap_or_default();
-            info!(
-                "purge-orphans: chan={} msg={} author_user_id={} has_author={} username={:?}",
-                ch.channel_id,
-                m.message_id,
-                m.author_user_id,
-                author.is_some(),
-                username
-            );
-            let has_author = author.is_some();
-            if !has_author {
-                info!(
-                    "purge-orphans: deleting {} (author {}) in {}",
-                    m.message_id, m.author_user_id, ch.channel_id
-                );
-                adapter.delete_message(&m.message_id, 75).await?;
-                purged += 1;
-            }
-        }
-    }
-    info!("purge-orphans: done, purged {} message(s)", purged);
     Ok(())
 }
 
@@ -200,18 +159,26 @@ pub async fn run() -> anyhow::Result<()> {
 /// [`run`] for a host executable that carries domain modules
 /// (`crate::domain_modules`). The stock `wabi-server` passes none.
 ///
-/// Modules are loaded only by the normal server path. The helper and
-/// Planner modes and the `WABI_PURGE_ORPHANS`
-/// maintenance run open no module.
+/// Modules are loaded only by the normal server path, not by the helper and
+/// Planner modes.
 pub async fn run_with_modules(
     modules: Vec<crate::domain_modules::DomainModule>,
 ) -> anyhow::Result<()> {
     let args = Args::parse();
     if args.personal_planner {
-        return personal_planner::run(std::path::Path::new(&args.data_dir));
+        return personal_planner::run(Path::new(&args.data_dir));
     }
     if args.build_info {
         println!("{}", api::public::build_identity());
+        return Ok(());
+    }
+    if let Some(target) = &args.write_older_files {
+        return write_older_files(&Path::new(&args.data_dir).join("wabidb"), target);
+    }
+    // Earlier versions deleted messages without an author with it, and ended. A
+    // script that still asks for that must not get a running server.
+    if std::env::var_os("WABI_PURGE_ORPHANS").is_some() {
+        println!("WABI_PURGE_ORPHANS does nothing any more. The server was not started; start it without this setting.");
         return Ok(());
     }
 
@@ -266,15 +233,6 @@ pub async fn run_with_modules(
 
 /// The server itself, once logging is set up.
 async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) -> anyhow::Result<()> {
-    // One-shot maintenance mode: purge messages whose author no longer
-    // exists as a user (orphaned/ghost messages). Triggered via the
-    // WABI_PURGE_ORPHANS env var so it doesn't disturb clap arg parsing.
-    if std::env::var("WABI_PURGE_ORPHANS").is_ok() {
-        let data_dir =
-            std::env::var("WABI_PURGE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
-        return purge_orphaned_messages(&data_dir).await;
-    }
-
     info!("🚀 Wabi Node v{}", env!("CARGO_PKG_VERSION"));
 
     // --- Helper mode: outbound worker, no listening socket ---
@@ -752,7 +710,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
                         if let Err(error) = api::retention_policy::sweep_expired_channel(
-                            &state, &channel_id, now_micros, 1000,
+                            &state, &channel_id, now_micros, api::retention_policy::TOGETHER,
                         ).await {
                             tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
                         }
@@ -779,6 +737,9 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         );
     }
     let _storage_watch = spawn_storage_watch(&state);
+    spawn_deleting_of_older_files(&state);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::freed_memory::spawn_handing_back();
     crate::project_rules::spawn(state.clone());
     crate::meeting_knocks::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
@@ -824,8 +785,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                 _ => crate::lore::LoreMode::Sidecar,
             },
             lore_server_url: config.lore.server_url.clone(),
-            lore_binary_path: std::path::PathBuf::from(&config.lore.binary_path),
-            lore_data_dir: std::path::PathBuf::from(&config.lore.data_dir),
+            lore_binary_path: PathBuf::from(&config.lore.binary_path),
+            lore_data_dir: PathBuf::from(&config.lore.data_dir),
             default_blob_max_size_mb: config.lore.default_blob_max_size_mb,
             recordings_channel_name: config
                 .lore
@@ -837,10 +798,10 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         if let Err(e) = service.health_check().await {
             tracing::warn!("[lore] Health check failed: {} — Lore addon disabled", e);
         } else {
-            // Rehydrate the in-memory repo index from durable WDB records so
-            // Lore survives a restart (the index is not persisted on its own).
-            if let Ok(records) = state.wdb.list_lore_repos().await {
-                if !records.is_empty() {
+            // Lore keeps the list of rooms and their projects in memory. Without
+            // that list a project would look free to every room, so Lore stays off.
+            match state.wdb.list_lore_repos().await {
+                Ok(records) => {
                     let count = records.len();
                     let projects: Vec<i64> = records.iter().map(|record| record.channel_id).collect();
                     service
@@ -860,12 +821,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                     for project in projects {
                         crate::api::lore::finish_earlier_changes(&state, &service, project).await;
                     }
-                    tracing::info!("[lore] Rehydrated {} Lore repo(s) from WDB", count);
+                    state.set_lore_service(Arc::new(service)).await;
+                    tracing::info!("[lore] Lore addon initialized with {count} project(s)");
                 }
+                Err(e) => tracing::error!("[lore] The list of projects cannot be read: {e} — Lore addon disabled"),
             }
-            let lore_service = Arc::new(service);
-            state.set_lore_service(lore_service).await;
-            tracing::info!("[lore] Lore addon initialized");
         }
     }
 
@@ -928,11 +888,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
             .expect("Socket.IO handle lock poisoned")
             .take();
         if let Some(io) = io {
-            if tokio::time::timeout(std::time::Duration::from_secs(5), io.close())
-                .await
-                .is_err()
-            {
-                tracing::warn!("Socket.IO close exceeded 5 seconds during shutdown");
+            // Everybody connected is told within milliseconds. A connection that
+            // its own person ends in that moment is waited for without an end:
+            // nobody reads what socketioxide 0.16 still sends it.
+            if tokio::time::timeout(std::time::Duration::from_secs(1), io.close()).await.is_err() {
+                info!("Somebody left while the server was closing the connections");
             }
         }
         shutdown_state.tailcat.shutdown().await;
@@ -964,7 +924,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
 
     // A settings file made in the last minute is missed too if it is gone at the next start.
     state.seen_files.note();
-    write_last_snapshot(&state).await;
+    close_database(&state).await;
     server_result?;
     door_result?;
 
@@ -972,27 +932,63 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     Ok(())
 }
 
+/// The files of the version before `wabi.sqlite3` stay until the server has run on ten
+/// different days since the data moved, in case somebody wants to go back. They hold text
+/// that people delete in that time, so not longer.
+fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
+    use wabidb::engine::OlderFiles;
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            match state.instance_operations.run(state.wdb.engine().forget_older_files()).await {
+                Ok(OlderFiles::Later) => {}
+                Ok(OlderFiles::None) => return,
+                Ok(OlderFiles::Deleted) => {
+                    info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
+                    return;
+                }
+                Ok(OlderFiles::Stay(why)) => {
+                    let told = format!(
+                        "The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}"
+                    );
+                    tracing::warn!("{told}");
+                    eprintln!("Wabi: {told}");
+                    return;
+                }
+                // A file of another user, for example. Each try looks at the whole database
+                // first, so not every hour.
+                Err(error) => {
+                    tracing::warn!("The files of the older version (wabidb/before-sqlite) are not deleted yet: {error}");
+                    interval.reset_after(std::time::Duration::from_secs(24 * 60 * 60));
+                }
+            }
+        }
+    });
+}
+
 /// How long a stop waits for requests under way.
 const DRAIN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// Write the storage engine's last snapshot, so that the next start does not
-/// read the log since the one before. On a thread of its own, because leaving
-/// the runtime would wait for a blocking task: a disk that does not answer
-/// costs a longer next start, never a stop that hangs.
-async fn write_last_snapshot(state: &Arc<AppState>) {
-    let (done, written) = tokio::sync::oneshot::channel();
+/// Save what is still waiting and leave the database as one file. On a thread of
+/// its own, because leaving the runtime would wait for a blocking task: a disk
+/// that does not answer must not make a stop hang. What was confirmed is saved
+/// either way.
+async fn close_database(state: &Arc<AppState>) {
+    let (done, closed) = tokio::sync::oneshot::channel();
     let state = state.clone();
-    let started = std::thread::Builder::new().name("wabi-last-snapshot".into()).spawn(move || {
-        let _ = done.send(state.wdb.engine().write_last_snapshot());
+    let started = std::thread::Builder::new().name("wabi-db-close".into()).spawn(move || {
+        state.wdb.engine().close();
+        let _ = done.send(());
     });
     if let Err(error) = started {
-        tracing::warn!("The last snapshot was not written: {error}");
+        tracing::warn!("The database was not closed: {error}");
         return;
     }
-    match tokio::time::timeout(std::time::Duration::from_secs(20), written).await {
-        Ok(Ok(Ok(()))) => {}
-        Ok(Ok(Err(error))) => tracing::warn!("The last snapshot was not written: {error}"),
-        Ok(Err(_)) | Err(_) => tracing::warn!("The last snapshot was not finished in time; the next start reads more of the log"),
+    if tokio::time::timeout(std::time::Duration::from_secs(20), closed).await.is_err() {
+        tracing::warn!("The database was not closed in time. Nothing is lost; the next start goes on from there");
     }
 }
 
@@ -1076,12 +1072,12 @@ fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
     filter
 }
 
-/// Say that the database takes no more writes, on the screen and in the log, and
-/// say it again: the disk may have been too full for the first line.
+/// Say that nothing can be saved, on the screen and in the log, and say it again
+/// every ten minutes: the disk may have been too full for the first line.
 ///
-/// Writing does not start again by itself. After a write that failed half way
-/// the running engine cannot know what reached the disk; a new start reads the
-/// files and finds out.
+/// With a full disk saving works again by itself as soon as there is room. After
+/// a disk that failed it does not: the running engine cannot know what reached
+/// the disk, and a new start finds out.
 fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let state = Arc::downgrade(state);
     tokio::spawn(async move {
@@ -1091,24 +1087,39 @@ fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
         loop {
             interval.tick().await;
             let Some(state) = state.upgrade() else { return };
-            let Some(reason) = state.wdb.engine().halt_reason() else { continue };
+            let engine = state.wdb.engine();
+            if engine.disk_is_full() {
+                // Its own error says nothing new.
+                let _ = engine.try_the_disk().await;
+            }
+            let trouble = match engine.halt_reason() {
+                Some(reason) => storage_stopped_text(&reason),
+                None if engine.disk_is_full() => DISK_FULL.to_owned(),
+                None => {
+                    if said.take().is_some() {
+                        eprintln!("There is room on the disk again. Wabi takes messages and changes as before.");
+                    }
+                    continue;
+                }
+            };
             if said.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(600)) {
                 continue;
             }
             said = Some(std::time::Instant::now());
-            let told = storage_stopped_text(&reason);
-            tracing::error!("{told}");
-            eprintln!("{told}");
+            tracing::error!("{trouble}");
+            eprintln!("{trouble}");
         }
     })
 }
 
+const DISK_FULL: &str = "The disk is full. Wabi saves no messages and no changes until there is room; reading still \
+    works. Make room, then it goes on by itself, without a restart. Everything it had confirmed as saved is kept.";
+
 fn storage_stopped_text(reason: &str) -> String {
-    let reason = reason.replace("INTERNAL INVARIANT VIOLATED: ", "");
     format!(
         "Wabi takes no more messages or changes until it is restarted; reading still works. The database reported: {reason}. \
-         If the disk is full, make room first. Then restart the server. Everything it had confirmed as saved is kept. \
-         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"After a full disk\"."
+         Everything it had confirmed as saved is kept. \
+         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"When the disk is full or fails\"."
     )
 }
 

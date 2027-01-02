@@ -336,7 +336,7 @@ async fn sign_in_logout_holds_behind_pause_and_fails_closed_when_fenced() {
 
     let held = login(&app, "member").await;
     let key = sign_in_key(&held.access);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let paused = state.instance_operations.quiesce().await.unwrap();
     let request_app = app.clone();
     let token = held.access.clone();
@@ -349,22 +349,22 @@ async fn sign_in_logout_holds_behind_pause_and_fails_closed_when_fenced() {
     .await
     .unwrap();
     assert!(!caller.is_finished());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(!state.revocations.read().await.jtis.contains_key(&key));
     drop(paused);
     let (status, body) = tokio::time::timeout(Duration::from_secs(3), caller).await.unwrap().unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert!(state.revocations.read().await.jtis.contains_key(&key));
 
     let fenced = login(&app, "member").await;
     let claims = claims_of(&fenced.access);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     state.wdb.engine().fence_local_writer().await.unwrap();
     let (status, body) = logout(&app, &fenced.access).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_ne!(body.get("success"), Some(&json!(true)));
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(!state.revocations.read().await.jtis.contains_key(&sign_in_key(&fenced.access)));
     assert!(!state.is_token_revoked(&claims.jti, uid, claims.iat).await, "the token still works in memory");
 }

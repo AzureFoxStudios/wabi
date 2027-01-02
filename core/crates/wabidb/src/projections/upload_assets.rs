@@ -3,7 +3,7 @@
 //! an upload can be checked.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::{
         handler::{DurableEvent, Projection},
@@ -71,7 +71,7 @@ impl Projection for UploadAssetsProjection {
             });
         }
         let record = decode(&event.payload)?;
-        if let Some(existing) = state.get(INDEX, record.filename.as_bytes()) {
+        if let Some(existing) = state.get(INDEX, record.filename.as_bytes())? {
             if decode(&existing)? != record {
                 return Err(WabiError::Corrupt {
                     location: INDEX.into(),
@@ -84,8 +84,7 @@ impl Projection for UploadAssetsProjection {
             INDEX,
             record.filename.as_bytes().to_vec(),
             event.payload.clone(),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }

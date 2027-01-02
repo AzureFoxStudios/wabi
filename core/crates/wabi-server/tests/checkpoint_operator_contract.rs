@@ -406,6 +406,20 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
     assert_eq!(job.failure_code.as_deref(), Some("checkpoint_drain_failed"));
     drop(held);
     assert!(state.instance_operations.healthy_for_checkpoint());
+    // Nobody was busy, but the database could not be copied in time.
+    let mut hurried = policy.clone();
+    hurried.drain_timeout = Duration::from_secs(30);
+    hurried.export_limits.copy_timeout = Duration::from_nanos(1);
+    let jobs = CheckpointJobs::open(Some(hurried), &state.config).unwrap();
+    jobs.start(state.clone()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while jobs.status().active_job_id.is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(jobs.status().jobs.last().unwrap().failure_code.as_deref(), Some("checkpoint_database_failed"));
     let mut record = serde_json::to_value(&job).unwrap();
     record["phase"] = json!("copying");
     record["finishedAtUnixMs"] = Value::Null;
@@ -422,6 +436,8 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
     assert!(reopened.status().active_job_id.is_none());
     assert!(!reopened.status().full_instance_ready);
     policy.max_stored_bytes = 1;
+    let records = || std::fs::read_dir(temp.path().join("checkpoints")).unwrap().count();
+    let before = records();
     let denied = CheckpointJobs::open(Some(policy), &state.config).unwrap();
     denied.start(state.clone()).unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -435,13 +451,7 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
         denied.status().jobs.last().unwrap().failure_code.as_deref(),
         Some("storage_budget_failed")
     );
-    assert_eq!(
-        std::fs::read_dir(temp.path().join("checkpoints"))
-            .unwrap()
-            .count(),
-        1,
-        "a refused storage reservation must not allocate another disk record"
-    );
+    assert_eq!(records(), before, "a refused storage reservation must not allocate another disk record");
 }
 
 async fn context_call(
@@ -545,12 +555,12 @@ async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after
         receipt.applied_commit_seq
     );
     assert_eq!(
-        verified.claims().commit_prefix_fingerprint,
-        receipt.commit_prefix_fingerprint
+        verified.claims().content_fingerprint,
+        receipt.content_fingerprint
     );
     assert_eq!(
         verified.claims().bootstrap_fingerprint,
-        state.wdb.engine().replica_fingerprint()
+        state.wdb.engine().root_key_name()
     );
     assert_eq!(body["claims"]["allocation"], json!({"kind":"unknown"}));
     for private in [
@@ -603,8 +613,8 @@ async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after
         verified.claims().applied_commit_seq
     );
     assert_eq!(
-        protected.commit_prefix_fingerprint,
-        verified.claims().commit_prefix_fingerprint
+        protected.content_fingerprint,
+        verified.claims().content_fingerprint
     );
     let root_key: [u8; 32] = hex::decode(
         std::fs::read_to_string(inactive.join("data/wabidb/root_key"))

@@ -1,7 +1,7 @@
 //! A card on its way from one holder to the next: who offers it, to whom, what is
 //! done and what is left, and whether somebody took it. Until it is taken the card
 //! stays with whoever offers it.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::project_tasks::{self, ProjectTaskRecord};
@@ -107,20 +107,16 @@ pub struct ProjectHandoverProjection;
 
 impl ProjectHandoverProjection {
     pub fn get(state: &ProjectionState, channel_id: &str, handover_id: &str) -> Result<Option<ProjectHandoverRecord>> {
-        state.get(INDEX_NAME, &encode_key(channel_id, handover_id)).map(|bytes| decode_record(&bytes)).transpose()
+        state.get(INDEX_NAME, &encode_key(channel_id, handover_id))?.map(|bytes| decode_record(&bytes)).transpose()
     }
 
     /// Every handover of a Project, the latest change first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectHandoverRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match decode_record(value) {
-            Ok(row) => rows.push(row),
-            Err(err) => error = Some(err),
-        });
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
+        })?;
         rows.sort_by(|a, b| b.updated_at_micros.cmp(&a.updated_at_micros).then_with(|| a.handover_id.cmp(&b.handover_id)));
         Ok(rows)
     }
@@ -134,9 +130,9 @@ impl Projection for ProjectHandoverProjection {
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let saved = decode_event(&event.payload)?;
         let record = &saved.handover;
-        state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.handover_id), encode(record), event.commit_seq);
+        state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.handover_id), encode(record))?;
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }

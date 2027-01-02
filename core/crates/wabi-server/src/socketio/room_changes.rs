@@ -28,9 +28,11 @@ fn announce_room_changes(app: &Arc<AppState>) {
 /// Somebody came into a room, or (`None`) a gate of it was lifted. A page read the meetings
 /// of the rooms it was in before, and asks for no others: it is told to look at this one, if
 /// it has any. On a task of its own, because whoever lets people in holds the gate that
-/// `tell_readers_among` waits for. Whoever is still shut out is told nothing.
+/// `tell_readers_among` waits for. Whoever is still shut out is told nothing. When nobody can say
+/// whether it has any, the page looks for itself.
 fn tell_newcomer_of_meetings(state: &AppState, channel_id: &str, newcomer: Option<i64>) {
-    if !state.wdb.meetings_now(chrono::Utc::now().timestamp_millis()).iter().any(|meeting| meeting.channel_id == channel_id) { return; }
+    let now = state.wdb.meetings_now(chrono::Utc::now().timestamp_millis());
+    if now.is_ok_and(|meetings| meetings.iter().all(|meeting| meeting.channel_id != channel_id)) { return; }
     let Some(live) = live_state(state) else { return };
     let channel_id = channel_id.to_string();
     let operations = live.app.instance_operations.clone();

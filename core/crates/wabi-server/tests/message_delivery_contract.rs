@@ -21,12 +21,10 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{
         handler::{DurableEvent, Projection},
         messages::{encode_record, MessagesProjection},
     },
-    sequencer::types::{CommandCommit, EventToWrite},
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -286,36 +284,10 @@ impl WebhookProbe {
     }
 }
 
-async fn poison_writer(state: &AppState) {
-    // Same real durable-then-projection failure as write_visibility_contract.
-    // The engine stops writes, but previously applied auth/channel reads work.
-    let engine = state.wdb.engine();
-    engine
-        .get_or_create_stream_key("delivery-fault")
-        .await
-        .unwrap();
-    assert!(engine
-        .run_command(CommandCommit {
-            room_owner_precondition: None,
-            caller_user_id: 1,
-            caller_device_id: "test".into(),
-            command_name: "delivery-fault".into(),
-            idempotency_key: None,
-            essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![EventToWrite {
-                stream_id: "delivery-fault".into(),
-                stream_kind: 6,
-                // Malformed identity events are refused before durability. Use
-                // the audit projection to exercise durable application failure.
-                event_type: "role_assigned".into(),
-                record_kind: RecordKind::Event,
-                plaintext: vec![]
-            }],
-        })
-        .await
-        .is_err());
-    assert!(!engine.is_healthy());
+/// From here on nothing can be saved, and reading still works.
+fn stop_saving(state: &AppState) {
+    state.wdb.engine().close();
+    assert!(!state.wdb.engine().is_healthy());
 }
 
 #[tokio::test]
@@ -327,7 +299,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
     recipient.join_channel(&channel).await;
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let paused = state.instance_operations.quiesce().await.unwrap();
     // The fixture's Engine.IO transport is outside API middleware, so a 200
     // here demonstrates callback admission rather than an HTTP-only pause.
@@ -346,7 +318,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     })
     .await
     .unwrap();
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state
         .wdb
         .list_messages_typed(&channel, 10)
@@ -368,7 +340,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].message_id, id);
     assert_eq!(messages[0].content, "held then committed");
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
 }
 
 #[tokio::test]
@@ -413,7 +385,7 @@ async fn committed_text_is_accepted_but_failed_text_and_file_writes_have_no_succ
         "positive control proves webhook delivery is active"
     );
     let cached = state.session_messages.read().await.clone();
-    poison_writer(&state).await;
+    stop_saving(&state);
     let watermark = state.wdb.engine().projection_state().applied_commit_seq();
     for (nonce, kind) in [("failed-text", "text"), ("failed-file", "file")] {
         sender
@@ -465,18 +437,13 @@ async fn committed_text_is_accepted_but_failed_text_and_file_writes_have_no_succ
     );
 }
 
-fn segment_sizes(path: &Path) -> Vec<(PathBuf, u64)> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            entries.extend(segment_sizes(&path));
-        } else if path.extension().is_some_and(|ext| ext == "wseg") {
-            entries.push((path.clone(), std::fs::metadata(path).unwrap().len()));
-        }
-    }
-    entries.sort();
-    entries
+fn database_files(data: &Path) -> Vec<PathBuf> {
+    let folder = data.join("wabidb");
+    let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+    files.retain(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("wabi.sqlite3")));
+    files.sort();
+    assert!(!files.is_empty());
+    files
 }
 
 #[tokio::test]
@@ -493,7 +460,8 @@ async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
     recipient.join_channel(&channel).await;
-    let before = segment_sizes(dir.path());
+    let sizes = || database_files(dir.path()).iter().map(|path| std::fs::metadata(path).unwrap().len()).collect::<Vec<_>>();
+    let before = sizes();
     let watermark = state.wdb.engine().projection_state().applied_commit_seq();
     sender
         .emit(
@@ -522,11 +490,12 @@ async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
         state.wdb.engine().projection_state().applied_commit_seq(),
         watermark
     );
-    assert_eq!(
-        segment_sizes(dir.path()),
-        before,
-        "the real live handler neither creates nor appends a segment"
-    );
+    assert_eq!(sizes(), before, "nothing was written for it");
+    state.wdb.engine().close();
+    for file in database_files(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(12).any(|part| part == b"session only"), "it is in {}", file.display());
+    }
 }
 
 #[tokio::test]
@@ -670,21 +639,19 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
     let mut writer = Client::connect(&router(&state), &token(&state, writer_id)).await;
     writer.emit("message", json!({"channelId": room, "clientMessageId": "c1", "text": "hello"})).await;
     let id = writer.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
-    // The same id in a second room, as old data may have it: nobody can say which of them is meant. Nothing
-    // writes that any more, so its row is put there by hand, and the next thing that is stored brings it in.
+    // The same id in a second room, as old data may have it: nobody can say which of them is meant. The server
+    // writes no such thing any more, so the row goes past the commands.
     let other = state.wdb.create_channel("Other", ChannelKind::Text, writer_id, false).await.unwrap();
-    let projections = state.wdb.engine().projection_state();
-    let mut twin = MessagesProjection::get_message(projections, &room, &id).unwrap().unwrap();
+    let mut twin = MessagesProjection::get_message(&state.wdb.engine().projection_state(), &room, &id).unwrap().unwrap();
     twin.channel_id = other.clone();
     twin.encrypted_body_ref = "its twin".into();
     let created = DurableEvent {
-        commit_seq: projections.applied_commit_seq() + 1,
+        commit_seq: state.wdb.engine().applied_commit_seq(),
         stream_id: other.clone(),
         event_type: "message_created".into(),
         payload: encode_record(&twin),
     };
-    MessagesProjection.apply(&created, projections).unwrap();
-    state.wdb.create_channel("One more", ChannelKind::Text, writer_id, false).await.unwrap();
+    state.wdb.engine().change_tables(move |tables| MessagesProjection.apply(&created, tables)).await.unwrap();
     assert!(state.wdb.get_message_typed(&id).await.is_err());
 
     for (message, code, error) in [

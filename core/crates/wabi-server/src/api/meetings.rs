@@ -149,7 +149,7 @@ async fn list_meetings(State(state): State<Arc<AppState>>, auth: AuthUser, Path(
         let skip = past.len().saturating_sub(MOST_PAST);
         rows.extend(past.into_iter().skip(skip));
     }
-    let rows: Vec<Meeting> = rows.into_iter().map(|row| state.wdb.with_answers(row)).collect();
+    let rows = rows.into_iter().map(|row| state.wdb.with_answers(row)).collect::<wabidb::error::Result<Vec<Meeting>>>()?;
     name_for_guest(&state, &auth, &rows).await;
     Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "nowMillis": now })))
 }
@@ -163,12 +163,12 @@ async fn list_meetings_everywhere(State(state): State<Arc<AppState>>, auth: Auth
     let now = now_millis();
     let mut open: HashMap<String, bool> = HashMap::new();
     let mut rows = vec![];
-    for row in state.wdb.meetings_now(now).iter().filter(|row| row.is_of_now(now)) {
+    for row in state.wdb.meetings_now(now)?.iter().filter(|row| row.is_of_now(now)) {
         if !open.contains_key(&row.channel_id) {
             open.insert(row.channel_id.clone(), channel_access::require_access(&state, auth.user_id, &row.channel_id).await.is_ok());
         }
         if open[&row.channel_id] {
-            rows.push(state.wdb.with_answers(row.clone()));
+            rows.push(state.wdb.with_answers(row.clone())?);
         }
     }
     name_for_guest(&state, &auth, &rows).await;
@@ -291,12 +291,12 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
         (Some(label), _) => keep_millis(label)?,
         (None, Some(before)) => before.keep_millis,
         // To the millisecond: who set a room to forget after a day promised that to the people in it.
-        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await?).map(|room| room as i64),
+        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await).map(|room| room as i64),
     };
     Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked, keep_millis })
 }
 
-/// A meeting that is made or changed is stored whole, and the log keeps each. Cancelling and
+/// A meeting that is made or changed is stored whole. Cancelling and
 /// throwing away are never refused for it.
 async fn admit(state: &AppState, auth: &AuthUser, fields: &MeetingFields) -> Result<()> {
     writing_limits::admit_bytes(state, auth.user_id, fields.title.len() + fields.note.len() + fields.asked_user_ids.len() * 8).await
@@ -321,7 +321,7 @@ async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 return Ok(one(&work, &auth, stored).await);
             }
             // Nothing stays in such a room, and nobody who comes later would find it.
-            if super::channels::retention_label(&work, &channel_id).await? == "live" {
+            if super::channels::retention_label(&work, &channel_id).await == "live" {
                 return Err(AppError::BadRequest("This room keeps nothing, so it has no meetings".into()));
             }
             let new = fields(&work, &auth, &channel_id, body, None).await?;
@@ -403,8 +403,7 @@ async fn keep_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path((
         .await
 }
 
-/// One that is over. As with a deleted message, nobody can read it any more,
-/// but the log of events still has what it was.
+/// One that is over. What it said and who came has left the server's files when this answers.
 async fn throw_away_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, meeting_id)): Path<(String, String)>) -> Result<Json<Value>> {
     let authorization = channel_access::admit_mutation(&state, &auth).await?;
     let work = state.clone();

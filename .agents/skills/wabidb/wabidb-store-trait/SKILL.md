@@ -5,7 +5,7 @@ description: "Use when wiring a domain read or write through the WabiStore trait
 
 # WabiDB Store Trait
 
-This skill covers the `WabiStore` trait — the typed domain API that sits between the wabi-server handlers and the WabiDB engine. It maps event-based projection data to clean domain types.
+The `WabiStore` trait is the typed domain API between the handlers of wabi-server and the WabiDB engine: rows in, domain types out.
 
 ## When to Use
 
@@ -16,7 +16,7 @@ This skill covers the `WabiStore` trait — the typed domain API that sits betwe
 
 ## Prerequisites
 
-- Understanding of WabiDB projections (see wabidb-projection-system skill)
+- The engine: `docs/ai/wabidb-engine.md`, `docs/ai/wabidb-projections.md` (skill `wabidb-engine`)
 - Familiarity with Rust async traits
 
 ## Key Files
@@ -101,10 +101,13 @@ Domain types use `serde_json` serialization (not postcard) since they cross the 
 async fn list_wiki_pages(&self, channel_id: &str) -> Result<Vec<WikiPage>> {
     use wabidb::projections::wiki;
     let state = self.engine.projection_state();
-    let records = wiki::WikiProjection::list_pages(&state, channel_id, false)?;
+    let records = wiki::WikiProjection::list_pages(state, channel_id, false)?;
     Ok(records.into_iter().map(WikiPage::from).collect())
 }
 ```
+
+A read that fails is an error and goes up with `?`. Never turn it into an empty list or `None`:
+then something gets deleted, or somebody gets in.
 
 Steps:
 1. Import the projection module
@@ -129,17 +132,15 @@ async fn create_wiki_page(&self, channel_id: &str, title: &str, body: &str, auth
         is_deleted: false,
     };
     let payload = encode_record(&record);
-    let seq = self.run(author_user_id, "create_wiki_page", channel_id, "wiki_page_created", 6, payload, true, None).await?;
+    let seq = self.run(…).await?;   // copy the arguments from the neighbour
     Ok(format!("page_{:x}", seq))
 }
 ```
 
 The `self.run()` method:
-1. Registers a stream encryption key if needed
-2. Creates a `CommandCommit` with one `EventToWrite`
-3. Submits to the engine's sequencer
-4. Returns the assigned `commit_seq`
-5. The projection handler processes the event and inserts the record
+1. Makes a `CommandCommit` with one `EventToWrite`
+2. Hands it to the engine, where the writer checks it and the projection stores the row
+3. Returns the number of the change (`commit_seq`) when it is on the disk
 
 ### Event Types By Domain
 
@@ -157,8 +158,7 @@ Removal also appends existing `call_participant_left` JSON events (kind 6) for
 the account's live participant rows in ALL calls scoped to the group, including
 ended calls. Last-member leave retires remaining call rows and ends active
 sessions in the same command. `list_channel_call_sessions` is the typed read for
-this: the adapter scans/decode-checks `call_sessions` and filters by channel;
-there is no new secondary index or silent corrupt-row fallback. Re-add never
+this: the adapter reads `call_sessions` and filters by channel. Re-add never
 revives old call consent. Group IDs with an existing membership revision cannot
 be recreated after deletion. Empty deltas are rejected; the low-level command
 supports an atomic add/remove pair, while admitted socket operations select one.
@@ -197,7 +197,7 @@ impl WabiStore for LocalWabiStore {
 
 1. **Domain type** in `src/domain/mod.rs` — struct + `From<Record>` impl
 2. **Trait methods** in `WabiStore` — add with default stub
-3. **WdbAdapter impl** — read from projection (messages, channels and channel members are read from the SQLite read model through `ProjectionState::read_model()`), write by copying the target module's existing `run`/`run_room` pattern
+3. **WdbAdapter impl** — read from projection, write by copying the target module's existing `run`/`run_room` pattern
 4. **LocalWabiStore impl** — add HashMap field + read methods
 5. **Import** `use wabidb::engine::wabi_store::WabiStore;` in API handlers
 

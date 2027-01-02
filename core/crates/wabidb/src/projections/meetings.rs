@@ -3,9 +3,9 @@
 //! A record of its own and not a message, so that it stands until it is over also in a
 //! room that forgets its messages after a day. Every answer has a row of its own: in a big
 //! room a yes would otherwise write everybody's answers once more.
-use crate::engine::locks::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
+use crate::store::ProjectionState;
 use serde::{Deserialize, Serialize};
 
 pub const INDEX_NAME: &str = "meetings";
@@ -208,54 +208,50 @@ fn answer_key(channel_id: &str, meeting_id: &str, user_id: u64) -> Vec<u8> {
     key
 }
 
-fn insert_answer(state: &ProjectionState, saved: &SavedAnswer, commit_seq: u64) {
-    state.insert(ANSWER_INDEX, answer_key(&saved.channel_id, &saved.meeting_id, saved.answer.user_id), encode(saved), commit_seq);
+fn insert_answer(state: &ProjectionState, saved: &SavedAnswer) -> Result<()> {
+    state.insert(ANSWER_INDEX, answer_key(&saved.channel_id, &saved.meeting_id, saved.answer.user_id), encode(saved))
 }
 
 pub struct MeetingProjection;
 
 impl MeetingProjection {
     pub fn get(state: &ProjectionState, channel_id: &str, meeting_id: &str) -> Result<Option<MeetingRecord>> {
-        state.get(INDEX_NAME, &encode_key(channel_id, meeting_id)).map(|bytes| decode_record(&bytes)).transpose()
+        state.get(INDEX_NAME, &encode_key(channel_id, meeting_id))?.map(|bytes| decode_record(&bytes)).transpose()
     }
 
     /// Every meeting of a room, the earliest first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<MeetingRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match decode_record(value) {
-            Ok(row) => rows.push(row),
-            Err(err) => error = Some(err),
-        });
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
+        })?;
         rows.sort_by(|a, b| a.starts_at_millis.cmp(&b.starts_at_millis).then_with(|| a.meeting_id.cmp(&b.meeting_id)));
         Ok(rows)
     }
 
     /// An answer that cannot be read is left out, so that it does not take the meetings of
     /// every room off the screen, and the log says so.
-    pub fn with_answers(state: &ProjectionState, record: MeetingRecord) -> Meeting {
+    pub fn with_answers(state: &ProjectionState, record: MeetingRecord) -> Result<Meeting> {
         let mut answers = Vec::new();
         state.prefix_scan(ANSWER_INDEX, &encode_key(&record.channel_id, &record.meeting_id), |_key, value| match decode_answer(value) {
             Ok(saved) if saved.answer.for_move == record.moves => answers.push(saved.answer),
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, meeting = %record.meeting_id, "[meetings] an answer cannot be read and does not count"),
-        });
+        })?;
         answers.sort_by_key(|answer: &MeetingAnswer| (answer.first_at_millis, answer.user_id));
-        Meeting { record, answers }
+        Ok(Meeting { record, answers })
     }
 
     /// Those of now of every room, see `is_of_now`. One that cannot be read is left out,
     /// so that it does not stop the others, and the log says so.
-    pub fn all_of_now(state: &ProjectionState, now_millis: i64) -> Vec<MeetingRecord> {
+    pub fn all_of_now(state: &ProjectionState, now_millis: i64) -> Result<Vec<MeetingRecord>> {
         let mut rows = Vec::new();
         state.for_each(INDEX_NAME, |key, value| match decode_record(value) {
             Ok(row) => rows.extend(Some(row).filter(|row| row.is_of_now(now_millis))),
             Err(error) => tracing::warn!(%error, key = %String::from_utf8_lossy(key), "[meetings] one cannot be read; nobody hears of it"),
-        });
-        rows
+        })?;
+        Ok(rows)
     }
 }
 
@@ -268,17 +264,17 @@ impl Projection for MeetingProjection {
         let SavedMeeting { meeting: record, answer } = decode_event(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.meeting_id);
         if record.state == MeetingState::Gone {
-            let mut answers = Vec::new();
-            state.prefix_scan(ANSWER_INDEX, &key, |key, _value| answers.push(key.to_vec()));
-            for answer in answers {
-                state.remove(ANSWER_INDEX, &answer);
+            // What it said and who came is in none of the server's files any more when the press is answered.
+            state.erase_row(INDEX_NAME, &key)?;
+            for answer in state.keys_with_prefix(ANSWER_INDEX, &key)? {
+                state.erase_row(ANSWER_INDEX, &answer)?;
             }
         }
-        state.insert(INDEX_NAME, key, encode(&record), event.commit_seq);
-        if let Some(answer) = answer {
-            insert_answer(state, &SavedAnswer { channel_id: record.channel_id, meeting_id: record.meeting_id, answer }, event.commit_seq);
+        state.insert(INDEX_NAME, key, encode(&record))?;
+        match answer {
+            Some(answer) => insert_answer(state, &SavedAnswer { channel_id: record.channel_id, meeting_id: record.meeting_id, answer }),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -290,8 +286,7 @@ impl Projection for MeetingAnswerProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        insert_answer(state, &decode_answer(&event.payload)?, event.commit_seq);
-        Ok(())
+        insert_answer(state, &decode_answer(&event.payload)?)
     }
 }
 
@@ -362,7 +357,7 @@ pub(crate) mod tests {
         };
         let who = || {
             let record = MeetingProjection::get(&state, "c", "meeting_a").unwrap().unwrap();
-            MeetingProjection::with_answers(&state, record).answers.iter().map(|one| one.user_id).collect::<Vec<_>>()
+            MeetingProjection::with_answers(&state, record).unwrap().answers.iter().map(|one| one.user_id).collect::<Vec<_>>()
         };
         let mut row = saved("c");
         apply(EVENT, encode_event(&row));
@@ -372,7 +367,7 @@ pub(crate) mod tests {
         apply(ANSWER_EVENT, encode_answer(&SavedAnswer { meeting_id: "meeting_ab".into(), answer: yes(9, 0), ..answered("c") }));
         assert_eq!(who(), [1, 2]);
         // A later version may store answers this one does not know.
-        state.insert(ANSWER_INDEX, answer_key("c", "meeting_a", 3), b"new".to_vec(), 1);
+        state.insert(ANSWER_INDEX, answer_key("c", "meeting_a", 3), b"new").unwrap();
         assert_eq!(who(), [1, 2], "the others still count");
         row.meeting.moves = 1;
         row.answer = Some(yes(1, 1));
@@ -381,7 +376,7 @@ pub(crate) mod tests {
         row.meeting.state = MeetingState::Gone;
         row.answer = None;
         apply(EVENT, encode_event(&row));
-        assert_eq!(state.index_len(ANSWER_INDEX), 2, "only those of the other two are left");
+        assert_eq!(state.index_len(ANSWER_INDEX).unwrap(), 2, "only those of the other two are left");
     }
 
     #[test]

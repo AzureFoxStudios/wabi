@@ -63,10 +63,10 @@ impl WdbAdapter {
 
     pub fn get_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<Meeting>> {
         let now = clock().1;
-        Ok(self.stored_meeting(channel_id, meeting_id)?.filter(|row| row.is_kept(now)).map(|row| self.with_answers(row)))
+        self.stored_meeting(channel_id, meeting_id)?.filter(|row| row.is_kept(now)).map(|row| self.with_answers(row)).transpose()
     }
 
-    pub fn with_answers(&self, row: MeetingRecord) -> Meeting {
+    pub fn with_answers(&self, row: MeetingRecord) -> wabidb::error::Result<Meeting> {
         MeetingProjection::with_answers(&self.engine.projection_state(), row)
     }
 
@@ -78,18 +78,18 @@ impl WdbAdapter {
     /// Those that lie ahead or were over a day ago at most, the earliest first. Of every
     /// room, also of rooms the asker may not see: check each one. Kept in memory, because
     /// it is asked for twice a minute and whenever somebody opens Wabi; an answer leaves it alone.
-    pub fn meetings_now(&self, now_millis: i64) -> Arc<Vec<MeetingRecord>> {
+    pub fn meetings_now(&self, now_millis: i64) -> wabidb::error::Result<Arc<Vec<MeetingRecord>>> {
         // Read before the meetings are: one that is saved in between is then looked up again.
         let as_of = self.meetings_saved.load(Ordering::Acquire);
         let mut kept = self.meetings_now.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((_, rows)) = kept.as_ref().filter(|(read, _)| *read == as_of) {
-            return rows.clone();
+            return Ok(rows.clone());
         }
-        let mut rows = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis);
+        let mut rows = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis)?;
         rows.sort_by_key(|row| row.starts_at_millis);
         let rows = Arc::new(rows);
         *kept = Some((as_of, rows.clone()));
-        rows
+        Ok(rows)
     }
 
     /// Whoever makes it comes. The same `meeting_id` with the same words gives the stored
@@ -102,7 +102,7 @@ impl WdbAdapter {
                 return Err(MeetingWriteError::NotFound);
             }
             // It may have been moved or renamed since: who made it is what tells a repeat.
-            return if stored.created_by_user_id == actor { Ok((self.with_answers(stored), false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
+            return if stored.created_by_user_id == actor { Ok((self.with_answers(stored)?, false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
         }
         let counts = |row: &MeetingRecord| (!row.is_over(now) && row.is_of_now(now)) || row.created_at_micros / 1000 > now - 60 * 60_000;
         let mine = MeetingProjection::list(&self.engine.projection_state(), channel_id)?.iter().filter(|row| row.created_by_user_id == actor && counts(row)).count();
@@ -241,8 +241,8 @@ impl WdbAdapter {
         answer.first_at_millis = old.map_or(answer.at_millis, |old| old.first_at_millis);
         let actor = answer.user_id;
         let saved = SavedAnswer { channel_id: channel_id.to_owned(), meeting_id: meeting_id.to_owned(), answer };
-        self.run(actor, "answer_meeting", channel_id.to_owned(), ANSWER_EVENT, 6, encode_answer(&saved), true, None).await?;
-        Ok(self.with_answers(meeting.record))
+        self.run(actor, "answer_meeting", channel_id.to_owned(), ANSWER_EVENT, encode_answer(&saved), true).await?;
+        Ok(self.with_answers(meeting.record)?)
     }
 
     /// Notes that whoever comes is told now, before anybody is: better one knock lost in
@@ -274,9 +274,9 @@ impl WdbAdapter {
 
     async fn save_meeting(&self, command: &str, actor: u64, meeting: MeetingRecord, answer: Option<MeetingAnswer>) -> wabidb::error::Result<Meeting> {
         let saved = SavedMeeting { meeting, answer };
-        self.run(actor, command, saved.meeting.channel_id.clone(), EVENT, 6, encode_event(&saved), true, None).await?;
+        self.run(actor, command, saved.meeting.channel_id.clone(), EVENT, encode_event(&saved), true).await?;
         self.meetings_saved.fetch_add(1, Ordering::AcqRel);
-        Ok(self.with_answers(saved.meeting))
+        self.with_answers(saved.meeting)
     }
 }
 

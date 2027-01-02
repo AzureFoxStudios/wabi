@@ -398,7 +398,7 @@ async fn used_in_database(state: &AppState, names: &[String], except: Except<'_>
 /// a workspace document. What lies in one of `gone_rooms` is no use; a document
 /// has an owner who still opens it, so it counts.
 fn row_uses(
-    projections: &wabidb::engine::locks::ProjectionState,
+    projections: &wabidb::store::ProjectionState,
     names: &Names,
     gone_rooms: &[String],
     used: &mut [bool],
@@ -442,7 +442,7 @@ fn row_uses(
         "wiki_revisions" => {
             let revision = wiki::decode_revision_record(value)?;
             there(&revision.channel_id) && projections
-                .get("wiki_pages", &wiki::encode_key(&revision.channel_id, &revision.page_id))
+                .get("wiki_pages", &wiki::encode_key(&revision.channel_id, &revision.page_id))?
                 .map(|page| wiki::decode_record(&page))
                 .transpose()?
                 .is_none_or(|page| !page.is_deleted)
@@ -520,7 +520,7 @@ async fn used_in_changed_documents(state: &AppState, names: &[String]) -> Found 
         let names = Names::new(names).map_err(|error| error.to_string())?;
         let mut used = vec![false; names.all().len()];
         for key in keys {
-            if let Some(value) = projections.get(INDEX, key.as_bytes()) {
+            if let Some(value) = projections.get(INDEX, key.as_bytes()).map_err(|error| error.to_string())? {
                 row_uses(&projections, &names, &[], &mut used, INDEX, key.as_bytes(), &value).map_err(|error| error.to_string())?;
             }
         }
@@ -1015,7 +1015,7 @@ async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, d
         if let Err(error) = state.upload_registry.revoke_all(&names, state.wdb.engine(), deleter.max(0) as u64).await {
             tracing::warn!(%error, files = ?names, deleter, "closing the files of something deleted could not be saved");
         }
-        let saved = names.iter().filter(|name| state.upload_registry.is_closed_for_good(name, state.wdb.engine())).count();
+        let saved = names.iter().filter(|name| matches!(state.upload_registry.is_closed_for_good(name, state.wdb.engine()), Ok(true))).count();
         result.stopped += saved;
         result.not_saved += names.len() - saved;
     }
@@ -1073,7 +1073,9 @@ async fn erase_noted(state: &AppState, just_closed: Option<&str>, released: Opti
             None => vec![false; waiting.files.len()],
         };
         for ((name, held), freed) in waiting.files.iter().zip(held).zip(freed) {
-            if !state.upload_registry.is_closed_for_good(name, state.wdb.engine()) {
+            // It cannot be read. Not erased, and not forgotten.
+            let Ok(closed) = state.upload_registry.is_closed_for_good(name, state.wdb.engine()) else { continue };
+            if !closed {
                 // Closing it is still to be finished, or it was found in use after all.
                 if !pending.closings.iter().any(|closing| closing.message_id == waiting.message_id) {
                     done.push((waiting.message_id.clone(), name.clone()));

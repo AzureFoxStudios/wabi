@@ -1,5 +1,5 @@
 //! Durable, channel-scoped Project Kanban cards.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
@@ -311,7 +311,7 @@ impl ProjectTaskProjection {
         task_id: &str,
     ) -> Result<Option<ProjectTaskRecord>> {
         state
-            .get(INDEX_NAME, &encode_key(channel_id, task_id))
+            .get(INDEX_NAME, &encode_key(channel_id, task_id))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
@@ -319,18 +319,10 @@ impl ProjectTaskProjection {
     /// Every saved version of every card, in the order they were saved.
     pub fn history(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskStep>> {
         let mut steps = Vec::new();
-        let mut error = None;
-        state.prefix_scan(
-            "project_task_history",
-            &channel_prefix(channel_id),
-            |_key, bytes| match decode_step(bytes) {
-                Ok(step) => steps.push(step),
-                Err(err) => error = Some(err),
-            },
-        );
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan("project_task_history", &channel_prefix(channel_id), |_key, bytes| {
+            steps.push(decode_step(bytes)?);
+            Ok(())
+        })?;
         steps.sort_by_key(|step| step.updated_at_micros);
         Ok(steps)
     }
@@ -354,19 +346,19 @@ impl ProjectTaskProjection {
             (Ok(card), Ok(list)) => list.push(card),
             (Err(error), _) => cards = Err(error),
             _ => {}
-        });
+        })?;
         cards
     }
 }
 
 /// Keeps a card as it is now, and this version of it. An answer to the card's
 /// question arrives inside the decision's own event and is stored through here too.
-pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord, commit_seq: u64) {
+pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord) -> Result<()> {
     let key = encode_key(&record.channel_id, &record.task_id);
     let mut history_key = key.clone();
     history_key.extend(record.revision.to_be_bytes());
-    state.insert(INDEX_NAME, key, encode_record(record), commit_seq);
-    state.insert("project_task_history", history_key, encode_record(record), commit_seq);
+    state.insert(INDEX_NAME, key, encode_record(record))?;
+    state.insert("project_task_history", history_key, encode_record(record))
 }
 
 impl Projection for ProjectTaskProjection {
@@ -379,8 +371,7 @@ impl Projection for ProjectTaskProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        store(state, &decode_record(&event.payload)?, event.commit_seq);
-        Ok(())
+        store(state, &decode_record(&event.payload)?)
     }
 }
 

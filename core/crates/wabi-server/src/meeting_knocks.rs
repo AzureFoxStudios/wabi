@@ -133,7 +133,14 @@ pub async fn look(state: &AppState, now: i64) -> Vec<Meeting> {
         row.state == MeetingState::On && row.knocked_for_millis != Some(row.starts_at_millis) && row.starts_at_millis - now <= KNOCK_BEFORE_MILLIS && !row.is_over(now)
     };
     let mut knocked = vec![];
-    for row in state.wdb.meetings_now(now).iter().filter(due) {
+    let rows = match state.wdb.meetings_now(now) {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "[meetings] they could not be read; it is tried again");
+            return knocked;
+        }
+    };
+    for row in rows.iter().filter(due) {
         match state.wdb.take_meeting_knock(&row.channel_id, &row.meeting_id, row.starts_at_millis).await {
             Ok(Some(meeting)) => knocked.push(meeting),
             Ok(None) => {}
