@@ -9,8 +9,13 @@ import { chromium } from 'playwright';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const bundle = await build({
-	stdin: { contents: `export { readShader } from './readShader'; export { ShaderPlayer } from './shaderPlayer';`, resolveDir: here('../src/lib/shaders'), loader: 'ts' },
-	bundle: true, format: 'iife', globalName: 'shaders', write: false, target: 'es2022'
+	stdin: { contents: `export { readWork, ShaderPlayer } from './play';`, resolveDir: here('../src/lib/shaders'), loader: 'ts' },
+	bundle: true, format: 'iife', globalName: 'shaders', write: false, target: 'es2022',
+	// The files are here already: nothing is fetched.
+	plugins: [{ name: 'no-fetching', setup: ({ onResolve, onLoad }) => {
+		onResolve({ filter: /^\$lib\// }, ({ path }) => ({ path, namespace: 'none' }));
+		onLoad({ filter: /.*/, namespace: 'none' }, () => ({ contents: 'module.exports = {}' }));
+	} }]
 });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
@@ -19,7 +24,7 @@ await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
 /** Plays one and says what it painted at a few places, from the top left, or why it did not play. */
 const run = (text, name, turn = {}) => page.evaluate(async ({ text, name, turn }) => {
-	const read = shaders.readShader(text, name);
+	const { reading: read } = await shaders.readWork(text, name);
 	if (read.trouble) return { trouble: read.trouble };
 	const canvas = document.body.appendChild(document.createElement('canvas'));
 	try {
@@ -45,8 +50,26 @@ const near = (is, wanted, words) => assert.ok(is && wanted.every((one, at) => on
 const GREEN = [0, 255, 0, 255];
 const canvasItem = (body) => `shader_type canvas_item;\n${body}`;
 
+/** A graph with a run of colours from green to blue, looked up at a place that is written in the box. */
+const colorsAt = (place) => `[gd_resource type="VisualShader" format=3]
+[sub_resource type="Gradient" id="g"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0, 1, 0, 1, 0, 0, 1, 1)
+[sub_resource type="GradientTexture1D" id="t"]
+gradient = SubResource("g")
+[sub_resource type="VisualShaderNodeTexture" id="n2"]
+texture = SubResource("t")
+default_input_values = [0, Vector2(${place}, 0)]
+[resource]
+mode = 1
+nodes/fragment/2/node = SubResource("n2")
+nodes/fragment/2/position = Vector2(-300, 0)
+nodes/fragment/connections = PackedInt32Array(2, 0, 0, 0)`;
+
 /** [what it is, file name, text, what it paints, its sliders] */
 const PLAYS = [
+	['the colours that a graph brings along', 'g.tres', colorsAt(0.5), { middle: [0, 128, 128, 255] }],
+	['they end at the edge and do not start over', 'g.tres', colorsAt(1.02), { middle: [0, 0, 255, 255] }],
 	['the corner of Godot is at the top left', 'uv.gdshader', canvasItem('void fragment() { COLOR = vec4(UV, 0.0, 1.0); }'), { topLeft: [5, 5, 0, 255], bottomRight: [250, 250, 0], right: [250, 128] }],
 	['its screen begins there too', 's.gdshader', canvasItem('void fragment() { COLOR = vec4(SCREEN_UV, UV.y, 1.0); }'), { topLeft: [5, 5, 5], bottomRight: [250, 250, 250] }],
 	['a picture stands upright', 'p.gdshader', canvasItem('void fragment() { COLOR = texture(TEXTURE, UV); }'), { topLeft: [null, null, null, 0], low: [35, 98, 111], middle: [216, 86, 63] }],
