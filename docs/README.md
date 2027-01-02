@@ -63,6 +63,8 @@ Named-host update runbooks under `deployment/` are operational history for speci
 ## Product and feature docs
 
 - [features/](features/) — feature-specific guides, including private access, media, Reader/call tooling, and other surfaces.
+- [Whiteboards](features/WHITEBOARDS.md) — saving, undo, deleting a layer, backups, and how much fits on a board.
+- [Straight from device to device](features/DIRECT_BETWEEN_DEVICES.md) — a file in a private chat, and a text chat while the server is down.
 - [Meetings in a room](features/MEETINGS.md) — asking for an hour together, answers, the knock, the calendar file, and what is stored.
 - [Profile designs](features/PROFILE_DESIGNS.md) and [profile artist guide](features/PROFILE_ARTIST_GUIDE.md) — current creator candidate, viewer controls, export templates and showcase gaps.
 - [addons/](addons/) — curated integration documentation, including Lore.
