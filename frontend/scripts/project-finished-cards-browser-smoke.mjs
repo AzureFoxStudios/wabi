@@ -190,7 +190,6 @@ try {
 			assert.equal(await page.locator('.project-tabs').count(), 0);
 			got.clear();
 			if (old) await page.route(/\/tasks\?texts=open$/, (route) => route.continue({ url: route.request().url().replace('?texts=open', '') }));
-			await page.evaluate(() => navigator.serviceWorker?.ready.then(() => 0)).catch(() => {});
 			await page.waitForTimeout(3000);
 			await line.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 12_500, uploadThroughput: 6_250 });
 			const began = Date.now();
