@@ -4,7 +4,7 @@
 **Date:** April 28, 2026  
 **Status:** Planning
 
-> **A plan from April 2026, not today's Wabi.** It names SpacetimeDB and a loader for add-ons made by others; the server has neither. The idea behind it still holds: a small core, and add-ons a server switches on. What exists today: [Add-ons](../ADDONS.md).
+> **A plan from April 2026, not today's Wabi.** It builds on SpacetimeDB ("STDB" below) and a loader for add-ons made by others; the server has neither. The idea behind it still holds: a small core, and add-ons a server switches on. What exists today: [Add-ons](../ADDONS.md).
 
 ---
 

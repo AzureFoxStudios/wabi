@@ -113,7 +113,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 |---|---|
 | Rooms, private chats, groups, roles, forum, wiki, gallery | Works |
 | Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. Nobody has tried the whiteboard with a real pen yet |
-| Calls, camera, screen sharing | Works. On a weak line the pictures pause before the voices do. In a group with cameras on, a line that suddenly gets very weak can still go silent for a minute. Nobody has tried calls on a real phone line yet |
+| Calls, camera, screen sharing | Works. On a weak line the pictures pause before the voices do. In a group with cameras on, a line that suddenly gets very weak can still go silent for a minute or more. Nobody has tried calls on a real phone line yet |
 | Encryption of private chats | Experimental, [see below](#who-can-read-what) |
 | Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |
 | Your own place from the desktop app | New. Tried on Linux, not yet on a real Windows PC or Mac |
