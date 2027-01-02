@@ -1,0 +1,197 @@
+// The page's half of Discord in the desktop app, in a browser against a server of its own: the tile, where the surface
+// stands, what Wabi leaves out of it (a menu, the settings, the dock), the way back to where one was, closing it, and a
+// browser that has no tile at all. The app's half is pretended here (`surface` keeps what it was told); what the real
+// one does with it is in scripts/desktop-discord-native-smoke.mjs.
+// Run from frontend: node scripts/discord-page-browser-smoke.mjs        WABI_SMOKE_SCREENSHOTS=<folder> keeps pictures.
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
+
+const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
+const server = await emptyServer();
+const { origin } = server;
+async function call(path, body, person) {
+	const response = await fetch(`${origin}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}) }, body: JSON.stringify(body) });
+	return response.json().catch(() => null);
+}
+const owner = await call('/auth/register', { username: 'mira', password: 'Disposable-Discord-2027!' });
+await call('/server-center/owner-setup/done', {}, owner);
+const boats = (await call('/channels', { name: 'boats', channel_type: 'text' }, owner)).id;
+for (let line = 1; line <= 60; line++) await call('/messages', { channel_id: boats, content: `Line ${line} about the raft` }, owner);
+
+function theApp() {
+	const surface = (window.surface = { told: [], shown: false, running: false, ready: false });
+	const heard = new Map();
+	const calls = new Map();
+	let id = 0;
+	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, trouble: null });
+	surface.say = (event, payload) => { for (const handler of heard.get(event) ?? []) calls.get(handler)?.({ event, id: 0, payload }); };
+	surface.up = () => { surface.ready = true; surface.say('discord-news', news()); };
+	const commands = {
+		discord_there: () => true,
+		discord_news: news,
+		discord_open: ({ place }) => { Object.assign(surface, { shown: true, running: true, place }); surface.told.push(place); return news(); },
+		discord_place: ({ place }) => { surface.place = place; surface.told.push(place); },
+		discord_hide: () => { surface.shown = false; },
+		discord_close: () => { Object.assign(surface, { shown: false, running: false, ready: false }); },
+		'plugin:event|emit': () => null,
+		'plugin:event|listen': ({ event, handler }) => { heard.set(event, [...(heard.get(event) ?? []), handler]); return ++id; }
+	};
+	window.__TAURI_INTERNALS__ = {
+		metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+		transformCallback: (run) => { calls.set(++id, run); return id; },
+		unregisterCallback() {},
+		convertFileSrc: (path) => path,
+		async invoke(command, args) {
+			if (command in commands) return commands[command](args);
+			throw new Error(`not in this check: ${command}`);
+		}
+	};
+	window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+}
+
+const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
+const errors = [];
+async function signedIn(app) {
+	const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'en-US' })).newPage();
+	page.setDefaultTimeout(20_000);
+	page.on('pageerror', (error) => errors.push(error.message));
+	if (app) await page.addInitScript(theApp);
+	await page.addInitScript(({ origin, person }) => {
+		if (location.origin !== origin || sessionStorage.getItem('fixture-seeded')) return;
+		sessionStorage.setItem('fixture-seeded', '1');
+		const scope = encodeURIComponent(origin);
+		sessionStorage.setItem(`wabi_auth_token:${scope}`, person.accessToken);
+		localStorage.setItem(`wabi_username:${scope}`, person.user.username);
+		localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
+		sessionStorage.setItem('wabi.serverUrlOfTab', origin);
+		localStorage.setItem('notificationsEnabled', 'false');
+	}, { origin, person: owner });
+	await page.goto(origin);
+	await waitForAppShell(page, { timeout: 90_000 });
+	return page;
+}
+let shots = 0, failures = 0, page;
+const picture = async (name) => { if (pictures) await page.screenshot({ path: join(pictures, `discord-page-${String(++shots).padStart(2, '0')}-${name}.png`) }); };
+const step = async (name, run) => {
+	try { await run(); console.log(`ok    ${name}`); }
+	catch (error) {
+		failures++;
+		console.log(`FAIL  ${name}\n      ${String(error.stack ?? error).split('\n').slice(0, 12).join('\n      ')}`);
+		await picture('failed').catch(() => {});
+	}
+};
+const tile = () => page.locator('.rail-apart button');
+const surface = () => page.evaluate(() => { const { told, shown, running, place } = window.surface; return { times: told.length, shown, running, place }; });
+const box = (selector) => page.locator(selector).first().evaluate((part) => { const at = part.getBoundingClientRect(); return [at.left, at.top, at.width, at.height]; });
+/** What was told last, once it has stopped changing. */
+async function settled() {
+	for (let before = -1; ;) {
+		const now = await surface();
+		if (now.times === before) return now.place;
+		before = now.times;
+		await page.waitForTimeout(700);
+	}
+}
+/** Whether the surface lets the whole of this part be seen. */
+function leavesOut(place, [left, top, width, height], name) {
+	const [l, t, r, b] = [Math.max(left, place.left), Math.max(top, place.top), Math.min(left + width, place.left + place.width), Math.min(top + height, place.top + place.height)];
+	assert.ok(r - l > 4 && b - t > 4, `${name} stands over Discord at all`);
+	for (const [x, y] of [[l + 2, t + 2], [r - 2, t + 2], [l + 2, b - 2], [r - 2, b - 2], [(l + r) / 2, (t + b) / 2]]) {
+		assert.ok(place.cuts.some(([cl, ct, cw, ch]) => x >= cl && y >= ct && x <= cl + cw && y <= ct + ch), `${name} would be hidden at ${Math.round(x)},${Math.round(y)}: ${JSON.stringify(place)}`);
+	}
+}
+
+try {
+	await step('a browser has no tile', async () => {
+		page = await signedIn(false);
+		await page.waitForTimeout(500);
+		assert.equal(await tile().count(), 0);
+		await page.context().close();
+	});
+
+	await step('the tile lays Discord from the rail to the dock, and Wabi’s page is as it was afterwards', async () => {
+		page = await signedIn(true);
+		await page.getByRole('button', { name: /\bboats\b/ }).first().click();
+		await page.locator('.chat-container .message').last().waitFor();
+		const list = await page.evaluateHandle(() => {
+			let part = document.querySelector('.chat-container .message');
+			while (part && !(part.scrollHeight > part.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(part).overflowY))) part = part.parentElement;
+			return part;
+		});
+		await list.evaluate((part) => { part.scrollTop = Math.round(part.scrollHeight / 3); });
+		await page.waitForTimeout(400);
+		const before = await list.evaluate((part) => part.scrollTop);
+		await tile().click();
+		await page.getByText('Opening Discord…').waitFor();
+		const waiting = await settled();
+		assert.deepEqual(waiting.cuts, [[waiting.left, waiting.top, waiting.width, waiting.height]], 'until it is up, the line under it is seen');
+		await picture('opening');
+		await page.evaluate(() => window.surface.up());
+		const place = await settled();
+		const rail = await box('.server-rail-container'), stack = await box('.chat-stack');
+		assert.ok(Math.abs(place.left - (rail[0] + rail[2])) < 2, 'it begins at the rail');
+		assert.ok(Math.abs(place.left + place.width - (stack[0] + stack[2])) < 2, 'and ends at the dock');
+		assert.deepEqual([place.cuts, place.dim], [[], 0]);
+		assert.equal(await page.locator('.composer__input').first().isVisible(), false, 'nothing underneath can be reached');
+		await tile().click();
+		assert.equal((await surface()).shown, false);
+		assert.equal((await surface()).running, true, 'it goes on behind');
+		assert.equal(await list.evaluate((part) => part.scrollTop), before, 'the same place in the conversation');
+	});
+
+	await step('the tile’s menu is seen over it, and a press beside it closes it', async () => {
+		await tile().click();
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
+		leavesOut(await settled(), await box('[role=menu]'), 'the menu');
+		await picture('menu');
+		// The menu takes every click beside it, so the surface takes none and Wabi gets this one.
+		assert.ok((await surface()).place.dim > 0);
+		await page.mouse.click(700, 300);
+		await page.locator('[role=menu]').waitFor({ state: 'detached' });
+		assert.deepEqual((await settled()).cuts, []);
+	});
+
+	await step('the settings are seen over it, it is dark around them and takes no clicks', async () => {
+		await page.evaluate(() => dispatchEvent(new CustomEvent('wabi:open-settings', { cancelable: true })));
+		await page.locator('.settings-frame').waitFor();
+		const place = await settled();
+		leavesOut(place, await box('.settings-frame'), 'the settings');
+		assert.ok(place.dim > 0);
+		await picture('settings');
+		await page.keyboard.press('Escape');
+		await page.locator('.settings-frame').waitFor({ state: 'detached' });
+		const after = await settled();
+		assert.deepEqual([after.cuts, after.dim], [[], 0]);
+	});
+
+	await step('a panel in the dock stands beside it, and a smaller window makes it smaller', async () => {
+		const wide = await settled();
+		await page.setViewportSize({ width: 1500, height: 860 });
+		const larger = await settled();
+		assert.ok(larger.width > wide.width && larger.pageWidth === 1500);
+		await page.locator('.rail, .right-stub-strip').getByRole('button', { name: /Notes/ }).first().click();
+		await page.waitForTimeout(500);
+		const beside = await settled();
+		const zone = await box('.right-panel-zone');
+		if (beside.left + beside.width > zone[0] + 1) leavesOut(beside, zone, 'the dock');
+		await picture('dock');
+	});
+
+	await step('“Close Discord” ends it', async () => {
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Close Discord' }).click();
+		await page.locator('.discord-stage').waitFor({ state: 'detached' });
+		const { shown, running } = await surface();
+		assert.deepEqual([shown, running], [false, false]);
+	});
+	assert.deepEqual(errors, []);
+} finally {
+	await browser.close();
+	await server.stop?.();
+}
+console.log(failures ? `${failures} failed` : 'all good');
+process.exit(failures ? 1 : 0);
