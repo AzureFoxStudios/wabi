@@ -57,7 +57,8 @@
 	let player: ShaderPlayer | null = null;
 	let inRoom = $state.raw<Beside[]>([]);
 	let mesh: { of: string; is: Mesh } | null = null;
-	let look: Look | null = null;
+	/** Where it is looked at from, as long as it lies on the same thing. */
+	let look: Look | null = null, looked = '';
 	let coming: AbortController | null = null;
 	let gone = false;
 	let seen = true;
@@ -112,6 +113,7 @@
 			const place = on, lies = place === 'flat' ? null : await meshOf(play, place);
 			if (late()) return;
 			if (lies) shape = 4 / 3;
+			if (looked !== place) { look = null; looked = place; }
 			await tick();
 			if (late() || !canvas) return;
 			const chosen = plan;
@@ -135,7 +137,7 @@
 			see();
 		} catch (error) {
 			console.warn('[shader] not loaded', error);
-			if (!late()) fail({ why: 'not_loaded' });
+			if (!late()) fail({ why: (error as { why?: Trouble['why'] } | null)?.why ?? 'not_loaded' });
 		}
 	}
 	/** Files with these in their names are made to lie. */
@@ -158,7 +160,6 @@
 		still = null;
 		stage = 'off';
 		on = place;
-		look = null;
 		if (place === 'flat' || (OWN_THINGS as readonly string[]).includes(place)) return start();
 		// A model that does not come takes nothing away: it goes on with what was there.
 		stage = 'coming';
@@ -300,7 +301,7 @@
 			{#if text}<button type="button" class="w-ibtn" aria-pressed={textShown} onclick={() => (textShown = !textShown)} aria-label={$_('shader.text')} title={$_('shader.text')}><Icon name="code" /></button>{/if}
 			{#if onbig}<button type="button" class="w-ibtn" onclick={onbig} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
 		</div>
-		{#if things.length && stage !== 'failed'}
+		{#if things.length && (stage !== 'failed' || trouble?.why.startsWith('model'))}
 			<div class="on">
 				<span class="on__name">{$_('shader.on.label')}</span>
 				<Select ariaLabel={$_('shader.on.label')} options={things} value={on} onchange={(place: string) => void lay(place)} />

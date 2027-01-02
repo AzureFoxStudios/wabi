@@ -130,7 +130,6 @@ const STOPS = [
 	['a whole number for one with a point, which Godot refuses as well', 'whole.gdshader', canvasItem('void fragment() {\n\tfloat a = 1;\n\tCOLOR = vec4(a);\n}'), 'wrong_type', 3],
 	['a line without its end', 'e.frag', 'void main() {\n\tfloat a = 1.0\n\tgl_FragColor = vec4(a);\n}', 'unreadable', 3],
 	['a bracket that stays open', 'br.gdshader', canvasItem('void fragment() {\n\tif (UV.x > 0.5) {\n\t\tCOLOR = vec4(1.0);\n}'), 'bracket', 2],
-	['made for 3D', '3d.gdshader', 'shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }', 'three_d', 1],
 	['made for sparks', 'pa.gdshader', '\n\nshader_type particles;\nvoid start() {}', 'other_kind', 3],
 	['needs another file', 'in.gdshader', canvasItem('#include "res://noise.gdshaderinc"\nvoid fragment() { COLOR = vec4(1.0); }'), 'other_file', 2],
 	['draws in rounds', 'pass.fs', '/*{ "ISFVSN": "2", "PASSES": [{ "TARGET": "last", "PERSISTENT": true }, {}] }*/\nvoid main() { gl_FragColor = vec4(1.0); }', 'passes'],
@@ -161,11 +160,16 @@ try {
 		near((await run(text, 'k.gdshader')).at.middle, [0, 0, 0, 255], 'at the start');
 		near((await run(text, 'k.gdshader', { much: [1], tint: [0, 1, 0, 1], on: [1] })).at.middle, GREEN, 'turned');
 	});
-	for (const name of await readdir(here('./fixtures/shaders'))) await check(`our own ${name}`, async () => {
-		const is = await run(await readFile(here(`./fixtures/shaders/${name}`), 'utf8'), name);
-		assert.equal(is.trouble, undefined, JSON.stringify(is.trouble));
-		assert.ok(is.colors > 200, `it paints something: ${is.colors} colours`);
-	});
+	for (const name of (await readdir(here('./fixtures/shaders'))).filter((one) => !one.endsWith('.mjs'))) {
+		const text = await readFile(here(`./fixtures/shaders/${name}`), 'utf8');
+		// Those for things are drawn by shader-things-browser-smoke.mjs.
+		if (text.includes('shader_type spatial')) continue;
+		await check(`our own ${name}`, async () => {
+			const is = await run(text, name);
+			assert.equal(is.trouble, undefined, JSON.stringify(is.trouble));
+			assert.ok(is.colors > 200, `it paints something: ${is.colors} colours`);
+		});
+	}
 } finally {
 	await browser.close();
 }
