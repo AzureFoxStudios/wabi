@@ -29,10 +29,9 @@
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
-	import { isCovered, uncover } from '$lib/spoilers';
+	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import SpoilerCover from '$lib/components/ui/SpoilerCover.svelte';
 
 	export let message: Message;
 	export let forceSpoiler = false;
@@ -56,8 +55,8 @@
 	/** A shader needs room for its sliders, so it stands under the others. */
 	$: shaderFiles = keepReason || (message.files?.length ?? 0) < 2 ? [] : (message.files ?? []).filter((file) => isShaderFile(file.fileName) && !isEncryptedAttachment(file));
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
-	/** What a shader can paint with: only pictures of its own message. */
-	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	/** What a shader can paint with: only pictures of its own message, and none that is still covered. */
+	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file) && !closed(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
 	const coverOf = (file: { fileUrl?: string }): string => `${message.id}/${file.fileUrl}`;
@@ -122,17 +121,13 @@
 	$: albumWords = albumCardWords($_, { deleted: albumAnnouncementDeleted, uploading: albumUploading, count: message.files?.length ?? 0 });
 </script>
 
+<!-- What covers a message with one in it is the message's own cover (MessageContent.svelte). -->
 {#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
-	<div class="shader-container" tabindex="-1">
-		{#if closed({ fileUrl })}
-			<!-- Its name is covered as well, and nothing of it is fetched. -->
-			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={(event) => { event.currentTarget.parentElement?.focus({ preventScroll: true }); uncover(coverOf({ fileUrl })); }}><SpoilerCover on /></button>
-		{:else}
+	<div class="shader-container">
 		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
 			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
 		</a>
-		{/if}
 	</div>
 {/snippet}
 

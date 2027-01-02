@@ -160,18 +160,17 @@ try {
 		await page.locator('.chat-container .staged-option').filter({ hasText: /spoiler/i }).first().click();
 		fetched.length = 0;
 		await page.locator('.chat-container [contenteditable=true], .chat-container textarea').first().press('Enter');
-		const closed = page.locator('.chat-container button.shader-wait');
+		const row = page.locator('.chat-container [data-message-id]').last(), closed = row.locator('[data-covers]');
 		await closed.waitFor();
 		await page.waitForTimeout(400);
-		assert.equal(await page.locator('.chat-container .shader-container').last().innerText(), 'Spoiler');
+		assert.doesNotMatch(await row.innerText(), /sky|frag/i);
+		assert.equal(await row.locator('.shader').count(), 0);
 		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), []);
 		await picture(page, 'covered');
 		await closed.focus();
 		await page.keyboard.press('Enter');
 		await stage(page.locator('.chat-container .shader').last(), 'off').waitFor();
 		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), [], 'opening the cover does not play it');
-		await page.keyboard.press('Tab');
-		assert.ok(await page.locator('.chat-container .shader-container').last().evaluate((node) => node !== document.activeElement && node.contains(document.activeElement)), 'the keyboard stays in the card');
 	});
 	for (const [what, rounds] of [['slow', 60_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
 		const much = await post(page, [made(`${what}.frag`, heavy(rounds))]);
