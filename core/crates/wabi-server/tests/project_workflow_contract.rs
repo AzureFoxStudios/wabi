@@ -163,7 +163,7 @@ async fn a_board_can_ask_for_finished_cards_without_their_texts_and_nothing_gets
         assert!(card.get("short").is_none() && card.get("notes").is_some(), "without the question everybody gets all of it: {card}");
         if card["taskId"] != plant.as_str() {
             for text in ["description", "notes", "checklist"] { card.as_object_mut().unwrap().remove(text); }
-            let start = format!("Dig it over. {}", "ä".repeat(107));
+            let start = format!("Dig it over. {}", "ä".repeat(67));
             card["short"] = if card["taskId"] == bare.as_str() { json!({"start": "", "steps": 0, "ticked": 0}) } else { json!({"start": start, "steps": 2, "ticked": 1}) };
         }
         assert_eq!(&card, light);

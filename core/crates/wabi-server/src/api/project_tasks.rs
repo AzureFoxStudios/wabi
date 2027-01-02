@@ -340,7 +340,7 @@ fn without_texts(card: &mut Value) {
     let (text, _notes, steps) = (card.remove("description"), card.remove("notes"), card.remove("checklist"));
     let text = text.as_ref().and_then(Value::as_str).unwrap_or_default();
     // One line of it stands on the card.
-    let start: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let start: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
     let steps = steps.as_ref().and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     card.insert("short".into(), json!({ "start": start, "steps": steps.len(), "ticked": steps.iter().filter(|step| step["done"] == true).count() }));
 }
