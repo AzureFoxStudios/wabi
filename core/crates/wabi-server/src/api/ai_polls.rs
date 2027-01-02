@@ -1,8 +1,10 @@
-//! Votes on a poll, for an AI that reads a chat. A poll is a message with a
-//! `poll` block; a vote is a keycap reaction. Nothing new is stored.
+//! Votes on a poll, for an AI that reads a chat, and what nobody may do to a poll
+//! any more (socketio/poll_rules.rs). A poll is a message with a `poll` block; a
+//! vote is a keycap reaction. Nothing new is stored.
 //!
 //! What counts as a poll is read as the page reads it (frontend/src/lib/polls/block.ts).
-//! `read-examples.json` and `count-examples.json` beside it hold both to the same answers.
+//! `read-examples.json`, `count-examples.json` and `rule-examples.json` beside it hold
+//! both to the same answers.
 
 use crate::state::AppState;
 use serde_json::{json, Value};
@@ -24,6 +26,12 @@ struct Poll {
     answers: Vec<String>,
     one: bool,
     ends: Option<String>,
+}
+
+impl Poll {
+    fn ended(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.ends.as_deref().and_then(|ends| chrono::DateTime::parse_from_rfc3339(ends).ok()).is_some_and(|ends| ends <= now)
+    }
 }
 
 fn utf16(text: &str) -> usize {
@@ -360,9 +368,35 @@ fn read_source(source: &str) -> Option<Poll> {
 /// The poll in the whole text of a message, as an AI is told of it. `attach` adds the votes.
 pub(super) fn told(text: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Value> {
     let poll = read_poll(text)?;
-    let ended = poll.ends.as_deref().and_then(|ends| chrono::DateTime::parse_from_rfc3339(ends).ok()).is_some_and(|ends| ends <= now);
+    let ended = poll.ended(now);
     let answers: Vec<Value> = poll.answers.iter().map(|answer| json!({ "answer": answer })).collect();
     Some(json!({ "question": poll.question, "answers": answers, "severalAnswers": !poll.one, "ends": poll.ends, "ended": ended }))
+}
+
+/// Whether this reaction is one of the ten signs that can be a vote.
+pub(crate) fn is_vote(emoji_id: &str) -> bool {
+    vote_index(emoji_id).is_some()
+}
+
+pub(crate) fn is_poll(text: &str) -> bool {
+    read_poll(text).is_some()
+}
+
+/// Whether this sign votes in a poll that has ended. One past the last answer is a reaction like any other.
+pub(crate) fn votes_too_late(text: &str, emoji_id: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    vote_index(emoji_id).is_some_and(|answer| read_poll(text).is_some_and(|poll| answer < poll.answers.len() && poll.ended(now)))
+}
+
+/// Why new words cannot take the place of a message with a vote sign under it, as
+/// `editBreaksPoll` of the page names it. A vote is only a number, so it would count
+/// for whatever stands at that number now.
+pub(crate) fn edit_breaks_votes(before: &str, next: &str) -> Option<&'static str> {
+    match (read_poll(before), read_poll(next)) {
+        (None, None) => None,
+        (None, Some(_)) => Some("votes_there"),
+        (Some(before), Some(next)) if before.one == next.one && before.answers == next.answers => None,
+        (Some(_), _) => Some("locked"),
+    }
 }
 
 /// The votes for each answer, from who voted for which. In a poll with one answer
@@ -409,6 +443,7 @@ mod tests {
 
     const READ: &str = include_str!("../../../../../frontend/src/lib/polls/read-examples.json");
     const COUNT: &str = include_str!("../../../../../frontend/src/lib/polls/count-examples.json");
+    const RULES: &str = include_str!("../../../../../frontend/src/lib/polls/rule-examples.json");
 
     fn examples(raw: &str) -> Vec<Value> {
         serde_json::from_str(raw).expect("examples")
@@ -430,6 +465,21 @@ mod tests {
             let votes: Vec<(u64, usize)> = serde_json::from_value(example["votes"].clone()).unwrap();
             let counts = count(example["one"] == true, example["answers"].as_u64().unwrap() as usize, &votes);
             assert_eq!(json!(counts), example["counts"], "{}", example["name"]);
+        }
+    }
+
+    #[test]
+    fn the_shared_examples_hold_the_server_to_the_rules_of_the_page() {
+        let rules: Value = serde_json::from_str(RULES).unwrap();
+        let signs = |list: &Value| list.as_array().unwrap().iter().any(|id| is_vote(id.as_str().unwrap()));
+        for example in rules["edits"].as_array().unwrap() {
+            let breaks = edit_breaks_votes(example["before"].as_str().unwrap(), example["next"].as_str().unwrap());
+            assert_eq!(json!(breaks.filter(|_| signs(&example["reactions"]))), example["breaks"], "{}", example["name"]);
+        }
+        for example in rules["votes"].as_array().unwrap() {
+            let now = chrono::DateTime::parse_from_rfc3339(example["now"].as_str().unwrap()).unwrap().to_utc();
+            let late = votes_too_late(example["text"].as_str().unwrap(), example["sign"].as_str().unwrap(), now);
+            assert_eq!(json!(late), example["late"], "{}", example["name"]);
         }
     }
 

@@ -25,7 +25,7 @@ import { askAbout, wayOf } from './openWords';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeEnvelopeText, isE2eeObserved, keepE2eeRead, sealedBesideWords, wireTextOf } from './e2eeEnvelope';
 import { E2eeElsewhereError, E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 import { editRefusalText, refusalReason } from './limitRefusal';
-import { editBreaksPoll } from './polls/block';
+import { editBreaksPoll, votedOn } from './polls/block';
 import { showToast } from './toast';
 import { _ } from './i18n';
 import {
@@ -43,6 +43,10 @@ interface Edit extends EditPayload {
 	/** What the row shows for it, and what it showed of the server's version. */
 	shown: Partial<Message>;
 	before?: Partial<Message>;
+	/** Who had reacted to it, when the server showed it last. Its row can be in no view here. */
+	reactions?: Message['reactions'];
+	/** What is sealed is opened before it goes to a message with votes (`openBoth`). `done` also when this device could not. */
+	opening?: 'now' | 'done';
 	/** What the server may have had when it was written, as it goes over the wire: an earlier edit too, if that was not answered yet. */
 	was?: string[];
 	/** For the group it was written in, see groupPolicy.ts. */
@@ -129,6 +133,7 @@ function begin(next: Pick<Edit, 'channelId' | 'messageId' | 'newText' | 'words' 
 		// A second edit before the first is answered: the server still has what it had, or the words of the first.
 		was: earlier ? earlier.was && (earlier.left && !earlier.sealing ? [...earlier.was, earlier.newText] : earlier.was) : row && [wireTextOf(row)],
 		before: earlier?.before ?? (row && standing(row)),
+		reactions: earlier?.reactions,
 		over: earlier?.over ?? null,
 		unanswered: earlier?.unanswered ?? [],
 		slow: false, asked: false, again: false, sealing: false, ready: null, left: false, kept: false,
@@ -143,8 +148,27 @@ function end(edit: Edit): void {
 	if (isCurrent(edit)) underWay.delete(edit.messageId);
 }
 
-/** It goes out now. Sealed first, where the conversation is encrypted by now, and not before the server has said how that stands. */
+/** A message as the server has it, as far as this device knows. Its row can show words of ours already. */
+function onServer(channelId: string, messageId: string): Pick<Message, 'text' | 'reactions'> | undefined {
+	const edit = underWay.get(messageId);
+	const row = findRow(get(channelMessages), channelId, messageId);
+	const there = edit?.before ?? row;
+	return there && { text: there.text ?? '', reactions: { ...edit?.reactions, ...row?.reactions } };
+}
+
+/** It goes out now, unless somebody has voted while it waited. Sealed first, where the conversation is encrypted by now, and not before the server has said how that stands. */
 function leave(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
+	const there = onServer(edit.channelId, edit.messageId);
+	if (votedOn(there?.reactions) && edit.opening !== 'done' && (edit.words === null || isE2eeEnvelopeText(there!.text))) {
+		if (!edit.opening) void openBoth(edit).then(() => {
+			edit.opening = 'done';
+			if (isCurrent(edit) && line() === sock) leave(edit, sock);
+		});
+		edit.opening = 'now';
+		return show(edit);
+	}
+	const stop = editBreaksPoll(there, edit.words ?? '');
+	if (stop) return refuse(edit, { code: `poll_${stop}` });
 	const way = wayOf(edit.channelId, edit.newText);
 	edit.ready = way === 'ask' ? sock : null;
 	if (way === 'go') return send(edit, sock);
@@ -225,11 +249,20 @@ function put(edit: RefusedEdit): void {
 		if (words !== null) refused.update((all) => all[edit.messageId]?.newText === edit.newText ? { ...all, [edit.messageId]: { ...all[edit.messageId], words } } : all);
 	});
 }
-/** What a sealed edit of this account says. Null when this device cannot open it. */
-async function wordsIn({ channelId, messageId, newText }: EditPayload): Promise<string | null> {
+/** A sealed message of this account with its words. Null when this device cannot open it. */
+async function openOwn(channelId: string, messageId: string, envelope: string): Promise<Message | null> {
 	const account = JSON.parse(groupMembership.realm() ?? '[]')[1];
-	const opened = await prepareIncomingE2eeMessage(channelId, { id: messageId, userId: `user-${account}`, text: newText } as Message).catch(() => null);
-	return opened && sealedBesideWords(opened) ? opened.text : null;
+	const opened = await prepareIncomingE2eeMessage(channelId, { id: messageId, userId: `user-${account}`, text: envelope } as Message).catch(() => null);
+	return opened && sealedBesideWords(opened) ? opened : null;
+}
+/** What a sealed edit says. */
+const wordsIn = async ({ channelId, messageId, newText }: EditPayload): Promise<string | null> => (await openOwn(channelId, messageId, newText))?.text ?? null;
+/** What a sealed edit says, and the message it is for: of both this device can have only the envelope. */
+async function openBoth(edit: Edit): Promise<void> {
+	edit.words ??= await wordsIn(edit);
+	const envelope = edit.before?.text;
+	const opened = isE2eeEnvelopeText(envelope) && await openOwn(edit.channelId, edit.messageId, envelope);
+	if (opened && edit.before?.text === envelope) edit.before = standing(opened);
 }
 
 /** Its writer has dealt with it, or wrote a new one. Returns the way back, for whoever did not mean that. */
@@ -289,10 +322,6 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	}
 	newText = plainUploadText(newText);
 	if (newText.length > MOST_CHARACTERS && [...newText].length > MOST_CHARACTERS) return no(editRefusalText({ code: 'message_too_long' }));
-	if (!byItself) {
-		const why = editBreaksPoll(findRow(get(channelMessages), channelId, messageId), newText);
-		if (why) return no(get(_)(`delivery.poll_${why}`));
-	}
 	const sameSession = _sameSession();
 	/** The people it is written for, as they are now. */
 	const group = byItself?.group ?? (groupMembership.tracks(channelId) ? groupMembership.revision(channelId) ?? undefined : undefined);
@@ -333,9 +362,19 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			}
 		}
 	}
+	const last = underWay.get(messageId);
+	if (last && isE2eeEnvelopeText(last.before?.text)) await openBoth(last);
 	const { notLater, meanwhile } = await _howKept(channelId, atFirst);
 	if (!sameSession() || !groupMembership.acceptsContent(channelId)) return no(null);
 	if (byItself && !byItself.still()) return false;
+	const earlier = underWay.get(messageId);
+	// Only now: somebody can have voted while it was being sealed.
+	const stop = editBreaksPoll(onServer(channelId, messageId), newText);
+	if (stop) {
+		const answer = { code: `poll_${stop}` };
+		if (byItself && earlier) refuse(earlier, answer);
+		return no(refusalReason(answer));
+	}
 
 	const sock = line();
 	// Also while nobody has said over the connection that stands now that it may go there as it is.
@@ -345,7 +384,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		if (sock && notLater) return no(encryptionFailureText(new E2eeUnansweredError(null), 'edit'));
 		if (notLater || !groupMembership.realm()) return no(editRefusalText({ code: notLater ?? 'needs_account' }));
 	}
-	const earlier = underWay.get(messageId);
+	const refusedBefore = get(refused)[messageId]?.answer;
 	const now = begin(edit, group);
 	const goes = !stays;
 	/** On its way it is written down only where that is known to be right, as in `sendMessage`. */
@@ -372,8 +411,8 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			if (isCurrent(now)) void db?.keepEdit(payloadOf(now), now.was, true, group, held).catch(warn);
 		}
 	}
-	// In the queue the new one has taken its place.
-	drop(messageId);
+	// In the queue the new one has taken its place. Unless that one was refused already, while it was being written down.
+	if (get(refused)[messageId]?.answer === refusedBefore) drop(messageId);
 	return true;
 }
 
@@ -470,7 +509,10 @@ export function _roomOfEdits(channelId: string, stored: Message[], latest: boole
 function decide(edit: Edit, there?: Message): void {
 	const sock = line();
 	if (there && wireTextOf(there) === edit.newText) return saved(edit);
-	if (there) edit.before = standing(keepE2eeRead(edit.before, there));
+	if (there) {
+		edit.before = standing(keepE2eeRead(edit.before, there));
+		edit.reactions = there.reactions;
+	}
 	if (edit.sealing) return;
 	if (!sock) return show(edit);
 	if (edit.over === sock) {

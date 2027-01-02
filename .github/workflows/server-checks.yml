@@ -23,6 +23,7 @@ on:
       - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/src/lib/polls/count-examples.json'
       - 'frontend/src/lib/polls/read-examples.json'
+      - 'frontend/src/lib/polls/rule-examples.json'
       - 'frontend/src/lib/galleryFilter.ts'
       - 'frontend/src/lib/shaders/shaderFile.ts'
       - 'frontend/scripts/build-tauri.mjs'

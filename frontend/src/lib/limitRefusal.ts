@@ -14,10 +14,14 @@ const LIMITS = new Set([
 	'room_keeps_now'
 ]);
 
+/** What nobody can do to a poll any more, from here (polls/block.ts) or from the server (socketio/poll_rules.rs). Each has its words under `delivery`. */
+const POLLS = new Set(['poll_locked', 'poll_votes_there', 'poll_gone', 'poll_over']);
+
 /** The key of the sentence for such a refusal. Null for any other. */
 export function limitRefusalKey(answer: unknown): string | null {
 	const code = (answer as { code?: unknown } | null)?.code;
-	return typeof code === 'string' && LIMITS.has(code) ? `limit_refusal.${code}` : null;
+	if (typeof code !== 'string') return null;
+	return LIMITS.has(code) ? `limit_refusal.${code}` : POLLS.has(code) ? `delivery.${code}` : null;
 }
 
 /** Such a refusal in the reader's language. Null for any other: the server's own words are shown. */

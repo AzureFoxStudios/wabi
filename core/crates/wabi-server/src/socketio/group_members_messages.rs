@@ -114,6 +114,9 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     let is_admin = my_user_id > 0 && !is_private_conversation && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;
     let mut author: Option<i64> = None;
+    // What the new words would do to votes on it (poll_rules.rs). Nobody here can read encrypted ones.
+    let breaks_votes = |before: &str| if e2ee { None } else { crate::api::ai_polls::edit_breaks_votes(before, &new_text) };
+    let mut breaks = None;
 
     // Session cache identity check covers live messages. Authorship is the
     // account id only (`user-<id>` or bare); display names are reusable and
@@ -124,6 +127,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
                 let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
                 author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+                breaks = m.get("text").and_then(Value::as_str).and_then(breaks_votes);
                 if my_user_id > 0
                     && (author_uid == format!("user-{}", my_user_id) || author_uid == my_user_id.to_string())
                 {
@@ -137,6 +141,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             Ok(Some(m)) => {
                 owns_message = m.author_user_id == my_user_id as u64;
                 author = Some(m.author_user_id as i64);
+                breaks = breaks_votes(&m.content);
             }
             Ok(None) => {}
             Err(e) => warn!("Failed to check message ownership: {}", e),
@@ -163,6 +168,13 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         };
         if !allowed {
             let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only edit messages of members of lower rank"}));
+            return;
+        }
+    }
+
+    if let Some(breaks) = breaks {
+        if let Some(refusal) = votes_hold(&state, &message_id, breaks).await {
+            let _ = socket.emit("edit-error", &refusal);
             return;
         }
     }

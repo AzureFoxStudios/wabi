@@ -8,7 +8,7 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { expandInputWithChatAlias } from '$lib/chatEnhancements';
-	import { readRoomLine } from '$lib/commands/roomCommands';
+	import { isForWabi } from '$lib/commands/forWabi';
 	import { readSettingsCommand } from '$lib/commands/settingsCommands';
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { channels } from '$lib/channelStore';
@@ -26,6 +26,7 @@
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentUser } from '$lib/presenceStore';
 	import { pollAside } from '$lib/polls/alone';
+	import { readPollCommand } from '$lib/polls/block';
 	import PollUnder from '$lib/polls/PollUnder.svelte';
 	import type { Message, User } from '$lib/socket-types';
 	import { connected } from '$lib/socketConnectionState';
@@ -99,10 +100,10 @@
 
 	/** Commands work in the conversation itself. True when `typed` is one, and the person has been told. */
 	function forWabi(typed: string): boolean {
-		const setting = readSettingsCommand(typed);
-		if (!setting && !readRoomLine(typed, userHasModeratorTools($currentUser))) return false;
+		if (!isForWabi(typed, userHasModeratorTools($currentUser))) return false;
 		const submitted = text;
-		toast($_('qrp.command_elsewhere'), setting ? { tone: 'warning' } : {
+		// Those two are never a message, in the conversation itself neither.
+		toast($_('qrp.command_elsewhere'), readPollCommand(typed) || readSettingsCommand(typed) ? { tone: 'warning' } : {
 			tone: 'warning', timeout: 8000, action: $_('room_cmd.send_as_message'), onAction: () => { if (text === submitted) void send(true); }
 		});
 		return true;

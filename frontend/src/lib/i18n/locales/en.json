@@ -12320,6 +12320,7 @@
     "edit_not_saved_in": "Your edit in {room} was not saved. {reason}",
     "edit_discarded": "Edit discarded.",
     "poll_locked": "People have already voted, so only the question and the end can change.",
+    "poll_over": "This poll has ended, so votes can't change any more.",
     "poll_gone": "This message isn't here any more, so nothing was saved.",
     "poll_votes_there": "People already put numbers under this message, so it can't become a poll.",
     "not_deleted": "The message was not deleted. {reason}",
@@ -14096,7 +14097,6 @@
     "live_no": "This room does not keep messages, so it cannot hold a poll.",
     "odd_question": "Write the question differently: this one reads like an answer or a setting.",
     "filter_broke": "Your word filter takes out too much, so this is no poll any more. Change the words.",
-    "over": "This poll has ended, so your vote doesn't count.",
     "waits": "Your vote goes out when you're connected again.",
     "vote_failed": "Your vote didn't go out. Try again."
   },

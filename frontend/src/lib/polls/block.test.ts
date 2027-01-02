@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { answersIn, asBlock, editBreaksPoll, hasPoll, isPollMessage, pollAlone, pollBlock, pollIn, pollsAsWords, readPoll, readPollCommand, replacePoll, sameAnswers, storedMessageId, votedOn, withoutPoll } from './block';
 import examples from './read-examples.json';
+import rules from './rule-examples.json';
 
 // The sanitizer needs a browser, so it steps aside here.
 mock.module('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
@@ -116,6 +117,12 @@ describe('changing a message with votes', () => {
 	const before = poll(['Friday', 'Saturday']);
 	const votes = { '0031-FE0F-20E3': ['user-2'] };
 	const voted = { text: before, reactions: votes };
+
+	test('the shared examples: the server refuses the same (ai_polls.rs)', () => {
+		for (const { name, before, next, reactions, breaks } of rules.edits) {
+			expect(editBreaksPoll({ text: before, reactions: Object.fromEntries(reactions.map((id) => [id, ['user-2']])) }, next), name).toBe(breaks as never);
+		}
+	});
 
 	test('the answers stay, whoever swaps, adds or takes one away', () => {
 		expect(votedOn(votes)).toBe(true);

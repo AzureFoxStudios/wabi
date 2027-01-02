@@ -1,11 +1,14 @@
 /** What somebody pressed last is what the server has in the end, however fast they press and whatever the line does. */
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { back, channelMessages, lose, ME, mine, moment, openPage, row, silence, told, until, waiting } from '../../../test/lineFixture';
+import { back, channelMessages, kept as kept_, lose, ME, mine, moment, openPage, row, silence, told, until, waiting } from '../../../test/lineFixture';
 import en from '../i18n/locales/en.json';
 import { VOTE_IDS, pollIn, voteIndex } from './block';
 import { picksOf, signsOf, votesOf } from './count';
+import rules from './rule-examples.json';
 
+const { groupMembership } = await import('../groupAccess');
+const { getWabiDB } = await import('../wabidb');
 const { closeRun, historyRun, openRun } = await import('../historyRuns');
 const { openVotes, pressVote, votePatience } = await import('./votes');
 
@@ -178,7 +181,31 @@ test('after the end no vote goes out, also when nobody has looked at the clock s
 	expect(press(3)).toBe(false);
 	expect(went(line)).toEqual([]);
 	expect(marked()).toEqual([2]);
-	expect(told()).toEqual([en.poll.over]);
+	expect(told()).toEqual([en.delivery.poll_over]);
+});
+
+test('the shared examples: what is too late here is too late for the server (ai_polls.rs)', async () => {
+	for (const { name, text, sign, now, late } of rules.votes) {
+		setSystemTime(new Date(now));
+		const line = await openPage([asked([], text)]);
+		const answer = voteIndex(sign);
+		if (answer !== null) pressVote('hall', 'm1', answer);
+		expect(told(), name).toEqual(late ? [en.delivery.poll_over] : []);
+		expect(went(line).length > 0, name).toBe(!late && answer !== null && answer < (pollIn(text)?.answers.length ?? 0));
+		settles(line);
+	}
+});
+
+test('a clock that is behind: the server says that the poll has ended, in the words of this person', async () => {
+	const said: string[] = [];
+	const { dispatchEvent } = window;
+	window.dispatchEvent = (event) => { if (event.type === 'wabi-socket-error') said.push((event as CustomEvent).detail.message); return true; };
+	const line = await openPage([asked([2])]);
+	press(3);
+	line.receive('reaction-error', { messageId: 'm1', code: 'poll_over', error: 'English.' });
+	window.dispatchEvent = dispatchEvent;
+	expect(said).toEqual([en.delivery.poll_over]);
+	expect(marked()).toEqual([2]);
 });
 
 test('a vote that waited for the line until after the end stays here, and its writer hears of it', async () => {
@@ -192,7 +219,7 @@ test('a vote that waited for the line until after the end stays here, and its wr
 	await until(() => kept().length === 0);
 	expect(went(line)).toEqual([]);
 	expect(marked()).toEqual([2]);
-	expect(told()).toContain(en.poll.over);
+	expect(told()).toContain(en.delivery.poll_over);
 });
 
 test('a poll far back is only in the view that has read back, and its votes count the same', async () => {
@@ -227,4 +254,93 @@ test('what is no vote goes nowhere: no such answer, no poll, no message', async 
 	const line = await openPage([asked(), mine('m2', 'soup?'), mine('optimistic:3', poll(), { deliveryState: 'sending' })]);
 	expect([press(4), press(1, 'm2'), press(1, 'optimistic:3'), press(1, 'm8')]).toEqual([false, false, false, false]);
 	expect(went(line)).toEqual([]);
+});
+
+/** The same page in another window: it shares the device and its queue, and nothing of its memory. */
+let windows = 1;
+const otherWindow = async () => await import(`./votes?window=${++windows}`) as typeof import('./votes');
+
+test('two windows without a line: in a poll with one answer the later press counts, whichever window it was', async () => {
+	for (const closed of [false, true]) {
+		await openPage([asked()]);
+		const other = await otherWindow();
+		for (const patience of [votePatience, other.votePatience]) Object.assign(patience, { look: 2, queue: 20 });
+		await lose();
+		if (closed) await (getWabiDB() as any).enqueue({ scopeId: 'corechat', type: 'add-reaction', payload: { channelId: 'hall', messageId: 'm1', emojiId: VOTE_IDS[0] } });
+		else press(1);
+		await until(() => kept().join() === '+1');
+		await moment();
+		other.pressVote('hall', 'm1', 1);
+		await until(() => kept().every((waits) => waits === '+2'));
+		await moment();
+		expect(new Set(kept())).toEqual(new Set(['+2']));
+		expect(marked()).toEqual(closed ? [] : [2]);
+		const line = await back();
+		await until(() => went(line).length > 0);
+		settles(line);
+		// Longer than either window leaves the queue alone.
+		await moment(90);
+		settles(line);
+		expect(went(line).filter((sign) => sign !== '+2')).toEqual([]);
+		expect([there(), marked(), kept(), get(other.openVotes)]).toEqual([[2], [2], [], {}]);
+	}
+});
+
+test('two windows without a line: with several answers the votes of both stay, and the later press on the same one counts', async () => {
+	await openPage([asked([], poll('several answers\n'))]);
+	const other = await otherWindow();
+	for (const patience of [votePatience, other.votePatience]) Object.assign(patience, { look: 2, queue: 20 });
+	await lose();
+	press(1);
+	press(3);
+	await until(() => kept().length === 2);
+	await moment();
+	other.pressVote('hall', 'm1', 1);
+	// Here the 3 is taken back. The other window has its own say on that one.
+	press(3);
+	await moment();
+	other.pressVote('hall', 'm1', 2);
+	await until(() => kept().length === 3);
+	expect(kept().sort()).toEqual(['+1', '+2', '+3']);
+	const line = await back();
+	await until(() => went(line).length > 2);
+	settles(line);
+	await moment(90);
+	settles(line);
+	expect([there(), marked(), kept()]).toEqual([[1, 2, 3], [1, 2, 3], []]);
+});
+
+test('one window has the line, the other has lost it and votes later: only that vote is left', async () => {
+	// What the first one sent is seen only with the room.
+	Object.assign(votePatience, { look: 2, queue: 20 });
+	await openPage([asked()]);
+	await lose();
+	press(2);
+	await until(() => kept().length > 0);
+	const line = await back();
+	line.receive('channel-messages', { channelId: 'hall', messages: [asked([1])] });
+	await until(() => went(line).length > 1);
+	settles(line);
+	await moment(60);
+	expect(there()).toEqual([2]);
+});
+
+test('votes of another account, or on another server, wait on this device untouched', async () => {
+	await openPage([asked()]);
+	await lose();
+	const waits = (id: string, realm: unknown[], n: number) => (kept_.set(`corechat:${id}`, { id, key: `corechat:${id}`, scopeId: 'corechat', type: 'add-reaction', status: 'pending', createdAt: 1, server: realm[0], authority: { realm: JSON.stringify(realm) }, payload: { channelId: 'hall', messageId: 'm1', emojiId: VOTE_IDS[n - 1] } }), id);
+	const [server, account] = JSON.parse(groupMembership.realm()!);
+	const theirs = [waits('a', [server, 'somebody else'], 1), waits('b', ['https://another.server', account], 2)];
+	press(3);
+	press(1);
+	await until(() => kept().length === 3);
+	await moment();
+	expect(waiting().filter(({ id }) => theirs.includes(id)).map(({ payload }) => payload.emojiId)).toEqual([VOTE_IDS[0], VOTE_IDS[1]]);
+	// They go out with their own account alone.
+	const line = await back();
+	await until(() => went(line).length > 0);
+	settles(line);
+	await moment();
+	expect(went(line)).toEqual(['+1']);
+	expect(waiting().map(({ id }) => id)).toEqual(theirs);
 });

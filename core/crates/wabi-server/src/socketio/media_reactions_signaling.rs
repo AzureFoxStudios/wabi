@@ -397,6 +397,11 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Guests cannot react" }));
         return None;
     }
+    let turn = match turn_to_vote(&state, &channel_id, &message_id, &emoji_id).await {
+        Ok(turn) => turn,
+        Err(refusal) => { let _ = socket.emit("reaction-error", &refusal); return None; }
+    };
+    if turn.is_some() && require_socket_channel(&socket, &state, &channel_id, "reaction-error").await.is_none() { return None; }
     match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
         Ok(()) => {}
         Err(crate::error::AppError::Restricted { code, message, until }) => {
@@ -468,6 +473,11 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     if identity.is_guest {
         return None;
     }
+    let turn = match turn_to_vote(&state, &channel_id, &message_id, &emoji_id).await {
+        Ok(turn) => turn,
+        Err(refusal) => { let _ = socket.emit("reaction-error", &refusal); return None; }
+    };
+    if turn.is_some() && require_socket_channel(&socket, &state, &channel_id, "reaction-error").await.is_none() { return None; }
 
     // Remove the reaction
     if let Err(e) = state.app.wdb.remove_reaction(&message_id, user_id_num as u64, &emoji_id).await {
