@@ -91,6 +91,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/lore.rs", "lore_rank_refuses", ".staff_rank(", Strict),
     ("api/lore.rs", "lore_rank_refuses", "lore_rank_refuses(", Def),
     ("api/lore.rs", "revoke_connect_token", "lore_rank_refuses(", Strict),
+    ("api/meetings.rs", "may_change", ".outranks(", Strict),
     // Taking another admin's AI out of a room, and whether the screen offers it.
     ("api/member_ai.rs", "remove_from_room", "take_out_as_staff(", Peer("RemoveAiFromRoom")),
     ("api/member_ai.rs", "take_out_as_staff", "staff_refusal_or_peer(", Wrapper),

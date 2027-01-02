@@ -1,4 +1,4 @@
-//! How much one account writes in wikis, forums, projects, albums and calls and draws on boards. All of it is
+//! How much one account writes in wikis, forums, projects, albums, meetings and calls and draws on boards. All of it is
 //! kept in memory, and so are the old versions of a page and of a card.
 //!
 //! The owner and admins are never asked: they bring in whole wikis. For everybody else a title
