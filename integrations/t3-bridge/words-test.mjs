@@ -173,7 +173,8 @@ test('a question is answered once, with a mark on every answer', async () => {
 	for (const doubled of [[one, { ...one, question: 'And now?' }], [{ ...one, options: [...one.options, { label: 'Beans', description: 'Other ones' }] }]]) { questions = doubled; await look(); forms('q'); assert.equal(forms(null), undefined, 'nobody could say which one is meant'); }
 	questions = [one, free]; onList = () => { choice.into = null; }; assert.deepEqual(await answer('n4c', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'taken back just now'); onList = () => {}; choice.into = 'all';
 	onList = () => { project = 'secret'; }; choice.into = choice.show = [{ id: 'p' }]; assert.deepEqual(await answer('n4d', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'the chat moved just now');
-	project = 'p'; assert.equal(await look(), null, 'and its question stays there'); assert.equal(reader.forms.size, 0); onList = () => {}; project = 'p'; choice.into = choice.show = 'all';
+	project = 'p'; assert.equal(await look(), null, 'and its question stays there'); assert.equal(reader.forms.size, 0);
+	project = 'p'; await reader.page({ ...open, question: 'Which ones?\n1. Beans\n2. Peas\n\nWhen?', form: null }, { threadId: 'a', projectId: 'p' }, 50_000, true); assert.equal(reader.forms.size, 0, 'nor its options, when Wabi has the words'); onList = () => {}; project = 'p'; choice.into = choice.show = 'all';
 	questions = [one, free]; assert.equal(given.length, 0);
 	assert.deepEqual(await answer('n5', { 'Which ones?': ['Beans', 'Peas'] }), ['sent', null]);
 	assert.deepEqual([given.length, Object.keys(given[0])], [1, ['Which ones?']]);

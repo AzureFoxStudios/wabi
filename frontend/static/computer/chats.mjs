@@ -116,11 +116,10 @@ export class Reader {
 	lost() {
 		this.unsure();
 		if (this.carried + this.grew <= LEAST) return;
-		const less = (part) => Math.max(LEAST / ROOM, part / 4);
+		const least = LEAST / ROOM, less = (part) => Math.max(least, part / 4);
 		this.skip = true;
-		// A growing answer has a size of its own: a finished one is not cut short because of it.
-		if (this.carried > LEAST) this.part = less(this.part);
-		if (this.grew) this.bit = less(this.bit);
+		// A growing answer has a size of its own and gets smaller first: a finished one is not cut short because of it.
+		if (this.carried <= LEAST || (this.grew > LEAST && this.bit > least)) this.bit = less(this.bit); else this.part = less(this.part);
 	}
 	/** Words came a moment ago in a chat that somebody reads. */
 	get grown() { return this.active && this.now.size > 0 && Date.now() - this.grewAt < 10_000; }
@@ -264,7 +263,7 @@ export class Reader {
 		}
 		const asked = thread.pendingRequestCount ? await this.asks(place) : null, question = asked?.text ?? null;
 		if (read.over) return null;
-		if (asked && question !== open.question) {
+		if (asked && (question !== open.question || (asked.form?.id ?? null) !== open.form)) {
 			// It can have moved to another project while its question was read.
 			const { thread } = await this.t3.tool('t3_thread_read', { ...place, limit: 1, maxCharsPerItem: 1 });
 			if (read.over) return null;

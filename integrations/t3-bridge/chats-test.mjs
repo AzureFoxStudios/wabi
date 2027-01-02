@@ -270,5 +270,6 @@ test('a long answer gets over a line that breaks off with much', async () => {
 	assert(has === long);
 	// The finished one is not cut short because of that.
 	it.lost(); it.took(wanted, []); await it.bring(); status = 'completed';
+	it.carried = it.grew = 20_000; it.part = it.bit = 1; it.lost(); assert.deepEqual([it.part, it.bit], [1, 0.25]); for (let n = 0; n < 3; n++) it.lost(); assert(it.part < 1, 'then it was not that'); it.part = 1; it.skip = false;
 	const [whole] = (await it.bring()).pages[0].messages; assert(whole.text === long && !whole.cut);
 });
