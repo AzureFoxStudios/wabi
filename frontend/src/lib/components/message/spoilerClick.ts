@@ -36,8 +36,9 @@ export function namedUnderCover(page: ParentNode): string[] {
 	return names.closed.filter((name) => !names.open.includes(name));
 }
 
-/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. A formula (formulas.ts) is in it as it was written, drawn or not. */
+/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link: ••• for what nobody opened there. A formula (formulas.ts) is in it as it was written, drawn or not. */
 export function readableText(part: Element): string {
+	if (part.closest(CLOSED)) return '•••';
 	const formulas = part.querySelectorAll<Element & { tex?: string | null }>('wabi-math');
 	if (!formulas.length && !part.querySelector(CLOSED)) return part.textContent ?? '';
 	const copy = part.cloneNode(true) as Element;

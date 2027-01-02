@@ -26,7 +26,7 @@
 		parseRoleGateText
 	} from './messageItemUtils';
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
-	import { isCovered } from '$lib/spoilers';
+	import { coverOfAll, isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
 	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPieces, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
 	import { pickedAfter, type FilteredPiece } from '$lib/chatEnhancements';
@@ -139,9 +139,9 @@
 
 	// Hidden until this person opens it. Then the message is open, with what hangs below it and with
 	// its quotes (messageQuote.ts). Pictures, films and stickers have a cover of their own.
-	$: covered = $isCovered(message.id, effectiveSpoiler);
+	$: covered = $isCovered(message, effectiveSpoiler);
 	$: cover = covered
-		? { 'data-spoiler': 'true', 'data-covers': message.id, 'data-word': $_('gallery.spoiler'), role: 'button', tabindex: 0, title: $_('gallery.show_spoiler'), 'aria-label': $_('gallery.show_spoiler') }
+		? { 'data-spoiler': 'true', 'data-covers': coverOfAll(message), 'data-word': $_('gallery.spoiler'), role: 'button', tabindex: 0, title: $_('gallery.show_spoiler'), 'aria-label': $_('gallery.show_spoiler') }
 		: {};
 	// A picture that is a message says its name only once it is open.
 	$: emoteCover = `${message.id}/emote`;
@@ -153,7 +153,7 @@
 	// Words between ||marks|| open piece by piece (hiddenWords.ts). A message that its writer or its
 	// room covers as a whole opens whole: one press, not two.
 	$: allShown = $activeServerUnspoilAll || (Boolean(message.isSpoiler || currentChannelRecord?.forceSpoiler) && !covered);
-	$: covers = coverName(message.id, messageText ?? '');
+	$: covers = messageText?.includes('||') ? coverName(message.id, messageText) : '';
 	$: pieceCovered = (piece: number, name = covers) => $isCovered(pieceKey(name, piece), true);
 	$: dress = (html: string, name = covers) => dressCovers(html, name, (piece) =>
 		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece, name) ? 'closed' : 'open', $_('gallery.show_spoiler'));

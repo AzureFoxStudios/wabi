@@ -176,7 +176,7 @@ export function showNotification(
 		!/[\s]/.test(rawText) &&
 		/^[A-Za-z0-9+/=_-]+$/.test(rawText);
 	// It comes from a server that isn't open here, so nothing that was opened or switched here counts for it.
-	const state = quoteState(msg, (_id, marked) => marked);
+	const state = quoteState(msg, (_message, marked) => marked);
 	const shouldHidePreview = Boolean(msg.encrypted || msg.iv || looksLikeCiphertext || state === 'sealed');
 	const preview = (words: string): string =>
 		!showMessagePreview || shouldHidePreview ? 'New message' : state === 'covered' ? get(_)('messages.spoiler') : words;
