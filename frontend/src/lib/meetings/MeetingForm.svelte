@@ -166,7 +166,7 @@
 		</div>
 		<p class="said" role="status">{passed ? $_('meet.passed') : when ? `${when.day} · ${when.time}` : ''}</p>
 		{/if}
-		{#if !old && finds}<button type="button" class="w-btn w-btn--quiet w-btn--sm other" onclick={switchWay}>{$_(finding ? 'meet.know_hour' : 'meet.find_together')}</button>{/if}
+		{#if !old && finds}<button type="button" class="w-btn w-btn--sm other" onclick={switchWay}>{$_(finding ? 'meet.know_hour' : 'meet.find_together')}</button>{/if}
 		<div>
 			<span class="w-label" id="{id}-who">{$_('meet.who')}</span>
 			<Segmented labelledby="{id}-who" value={everybody ? 'all' : 'some'} options={[{ value: 'all', label: $_('meet.everybody') }, { value: 'some', label: $_('meet.some') }]} onchange={(value) => (everybody = value === 'all')} />

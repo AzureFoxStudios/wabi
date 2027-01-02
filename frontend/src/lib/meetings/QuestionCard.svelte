@@ -44,7 +44,7 @@
 	}
 </script>
 
-<article class="meeting question" aria-labelledby="{id}-title">
+<article class="meeting question" data-question={question.meetingId} aria-labelledby="{id}-title">
 	<header>
 		<Icon name="calendar" size={16} />
 		<h3 id="{id}-title">{question.title}</h3>
@@ -54,7 +54,7 @@
 	{#if question.note}<p class="note">{question.note}</p>{/if}
 	{#if question.mayAnswer}
 		<div class="mine">
-			<button type="button" class="w-btn w-btn--sm" class:w-btn--primary={question.mine == null} onclick={onmark}>{$_(question.mine == null ? 'meet.say_when' : 'meet.change_times')}</button>
+			<button type="button" data-mark class="w-btn w-btn--sm" class:w-btn--primary={question.mine == null} onclick={onmark}>{$_(question.mine == null ? 'meet.say_when' : 'meet.change_times')}</button>
 			<span class="small">{total ? $_('meet.n_of_answered', { values: { n: question.answered ?? 0, of: total } }) : $_('meet.n_answered', { values: { n: question.answered ?? 0 } })}</span>
 		</div>
 		<p class="small waits" role="status">{waits ? $_('meet.waits') : ''}</p>
@@ -71,7 +71,7 @@
 						</div>
 						{#if question.mayTake}
 							{#if offer.last > offer.first}<Select ariaLabel={$_('meet.begins_at')} heading={$_('meet.begins_at')} controlled options={Array.from({ length: offer.last - offer.first + 1 }, (_, n) => ({ value: String(offer.first + n), label: clock(offer.first + n) }))} value={String(startOf(offer))} onchange={(half) => (later[offer.first] = half)} />{/if}
-							<button type="button" class="w-btn w-btn--sm" disabled={taking} aria-label={$_('meet.take_this', { values: { when: `${when.day}, ${when.time}` } })} onclick={() => void take(offer)}>{$_('meet.take')}</button>
+							<button type="button" data-take class="w-btn w-btn--sm" disabled={taking} aria-label={$_('meet.take_this', { values: { when: `${when.day}, ${when.time}` } })} onclick={() => void take(offer)}>{$_('meet.take')}</button>
 						{/if}
 					</li>
 				{/each}

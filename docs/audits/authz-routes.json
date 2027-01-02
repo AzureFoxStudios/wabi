@@ -2047,6 +2047,34 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/questions",
+   "handler": "meeting_hours::ask_for_hours",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/meetings/{channel_id}/questions/{meeting_id}",
+   "handler": "meeting_hours::throw_away_question",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/questions/{meeting_id}/hours",
+   "handler": "meeting_hours::give_hours",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/questions/{meeting_id}/take",
+   "handler": "meeting_hours::take_hour",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
    "method": "DELETE",
    "path": "/meetings/{channel_id}/{meeting_id}",
    "handler": "throw_away_meeting",

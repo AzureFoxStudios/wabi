@@ -11,6 +11,7 @@
 	import { claim, meetingBook, newsKey, notices, questionsIn, serverNow, tell, type News } from './book';
 	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed } from './meeting';
 	import { nameOfPerson } from './names';
+	import { inSight } from './sight';
 
 	const aboutOf = (news: News) => ('question' in news ? news.question : news.meeting);
 	const wordsOf = (news: News): string => {
@@ -50,7 +51,13 @@
 			if (await pushReaches() || !document.hidden || !claim(`away:${newsKey(news)}`)) return;
 			const body = isNotificationPreviewEnabled() ? wordsOf(news) : get(_)('meet.news_hidden');
 			showNotification({ title: `#${roomName(channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(channelId); } });
-		} else if (tell(news)) notices.set(meetingId, toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 }).dismiss);
+			return;
+		}
+		// A notice would lie right on top of the button it talks about.
+		if ('question' in news && await inSight(meetingId)) return void tell(news);
+		if (document.hidden) return;
+		if (!stillSo(news)) return void tell(news);
+		if (tell(news)) notices.set(meetingId, toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 }).dismiss);
 	}
 
 	let book = get(meetingBook);

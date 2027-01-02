@@ -90,12 +90,15 @@ try {
 	ok('a mouse paints, and the card says who is missing');
 
 	// On the phone the line goes right to the week, in this person's own clock.
-	await toast(hand, 'Mina asks when you can: Plan the stall').waitFor();
+	const say = card(hand, 'Plan the stall').getByRole('button', { name: 'Say when you can' });
+	await say.waitFor();
+	await hand.waitForTimeout(1500);
+	assert.equal(await toast(hand, 'Mina asks when you can').count(), 0, 'no notice over the question somebody is looking at');
+	await say.tap({ trial: true });
 	await app.picture(hand, 'hours-phone-asked');
 	await line(hand).getByText('When can you?').waitFor();
 	await line(hand).getByRole('button').first().tap();
 	await week(hand).waitFor();
-	await toast(hand, 'Mina asks when you can').waitFor({ state: 'detached', timeout: 2000 });
 	await hand.waitForTimeout(500);
 	const finger = await pocket.newCDPSession(hand);
 	const touch = (type, x, y) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
@@ -145,7 +148,9 @@ try {
 	await app.picture(hand, 'hours-phone-single');
 	ok('a finger marks by tapping and scrolls by moving');
 
-	// Without a signal: kept here, sent later.
+	// Without a signal: kept here, sent later. Whoever asked is in another room meanwhile.
+	await desk.locator('nav.channel-sidebar').getByText('general', { exact: true }).filter({ visible: true }).first().click();
+	await desk.getByPlaceholder('Message #general').waitFor();
 	await pocket.setOffline(true);
 	await week(hand).getByRole('button', { name: 'Send', exact: true }).tap();
 	await week(hand).waitFor({ state: 'detached' });
@@ -156,7 +161,9 @@ try {
 	ok('hours marked without a signal go out later');
 
 	// Everybody answered: whoever asked hears of it and takes an hour.
-	await toast(desk, 'Everybody said when they can: Plan the stall').waitFor({ timeout: 30_000 });
+	const ready = toast(desk, 'Everybody said when they can: Plan the stall');
+	await ready.waitFor({ timeout: 30_000 });
+	await ready.getByRole('button', { name: 'Open' }).click();
 	await line(desk).getByText('Pick the hour').waitFor();
 	const offers = card(desk, 'Plan the stall').getByRole('listitem');
 	await offers.first().getByText('Everybody can').waitFor();
@@ -170,7 +177,7 @@ try {
 	await offers.first().getByRole('button', { name: /^Take / }).click();
 	await card(desk, 'Plan the stall').getByText("Coming", { exact: true }).first().waitFor();
 	assert.equal(await line(desk).count(), 0);
-	await toast(desk, 'Everybody said when they can').waitFor({ state: 'detached', timeout: 2000 });
+	assert.equal(await toast(desk, 'Everybody said when they can').count(), 0, 'told twice');
 	await line(desk, 'Next meeting').getByText("You're coming").waitFor();
 	const { meetings, questions } = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body;
 	assert.deepEqual(questions, [], 'the question is gone');
