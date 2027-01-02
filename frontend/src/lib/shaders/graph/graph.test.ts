@@ -27,7 +27,7 @@ describe('the file', () => {
 		expect(root.get('a')).toBe(-0.0015);
 		expect(root.get('b')).toBe('two "words"\nand a line');
 		expect((root.get('c') as Map<string, unknown>).get('k')).toEqual([1, 'name', null]);
-		expect(numbers((root.get('d/e') as { given: [[{ made: string; given: number[] }]] }).given[0][0])).toEqual([1, 2]);
+		expect(numbers((root.get('d/e') as unknown as { given: [[{ made: string; given: number[] }]] }).given[0][0])).toEqual([1, 2]);
 		expect(root.get('f')).toBe(Infinity);
 	});
 	test('a broken one ends with its line, however it is broken', () => {
