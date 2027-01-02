@@ -21,6 +21,7 @@
   import { writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
+  import { belowAtFirst, belowWidth } from '$lib/actions/belowWidth';
   import { followGrowth } from '$lib/actions/followGrowth';
   import { isOwnMessage } from '$lib/messageDelivery';
   import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, socket, updateChannelSettings } from '$lib/socket';
@@ -91,6 +92,8 @@
   /** Below a 720px conversation the Shared notes / Group settings words hide (see the
    *  container rule), so their tooltips switch on to name the glyph. */
   let conversationWidth = 0;
+  /** Widths at which its head and its notices change (see the styles). */
+  const STEPS = [560, 640, 720];
   $: toolWordsHidden = conversationWidth > 0 && conversationWidth < 720;
 
   $: channelId = channelIdProp ?? $selectedDmChannelId;
@@ -625,7 +628,7 @@
   ];
 </script>
 
-<div class="dm-conversation" class:phone bind:clientWidth={conversationWidth} use:fileDropZone={fileDrop}>
+<div class="dm-conversation" class:phone data-below={belowAtFirst(STEPS)} use:belowWidth={STEPS} bind:clientWidth={conversationWidth} use:fileDropZone={fileDrop}>
   {#if isDraggingFiles}<FileDropOverlay />{/if}
   <header class="dm-header" class:dm-header--phone={phone}>
     <div class="dm-header-a">
@@ -919,7 +922,6 @@
   .dm-conversation {
     position: relative;
     display: flex;
-    container: dm-conversation / inline-size;
     flex-direction: column;
     height: 100%;
     min-width: 0;
@@ -1136,29 +1138,26 @@
   /* Below a 640px stage the presence line gives way to the tools; the words stay in ⋯ on phones.
      Below 720px, Shared notes and Group settings keep their glyph and say their name to
      assistive tech only, so the lifetime and encryption words never have to shrink. */
-  @container dm-conversation (max-width: 639.98px) {
-    .dm-header-sub {
-      display: none;
-    }
-    .dm-header-b {
-      justify-content: flex-end;
-    }
+  :global(:where(.dm-conversation[data-below~='640'])) .dm-header-sub {
+    display: none;
   }
-  @container dm-conversation (max-width: 719.98px) {
-    .dm-tool-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .dm-notes-action,
-    .dm-group-action {
-      width: 28px;
-      padding: 0;
-      justify-content: center;
-    }
+  :global(:where(.dm-conversation[data-below~='640'])) .dm-header-b {
+    justify-content: flex-end;
+  }
+
+  :global(:where(.dm-conversation[data-below~='720'])) .dm-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :global(:where(.dm-conversation[data-below~='720'])) .dm-notes-action,
+  :global(:where(.dm-conversation[data-below~='720'])) .dm-group-action {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
   }
 
   /* ---------- stream ---------- */
@@ -1250,21 +1249,19 @@
     color: var(--w-faint);
   }
   /* A narrow stage puts the actions under the words instead of squeezing them. */
-  @container dm-conversation (max-width: 559.98px) {
-    .dm-gate :global(.w-notice__actions) {
-      grid-column: 2 / span 2;
-      grid-row: auto;
-      justify-self: start;
-      margin-top: 8px;
-    }
-    .dm-gate,
-    .dm-notice,
-    .dm-composer :global(.albums-agreement-notice) {
-      margin-inline: 16px;
-    }
-    .dm-jump-latest {
-      right: 16px;
-    }
+  :global(:where(.dm-conversation[data-below~='560'])) .dm-gate :global(.w-notice__actions) {
+    grid-column: 2 / span 2;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
+  }
+  :global(:where(.dm-conversation[data-below~='560'])) .dm-gate,
+  :global(:where(.dm-conversation[data-below~='560'])) .dm-notice,
+  :global(:where(.dm-conversation[data-below~='560'])) .dm-composer :global(.albums-agreement-notice) {
+    margin-inline: 16px;
+  }
+  :global(:where(.dm-conversation[data-below~='560'])) .dm-jump-latest {
+    right: 16px;
   }
 
   /* Touch and the phone shell: every target in the row reaches 44px. */

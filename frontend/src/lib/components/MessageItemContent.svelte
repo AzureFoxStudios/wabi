@@ -1,3 +1,17 @@
+<script module lang="ts">
+	const clocks = new Map<string, Intl.DateTimeFormat>();
+	/** Making one takes longer than all the times of a page, so each language gets one. */
+	function clockFor(locale: string | null | undefined): Intl.DateTimeFormat {
+		let clock = clocks.get(locale || '');
+		if (!clock) {
+			try { clock = new Intl.DateTimeFormat(locale || undefined, { hour: 'numeric', minute: '2-digit' }); }
+			catch { clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }); }
+			clocks.set(locale || '', clock);
+		}
+		return clock;
+	}
+</script>
+
 <script lang="ts">
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import ProfileDecoration from '$lib/components/ProfileDecoration.svelte';
@@ -140,11 +154,7 @@
 	function formatGutterTime(timestamp: number, locale: string | null | undefined): string {
 		const date = new Date(timestamp);
 		if (!Number.isFinite(date.getTime())) return '';
-		try {
-			return date.toLocaleTimeString(locale || undefined, { hour: 'numeric', minute: '2-digit' });
-		} catch {
-			return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-		}
+		return clockFor(locale).format(date);
 	}
 
 	// The header stamp follows Settings › Chat › CompleteTimestamps. Compact uses the gutter's

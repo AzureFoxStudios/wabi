@@ -121,6 +121,12 @@
 /* Center-stage guard (design contract §8.4): the rail reserves its own column and a pinned
    companion makes room beside the stage (no overlap); a peek floats over it. MainLayout sets
    --w-dock-w on .app-container from dockClamp.ts, so a pin never leaves the stage under 600px. */
+/* Not handed down: with every step of the edge the browser would work out the looks of the whole page again. */
+@property --w-dock-w {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
 .app-container.rail-on {
 	padding-right: calc(var(--w-rail-w, 46px) + var(--w-dock-w, 0px));
 	box-sizing: border-box;

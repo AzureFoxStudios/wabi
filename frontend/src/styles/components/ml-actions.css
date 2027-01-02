@@ -74,6 +74,12 @@
 	visibility: visible;
 	pointer-events: auto;
 }
+/* The stream is rolling under the pointer: no keys until it stands still and their place is known. */
+.message .message-actions[data-place='later']:not(.mobile-visible, :focus-within) {
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+}
 
 .quick-reactions-strip {
 	display: inline-flex;

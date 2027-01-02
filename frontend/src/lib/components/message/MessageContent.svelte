@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { measureTogether } from './measureTogether';
+	import { measureOnResize, measureTogether, textSize } from './measureTogether';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
@@ -228,19 +228,17 @@
 		const measure = () => {
 			const body = node.firstElementChild as HTMLElement | null;
 			if (!body) return;
-			const root = getComputedStyle(document.documentElement);
-			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
+			const { size, scale } = textSize();
 			// A table is looked over at one glance, so it gets twice the room before it folds.
 			// A flow map is for looking at whole, and its player has its own way to open big. Not when it is only its lines.
 			if (body.querySelector('.flow-place') && !body.querySelector('.flow-raw, pre.language-flow:not([style*="none"])')) { textCollapsible = false; return; }
-			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
+			const limit = (body.querySelector('.md-table') ? 44 : 22) * size * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
-		const observer = new ResizeObserver(measure);
 		const body = node.firstElementChild;
-		if (body) observer.observe(body);
+		const stop = body ? measureOnResize(body, measure) : () => {};
 		measureTogether(() => { if (node.isConnected) measure(); });
-		return { destroy: () => observer.disconnect() };
+		return { destroy: stop };
 	}
 
 	function findFirstObjectEntity(entities: MessageEntity[]): MessageEntity | null {

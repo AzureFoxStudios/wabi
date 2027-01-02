@@ -21,6 +21,7 @@
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import { getLineDmResolvedProfile, lineDmAddonStore, setLineDmAddonEnabled } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
+	import { belowAtFirst, belowWidth } from '$lib/actions/belowWidth';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
@@ -59,6 +60,8 @@
 
 	const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
 	holdOwnBox();
+	/** Up to here the notes take the place of the words. */
+	const STEPS = [601];
 	let chatComposer: ChatComposer;
 	// Files dragged in from the desktop are staged in this conversation's composer, as in a
 	// channel. Refused while there is no composer to take them (sending paused).
@@ -383,6 +386,8 @@
 
 <div
 	class="dm-message-view"
+	data-below={belowAtFirst(STEPS)}
+	use:belowWidth={STEPS}
 	class:wallpaper-enabled={$lineDmAddonStore.enabled && Boolean(lineDmProfile.wallpaperUrl)}
 	style:--dm-wallpaper-url={wallpaperUrl}
 	style:--dm-wallpaper-opacity={String(lineDmProfile.wallpaperOpacity)}
@@ -534,7 +539,6 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		container: dm-conversation / inline-size;
 		width: 100%;
 		height: 100%;
 		min-width: 0;
@@ -709,11 +713,10 @@
 		margin-top: 8px;
 	}
 
-	@container dm-conversation (max-width: 600px) {
-		.dm-conversation-content.with-notes { display: flex; flex-direction: column; }
-		.dm-conversation-content.with-notes .dm-conversation-main { display: none; }
-		.dm-conversation-content.with-notes .dm-conversation-notes { flex: 1; height: 100%; border-left: 0; }
-	}
+	:global(:where(.dm-message-view[data-below~='601'])) .dm-conversation-content.with-notes { display: flex; flex-direction: column; }
+	:global(:where(.dm-message-view[data-below~='601'])) .dm-conversation-content.with-notes .dm-conversation-main { display: none; }
+	:global(:where(.dm-message-view[data-below~='601'])) .dm-conversation-content.with-notes .dm-conversation-notes { flex: 1; height: 100%; border-left: 0; }
+
 	/* Touch and the phone shell: every target in the panel reaches 44px. */
 	@media (pointer: coarse), (max-width: 768px) {
 		.dm-tool-row {

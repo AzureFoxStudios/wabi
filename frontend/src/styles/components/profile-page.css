@@ -276,7 +276,7 @@ a.pp-head__link:hover {
 	gap: var(--pp-gap);
 	min-width: 0;
 }
-.pp > .pp-card + *:not(.pp-save),
+.pp > .pp-card + :where(.pp > *):not(.pp-save),
 .pp > .w-notice {
 	margin-top: var(--pp-gap);
 }

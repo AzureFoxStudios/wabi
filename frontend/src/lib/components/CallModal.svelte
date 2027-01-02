@@ -212,8 +212,9 @@
 		$activeVoiceChannel?.name ??
 		'';
 	// Full window with the hatch open leaves the sidebar and the companion column visible. The
-	// companion's real reserved width is the shell's --w-dock-w (0 for a stowed pin) plus the rail,
-	// read in CSS; only the sidebar side is known here.
+	// companion's real reserved width is the shell's (dockWidth, 0 for a stowed pin) plus the rail.
+	/** What the companion column takes beside the stage, in pixels. */
+	export let dockWidth = 0;
 	$: focusHatchInsetLeft = !$layoutStore.isMobile && $layoutStore.navDock === 'left' ? $layoutStore.channelSidebarWidth : 0;
 	$: focusHatchInsetRight = !$layoutStore.isMobile && $layoutStore.navDock === 'right' ? $layoutStore.channelSidebarWidth : 0;
 
@@ -1203,7 +1204,7 @@
 		class:mode-embedded={callViewportMode === 'embedded'}
 		class:mode-focus={callViewportMode === 'focus'}
 		class:hatch-open={callViewportMode === 'focus' && hatchOpen}
-		style={`--hatch-left: ${focusHatchInsetLeft}px; --hatch-right: ${focusHatchInsetRight}px;`}
+		style={`--hatch-left: ${focusHatchInsetLeft}px; --hatch-right: ${focusHatchInsetRight}px; --hatch-dock: ${dockWidth}px;`}
 		use:followStageInert={callViewportMode === 'embedded'}
 	>
 		{#if callViewportMode === 'focus' && hatchOpen}

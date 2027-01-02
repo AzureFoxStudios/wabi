@@ -425,9 +425,9 @@
 }
 
 /* Full window with the hatch open leaves the sidebar and the companion column (its real reserved
-   width: the rail plus --w-dock-w, 0 for a stowed pin) visible around the call. */
+   width: the rail plus --hatch-dock, 0 for a stowed pin) visible around the call. */
 .call-shell.mode-focus.hatch-open .call-room {
-	inset: 12px calc(var(--hatch-right, 0px) + var(--w-rail-w) + var(--w-dock-w, 0px) + 12px) 12px
+	inset: 12px calc(var(--hatch-right, 0px) + var(--w-rail-w) + var(--hatch-dock, 0px) + 12px) 12px
 		calc(var(--hatch-left, 0px) + 12px);
 	overflow: hidden;
 	border: var(--w-bw) solid var(--w-line-strong);

@@ -55,8 +55,6 @@
 		position:absolute; left:0; width:var(--stream-time); text-align:end; white-space:nowrap;
 		font:var(--w-t-micro); line-height:inherit; font-variant-numeric:tabular-nums; color:var(--w-faint);
 	}
-	@container stream (max-width: 559.98px) {
-		.stream-row { max-width:none; }
-		.head time { position:static; margin-inline-end:4px; }
-	}
+	:global(:where(.messages-pane[data-below~='560'])) .stream-row { max-width:none; }
+	:global(:where(.messages-pane[data-below~='560'])) .head time { position:static; margin-inline-end:4px; }
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { belowAtFirst, belowWidth, NARROW_STREAM } from '$lib/actions/belowWidth';
 	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
@@ -165,6 +166,8 @@
 {#key `${currentChannel}-${channelPaneAnimation.enabled ? channelPaneAnimation.preset : 'off'}`}
 	<div
 		class="messages-pane"
+		data-below={belowAtFirst(NARROW_STREAM)}
+		use:belowWidth={NARROW_STREAM}
 		in:channelPaneInTransition={channelPaneAnimation}
 		out:channelPaneOutTransition={channelPaneAnimation}
 		on:outroend={onRoomBeforeGoes}

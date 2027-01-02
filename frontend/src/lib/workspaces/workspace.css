@@ -117,7 +117,7 @@
 .workspace-library__section-head .workspace-library__section-title {
 	margin-bottom: 0;
 }
-.workspace-library__section-head + * {
+.workspace-library__section-head + :where(.workspace-library__section > *) {
 	margin-top: 14px;
 }
 .workspace-library__count {

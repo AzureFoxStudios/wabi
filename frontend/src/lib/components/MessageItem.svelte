@@ -10,6 +10,7 @@
 	} from './message/messageTranslator';
 	import { observeTranslatorVisibility } from '$lib/addons/translatorViewport';
 	import MessageItemContent from './MessageItemContent.svelte';
+	import { steadyProps } from './message/steadyProps.svelte';
 	import { autoTranslationSkip } from '$lib/addons/translatorAutoPolicy';
 	import { keepReasonFor } from '$lib/privacy/contentEgress';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
@@ -21,7 +22,7 @@
 	};
 
 	let {
-		message,
+		message: given,
 		messageDomId = '',
 		translatedText = undefined,
 		translationLoading = false,
@@ -30,6 +31,11 @@
 		editText = '',
 		...rest
 	}: Props = $props();
+	const message = $derived(given);
+	const row = steadyProps(rest as Props, [
+		'author', 'replyToMsg', 'filteredMessage', 'quickReactionEmojis', 'messageAnimation', 'refusedEdit', 'currentUser',
+		'displayEnhancementSettingsStore', 'roleDefinitions', 'channels', 'emojis'
+	]);
 
 	let translatorSettings = $state<TranslatorSettings>(getTranslatorSettings());
 	let isNearViewport = $state(false);
@@ -41,7 +47,7 @@
 	// message and the room, so a parent cannot switch it off.
 	let channelId = $derived(String(rest.currentChannel ?? ''));
 	let channelType = $derived(
-		((rest.channels as Array<{ id: string; type?: string }> | undefined) ?? []).find((channel) => channel.id === channelId)?.type ?? null
+		((row.channels as Array<{ id: string; type?: string }> | undefined) ?? []).find((channel) => channel.id === channelId)?.type ?? null
 	);
 	let roomKeep = $derived(roomContentKeepReason(channelId, channelType, $e2eeStatusRevision));
 	let contentOnDevice = $derived(keepReasonFor(message, roomKeep) !== null);
@@ -132,6 +138,7 @@
 
 <MessageItemContent
 	{...rest}
+	{...row}
 	{message}
 	{messageDomId}
 	{ownMessage}

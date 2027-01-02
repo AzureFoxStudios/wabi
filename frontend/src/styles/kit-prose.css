@@ -31,12 +31,14 @@
 	text-wrap: pretty;
 }
 /* Block rhythm: direct children only. Nothing below that can match a direct-child paragraph
-   may zero its top margin with a heavier selector (that is how p + p collapsed to 0). */
+   may zero its top margin with a heavier selector (that is how p + p collapsed to 0).
+   Never `+ *` anywhere: with one such rule loaded, each element added to a list makes Chromium
+   style everything in that list again, a whole conversation for one message. */
 .w-prose > * {
 	margin-top: 0;
 	margin-bottom: 0;
 }
-.w-prose > * + * {
+.w-prose > :where(:not(:first-child)) {
 	margin-top: 18px;
 }
 /* Paragraphs nested in list items, quotes and cells drop the global p margins (base.css, plus
@@ -98,7 +100,7 @@
 }
 /* A heading sits close to what it introduces (about 16px between line boxes in the documents
    mockup), further from what came before it (the heading rules above). */
-.w-prose > :is(h1, h2, h3, h4, h5, h6) + * {
+.w-prose > :is(h1, h2, h3, h4, h5, h6) + :where(.w-prose > *) {
 	margin-top: 16px;
 }
 .w-prose strong,
@@ -185,7 +187,7 @@
 	font: 400 calc(21px * var(--w-fs)) / calc(32px * var(--w-fs)) var(--w-serif);
 	font-style: normal;
 }
-.w-prose blockquote > * + * {
+.w-prose blockquote > :where(:not(:first-child)) {
 	margin-top: 12px;
 }
 
@@ -241,7 +243,7 @@
 	border: 0;
 	background: var(--w-line);
 }
-.w-prose hr + * {
+.w-prose hr + :where(.w-prose *) {
 	margin-top: 0;
 }
 .w-prose img {

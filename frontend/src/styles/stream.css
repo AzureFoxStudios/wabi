@@ -8,16 +8,13 @@
    Scope: every rule is under .messages-pane, the root of ChatMessagesPane, which hosts the stream
    in the channel stage and in both DM views. MessageList wraps its rows in .ml-stream, which is
    transparent inside a pane and becomes the pane itself where a host gives none (the Alt-click
-   glance preview). The pane's scroller is the `stream` container, so the layout follows the
-   width the stream really has, not the viewport (§2.9).
+   glance preview). The layout follows the width the stream really has, not the viewport (§2.9):
+   actions/belowWidth.ts marks a pane under 560px. No size container here: with one WebKit styles
+   all rows again at each step of an edge that is pulled.
    Message identity is not a styling concern: day and NEW rules are siblings drawn inside the
    keyed #each in MessageList.svelte and never change keys. */
 
 /* ---------- the page ---------- */
-:where(.messages, .dm-messages, .dm-conversation-messages):has(> .messages-pane),
-:has(> .ml-stream.messages-pane) {
-	container: stream / inline-size;
-}
 /* MessageList's root: no box of its own inside a pane, the pane where its host has none. */
 .ml-stream:not(.messages-pane) {
 	display: contents;
@@ -35,6 +32,8 @@
 	--stream-text-x: calc(var(--stream-lead) + var(--stream-av) + var(--stream-gap));
 	--stream-page: calc(var(--stream-text-x) + var(--w-measure));
 	--stream-surface: var(--w-bg);
+	/* A row lights up when the pointer stays, not when it rolls by: each of those was three fades. */
+	--stream-hover-wait: 60ms;
 	box-sizing: border-box;
 	/* The pane grows with its rows (min-height 100% still bottom-anchors a short conversation).
 	   Shrunk to one scroller height, it would confine the sticky day rule to the first screen. */
@@ -66,8 +65,8 @@
 	background: transparent;
 	box-shadow: none;
 }
-/* Group start. The :not() matches the legacy phone rule `.message + .message:not(.continuation)`
-   (ml-mobile.css), so the stream's spacing wins at every width. */
+/* Group start. No `+` between the blocks of the stream, here or anywhere: each message added would
+   make Chromium style the ones around it again. What follows what is a class from MessageList. */
 .messages-pane .message:not(.continuation) {
 	margin-top: 18px;
 }
@@ -87,6 +86,7 @@
 }
 .messages-pane .message:hover::before {
 	background: color-mix(in srgb, var(--w-raise) 60%, transparent);
+	transition-delay: var(--stream-hover-wait);
 }
 :root[data-char='contrast'] .messages-pane .message:hover::before {
 	background: transparent;
@@ -124,6 +124,9 @@
 }
 .messages-pane .message.continuation:is(:hover, :focus-within) .msg-time {
 	opacity: 1;
+}
+.messages-pane .message.continuation:hover .msg-time {
+	transition-delay: var(--stream-hover-wait);
 }
 /* pinned: a 12px pin under the time */
 .messages-pane .message .msg-pin {
@@ -276,7 +279,7 @@
 	margin: 0;
 	font: inherit;
 }
-.messages-pane .message .markdown-content > * + * {
+.messages-pane .message .markdown-content > :where(:not(:first-child)) {
 	margin-top: 6px;
 }
 /* A message of nothing but emotes (lib/emoteSize.ts counts them): one is large, and each further
@@ -495,7 +498,7 @@
 	margin: 0 -8px;
 }
 /* the rule straight after the start block or the load-older control needs no extra air */
-.messages-pane :is(.stream-start, .stream-older) + .stream-day {
+.messages-pane .stream-day.stream-day--first {
 	margin-top: 0;
 }
 
@@ -521,7 +524,7 @@
 	text-transform: uppercase;
 	color: var(--w-accent);
 }
-.messages-pane .stream-day + .stream-new {
+.messages-pane .stream-new.stream-new--under-day {
 	margin-top: 6px;
 }
 
@@ -657,107 +660,103 @@
 
 /* Compact density (§7.18): 52 | 120 name | text, no avatars; the name cell is empty on
    continuation rows, whose time shows on hover as in cozy. */
-@container stream (min-width: 560px) {
-	/* the text column starts after the name cell, so the rules and the jump pill end with it */
-	:root[data-message-density='compact'] .messages-pane {
-		--stream-text-x: calc(var(--stream-lead) + 120px * var(--w-fs) + var(--stream-gap));
-	}
-	:root[data-message-density='compact'] .messages-pane .message {
-		grid-template-columns: [time] var(--stream-time) [name] calc(120px * var(--w-fs)) [text] minmax(0, var(--w-measure));
-		grid-auto-flow: row dense;
-		align-items: baseline;
-		max-width: var(--stream-page);
-		margin-top: 6px;
-	}
-	:root[data-message-density='compact'] .messages-pane .message.continuation {
-		margin-top: 0;
-	}
-	:root[data-message-density='compact'] .messages-pane .message :is(.message-avatar, .message-avatar-spacer) {
-		display: none;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .message-body {
-		display: contents;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .message-body > * {
-		grid-column: text;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .message-body > .message-header {
-		grid-column: name;
-		grid-row: 1;
-		justify-content: flex-end;
-		overflow: hidden;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .header-left {
-		flex-wrap: nowrap;
-		justify-content: flex-end;
-		max-width: 100%;
-	}
-	/* the 120px name cell has no room for a dated stamp; the gutter tooltip carries it */
-	:root[data-message-density='compact'] .messages-pane .message .message-header .timestamp {
-		display: none;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .reactions {
-		margin-top: 2px;
-	}
-	:root[data-message-density='compact'] .messages-pane .message .msg-pin {
-		top: calc(18px * var(--w-fs));
-	}
-	:root[data-message-density='compact'] .messages-pane .stream-start {
-		padding-left: var(--stream-lead);
-	}
+/* the text column starts after the name cell, so the rules and the jump pill end with it */
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) {
+	--stream-text-x: calc(var(--stream-lead) + 120px * var(--w-fs) + var(--stream-gap));
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message {
+	grid-template-columns: [time] var(--stream-time) [name] calc(120px * var(--w-fs)) [text] minmax(0, var(--w-measure));
+	grid-auto-flow: row dense;
+	align-items: baseline;
+	max-width: var(--stream-page);
+	margin-top: 6px;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message.continuation {
+	margin-top: 0;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message :is(.message-avatar, .message-avatar-spacer) {
+	display: none;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .message-body {
+	display: contents;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .message-body > * {
+	grid-column: text;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .message-body > .message-header {
+	grid-column: name;
+	grid-row: 1;
+	justify-content: flex-end;
+	overflow: hidden;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .header-left {
+	flex-wrap: nowrap;
+	justify-content: flex-end;
+	max-width: 100%;
+}
+/* the 120px name cell has no room for a dated stamp; the gutter tooltip carries it */
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .message-header .timestamp {
+	display: none;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .reactions {
+	margin-top: 2px;
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .message .msg-pin {
+	top: calc(18px * var(--w-fs));
+}
+:root[data-message-density='compact'] .messages-pane:where(:not([data-below~='560'])) .stream-start {
+	padding-left: var(--stream-lead);
 }
 
 /* ---------- narrow stream: phones and the DM panel (§8.12) ---------- */
-@container stream (max-width: 559.98px) {
-	.messages-pane {
-		--stream-av: 32px;
-		--stream-gap: 10px;
-		--stream-lead: 0px;
-		--stream-text-x: calc(var(--stream-av) + var(--stream-gap));
-		padding: 0 12px 6px;
-	}
-	.messages-pane .message {
-		grid-template-columns: [avatar] var(--stream-av) [text] minmax(0, 1fr);
-		max-width: none;
-	}
-	.messages-pane .message:not(.continuation) {
-		margin-top: 22px;
-	}
-	.messages-pane .message::before {
-		inset: -4px -6px;
-	}
-	.messages-pane .message :is(.msg-time, .msg-wick, .msg-pin) {
-		display: none;
-	}
-	.messages-pane .message .message-header .timestamp:not(.timestamp--full) {
-		display: inline;
-	}
-	.messages-pane .message .message-content,
-	.messages-pane .message .markdown-content {
-		font: 400 calc(15px * var(--w-fs)) / calc(23px * var(--w-fs)) var(--w-sans);
-	}
-	:root[data-chat-avatar-mode='off'] .messages-pane .message,
-	:root[data-message-density='compact'] .messages-pane .message {
-		grid-template-columns: [text] minmax(0, 1fr);
-		max-width: none;
-	}
-	:root[data-message-density='compact'] .messages-pane .message :is(.message-avatar, .message-avatar-spacer) {
-		display: none;
-	}
-	.messages-pane .stream-day {
-		max-width: none;
-		margin-inline: -4px;
-		padding-inline: 4px;
-	}
-	.messages-pane .stream-day--float {
-		width: calc(100% + 8px);
-	}
-	.messages-pane :is(.stream-new, .stream-start, .stream-older, .stream-jump) {
-		max-width: none;
-	}
-	.messages-pane .stream-start {
-		padding-top: 28px;
-	}
+.messages-pane:where([data-below~='560']) {
+	--stream-av: 32px;
+	--stream-gap: 10px;
+	--stream-lead: 0px;
+	--stream-text-x: calc(var(--stream-av) + var(--stream-gap));
+	padding: 0 12px 6px;
+}
+.messages-pane:where([data-below~='560']) .message {
+	grid-template-columns: [avatar] var(--stream-av) [text] minmax(0, 1fr);
+	max-width: none;
+}
+.messages-pane:where([data-below~='560']) .message:not(.continuation) {
+	margin-top: 22px;
+}
+.messages-pane:where([data-below~='560']) .message::before {
+	inset: -4px -6px;
+}
+.messages-pane:where([data-below~='560']) .message :is(.msg-time, .msg-wick, .msg-pin) {
+	display: none;
+}
+.messages-pane:where([data-below~='560']) .message .message-header .timestamp:not(.timestamp--full) {
+	display: inline;
+}
+.messages-pane:where([data-below~='560']) .message .message-content,
+.messages-pane:where([data-below~='560']) .message .markdown-content {
+	font: 400 calc(15px * var(--w-fs)) / calc(23px * var(--w-fs)) var(--w-sans);
+}
+:root[data-chat-avatar-mode='off'] .messages-pane:where([data-below~='560']) .message,
+:root[data-message-density='compact'] .messages-pane:where([data-below~='560']) .message {
+	grid-template-columns: [text] minmax(0, 1fr);
+	max-width: none;
+}
+:root[data-message-density='compact'] .messages-pane:where([data-below~='560']) .message :is(.message-avatar, .message-avatar-spacer) {
+	display: none;
+}
+.messages-pane:where([data-below~='560']) .stream-day {
+	max-width: none;
+	margin-inline: -4px;
+	padding-inline: 4px;
+}
+.messages-pane:where([data-below~='560']) .stream-day--float {
+	width: calc(100% + 8px);
+}
+.messages-pane:where([data-below~='560']) :is(.stream-new, .stream-start, .stream-older, .stream-jump) {
+	max-width: none;
+}
+.messages-pane:where([data-below~='560']) .stream-start {
+	padding-top: 28px;
 }
 @media (max-width: 599.98px) {
 	.messages-pane {

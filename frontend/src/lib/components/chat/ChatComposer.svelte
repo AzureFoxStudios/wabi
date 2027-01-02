@@ -429,8 +429,20 @@ import type { MediaAlbum } from '$lib/api';
 		// 40% of the stage for the whole field; the textarea is the field less its 12px padding.
 		return Math.max(COMPOSER_MIN_MAX_HEIGHT, Math.floor(height * 0.4) - 12);
 	}
-	function autoResizeTextarea() { if (!textareaElement) return; textareaElement.style.height = 'auto'; textareaElement.style.height = `${Math.min(textareaElement.scrollHeight, composerMaxHeight())}px`; }
-	function handleInput() { autoResizeTextarea(); const now = Date.now(); if (now - lastTypingEmit >= TYPING_THROTTLE_MS) { sendTyping(true, effectiveChannel); lastTypingEmit = now; } if (typingTimeout) clearTimeout(typingTimeout); typingTimeout = setTimeout(() => sendTyping(false, effectiveChannel), 1000) as unknown as number; }
+	// Asking for the height makes the browser lay out the page, and `auto` makes it do that once more. A letter at the
+	// end never makes the field lower, so `auto` is only for words that went away, and the same words are not asked twice.
+	let sizedFor: string | null = null;
+	function autoResizeTextarea(again = true) {
+		const field = textareaElement;
+		if (!field) return;
+		const words = field.value;
+		if (!again && words === sizedFor) return;
+		if (again || !sizedFor || !words.startsWith(sizedFor)) field.style.height = 'auto';
+		sizedFor = words;
+		const height = `${Math.min(field.scrollHeight, composerMaxHeight())}px`;
+		if (field.style.height !== height) field.style.height = height;
+	}
+	function handleInput() { autoResizeTextarea(false); const now = Date.now(); if (now - lastTypingEmit >= TYPING_THROTTLE_MS) { sendTyping(true, effectiveChannel); lastTypingEmit = now; } if (typingTimeout) clearTimeout(typingTimeout); typingTimeout = setTimeout(() => sendTyping(false, effectiveChannel), 1000) as unknown as number; }
 	function handleInputChange() {
 		if (!textareaElement) return;
 		messageInput = textareaElement.value;
@@ -1012,7 +1024,12 @@ import type { MediaAlbum } from '$lib/api';
 		// differently, so its height has to follow; before, it only recomputed when you typed.
 		let fieldWidth = textareaElement?.clientWidth ?? 0;
 		const fieldObserver = typeof ResizeObserver !== 'undefined' && textareaElement
-			? new ResizeObserver(() => { const width = textareaElement?.clientWidth ?? 0; if (width !== fieldWidth) { fieldWidth = width; autoResizeTextarea(); } })
+			? new ResizeObserver(() => {
+				const width = textareaElement?.clientWidth ?? 0, was = fieldWidth;
+				fieldWidth = width;
+				// Without words any width gives the same height, unless it could not be seen until now.
+				if (width !== was && (!was || messageInput)) autoResizeTextarea();
+			})
 			: null;
 		if (fieldObserver && textareaElement) fieldObserver.observe(textareaElement);
 		const stopTrackingStream = trackStream();
@@ -1020,7 +1037,7 @@ import type { MediaAlbum } from '$lib/api';
 	});
 	// Text that changes without typing (a restored draft, editing your last message, a mention or emoji inserted, a send
 	// that clears it) must also reshape the field; only the input event did before.
-	$effect(() => { void messageInput; void tick().then(() => autoResizeTextarea()); });
+	$effect(() => { void messageInput; void tick().then(() => autoResizeTextarea(false)); });
 	// The stream this field writes under (composerGeometry): end where its rules end (its
 	// scrollbar included) and keep its newest message in view while it gets shorter: the field
 	// grows, or comes back from under a call together with the call's bar.

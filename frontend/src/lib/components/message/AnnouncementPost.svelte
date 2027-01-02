@@ -126,7 +126,7 @@
 	.post { container: post / inline-size; margin-block: 6px 14px; }
 	h3 { margin: 0; color: var(--w-text); font: var(--w-t-title); letter-spacing: 0.005em; text-wrap: balance; overflow-wrap: anywhere; }
 	.under { margin-top: 2px; color: var(--w-mute); }
-	.post > :global(* + *) { margin-top: 14px; }
+	.post > :global(:where(:not(:first-child))) { margin-top: 14px; }
 	.post > :global(h3 + .under) { margin-top: 4px; }
 	.cover, .tile { display: block; padding: 0; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); overflow: hidden; cursor: pointer; }
 	:is(.cover, .tile):hover { border-color: var(--w-line-strong); }

@@ -81,6 +81,7 @@
 	import type { Message, Emoji } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { watchRolling, whenStill } from './streamStill';
 
 	export let message: Message;
 	export let ownMessage: boolean;
@@ -218,10 +219,12 @@
 	function hoverToolPlacement(tool: HTMLElement) {
 		const row = tool.parentElement;
 		if (!row) return {};
+		watchRolling();
+		const notHere = () => { if (tool.dataset.place === 'later') delete tool.dataset.place; };
 		const onPointerEnter = (event: PointerEvent) => {
 			// touch opens the toolbar by long-press (.mobile-visible), placed by ml-mobile.css
 			if (event.pointerType === 'touch') return;
-			placeTool(tool, true);
+			if (!whenStill(() => { if (row.matches(':hover')) placeTool(tool, true); else notHere(); }, notHere)) tool.dataset.place = 'later';
 		};
 		// Focus arriving on one of the toolbar's own keys must keep that key on screen.
 		const onFocusIn = (event: FocusEvent) => placeTool(tool, !tool.contains(event.target as Node | null));

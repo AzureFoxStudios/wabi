@@ -80,6 +80,7 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
+	import { belowWidth, NARROW_STREAM } from '$lib/actions/belowWidth';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
 	import StreamEntries from '$lib/projectNews/StreamEntries.svelte';
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
@@ -1826,6 +1827,9 @@
 
 	// Drawn after the message before them, in its block: the next message then leaves them alone.
 	$: entriesBefore = entrySlots.map((entries, index) => splitAtDay(entries, streamMarks[index]?.day?.key));
+	/** The day rule at the very top, when nothing stands between it and the start of the stream. */
+	$: leadingDay = streamMarks.findIndex((mark) => mark?.day);
+	$: if (entriesBefore.slice(0, leadingDay + 1).some((entries) => entries.above.length)) leadingDay = -1;
 
 	// Start of the conversation: the channel's name and description over its first message.
 	$: streamChannelName = activeMessageChannel?.name || '';
@@ -1837,7 +1841,7 @@
 	let standaloneStream = false;
 	function attachStreamList(node: HTMLElement) {
 		standaloneStream = !node.parentElement?.closest('.messages-pane');
-		return {};
+		return standaloneStream ? belowWidth(node, NARROW_STREAM) : {};
 	}
 
 	// Jump to latest (§8.3): only a channel's scroller gets the pill and the floating day (the DM
@@ -1880,7 +1884,9 @@
 			const top = scroller.getBoundingClientRect().top;
 			let current: HTMLElement | null = null;
 			let nextTop = Number.POSITIVE_INFINITY;
-			for (const rule of scroller.querySelectorAll<HTMLElement>('.stream-day[data-day-key]')) {
+			// The browser keeps this list by itself. Searching all rows for it takes longer than the rest of a picture.
+			for (const rule of scroller.getElementsByClassName('stream-day') as HTMLCollectionOf<HTMLElement>) {
+				if (!rule.dataset.dayKey) continue;
 				const box = rule.getBoundingClientRect();
 				if (box.top < top) current = rule;
 				else {
@@ -2059,6 +2065,7 @@
 		{#if mark?.day}
 			<div
 				class="stream-day"
+				class:stream-day--first={localIndex === leadingDay}
 				role="separator"
 				aria-label={mark.day.full}
 				data-day-key={mark.day.key}
@@ -2071,7 +2078,7 @@
 		{/if}
 		{#if under.length}<StreamEntries entries={under} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 		{#if mark?.unread}
-			<div class="stream-new new-messages-divider" role="separator" aria-label={$_('messages.new_messages_label')}>
+			<div class="stream-new new-messages-divider" class:stream-new--under-day={Boolean(mark.day) && !under.length} role="separator" aria-label={$_('messages.new_messages_label')}>
 				<span class="stream-new__kicker" aria-hidden="true">{$_('messages.new_kicker')}</span>
 			</div>
 		{/if}

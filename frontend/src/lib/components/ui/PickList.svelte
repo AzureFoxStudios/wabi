@@ -90,7 +90,7 @@
 	<div class="pick__picked" aria-live="polite">
 		{#each picked as choice (choice.id)}
 			<button type="button" class="pick-chip" aria-label={$_('common.remove_named', { values: { name: choice.label } })} onclick={() => drop(choice.id)}>
-				<span class="pick-chip__mark" aria-hidden="true"><Icon name="check" size={14} /><Icon name="x" size={14} /></span>
+				<span class="pick-chip__mark" aria-hidden="true"><i class="pick-chip__on"><Icon name="check" size={14} /></i><i class="pick-chip__off"><Icon name="x" size={14} /></i></span>
 				<span class="pick-chip__name">{choice.label}</span>
 			</button>
 		{:else}
@@ -186,11 +186,13 @@
 		flex: none;
 		color: var(--w-ok);
 	}
-	.pick-chip__mark > :global(*) {
+	/* By name: a rule for "the first thing under the pointer" makes Chromium style whatever the pointer is over, a whole message too. */
+	.pick-chip__mark > i {
+		display: grid;
 		grid-area: 1 / 1;
 		transition: opacity 120ms ease, transform 120ms ease;
 	}
-	.pick-chip__mark > :global(:last-child) {
+	.pick-chip__off {
 		opacity: 0;
 		color: var(--w-danger);
 		transform: rotate(-90deg);
@@ -199,11 +201,11 @@
 		border-color: var(--w-danger);
 		background: color-mix(in srgb, var(--w-danger) 12%, var(--w-bg));
 	}
-	.pick-chip:is(:hover, :focus-visible) .pick-chip__mark > :global(:first-child) {
+	.pick-chip:is(:hover, :focus-visible) .pick-chip__on {
 		opacity: 0;
 		transform: rotate(90deg);
 	}
-	.pick-chip:is(:hover, :focus-visible) .pick-chip__mark > :global(:last-child) {
+	.pick-chip:is(:hover, :focus-visible) .pick-chip__off {
 		opacity: 1;
 		transform: none;
 	}
@@ -216,10 +218,10 @@
 			grid-auto-flow: column;
 			gap: 4px;
 		}
-		.pick-chip__mark > :global(*) {
+		.pick-chip__mark > i {
 			grid-area: auto;
 		}
-		.pick-chip .pick-chip__mark > :global(*) {
+		.pick-chip .pick-chip__mark > i {
 			opacity: 1 !important;
 			transform: none !important;
 		}

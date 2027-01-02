@@ -11,6 +11,20 @@
 	- Colour is inherited: --w-mute idle, --w-text on hover, --w-sig for location,
 	  --w-accent for on, all set by the host control.
 -->
+<script module lang="ts">
+	const drawings = new Map<string, readonly Node[]>();
+	/** The shapes of one icon, to be copied. Reading them out of their text each time takes longer than all the rest of a message. */
+	function shapesOf(name: IconName): readonly Node[] {
+		let shapes = drawings.get(name);
+		if (!shapes) {
+			const sheet = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			sheet.innerHTML = ICONS[name];
+			drawings.set(name, shapes = [...sheet.childNodes]);
+		}
+		return shapes;
+	}
+</script>
+
 <script lang="ts">
 	import type { SVGAttributes } from 'svelte/elements';
 	import { ICONS, ICON_STROKE, isIconName, type IconName } from './icons';
@@ -28,12 +42,12 @@
 	let { name, size = 18, stroke = ICON_STROKE, label, class: className = '', ...rest }: Props = $props();
 
 	const known = $derived(isIconName(name));
-	const body = $derived(known ? ICONS[name] : '');
 	const dimension = $derived(typeof size === 'number' ? String(size) : size);
 
-	$effect(() => {
+	const draw = (drawing: SVGSVGElement) => {
 		if (!known && import.meta.env?.DEV) console.warn(`[Icon] unknown icon name "${String(name)}"`);
-	});
+		drawing.replaceChildren(...(known ? shapesOf(name) : []).map((shape) => shape.cloneNode(true)));
+	};
 </script>
 
 <svg
@@ -52,7 +66,8 @@
 	role={label ? 'img' : undefined}
 	aria-label={label || undefined}
 	aria-hidden={label ? undefined : 'true'}
->{@html body}</svg>
+	{@attach draw}
+>{#if typeof document === 'undefined' && known}<!-- Only for a page written on the server. -->{@html ICONS[name]}{/if}</svg>
 
 <style>
 	.w-icon {

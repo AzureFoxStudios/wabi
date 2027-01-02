@@ -19,7 +19,9 @@
 	import { startAskedPlaces } from '$lib/pwa/deepLink';
 	import { startUnsentMessages } from '$lib/unsentNotice';
 	import { forgetAskedPlace, noteAskedPlace, placeWasAsked } from '$lib/askedPlace';
+	import { createEdgePull } from '$lib/windowing/edgePull';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
+	import { belowAtFirst, belowWidth } from '$lib/actions/belowWidth';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
 	import { fetchPluginInventory } from '$lib/addonInventory';
@@ -152,6 +154,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: activityCount = $friendships.incoming.length + Object.values($remoteFriendRequests).reduce((sum, entry) => sum + entry.requests.length, 0) + Object.values($followUnreadCountsByServer).reduce((sum, count) => sum + count, 0) + totalUnreadDMs;
 	$: activityBadge = formatMobileUnreadBadge(activityCount);
 
+	/** Narrower than this the list and the conversation don't fit beside each other. */
+	const BOTH_FIT = [721];
 	let resizingChannel = false;
 	let resizingRight = false;
 	let showCallDebugPanel = false;
@@ -1274,20 +1278,33 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}
 	}
 
+	// A mouse says where it is more often than the screen draws: one step for each picture is enough.
+	let pulledTo = 0;
+	let pullFrame = 0;
+	const edge = createEdgePull(() => [chatStack, companionZone?.querySelector<HTMLElement>('.right-panel-body > *')]);
 	function handleMouseMove(e: MouseEvent) {
+		if (!resizingChannel && !resizingRight) return;
+		pulledTo = e.clientX;
+		pullFrame ||= requestAnimationFrame(() => edge.step(pullEdge));
+	}
+
+	function pullEdge() {
+		pullFrame = 0;
 		if (resizingChannel) {
 			const isRightDock = !$layoutStore.isMobile && $layoutStore.navDock === 'right';
-			const width = isRightDock ? window.innerWidth - e.clientX : e.clientX;
+			const width = isRightDock ? window.innerWidth - pulledTo : pulledTo;
 			layoutStore.channelSidebarWidth.set(Math.max(0, Math.min(width, window.innerWidth)));
 		}
 		if (resizingRight) {
 			// Measured from the rail edge the panel hangs from (stub-side-aware), and clamped so
 			// the stored width is the width you see: 240px up to what leaves the stage 600px.
-			layoutStore.rightPanelWidth.set(dockWidthAtPointer(e.clientX));
+			layoutStore.rightPanelWidth.set(dockWidthAtPointer(pulledTo));
 		}
 	}
 
 	function stopResize() {
+		if (pullFrame) { cancelAnimationFrame(pullFrame); pullEdge(); }
+		edge.end();
 		if (resizingChannel) {
 			const w = get(layoutStore.channelSidebarWidth);
 			if (w < 50) layoutStore.channelSidebarWidth.set(0);
@@ -1828,7 +1845,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						on:openChannel={(event) => openActivityChannel(event.detail.channelId)}
 						on:settings={openNotificationSettings} />
 				{:else if ($layoutStore.centerDmChannelId || activeView === 'dm') && $activeWorkspaceView !== 'whiteboard'}
-					<div class="center-dm-layout" class:friends-directory={!$computerView.open && dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
+					<div class="center-dm-layout" data-below={belowAtFirst(BOTH_FIT)} use:belowWidth={BOTH_FIT} class:friends-directory={!$computerView.open && dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
 						<div class="center-dm-list">
 							{#if $computerView.open}<ComputerChats />{/if}
 							<div class="center-dm-hub" hidden={$computerView.open}><DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} on:openComputer={() => { layoutStore.closeCenterDm(); activeView = 'dm'; openComputer(); }} /></div>
@@ -1862,7 +1879,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			</div>
 			<VoiceLiveStrip />
 			{#if CallModalCmp}
-				<svelte:component this={CallModalCmp} />
+				<svelte:component this={CallModalCmp} dockWidth={dockPinned ? dock.width : 0} />
 			{:else if callUiActive}
 				<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 			{/if}
@@ -1972,7 +1989,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	.center-dm-layout {
 		display: flex;
-		container: center-dm / inline-size;
 		height: 100%;
 		min-height: 0;
 		overflow: hidden;
@@ -2021,15 +2037,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	}
 
 	/* Docked panels reduce available space independently of the viewport. */
-	@container center-dm (max-width: 720px) {
-		.center-dm-list {
-			flex-basis: 100%;
-			border-right: 0;
-		}
-		.center-dm-list:has(+ .center-dm-thread :global(:is(.dm-conversation, .computer-text))),
-		.center-dm-thread:not(:has(:global(:is(.dm-conversation, .computer-text)))) {
-			display: none;
-		}
+	:global(:where(.center-dm-layout[data-below~='721'])) .center-dm-list {
+		flex-basis: 100%;
+		border-right: 0;
+	}
+	:global(:where(.center-dm-layout[data-below~='721'])) .center-dm-list:has(+ .center-dm-thread :global(:is(.dm-conversation, .computer-text))),
+	:global(:where(.center-dm-layout[data-below~='721'])) .center-dm-thread:not(:has(:global(:is(.dm-conversation, .computer-text)))) {
+		display: none;
 	}
 
 	/* Dev-only calling-diagnostics overlay (callDebugPanelEnabled = import.meta.env.DEV). */
