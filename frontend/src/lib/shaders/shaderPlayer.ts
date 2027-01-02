@@ -168,7 +168,7 @@ export class ShaderPlayer {
 	private hang(name: string) {
 		const gl = this.gl!, colors = this.plan.solid && name === 'behind', knob = this.plan.knobs.find((one): one is PictureKnob => one.kind === 'picture' && one.name === name);
 		const wanted = this.pictures.get(name) ?? knob?.own ?? (name === 'depth' ? 'black' : name === 'behind' && this.plan.solid ? 'scene' : name === 'TEXTURE' && !this.plan.sprite ? 'white' : 'sprite');
-		const source = typeof wanted === 'string' ? ownPicture(wanted, this.plan.language === 'godot') : wanted;
+		const own = wanted === 'drawn' ? knob?.drawn : undefined, source = own ?? (typeof wanted === 'string' ? ownPicture(wanted, this.plan.language === 'godot') : wanted);
 		const there = this.textures.get(name) ?? { texture: gl.createTexture()!, unit: this.textures.size, width: 1, height: 1 };
 		Object.assign(there, { width: source.width, height: source.height });
 		this.textures.set(name, there);
@@ -176,12 +176,16 @@ export class ShaderPlayer {
 		gl.bindTexture(gl.TEXTURE_2D, there.texture);
 		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, !this.plan.topDown);
 		// On a thing light is worked out, which needs colours as they shine and not as they are written down.
-		gl.texImage2D(gl.TEXTURE_2D, 0, colors || (this.plan.solid && knob?.colors) ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-		gl.generateMipmap(gl.TEXTURE_2D);
+		const inside = colors || (this.plan.solid && knob?.colors) ? gl.SRGB8_ALPHA8 : gl.RGBA;
+		if (!own) gl.texImage2D(gl.TEXTURE_2D, 0, inside, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource);
+		else if (own.data instanceof Float32Array) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, own.width, own.height, 0, gl.RGBA, gl.FLOAT, own.data);
+		else gl.texImage2D(gl.TEXTURE_2D, 0, inside, own.width, own.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(own.data.buffer));
+		// A run of colours or a curve is smooth as it is, and smaller copies of a curve are more than every card can make.
+		if (!own) gl.generateMipmap(gl.TEXTURE_2D);
 		const edge = !knob || knob.clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT;
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, edge);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, edge);
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, knob?.sharp ? gl.NEAREST : own ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR);
 		gl.useProgram(this.program);
 		const at = (one: string) => gl.uniform1i(this.place(one), there.unit);

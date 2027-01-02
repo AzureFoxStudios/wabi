@@ -1,6 +1,7 @@
 <!--
 	A shader that somebody posted: it plays after one press, with a slider for everything its maker left open.
 	It can lie on a ball, a plane, a cube or a model of the same message or room, and that is turned by hand.
+	One that was made as a graph shows that too, when it is big: the boxes, and each slider in its own.
 	What is turned here is only for the one who turns it. Reading and drawing load with the press.
 -->
 <script lang="ts">
@@ -12,8 +13,9 @@
 	import Icon from '../ui/Icon.svelte';
 	import Select from '../ui/Select.svelte';
 	import ShaderKnobs from './ShaderKnobs.svelte';
-	import { knobLabel, valuesAsText } from '$lib/shaders/knobWords';
-	import type { Trouble, ShaderPlan } from '$lib/shaders/plan';
+	import { knobLabel, ownPictureNames, valuesAsText } from '$lib/shaders/knobWords';
+	import type { Graph, Lines } from '$lib/shaders/graph/graph';
+	import type { Knob, Trouble, ShaderPlan } from '$lib/shaders/plan';
 	import type { Beside, KnobValues } from '$lib/shaders/shaderFile';
 	import type { ShaderPlayer } from '$lib/shaders/shaderPlayer';
 	import { OWN_THINGS, type Mesh, type OwnThing } from '$lib/shaders/things';
@@ -44,6 +46,10 @@
 	let trouble = $state.raw<Trouble | null>(null);
 	let text = $state.raw('');
 	let textShown = $state(false);
+	let graph = $state.raw<Graph | null>(null);
+	let graphShown = $state(true);
+	/** Which box of the graph a line of the text comes from. */
+	let boxes: Lines = [];
 	let moving = $state(false);
 	let all = $state(false);
 	let picked = $state.raw<ReadonlyMap<string, string>>(new Map());
@@ -76,6 +82,7 @@
 		...models.map(({ src: value, name: label }) => ({ value, label, group: $_('shader.on.post') })),
 		...inRoom.map(({ src: value, name: label }) => ({ value, label, group: $_('shader.on.room') }))
 	]);
+	const drawn = $derived(big && graphShown && graph && graph.parts.length > 0 ? graph : null);
 	const thing = $derived(plan !== null && on !== 'flat' && on !== '');
 	const split = $derived.by(() => {
 		const line = trouble?.line;
@@ -84,11 +91,12 @@
 	});
 
 	function fail(what: Trouble) {
-		trouble = what;
+		const { line } = what, box = line ? boxes.findLast(({ from }) => from <= line) : undefined;
+		trouble = box ? { ...what, box } : what;
 		stage = 'failed';
 		moving = false;
 		player = null;
-		if (what.line) textShown = true;
+		if (line && !box) textShown = true;
 		void tick().then(() => { const mark = lines?.querySelector<HTMLElement>('mark'); if (mark && lines) lines.scrollTop = mark.offsetTop - lines.clientHeight / 2; });
 	}
 
@@ -101,15 +109,15 @@
 		const late = () => gone || mine !== run;
 		try {
 			const play = await import('$lib/shaders/play');
-			if (!text) text = await play.shaderText(src);
-			if (late()) return;
-			if (quiet && play.tooHeavy.has(src)) return fail({ why: 'heavy' });
 			if (!plan) {
-				const reading = play.readShader(text, name);
-				if (reading.trouble) return fail(reading.trouble);
-				plan = reading.plan;
+				const work = await play.readWork(await play.shaderText(src, name), name);
+				if (late()) return;
+				({ graph, text, lines: boxes } = work);
+				if (work.reading.trouble) return fail(work.reading.trouble);
+				plan = work.reading.plan;
 				shape = plan.wide ? 16 / 9 : 1;
 			}
+			if (quiet && play.tooHeavy.has(src)) return fail({ why: 'heavy' });
 			if (!on || (on === 'flat' && plan.solid)) on = home(plan);
 			const place = shows = on, lies = place === 'flat' ? null : await meshOf(play, place);
 			if (late()) return;
@@ -204,12 +212,16 @@
 	/** The picture that it paints over is the post's first one; a place that names noise keeps its noise. */
 	function wantedPictures(of: ShaderPlan): [string, string][] {
 		const places = of.knobs.filter((knob) => knob.kind === 'picture'), out: [string, string][] = [];
-		let next = 0;
-		if (of.sprite && pictures.length) out.push(['TEXTURE', picked.get('TEXTURE') ?? `post:${next++}`]);
+		// A picture with the name that the file has goes where the file says.
+		const named = (knob: Knob) => (knob.kind === 'picture' && knob.file ? pictures.findIndex((one) => one.name.toLowerCase() === knob.file!.toLowerCase()) : -1);
+		const taken = new Set(places.map(named));
+		const free = () => pictures.findIndex((_one, at) => !taken.has(at)), give = (at: number) => { taken.add(at); return `post:${at}`; };
+		if (of.sprite && pictures.length) out.push(['TEXTURE', picked.get('TEXTURE') ?? give(Math.max(0, free()))]);
 		for (const knob of places) {
 			const own = picked.get(knob.name);
 			if (own) out.push([knob.name, own]);
-			else if (next < pictures.length && knob.kind === 'picture' && knob.open && !/noise|ruido|perlin|dissolve|mask|flow/i.test(knob.name)) out.push([knob.name, `post:${next++}`]);
+			else if (named(knob) >= 0) out.push([knob.name, `post:${named(knob)}`]);
+			else if (free() >= 0 && knob.kind === 'picture' && knob.open && !/noise|ruido|perlin|dissolve|mask|flow/i.test(knob.name)) out.push([knob.name, give(free())]);
 		}
 		return out;
 	}
@@ -241,6 +253,8 @@
 		moving = !moving;
 		if (moving) player?.play(); else player?.pause();
 	}
+	/** What can stand in a box that holds a picture. */
+	const choicesFor = (knob: Knob) => [...choices, ...ownPictureNames(knob).map((value) => ({ value, label: $_(`shader.picture.${value}`) }))];
 	const see = () => player?.rest(!seen || document.hidden);
 	/** Fingers and the mouse button that hold the thing, and where they were. */
 	const held = new Map<number, { x: number; y: number }>();
@@ -293,7 +307,7 @@
 	const keep = (node: HTMLElement, picture: HTMLCanvasElement) => { node.replaceChildren(picture); };
 </script>
 
-<div class="shader" class:shader--big={big} class:shader--plain={!open.length} style="--shape: {shape}">
+<div class="shader" class:shader--big={big} class:shader--graph={drawn} class:shader--plain={!open.length} style="--shape: {shape}">
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the pointer moves what is drawn, and the arrow keys do the same) -->
 	<div class="stage" class:stage--thing={thing && stage === 'on'} class:stage--failed={stage === 'failed'} bind:this={box} data-shader-stage={stage}
 		role={thing ? 'group' : undefined} aria-label={thing ? $_('shader.turn') : undefined} tabindex={thing && stage === 'on' ? 0 : undefined} data-own-arrows={thing ? '' : undefined} title={thing && stage === 'on' ? $_('shader.turn') : undefined}
@@ -308,7 +322,8 @@
 		{:else if stage === 'failed' && trouble}
 			<div class="word word--failed" role="alert">
 				<b>{$_(`shader.trouble.${trouble.why}`, { values: { word: trouble.word ?? '' } })}</b>
-				{#if trouble.line}<span>{$_('shader.line', { values: { line: trouble.line } })}</span>{/if}
+				{#if trouble.box}<span>{$_('shader.in_box', { values: { box: trouble.box.title } })}</span>
+				{:else if trouble.line}<span>{$_('shader.line', { values: { line: trouble.line } })}</span>{/if}
 				{#if trouble.why === 'heavy' || trouble.why === 'not_loaded'}<button type="button" class="w-btn w-btn--sm" onclick={() => void start()}>{$_(trouble.why === 'heavy' ? 'shader.try_anyway' : 'common.retry')}</button>{/if}
 			</div>
 		{/if}
@@ -321,9 +336,11 @@
 				<button type="button" class="w-ibtn" disabled={!turned} onclick={back} aria-label={$_('shader.back')} title={$_('shader.back')}><Icon name="undo" /></button>
 				<button type="button" class="w-ibtn" disabled={!open.some((knob) => knob.kind !== 'picture')} onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
 			{/if}
+			{#if big && graph?.parts.length}<button type="button" class="w-ibtn" aria-pressed={graphShown} onclick={() => (graphShown = !graphShown)} aria-label={$_('shader.graph')} title={$_('shader.graph')}><Icon name="branch" /></button>{/if}
 			{#if text}<button type="button" class="w-ibtn" aria-pressed={textShown} onclick={() => (textShown = !textShown)} aria-label={$_('shader.text')} title={$_('shader.text')}><Icon name="code" /></button>{/if}
 			{#if onbig}<button type="button" class="w-ibtn" onclick={grow} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
 		</div>
+		{#if onbig && graph?.parts.length}<button type="button" class="w-btn w-btn--sm to-graph" onclick={grow}><Icon name="branch" size={16} />{$_('shader.graph_show')}</button>{/if}
 		{#if things.length && (stage !== 'failed' || trouble?.why.startsWith('model'))}
 			<div class="on">
 				<span class="on__name">{$_('shader.on.label')}</span>
@@ -347,6 +364,13 @@
 			</div>
 		{/if}
 	</div>
+	{#if drawn}
+		<div class="made">
+			{#await import('./GraphView.svelte') then { default: GraphView }}
+				<GraphView graph={drawn} knobs={stage === 'failed' ? [] : (plan?.knobs ?? [])} {values} onturn={turn} picked={new Map([...(plan ? wantedPictures(plan) : []), ...picked])} picturesFor={choicesFor} onpick={pick} wrong={trouble?.box?.id} />
+			{/await}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -373,6 +397,7 @@
 	.word--failed span { color: var(--w-mute); }
 	.side { display: grid; align-content: start; gap: 10px; min-width: 0; }
 	.acts { display: flex; gap: 2px; min-height: 32px; }
+	.to-graph { justify-self: start; }
 	.on { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: end; gap: 12px; }
 	.on__name { font: var(--w-t-small); }
 	.hint { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
@@ -390,5 +415,20 @@
 	@media (max-width: 860px) {
 		.shader--big { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 		.shader--big .stage { width: min(100%, 48cqh * var(--shape)); }
+	}
+
+	/* With its graph: the boxes get the room, and what they paint stands beside them, on a phone above them. */
+	.shader--graph { grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto minmax(0, 1fr); gap: 12px 16px; }
+	.made { grid-row: 1 / -1; grid-column: 1; min-width: 0; min-height: 0; }
+	.shader--graph .stage { grid-row: 1; grid-column: 2; align-self: start; width: min(100%, 45cqh * var(--shape)); }
+	.shader--graph .stage--failed { width: 100%; }
+	.shader--graph .side { grid-row: 2; grid-column: 2; }
+	@media (max-width: 860px) {
+		.shader--graph { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); gap: 6px; }
+		.shader--graph .stage { grid-column: 1; width: min(100%, 32cqh * var(--shape)); }
+		.shader--graph .side { grid-column: 1; max-height: 40cqh; padding: 0; }
+		.made { grid-row: 3; }
+		/* The sliders are in their boxes. The list is one press away. */
+		.shader--graph .side > :global(:not(.acts, .text)) { display: none; }
 	}
 </style>

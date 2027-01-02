@@ -13,6 +13,8 @@ export function placesOf(step: number): number {
 	for (let places = 0; places < 5; places++) if (Math.abs(step * 10 ** places - Math.round(step * 10 ** places)) < 1e-6) return places;
 	return step < 0.001 ? 5 : 3;
 }
+/** What can be drawn here in the place of a picture; the last ones only where the file asks for them. */
+export const ownPictureNames = (knob: Knob): string[] => { const asked = knob.kind === 'picture' ? knob.own : ''; return [...(asked === 'drawn' ? ['drawn'] : []), 'noise', 'sprite', 'white', 'black', ...(asked === 'flat' || asked === 'clear' ? [asked] : [])]; };
 const tidy = (value: number): string => String(Number(value.toFixed(5)));
 const decimal = (value: number): string => (Number.isInteger(Number(tidy(value))) ? `${tidy(value)}.0` : tidy(value));
 
