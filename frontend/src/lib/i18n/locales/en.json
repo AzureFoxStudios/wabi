@@ -13231,6 +13231,7 @@
     "closed": "New accounts are switched off here, so nobody gets in with an invitation right now.",
     "own_shut": "Your place is open to nobody right now, so no link works.",
     "own_open": "Let friends in",
+    "ends_call": "That opens another page, and your call ends.",
     "notes_unreadable": "A file couldn't be read, so this list doesn't know who the links are for, how often they were opened and who came in. The links themselves still work.",
     "none": "No invitations yet.",
     "none_waiting": "No invitation lets anybody in right now.",

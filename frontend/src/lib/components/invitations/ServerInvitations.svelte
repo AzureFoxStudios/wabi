@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { _, currentLocale } from '$lib/i18n';
 	import { getAuthToken } from '$lib/authSession';
+	import { isInCall } from '$lib/callingStateStores';
 	import { AWAY, sharedAddress } from '$lib/desktopHostFlow';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { letter } from '$lib/hosting/letter';
@@ -33,7 +34,7 @@
 </script>
 
 {#if found}
-	{#if found.shut}<p class="shut">{$_('invitations.own_shut')} <a href="/host#invite">{$_('invitations.own_open')}</a></p>{/if}
+	{#if found.shut}<p class="shut">{$_('invitations.own_shut')} <a href="/host#invite">{$_('invitations.own_open')}</a>{#if $isInCall}<br />{$_('invitations.ends_call')}{/if}</p>{/if}
 	{#key found.server}<Invitations server={found.server} way={found.way} scan={found.scan} {making} own={found.scan !== undefined} />{/key}
 {:else}<p role="status">{$_('common.loading')}</p>{/if}
 

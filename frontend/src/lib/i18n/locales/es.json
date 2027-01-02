@@ -13231,6 +13231,7 @@
     "closed": "Aquí no se admiten cuentas nuevas, así que ahora nadie puede entrar con una invitación.",
     "own_shut": "Tu espacio no está abierto a nadie ahora, así que ningún enlace funciona.",
     "own_open": "Dejar entrar a amigos",
+    "ends_call": "Se abre otra página y tu llamada termina.",
     "notes_unreadable": "No se pudo leer un archivo, así que esta lista no sabe para quién son los enlaces, cuántas veces se abrieron ni quién entró. Los enlaces siguen funcionando.",
     "none": "Aún no hay invitaciones.",
     "none_waiting": "Ahora ninguna invitación deja entrar a nadie.",

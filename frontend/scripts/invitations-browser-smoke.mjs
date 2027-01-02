@@ -260,6 +260,45 @@ try {
 	await picture(room, '08-invite-a-friend');
 	await window.close();
 
+	// The owner of a place on this very computer, in the app. In a call everything happens in this window: the page for it would end the call.
+	const own = await app.device({ viewport: { width: 1280, height: 900 }, deviceScaleFactor });
+	await atHome(own);
+	let sharing = 'lan';
+	await own.exposeFunction('__app', (name, args) => {
+		if (name === 'host_status') return { supported: true, hasCommunity: true, running: true, ready: true, setupRequired: false, localUrl: HOME, sharing, serverId: 'here', communityName: 'Kitchen table', binaryAvailable: true, error: null };
+		if (name === 'get_platform') return 'linux';
+		if (name !== 'host_invite') return null;
+		const made = one('told', { for: args.invitation.for, madeAt: now });
+		links = [made, ...links];
+		return { id: made.id, token: secret(made.id), expiresAt: made.expiresAt, uses: 1, door: null };
+	});
+	const place = await app.tab(own, owner);
+	await play(place);
+	// Only from here on: the page itself was opened as in a browser.
+	await place.evaluate((address) => localStorage.setItem('wabi.host.shared.v1', JSON.stringify({ serverId: 'here', address })), HOME);
+	await place.evaluate(() => { window.__TAURI_INTERNALS__ = { invoke: (name, args) => window.__app(name, args) }; });
+	const inCall = (is) => place.evaluate(async (is) => (await import('/src/lib/callingStateStores.ts')).isInCall.set(is), is);
+	const asks = () => place.getByRole('button', { name: 'Invite a friend' }).first().click();
+	const here = place.getByRole('dialog', { name: 'Invite a friend' });
+	await inCall(true);
+	await asks();
+	await here.getByLabel('Who is it for?').fill('Lea');
+	await here.getByRole('button', { name: 'Make the link' }).click();
+	await here.getByText('Ready to send').waitFor();
+	assert.ok(!new URL(place.url()).pathname.startsWith('/host'), 'the call goes on');
+	await picture(place, '08-in-a-call');
+	await place.keyboard.press('Escape');
+	sharing = 'local';
+	await asks();
+	await here.getByText('your call ends', { exact: false }).waitFor();
+	await picture(place, '08-in-a-call-shut');
+	await place.keyboard.press('Escape');
+	// Without a call the page with the big steps comes, as before.
+	await inCall(false);
+	await asks();
+	await place.waitForURL(/\/host/);
+	await own.close();
+
 	// ---------- the friend ----------
 	const friends = await app.device({ viewport: { width: 1280, height: 900 }, deviceScaleFactor });
 	const ended = async (said, words, name) => {

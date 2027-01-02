@@ -1,8 +1,12 @@
 <script lang="ts">
-	/** The window behind "Invite a friend" in the channel list. The place this computer runs has its own page for it. */
+	/**
+	 * The window behind "Invite a friend" in the channel list. The place this computer runs has its own page for it.
+	 * That page lies outside the rooms, so opening it ends a call: whoever is in one gets everything here.
+	 */
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { _ } from '$lib/i18n';
+	import { isInCall } from '$lib/callingStateStores';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import BaseModal from './BaseModal.svelte';
@@ -16,7 +20,7 @@
 		void (async () => {
 			if (await canUseDesktopHosting().catch(() => false)) {
 				const host = await hostCommand<HostStatus>('host_status').catch(() => null);
-				if (host?.localUrl === server) { onclose(); void goto('/host#invite'); return; }
+				if (host?.localUrl === server && !$isInCall) { onclose(); void goto('/host#invite'); return; }
 			}
 			asked = true;
 		})();
