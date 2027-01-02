@@ -134,7 +134,10 @@ try {
 	const find = board.getByRole('searchbox', { name: 'Filter tasks' });
 	await board.locator('.pick').filter({ hasText: titled('Finished thing 5') }).first().click();
 	const fifth = (await api(`/api/projects/${room}/tasks`, token)).tasks.find(({ title }) => title === 'Finished thing 5');
-	await board.locator('aside').getByText(fifth.checklist[3].title, { exact: true }).waitFor();
+	// Beside the table, or over it where there is no room.
+	await page.getByText(fifth.checklist[3].title, { exact: true }).filter({ visible: true }).first().waitFor();
+	const over = page.getByRole('dialog').filter({ hasText: 'Finished thing 5' });
+	if (await over.count()) { await page.keyboard.press('Escape'); await over.waitFor({ state: 'detached' }); }
 	assert.equal(lists().filter((path) => path === '/tasks').length, 0);
 	await find.fill('two coats');
 	await until('a word in the text of a finished card is not found', async () => (await board.locator('.pick > span').allTextContents()).join() === 'Paint the sign');
