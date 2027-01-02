@@ -1,5 +1,5 @@
 // What the checks of calls that are locked from device to device have in common: a line between an app and the server that can be
-// listened to and changed, and what a call says about its lock. See call-lock-browser-smoke.mjs and group-lock-browser-smoke.mjs.
+// listened to and changed, and what a call says about its lock. See call-lock-, group-lock- and room-lock-browser-smoke.mjs.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { until } from './call-lab.mjs';
@@ -31,6 +31,13 @@ export async function listensIn(one) {
 	return one.wire = line;
 }
 
+/** The same, for a call of more than two. All made-up microphones tick alike: what comes straight from the others the browser takes for
+ *  an echo, and mutes the own one. */
+export async function arrives(one) {
+	await listensIn(one);
+	await one.page.evaluate(async () => (await import('/src/lib/mediaRuntime.ts')).setAudioProcessingMode('studio'));
+}
+
 /** What this person's app has sent of its calls. What comes back may be older: the server keeps how a sound began. */
 export const pieces = ({ wire }) => wire.said.filter(({ way, event }) => way === 'out' && event === MEDIA).map(({ data }) => data);
 /** A full VP8 picture has these three bytes after the first three: whoever can read a picture finds them there (RFC 6386, 9.1). */
@@ -47,6 +54,15 @@ export function nothingReadable(...people) {
 		assert.equal(all.filter(readable).length, 0, `${one.name}: a picture could be read on the line`);
 	}
 }
+
+/** The number of the key that a piece is locked with (RFC 9605, 4.3). Sixteen steps of one key make a generation. */
+export const keyOf = ({ payload }) => {
+	const bytes = Buffer.from(payload, 'base64'), short = (bytes[0] >> 4) & 7;
+	return bytes[0] & 0x80 ? bytes.readUIntBE(1, short + 1) : short;
+};
+export const newest = (one) => keyOf(pieces(one).findLast(({ lock, payload }) => lock === 1 && payload));
+export const generation = (one) => newest(one) >> 4;
+export const from = (data, one) => String(data.userId ?? data.senderId).replace(/^user-/, '') === String(one.account.id);
 
 /** What the call says about its lock: on the inside, and on the screen. */
 export const lockOf = (one) => one.page.evaluate(async () => {
@@ -67,6 +83,14 @@ export const route = (mode, ...people) => Promise.all(people.map(({ page }) => p
 export const press = (one, label) => one.page.locator('.call-lock-line').getByRole('button', { name: label }).click();
 /** From now on the line of these people gives on what this makes of it. */
 export const onTheWay = (change, ...people) => { for (const { wire } of people) wire.back = change; };
+
+/** What the server makes of a piece of this person's when it changes one bit of it. */
+export const oneBitChanged = (one) => (event, data) => {
+	if (event !== MEDIA || data.lock !== 1 || !data.payload || !from(data, one)) return undefined;
+	const bytes = Buffer.from(data.payload, 'base64');
+	bytes[bytes.length >> 1] ^= 1;
+	return { ...data, payload: bytes.toString('base64') };
+};
 
 /** What another device than the one it says it is would say of itself in this call: its number, and keys made just now. */
 export const madeUp = (one, session) => one.page.evaluate(async ({ me, session }) => {

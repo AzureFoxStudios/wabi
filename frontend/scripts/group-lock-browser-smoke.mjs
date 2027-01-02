@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
-import { enough, listensIn, locked, lockOf, madeUp, MEDIA, nothingReadable, onTheWay, OPEN, picture, pieces, press, readable, route, shows } from './call-lock-lab.mjs';
+import { arrives, enough, from, generation, locked, lockOf, madeUp, newest, nothingReadable, oneBitChanged, onTheWay, OPEN, picture, pieces, press, readable, route, shows } from './call-lock-lab.mjs';
 
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
 const { step, person, everybody, state, ringing, decline, reconnects, end } = callWalk(lab, 'locked, in a group');
@@ -15,25 +15,12 @@ const OLDER = Boolean(process.env.WABI_CALL_TEST_OLD_APP);
 const GROUP = 'Lock group', TELLS = ['group-call-started', 'group-call-admitted'];
 const later = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
-/** The number of the key that a piece is locked with (RFC 9605, 4.3). Sixteen steps of one key make a generation. */
-const keyOf = ({ payload }) => {
-	const bytes = Buffer.from(payload, 'base64'), short = (bytes[0] >> 4) & 7;
-	return bytes[0] & 0x80 ? bytes.readUIntBE(1, short + 1) : short;
-};
-const newest = (one) => keyOf(pieces(one).findLast(({ lock, payload }) => lock === 1 && payload));
-const generation = (one) => newest(one) >> 4;
-const from = (data, one) => String(data.userId ?? data.senderId).replace(/^user-/, '') === String(one.account.id);
 /** How many of the others this one has a connection to, from browser to browser. */
 const straight = (one) => one.page.evaluate(() => window.__peers.filter((pc) => pc.connectionState === 'connected').length);
 
 try {
 	const ann = await person('grouplock_ann'), bob = await person('grouplock_bob'), cat = await person('grouplock_cat'), dan = await person('grouplock_dan');
 	const team = [ann, bob, cat], tomsAccount = await lab.api.register('grouplock_tom');
-	const arrives = async (one) => {
-		await listensIn(one);
-		// All made-up microphones tick alike. What comes straight from the others the browser takes for an echo, and mutes the own one.
-		await one.page.evaluate(async () => (await import('/src/lib/mediaRuntime.ts')).setAudioProcessingMode('studio'));
-	};
 	for (const one of everybody) await arrives(one);
 	const { channelId } = await ann.request('create-group', { groupName: GROUP, userIds: [bob.stable, cat.stable, dan.stable, `user-${tomsAccount.id}`] }, 'group-operation-result');
 	const has = (one) => until(`${one.name} has the group`, () => one.page.evaluate(async (id) => {
@@ -99,12 +86,7 @@ try {
 	await step('what was changed on the way to one of them is not heard there, and all the others go on', async () => {
 		await meets(ann, [bob, cat]);
 		await hear('before', ...team);
-		onTheWay((event, data) => {
-			if (event !== MEDIA || data.lock !== 1 || !data.payload || !from(data, ann)) return undefined;
-			const bytes = Buffer.from(data.payload, 'base64');
-			bytes[bytes.length >> 1] ^= 1;
-			return { ...data, payload: bytes.toString('base64') };
-		}, bob);
+		onTheWay(oneBitChanged(ann), bob);
 		await bob.hearsInGroup(ann, false, 'with one bit changed');
 		await bob.hearsInGroup(cat, true, 'nothing was changed there'); await cat.hearsInGroup(ann, true, 'nothing was changed on that way');
 		onTheWay(null, bob);
