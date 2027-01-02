@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { A_HEAD, headerFirst, numberByKind } from './oggPages';
+import { A_HEAD, DECODER_GOES_ON, headerFirst, numberByKind } from './oggPages';
 import { VOICE_SHAPES, type VoiceShape } from './relayAudioCapture';
 
 /** Execute the shipped worker glue AND real libopus WASM with a minimal
@@ -17,7 +17,7 @@ async function codec(kind: 'encoder' | 'decoder') {
 	scope.self = scope;
 	// Declare Module in the script, matching the production blob prelude.
 	// Bun's VM var binding does not preserve an injected Module property.
-	runInNewContext('var Module={wasmBinary:wasmBytes};\n' + readFileSync(new URL(`${kind}Worker.min.js`, root), 'utf8'), scope);
+	runInNewContext(`var Module={wasmBinary:wasmBytes};\n${readFileSync(new URL(`${kind}Worker.min.js`, root), 'utf8')}\n${kind === 'decoder' ? DECODER_GOES_ON : ''}`, scope);
 	await scope.Module.mainReady;
 	return { scope, outputs, send: async (data: any) => {
 		scope.onmessage({ data });
@@ -127,6 +127,28 @@ test('an encoder that gives sound before the header: sent in order it is whole, 
 	expect(row(inTime.pages.map((page) => page.slice()))).toEqual(inTime.pages);
 	const { pages } = await speak(12, 25), sent = row(pages, 5);
 	expect([sent.length, sent[2]]).toEqual([pages.length - 7, pages[7]]);
+});
+
+test('a page that is no sound is silent, and the decoder goes on with the next one', async () => {
+	const encoder = await codec('encoder'), decoder = await codec('decoder'), { Module } = decoder.scope;
+	// By hand first: an error would be a number below zero.
+	const room = Module._malloc(4 * 5760 + 8), opus = Module._opus_decoder_create(48000, 1, room);
+	Module.HEAPU8.set(new TextEncoder().encode('OpusHead'), room);
+	for (const _time of [1, 2]) expect(Module._opus_decode_float(opus, room, 8, room + 8, 5760, 0)).toBe(0);
+
+	await encoder.send({ command: 'init', encoderSampleRate: 48000, originalSampleRate: 48000, numberOfChannels: 1, encoderFrameSize: 20, maxFramesPerPage: 2 });
+	const tone = async (frames: number) => { for (let n = 0; n < frames; n++) await encoder.send({ command: 'encode', buffers: [Float32Array.from({ length: 960 }, (_, i) => 0.4 * Math.sin(2 * Math.PI * 440 * i / 48000))] }); };
+	await tone(20);
+	await encoder.send({ command: 'getHeaderPages' }); // too late: they come as pages 9 and 10
+	await tone(31);
+	const pages = encoder.outputs.filter((m) => m.message === 'page').map((m) => m.page as Uint8Array), broken = pages[20];
+	broken.fill(0xff, 27 + broken[26]);
+	await decoder.send({ command: 'init', decoderSampleRate: 48000, outputBufferSampleRate: 48000, bufferLength: 960 });
+	for (const page of [A_HEAD, ...pages]) await decoder.send({ command: 'decode', pages: page });
+	const pcm = decoder.outputs.filter(Array.isArray).flatMap((channels) => [...channels[0]] as number[]), sound = pages.length - 2;
+	// Everything but the broken one and the first two, which have the numbers of a header.
+	expect(pcm.length / 1920).toBeWithin(sound - 4, sound - 2);
+	expect(Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length)).toBeWithin(0.25, 0.3);
 });
 
 test('a thin voice takes much less room, and the same decoder goes on with it in the middle of a word', async () => {

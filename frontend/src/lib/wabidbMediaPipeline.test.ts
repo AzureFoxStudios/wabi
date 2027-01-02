@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { A_HEAD } from './oggPages';
+import { A_HEAD, DECODER_GOES_ON } from './oggPages';
 import { WabidbMediaRelay } from './wabidbMediaRelay';
 
 const globals = { window: globalThis.window, AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, Worker: globalThis.Worker };
@@ -38,7 +38,7 @@ async function fixture(suspended = false) {
 	globalThis.Worker = class {
 		onmessage = (_event: any) => {}; onerror = (_event: any) => {};
 		messages: any[] = []; terminated = false;
-		constructor() { workers.push(this); }
+		constructor(readonly url: string) { workers.push(this); }
 		postMessage(data: any) { this.messages.push(data); }
 		terminate() { this.terminated = true; }
 	} as any;
@@ -302,6 +302,11 @@ describe('relay streaming media integration', () => {
 		const [init, head, ...played] = f.workers[0].messages;
 		expect([init.command, head.pages, f.relay.getDiagnostics().droppedHeaderless]).toEqual(['init', A_HEAD, 2]);
 		expect(played.map(({ command, pages }: any) => [command, new DataView(pages.buffer).getUint32(18, true) > 1])).toEqual([['decode', true], ['decode', true]]);
+	});
+	test('a decoder comes with the line that lets it go on after a page that is no sound', async () => {
+		const f = await fixture();
+		f.page();
+		expect(await (await fetch(f.workers[0].url)).text()).toEndWith(DECODER_GOES_ON);
 	});
 	test('socket loss immediately closes the emission gate', async () => {
 		const f = await fixture();

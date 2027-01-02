@@ -508,7 +508,8 @@ then sound. Whoever plays it makes a decoder from the head. The decoder used her
 (opus-recorder) tells header and sound apart by the number of a page alone: 0 and 1 are
 the header, everything above is sound. A header with a higher number is decoded as sound.
 The decoder says nothing and never comes back from that page: nothing is heard of that
-voice any more, and one processor core of the listener stays busy until the voice is gone.
+voice any more, and one processor core of the listener stays busy, in Safari's engine also
+after the voice is gone.
 
 The encoder sits on the browser's sound thread. It is asked for its header by a message,
 and in the same moment the microphone is plugged in. Nothing puts the two in order. In
@@ -522,6 +523,7 @@ there was often heard by nobody.
 | Who speaks: `headerFirst` in `oggPages.ts` | Head and tags go out first, and every page gets its place in the row as its number. Of the sound before them about the last 200 ms follow right behind |
 | The Authority: `header_place` in `call_security.rs` | Knows a header by what is in it. A late one gets its right numbers on the way through, so two older apps hear each other, and is kept as pieces 0 and 1 for whoever comes later |
 | Who listens: `numberByKind` and `A_HEAD` in `oggPages.ts` | Every page gets a number that says what is in it. A voice without any head is played with one of ours, because all voices here have one channel and 48 kHz |
+| Who listens: `DECODER_GOES_ON` in `oggPages.ts` | A page that is no sound is silent, and the decoder goes on with the next one |
 
 A voice message of the Linux app comes from the same encoder and goes through
 `headerFirst` too (`components/oggRecorder.ts`).
