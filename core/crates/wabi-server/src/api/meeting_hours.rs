@@ -91,20 +91,18 @@ pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionR
             "mayAnswer": was_asked(&row, auth.user_id)
         });
         if was_asked(&row, auth.user_id) {
-            let mut people = state.wdb.hours_of(&row)?;
+            let people = state.wdb.hours_of(&row)?;
             let waited = waited_for(state, &row, &people).await;
             value["missing"] = json!(waited.as_ref().map(Vec::len));
             value["mine"] = json!(people.iter().find(|person| person.user_id == auth.user_id as u64).map(|person| &person.free));
-            if people.len() <= MOST_NAMED {
-                // Nor do the hours of somebody who left count.
-                let mut there = Vec::with_capacity(people.len());
-                for person in people {
-                    if channel_access::require_access(state, person.user_id as i64, &row.channel_id).await.is_ok() {
-                        there.push(person);
-                    }
+            // Nor do the hours of somebody who left count.
+            let mut there = Vec::with_capacity(people.len());
+            for person in people {
+                if channel_access::require_access(state, person.user_id as i64, &row.channel_id).await.is_ok() {
+                    there.push(person);
                 }
-                people = there;
             }
+            let people = there;
             value["answered"] = json!(people.len());
             if row.shows_names && people.len() <= MOST_NAMED {
                 value["waitsFor"] = json!(waited);
