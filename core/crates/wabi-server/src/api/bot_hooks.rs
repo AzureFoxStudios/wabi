@@ -178,8 +178,7 @@ async fn bot_of(state: &AppState, address: &AddressRecord) -> Result<Option<Auth
 /// As any post of a bot: the same checks, the same limits of the channel, the same log.
 async fn post(state: Arc<AppState>, bot: AuthUser, address: &AddressRecord, text: &str) -> Result<()> {
     state.member_ai_use.note(address.bot_user_id);
-    post_as_bot(state, bot, BotSendMessageRequest::unasked(address.channel_id.clone(), text.to_owned()), None).await?;
-    Ok(())
+    post_as_bot(state, bot, BotSendMessageRequest::unasked(address.channel_id.clone(), text.to_owned()), None).await.map(drop)
 }
 
 #[derive(Deserialize, Default)]

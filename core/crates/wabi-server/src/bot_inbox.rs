@@ -702,6 +702,16 @@ mod tests {
         assert_eq!(got.iter().collect::<HashSet<_>>().len(), got.len(), "one came twice");
     }
 
+    /// The program has looked, found nothing, and goes to sleep. What comes in between wakes it.
+    #[tokio::test]
+    async fn an_event_between_the_look_and_the_wait_is_no_lost_wake_up() {
+        let inbox = BotInbox::default();
+        let question = inbox.begin(7, None, 0);
+        assert!(numbers(&inbox, 7, &question, question.from).unwrap().1.is_empty());
+        inbox.put(7, "c", "a", 0);
+        tokio::time::timeout(Duration::from_secs(1), question.wake.notified()).await.expect("nobody woke it");
+    }
+
     #[test]
     fn a_newer_question_ends_the_older_one_and_takes_over_what_waits() {
         let inbox = BotInbox::default();
