@@ -52,12 +52,10 @@ export interface DisplayEnhancementSettings {
 	spotifyControlsEnabled: boolean;
 	localNicknamesEnabled: boolean;
 	readAllNotificationsButtonEnabled: boolean;
-	serverCounterEnabled: boolean;
 	betterNsfwTagEnabled: boolean;
 	customStatusPresetsEnabled: boolean;
 	quickMentionEnabled: boolean;
 	personalPinsEnabled: boolean;
-	lastMessageDateEnabled: boolean;
 	showConnectionsEnabled: boolean;
 	userNotesEnabled: boolean;
 	friendNotificationsEnabled: boolean;
@@ -85,12 +83,10 @@ const DEFAULT_DISPLAY_ENHANCEMENT_SETTINGS: DisplayEnhancementSettings = {
 	spotifyControlsEnabled: true,
 	localNicknamesEnabled: true,
 	readAllNotificationsButtonEnabled: true,
-	serverCounterEnabled: false,
 	betterNsfwTagEnabled: true,
 	customStatusPresetsEnabled: true,
 	quickMentionEnabled: true,
 	personalPinsEnabled: true,
-	lastMessageDateEnabled: true,
 	showConnectionsEnabled: true,
 	userNotesEnabled: true,
 	friendNotificationsEnabled: false,
@@ -144,12 +140,10 @@ function sanitizeDisplayEnhancementSettings(
 		spotifyControlsEnabled: base.spotifyControlsEnabled !== false,
 		localNicknamesEnabled: base.localNicknamesEnabled !== false,
 		readAllNotificationsButtonEnabled: base.readAllNotificationsButtonEnabled !== false,
-		serverCounterEnabled: base.serverCounterEnabled === true,
 		betterNsfwTagEnabled: base.betterNsfwTagEnabled !== false,
 		customStatusPresetsEnabled: base.customStatusPresetsEnabled !== false,
 		quickMentionEnabled: base.quickMentionEnabled !== false,
 		personalPinsEnabled: base.personalPinsEnabled !== false,
-		lastMessageDateEnabled: base.lastMessageDateEnabled !== false,
 		showConnectionsEnabled: base.showConnectionsEnabled !== false,
 		userNotesEnabled: base.userNotesEnabled !== false,
 		friendNotificationsEnabled: base.friendNotificationsEnabled === true,
@@ -304,15 +298,6 @@ export function setReadAllNotificationsButtonEnabled(enabled: boolean): void {
 	);
 }
 
-export function setServerCounterEnabled(enabled: boolean): void {
-	displayEnhancementSettingsStore.update((current) =>
-		sanitizeDisplayEnhancementSettings({
-			...current,
-			serverCounterEnabled: enabled
-		})
-	);
-}
-
 export function setBetterNsfwTagEnabled(enabled: boolean): void {
 	displayEnhancementSettingsStore.update((current) =>
 		sanitizeDisplayEnhancementSettings({
@@ -345,15 +330,6 @@ export function setPersonalPinsEnabled(enabled: boolean): void {
 		sanitizeDisplayEnhancementSettings({
 			...current,
 			personalPinsEnabled: enabled
-		})
-	);
-}
-
-export function setLastMessageDateEnabled(enabled: boolean): void {
-	displayEnhancementSettingsStore.update((current) =>
-		sanitizeDisplayEnhancementSettings({
-			...current,
-			lastMessageDateEnabled: enabled
 		})
 	);
 }

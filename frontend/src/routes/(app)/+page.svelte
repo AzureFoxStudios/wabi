@@ -55,6 +55,7 @@
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { animationQuality } from '$lib/motion/animationQuality';
+	import { isMobile } from '$lib/layoutStoreStates';
 	import {
 		getLocalWabiAccountKey,
 		getSuggestedLocalWabiImportSourceAccount,
@@ -247,8 +248,8 @@
 				});
 			}
 
-			// One-time performance toast when weak GPU was auto-detected
-			if (!$animationQuality.userOverride && $animationQuality.cssOnly && !localStorage.getItem(PERF_NOTE_SEEN)) {
+			// Said once on a slow computer: panels stay in this window. A phone never opens one.
+			if (!$isMobile && !$animationQuality.userOverride && $animationQuality.disableWindows && !localStorage.getItem(PERF_NOTE_SEEN)) {
 				scheduleNonCritical(() => {
 					if (!disposed) {
 						perfToastVisible = true;
@@ -664,7 +665,7 @@
 				title={$_('app_page.perf_title')}
 				text={$_('app_page.perf_desc')}
 				retryLabel={$_('app_page.perf_settings_path')}
-				onretry={() => { closePerfNote(); window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}
+				onretry={() => { closePerfNote(); window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'layout' } })); }}
 				dismissLabel={$_('common.dismiss')}
 				ondismiss={closePerfNote}
 			/>

@@ -2,8 +2,9 @@
  * Animation quality settings store.
  * Initialized from device tier detection, user can override.
  *
- * cssOnly:        Use CSS ease-out transitions instead of spring physics
  * disableWindows: Block window.open() and Tauri window spawning
+ *
+ * What is stored can still hold `cssOnly`, from the time of "Simple animations". It is not read.
  */
 
 import { writable, derived, get } from 'svelte/store';
@@ -11,28 +12,19 @@ import { browser } from '$app/environment';
 import { detectTier, type DeviceTier } from './deviceTier';
 
 export interface AnimationQualityState {
-  cssOnly: boolean;
   disableWindows: boolean;
-  userOverride: boolean;  // true once user touches either toggle
+  userOverride: boolean;  // true once somebody used the switch
   tier?: DeviceTier;
 }
 
 const STORAGE_KEY = 'wabi_animation_quality';
 
-function defaultFromTier(tier: DeviceTier): Pick<AnimationQualityState, 'cssOnly' | 'disableWindows'> {
-  switch (tier) {
-    case 'weak':
-      return { cssOnly: true, disableWindows: true };
-    case 'mid':
-      return { cssOnly: false, disableWindows: false };
-    case 'capable':
-    default:
-      return { cssOnly: false, disableWindows: false };
-  }
+function defaultFromTier(tier: DeviceTier): Pick<AnimationQualityState, 'disableWindows'> {
+  return { disableWindows: tier === 'weak' };
 }
 
 function load(): AnimationQualityState {
-  if (!browser) return { cssOnly: false, disableWindows: false, userOverride: false };
+  if (!browser) return { disableWindows: false, userOverride: false };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -40,7 +32,6 @@ function load(): AnimationQualityState {
       // If user has overridden, respect their choice exactly
       if (parsed.userOverride) {
         return {
-          cssOnly: parsed.cssOnly ?? false,
           disableWindows: parsed.disableWindows ?? false,
           userOverride: true,
         };
@@ -79,10 +70,6 @@ function createAnimationQualityStore() {
   return {
     subscribe,
 
-    setCssOnly(value: boolean) {
-      update(s => persist({ ...s, cssOnly: value, userOverride: true }));
-    },
-
     setDisableWindows(value: boolean) {
       update(s => persist({ ...s, disableWindows: value, userOverride: true }));
     },
@@ -99,9 +86,6 @@ function createAnimationQualityStore() {
 }
 
 export const animationQuality = createAnimationQualityStore();
-
-// Derived: true when spring physics are active (not cssOnly)
-export const springsEnabled = derived(animationQuality, $aq => !$aq.cssOnly);
 
 // Derived: true when windows are allowed
 export const windowsEnabled = derived(animationQuality, $aq => !$aq.disableWindows);

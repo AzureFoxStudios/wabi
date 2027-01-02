@@ -2,8 +2,7 @@
 	import {
 		displayEnhancementSettingsStore,
 		setBetterFriendListEnabled, setBetterNsfwTagEnabled,
-		setHideMutedCategoriesEnabled,
-		setServerCounterEnabled
+		setHideMutedCategoriesEnabled
 	} from '$lib/displayEnhancements';
 	import { brandName } from '$lib/branding';
 	import { activeServerSettings, clearServerMutedChannelIds } from '$lib/serverSettings';
@@ -14,13 +13,11 @@
 
 
 	let hideMutedCategoriesEnabled = false;
-	let serverCounterEnabled = true;
 	let betterNsfwTagEnabled = true;
 	let betterFriendListEnabled = true;
 	let mutedChannelCount = 0;
 
 	$: hideMutedCategoriesEnabled = $displayEnhancementSettingsStore.hideMutedCategoriesEnabled;
-	$: serverCounterEnabled = $displayEnhancementSettingsStore.serverCounterEnabled;
 	$: betterNsfwTagEnabled = $displayEnhancementSettingsStore.betterNsfwTagEnabled;
 	$: betterFriendListEnabled = $displayEnhancementSettingsStore.betterFriendListEnabled;
 	$: mutedChannelCount = $activeServerSettings.mutedChannelIds.length;
@@ -37,10 +34,6 @@
 			danger: true
 		});
 		if (confirmed) clearServerMutedChannelIds();
-	}
-
-	function toggleServerCounterAddon(): void {
-		setServerCounterEnabled(!serverCounterEnabled);
 	}
 
 	function toggleBetterNsfwTagAddon(): void {
@@ -73,16 +66,6 @@
 			</div>
 		{/snippet}
 	</AddonRow>
-{/if}
-
-{#if localAddonControlMatches('server_counter')}
-	<AddonRow
-		id="server_counter"
-		label="Server channel count"
-		description="Shows how many channels there are above the channel list."
-		enabled={serverCounterEnabled}
-		onToggle={toggleServerCounterAddon}
-	/>
 {/if}
 
 {#if localAddonControlMatches('better_nsfw_tag')}

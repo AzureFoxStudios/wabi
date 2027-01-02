@@ -346,7 +346,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'accessibility', label: 'Color assist', labelKey: 'a11y.color_assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
 	{ tab: 'accessibility', label: 'Reduce motion', labelKey: 'a11y.reduce_motion', keywords: ['animation', 'vestibular'] },
 	{ tab: 'accessibility', label: 'Motion polish', labelKey: 'a11y.motion_polish', keywords: ['transitions', 'animation preset', 'speed'] },
-	{ tab: 'accessibility', label: 'Simple animations', labelKey: 'appset.simple_anim', keywords: ['performance', 'spring', 'slow', 'older device'] },
 	{ tab: 'accessibility', label: 'Name colors', labelKey: 'a11y.name_colors', keywords: ['role colors', 'role colours', 'usernames'] },
 	{ tab: 'keyboard', label: 'Keyboard shortcuts', labelKey: 'settings.keyboard.title', keywords: ['hotkeys', 'keybindings', 'key bindings', 'shortcuts', 'keys', 'keyboard', 'ctrl', 'command'] },
 	{ tab: 'audio', label: 'Microphone', labelKey: 'audio_settings.microphone', keywords: ['input', 'mic', 'push to talk', 'voice activity'] },

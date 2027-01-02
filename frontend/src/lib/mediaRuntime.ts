@@ -45,7 +45,6 @@ export interface MediaRuntimeConfig {
 	isMobileTauri: boolean;
 	isDesktopTauri: boolean;
 	qualityMode: MediaQualityMode;
-	enableSrtGateway: boolean;
 	audioMaxBitrate: number;
 	videoMaxBitrate: number;
 	screenShareMaxBitrate: number;
@@ -67,7 +66,6 @@ export interface EffectiveMediaSettingsSnapshot {
 	callTransportMode: CallTransportMode;
 	callMuteBehavior: CallMuteBehavior;
 	callRecordingStemMode: CallRecordingStemMode;
-	srtGatewayEnabled: boolean;
 	screenShareQualityPreset: import('./media/screenShare').ScreenShareQualityPreset;
 	screenShareBitrateKbps: number;
 	spatialAudio: import('./media/spatialAudio').SpatialAudioSettings;
@@ -128,19 +126,18 @@ export function getMediaRuntimeConfig(): MediaRuntimeConfig {
 	const mobileTauri = isMobileTauri();
 	const desktopTauri = isDesktopTauri();
 	const qualityMode = resolveQualityMode(isTauri);
-	const enableSrtGateway = browser && localStorage.getItem(STORAGE_KEYS.srtGateway) === 'true';
 
 	if (qualityMode === 'local-enhanced') {
 		return {
 			isTauri, isMobileTauri: mobileTauri, isDesktopTauri: desktopTauri,
-			qualityMode, enableSrtGateway,
+			qualityMode,
 			audioMaxBitrate: 96000, videoMaxBitrate: 8_000_000, screenShareMaxBitrate: 20_000_000
 		};
 	}
 
 	return {
 		isTauri, isMobileTauri: mobileTauri, isDesktopTauri: desktopTauri,
-		qualityMode, enableSrtGateway,
+		qualityMode,
 		audioMaxBitrate: 64000, videoMaxBitrate: 3_000_000, screenShareMaxBitrate: 8_000_000
 	};
 }
@@ -148,11 +145,6 @@ export function getMediaRuntimeConfig(): MediaRuntimeConfig {
 export function setMediaQualityMode(mode: MediaQualityMode): void {
 	if (!browser) return;
 	localStorage.setItem(STORAGE_KEYS.qualityMode, mode);
-}
-
-export function setSrtGatewayEnabled(enabled: boolean): void {
-	if (!browser) return;
-	localStorage.setItem(STORAGE_KEYS.srtGateway, String(enabled));
 }
 
 export function getStoredAudioProcessingMode(): AudioProcessingMode {
@@ -224,11 +216,6 @@ export function getStoredMediaQualityMode(): MediaQualityMode {
 	return resolveQualityMode(detectTauriRuntime());
 }
 
-export function isSrtGatewayEnabled(): boolean {
-	if (!browser) return false;
-	return localStorage.getItem(STORAGE_KEYS.srtGateway) === 'true';
-}
-
 export async function syncMediaRuntimeFromServer(): Promise<ServerMediaRuntimeResponse | null> {
 	if (!browser) return null;
 	try {
@@ -250,9 +237,6 @@ export async function syncMediaRuntimeFromServer(): Promise<ServerMediaRuntimeRe
 		if (localEnhancedEnabled === false && getStoredMediaQualityMode() === 'local-enhanced') {
 			setMediaQualityMode('web-baseline');
 		}
-		if (typeof data.media?.srtGatewayEnabled === 'boolean' && data.media.srtGatewayEnabled === false) {
-			setSrtGatewayEnabled(false);
-		}
 
 		lastRuntimeSnapshot = data;
 		return data;
@@ -271,7 +255,6 @@ export async function loadEffectiveMediaSettingsSnapshot(): Promise<EffectiveMed
 		callTransportMode: getStoredCallTransportMode(),
 		callMuteBehavior: getStoredCallMuteBehavior(),
 		callRecordingStemMode: getStoredCallRecordingStemMode(),
-		srtGatewayEnabled: isSrtGatewayEnabled(),
 		screenShareQualityPreset: getStoredScreenShareQualityPreset(),
 		screenShareBitrateKbps: getStoredScreenShareBitrateKbps() ?? 0,
 		spatialAudio: getStoredSpatialAudioSettings(),

@@ -26,7 +26,7 @@
 	import { soundRecorder } from '$lib/components/audioRecorderEngine';
 	import type { SoundRecorder } from '$lib/components/oggRecorder';
 	import { refusedOnPhone } from '$lib/refusedOnPhone';
-	import { isTauriRuntime, loadEffectiveMediaSettingsSnapshot, setAudioProcessingMode, setCallMuteBehavior, setCallRecordingStemMode, setCallTransportMode, setMediaQualityMode, setScreenShareQualityPreset, setScreenShareBitrateKbps, getStoredScreenShareBitrateKbps, setSpatialAudioDistanceScale, setSpatialAudioEnabled, setSpatialAudioMasterStrength, setSpatialAudioMode, setSpatialAudioQuickToggleVisible, setSpatialAudioWarningMuted, setSrtGatewayEnabled, getPreferredMicDeviceId, getPreferredCameraDeviceId, setPreferredCameraDeviceId, type AudioProcessingMode, type CallMuteBehavior, type CallRecordingStemMode, type CallTransportMode, type MediaQualityMode, type ServerMediaRuntimeResponse, type ScreenShareQualityPreset, type SpatialAudioMode } from '$lib/mediaRuntime';
+	import { isTauriRuntime, loadEffectiveMediaSettingsSnapshot, setAudioProcessingMode, setCallMuteBehavior, setCallRecordingStemMode, setCallTransportMode, setMediaQualityMode, setScreenShareQualityPreset, setScreenShareBitrateKbps, getStoredScreenShareBitrateKbps, setSpatialAudioDistanceScale, setSpatialAudioEnabled, setSpatialAudioMasterStrength, setSpatialAudioMode, setSpatialAudioQuickToggleVisible, setSpatialAudioWarningMuted, getPreferredMicDeviceId, getPreferredCameraDeviceId, setPreferredCameraDeviceId, type AudioProcessingMode, type CallMuteBehavior, type CallRecordingStemMode, type CallTransportMode, type MediaQualityMode, type ServerMediaRuntimeResponse, type ScreenShareQualityPreset, type SpatialAudioMode } from '$lib/mediaRuntime';
 
 	let audioInputDevices = $state<MediaDeviceInfo[]>([]);
 	let videoInputDevices = $state<MediaDeviceInfo[]>([]);
@@ -45,7 +45,6 @@
 	let callTransportMode = $state<CallTransportMode>('auto');
 	let callMuteBehavior = $state<CallMuteBehavior>('mute-local-input');
 	let callRecordingStemMode = $state<CallRecordingStemMode>('mixed-only');
-	let srtGatewayEnabled = $state(false);
 	let localAppRuntime = $state(false);
 	let desktopLocalAppRuntime = $state(false);
 	let mediaRuntimeSnapshot = $state<ServerMediaRuntimeResponse | null>(null);
@@ -161,7 +160,6 @@
 	function updateCallTransportMode(mode: CallTransportMode) { callTransportMode = mode; setCallTransportMode(mode); }
 	function updateCallMuteBehavior(mode: CallMuteBehavior) { callMuteBehavior = mode; setCallMuteBehavior(mode); refreshLocalAudioMuteState(); refreshCallRecordingMix(); }
 	function updateCallRecordingStemMode(mode: CallRecordingStemMode) { callRecordingStemMode = mode; setCallRecordingStemMode(mode); }
-	function toggleSrtGateway() { if (!localAppRuntime) return; srtGatewayEnabled = !srtGatewayEnabled; setSrtGatewayEnabled(srtGatewayEnabled); }
 	function updateScreenShareQualityPreset(preset: ScreenShareQualityPreset) { screenShareQualityPreset = preset; setScreenShareQualityPreset(preset); }
 	function updateScreenShareBitrateKbps(value: number) { setScreenShareBitrateKbps(value > 0 ? value : null); screenShareBitrateKbps = getStoredScreenShareBitrateKbps() ?? 0; }
 	function toggleSpatialAudio() { spatialAudioEnabled = !spatialAudioEnabled; setSpatialAudioEnabled(spatialAudioEnabled); refreshSpatialAudioRuntime(); }
@@ -237,7 +235,6 @@
 		callMuteBehavior = mediaSettings.callMuteBehavior;
 		callRecordingStemMode = mediaSettings.callRecordingStemMode;
 		mediaRuntimeSnapshot = mediaSettings.runtime;
-		srtGatewayEnabled = mediaSettings.srtGatewayEnabled;
 		screenShareQualityPreset = mediaSettings.screenShareQualityPreset;
 		screenShareBitrateKbps = mediaSettings.screenShareBitrateKbps;
 		spatialAudioEnabled = mediaSettings.spatialAudio.enabled;
@@ -421,12 +418,6 @@
 					</div>
 					<div class="w-srow__control"><Select ariaLabel={$_('audio_settings.call_route')} options={TRANSPORT_OPTIONS} value={callTransportMode} align="end" onchange={(value) => updateCallTransportMode(value as CallTransportMode)} /></div>
 				</div>
-				{#if localAppRuntime && mediaRuntimeSnapshot?.media?.boosterRelay?.components?.gatewayConfigured}
-					<div class="w-srow">
-						<div class="w-srow__text"><p class="w-srow__label" id="audio-srt-label">{$_('audio_settings.srt_gateway')}</p><p class="w-srow__hint">{$_('audio_settings.srt_hint')}</p></div>
-						<div class="w-srow__control"><Switch labelledby="audio-srt-label" checked={srtGatewayEnabled} onchange={toggleSrtGateway} /></div>
-					</div>
-				{/if}
 			</div>
 			<ConnectionDiagnostics />
 		</div>

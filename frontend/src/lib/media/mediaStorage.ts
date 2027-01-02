@@ -4,7 +4,6 @@ const STORAGE_KEYS = {
 	qualityMode: 'wabi_media_quality_mode',
 	qualityModeAutoMigrated: 'wabi_media_quality_mode_auto_migrated',
 	audioProcessingMode: 'wabi_audio_processing_mode',
-	srtGateway: 'wabi_enable_srt_gateway',
 	screenShareQuality: 'wabi_screen_share_quality_preset',
 	screenShareBitrateKbps: 'wabi_screen_share_bitrate_kbps',
 	callTransportMode: 'wabi_call_transport_mode',

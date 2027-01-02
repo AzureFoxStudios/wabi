@@ -135,11 +135,6 @@ export const LOCAL_ADDON_CONTROL_META: Record<string, LocalAddonControlMeta> = {
 		section: 'navigation',
 		terms: ['clear unread', 'notifications', 'sidebar']
 	},
-	server_counter: {
-		label: 'ServerCounter',
-		section: 'navigation',
-		terms: ['workspace count', 'channel counter', 'sidebar']
-	},
 	better_nsfw_tag: {
 		label: 'BetterNsfwTag',
 		section: 'navigation',
@@ -164,11 +159,6 @@ export const LOCAL_ADDON_CONTROL_META: Record<string, LocalAddonControlMeta> = {
 		label: 'PersonalPins',
 		section: 'chat',
 		terms: ['pins', 'messages', 'local pins']
-	},
-	last_message_date: {
-		label: 'LastMessageDate',
-		section: 'identity',
-		terms: ['last message', 'timestamp', 'popout']
 	},
 	show_connections: {
 		label: 'ShowConnections',

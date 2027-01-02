@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import {
 		displayEnhancementSettingsStore,
-		setCustomStatusPresetsEnabled, setLastMessageDateEnabled, setShowConnectionsEnabled,
+		setCustomStatusPresetsEnabled, setShowConnectionsEnabled,
 		setUserNotesEnabled, setRemoveNicknamesEnabled, setLocalNicknamesEnabled,
 		setStaffTagEnabled, setTopRoleEverywhereEnabled
 	} from '$lib/displayEnhancements';
@@ -22,7 +22,6 @@
 
 
 	let customStatusPresetsEnabled = true;
-	let lastMessageDateEnabled = true;
 	let showConnectionsEnabled = true;
 	let userNotesEnabled = true;
 	let removeNicknamesEnabled = false;
@@ -35,7 +34,6 @@
 	let customStatusPresetsStatus = '';
 
 	$: customStatusPresetsEnabled = $displayEnhancementSettingsStore.customStatusPresetsEnabled;
-	$: lastMessageDateEnabled = $displayEnhancementSettingsStore.lastMessageDateEnabled;
 	$: showConnectionsEnabled = $displayEnhancementSettingsStore.showConnectionsEnabled;
 	$: userNotesEnabled = $displayEnhancementSettingsStore.userNotesEnabled;
 	$: removeNicknamesEnabled = $displayEnhancementSettingsStore.removeNicknamesEnabled;
@@ -87,10 +85,6 @@
 		if (!confirmed) return;
 		resetCustomStatusPresetsToDefaults();
 		customStatusPresetsStatus = $_('addon_identity.presets_reset');
-	}
-
-	function toggleLastMessageDateAddon(): void {
-		setLastMessageDateEnabled(!lastMessageDateEnabled);
 	}
 
 	function toggleShowConnectionsAddon(): void {
@@ -213,16 +207,6 @@
 			{/if}
 		{/snippet}
 	</AddonRow>
-{/if}
-
-{#if localAddonControlMatches('last_message_date')}
-	<AddonRow
-		id="last_message_date"
-		label={$_('addon_identity.last_message_label')}
-		description={$_('addon_identity.last_message_desc')}
-		enabled={lastMessageDateEnabled}
-		onToggle={toggleLastMessageDateAddon}
-	/>
 {/if}
 
 {#if localAddonControlMatches('show_connections')}

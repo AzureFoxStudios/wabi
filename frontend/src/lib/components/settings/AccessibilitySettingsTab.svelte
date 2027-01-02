@@ -11,7 +11,6 @@
 		type AnimationPassPreset,
 		type AnimationPassLevel
 	} from '$lib/animationPass';
-	import { animationQuality } from '$lib/motion/animationQuality';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
@@ -220,22 +219,6 @@
 					checked={reducedMotion || $profileOsReducedMotion}
 					disabled={$profileOsReducedMotion}
 					onchange={setReducedMotion}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="a11y-simple-animations">
-					{$_('appset.simple_anim')}
-					{#if $animationQuality.cssOnly && !$animationQuality.userOverride}<span class="w-tag settings-auto-tag">{$_('appset.auto')}</span>{/if}
-				</p>
-				<p class="w-srow__hint">{$_('appset.simple_anim_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Switch
-					labelledby="a11y-simple-animations"
-					checked={$animationQuality.cssOnly}
-					onchange={(value) => animationQuality.setCssOnly(value)}
 				/>
 			</div>
 		</div>
