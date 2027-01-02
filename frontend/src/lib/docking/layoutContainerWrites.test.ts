@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 mock.module('$app/environment', () => ({ browser: false }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async () => null }));
 mock.module('$lib/api', () => ({ getApiBase: () => 'http://wabi.test' }));
+/** Whose window this is, and whom the browser remembers for all its windows. */
 let account = 7;
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', getStoredDbUserId: () => account }));
+let remembered: number | null = null;
+const own = () => `h.${btoa(JSON.stringify({ sub: String(account) }))}.s`;
+mock.module('$lib/authSession', () => ({ getAuthToken: own, getStoredDbUserId: () => remembered ?? account, isGuestToken: () => false }));
 mock.module('$lib/tauri-platform', () => ({ isTauriRuntime: () => false }));
 
 const { loadLayoutState, mergeIntoServerContainer, queuePersist } = await import('./layoutPersistence');
@@ -112,6 +115,7 @@ describe('the layout after a reload', () => {
 		}) as typeof fetch;
 		console.warn = () => {};
 		account = 7;
+		remembered = null;
 		line = true;
 	});
 	afterEach(() => Object.assign(globalThis, { fetch: realFetch, setTimeout: realTimeout, localStorage: realStorage }) && Object.assign(console, { warn }));
@@ -148,12 +152,12 @@ describe('the layout after a reload', () => {
 		queuePersist(layout(310));
 		await moment();
 		line = true;
-		expect(await mergeIntoServerContainer('token', 'railSide', 'left')).toBe(true);
+		expect(await mergeIntoServerContainer(own(), 'railSide', 'left')).toBe(true);
 		expect([has(), JSON.parse(server.layoutJson).railSide]).toEqual([310, 'left']);
 		expect(await width()).toBe(310);
 		// It is there now. From here on the account's copy counts again.
 		saveThere(280, 1);
-		await mergeIntoServerContainer('token', 'railSide', 'right');
+		await mergeIntoServerContainer(own(), 'railSide', 'right');
 		expect([has(), await width()]).toEqual([280, 280]);
 	});
 
@@ -163,12 +167,12 @@ describe('the layout after a reload', () => {
 		await moment();
 		line = true;
 		saveThere(280, -1);
-		await mergeIntoServerContainer('token', 'railSide', 'left');
+		await mergeIntoServerContainer(own(), 'railSide', 'left');
 		expect(has()).toBe(280);
 		saveThere(280, 10);
 		await mergeIntoServerContainer('somebody else', 'railSide', 'left');
 		account = 8;
-		await mergeIntoServerContainer('token', 'railSide', 'left');
+		await mergeIntoServerContainer(own(), 'railSide', 'left');
 		expect(has()).toBe(280);
 	});
 
@@ -231,6 +235,27 @@ describe('the layout after a reload', () => {
 		expect(await width()).toBe(330);
 		await moment();
 		expect(has()).toBe(330);
+	});
+
+	test('somebody else signs in in another window of this browser: a change made here goes to the account of this window', async () => {
+		saveThere(280, 10);
+		line = false;
+		remembered = 8;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		// Their window.
+		account = 8;
+		expect(await width()).toBe(280);
+		await mergeIntoServerContainer(own(), 'railSide', 'left');
+		await moment();
+		expect(has()).toBe(280);
+		// And this one.
+		saveThere(280, 10);
+		account = 7;
+		expect(await width()).toBe(310);
+		await moment();
+		expect(has()).toBe(310);
 	});
 
 	test('it stays with the account it was made for', async () => {
