@@ -407,7 +407,16 @@ try {
 			await inSight(page, count + 1, `${what}, after it`, { used: 0.5, behind: Number((await calm(page)).more?.says.slice(1) ?? 0) });
 			assert.ok(clicks[0] < 400 && sizes[0] < 400, 'the page goes on answering');
 		}
-		await crowd(103, 3); await page.setViewportSize({ width: 390, height: 700 });
+		await crowd(103, 3); await pictures(ann, 4);
+		// Somebody without a camera fills the window, and then there is no place for them any more among the others.
+		const listener = (await calm(page)).tiles.filter(({ kind }) => kind === 'person').at(-1);
+		await page.mouse.dblclick(...middle(listener));
+		await until('the listener fills the room', async () => of(await look(page), listener.id)?.fills);
+		await page.setViewportSize({ width: 390, height: 700 });
+		const filled = await calm(page);
+		assert.ok(of(filled, listener.id)?.fills && near(of(filled, listener.id), filled.room), `the listener still fills the room: ${JSON.stringify(filled)}`);
+		await page.mouse.click(...middle(filled.room));
+		await until('everybody is back, and the listener behind "+n"', async () => { const now = await look(page); return now.more !== null && !of(now, listener.id); });
 		const small = await calm(page), behind = Number(small.more.says.slice(1));
 		assert.ok(behind > 20, `most of them are behind "+${behind}"`);
 		await inSight(page, 104, 'a hundred in a narrow window', { used: 0.5, behind });

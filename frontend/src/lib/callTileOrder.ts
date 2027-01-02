@@ -139,9 +139,9 @@ export const applyWhole = (memory: TileMemory, id: string): TileMemory =>
 
 const other = (a: string, b: string) => (id: string) => (id === a ? b : id === b ? a : id);
 
-/** While nobody is big, people without a picture sit behind all pictures: one of them and a camera cannot change seats. */
-export const canTrade = (a: CallTile, b: CallTile, arrangement: TileArrangement): boolean =>
-	a.id !== b.id && (isPerson(a) === isPerson(b) || arrangement.tiles.some(({ rank }) => rank > 0));
+/** People without a picture sit behind all pictures, so one of them and a camera cannot change seats. But they can change who is picked. */
+export const canTrade = (a: CallTile, b: CallTile, picked: readonly string[]): boolean =>
+	a.id !== b.id && (isPerson(a) === isPerson(b) || picked.includes(a.id) || picked.includes(b.id));
 
 /** Two trade places, and with them how big they are. */
 export const applyTrade = (memory: TileMemory, a: CallTile, b: CallTile): TileMemory => ({

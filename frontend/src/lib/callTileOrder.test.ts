@@ -105,7 +105,7 @@ describe('where they are then', () => {
 describe('two trade places', () => {
 	const trade = (tiles: CallTile[], memory: TileMemory, a: string, b: string) => {
 		const before = arrangeCall(tiles, memory, room), [one, two] = [a, b].map((id) => tiles.find((tile) => tile.id === id)!);
-		expect(canTrade(one, two, before)).toBe(true);
+		expect(canTrade(one, two, memory.picked)).toBe(true);
 		const next = applyTrade(memory, one, two);
 		return { before, next, after: arrangeCall(tiles, next, room, tradePlaces(before, a, b)) };
 	};
@@ -123,10 +123,13 @@ describe('two trade places', () => {
 		expect(area(after, 'p2')).toBeLessThan(area(before, 'p2'));
 	});
 
-	test('somebody without a picture sits behind all pictures, so the two of them only trade when one is big', () => {
+	test('somebody without a picture sits behind all pictures, so they and a camera only trade when one of the two is picked', () => {
 		const tiles = [...cameras(3), person('n0')], memory = remember(emptyMemory(), tiles, 0);
-		expect(canTrade(tiles[0], tiles[3], arrangeCall(tiles, memory, room))).toBe(false);
-		expect(canTrade(tiles[0], tiles[0], arrangeCall(tiles, memory, room))).toBe(false);
+		expect(canTrade(tiles[0], tiles[3], [])).toBe(false);
+		expect(canTrade(tiles[0], tiles[0], ['p0'])).toBe(false);
+		// Somebody else is big: it would change nothing at all.
+		expect(canTrade(tiles[0], tiles[3], ['p1'])).toBe(false);
+		expect(applyTrade(applyPick(memory, 'p1'), tiles[0], tiles[3])).toEqual(applyPick(memory, 'p1'));
 		expect(trade(tiles, applyPick(memory, 'p0'), 'p0', 'n0').next).toMatchObject({ picked: ['n0'], order: memory.order });
 	});
 });
