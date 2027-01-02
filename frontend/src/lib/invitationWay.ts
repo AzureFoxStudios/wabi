@@ -5,8 +5,8 @@
  * nobody could copy the message again.
  */
 import { makeFarInvitation, makeInvitation, type FarDoor } from './hostInvites';
-import { asked, makeOne, type Invitation, type Made, type Wish } from './invitations';
-import { PlainProblem } from './hosting/plainProblem';
+import { asked, makeOne, type Made, type Wish } from './invitationAsk';
+import type { Invitation } from './invitations';
 import type { HostCommand, HostStatus } from './hosting/status';
 
 export interface ToSend { link: string; message: string }
@@ -81,9 +81,4 @@ export function ownPlaceWay({ command, host, token, store, address, letter }: {
 			if (Object.keys(left).length < Object.keys(ways).length) writeKept(store, host.serverId, left);
 		}
 	};
-}
-
-/** The app says "token" and "host" in its answers; the page has words for the ones that can happen here. */
-export function ownPlaceProblem(cause: unknown): unknown {
-	return String(cause).includes('No way out of this house right now') ? new PlainProblem('host_page.problem_no_way_out') : cause;
 }

@@ -7,7 +7,7 @@
 	import { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
 	import { parseInvitation, type JoinInvitation } from '$lib/hostInvites';
-	import { askAboutInvitation, type Standing } from '$lib/invitations';
+	import { askAboutInvitation, type Standing } from '$lib/invitationStanding';
 	import { bringApp, bringRoom } from '$lib/hosting/bringApp';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face, type Room } from '$lib/hosting/community';
