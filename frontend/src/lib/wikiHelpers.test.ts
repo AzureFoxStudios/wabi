@@ -343,7 +343,7 @@ describe('deleting a wiki page', () => {
 		const handler = source.slice(source.indexOf('async function handleDeletePage'), source.indexOf('$: openPageThing'));
 		expect(handler.indexOf('await confirmAction(')).toBeGreaterThan(-1);
 		expect(handler.indexOf('await confirmAction(')).toBeLessThan(handler.indexOf('await deleteWikiPage('));
-		expect(source).toMatch(/remove: mayDelete\(page\) \? \{[^}]*asks: 'itself', run: \(\) => handleDeletePage\(page\)/);
+		expect(source).toMatch(/remove: canRemove\(page\) \? \{[^}]*asks: 'itself', run: \(\) => handleDeletePage\(page\)/);
 		expect(source).toContain('openedThing(pageThing(selectedPage');
 	});
 });

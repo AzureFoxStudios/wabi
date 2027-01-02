@@ -28,6 +28,8 @@ Evidence for [the December authorization audit](../2026-12-authorization-adjudic
 independent AI second readers checked it; no human security reviewer has checked it.
 Tests ran in a sandbox. Several files are over 1 MB: read them with a script, not whole.
 
+Since January 2027 most of `results/` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive/docs/audits/evidence/2026-12-authz/results); [what stayed and why](2026-12-authz/results/README.md).
+
 | File | What it holds |
 | --- | --- |
 | `guard-model-primer.md` | the map of the server's guards every reader started from; written before the fixes, so the code wins where they differ |

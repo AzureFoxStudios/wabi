@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fails when the sign-in page starts to load much more again. Looks at a finished static build:
+// Fails when the sign-in page or an invitation starts to load much more again. Looks at a finished static build:
 //
 //   STATIC_BUILD=1 npm run build && node scripts/check-first-visit.mjs
 //
@@ -7,17 +7,23 @@
 // 2026). When one is passed, look first at what was added: `node scripts/check-first-visit.mjs --list`.
 // docs/plans/2026-12-23-first-visit.md says what the numbers mean for somebody on a slow line.
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
-import { DOOR_SECTIONS } from '../src/lib/i18n/door/sections.ts';
+import { DOOR_SECTIONS, lightPart, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections.ts';
+import { textKeys } from './text-keys.mjs';
 
 const LIMITS = {
 	'sign-in page': { files: 20, kB: 430 },
-	'app after sign-in, on top': { files: 14, kB: 720 },
-	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
+	'app after sign-in, on top': { files: 14, kB: 620 },
+	// A person with one bar of signal waits for every one of these before they can type their name.
+	'invitation': { files: 16, kB: 140 },
+	// They write here while the app is still on its way (src/lib/firstRoom).
+	'small room, on top': { files: 8, kB: 25 },
+	'a page of its own, on top (the largest)': { files: 12, kB: 90 },
+	'the set-up of a new server, on top': { files: 14, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
-const OWN_PAGES = /\/src\/routes\/(?:join|opening|host|privacy|terms|connect-ai)\//;
+const OWN_PAGES = /\/src\/routes\/\(app\)\/(?:opening|host|privacy|terms|connect-ai)\//;
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const text = (path) => readFileSync(root + path, 'utf8');
@@ -42,12 +48,18 @@ const holding = (module) => [...chunks.values()].filter((chunk) => chunk.modules
 
 const door = withImports([...named, ...visit.door.map(plain)]);
 const app = new Set([...withImports([...visit.app, ...visit.languages.en.app].map(plain))].filter((file) => !door.has(file)));
-const groups = { 'sign-in page': door, 'app after sign-in, on top': app };
-const frame = withImports(named);
+const invitation = withImports([...named, ...visit.join.map(plain)]);
+const room = new Set([...withImports(visit.room.map(plain))].filter((file) => !invitation.has(file)));
+const groups = { 'sign-in page': door, 'app after sign-in, on top': app, invitation, 'small room, on top': room };
+const frame = withImports(named), layout = withImports([...named, ...holding(/\/src\/routes\/\(app\)\/\+(?:layout|error)\.svelte$/)]);
+const setUp = holding(/\/src\/lib\/firstSteps\/(?:(?:FirstSteps|Building|Ready)\.svelte|build\.ts)$/);
+groups['the set-up of a new server, on top'] = new Set([...withImports(setUp)].filter((file) => !door.has(file)));
+if (setUp.length < 4) problems.push('The files of a new server\'s set-up (src/lib/firstSteps) are gone or in one piece: this check no longer finds what it should measure.');
+if (setUp.some((file) => door.has(file))) problems.push('The sign-in page of everybody loads the set-up of a new server.');
 for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
 	const files = withImports([chunk.file]);
 	if (![...files].some((file) => chunks.get(file)?.modules.some((id) => OWN_PAGES.test(id)))) continue;
-	const extra = new Set([...files].filter((file) => !frame.has(file)));
+	const extra = new Set([...files].filter((file) => !layout.has(file)));
 	const before = groups['a page of its own, on top (the largest)'];
 	const kB = (set) => [...set].reduce((sum, file) => sum + size(file), 0);
 	if (!before || kB(extra) > kB(before)) groups['a page of its own, on top (the largest)'] = extra;
@@ -63,7 +75,7 @@ for (const [name, limit] of Object.entries(LIMITS)) {
 	}
 	if (files.length > limit.files || kB > limit.kB) problems.push(`${name}: ${files.length} files and ${kB.toFixed(0)} kB are over the limit of ${limit.files} files and ${limit.kB} kB.`);
 }
-if (!door.size || !app.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
+if (!door.size || !app.size || !room.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
 // Signing in asks for the push client by itself, once. A browser never asks again for a file of a page
 // that it lost that way, so if the app needed the same file, it would stay shut (first-visit-browser-smoke.mjs).
 const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));
@@ -72,6 +84,10 @@ if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/li
 for (const [what, module, instead] of [
 	['what shared documents need (yjs)', /\/node_modules\/yjs\//, 'The app reads references with src/lib/workspaces/anchorLinks.ts.'],
 	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
+	['the plan of a new server\'s set-up', /\/src\/lib\/firstSteps\/plan\.ts$/, 'src/lib/firstSteps/Unfinished.svelte brings it for an owner who isn\'t done.'],
+	['what reads and plays shaders', /\/src\/lib\/shaders\/(?:readShader|shaderPlayer)\.ts$/, 'src/lib/shaders/play.ts comes with the press on play; the app only knows shaderFile.ts.'],
+	['what reads and shows the graph of a shader', /\/src\/lib\/(?:shaders\/graph\/(?:readGraph|nodes|place)\.ts|components\/shaders\/GraphView\.svelte)$/, 'play.ts and ShaderView.svelte bring it when somebody opens a graph.'],
+	['the card of a shader', /\/src\/lib\/components\/shaders\/ShaderView\.svelte$/, 'MessageFileContent.svelte and GalleryLightbox.svelte import it where they show one.'],
 	['the languages that color code (Prism)', /\/src\/lib\/prismGrammars\.ts$/, 'src/lib/codeColors.ts brings them with the first block of code.']
 ]) {
 	const files = holding(module);
@@ -86,22 +102,63 @@ const calls = holding(/\/src\/lib\/calling_impl_core\.ts$/);
 if (!calls.length || calls.some((file) => door.has(file))) problems.push('The sign-in page loads what carries a call (src/lib/calling_impl_core.ts), or that file is gone. What the first page needs too, like src/lib/socket.ts, imports it where it is used.');
 // An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
 for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
-	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
+	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/\(app\)\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
 	for (const file of needed) if (!asked.has(file)) problems.push(`index.html does not ask for a file of the ${name} at once: ${file}`);
 	if (!needed.size) problems.push(`No file holds the ${name}: this check no longer finds what it should measure.`);
 }
 if (!(visit.size?.join > 0 && visit.size.opening > 0 && visit.size.app > 0 && visit.languages.en.size > 0)) problems.push('index.html does not know how big the files of a first page are (scripts/build.mjs).');
 
-// Every text the sign-in page can name has to be in the part of the language file it comes with.
+// A value from a sheet of the app that an invitation uses, but no sheet of its own sets: a field without
+// an edge, until the app behind it is there. Looking at the page too late does not show it.
+const sheets = (files) => files.map((file) => readFileSync(`${root}build/${plain(file)}`, 'utf8')).join('\n');
+const sets = (css) => new Set([...css.matchAll(/[{;](--[\w-]+):/g)].map((match) => match[1]));
+const own = sheets(visit.styles.join), set = sets(own), inApp = sets(sheets(visit.styles.door));
+if (!inApp.size || !set.size) problems.push('The sheets of a first page set no values: this check no longer finds what it should measure.');
+for (const name of new Set([...own.matchAll(/var\((--[\w-]+)\)/g)].map((match) => match[1]))) if (!set.has(name) && inApp.has(name)) problems.push(`src/styles/light.css lacks the sheet that sets ${name}: an invitation uses it.`);
+
+// Every text a page can name before the whole language file is there has to be in the part it comes with.
 const catalog = JSON.parse(text('src/lib/i18n/locales/en.json'));
-for (const file of door) for (const id of chunks.get(file)?.modules ?? []) {
-	if (!/\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id)) continue;
-	for (const [, section, rest] of readFileSync(id, 'utf8').matchAll(/['"`]([a-z][a-z0-9_]*)\.([a-z0-9_.]*)/g)) {
-		if (!(section in catalog) || DOOR_SECTIONS.includes(section)) continue;
-		// `messages.${kind}` counts, and so does a whole key; an event name or a file name does not.
-		const value = rest.split('.').filter(Boolean).reduce((node, key) => node?.[key], catalog[section]);
-		if (value !== undefined) problems.push(`src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${section}.${rest}`);
+const at = (words, key) => key.split('.').filter(Boolean).reduce((node, part) => node?.[part], words);
+const light = lightPart(catalog);
+for (const [files, comes, list] of [[door, (section) => DOOR_SECTIONS.includes(section), 'DOOR_SECTIONS'], [invitation, (section, key) => at(light, key) !== undefined, 'LIGHT_SECTIONS']]) {
+	for (const file of files) for (const id of chunks.get(file)?.modules ?? []) {
+		if (!/\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id)) continue;
+		for (const [, section, rest] of readFileSync(id, 'utf8').matchAll(/['"`]([a-z][a-z0-9_]*)\.([a-z0-9_.]*)/g)) {
+			const key = `${section}.${rest}`;
+			// `messages.${kind}` counts, and so does a whole key; an event name or a file name does not.
+			if (section in catalog && at(catalog, key) !== undefined && !comes(section, key)) problems.push(`${list} in src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${key}`);
+		}
 	}
+}
+
+// The language files are cut in two by the build (`appMessages` in scripts/first-visit-build.ts). No text may be lost by
+// that, the app has to have every text its own files say, and whatever says another one waits for it.
+const keysOf = (words, above = '') => Object.entries(words).flatMap(([name, text]) => text && typeof text === 'object' ? keysOf(text, `${above}${name}.`) : [above + name]);
+for (const [code, files] of Object.entries(visit.languages)) {
+	const whole = JSON.parse(text(`src/lib/i18n/locales/${code}.json`)), parts = {};
+	for (const part of ['app', 'later']) {
+		const [file] = files[part].map(plain).filter((path) => chunks.get(path)?.modules.some((id) => id.endsWith(`/i18n/${part}/${code}.ts`)));
+		parts[part] = new Set(file ? keysOf(Object.values(await import(pathToFileURL(`${root}build/${file}`).href)).find((value) => value && typeof value === 'object') ?? {}) : []);
+		if (!parts[part].size) problems.push(`The ${part} part of the language ${code} is empty or gone: this check no longer finds what it should measure.`);
+	}
+	const has = (key) => DOOR_SECTIONS.includes(key.split('.')[0]) || parts.app.has(key);
+	const ofOnePage = (key) => SECTIONS_OF_ONE_PAGE.includes(key.split('.')[0]);
+	const lost = keysOf(whole).filter((key) => !has(key) && !parts.later.has(key) && !ofOnePage(key));
+	if (lost.length) problems.push(`The build lost ${lost.length} texts of the language ${code}: ${lost.slice(0, 5).join(', ')}`);
+	if (code !== 'en') continue;
+	const missing = (files, except = () => false) => files.flatMap((file) => chunks.get(file)?.modules ?? []).filter((id) => /\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id) && !/\/src\/lib\/i18n\//.test(id)).flatMap((id) => textKeys(readFileSync(id, 'utf8'), catalog).filter((key) => !has(key) && !except(key)).map((key) => `${key} (${id.replace(/.*\/frontend\//, '')})`));
+	for (const lack of missing([...app])) problems.push(`The app opens without a text that it says: ${lack}`);
+	const needs = new Map();
+	const waits = (file) => { if (!needs.has(file)) needs.set(file, missing([...withImports([file])].filter((one) => !app.has(one) && !door.has(one)), ofOnePage).length > 0); return needs.get(file); };
+	if (visit.room.map(plain).some(waits)) problems.push('The small room after an invitation waits for the words of every other screen.');
+	let gated = 0;
+	for (const file of chunks.keys()) for (const [, before, path] of readFileSync(`${root}build/${file}`, 'utf8').matchAll(/(.{0,20})\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
+		const target = [...chunks.keys()].find((one) => one.split('/').at(-1) === path.split('/').at(-1));
+		if (!target || /\/nodes\//.test(target) || !waits(target)) continue;
+		gated++;
+		if (!before.endsWith('__wabiWithWords(')) problems.push(`${file} opens ${path} without waiting for its words.`);
+	}
+	if (gated < 20) problems.push(`Only ${gated} screens wait for their words: this check no longer finds what it should measure.`);
 }
 
 if (problems.length) {

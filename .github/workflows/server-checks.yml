@@ -22,6 +22,7 @@ on:
       - 'frontend/src/app.html'
       - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/src/lib/galleryFilter.ts'
+      - 'frontend/src/lib/shaders/shaderFile.ts'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
@@ -106,8 +107,8 @@ jobs:
           STATIC_BUILD=1 npm run build
           test -f build/index.html
 
-      # --- Full Rust test suite (wabidb crash/power-loss/property tests run in
-      #     tempfile temp dirs — never touch real data/) ---
+      # --- Full Rust test suite (the tests of the database work in folders of
+      #     their own and never touch real data/) ---
       # `cargo test` runs one test program after the other, and there are over 200. nextest
       # runs the same tests out of all programs side by side, each in a process of its own.
       - name: Install cargo-nextest
@@ -135,6 +136,10 @@ jobs:
 
       - name: A room shows the same messages after a restart
         run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
+
+      # In a folder on the disk: it counts what reaches one, and TMPDIR above lies in memory.
+      - name: What a message costs the disk, and that everybody gets it
+        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --folder "$RUNNER_TEMP" --check
 
       # ------------------------------------------------------------------
       # Placeholder: future "deploy to a test box + smoke wabi.chat"
@@ -215,9 +220,10 @@ jobs:
           cargo test --locked -p wabi-server --features wabi-lore "${tests[@]}"
 
   # ------------------------------------------------------------------------
-  # WabiDB crash-injection tests: #[ignore] + test-harness feature, so neither
-  # `cargo test --workspace` nor any other job runs them. The second step runs
-  # the non-ignored tests that exist only with test-harness.
+  # The database when the power goes or the server is killed. The tests that
+  # kill a process in the middle of a change exist only with the feature
+  # test-harness, so no other job runs them. All the others run here once more
+  # on a real disk: the job above keeps its files in memory.
   # ------------------------------------------------------------------------
   power-loss:
     runs-on: ubuntu-latest
@@ -228,10 +234,5 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
 
-      - name: Power-loss crash-injection tests
-        run: cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored
-
-      # The other test-harness tests (process-crash children, recovery codes)
-      # ran nowhere before this step, and one of them failed unnoticed.
-      - name: WabiDB test-harness tests
+      - name: Power cuts, killed processes and the rest of the database
         run: cargo test --locked -p wabidb --features test-harness --lib

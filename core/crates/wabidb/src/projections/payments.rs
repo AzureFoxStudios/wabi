@@ -1,9 +1,8 @@
 //! Payment projection: account links, intents, policies, user blocks.
 //!
 //! Phase 1 of the payments roadmap (docs/plans/2026-08-18-payments-p2p-audit-and-roadmap.md):
-//! moves the payment surface out of JSONL files and handler-local no-ops into
-//! the event-sourced projection engine, so account links / intents / policies
-//! are replayed from the stream log on restart.
+//! account links, intents and policies are rows of the database and are there
+//! again after a restart.
 //!
 //! Event types (stream `payments`):
 //! - `payment_account_link_upserted` / `payment_account_link_deleted`
@@ -14,10 +13,10 @@
 //! Records are new postcard types (golden rule 5: never mutate existing
 //! postcard records; new ones are fine).
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -248,7 +247,7 @@ fn encode_policy_key(key: &str) -> Vec<u8> {
     buf
 }
 
-fn encode_user_block_key(workspace_id: &str, user_id: i64) -> Vec<u8> {
+pub(crate) fn encode_user_block_key(workspace_id: &str, user_id: i64) -> Vec<u8> {
     let mut buf = Vec::new();
     push_len_prefix(&mut buf, workspace_id);
     buf.extend_from_slice(&user_id.to_le_bytes());
@@ -299,8 +298,7 @@ impl Projection for PaymentsProjection {
                     "payment_account_links",
                     key,
                     record.encode(),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "payment_account_link_deleted" => {
@@ -308,19 +306,19 @@ impl Projection for PaymentsProjection {
                 state.remove("payment_account_links", &encode_account_link_key(
                     key.user_id,
                     key.plugin_id.as_deref().unwrap_or(""),
-                ));
+                ))?;
                 Ok(())
             }
             "payment_intent_created" | "payment_intent_confirmed" | "payment_intent_rejected" => {
                 let record: PaymentIntentRecord = PaymentIntentRecord::decode(&event.payload)?;
                 let key = encode_intent_key(record.user_id, &record.id);
-                state.insert("payment_intents", key, record.encode(), event.commit_seq);
+                state.insert("payment_intents", key, record.encode())?;
                 Ok(())
             }
             "payment_policy_upserted" => {
                 let record: PaymentPolicyRecord = PaymentPolicyRecord::decode(&event.payload)?;
                 let key = encode_policy_key(&record.key);
-                state.insert("payment_policies", key, record.encode(), event.commit_seq);
+                state.insert("payment_policies", key, record.encode())?;
                 Ok(())
             }
             "payment_user_block_upserted" => {
@@ -330,8 +328,7 @@ impl Projection for PaymentsProjection {
                     "payment_user_blocks",
                     key,
                     record.encode(),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "payment_user_block_deleted" => {
@@ -339,7 +336,7 @@ impl Projection for PaymentsProjection {
                 state.remove(
                     "payment_user_blocks",
                     &encode_user_block_key(key.workspace_id.as_deref().unwrap_or(""), key.user_id),
-                );
+                )?;
                 Ok(())
             }
             _ => Ok(()),
@@ -359,11 +356,9 @@ impl PaymentsProjection {
     ) -> Result<Vec<PaymentAccountLinkRecord>> {
         let prefix = decode_user_prefix(user_id);
         let mut results = Vec::new();
-        state.prefix_scan("payment_account_links", &prefix, |_key, value| {
-            if let Ok(record) = PaymentAccountLinkRecord::decode(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("payment_account_links", &prefix, |key, value| {
+            results.extend(readable("payment_account_links", key, PaymentAccountLinkRecord::decode(value)));
+        })?;
         results.sort_by(|a, b| b.linked_at.cmp(&a.linked_at));
         Ok(results)
     }
@@ -374,7 +369,7 @@ impl PaymentsProjection {
         plugin_id: &str,
     ) -> Result<Option<PaymentAccountLinkRecord>> {
         let key = encode_account_link_key(user_id, plugin_id);
-        match state.get("payment_account_links", &key) {
+        match state.get("payment_account_links", &key)? {
             None => Ok(None),
             Some(bytes) => PaymentAccountLinkRecord::decode(&bytes).map(Some),
         }
@@ -389,18 +384,14 @@ impl PaymentsProjection {
     ) -> Result<Vec<PaymentIntentRecord>> {
         let mut results = Vec::new();
         if include_all {
-            state.for_each("payment_intents", |_key, value| {
-                if let Ok(record) = PaymentIntentRecord::decode(value) {
-                    results.push(record);
-                }
-            });
+            state.for_each("payment_intents", |key, value| {
+                results.extend(readable("payment_intents", key, PaymentIntentRecord::decode(value)));
+            })?;
         } else {
             let prefix = decode_user_prefix(user_id);
-            state.prefix_scan("payment_intents", &prefix, |_key, value| {
-                if let Ok(record) = PaymentIntentRecord::decode(value) {
-                    results.push(record);
-                }
-            });
+            state.prefix_scan("payment_intents", &prefix, |key, value| {
+                results.extend(readable("payment_intents", key, PaymentIntentRecord::decode(value)));
+            })?;
         }
         results.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(results)
@@ -413,23 +404,23 @@ impl PaymentsProjection {
         intent_id: &str,
     ) -> Result<Option<PaymentIntentRecord>> {
         let mut found = None;
-        state.for_each("payment_intents", |_key, value| {
+        state.for_each("payment_intents", |key, value| {
             if found.is_some() {
                 return;
             }
-            if let Ok(record) = PaymentIntentRecord::decode(value) {
+            if let Some(record) = readable("payment_intents", key, PaymentIntentRecord::decode(value)) {
                 if record.id == intent_id {
                     found = Some(record);
                 }
             }
-        });
+        })?;
         Ok(found)
     }
 
     /// A single stored policy row (e.g. `policy:payments_access`).
     pub fn get_policy(state: &ProjectionState, key: &str) -> Result<Option<Value>> {
         let encoded = encode_policy_key(key);
-        match state.get("payment_policies", &encoded) {
+        match state.get("payment_policies", &encoded)? {
             None => Ok(None),
             Some(bytes) => {
                 let record = PaymentPolicyRecord::decode(&bytes)?;
@@ -438,17 +429,18 @@ impl PaymentsProjection {
         }
     }
 
+    /// Who may not use payments. A block that cannot be read is an error: it is
+    /// still a block.
     pub fn list_user_blocks(
         state: &ProjectionState,
         workspace_id: &str,
     ) -> Result<Vec<PaymentUserBlockRecord>> {
         let prefix = decode_workspace_prefix(workspace_id);
         let mut results = Vec::new();
-        state.prefix_scan("payment_user_blocks", &prefix, |_key, value| {
-            if let Ok(record) = PaymentUserBlockRecord::decode(value) {
-                results.push(record);
-            }
-        });
+        state.try_prefix_scan("payment_user_blocks", &prefix, |_key, value| {
+            results.push(PaymentUserBlockRecord::decode(value)?);
+            Ok(())
+        })?;
         Ok(results)
     }
 
@@ -458,7 +450,7 @@ impl PaymentsProjection {
         user_id: i64,
     ) -> Result<Option<PaymentUserBlockRecord>> {
         let key = encode_user_block_key(workspace_id, user_id);
-        match state.get("payment_user_blocks", &key) {
+        match state.get("payment_user_blocks", &key)? {
             None => Ok(None),
             Some(bytes) => PaymentUserBlockRecord::decode(&bytes).map(Some),
         }

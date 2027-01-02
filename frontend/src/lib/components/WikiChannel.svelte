@@ -767,13 +767,13 @@
 	}
 
 	/** The menu of a page in the list. What needs the page open opens it first. */
-	const pageThing = (page: WikiPage, writes: boolean): Thing => ({
+	const pageThing = (page: WikiPage, writes: boolean, openId = selectedPageId, canRemove = mayDelete): Thing => ({
 		kind: 'wiki_page',
 		title: page.title,
 		actions: () => {
 			const record = pageRecord(page);
 			// Another page goes only while nothing is being written here: the list loads again after it.
-			const writing = page.pageId !== selectedPageId && holdsPages() ? $_('thing_menu.writing_first') : null;
+			const writing = page.pageId !== openId && holdsPages() ? $_('thing_menu.writing_first') : null;
 			return {
 				...refActions(record),
 				open: () => selectPage(page),
@@ -783,7 +783,7 @@
 					...(writes ? [{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(page) } satisfies MenuEntry] : []),
 					refEntry(record)
 				],
-				remove: mayDelete(page) ? { label: $_('wiki.delete_page'), off: writing, asks: 'itself', run: () => handleDeletePage(page) } : undefined
+				remove: canRemove(page) ? { label: $_('wiki.delete_page'), off: writing, asks: 'itself', run: () => handleDeletePage(page) } : undefined
 			};
 		}
 	});
@@ -842,7 +842,7 @@
 	$: if (!editMode && !viewRevision && !creatingPage && !deletingPage && saveState !== 'saving' && !isLoading) live?.settled();
 
 	// The open page's ⋯: what it has in the list, and what only the open one can do.
-	$: openPageThing = selectedPage && effectiveChannel ? openedThing(pageThing(selectedPage, canWrite && !viewRevision), (actions) => ({
+	$: openPageThing = selectedPage && effectiveChannel ? openedThing(pageThing(selectedPage, canWrite && !viewRevision, selectedPageId, mayDelete), (actions) => ({
 		...actions,
 		copyText: viewRevision ? null : actions.copyText,
 		edit: editMode ? undefined : actions.edit,
@@ -865,12 +865,12 @@
 	// [[Page title]] and [[Page title|label]] link wiki pages to each other. Unknown titles stay visible as
 	// "missing" links so a typo or an unwritten page is obvious instead of silently plain text; pressing
 	// one starts that page.
-	function renderWikiBody(markdown: string, target = linkTarget): string {
+	function renderWikiBody(markdown: string, target = linkTarget, writes = canWrite): string {
 		return drawWikiLinks(markdown, (staged) => parseMessage(staged, [], { allowTables: true }), (title, words) => {
 			const page = target(title);
 			return page
 				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${words}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${words}</a>`;
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(writes ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${words}</a>`;
 		});
 	}
 	let mentionedUser = null as User | null;
@@ -902,7 +902,7 @@
 	function handlePreviewClick(event: MouseEvent) {
 		if ((event.target as HTMLElement | null)?.closest?.('a[href^="#wikipage-"]')) event.preventDefault();
 	}
-	$: renderedBody = displayBody ? renderWikiBody(displayBody, linkTarget) : '';
+	$: renderedBody = displayBody ? renderWikiBody(displayBody, linkTarget, canWrite) : '';
 	$: editIsDirty = editMode && (editTitle !== editSavedTitle || editBody !== editSavedBody || editParentId !== editSavedParentId);
 	$: if (editMode && editIsDirty && (saveState === 'idle' || saveState === 'saved')) saveState = 'dirty';
 	$: if (editMode && !editIsDirty && saveState === 'dirty') saveState = 'idle';
@@ -1073,7 +1073,7 @@
 				activePageId={showNewPage ? null : selectedPageId}
 				onSelect={selectPage}
 				onNewChild={canWrite ? handleNewChild : undefined}
-				pageThing={(page) => pageThing(page, canWrite)}
+				pageThing={(page) => pageThing(page, canWrite, selectedPageId, mayDelete)}
 				pageHref={(page) => refLink(pageRecord(page)) ?? undefined}
 				searchQuery={wikiSearchQuery}
 				onSearch={(query) => { wikiSearchQuery = query; }}
@@ -1124,7 +1124,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: newPageBody, mode: 'page' }} on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: newPageBody, mode: 'page' }} on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody, linkTarget, canWrite)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={newPageBody} onchange={(value) => { newPageBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={creatingPage} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1151,7 +1151,7 @@
 						</div></div>
 					{/if}
 					<div class="wiki-page">
-						<WikiContents pageThing={(page) => pageThing(page, canWrite)} pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
+						<WikiContents pageThing={(page) => pageThing(page, canWrite, selectedPageId, mayDelete)} pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
 							{#snippet heading()}<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.contents')}</h1>{/snippet}
 						</WikiContents>
 					</div>
@@ -1217,7 +1217,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: editBody, mode: 'page' }} on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: editBody, mode: 'page' }} on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody, linkTarget, canWrite)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={editBody} onchange={(value) => { editBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={saveState === 'saving'} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1306,7 +1306,7 @@
 									<p>{$_('wiki.no_sources')} {canWrite && !viewRevision ? $_('wiki.source_hint') : ''}</p>
 								{/if}
 							</section>
-							{#if !viewRevision}<WikiPageEnd pageThing={(page) => pageThing(page, canWrite)} pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
+							{#if !viewRevision}<WikiPageEnd pageThing={(page) => pageThing(page, canWrite, selectedPageId, mayDelete)} pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
 						</article>
 						{#if outlineVisible && outlineAt === 'margin'}
 							<aside class="wiki-margin">{@render outlineList(outline, true)}</aside>

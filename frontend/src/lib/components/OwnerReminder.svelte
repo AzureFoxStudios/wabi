@@ -5,19 +5,18 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { getAuthToken } from '$lib/authSession';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
-	import { openOwnerSetup, setupWaits } from '$lib/adminNavigationState';
+	import { setupWaits } from '$lib/adminNavigationState';
 	import { askForCodesLater, codesAreDue, ownPlaceShut, type OwnPlace } from '$lib/ownerReminder';
 	import { countRecoveryCodes } from '$lib/recoveryCodes';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 	import { connected } from '$lib/socketConnectionState';
 	import { showToast } from '$lib/toast';
+	import { withRetries, withStyles } from '$lib/withRetries';
 	import BaseModal from './BaseModal.svelte';
 	import Notice from './ui/Notice.svelte';
 
 	const NOT_NOW = 'wabi.ownPlace.notNow';
-	/** Set by the sign-in page, with the server's address. */
-	const PLAN_ROOMS = 'wabi.planRooms';
 	const owner = $derived($currentUser?.highestRole === 'owner' ? ($currentUser.dbUserId ?? null) : null);
 
 	let place = $state.raw<{ state: OwnPlace; name: string } | null>(null);
@@ -50,11 +49,14 @@
 		})();
 	});
 
-	// "Plan them first" at the very start: the plan for the rooms is the first part of the set-up.
+	/** A new server whose set-up isn't over. Nobody else loads what belongs to it. */
+	let Unfinished = $state.raw<Component<{ server: string; onend: () => void }> | null>(null);
+	let unfinishedAt = $state('');
 	$effect(() => {
-		if (!owner || $setupWaits !== $activeServerUrl || sessionStorage.getItem(PLAN_ROOMS) !== $activeServerUrl) return;
-		sessionStorage.removeItem(PLAN_ROOMS);
-		openOwnerSetup('first');
+		const server = $activeServerUrl;
+		if (unfinishedAt && unfinishedAt !== server) unfinishedAt = '';
+		if (!owner || !$connected || $setupWaits !== server || unfinishedAt) return;
+		void withRetries(() => withStyles(() => import('$lib/firstSteps/Unfinished.svelte'))).then((found) => { if (server === $activeServerUrl && owner) { Unfinished = found.default; unfinishedAt = server; } }, () => showToast($_('owner_reminder.not_loaded'), 'error'));
 	});
 
 	function notNow(): void {
@@ -96,12 +98,14 @@
 		{/if}
 	</div>
 {/if}
+{#if Unfinished && unfinishedAt}{#key unfinishedAt}<Unfinished server={unfinishedAt} onend={() => (unfinishedAt = '')} />{/key}{/if}
 <BaseModal isOpen={Panel !== null} onClose={closeCodes} title={$_('recovery_codes.title')} size="md" padded showCloseButton={!unsaved} closeLabel={$_('common.close')}>
 	{#if Panel}<Panel heading={false} ondirtychange={(dirty) => { unsaved = dirty; if (dirty) made = true; }} />{/if}
 </BaseModal>
 
 <style>
-	.owner-reminder {
+	/* firstSteps/Unfinished.svelte puts its line in the same place. */
+	:global(.owner-reminder) {
 		/* Over the stage it stands in: it covers neither the channel list nor the panel beside the room. */
 		position: absolute;
 		/* Under GuestClosingNotice.svelte (60), which has a time to keep. */
@@ -115,13 +119,13 @@
 		background: var(--w-raise);
 		box-shadow: var(--w-shadow);
 	}
-	.owner-reminder :global(.w-notice__actions) {
+	:global(.owner-reminder .w-notice__actions) {
 		grid-column: 2;
 		grid-row: auto;
 		margin-top: 8px;
 	}
 	@media (max-width: 767px) {
-		.owner-reminder {
+		:global(.owner-reminder) {
 			top: calc(env(safe-area-inset-top, 0px) + 72px);
 		}
 	}

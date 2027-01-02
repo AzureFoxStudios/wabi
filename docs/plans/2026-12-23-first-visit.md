@@ -96,16 +96,70 @@ The whole takes as long as the app is heavy: 543 kB until the form, about 1 MB m
 | over plain http a browser opens six connections to a server, and six large files took them all: what somebody pressed waited behind them | four files at a time |
 | the app's start stood in the page before the script that takes the start screen away. If the end of the page came late, nobody heard the app say "ready", and **the start screen stayed for good**. On `/` as well, for everybody who had the files already | the app comes last in the page |
 | a stylesheet of the invitation page lost on the way led to an error page, without the invitation | it is asked for until it is here |
-| a script lost on the way cannot be asked for again without a reload (see below) | the start screen says so and offers "Try again"; the link stays, and so does the name typed before |
+| a script lost on the way cannot be asked for again without a reload (see below) | the page fetches it and starts over by itself (since 2 January 2027; before, it only offered "Try again"); the link stays |
 | after joining, the app opened at once and showed its sign-in form until its files had come | the invitation page stays, with a line that shows how much has arrived |
 
-Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+The app's frame was covered by this before. Since 1 January 2027 the sheets that only the sign-in page has are asked for in the same way too. Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+
+## An invitation without the app around it, 1 January 2027
+
+The invitation waited for 543 kB, and most of that was not its own: every page shared one layout, and that one holds the whole frame of the app. Now every other page is in `src/routes/(app)/` (the addresses stay as they are), and `/join` has a layout of its own with only the sheets it uses.
+
+| | before | now |
+|---|---|---|
+| What an invitation loads, after a build, packed with brotli, without the page itself | 543 kB | 125 kB in 14 files |
+| One bar of signal, a phone, plain http: the form is there | 54 s | 25 s |
+| …the account is made | 68 s | 37 s |
+| …the app's message field is there | 153 s | 158 s |
+
+Times from one run each on a made line (100 kbit/s down, 50 up, 600 ms there and back, one packet in a hundred lost), with the name typed in no time. The last row is the same within what two runs differ by: the app behind it weighs what it did.
+
+- `src/routes/+layout.svelte` must not come back: what stands there is loaded by an invitation too. `src/lib/routesInApp.test.ts` fails for a page beside `(app)`, because it would open without styles and words.
+- The words: `LIGHT_SECTIONS` in `src/lib/i18n/door/sections.ts` is what an invitation says. Everything else comes with the layout of the app.
+- The stylesheets: `index.html` names none any more. The script in `src/app.html` asks for those of the page that is opened, in the order the app needs (`styles` in `scripts/first-visit-build.ts`).
+- What only the desktop app, the Android app or the showcase needs is loaded there (`src/hooks.client.ts`).
+- Gone from `/join`, on purpose: the sign for a lost connection and the line before an update (both belong to the live connection, which this page does not have), and the scenery behind some looks. The worker for the offline copy is no longer set up there either: it would fetch the whole app in the background, on the same weak line. It is set up when the app opens.
+- Going from the app to an invitation and back loads the app anew, because the sheets of both on one page would mix.
+- The form was compared with the one before in all 22 looks, before anything is typed, style by style for every element: only the scenery is gone. `check-first-visit.mjs` fails when an invitation uses a value that only a sheet of the app sets.
+
+What still weighs the most: the Svelte and SvelteKit runtime, the reader for plural forms in texts, the colours of the themes and the icons.
+
+## The small room, 1 January 2027
+
+Whoever joins on a weak signal had to wait for the whole app before the first word. Now they are in the room right away: its last thirty messages and a field to write in (`src/lib/firstRoom`). The app loads behind it and takes over.
+
+- It is a part of the invitation page and not a second Wabi: signing in, the choice of the room, the addresses and the words are the same ones. It reads and sends over plain requests; the live connection, files, reactions and everything else come with the app.
+- **The takeover is not a reload.** The app starts behind the small room, and the small one goes when the app shows the same room with the same messages, nothing is on its way and nobody has touched a key for a second and a half. Half a sentence goes along into the field of the app, the cursor too.
+- **Nothing twice, nothing lost.** Every message has a name (`client_message_id`) that stays the same, and the server knows it when it comes twice (`message_repeats.rs`). It says so beside the messages of a room (`knows_repeats`), as `init` does on the live connection, and only then is one sent again by itself. That is needed in any case: Chrome itself repeats a request when a connection it used before breaks off, and the page never hears of it (counted: sent once, three times on the line within 7 ms).
+- **Until the server has answered, a message stands in the app's own outbox** (`src/lib/firstRoom/outbox.ts`, `src/lib/wabidb`). Whoever closes the page in the middle finds it in the app, which goes on with it. What a server that does not say that word did not answer is left to the app too: it finds out whether it arrived, and says so.
+- **What somebody waits for goes first.** While they type, one file of the app comes at a time; from "Join" until the room can be read, none does, and a large one on its way begins again later; after that, two at a time.
+- If a script of the app is lost for good, only a new start brings it, and that would forget what stands in the field. So the page asks to send it or clear it first.
+- A Welcome page with something to say, rules to agree to and a room that hides everything behind a tap come first, as before, in the app. So does a room that keeps nothing: nobody could ask it whether a message arrived.
+- Below the field stands who can read along and how long it is kept, in the words of the app (`privacyState.ts`). What is still missing there until the app comes: the note that AIs may read along.
+- An encrypted message is named as one and never sent in a readable way. The room an invitation leads to is an open one.
+- Words the server did not take stay in the small room with the reason until somebody touches them, also when the app is ready. The reasons are the server's own and in English, as in the app.
+- On a good line the app is there as soon as the account is: then it opens, and nobody sees the small room.
+- Known: a message that is deleted or changed meanwhile stands there as it was until the app comes.
+- What is read or only typed is not written to the device. A room that keeps nothing never opens here, so nothing said there is written down.
+- The desktop and the Android app have all files with them and go straight to the app.
+
+One bar of signal on a phone, plain http, three runs on the made line of above. The app used to be the first place to write in, after 153 s.
+
+| | name typed in no time | with 15 s of typing (two runs) |
+|---|---|---|
+| The form is there | 24 s | 24 and 25 s |
+| The account is made | 37 s | 51 and 49 s |
+| **They can write** | 54 s | 63 and 64 s |
+| The app takes over | 157 s | 160 and 164 s |
+
+What would come next, for the time until the form: the fields for name and password in `index.html` itself, and letters and mark after the scripts instead of beside them.
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
-- `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app, an invitation and pages of their own. The app's limit went from 720 to 620 kB with its words on 2 January 2027. It fails when a text is in no part, when the app says one that only comes later, and when an `import()` of a screen does not wait for its words. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
+- `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update. It also holds the second part of the words back, and loses it, while it opens the message menu, the search and the settings.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
+- `frontend/scripts/first-room-browser-smoke.mjs`, with the other browser checks: the small room while no file of the app is there, an answer that gets lost, words the server does not take, a takeover while somebody types, one on a line that breaks, and one with a lost script. It also takes the picture of the change note.
 - A server test for the compressed files and their headers.
 
 ## What the second agent proved, and what was done
@@ -129,8 +183,33 @@ The files of the app are asked for again until they are here, those of the start
 - The start screen in `src/app.html` now asks for all files of the start until they are on the device. Then it loads the page again, and that one finds them there.
 - Before the app's code runs, the sign of it is the import that failed. After that SvelteKit reports the loss to `handleError` in `src/hooks.client.ts`, which keeps it from showing its error page.
 - Three times at most, because a mistake in a file looks the same as a lost one. Then the page says that a part of it got lost, and "Try again" loads it. The count is kept in the session storage; where a browser blocks that, the page does not load itself again, it only says so.
-- An invitation keeps its own words and its button. Screens that are opened later are as they were.
+- An invitation, the opening page and the start right after joining do the same, with their own words: the invitation is in the address, and nothing is typed yet. Screens that are opened later are as they were.
 - `first-visit-browser-smoke.mjs` loses one file of each kind, and lets one stay away.
+
+## The words of a screen come with the screen (2 January 2027)
+
+After signing in the app loaded 714 kB, and 170 of them were texts: every text of every screen, in a language file of its own. The app itself says about a quarter of them. So the build cuts each language in two.
+
+| | before | now |
+|---|---|---|
+| What the app loads after the sign-in page, packed with brotli | 714 kB | 574 kB |
+| …of that, English texts | 170.6 kB | 29.4 kB |
+| One bar of signal: from "Sign in" to the message field | 98.1 and 95.6 s | 76.8 and 80.9 s |
+| …from opening the address to the message field | 151.0 and 142.9 s | 127.1 and 134.6 s |
+| …settings, pressed the moment the message field is there | open after 24 s | open after 37 s |
+
+Two runs each on the line described above (100 kbit/s down, 50 up, 600 ms there and back, one packet in a hundred lost), a computer's width, with name and password typed in no time. The last row is the price: whoever goes straight to another screen waits for its words, then. Counted from opening the address it is the same as before (174.7 and 166.5 s, now 164.7 and 171.9 s), and a quarter of a minute later the words are there.
+
+- `appMessages()` in `scripts/first-visit-build.ts` reads which texts the finished files of the app name (`scripts/text-keys.mjs`). Those are `src/lib/i18n/app/<language>.ts`, all others `src/lib/i18n/later/<language>.ts`. Nobody keeps a list: a new text in the app lands in the first part by itself.
+- Every `import()` of a file that says a text of the second part waits for that part too. So a screen opens with its words or not yet, never with the names of texts. That is 96 of 404 such imports; the others wait for nothing.
+- Nothing that opens in the first seconds needs the second part, on a wide screen and on a phone. It is fetched five seconds after the app has connected, so that the messages come first; a screen that is opened sooner asks for it at once. The offline copy takes it right after the files of the app.
+- Whoever waits for such a screen longer than 0.4 seconds sees a thin line run along the top edge until it is here. Before, most dialogs gave no sign, and the one for the settings stood below the screen.
+- When the second part of another language gets lost, English stands in for it, as it does for a whole language, and the next screen asks again.
+- When English gets lost too, the same notice comes as for any other lost file. It is asked for again for some minutes, sooner when the connection is back, and the screen that waits for it then opens by itself.
+- The Admin area takes the place of everything else, so while it is on its way there is a button that leads back.
+- Changing the language fetches both parts of the new one. When they do not arrive, the language on the screen stays.
+- The texts for the sign-in page, for an invitation and for the opening page are in neither part: they come with those pages (`src/lib/i18n/door/sections.ts`).
+- A text whose name is put together from a variable alone (`$_(name)`) is found where the names stand written out. A name that comes from the server cannot be found: write such names out in the file that shows them.
 
 ## Chosen without asking
 

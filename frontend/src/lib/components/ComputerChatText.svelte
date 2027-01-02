@@ -7,9 +7,10 @@
 	import { tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { limitName } from '$lib/aiLimits';
-	import { onTheWay, REASONS, type ChatMessage, type WrittenWords } from '$lib/computerChats';
+	import { answered, onTheWay, REASONS, type ChatMessage, type WrittenWords } from '$lib/computerChats';
 	import { askEarlier, computerData, computerDrafts, computerPutAway, computerSaid, giveAgain, openComputerChat, putAway, writeToComputer } from '$lib/computerChatsLive';
 	import { layoutStore } from '$lib/layoutStore';
+	import ComputerChatAsks from './ComputerChatAsks.svelte';
 	import Icon from './ui/Icon.svelte';
 
 	let { chatKey }: { chatKey: string } = $props();
@@ -29,6 +30,7 @@
 		const start = text?.messages[0]?.position;
 		void text?.question;
 		void words.length;
+		void text?.growing;
 		untrack(() => {
 			const older = first !== undefined && start !== undefined && start < first;
 			first = start;
@@ -43,7 +45,8 @@
 	const asks = (words: string) => words === '?permission' || words === '?elsewhere' ? $_(`computer_chats.asks_${words.slice(1)}`) : words;
 	/** On a phone the chat has a step of its own in the history. The button takes that step back too. */
 	const back = () => { if ($layoutStore.isMobile && history.state?.wabiMobileSurface === 'computer-chat') history.back(); else openComputerChat(null); };
-	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : limitName(chat?.by ?? '') || 'AI';
+	const ai = $derived(limitName(chat?.by ?? '') || 'AI');
+	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : ai;
 	const mine = (message: ChatMessage) => text?.mine.includes(message.position) === true;
 	const became = ({ stage, why }: WrittenWords) => stage !== 'refused' ? $_(`computer_chats.words_${stage}`)
 		: why && !REASONS.includes(why) ? $_('computer_chats.why_other', { values: { text: why } }) : $_(`computer_chats.why_${why ?? 'away'}`);
@@ -81,7 +84,7 @@
 		</div>
 		{#if chat}
 			<div class="about">
-				<span class="doing">{$_(`computer_chats.doing_${chat.doing}`)} · {chat.project}{chat.machine ? ` · ${$_('computer_chats.on_machine', { values: { name: chat.machine } })}` : ''} · {chat.model}</span>
+				<span class="doing">{$_(`computer_chats.doing_${text?.growing?.doing ? 'working' : chat.doing}`)} · {chat.project}{chat.machine ? ` · ${$_('computer_chats.on_machine', { values: { name: chat.machine } })}` : ''} · {chat.model}</span>
 				<a class="w-btn w-btn--sm" href={chat.link} target="_blank" rel="noopener noreferrer">{$_('computer_chats.open_t3')}<Icon name="externalLink" size={14} /></a>
 			</div>
 		{/if}
@@ -107,8 +110,16 @@
 						{#if message.cut}<p class="note">{$_('computer_chats.cut')}</p>{/if}
 					</article>
 				{:else}
-					<p class="note">{$_('computer_chats.no_words')}</p>
+					{#if !text.growing}<p class="note">{$_('computer_chats.no_words')}</p>{/if}
 				{/each}
+				<!-- Not read out while it grows: the whole message is. -->
+				{#if text.growing?.text}
+					<article data-who="ai" data-growing>
+						<p class="who"><b>{ai}</b></p>
+						<p class="words">{text.growing.text}</p>
+					</article>
+				{/if}
+				{#if text.growing?.doing && $computerData.state === 'connected'}<p class="note now"><span aria-hidden="true"></span>{$_(`computer_chats.now_${text.growing.doing}`)}</p>{/if}
 				{#each words as one (one.own)}
 					<article data-who="person" data-words={one.stage}>
 						<p class="who"><b>{$_('computer_chats.you_here')}</b> <time>{at(one.atMillis)}</time></p>
@@ -116,17 +127,21 @@
 						<p class="note" class:bad={['lost', 'refused', 'unsure'].includes(one.stage)} role="status">{became(one)}</p>
 						{#if ['lost', 'refused', 'unsure'].includes(one.stage)}
 							<p class="ways">
-								{#if one.stage !== 'refused' || text.may}<button type="button" class="w-btn w-btn--sm" onclick={() => again(one)}>{$_(one.stage === 'lost' ? 'computer_chats.again' : 'computer_chats.back_to_box')}</button>{/if}
+								{#if one.stage === 'lost' || (!one.form && (one.stage !== 'refused' || text?.may))}<button type="button" class="w-btn w-btn--sm" onclick={() => again(one)}>{$_(one.stage === 'lost' ? 'computer_chats.again' : 'computer_chats.back_to_box')}</button>{/if}
 								<button type="button" class="w-btn w-btn--sm" onclick={() => putAway(chatKey, one, false)}>{$_('computer_chats.put_away')}</button>
 							</p>
 						{/if}
 					</article>
 				{/each}
 				{#if text.question}
-					<div class="asks" role="note">
+					<div class="asks" role="group" aria-label={$_('computer_chats.asks')}>
 						<p class="who"><b>{$_('computer_chats.asks')}</b></p>
-						<p class="words">{asks(text.question)}</p>
-						<p class="note">{$_('computer_chats.answer_t3')}</p>
+						{#if text.form && text.may && $computerData.state === 'connected' && !answered(text.form, words)}
+							{#key text.form.id}<ComputerChatAsks {chatKey} form={text.form} sent={() => { atEnd = true; scroller?.focus(); }} />{/key}
+						{:else}
+							<p class="words">{asks(text.question)}</p>
+							{#if !text.form || !answered(text.form, words)}<p class="note">{$_('computer_chats.answer_t3')}</p>{/if}
+						{/if}
 					</div>
 				{/if}
 			{/if}
@@ -166,6 +181,10 @@
 	time { color: var(--w-mute); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
 	.words { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 	.note { color: var(--w-mute); font: var(--w-t-small); }
+	.now { display: flex; align-items: center; gap: 8px; }
+	.now span { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--w-accent); animation: now 1.4s ease-in-out infinite; }
+	@keyframes now { 50% { opacity: 0.25; } }
+	@media (prefers-reduced-motion: reduce) { .now span { animation: none; } }
 	.earlier { justify-self: start; }
 	.asks { padding: 14px 16px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md); }
 	.asks .note { margin-top: 8px; }

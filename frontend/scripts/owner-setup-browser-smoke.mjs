@@ -1,4 +1,4 @@
-// A new server from nothing: the first account, then the owner's first-time set-up through every part,
+// A server that was never set up: its owner goes through every part of the first-time set-up in Admin,
 // with the keyboard alone, a wrong password, a reload in the middle, a second device, an admin, every
 // language at desktop and phone width, and closing it when the server cannot note that. It starts empty
 // servers of its own with made-up accounts. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
@@ -31,7 +31,7 @@ const register = async (username, origin) => {
 	assert.equal(status, 200, `register ${username}`);
 	return { id: body.user.id, name: body.user.username, token: body.accessToken };
 };
-const policies = async () => JSON.parse(await readFile(join(server.data, 'admin_policies.json'), 'utf8'));
+const policies = async () => JSON.parse(await readFile(join(server.data, 'admin_policies.json'), 'utf8').catch(() => '{}'));
 
 try {
 	process.env.VITE_SOCKET_URL = server.origin;
@@ -78,17 +78,10 @@ try {
 	const button = (page, name) => setup(page).getByRole('button', { name, exact: true });
 	const focused = (page) => page.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 60) ?? '');
 
-	// ---- From nothing: the first account, made on the sign-in screen -------------------------------
-	const page = await newPage();
-	await page.goto(address, { waitUntil: 'networkidle' });
-	const fields = page.locator('.wizard input[type=password]');
-	await fields.first().waitFor({ timeout: 60_000 });
-	await page.locator('.wizard input[autocomplete=name]').fill('first_owner');
-	await fields.nth(0).fill(PASSWORD);
-	await fields.nth(1).fill(PASSWORD);
-	await page.locator('.wizard button[type=submit]').click();
-	await page.locator('.join-policy-options').waitFor();
-	await page.locator('.login-submit').click();
+	// ---- An owner whose server never went through its first pages (first-steps-browser-smoke.mjs) ----
+	const first = await register('first_owner');
+	const page = await signedIn(first);
+	await page.goto(address);
 	// It never opens by itself: the owner lands in the first room, and Admin offers it.
 	await waitForAppShell(page, { timeout: 90_000 });
 	await page.locator('.composer__input').waitFor();
@@ -208,7 +201,8 @@ try {
 	await status(page, 'bots', 'saved');
 	assert.deepEqual(await aiSpaces(), ['human', false]);
 	assert.equal(await focused(page), '6 of 8: Rules for members');
-	await panel(page).locator('textarea').fill('Be kind to each other.');
+	await button(page, 'Write a rule').click();
+	await panel(page).locator('input.name').fill('Be kind to each other.');
 	await status(page, 'rules', 'not saved yet');
 	await button(page, 'Next part').click();
 	assert.equal(await panel(page).getByText('Admins can act on other admins').count(), 0, 'that rule is in the Admins part only');
@@ -220,8 +214,8 @@ try {
 	assert.equal(await focused(page), 'Go back');
 	await picture(page, 'desktop-4-unsaved-question');
 	await button(page, 'Go back').click();
-	assert.equal(await panel(page).locator('textarea').inputValue(), 'Be kind to each other.', 'a draft stays while other parts are open');
-	await button(page, 'Publish rules').click();
+	assert.equal(await panel(page).locator('input.name').inputValue(), 'Be kind to each other.', 'a draft stays while other parts are open');
+	await button(page, 'Save rules').click();
 	await status(page, 'rules', 'saved');
 	await tab(page, 'roles').click();
 	await button(page, 'Save roles').click();
@@ -422,19 +416,6 @@ try {
 	await downloads.locator('input[type=password]').fill(PASSWORD);
 	await older.evaluate(async (origin) => (await import('/src/lib/serverUrl.ts')).setConfiguredServerUrl(origin, false), other.origin);
 	await downloads.locator('input[type=password]').waitFor({ state: 'detached' });
-
-	// ---- "Plan them first": no rooms, and the plan for them comes next, as the sign-in page said --------
-	const planner = await signedIn(elsewhere, undefined, other.origin);
-	await planner.addInitScript((origin) => {
-		sessionStorage.setItem('wabi.serverUrlSession', origin);
-		if (!sessionStorage.getItem('planned-once')) { sessionStorage.setItem('planned-once', '1'); sessionStorage.setItem('wabi.planRooms', origin); }
-	}, other.origin);
-	await planner.goto(address, { waitUntil: 'domcontentloaded' });
-	await setup(planner).getByRole('tab').first().waitFor({ timeout: 60_000 });
-	await planner.reload({ waitUntil: 'domcontentloaded' });
-	await planner.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
-	await planner.waitForTimeout(2000);
-	assert.equal(await setup(planner).count(), 0, 'it comes once');
 
 	// ---- The phone's Back leaves the set-up without deciding anything: Admin still offers it -------------
 	const pocket = await signedIn(elsewhere, { width: 390, height: 844 }, other.origin);

@@ -43,7 +43,7 @@ cargo build --locked --release -p wabi-server
 
 The server keeps running in that terminal and **prints nothing there**. Its log goes to `./logs/wabi-server.log.<date>` (set `WABI_LOG_DIR` to move it). Stop it with Ctrl+C. Run the checks below from a second terminal. Keeping it running after you log out (a systemd unit or similar) is not covered here yet.
 
-Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**: the root key is not recoverable, and losing it loses the data. Never add or change `WABIDB_ROOT_KEY` on a server that already has data: see [the wrong root key](BACKUP_AND_RECOVERY.md#the-wrong-root-key).
+Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**, the root key with it: your members' apps know the server by it. Never add or change `WABIDB_ROOT_KEY` on a server that already has data: see [the wrong root key](BACKUP_AND_RECOVERY.md#the-wrong-root-key).
 
 **Check:**
 ```bash
@@ -53,7 +53,7 @@ curl -s http://127.0.0.1:3000/ | grep -qi '<!doctype html' && echo "frontend OK"
 
 `/readyz` should answer `{"engine":"ready","status":"ok"}`. If the second check prints `frontend MISSING`, rebuild the frontend with `STATIC_BUILD=1` and then rebuild the binary (the embed is compile-time). Checking only the status code of `/` is not enough: without a frontend build the server still answers `200` with an empty page.
 
-**Create the owner:** open `http://localhost:3000` (or `http://<this machine's address>:3000` from another computer on your network) in a browser. The first account created becomes the server owner; the setup screens then ask for starter rooms and whether anyone may register (**Open**) or nobody (**Closed**). See [Inviting someone](#inviting-someone) for what that choice means.
+**Create the owner:** open `http://localhost:3000` (or `http://<this machine's address>:3000` from another computer on your network) in a browser. Nine short pages ask who you are, what the place is called, which channels it starts with, who gets in, how long messages stay and which rules there are. Nothing is made before the last press, and the account it makes owns the server. See [Inviting someone](#inviting-someone) for what that choice means.
 
 **Public HTTPS:** point your own Caddy at `127.0.0.1:3000`, with `Caddyfile.example` as the start (change its port 3001 to 3000), start Wabi with `--host 127.0.0.1` so that nobody can go around Caddy, and set `WABI_TRUSTED_PROXIES=127.0.0.1/32`. With Docker, use `Caddyfile.proxy` and `docker-compose.proxy.yml` instead: [FRESH_INSTALL.md](FRESH_INSTALL.md#public-https). A Cloudflare tunnel is optional and the last choice.
 
@@ -93,10 +93,10 @@ docker run --rm -p 3001:3000 \
 
 What exists today, plainly:
 
-- **The default is open registration.** With no admission policy saved (or **Open** chosen on the setup screen), anyone who can reach the server's address can create an account without an invitation. Send them the address; they choose **Create account**.
-- **Guests (joining without a password).** Since December 2026 (in `main` since 22 December 2026) guests are refused until the owner switches them on in Settings › Admin › Who can join, including on a server that never saved that setting; a server that already saved "allow guests" keeps it. The first-run setup screen's "Allow guest access" box starts unticked. Closing guest access signs out guests already inside, so a server that never saved the setting signs out its guests at its first start after the update. In `main` since 24 December 2026 (built 23 December 2026): an admin can no longer switch guests on, only off, unless the owner turns on "Admins can turn guest access on" in the same place (off by default). In versions before that an admin can do both. **After that update** an admin who switches guests off cannot switch them back on without the owner.
+- **The default is open registration.** With no admission policy saved (a server whose first account was made over the API), or with **Anyone who finds it** chosen in the set-up, anyone who can reach the server's address can create an account without an invitation. Send them the address; they choose **Create account**.
+- **Guests (joining without a password).** Since December 2026 (in `main` since 22 December 2026) guests are refused until the owner switches them on in Settings › Admin › Who can join, including on a server that never saved that setting; a server that already saved "allow guests" keeps it. In the set-up the switch for guests only shows with **Anyone who finds it**, and it starts off. Closing guest access signs out guests already inside, so a server that never saved the setting signs out its guests at its first start after the update. In `main` since 24 December 2026 (built 23 December 2026): an admin can no longer switch guests on, only off, unless the owner turns on "Admins can turn guest access on" in the same place (off by default). In versions before that an admin can do both. **After that update** an admin who switches guests off cannot switch them back on without the owner.
 - **Invitation links** come from the desktop app's hosting screen (`/host`, Tauri builds). While **Who can join** is set to **Invite only**, the owner also makes them in any browser: Settings › Admin › Who can join, except on `localhost`, which nobody else can open.
-- **Invite-only admission** (`auth_policy` mode `invite`) is not offered on the browser setup screen. **Closed** refuses every registration, invitations included.
+- **Invite-only admission** (`auth_policy` mode `invite`) is what the set-up starts with: **People I invite**. **Nobody new for now** refuses every registration, invitations included.
 - **An invitation link only opens over HTTPS**, or over plain HTTP on `localhost` or a private LAN address (`10.x`, `172.16–31.x`, `192.168.x`). A friend on the internet therefore needs the server behind HTTPS (see *Public HTTPS* above and [NETWORKING.md](../NETWORKING.md)).
 
 To make a one-use invitation without the desktop app, from a terminal on the server (the password ends up in your shell history; clear it afterwards):
@@ -195,7 +195,7 @@ Also standard: run behind HTTPS (`Caddyfile.proxy` with `docker-compose.proxy.ym
 
 6. **Some proxies and tunnels drop WebSocket upgrades.** Caddy passes them on. If your app disconnects immediately behind another one, look for its WebSocket setting first, or set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
 
-7. **Back up the data dir — it holds the root key.** `data/wabi-server/wabidb/root_key` (auto-generated on first boot) encrypts the engine's stream keys. Losing it loses the data; it is not derivable from anywhere else. The whole `data/` directory is the backup unit.
+7. **Back up the data dir — it holds the database and the root key.** `data/wabi-server/wabidb/root_key` (made at the first start) is what your members' apps know the server by, and it cannot be made again ([what happens without it](BACKUP_AND_RECOVERY.md#the-wrong-root-key)). The whole `data/` directory is the backup unit.
 
 8. **Stale scripts in this repo are removed.** `scripts/setup.sh` and `docker-compose.bun.yml` are gone. The canonical paths are `docker-compose.yml` + optional `.env` (Docker) or bare cargo.
 

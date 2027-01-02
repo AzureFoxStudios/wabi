@@ -43,6 +43,8 @@
   import { leaveRow } from '$lib/dm/leaveConversation';
   import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
+  import { openDeviceList } from '$lib/e2eePlaces';
+  import { E2eeElsewhereError } from '$lib/e2eeSendFailure';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
   import Menu from '$lib/components/ui/Menu.svelte';
@@ -73,7 +75,7 @@
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, keyIsNewHere, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
   import { canKeepKeys } from '$lib/canKeepKeys';
   import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
@@ -271,8 +273,14 @@
   // A device that was refused a key: what needs one stays shut here and says why, everything else is open.
   // It cannot turn encryption on either, so it is not asked what that does to an AI.
   $: noKey = whyNoKeyHere($e2eeStatusRevision);
+  // Its key came after a refusal: what was known about this chat is from before it, so the message box waits for the next answer.
+  $: keyIsNew = Boolean(channelId) && keyIsNewHere(channelId, $e2eeStatusRevision);
+  // It got one after all, because another device was removed: this conversation looks again at once.
+  let wasRefused = false;
+  $: if (noKey) wasRefused = true;
+  else if (wasRefused) { wasRefused = false; looks.again(); if (channelId) void loadE2eeStatus(channelId); }
   $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-  $: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
+  $: sendGate = $_ && ((noKey || keyIsNew) && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -301,10 +309,10 @@
   $: canEncrypt = Boolean(e2eeStatus && !noKey && canKeepKeys() && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
   $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 
-  /** Plain words on screen; the raw cause goes to the log only. */
-  function failed(action: DmEncryptionAction, error: unknown): DmActionError {
+  /** Plain words on screen; the raw cause goes to the log only. Null: somebody else is signed in since, and nobody is told. */
+  function failed(action: DmEncryptionAction, error: unknown): DmActionError | null {
     if (error) console.warn(`[DM] ${action} failed:`, error);
-    return dmEncryptionError(action, error);
+    return error instanceof E2eeElsewhereError ? null : dmEncryptionError(action, error);
   }
 
   function runGateAction(id: DmSendGateActionId): void {
@@ -464,7 +472,7 @@
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && worthAnotherLook(e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(keyIsNew ? null : e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);
@@ -879,6 +887,7 @@
         <p class="w-notice__title">{checkFailed ? checkFailed.title : sendGate.title}</p>
         <p class="w-notice__text">{#if checkFailed}{checkFailed.text}{:else}{sendGate.text}{#if sendGate.detail}{' '}<span class="dm-gate-detail">{sendGate.detail}</span>{/if}{/if}</p>
         <div class="w-notice__actions">
+          {#if checkFailed?.devicesFull}<button type="button" class="w-btn w-btn--sm w-btn--primary" on:click={openDeviceList}>{$_('device_keys.full_button')}</button>{/if}
           {#each gateActions as action (action.id)}
             <button
               type="button"

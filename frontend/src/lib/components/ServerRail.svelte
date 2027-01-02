@@ -83,7 +83,7 @@
 			(item): item is Extract<SavedServerRailItem, { kind: 'folder' }> => item.kind === 'folder' && item.folder.id === openFolderId
 		)?.folder ?? null;
 	$: folderItems = (openFolder?.members ?? []).map((server): MenuEntry => {
-		const unread = getServerUnreadCount(server.url);
+		const unread = getServerUnreadCount(server.url, $followUnreadCountsByServer);
 		return {
 			id: server.url,
 			label: server.effectiveName,
@@ -99,8 +99,8 @@
 		return name ? name.charAt(0).toUpperCase() : '?';
 	}
 
-	function canRenderServerImage(url: string | null | undefined): boolean {
-		return Boolean(url && !brokenImageUrls.has(url));
+	function canRenderServerImage(url: string | null | undefined, failedUrls: ReadonlySet<string> = brokenImageUrls): boolean {
+		return Boolean(url && !failedUrls.has(url));
 	}
 
 	function markImageBroken(url: string | null | undefined): void {
@@ -114,12 +114,12 @@
 		return folder.members.slice(0, 4);
 	}
 
-	function getServerUnreadCount(serverUrl: string): number {
-		return $followUnreadCountsByServer[serverUrl] || 0;
+	function getServerUnreadCount(serverUrl: string, counts: Record<string, number> = $followUnreadCountsByServer): number {
+		return counts[serverUrl] || 0;
 	}
 
-	function getFolderUnreadCount(folder: SavedServerFolderView): number {
-		return folder.members.reduce((sum, server) => sum + getServerUnreadCount(server.url), 0);
+	function getFolderUnreadCount(folder: SavedServerFolderView, counts: Record<string, number> = $followUnreadCountsByServer): number {
+		return folder.members.reduce((sum, server) => sum + getServerUnreadCount(server.url, counts), 0);
 	}
 
 	/** The tile's name for tooltips and assistive tech: "Common Ground, current server, 3 unread". */
@@ -244,7 +244,7 @@
 </script>
 
 {#snippet mark(server: SavedServerView, cell: boolean)}
-	{#if canRenderServerImage(server.effectiveIconUrl)}
+	{#if canRenderServerImage(server.effectiveIconUrl, brokenImageUrls)}
 		<img
 			src={server.effectiveIconUrl}
 			alt=""
@@ -263,7 +263,7 @@
 			{@const folder = item.kind === 'folder' ? item.folder : null}
 			{@const name = item.kind === 'folder' ? item.folder.effectiveName : item.server.effectiveName}
 			{@const active = !$discordOpen && (item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive)}
-			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder) : getServerUnreadCount(item.server.url)}
+			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder, $followUnreadCountsByServer) : getServerUnreadCount(item.server.url, $followUnreadCountsByServer)}
 			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread)}
 			<Tooltip text={label} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
 				<button

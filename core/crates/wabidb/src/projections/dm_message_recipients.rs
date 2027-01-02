@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ impl DmMessageRecipientsProjection {
     /// Look up a single DM recipient record.
     pub fn get_recipient(state: &ProjectionState, dm_id: &str, message_id: &str, user_id: u64) -> Result<Option<DmRecipientRecord>> {
         let key = encode_key(dm_id, message_id, user_id);
-        match state.get("dm_message_recipients", &key) {
+        match state.get("dm_message_recipients", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -67,11 +67,9 @@ impl DmMessageRecipientsProjection {
         prefix.extend_from_slice(&(message_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(message_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("dm_message_recipients", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("dm_message_recipients", &prefix, |key, value| {
+            results.extend(readable("dm_message_recipients", key, decode_record(value)));
+        })?;
         Ok(results)
     }
 }
@@ -87,7 +85,7 @@ impl Projection for DmMessageRecipientsProjection {
         let record: DmRecipientRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.dm_id, &record.message_id, record.recipient_user_id);
         let value = encode_record(&record);
-        state.insert("dm_message_recipients", key, value, event.commit_seq);
+        state.insert("dm_message_recipients", key, value)?;
         Ok(())
     }
 }
@@ -119,7 +117,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01", 200);
-        let stored = state.get("dm_message_recipients", &key).unwrap();
+        let stored = state.get("dm_message_recipients", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.recipient_user_id, 200);
     }
@@ -147,7 +145,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01", 200);
-        let stored = state.get("dm_message_recipients", &key).unwrap();
+        let stored = state.get("dm_message_recipients", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.delivered_at_micros, Some(5_000_000));
         assert_eq!(decoded.read_at_micros, None);

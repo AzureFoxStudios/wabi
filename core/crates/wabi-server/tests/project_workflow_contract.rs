@@ -142,6 +142,43 @@ async fn a_page_that_has_the_cards_already_gets_only_those_that_changed() {
 }
 
 #[tokio::test]
+async fn a_board_can_ask_for_finished_cards_without_their_texts_and_nothing_gets_lost_that_way() {
+    let w = world().await;
+    let hana = w.person(w.hana);
+    let steps = json!([{"id": "a", "title": "Spade", "done": true}, {"id": "b", "title": "Rake", "done": false}]);
+    let texts = json!({"description": format!("Dig  it\nover. {}", "ä".repeat(200)), "notes": "Mind the roots", "checklist": steps});
+    let dig = card(&w, &hana, "Dig", texts.clone()).await;
+    let plant = card(&w, &hana, "Plant", texts.clone()).await;
+    let bare = card(&w, &hana, "Bare", json!({"status": "scrapped"})).await;
+    assert_eq!(change(&w, &hana, &dig, json!({"status": "done"})).await.0, 200);
+
+    let list = |query: &'static str| {
+        let (w, hana) = (&w, &hana);
+        async move { w.call(Method::GET, &format!("/projects/{}/tasks{query}", w.project), hana, Value::Null).await.1["tasks"].as_array().unwrap().clone() }
+    };
+    let (whole, light) = (list("").await, list("?texts=open").await);
+    assert_eq!(whole.len(), 3);
+    for (card, light) in whole.iter().zip(&light) {
+        let mut card = card.clone();
+        assert!(card.get("short").is_none() && card.get("notes").is_some(), "without the question everybody gets all of it: {card}");
+        if card["taskId"] != plant.as_str() {
+            for text in ["description", "notes", "checklist"] { card.as_object_mut().unwrap().remove(text); }
+            let start = format!("Dig it over. {}", "ä".repeat(67));
+            card["short"] = if card["taskId"] == bare.as_str() { json!({"start": "", "steps": 0, "ticked": 0}) } else { json!({"start": start, "steps": 2, "ticked": 1}) };
+        }
+        assert_eq!(&card, light);
+    }
+
+    // Moved by somebody who has no more than that, and claimed after it: the texts are all still there.
+    assert_eq!(change(&w, &hana, &dig, json!({"status": "todo"})).await.0, 200);
+    assert_eq!(claim(&w, &hana, &dig).await.0, 200);
+    let now = read(&w, &hana, &dig).await;
+    assert_eq!((&now["description"], &now["notes"], &now["checklist"]), (&texts["description"], &texts["notes"], &texts["checklist"]));
+    // Who says that it is empty now means it.
+    assert_eq!(change(&w, &hana, &dig, json!({"description": ""})).await.1["description"], "");
+}
+
+#[tokio::test]
 async fn an_ai_suggests_and_only_a_person_agrees() {
     let w = world().await;
     let bot = w.bot("ai", &[&w.project]).await;

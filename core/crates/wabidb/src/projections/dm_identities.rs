@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +44,7 @@ pub fn decode_record(buf: &[u8]) -> Result<DmIdentityRecord> {
 
 /// Payload of `dm_onetime_prekey_consumed`: remove one one-time prekey from a
 /// device's bundle. Nothing in the workspace writes this event today, but the
-/// projection replays any that a data directory holds. Never change its fields.
+/// import reads those of older logs. Never change its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConsumedPayload {
     pub user_id: u64,
@@ -77,7 +77,7 @@ impl DmIdentitiesProjection {
     /// Look up a single device identity for a user.
     pub fn get_identity(state: &ProjectionState, user_id: u64, device_id: &str) -> Result<Option<DmIdentityRecord>> {
         let key = encode_key(user_id, device_id);
-        match state.get("dm_identities", &key) {
+        match state.get("dm_identities", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -87,18 +87,16 @@ impl DmIdentitiesProjection {
     pub fn list_identities(state: &ProjectionState, user_id: u64) -> Result<Vec<DmIdentityRecord>> {
         let prefix = user_id.to_be_bytes().to_vec();
         let mut results = Vec::new();
-        state.prefix_scan("dm_identities", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("dm_identities", &prefix, |key, value| {
+            results.extend(readable("dm_identities", key, decode_record(value)));
+        })?;
         Ok(results)
     }
 
     /// Pop a one-time prekey from a device's bundle, returning it if available.
     pub fn take_onetime_prekey(state: &ProjectionState, user_id: u64, device_id: &str) -> Result<Option<String>> {
         let key = encode_key(user_id, device_id);
-        match state.get("dm_identities", &key) {
+        match state.get("dm_identities", &key)? {
             None => Ok(None),
             Some(bytes) => {
                 let mut record = decode_record(&bytes)?;
@@ -107,7 +105,7 @@ impl DmIdentitiesProjection {
                 }
                 let prekey = record.one_time_prekeys.remove(0);
                 let value = encode_record(&record);
-                state.insert("dm_identities", key, value, 0);
+                state.insert("dm_identities", key, value)?;
                 Ok(Some(prekey))
             }
         }
@@ -116,7 +114,7 @@ impl DmIdentitiesProjection {
     /// Remove a specific one-time prekey from a device's bundle.
     pub fn remove_onetime_prekey(state: &ProjectionState, user_id: u64, device_id: &str, prekey: &str) -> Result<bool> {
         let key = encode_key(user_id, device_id);
-        match state.get("dm_identities", &key) {
+        match state.get("dm_identities", &key)? {
             None => Ok(false),
             Some(bytes) => {
                 let mut record = decode_record(&bytes)?;
@@ -125,7 +123,7 @@ impl DmIdentitiesProjection {
                 let removed = record.one_time_prekeys.len() < len_before;
                 if removed {
                     let value = encode_record(&record);
-                    state.insert("dm_identities", key, value, 0);
+                    state.insert("dm_identities", key, value)?;
                 }
                 Ok(removed)
             }
@@ -153,7 +151,7 @@ impl Projection for DmIdentitiesProjection {
                 let record: DmIdentityRecord = decode_record(&event.payload)?;
                 let key = encode_key(record.user_id, &record.device_id);
                 let value = encode_record(&record);
-                state.insert("dm_identities", key, value, event.commit_seq);
+                state.insert("dm_identities", key, value)?;
                 Ok(())
             }
             "dm_onetime_prekey_consumed" => {

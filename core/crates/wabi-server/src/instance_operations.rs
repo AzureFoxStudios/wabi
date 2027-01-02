@@ -231,7 +231,7 @@ pub async fn live_body_steps_aside(
 
 /// Own an admitted callback to completion even if its dispatcher disappears.
 /// Otherwise a cancelled handler could drop admission while its submitted
-/// sequencer command continues committing without a checkpoint participant.
+/// change is still being saved, and a checkpoint would not know of it.
 pub async fn scoped<F>(operations: InstanceOperations, future: F) -> F::Output
 where
     F: Future + Send + 'static,

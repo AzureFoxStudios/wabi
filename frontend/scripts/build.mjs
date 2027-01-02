@@ -72,19 +72,19 @@ if (env.STATIC_BUILD) {
 	for (const part of ['door', 'join', 'opening']) visit[part] = visit[part].filter((file) => !named.includes(file));
 	// For the lines that show how much is still missing.
 	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), opening: await bytes([...named, ...visit.opening]), app: await bytes(visit.app) };
-	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
+	for (const words of Object.values(visit.languages)) { words.size = await bytes(words.app); words.doorSize = await bytes(words.door); }
+	// How big each file is that may have to make room for something more urgent.
+	visit.bytes = Object.fromEntries(await Promise.all([...new Set([...visit.door, ...visit.app, ...Object.values(visit.languages).flatMap((words) => [...words.door, ...words.app, ...words.later])])].map(async (file) => [file, await bytes([file])])));
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
-	// The start screen shows before the app's stylesheets are here (the script in src/app.html).
-	const sheet = /<link href="(\/_app\/immutable\/[^"]+\.css)" rel="stylesheet">/g;
-	if (!sheet.test(page)) throw new Error('[build] index.html names its stylesheets in another way now: they would keep the start screen empty');
-	await writeFile(pagePath, page
-		.replace(sheet, '<link href="$1" rel="preload" as="style"><link href="$1" rel="stylesheet" media="print" data-wabi-look>')
-		.replace(visitMarker, () => JSON.stringify(visit)));
+	// The script in src/app.html brings each page its stylesheets, so that the start screen shows before they are here.
+	if (/rel="stylesheet"/.test(page)) throw new Error('[build] index.html names a stylesheet itself now: it would keep the start screen empty. Import it in a layout below src/routes/ instead of the outermost one.');
+	for (const [name, styles] of Object.entries(visit.styles)) if (!styles.length) throw new Error(`[build] The first visit has no stylesheets for: ${name}`);
+	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
 	await rm(visitPath);
 
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
 	// Every browser with a service worker reads woff2, so the older font formats stay out of the copy.
-	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
+	const first = [...visit.door, ...visit.app, ...visit.languages.en.app, ...visit.languages.en.later];
 	// The 3D engine, the pictures of the looks and those in What's new stay out as well: they are stored
 	// when somebody uses them.
 	const onDemand = new Set([...changePictures(files), ...openingPictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);

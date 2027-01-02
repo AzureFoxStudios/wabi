@@ -7,15 +7,16 @@ use wabidb::domain::ChannelKind;
 
 pub(super) const TOOLS: &str = include_str!("../../assets/ai_connect/gallery-tools.json");
 
-/// The endings the Gallery page shows as something: the lists of `galleryFilter.ts`, which a test
-/// compares. Anything else would be a card that opens nothing.
-const SHOWN: [&str; 24] = [
+/// The endings the Gallery page shows as something: the lists of `galleryFilter.ts` and
+/// `shaders/shaderFile.ts`, which a test compares. Anything else would be a card that opens nothing.
+const SHOWN: [&str; 29] = [
     "avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
     "avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm",
     "pdf", "md", "txt",
     "glb", "gltf", "obj", "stl",
+    "glsl", "frag", "fs", "gdshader", "tres",
 ];
-const NOT_SHOWN: &str = "A Gallery shows pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text files. Send this one with a chat message instead, in its files";
+const NOT_SHOWN: &str = "A Gallery shows pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, tres, glsl, frag, fs), PDF, Markdown and text files. Send this one with a chat message instead, in its files";
 
 pub(super) fn handles(name: &str) -> bool {
     matches!(name, "list_gallery" | "publish_gallery_file")
@@ -97,9 +98,12 @@ mod tests {
 
     #[test]
     fn a_gallery_takes_from_an_ai_what_its_page_shows() {
-        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../frontend/src/lib/galleryFilter.ts");
+        // Written out in full: a check of ours looks for these paths, so that a change there starts this test.
+        let page = ["../../../frontend/src/lib/galleryFilter.ts", "../../../frontend/src/lib/shaders/shaderFile.ts"]
+            .map(|file| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)));
         // A container build copies only the server's own folders.
-        let Ok(page) = std::fs::read_to_string(page) else { return };
+        let [Ok(page), Ok(shaders)] = page else { return };
+        let page = page + &shaders;
         let mut shown: Vec<&str> = page.split("new Set([").skip(1)
             .flat_map(|list| list.split("])").next().unwrap().split(',').map(|one| one.trim().trim_matches('\'')))
             .collect();
@@ -108,7 +112,7 @@ mod tests {
         ours.sort_unstable();
         assert_eq!(ours, shown);
         // The page believes the media type before the ending.
-        for name in ["a.pdf", "a.md", "a.txt", "a.glb", "a.gltf", "a.obj", "A.STL"] {
+        for name in ["a.pdf", "a.md", "a.txt", "a.glb", "a.gltf", "a.obj", "A.STL", "a.gdshader", "a.tres", "a.glsl", "a.frag", "a.fs"] {
             let mime = ai_files::mime_of(name);
             assert!(is_shown(name) && !mime.starts_with("image/") && !mime.starts_with("video/"), "{name}: {mime}");
         }

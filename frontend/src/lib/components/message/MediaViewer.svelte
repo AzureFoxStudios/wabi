@@ -19,16 +19,18 @@
 		actions?: Snippet;
 		/** A column beside the thing itself: who made it, what people said about it. */
 		aside?: Snippet;
+		/** On a phone the thing gets most of the height: it has controls of its own under it. */
+		tall?: boolean;
 		children: Snippet;
 	}
-	let { name, facts = [], onclose, actions, aside, children }: Props = $props();
+	let { name, facts = [], onclose, actions, aside, tall = false, children }: Props = $props();
 
 	/** Only a press that starts and ends on the ground closes: a drag that ends there does not. */
 	let pressedGround = false;
 </script>
 
-<div class="viewer" class:viewer--aside={aside} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
-	<header class="viewer__bar">
+<div class="viewer" class:viewer--aside={aside} class:viewer--tall={aside && tall} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
+	<header class="viewer__bar" class:viewer__bar--two={actions}>
 		<div class="viewer__what">
 			<span class="viewer__name" title={name}>{name}</span>
 			{#if facts.length}<span class="viewer__facts">{facts.join(' · ')}</span>{/if}
@@ -125,6 +127,9 @@
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
 		}
+		.viewer--tall {
+			grid-template-rows: auto minmax(0, 1.9fr) minmax(0, 1fr);
+		}
 		.viewer__aside {
 			border-block-start: var(--w-bw) solid var(--w-line);
 			border-inline-start: 0;
@@ -132,13 +137,16 @@
 	}
 	@media (max-width: 640px) {
 		.viewer__bar {
-			flex-wrap: wrap;
 			padding: calc(8px + env(safe-area-inset-top)) 8px 4px 12px;
 		}
-		.viewer__what {
+		/* What can be done with it gets a row of its own. Only the cross does not need one. */
+		.viewer__bar--two {
+			flex-wrap: wrap;
+		}
+		.viewer__bar--two .viewer__what {
 			flex: 1 1 100%;
 		}
-		.viewer__acts {
+		.viewer__bar--two .viewer__acts {
 			flex: 1;
 			justify-content: flex-end;
 		}
