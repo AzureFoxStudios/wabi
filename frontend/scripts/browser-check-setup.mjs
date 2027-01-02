@@ -31,8 +31,8 @@ const appPagePlugin = {
 	resolveId(id) { if (id === appPage) return '\0wabi-app-page'; },
 	load(id) {
 		if (id !== '\0wabi-app-page') return;
-		const styles = [...readFileSync(`${src}routes/+layout.svelte`, 'utf8').matchAll(/import '\.\.\/(styles\/[^']+\.css)';/g)];
-		if (!styles.length) throw new Error('+layout.svelte imports no stylesheet; update appPage in browser-check-setup.mjs');
+		const styles = [...readFileSync(`${src}routes/(app)/+layout.svelte`, 'utf8').matchAll(/import '\.\.\/\.\.\/(styles\/[^']+\.css)';/g)];
+		if (!styles.length) throw new Error('(app)/+layout.svelte imports no stylesheet; update appPage in browser-check-setup.mjs');
 		return [...styles.map(([, file]) => `import '/src/${file}';`), "import { initI18n } from '/src/lib/i18n/index.ts';", 'initI18n();'].join('\n');
 	}
 };

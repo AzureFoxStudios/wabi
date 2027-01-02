@@ -192,12 +192,12 @@
 		}
 	}
 
-	function getCallRingtoneCustomSynthSummary(): string {
+	function getCallRingtoneCustomSynthSummary(preset = callRingtoneCustomSynth): string {
 		const secondaryTone =
-			callRingtoneCustomSynth.secondaryToneHz > 0
-				? ` + ${Math.round(callRingtoneCustomSynth.secondaryToneHz)} Hz`
+			preset.secondaryToneHz > 0
+				? ` + ${Math.round(preset.secondaryToneHz)} Hz`
 				: '';
-		return `${callRingtoneCustomSynth.name} · ${callRingtoneCustomSynth.waveform} · ${Math.round(callRingtoneCustomSynth.primaryToneHz)} Hz${secondaryTone}`;
+		return `${preset.name} · ${preset.waveform} · ${Math.round(preset.primaryToneHz)} Hz${secondaryTone}`;
 	}
 
 	function toggleSuppressEveryoneHereMentions() {
@@ -756,7 +756,7 @@
 			<div class="notif-synth">
 				<button type="button" class="w-disclosure" aria-expanded={callRingtoneSynthEditorExpanded} aria-controls="notif-synth-editor" on:click={() => (callRingtoneSynthEditorExpanded = !callRingtoneSynthEditorExpanded)}>
 					<Icon name="chevRight" />{$_('notif.shape_ringtone')}
-					<span class="w-count notif-count">{getCallRingtoneCustomSynthSummary()}</span>
+					<span class="w-count notif-count">{getCallRingtoneCustomSynthSummary(callRingtoneCustomSynth)}</span>
 				</button>
 				{#if callRingtoneSynthEditorExpanded}
 					<div class="w-disclosure__body notif-synth__body" id="notif-synth-editor">

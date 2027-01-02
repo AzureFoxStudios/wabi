@@ -46,6 +46,17 @@ pub async fn lore_local_restore(
 }
 
 #[tauri::command]
+pub async fn lore_local_adopt(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: State<'_, LocalWorkspaceState>,
+    handle: String,
+) -> Result<Value, String> {
+    let _ = (app, window, state, handle);
+    unavailable()
+}
+
+#[tauri::command]
 pub async fn lore_local_forget(
     app: tauri::AppHandle,
     window: WebviewWindow,

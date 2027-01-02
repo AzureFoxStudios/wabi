@@ -32,10 +32,10 @@ function importsOf(path: string): string[] {
 		.map((target) => normalize(join(dirname(path), target)));
 }
 
-/** Stylesheets +layout.svelte imports, as paths relative to styles/. */
+/** Stylesheets (app)/+layout.svelte imports, as paths relative to styles/. */
 function layoutSheets(): string[] {
-	const layout = readFileSync(join(srcDir, 'routes/+layout.svelte'), 'utf8');
-	return [...layout.matchAll(/import\s+['"]\.\.\/styles\/([^'"]+\.css)['"]/g)].map((match) => match[1]);
+	const layout = readFileSync(join(srcDir, 'routes/(app)/+layout.svelte'), 'utf8');
+	return [...layout.matchAll(/import\s+['"]\.\.\/\.\.\/styles\/([^'"]+\.css)['"]/g)].map((match) => match[1]);
 }
 
 /** Every relative @import reached from the layout's stylesheets, in cascade order (with repeats). */

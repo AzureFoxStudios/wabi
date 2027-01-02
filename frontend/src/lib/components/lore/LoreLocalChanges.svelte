@@ -6,7 +6,8 @@
 	import { getApiBase } from '$lib/api/utils';
 	import { parseLoreChannelId } from '$lib/api/lore';
 	import { confirmAction } from '$lib/confirm';
-	import { LocalWorkspace, desktopAvailable, type LocalSnapshot } from '$lib/loreLocalWorkspace';
+	import { LocalWorkspace, desktopAvailable, type FolderElsewhere, type LocalSnapshot } from '$lib/loreLocalWorkspace';
+	import { madeElsewhere } from '$lib/aiConnections';
 	import { type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
 
@@ -27,6 +28,9 @@
 	let detector: LocalDetection | null = null;
 	let numericId = $derived(parseLoreChannelId(channelId));
 	let restoring = $state(false);
+	/** A folder that is linked to this project at another address, while its question is open. */
+	let elsewhere = $state.raw<FolderElsewhere | null>(null);
+	let places = $derived(elsewhere ? addresses(elsewhere) : { at: '', here: '' });
 
 	onMount(() => {
 		generation = authSessionGeneration(serverUrl); native = desktopAvailable();
@@ -43,7 +47,7 @@
 	});
 	const active = () => alive && generation !== null && getApiBase().replace(/\/+$/, '') === serverUrl.replace(/\/+$/, '')
 		&& authSessionGeneration(serverUrl) === generation && String(getStoredDbUserId(serverUrl) ?? '') === accountId;
-	onDestroy(() => { alive = false; void detector?.dispose().catch(() => {}); });
+	onDestroy(() => { alive = false; void elsewhere?.leave().catch(() => {}); void detector?.dispose().catch(() => {}); });
 	let outgoing = $derived(snapshot?.changes.filter((c) => ['added', 'modified', 'deleted'].includes(c.kind)) ?? []);
 	let incoming = $derived(snapshot?.changes.filter((c) => c.kind === 'incoming') ?? []);
 	let conflicts = $derived(snapshot?.changes.filter((c) => c.kind === 'conflict') ?? []);
@@ -105,12 +109,36 @@
 		const previous = detector; detector = null;
 		await previous?.dispose();
 		try {
-			const selected = await LocalWorkspace.connect(serverUrl, numericId, accountId, active);
+			const selected = await LocalWorkspace.connect(serverUrl, numericId, accountId, active, token);
 			if (!selected) return;
-			workspace = selected; snapshot = null; staged = {}; lastChecked = ''; summary = '';
-			await selected.save();
-			await refresh();
+			if (selected instanceof LocalWorkspace) return await begin(selected);
+			if (selected.verdict !== 'other') { elsewhere = selected; return; }
+			await selected.leave();
+			throw new Error($_('lore_local.elsewhere_other', { values: { folder: selected.folder, ...addresses(selected) } }));
 		} finally { if (workspace && active()) startDetection(workspace); }
+	}
+	async function begin(selected: LocalWorkspace) {
+		workspace = selected; snapshot = null; staged = {}; lastChecked = ''; summary = '';
+		await selected.save();
+		await refresh();
+	}
+	function addresses(found: FolderElsewhere) {
+		return madeElsewhere(found.linkedAt, serverUrl) ?? { at: found.linkedAt, here: serverUrl };
+	}
+	async function goOnHere() {
+		const asked = elsewhere;
+		if (!asked) return;
+		const previous = detector; detector = null;
+		await previous?.dispose();
+		try {
+			const selected = await asked.goOn();
+			elsewhere = null;
+			await begin(selected);
+		} finally { if (workspace && active()) startDetection(workspace); }
+	}
+	async function leaveElsewhere() {
+		const asked = elsewhere; elsewhere = null;
+		await asked?.leave();
 	}
 	function plural(key: string, count: number, values: Record<string, string | number> = {}) {
 		return $_(`lore_local.${key}_${count === 1 ? 'one' : 'other'}`, { values: { count, ...values } });
@@ -120,8 +148,9 @@
 		if (!numericId || !getAuthToken(serverUrl)) return;
 		restoring = true;
 		try {
-			const found = await LocalWorkspace.restore(serverUrl, numericId, accountId, active);
+			const found = await LocalWorkspace.restore(serverUrl, numericId, accountId, active, token);
 			if (!found || workspace) return;
+			if (!(found instanceof LocalWorkspace)) { elsewhere = found; return; }
 			workspace = found;
 			try { await refresh(); } finally { if (active()) startDetection(found); }
 		} finally { restoring = false; }
@@ -336,6 +365,19 @@
 			</div>
 		{:else if !workspace && restoring}
 			<div class="ll-empty"><p class="ll-kicker">{$_('lore_local.kicker')}</p><h2>{$_('lore_local.reconnecting')}</h2></div>
+		{:else if elsewhere}
+			<div class="ll-empty">
+				<p class="ll-kicker">{$_('lore_local.kicker')}</p>
+				<h2>{$_('lore_local.elsewhere_title', { values: places })}</h2>
+				<p class="ll-lead">{$_('lore_local.elsewhere_body', { values: { folder: elsewhere.folder, project: projectName, ...places } })}</p>
+				<p class="ll-lead">{elsewhere.verdict === 'same' ? $_('lore_local.elsewhere_same', { values: { same: elsewhere.same, known: elsewhere.known, ...places } }) : $_('lore_local.elsewhere_unknown', { values: places })}</p>
+				{#if error}<p role="alert" class="ll-notice ll-error">{error}</p>{/if}
+				<div class="ll-actions">
+					<button class="w-btn w-btn--lg" class:w-btn--primary={elsewhere.verdict === 'same'} disabled={busy} onclick={() => perform(goOnHere, false)}>{$_('lore_local.elsewhere_yes')}</button>
+					<button class="w-btn w-btn--lg" disabled={busy} onclick={() => perform(leaveElsewhere, false)}>{$_('lore_local.elsewhere_no')}</button>
+				</div>
+				<p class="ll-note">{$_('lore_local.elsewhere_note')}</p>
+			</div>
 		{:else if !workspace}
 			<div class="ll-empty">
 				<p class="ll-kicker">{$_('lore_local.kicker')}</p>
@@ -470,6 +512,7 @@
 	.ll-note, .ll-help, .ll-meta { font: var(--w-t-small); color: var(--w-mute); }
 	.ll-meta { color: var(--w-faint); }
 	.ll-note { margin-top: 14px; }
+	.ll-empty .ll-notice { margin-bottom: 14px; }
 	.ll-empty { padding-top: 6vh; }
 
 	.ll-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 20px; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }

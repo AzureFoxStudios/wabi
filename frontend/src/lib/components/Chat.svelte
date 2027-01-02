@@ -263,11 +263,11 @@
 	const MAX_FULL_HISTORY_SEARCH_PAGES = 80;
 	let visibleTypingUsers: string[] = [];
 
-	function getWorkingSetLimit(live: boolean): number {
+	function getWorkingSetLimit(live: boolean, room = currentChannelData): number {
 		// A search looks through everything that was gathered for it.
 		if (searchInput.trim()) return Number.POSITIVE_INFINITY;
 		if (live) return liveRenderWindow();
-		if (currentChannelData?.persistMessages) return MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE;
+		if (room?.persistMessages) return MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE;
 		return MESSAGE_WORKING_SET_LIMIT_EPHEMERAL;
 	}
 
@@ -289,7 +289,7 @@
 		setChatSearchQuery('');
 	}
 
-	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit(isLiveChannel));
+	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit(isLiveChannel, currentChannelData));
 	$: visibleTypingUsers = getVisibleTypingUsers($typingUsers[viewChannelId] || [], $currentUser, $users as User[]);
 	$: if (!searchInput.trim()) fullHistorySearchStatus = '';
 	$: searchBackfillBusy =

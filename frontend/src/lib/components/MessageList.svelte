@@ -388,11 +388,11 @@
 		return hours > 0 ? `${days}${get(_)('msgl.unit_d')} ${hours}${get(_)('msgl.unit_h')}` : `${days}${get(_)('msgl.unit_d')}`;
 	}
 
-	function getMessageDeletionDeadline(message: Message): number | null {
+	function getMessageDeletionDeadline(message: Message, epochs: RetentionEpoch[] | null = retentionEpochs): number | null {
 		if (typeof message.scheduledDeletionTime === 'number') {
 			return message.scheduledDeletionTime;
 		}
-		return messageDeadlineFromTimeline(message.timestamp, retentionEpochs);
+		return messageDeadlineFromTimeline(message.timestamp, epochs);
 	}
 
 	async function refreshRetentionEpochs(channel: string, key: string, generation: number): Promise<void> {
@@ -454,20 +454,21 @@
 	}
 
 	/** Fraction of a message's retention life that remains (1 = just sent, 0 = about to go), or null when it is not timed. */
-	function getMessageLife(message: Message, now: number): number | null {
-		const deadline = getMessageDeletionDeadline(message);
+	function getMessageLife(message: Message, now: number, epochs: RetentionEpoch[] | null = retentionEpochs): number | null {
+		const deadline = getMessageDeletionDeadline(message, epochs);
 		if (!deadline || deadline <= message.timestamp) return null;
 		return Math.min(1, Math.max(0, (deadline - now) / (deadline - message.timestamp)));
 	}
 
-	function getMessageDeletionLabel(message: Message): string | null {
-		if (deletionCountdownMode === 'off') return null;
-		const deadline = getMessageDeletionDeadline(message);
+	function getMessageDeletionLabel(message: Message, mode: DeletionCountdownMode = deletionCountdownMode, now: number = nowMs, epochs: RetentionEpoch[] | null = retentionEpochs): string | null {
+		if (mode === 'off') return null;
+		// A message with no end has nothing to count down: leave before the clock is read.
+		const deadline = getMessageDeletionDeadline(message, epochs);
 		if (!deadline) return null;
-		const remaining = deadline - nowMs;
+		const remaining = deadline - now;
 		if (remaining > DELETION_COUNTDOWN_VISIBILITY_WINDOW_MS) return null;
 		if (remaining <= 0) return get(_)('messages.deletion.deleting');
-		if (deletionCountdownMode === 'static') {
+		if (mode === 'static') {
 			return get(_)('messages.deletion.retention_lifetime', {
 				values: { duration: formatDurationCompact(Math.max(1_000, deadline - message.timestamp)) }
 			});
@@ -507,24 +508,24 @@
 		incomingFilterCache = new Map();
 	}
 
-	function resolveLocalNicknameForMessage(message: Message, author?: User): string {
-		if (!$displayEnhancementSettingsStore.localNicknamesEnabled) return '';
-		const resolvedUser = author || authorOf(message, $userLookup);
+	function resolveLocalNicknameForMessage(message: Message, author?: User, settings = $displayEnhancementSettingsStore, lookup = $userLookup, nicks = $localNicknamesStore): string {
+		if (!settings.localNicknamesEnabled) return '';
+		const resolvedUser = author || authorOf(message, lookup);
 		if (resolvedUser) {
 			const key = getUserIdentityKey(resolvedUser);
-			return key ? $localNicknamesStore[key] || '' : '';
+			return key ? nicks[key] || '' : '';
 		}
 		const fallbackKey = (message.userId || '').trim();
-		return fallbackKey ? $localNicknamesStore[fallbackKey] || '' : '';
+		return fallbackKey ? nicks[fallbackKey] || '' : '';
 	}
 
-	function getMessageDisplayUsername(message: Message, author?: User): string {
+	function getMessageDisplayUsername(message: Message, author?: User, lookup = $userLookup, settings = $displayEnhancementSettingsStore, nicks = $localNicknamesStore): string {
 		const fallback = (message.user || '').trim();
-		const resolved = author || authorOf(message, $userLookup);
-		const baseName = $displayEnhancementSettingsStore.removeNicknamesEnabled
+		const resolved = author || authorOf(message, lookup);
+		const baseName = settings.removeNicknamesEnabled
 			? resolved?.username || fallback || get(_)('messages.unknown_user')
 			: fallback || resolved?.username || get(_)('messages.unknown_user');
-		const localNickname = resolveLocalNicknameForMessage(message, resolved);
+		const localNickname = resolveLocalNicknameForMessage(message, resolved, settings, lookup, nicks);
 		return localNickname || baseName;
 	}
 
@@ -744,8 +745,8 @@
 		contextMenuVisible = false;
 	}
 
-	function isPersonalPinnedMessage(messageId: string): boolean {
-		return personalPinnedMessageIdSet.has(messageId);
+	function isPersonalPinnedMessage(messageId: string, pins: Set<string> = personalPinnedMessageIdSet): boolean {
+		return pins.has(messageId);
 	}
 
 	function handleQuickMention(message?: Message): void {
@@ -1307,12 +1308,12 @@
 		return Array.from(ownIdentityIds);
 	}
 
-	function isOwnMessage(message: Message): boolean {
-		if (!$currentUser) return false;
+	function isOwnMessage(message: Message, user = $currentUser, ids = ownIdentityIds): boolean {
+		if (!user) return false;
 		// Authorship is the account id, as the server decides it; display names are reusable.
 		// REST live sends carry the bare account id.
-		if ($currentUser.dbUserId && message.userId === String($currentUser.dbUserId)) return true;
-		return ownIdentityIds.has(message.userId);
+		if (user.dbUserId && message.userId === String(user.dbUserId)) return true;
+		return ids.has(message.userId);
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
@@ -1458,12 +1459,12 @@
 		}
 	}
 
-	function getQuickReactionEmojis(message: Message): Emoji[] {
-		if (!$quickReactionSettingsStore.enabled) {
+	function getQuickReactionEmojis(message: Message, settings = $quickReactionSettingsStore, byId = quickReactionEmojiById, cache = quickReactionCache, fallback = quickReactionFallbackPool): Emoji[] {
+		if (!settings.enabled) {
 			return [];
 		}
 
-		if (quickReactionEmojiById.size === 0) {
+		if (byId.size === 0) {
 			return [];
 		}
 
@@ -1472,7 +1473,7 @@
 			.map(([emojiId, userIds]) => `${emojiId}:${userIds.length}`)
 			.join('|');
 		const cacheKey = `${message.id}:${reactionSignature}`;
-		const cached = quickReactionCache.get(cacheKey);
+		const cached = cache.get(cacheKey);
 		if (cached) {
 			return cached;
 		}
@@ -1490,11 +1491,11 @@
 				.sort((a, b) => b[1].length - a[1].length)
 				.slice(0, QUICK_REACTION_EXISTING_LIMIT);
 			for (const [emojiId] of topExisting) {
-				addEmoji(quickReactionEmojiById.get(emojiId));
+				addEmoji(byId.get(emojiId));
 			}
 		}
 
-		for (const emoji of quickReactionFallbackPool) {
+		for (const emoji of fallback) {
 			addEmoji(emoji);
 			if (selected.length >= QUICK_REACTION_VISIBLE_LIMIT) {
 				break;
@@ -1502,7 +1503,7 @@
 		}
 
 		const next = selected.slice(0, QUICK_REACTION_VISIBLE_LIMIT);
-		quickReactionCache.set(cacheKey, next);
+		cache.set(cacheKey, next);
 		return next;
 	}
 
@@ -1539,29 +1540,29 @@
 		});
 	}
 
-	function getReplyToMessage(replyToId?: string): Message | undefined {
+	function getReplyToMessage(replyToId?: string, byId = messageById, list = messages): Message | undefined {
 		if (!replyToId) return undefined;
 		// Fast path: the memoized visible-list index (t_14d68056).
-		const cached = messageById.get(replyToId);
+		const cached = byId.get(replyToId);
 		if (cached) return cached;
 		// Slow path: reply target older than the render window — bounded scan
 		// from the end (replies usually reference recent messages).
-		for (let i = messages.length - 1; i >= 0; i--) {
-			if (messages[i].id === replyToId) return messages[i];
+		for (let i = list.length - 1; i >= 0; i--) {
+			if (list[i].id === replyToId) return list[i];
 		}
 		return undefined;
 	}
 
-	function getFilteredIncomingMessage(message: Message): ChatFilterResult {
+	function getFilteredIncomingMessage(message: Message, filter = $chatFilterStore, user = $currentUser, ids = ownIdentityIds, cache = incomingFilterCache): ChatFilterResult {
 		// Your own message is not one you receive: you see what the others see.
-		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [], pieces: [] };
+		if (isOwnMessage(message, user, ids)) return { hidden: false, text: message.text || '', matchedTerms: [], pieces: [] };
 		const cacheKey = `${message.id}:${message.text || ''}`;
-		const cached = incomingFilterCache.get(cacheKey);
+		const cached = cache.get(cacheKey);
 		if (cached) {
 			return cached;
 		}
-		const next = applyChatFilter(message.text || '', 'incoming', $chatFilterStore);
-		incomingFilterCache.set(cacheKey, next);
+		const next = applyChatFilter(message.text || '', 'incoming', filter);
+		cache.set(cacheKey, next);
 		return next;
 	}
 	// Jump to referenced message
@@ -2037,21 +2038,22 @@
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
 	{@const author = authorOf(message, $userLookup)}
-	{@const displayUsername = getMessageDisplayUsername(message, author)}
-	{@const replyToMsg = getReplyToMessage(message.replyTo)}
+	{@const displayUsername = getMessageDisplayUsername(message, author, $userLookup, $displayEnhancementSettingsStore, $localNicknamesStore)}
+	{@const replyToMsg = getReplyToMessage(message.replyTo, messageById, messages)}
 	{@const groupedWithPrevious = mark?.groupedWithPrevious ?? false}
 	{@const groupedWithNext = mark?.groupedWithNext ?? false}
-	{@const ownMessage = isOwnMessage(message)}
-	{@const deletionLabel = getMessageDeletionLabel(message)}
-	{@const retentionLife = getMessageLife(message, wickNow)}
+	{@const ownMessage = isOwnMessage(message, $currentUser, ownIdentityIds)}
+	{@const deletionDeadline = getMessageDeletionDeadline(message, retentionEpochs)}
+	{@const deletionLabel = deletionDeadline == null ? null : getMessageDeletionLabel(message, deletionCountdownMode, nowMs, retentionEpochs)}
+	{@const retentionLife = getMessageLife(message, wickNow, retentionEpochs)}
 	{@const translation = translationOf(translations[message.id], message.text)}
 	{@const translationLoading = translatingMessageIds.has(message.id)}
-		{@const filteredMessage = getFilteredIncomingMessage(message)}
+		{@const filteredMessage = getFilteredIncomingMessage(message, $chatFilterStore, $currentUser, ownIdentityIds, incomingFilterCache)}
 	{@const hideByFilter = filteredMessage.hidden}
 		<!-- A message still being decrypted has no text to show yet: never the raw envelope. -->
 		{@const messageText = isE2eeEnvelopeText(filteredMessage.text) ? '' : filteredMessage.text}
 		{@const shouldAnimateMessage = !burstAnimationSuppressed && visibleMessages.length - localIndex <= ($animationPassStore.level === 'full' ? 48 : 24)}
-		{@const quickReactionEmojis = getQuickReactionEmojis(message)}
+		{@const quickReactionEmojis = getQuickReactionEmojis(message, $quickReactionSettingsStore, quickReactionEmojiById, quickReactionCache, quickReactionFallbackPool)}
 
 	{@const under = entriesBefore[localIndex]?.under ?? []}
 	{@const next = entriesBefore[localIndex + 1]?.above ?? []}
@@ -2099,7 +2101,7 @@
 			canPin={$canPinIn(activeChannelId, message)}
 			canEdit={roomLimits.canEdit}
 			canRespond={roomLimits.canRespond}
-			isPersonalPinned={isPersonalPinnedMessage(message.id)}
+			isPersonalPinned={isPersonalPinnedMessage(message.id, personalPinnedMessageIdSet)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
 			deletionCountdownMode={deletionCountdownMode}
