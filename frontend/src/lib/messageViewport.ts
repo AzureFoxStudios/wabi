@@ -23,3 +23,28 @@ export function isNearMessageBottom(
 	const distance = Math.max(0, scrollHeight - scrollTop - clientHeight);
 	return distance <= Math.max(0, threshold);
 }
+
+/** How far down each conversation has been read since it last stood at its newest message. */
+const readTo = new WeakMap<object, number>();
+
+/** Put a conversation at its newest message. */
+export function showNewest(viewport: HTMLElement): void {
+	viewport.scrollTop = viewport.scrollHeight;
+	readTo.set(viewport, viewport.scrollTop + viewport.clientHeight);
+}
+
+/**
+ * Asked after every scroll: is the newest message still followed? That ends when the reader goes up.
+ * A picture that has just got its height puts the end further away as well, but nobody has moved.
+ */
+export function stillFollows(
+	viewport: ScrollMetrics,
+	following: boolean,
+	threshold = MESSAGE_BOTTOM_FOLLOW_THRESHOLD_PX
+): boolean {
+	const bottom = viewport.scrollTop + viewport.clientHeight;
+	const before = readTo.get(viewport) ?? Infinity;
+	// A conversation that got shorter cannot have been read further than to its end.
+	readTo.set(viewport, Math.min(Math.max(before, bottom), viewport.scrollHeight));
+	return isNearMessageBottom(viewport, threshold) || (following && before - bottom <= threshold);
+}

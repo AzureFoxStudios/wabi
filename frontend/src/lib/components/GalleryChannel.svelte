@@ -78,6 +78,7 @@
 	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { modelHere } from '$lib/shaders/roomModels';
 	import { listedPicture } from '$lib/listedPicture';
 	import { openReaderDocument } from '$lib/readerWorkspace';
 	import { isBookFile } from '$lib/bookFile';
@@ -764,7 +765,7 @@
 	<input
 		class="sr-only"
 		type="file"
-		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl,.glsl,.frag,.fs,.gdshader"
+		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl,.glsl,.frag,.fs,.gdshader,.tres"
 		multiple
 		tabindex="-1"
 		aria-hidden="true"
@@ -880,6 +881,7 @@
 		{coveredOutside}
 		{workThing}
 		leaving={$galleryLeavingStore}
+		models={lightboxVisible ? allItems.filter((item) => kindOf(item) === 'model' && !coveredNow(item)).flatMap((item) => { const src = modelHere(item.attachmentUrl); return src ? [{ src, name: item.attachmentName }] : []; }) : []}
 		pressed={pressedWork}
 	/>
 </div>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type ProjectCard } from './sharedCards';
+import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, mergeChecklist, type ProjectCard } from './sharedCards';
 
 const noon = (day: string) => new Date(`${day}T12:00:00`).getTime();
 function inZone<T>(zone: string, run: () => T): T {
@@ -96,6 +96,39 @@ test('two people edit one card: each keeps what only they changed, and the same 
 	expect(draft).toEqual({ ...opened, title: 'Poster for May', description: 'A3, in colour', notes: 'ask Lin' });
 	expect(both).toEqual(['description']);
 	expect(mergeCardDraft(opened, theirs, theirs).both).toEqual([]);
+});
+
+test('a checklist two people work on keeps what both did, and says so where that cannot be', () => {
+	const point = (id: string, title = id, done = false) => ({ id, title, done });
+	const opened = [point('a'), point('b'), point('c')];
+	const merge = (mine: typeof opened, theirs: typeof opened) => { const { list, clash } = mergeChecklist(opened, mine, theirs); return [list.map((item) => `${item.done ? '+' : ''}${item.title}`).join(' '), clash]; };
+	// Their tick, my new words at another point and at the same one.
+	expect(merge([point('a'), point('b', 'B'), point('c')], [point('a', 'a', true), point('b'), point('c')])).toEqual(['+a B c', false]);
+	expect(merge([point('a', 'A'), point('b'), point('c')], [point('a', 'a', true), point('b'), point('c')])).toEqual(['+A b c', false]);
+	// New points of both, each where it was put.
+	expect(merge([point('x'), ...opened], [point('a'), point('y'), point('b'), point('c')])).toEqual(['x a y b c', false]);
+	// One moves, the other one ticks; either way round.
+	expect(merge([point('c'), point('a'), point('b')], [point('a'), point('b', 'b', true), point('c')])).toEqual(['c a +b', false]);
+	expect(merge([point('a'), point('b', 'b', true), point('c')], [point('c'), point('a'), point('b')])).toEqual(['c a +b', false]);
+	// Taken away by one: gone, unless the other one worked on it.
+	expect(merge([point('a'), point('c')], [point('a', 'a', true), point('b'), point('c')])).toEqual(['+a c', false]);
+	expect(merge([point('a'), point('c')], [point('a'), point('b', 'B'), point('c')])).toEqual(['a B c', true]);
+	expect(merge([point('a'), point('b', 'B'), point('c')], [point('a'), point('c')])).toEqual(['a B c', true]);
+	// Both wrote something else at the same point: mine stays, and it is told.
+	expect(merge([point('a', 'mine'), point('b'), point('c')], [point('a', 'theirs'), point('b'), point('c')])).toEqual(['mine b c', true]);
+});
+
+test('a question one person took away while the other one worked on it is told, and nobody loses words without a sign', () => {
+	const opened = cardDraft(card);
+	const without = { ...opened, needsDecision: false, decisionQuestion: '', decisionFallback: '', decisionDeadline: '' };
+	const asked = { ...opened, decisionQuestion: 'Slow cool, or wait a day?' };
+	// I took it away, they changed it: theirs is told.
+	expect(mergeCardDraft(opened, without, asked)).toEqual({ draft: without, both: ['needsDecision'] });
+	expect(mergeCardDraft(opened, { ...opened, needsDecision: false }, asked)).toEqual({ draft: { ...opened, needsDecision: false }, both: ['needsDecision'] });
+	// They took it away, I changed it: my question stays one.
+	expect(mergeCardDraft(opened, asked, without)).toEqual({ draft: asked, both: ['needsDecision'] });
+	// Nobody else touched it.
+	expect(mergeCardDraft(opened, { ...opened, title: 'x' }, without)).toEqual({ draft: { ...without, title: 'x' }, both: [] });
 });
 
 describe('saved project handoff', () => {

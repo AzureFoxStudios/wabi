@@ -1,14 +1,13 @@
 //! Message lookup by ID alone. Multiple legacy rooms may retain the same ID;
 //! an ID-only request must reject that ambiguity rather than choose a room.
 //!
-//! The lookup is an index on the read model's `messages` table, so it cannot
-//! be missing an entry or point at a row that is gone.
+//! The lookup is an index on the table `messages`, so it cannot be missing an
+//! entry or point at a row that is gone.
 
 use crate::{
-    engine::locks::ProjectionState,
     error::{Result, WabiError},
     projections::messages::{decode_record, MessageRecord},
-    projections::read_model,
+    store::{rows, ProjectionState},
 };
 
 /// Error location of a failed lookup. The name of the in-memory index this
@@ -24,9 +23,7 @@ fn corrupt(detail: impl Into<String>) -> WabiError {
 
 pub fn get(state: &ProjectionState, message_id: &str) -> Result<Option<MessageRecord>> {
     // Two rows are enough to see the ambiguity.
-    let mut rows = state
-        .read_model()
-        .read(|conn| read_model::messages_by_id(conn, message_id))?;
+    let mut rows = state.read(|conn| rows::messages_by_id(conn, message_id))?;
     if rows.len() > 1 {
         return Err(corrupt(format!(
             "message ID {message_id} belongs to multiple rooms"
@@ -50,8 +47,8 @@ pub(crate) mod tests {
     use crate::projections::{
         handler::{DurableEvent, Projection},
         messages::{encode_key, encode_record, MessagesProjection},
-        read_model::Table,
     };
+    use crate::store::rows::{self, Table};
 
     pub(crate) fn record(room: &str, id: &str) -> MessageRecord {
         MessageRecord {
@@ -86,7 +83,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn lookup_tracks_edits_and_deletion_and_compacts_all_time_versions() {
+    fn lookup_tracks_edits_and_deletion() {
         let state = ProjectionState::new();
         let mut row = record("ch_a", "msg_a");
         apply(&state, "message_created", &row, 1);
@@ -99,11 +96,8 @@ pub(crate) mod tests {
         apply(&state, "message_deleted", &row, 3);
         row.erase_content();
         assert_eq!(get(&state, "msg_a").unwrap(), Some(row), "a deleted message keeps no content");
-        assert_eq!(MessagesProjection::compact(&state), 2);
-        let rows = |table| state.read_model().read(|conn| read_model::count(conn, table)).unwrap();
-        assert_eq!(rows(Table::Messages), 0);
-        assert_eq!(rows(Table::MessageVersions), 0);
-        assert_eq!(get(&state, "msg_a").unwrap(), None);
+        let versions = state.read(|sql| rows::count(sql, Table::MessageVersions)).unwrap();
+        assert_eq!(versions, 1, "its older versions are gone");
     }
 
     #[test]
@@ -124,31 +118,9 @@ pub(crate) mod tests {
         );
         a.is_deleted = true;
         apply(&state, "message_deleted", &a, 3);
-        MessagesProjection::compact(&state);
-        assert_eq!(get(&state, "shared").unwrap(), Some(b));
-    }
-
-    /// A snapshot saved while messages lived in the in-memory indexes still
-    /// lists them. They are not loaded: the read model is rebuilt from the
-    /// log, so nothing can be read from a stale copy.
-    #[test]
-    fn legacy_snapshot_message_indexes_are_not_loaded() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = ProjectionState::new();
-        let row = record("ch_a", "msg_a");
-        for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            state.insert(index, encode_key("ch_a", "msg_a"), encode_record(&row), 9);
-        }
-        state.insert("users", b"kept".to_vec(), b"row".to_vec(), 9);
-        state.set_applied_commit_seq(9);
-        state.save_snapshot(dir.path()).unwrap();
-        let (restored, watermark) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            assert_eq!(restored.index_len(index), 0, "{index}");
-        }
-        assert_eq!(restored.get("users", b"kept"), Some(b"row".to_vec()));
-        assert_eq!(get(&restored, "msg_a").unwrap(), None);
+        // The row of the deleted one stays, so the id still says too little.
+        assert!(get(&state, "shared").is_err());
+        assert_eq!(MessagesProjection::get_message(&state, "ch_b", "shared").unwrap(), Some(b));
     }
 
     #[test]
@@ -156,10 +128,8 @@ pub(crate) mod tests {
         let state = ProjectionState::new();
         let row = record("ch_a", "msg_a");
         apply(&state, "message_created", &row, 1);
-        state
-            .read_model()
-            .write(|conn| {
-                read_model::put_message(
+        state.write(|conn| {
+                rows::put_message(
                     conn,
                     &encode_key("ch_b", "unrelated"),
                     "ch_b",

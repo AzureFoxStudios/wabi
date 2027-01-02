@@ -1,6 +1,6 @@
 # Wabi Documentation
 
-Wabi is a self-hosted communication and collaborative-workspace app built around an independent **Authority** server, an embedded event-sourced database (**WabiDB**), and web/native clients that can connect to more than one independent Wabi server.
+Wabi is a self-hosted communication and collaborative-workspace app built around an independent **Authority** server, a database inside the server (**WabiDB**, one SQLite file), and web/native clients that can connect to more than one independent Wabi server.
 
 The product is deliberately **not a federated network**: one client may know many servers, but accounts and community state stay inside each server's trust boundary.
 
@@ -29,7 +29,8 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/WABI_ECOSYSTEM_DIRECTION.md](architecture/WABI_ECOSYSTEM_DIRECTION.md) | Optional ecosystem/control-plane direction, proven Tailcat evidence, authorization and privacy guardrails; not a shipped-feature claim |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Full system reference; older sections should be read with PROJECT_STATUS when they discuss multi-node work |
 | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) | WabiDB persistence/retention model |
-| [architecture/STORAGE_FORMAT.md](architecture/STORAGE_FORMAT.md) · [architecture/STORAGE_MANIFEST.md](architecture/STORAGE_MANIFEST.md) | On-disk storage details |
+| [architecture/STORAGE_FORMAT.md](architecture/STORAGE_FORMAT.md) | What the data folder holds: the database file, its tables and records, and how an older folder is moved over |
+| [ai/wabidb-engine.md](ai/wabidb-engine.md) · [ai/wabidb-projections.md](ai/wabidb-projections.md) | For changing the engine: the way of a change, the tables and what writes them |
 | [architecture/CALLING_TRANSPORT_ARCHITECTURE.md](architecture/CALLING_TRANSPORT_ARCHITECTURE.md) | Calling/media transport design and boundaries |
 | [architecture/MEDIA_BACKEND_AND_CERTIFICATION.md](architecture/MEDIA_BACKEND_AND_CERTIFICATION.md) | Provider-neutral media contract, simple-setup invariant, CGNAT Media Node model, version strategy, and certification gates |
 | [architecture/SHARED_MEDIA_NODES.md](architecture/SHARED_MEDIA_NODES.md) | Multi-tenant shared Media Nodes, tenant isolation, Media Pools, quotas, pairing, privacy, and CGNAT behavior |
@@ -62,6 +63,7 @@ Named-host update runbooks under `deployment/` are operational history for speci
 ## Product and feature docs
 
 - [features/](features/) — feature-specific guides, including private access, media, Reader/call tooling, and other surfaces.
+- [Meetings in a room](features/MEETINGS.md) — asking for an hour together, answers, the knock, the calendar file, and what is stored.
 - [Profile designs](features/PROFILE_DESIGNS.md) and [profile artist guide](features/PROFILE_ARTIST_GUIDE.md) — current creator candidate, viewer controls, export templates and showcase gaps.
 - [addons/](addons/) — curated integration documentation, including Lore.
 - [payments/](payments/) — payment design/integration docs.

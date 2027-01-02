@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::{Duration, Instant}};
 use tower::ServiceExt;
 use wabi_server::{api::push::{woken_recently, PushKind}, conversation_erase};
-use wabidb::{domain::{ChannelKind, MemberRole}, engine::{wabi_store::WabiStore, WabiDbEngine}};
+use wabidb::{domain::{ChannelKind, MemberRole}, engine::{wabi_store::WabiStore, WabiDbConfig, WabiDbEngine}};
 
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
@@ -70,14 +70,20 @@ async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
     let dm = s.dm(s.anna, s.ben).await;
     let name = s.upload(&dm, s.ben, b"canary").await;
     let registry = &s.state.upload_registry;
-    registry.revoke_canonical(&name, &WabiDbEngine::new_for_tests(), s.ben).await.unwrap_err();
-    assert!(registry.is_revoked(&name).await && !registry.is_closed_for_good(&name, s.state.wdb.engine()));
+    // A database that saves nothing.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut closed = WabiDbConfig::new(elsewhere.path().join("wabidb"), [7; 32]);
+    closed.allow_init = true;
+    let closed = WabiDbEngine::open(closed).await.unwrap();
+    closed.close();
+    registry.revoke_canonical(&name, &closed, s.ben).await.unwrap_err();
+    assert!(registry.is_revoked(&name).await && !registry.is_closed_for_good(&name, s.state.wdb.engine()).unwrap());
     let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
     delete(&mut anna, &dm).await;
     delete(&mut ben, &dm).await;
     conversation_erase::finish_pending(&s.state).await;
     assert!(!s.file("uploads").join(&name).exists());
-    assert!(registry.is_closed_for_good(&name, s.state.wdb.engine()));
+    assert!(registry.is_closed_for_good(&name, s.state.wdb.engine()).unwrap());
     s.after_a_crash().await;
 }
 

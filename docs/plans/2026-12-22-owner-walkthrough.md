@@ -1,5 +1,9 @@
 # First-time set-up for the owner, who may let guests in, and deleting a voice room
 
+> **Replaced on 2 January 2027** as the first thing an owner sees: a new server now sets itself up in nine small
+> pages (`frontend/src/lib/firstSteps/`), with nothing made before the last press. The eight parts below stay in
+> Settings › Admin › Rules overview, "Review set-up choices", and never open by themselves.
+
 22 December 2026. Built on branch `claude/owner-walkthrough`, from the audit branch at `ccbd515`. Merged
 into the audit branch at `fea8973` on 23 December: not in `main`, not live. Task records: `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`
 (`dash-one-control-per-rule`, `g1-*`, `ob-*`, `g3-*`).

@@ -74,14 +74,13 @@ pub fn media_rate_forget(socket_id: &str) {
 // WabiDB media header replay (2026-09-03 round 6 — late-joiner no-audio fix)
 // ---------------------------------------------------------------------------
 
-/// Audio envelopes with `seq <= 1` are the sender's Ogg Opus BOS header
-/// pages (the client's `startCapture()` resets its seq counter for every
-/// encoder stream). opus-recorder's decoder CANNOT initialize from
+/// A voice begins with two Ogg pages that are no sound, its head and its
+/// tags (`header_place`). The decoder of older apps CANNOT initialize from
 /// mid-stream pages — a socket that joins the media room after the sender
 /// started (late join, or its own reconnect: socket.io rooms do not survive
 /// reconnects) never sees them and stays deaf with a `decoderBuffer is
-/// undefined` error per frame. Cache the first two audio envelopes per
-/// (session, sender) and replay them on `join-wabidb-call`.
+/// undefined` error per frame. Cache these two envelopes per (session,
+/// sender) and replay them on `join-wabidb-call`.
 ///
 /// No skip-self on replay: envelopes carry the ORIGINAL sender's socket id,
 /// and same-account multi-device sessions (2026-08-26 fix) legitimately need
@@ -99,8 +98,61 @@ fn wabidb_header_cache() -> &'static std::sync::RwLock<HeaderCache> {
     CACHE.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
 }
 
-/// Cache one relayed audio envelope when it is a header envelope (seq <= 1).
-/// A seq reset to 0 (encoder restart) replaces the sender's previous entry.
+/// "OggS", as a payload begins with it in base64.
+const OGG_PAGE: &str = "T2dnUw";
+/// In base64. The two pages of a header have 64 and 72 signs.
+const HEADER_PAGE_MAX: usize = 256;
+
+/// Which piece of a voice's header this is: 0 its head, 1 its tags. `None` is
+/// sound, which is not kept for anybody.
+///
+/// It goes by what is in the piece, not by its place. In Safari's engine (an
+/// iPhone, the Linux app) older apps let some sound out before the header. Its
+/// pages then have numbers that belong to sound, decoders go by these alone,
+/// and whoever heard such a voice from its beginning heard nothing. So both get
+/// their right numbers here, and older apps hear each other. A piece nobody can
+/// look into goes by its place.
+fn header_place(envelope: &mut Value) -> Option<u64> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let seq = envelope.get("seq").and_then(Value::as_u64)?;
+    let payload = envelope.get("payload").and_then(Value::as_str).unwrap_or_default();
+    if !payload.starts_with(OGG_PAGE) {
+        return (seq <= 1).then_some(seq);
+    }
+    if payload.len() > HEADER_PAGE_MAX {
+        return None;
+    }
+    let mut page = STANDARD.decode(payload).ok()?;
+    let inside = 27 + usize::from(*page.get(26)?);
+    let place: u32 = match page.get(inside..inside + 8)? {
+        b"OpusHead" => 0,
+        b"OpusTags" => 1,
+        _ => return None,
+    };
+    if page[18..22] != place.to_le_bytes() {
+        page[6..14].fill(0); // its time: before all sound
+        page[18..22].copy_from_slice(&place.to_le_bytes());
+        page[22..26].fill(0);
+        let checksum = ogg_checksum(&page);
+        page[22..26].copy_from_slice(&checksum.to_le_bytes());
+        envelope["payload"] = json!(STANDARD.encode(page));
+    }
+    Some(u64::from(place))
+}
+
+/// Over the whole page, with zeros where the sum itself belongs.
+fn ogg_checksum(page: &[u8]) -> u32 {
+    page.iter().fold(0, |sum: u32, byte| {
+        (0..8).fold(sum ^ (u32::from(*byte) << 24), |sum, _| {
+            if sum >> 31 == 1 { (sum << 1) ^ 0x04c1_1db7 } else { sum << 1 }
+        })
+    })
+}
+
+/// Cache one relayed audio envelope when it is a header envelope. `seq` is its
+/// `header_place`, and the one it gets with whoever comes later: an app takes
+/// pieces 0 and 1 for the header. A new head (encoder restart) replaces the
+/// sender's previous entry.
 ///
 /// `sender` must be the STREAM-QUALIFIED key (`"{user_id}:mic"` or
 /// `"{user_id}:screen"`): one sender can run two independent opus streams
@@ -130,7 +182,9 @@ pub fn wabidb_header_cache_remember(session_id: &str, sender: &str, seq: u64, en
         entry.clear();
     }
     if entry.len() < HEADER_CACHE_PER_SENDER {
-        entry.push(envelope.clone());
+        let mut kept = envelope.clone();
+        kept["seq"] = json!(seq);
+        entry.push(kept);
     }
 }
 
@@ -1107,6 +1161,56 @@ mod call_security_tests {
         let snap = wabidb_header_cache_snapshot(session);
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0]["payload"], json!("p0"));
+    }
+
+    /// What the real encoder makes of the head and the tags when it is asked in time, and
+    /// when two pieces of sound went out before.
+    const HEAD: &str = "T2dnUwACAAAAAAAAAAAHAAAAAAAAAOYuMYABE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const TAGS: &str = "T2dnUwAAAAAAAAAAAAAHAAAAAQAAAN0NFAkBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+    const LATE_HEAD: &str = "T2dnUwACwBIAAAAAAAAHAAAAAgAAALeB4Y8BE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const LATE_TAGS: &str = "T2dnUwAA//////////8HAAAAAwAAAJ/fHtcBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+
+    #[test]
+    fn a_header_is_known_by_what_is_in_it_and_gets_the_numbers_of_a_header() {
+        let place = |seq: u64, payload: &str| {
+            let mut envelope = json!({"kind": "audio", "seq": seq, "payload": payload});
+            let place = header_place(&mut envelope);
+            assert_eq!(envelope["seq"], json!(seq), "a piece stays where it is in the row");
+            (place, envelope["payload"].as_str().unwrap().to_string())
+        };
+        for (seq, head, tags) in [(0, HEAD, TAGS), (2, LATE_HEAD, LATE_TAGS), (12, LATE_HEAD, LATE_TAGS)] {
+            assert_eq!(place(seq, head), (Some(0), HEAD.to_string()));
+            assert_eq!(place(seq + 1, tags), (Some(1), TAGS.to_string()));
+        }
+        // Sound is never a header, not even as the first piece, be it short or long.
+        let short = HEAD.replace("9wdXNIZWFk", "9wdXNzb3Vu"); // "Opussoun"
+        let long = format!("{OGG_PAGE}{}", "A".repeat(HEADER_PAGE_MAX));
+        for sound in [&short, &long] {
+            assert_ne!(sound.as_str(), HEAD);
+            assert_eq!(place(0, sound), (None, sound.to_string()));
+        }
+        // What is no page at all goes by its place.
+        for (seq, kept) in [(0, Some(0)), (1, Some(1)), (2, None)] {
+            assert_eq!(place(seq, "c2VhbGVk").0, kept);
+        }
+        // Cut off or broken: nobody keeps it, and nothing falls over.
+        for broken in [OGG_PAGE.to_string(), format!("{OGG_PAGE}!"), HEAD[..36].to_string(), HEAD[..44].to_string()] {
+            assert_eq!(place(0, &broken), (None, broken.clone()));
+        }
+        assert_eq!(header_place(&mut json!({"payload": HEAD})), None);
+    }
+
+    #[test]
+    fn whoever_comes_later_gets_a_late_header_as_the_first_two_pieces() {
+        let _fixture = isolated_header_cache();
+        let session = "hdr-late";
+        for (seq, payload) in [(2, LATE_HEAD), (3, LATE_TAGS)] {
+            let mut envelope = json!({"seq": seq, "payload": payload});
+            let place = header_place(&mut envelope).unwrap();
+            wabidb_header_cache_remember(session, "2:mic", place, &envelope);
+        }
+        let snap = wabidb_header_cache_snapshot(session);
+        assert_eq!(snap, [json!({"seq": 0, "payload": HEAD}), json!({"seq": 1, "payload": TAGS})]);
     }
 
     #[test]

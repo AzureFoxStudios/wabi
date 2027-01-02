@@ -1,6 +1,6 @@
 //! Versioned Project assistant conversations and bounded worker checkpoints.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -92,24 +92,16 @@ pub struct ProjectWorkerProjection;
 impl ProjectWorkerProjection {
     pub fn get(state: &ProjectionState, channel: &str, id: &str) -> Result<Option<ProjectWorker>> {
         state
-            .get(WORKER_INDEX, &key(channel, id))
+            .get(WORKER_INDEX, &key(channel, id))?
             .map(|b| decode_worker(&b))
             .transpose()
     }
     pub fn list(state: &ProjectionState, channel: &str) -> Result<Vec<ProjectWorker>> {
         let mut values = vec![];
-        let mut error = None;
-        state.prefix_scan(
-            WORKER_INDEX,
-            &prefix(channel),
-            |_, bytes| match decode_worker(bytes) {
-                Ok(v) => values.push(v),
-                Err(e) => error = Some(e),
-            },
-        );
-        if let Some(e) = error {
-            return Err(e);
-        }
+        state.try_prefix_scan(WORKER_INDEX, &prefix(channel), |_, bytes| {
+            values.push(decode_worker(bytes)?);
+            Ok(())
+        })?;
         values.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(values)
     }
@@ -124,8 +116,7 @@ impl Projection for ProjectWorkerProjection {
             WORKER_INDEX,
             key(&worker.channel_id, &worker.worker_id),
             encode_worker(&worker),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }
@@ -159,7 +150,7 @@ pub struct ProjectRunProjection;
 impl ProjectRunProjection {
     pub fn get(state: &ProjectionState, channel: &str, id: &str) -> Result<Option<ProjectRun>> {
         state
-            .get(INDEX, &key(channel, id))
+            .get(INDEX, &key(channel, id))?
             .map(|b| decode(&b))
             .transpose()
     }
@@ -173,14 +164,10 @@ impl ProjectRunProjection {
     }
     fn scan(state: &ProjectionState, prefix: &[u8]) -> Result<Vec<ProjectRun>> {
         let mut values = vec![];
-        let mut error = None;
-        state.prefix_scan(INDEX, prefix, |_, bytes| match decode(bytes) {
-            Ok(v) => values.push(v),
-            Err(e) => error = Some(e),
-        });
-        if let Some(e) = error {
-            return Err(e);
-        }
+        state.try_prefix_scan(INDEX, prefix, |_, bytes| {
+            values.push(decode(bytes)?);
+            Ok(())
+        })?;
         values.sort_by_key(|r| r.created_at_micros);
         Ok(values)
     }
@@ -195,8 +182,7 @@ impl Projection for ProjectRunProjection {
             INDEX,
             key(&run.channel_id, &run.run_id),
             encode(&run),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }

@@ -10,32 +10,28 @@ use std::time::Duration;
 use wabidb::{
     domain::ChannelKind,
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{forum, messages, room_placement},
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 const FILE: &str = "ai_spaces.json";
 
 /// Store something as if the server's clock had shown another time.
-async fn store_event(s: &Server, room: &str, event_type: &str, stream_kind: u8, plaintext: Vec<u8>) {
+async fn store_event(s: &Server, room: &str, event_type: &str, payload: Vec<u8>) {
     let engine = s.state.wdb.engine();
-    engine.get_or_create_stream_key(room).await.unwrap();
-    let placement = engine.projection_state().get(room_placement::INDEX, room.as_bytes()).unwrap();
+    let placement = engine.projection_state().get(room_placement::INDEX, room.as_bytes()).unwrap().unwrap();
     let placement = room_placement::decode(&placement).unwrap();
     engine.run_command(CommandCommit {
         room_owner_precondition: Some(RoomOwnerPrecondition {
             channel_id: room.into(), owner_node_id: placement.owner_node_id, expected_epoch: Some(placement.epoch),
         }),
         caller_user_id: s.member,
-        caller_device_id: "primary".into(),
         command_name: "test".into(),
         idempotency_key: Some(uuid::Uuid::new_v4().to_string()),
         events: vec![EventToWrite {
-            stream_id: room.into(), event_type: event_type.into(), stream_kind, record_kind: RecordKind::Event, plaintext,
+            stream_id: room.into(), event_type: event_type.into(), payload,
         }],
         essential: true,
-        response_tx: tokio::sync::oneshot::channel().0,
     }).await.unwrap();
 }
 
@@ -45,7 +41,7 @@ async fn say_at(s: &Server, room: &str, words: &str, at: i64) {
         author_device_id: String::new(), created_at_micros: at, encrypted_body_ref: words.into(), idempotency_key: None,
         edit_history: vec![], edited_at_micros: None, is_deleted: false, is_spoiler: false, files: vec![], extras: Default::default(),
     };
-    store_event(s, room, "message_created", 1, messages::encode_record(&record)).await;
+    store_event(s, room, "message_created", messages::encode_record(&record)).await;
 }
 
 async fn thread_at(s: &Server, room: &str, words: &str, at: i64) {
@@ -54,7 +50,7 @@ async fn thread_at(s: &Server, room: &str, words: &str, at: i64) {
         created_at_micros: at, edited_at_micros: None, is_deleted: false, is_thread_starter: true, title: String::new(),
         tags: vec![], votes_up: 0, votes_down: 0, is_solution: false, category: None,
     };
-    store_event(s, room, "forum_thread_created", 6, forum::encode_record(&record)).await;
+    store_event(s, room, "forum_thread_created", forum::encode_record(&record)).await;
 }
 
 async fn reads(s: &Server, path: String, credential: &str, words: &str) -> bool {

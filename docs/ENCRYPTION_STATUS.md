@@ -33,6 +33,8 @@ The label is about who has checked it and what an operator who cheats could do. 
 
 The full threat model is ADR-0002 §2.
 
+**Conversations that are not encrypted** stand readable in the server's database, and the database is not encrypted on the disk (one SQLite file since January 2027). Whoever has the disk or a backup reads them. That is a different matter from the encryption described here, and the older versions were no better: their log was encrypted, but the key lay beside it, and a second file held the same messages readable.
+
 ## What is enforced and tested
 
 The server refuses; it does not trust the client to behave. Each row names where the proof is.
@@ -96,7 +98,7 @@ Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No ou
 
 ## Calls
 
-Since 2 January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to; the call of a group is too, as long as every device in it can encrypt. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
+Since January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to; the call of a group is too, as long as every device in it can encrypt. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
 
 Voice rooms and calls over LiveKit are not encrypted from device to device yet. They are server-readable, like a channel. The call of a group that LiveKit carries says "Server-readable".
 

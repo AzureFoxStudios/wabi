@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ForumFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -141,7 +141,7 @@ impl ForumProjection {
     /// Look up a single forum post.
     pub fn get_post(state: &ProjectionState, channel_id: &str, thread_id: &str, post_id: &str) -> Result<Option<ForumPostRecord>> {
         let key = encode_key(channel_id, thread_id, post_id);
-        match state.get("forum_posts", &key) {
+        match state.get("forum_posts", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -156,13 +156,13 @@ impl ForumProjection {
         prefix.extend_from_slice(&(thread_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(thread_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -173,13 +173,13 @@ impl ForumProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if record.is_thread_starter && (include_deleted || !record.is_deleted) {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -191,12 +191,12 @@ impl ForumProjection {
         state: &ProjectionState,
         channel_id: &str,
         shown: impl Fn(i64) -> bool,
-    ) -> HashMap<String, ThreadReplies> {
+    ) -> Result<HashMap<String, ThreadReplies>> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut threads: HashMap<String, ThreadReplies> = HashMap::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            let Ok(post) = decode_record(value) else { return };
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            let Some(post) = readable("forum_posts", key, decode_record(value)) else { return };
             if post.is_deleted || post.is_thread_starter || !shown(post.created_at_micros) {
                 return;
             }
@@ -207,29 +207,29 @@ impl ForumProjection {
                 replies.last_at_micros = post.created_at_micros;
                 replies.last_user_id = post.author_user_id;
             }
-        });
-        threads
+        })?;
+        Ok(threads)
     }
 
     /// Every post of a channel, also removed ones: who wrote it, when, and whether it began a thread.
-    pub fn authors(state: &ProjectionState, channel_id: &str) -> Vec<(u64, i64, bool)> {
+    pub fn authors(state: &ProjectionState, channel_id: &str) -> Result<Vec<(u64, i64, bool)>> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut authors = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 authors.push((record.author_user_id, record.created_at_micros, record.is_thread_starter));
             }
-        });
-        authors
+        })?;
+        Ok(authors)
     }
 
     /// Every post that can still be read, in all channels: a removed post is left
     /// out, and so is every answer in a removed thread.
-    pub fn standing_posts(state: &ProjectionState) -> Vec<StandingPost> {
+    pub fn standing_posts(state: &ProjectionState) -> Result<Vec<StandingPost>> {
         let mut posts = Vec::new();
         state.for_each("forum_posts", |key, value| {
-            if let Ok(record) = decode_record(value) {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     posts.push(StandingPost {
                         key: key.to_vec(),
@@ -243,124 +243,75 @@ impl ForumProjection {
                     });
                 }
             }
-        });
+        })?;
         let threads: std::collections::HashSet<(String, String)> = posts.iter()
             .filter(|post| post.is_thread_starter)
             .map(|post| (post.channel_id.clone(), post.thread_id.clone()))
             .collect();
         posts.retain(|post| threads.contains(&(post.channel_id.clone(), post.thread_id.clone())));
-        posts
+        Ok(posts)
     }
 
     /// Who voted a post up, for every post: the post's key and the voter.
-    pub fn up_votes(state: &ProjectionState) -> Vec<(Vec<u8>, u64)> {
+    pub fn up_votes(state: &ProjectionState) -> Result<Vec<(Vec<u8>, u64)>> {
         let mut votes = Vec::new();
         state.for_each("forum_votes", |key, value| {
-            if let (Ok(vote), Some(post)) = (decode_voter(value), key.len().checked_sub(8)) {
+            if let (Some(vote), Some(post)) =
+                (readable("forum_votes", key, decode_voter(value)), key.len().checked_sub(8))
+            {
                 if vote.direction == "up" {
                     votes.push((key[..post].to_vec(), vote.voter_user_id));
                 }
             }
-        });
-        votes
+        })?;
+        Ok(votes)
     }
 
     /// When the newest thread or post still in a channel was written.
-    pub fn newest_created_at(state: &ProjectionState, channel_id: &str) -> Option<i64> {
+    pub fn newest_created_at(state: &ProjectionState, channel_id: &str) -> Result<Option<i64>> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut newest = None;
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     newest = newest.max(Some(record.created_at_micros));
                 }
             }
-        });
-        newest
+        })?;
+        Ok(newest)
     }
 
     /// Visits every post and answer still in a channel, in one pass.
-    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(ForumPostRecord)) {
+    pub fn each_live(
+        state: &ProjectionState,
+        channel_id: &str,
+        mut visit: impl FnMut(ForumPostRecord),
+    ) -> Result<()> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     visit(record);
                 }
             }
-        });
-    }
-
-    /// Whether there is any post whose votes could be counted another way. A
-    /// saved score of 0 says nothing: an older build let an edit that was
-    /// written beside a vote put the score back.
-    pub(crate) fn holds_posts(state: &ProjectionState) -> bool {
-        state.index_len("forum_posts") > 0
-    }
-
-    /// Whether posts rebuilt from the log are the saved ones, but for their
-    /// scores. A saved post with votes that has none in the log means that votes
-    /// are missing from the log, so that counts as a difference too. The other
-    /// way round the log knows more, see [`Self::holds_posts`].
-    pub(crate) fn only_votes_differ(
-        saved: &ProjectionState,
-        rebuilt: &ProjectionState,
-    ) -> std::result::Result<(), String> {
-        let mut problem = None;
-        let mut found = 0;
-        saved.for_each("forum_posts", |key, value| {
-            if problem.is_some() {
-                return;
-            }
-            let ours = decode_record(value);
-            let theirs = rebuilt.get("forum_posts", key).map(|value| decode_record(&value));
-            let (Ok(ours), Some(Ok(theirs))) = (ours, theirs) else {
-                problem = Some("a saved post is not in the log, or cannot be read".to_string());
-                return;
-            };
-            found += 1;
-            let voted = |post: &ForumPostRecord| post.votes_up + post.votes_down > 0;
-            if voted(&ours) && !voted(&theirs) {
-                problem = Some(format!("the votes on {} are not in the log", ours.post_id));
-            } else if (ForumPostRecord { votes_up: ours.votes_up, votes_down: ours.votes_down, ..theirs }) != ours {
-                problem = Some(format!("{} is not the same in the log", ours.post_id));
-            }
-        });
-        if problem.is_none() && found != rebuilt.index_len("forum_posts") {
-            problem = Some("the log holds posts that were not saved".to_string());
-        }
-        problem.map_or(Ok(()), Err)
+        })
     }
 
     /// Every account's vote on one post, by voter. Votes counted before voters
     /// were recorded, and not recounted since, are in the score only.
-    pub fn votes_on(state: &ProjectionState, channel_id: &str, thread_id: &str, post_id: &str) -> Vec<ForumVoteRecord> {
+    pub fn votes_on(
+        state: &ProjectionState,
+        channel_id: &str,
+        thread_id: &str,
+        post_id: &str,
+    ) -> Result<Vec<ForumVoteRecord>> {
         let mut votes = Vec::new();
-        state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |_key, value| {
-            votes.extend(decode_voter(value).ok());
-        });
-        votes
-    }
-
-    /// Remove all soft-deleted records from the `forum_posts` index, and the
-    /// votes on them.
-    pub fn compact(state: &ProjectionState) -> usize {
-        let mut removed = Vec::new();
-        state.for_each("forum_posts", |key, value| {
-            if decode_record(value).is_ok_and(|post| post.is_deleted) {
-                removed.push(key.to_vec());
-            }
-        });
-        for post in removed {
-            state.compact_index("forum_votes", |key, _value| key.starts_with(&post));
-        }
-        state.compact_index("forum_posts", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })
+        state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |key, value| {
+            votes.extend(readable("forum_votes", key, decode_voter(value)));
+        })?;
+        Ok(votes)
     }
 }
 
@@ -427,7 +378,7 @@ impl ForumProjection {
         record.is_thread_starter = true;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
         let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
+        state.insert("forum_posts", key, value)?;
         Ok(())
     }
 
@@ -437,7 +388,7 @@ impl ForumProjection {
         record.is_thread_starter = false;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
         let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
+        state.insert("forum_posts", key, value)?;
         Ok(())
     }
 
@@ -447,29 +398,26 @@ impl ForumProjection {
     fn apply_whole_post(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let mut record: ForumPostRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        if let Some(Ok(stored)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) {
+        if let Some(bytes) = state.get("forum_posts", &key)? {
+            let stored = decode_record(&bytes)?;
             (record.votes_up, record.votes_down) = (stored.votes_up, stored.votes_down);
         }
-        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
+        state.insert("forum_posts", key, encode_record(&record))?;
         Ok(())
     }
 
     /// One vote per account and post: the same way again changes nothing, the
-    /// other way moves it. The log still holds repeats from builds that counted
-    /// every press, so this decides, not the route.
+    /// other way moves it. This decides it, not the route.
     fn apply_post_voted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let v = decode_vote(&event.payload)?;
         if !matches!(v.direction.as_str(), "up" | "down") {
             return Ok(());
         }
         let key = encode_key(&v.channel_id, &v.thread_id, &v.post_id);
-        let Some(Ok(mut record)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) else {
-            return Ok(());
-        };
+        let Some(bytes) = state.get("forum_posts", &key)? else { return Ok(()) };
+        let mut record = decode_record(&bytes)?;
         let voter_key = voter_key(&key, v.actor_user_id);
-        // A row this build cannot read (a newer build's) is counted anew; the
-        // recount of that start puts it right (`engine::core_projections`).
-        let before = state.get("forum_votes", &voter_key).and_then(|bytes| decode_voter(&bytes).ok());
+        let before = state.get("forum_votes", &voter_key)?.map(|bytes| decode_voter(&bytes)).transpose()?;
         match before.as_ref().map(|vote| vote.direction.as_str()) {
             Some(same) if same == v.direction => return Ok(()),
             Some("up") => record.votes_up = record.votes_up.saturating_sub(1),
@@ -483,8 +431,8 @@ impl ForumProjection {
             direction: v.direction,
             commit_seq: event.commit_seq,
         };
-        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
-        state.insert("forum_votes", voter_key, encode_voter(&vote), event.commit_seq);
+        state.insert("forum_posts", key, encode_record(&record))?;
+        state.insert("forum_votes", voter_key, encode_voter(&vote))?;
         Ok(())
     }
 
@@ -499,25 +447,23 @@ impl ForumProjection {
         prefix.extend_from_slice(s.thread_id.as_bytes());
         let mut updates: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         state.prefix_scan("forum_posts", &prefix, |key, value| {
-            if let Ok(mut record) = decode_record(value) {
+            if let Some(mut record) = readable("forum_posts", key, decode_record(value)) {
                 if key != s.post_id.as_bytes() && record.is_solution {
                     record.is_solution = false;
                     updates.push((key.to_vec(), encode_record(&record)));
                 }
             }
-        });
+        })?;
         for (k, v) in updates {
-            state.insert("forum_posts", k, v, event.commit_seq);
+            state.insert("forum_posts", k, v)?;
         }
 
         // Set solution on the target post
         let key = encode_key(&s.channel_id, &s.thread_id, &s.post_id);
-        if let Some(bytes) = state.get("forum_posts", &key) {
-            if let Ok(mut record) = decode_record(&bytes) {
-                record.is_solution = true;
-                let value = encode_record(&record);
-                state.insert("forum_posts", key, value, event.commit_seq);
-            }
+        if let Some(bytes) = state.get("forum_posts", &key)? {
+            let mut record = decode_record(&bytes)?;
+            record.is_solution = true;
+            state.insert("forum_posts", key, encode_record(&record))?;
         }
         Ok(())
     }
@@ -539,8 +485,8 @@ impl QueryableProjection for ForumProjection {
                     prefix.extend_from_slice(&(thread_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(thread_id.as_bytes());
                 }
-                state.prefix_scan("forum_posts", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("forum_posts", &prefix, |key, value| {
+                    if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                         if filter.threads_only && !record.is_thread_starter {
                             return;
                         }
@@ -549,11 +495,11 @@ impl QueryableProjection for ForumProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
-                state.for_each("forum_posts", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("forum_posts", |key, value| {
+                    if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                         if let Some(thread_id) = &filter.thread_id {
                             if &record.thread_id != thread_id {
                                 return;
@@ -567,7 +513,7 @@ impl QueryableProjection for ForumProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -627,11 +573,11 @@ mod tests {
             let gone = ForumPostRecord { is_deleted: true, ..ForumProjection::get_post(&state, "ch_forum", thread, post).unwrap().unwrap() };
             forum.apply(&make_event(seq, "forum_post_deleted", &gone), &state).unwrap();
         }
-        let posts = ForumProjection::standing_posts(&state);
+        let posts = ForumProjection::standing_posts(&state).unwrap();
         let mut left: Vec<&str> = posts.iter().map(|post| post.post_id.as_str()).collect();
         left.sort_unstable();
         assert_eq!(left, ["post_1", "post_3"]);
-        let votes = ForumProjection::up_votes(&state);
+        let votes = ForumProjection::up_votes(&state).unwrap();
         assert_eq!(votes.len(), 3, "a vote down is not one up");
         let answer = posts.iter().find(|post| post.post_id == "post_3").unwrap();
         assert_eq!(votes.iter().filter(|(post, _)| *post == answer.key).map(|(_, voter)| *voter).collect::<Vec<_>>(), [7]);
@@ -654,7 +600,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.post_id, expected_id);
         assert_eq!(decoded.thread_id, expected_id);
@@ -677,7 +623,7 @@ mod tests {
         proj.apply(&reply_event, &state).unwrap();
         let reply_id = format!("post_{:x}", reply_event.commit_seq);
         let key = encode_key("ch_forum", &thread_id, &reply_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.body, "Reply");
         assert!(!decoded.is_thread_starter);
@@ -692,7 +638,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.body = "Edited body".into();
         let edit_event = DurableEvent {
@@ -702,7 +648,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.body, "Edited body");
     }
 
@@ -715,7 +661,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -725,7 +671,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -777,7 +723,7 @@ mod tests {
         }
         // Delete reply 3.
         let reply3_key = encode_key("ch_forum", &thread_id, &format!("post_{:x}", 3));
-        let stored = state.get("forum_posts", &reply3_key).unwrap();
+        let stored = state.get("forum_posts", &reply3_key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(5, "forum_post_deleted", &deleted), &state).unwrap();
@@ -802,7 +748,7 @@ mod tests {
         }
         // Delete thread 2.
         let key = encode_key("ch_forum", &format!("post_{:x}", 2), &format!("post_{:x}", 2));
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "forum_post_deleted", &deleted), &state).unwrap();
@@ -831,7 +777,7 @@ mod tests {
                 is_thread_starter: thread == post,
                 ..thread_starter()
             };
-            state.insert("forum_posts", encode_key(channel, thread, post), encode_record(&record), 1);
+            state.insert("forum_posts", encode_key(channel, thread, post), encode_record(&record)).unwrap();
         };
         save("ch_forum", "t1", "t1", 1, 10, false, false);
         // Saved out of order: the newest one counts, not the last one read.
@@ -841,41 +787,16 @@ mod tests {
         save("ch_forum", "t2", "t2", 1, 20, false, false);
         save("ch_other", "t1", "d", 5, 60, false, false);
 
-        let all = ForumProjection::replies_by_thread(&state, "ch_forum", |_| true);
+        let all = ForumProjection::replies_by_thread(&state, "ch_forum", |_| true).unwrap();
         assert_eq!(all.len(), 1, "a thread without replies has no row, and another room does not count");
         assert_eq!(all["t1"], ThreadReplies { count: 2, last_at_micros: 40, last_user_id: 2, has_solution: true });
 
-        let later = ForumProjection::replies_by_thread(&state, "ch_forum", |at| at >= 35);
+        let later = ForumProjection::replies_by_thread(&state, "ch_forum", |at| at >= 35).unwrap();
         assert_eq!(
             later["t1"],
             ThreadReplies { count: 1, last_at_micros: 40, last_user_id: 2, has_solution: false },
             "a hidden solution is not given away",
         );
-    }
-
-    #[test]
-    fn compact_removes_deleted_forum_posts() {
-        let state = ProjectionState::new();
-        let proj = ForumProjection;
-        for seq in 1..=3 {
-            let mut r = thread_starter();
-            r.body = format!("Thread {seq}");
-            proj.apply(&make_event(seq, "forum_thread_created", &r), &state).unwrap();
-        }
-        // Delete thread 2.
-        let key = encode_key("ch_forum", &format!("post_{:x}", 2), &format!("post_{:x}", 2));
-        let stored = state.get("forum_posts", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "forum_post_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(ForumProjection::list_posts(&state, "ch_forum", &format!("post_{:x}", 2), true).unwrap().len(), 1);
-        assert_eq!(ForumProjection::list_threads(&state, "ch_forum", true).unwrap().len(), 3);
-
-        let removed = ForumProjection::compact(&state);
-        assert_eq!(removed, 1);
-
-        assert_eq!(ForumProjection::list_threads(&state, "ch_forum", true).unwrap().len(), 2);
     }
 
     #[test]
@@ -949,7 +870,7 @@ mod tests {
         };
         proj.apply(&vote_event, &state).unwrap();
 
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.votes_up, 1);
         assert_eq!(decoded.votes_down, 0);
     }
@@ -1006,12 +927,12 @@ mod tests {
 
         // Check reply1 is solution
         let key1 = encode_key("ch_forum", &thread_id, &reply1_id);
-        let decoded1 = decode_record(&state.get("forum_posts", &key1).unwrap()).unwrap();
+        let decoded1 = decode_record(&state.get("forum_posts", &key1).unwrap().unwrap()).unwrap();
         assert!(decoded1.is_solution);
 
         // Check reply2 is NOT solution
         let key2 = encode_key("ch_forum", &thread_id, &reply2_id);
-        let decoded2 = decode_record(&state.get("forum_posts", &key2).unwrap()).unwrap();
+        let decoded2 = decode_record(&state.get("forum_posts", &key2).unwrap().unwrap()).unwrap();
         assert!(!decoded2.is_solution);
 
         // Now mark reply2 as solution — reply1 should be cleared
@@ -1029,10 +950,10 @@ mod tests {
         };
         proj.apply(&sol_event2, &state).unwrap();
 
-        let decoded1b = decode_record(&state.get("forum_posts", &key1).unwrap()).unwrap();
+        let decoded1b = decode_record(&state.get("forum_posts", &key1).unwrap().unwrap()).unwrap();
         assert!(!decoded1b.is_solution);
 
-        let decoded2b = decode_record(&state.get("forum_posts", &key2).unwrap()).unwrap();
+        let decoded2b = decode_record(&state.get("forum_posts", &key2).unwrap().unwrap()).unwrap();
         assert!(decoded2b.is_solution);
     }
 
@@ -1118,7 +1039,7 @@ mod tests {
             proj.apply(&make_event(seq, "forum_thread_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_forum", &format!("post_{:x}", 2), &format!("post_{:x}", 2));
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "forum_post_deleted", &deleted), &state).unwrap();
@@ -1183,7 +1104,7 @@ mod tests {
         assert_eq!(after(11, "down"), (1, 1));
         assert_eq!(after(11, "down"), (1, 1));
         assert_eq!(after(11, "sideways"), (1, 1));
-        let votes = ForumProjection::votes_on(&state, "ch_forum", "post_1", "post_1");
+        let votes = ForumProjection::votes_on(&state, "ch_forum", "post_1", "post_1").unwrap();
         assert_eq!(votes.iter().map(|vote| (vote.voter_user_id, vote.direction.as_str(), vote.commit_seq)).collect::<Vec<_>>(), [(11, "down", 5), (12, "up", 4)]);
     }
 
@@ -1199,19 +1120,5 @@ mod tests {
             let post = stored(&state);
             assert_eq!((post.votes_up, post.votes_down, post.body.as_str()), (1, 0, event_type));
         }
-    }
-
-    #[test]
-    fn compact_takes_the_votes_on_a_removed_post_along() {
-        let (proj, state) = voted_thread();
-        proj.apply(&make_event(2, "forum_thread_created", &thread_starter()), &state).unwrap();
-        cast(&proj, &state, 3, 11, "up");
-        cast(&proj, &state, 4, 12, "down");
-        assert_eq!(ForumProjection::compact(&state), 0);
-        assert_eq!(state.index_len("forum_votes"), 2);
-        let removed = ForumPostRecord { is_deleted: true, ..stored(&state) };
-        proj.apply(&make_event(5, "forum_post_deleted", &removed), &state).unwrap();
-        assert_eq!(ForumProjection::compact(&state), 1);
-        assert_eq!((state.index_len("forum_votes"), state.index_len("forum_posts")), (0, 1));
     }
 }

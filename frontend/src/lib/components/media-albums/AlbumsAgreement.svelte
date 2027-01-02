@@ -11,6 +11,7 @@
 	import { showToast } from '$lib/toast';
 	import Icon from '../ui/Icon.svelte';
 	import { cachedE2eeStatus, e2eeStatusRevision, setRoomAlbumsAgreement } from '$lib/dm/dmE2eeState';
+	import { E2eeElsewhereError } from '$lib/e2eeSendFailure';
 	import { albumsAgreementView } from './albumsAgreementView';
 
 	export let channelId: string;
@@ -44,7 +45,7 @@
 			await setRoomAlbumsAgreement(channelId, agree);
 		} catch (error) {
 			console.error('Albums agreement failed:', error);
-			showToast($_('albums_agreement.failed'), 'error');
+			if (!(error instanceof E2eeElsewhereError)) showToast($_('albums_agreement.failed'), 'error');
 		} finally {
 			busy = false;
 		}

@@ -12,9 +12,10 @@
 	import { projectColumns } from '$lib/business/projectColumns';
 	import { ArrivedBefore, whyNot } from '$lib/business/projectRefusal';
 	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
-	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
+	import type { cardFields, ListedCard, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import { showToast } from '$lib/toast';
 	import ProjectCardDialog from './ProjectCardDialog.svelte';
+	import WholeCard from './WholeCard.svelte';
 
 	interface Props {
 		channelId: string;
@@ -22,7 +23,7 @@
 		taskId: string | null;
 		dueDate?: string;
 		/** What the host has already read, so that the card opens at once. */
-		cards?: ProjectCard[];
+		cards?: ListedCard[];
 		members?: ProjectMember[];
 		onclose: () => void;
 		onsaved?: (card: ProjectCard) => void;
@@ -50,27 +51,26 @@
 		});
 	});
 
-	async function save(fields: ReturnType<typeof cardFields>, send: Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1]): Promise<void> {
+	/** `task` is the card as the window shows it: the list may know a newer one whose texts aren't here yet. */
+	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1]): Promise<void> {
 		if (saving || !fields.title) return;
 		saving = true;
 		error = '';
 		try {
-			const task = card;
 			const saved = await send(({ operationId, correct, onto }) => (task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)));
 			onsaved?.(saved);
 			onclose();
 		} catch (cause) {
-			error = await reason(cause);
+			error = await reason(cause, task?.revision);
 		} finally {
 			saving = false;
 		}
 	}
 	/** What went wrong, in words. After a conflict the newer card is handed to the dialog, which keeps what was typed. */
-	async function reason(cause: unknown): Promise<string> {
+	async function reason(cause: unknown, before: number | undefined): Promise<string> {
 		const status = cause instanceof WorkflowError ? cause.status : 0;
 		if (cause instanceof ArrivedBefore) return whyNot(cause);
 		if (status === 409) {
-			const before = card?.revision;
 			// `changeCard` has just asked for all cards anew.
 			cards = await fetchCards(channelId).catch(() => cards);
 			// Still the same version here: the newer one couldn't be read, so nobody knows whose it is.
@@ -84,5 +84,9 @@
 </script>
 
 {#if card || !taskId}
-	<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void save(fields, send)} {onclose} />
+	<WholeCard {card} {onclose}>
+		{#snippet children(card)}
+			<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(card, fields, send)} onarchive={(fields, send) => void save(card, fields, send)} {onclose} />
+		{/snippet}
+	</WholeCard>
 {/if}

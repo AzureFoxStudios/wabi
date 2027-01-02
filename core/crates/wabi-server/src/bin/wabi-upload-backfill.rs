@@ -60,13 +60,12 @@ async fn main() -> Result<()> {
     )?;
     let wdb_dir = args.data_dir.join("wabidb");
     require_real_directory(&wdb_dir, "WabiDB directory")?;
-    require_regular_file(&wdb_dir.join("storage-manifest.json"), "WabiDB manifest")?;
-    let has_external_key = std::env::var("WABIDB_ROOT_KEY")
-        .ok()
-        .is_some_and(|value| !value.trim().is_empty());
-    if !has_external_key {
-        require_regular_file(&wdb_dir.join("root_key"), "WabiDB root key")?;
-    }
+    // Not even a preview moves the data of an older version.
+    ensure!(
+        wabidb::inspect::has_database(&wdb_dir),
+        "there is no database (wabi.sqlite3) in {}. Start the server of this version on it once, stop it, and run this again",
+        wdb_dir.display()
+    );
     if args.apply {
         for marker in ["writer-fenced-v1", "activation-pending-v1"] {
             match std::fs::symlink_metadata(wdb_dir.join(marker)) {

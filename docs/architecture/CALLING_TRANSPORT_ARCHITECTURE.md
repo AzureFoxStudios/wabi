@@ -193,7 +193,7 @@ The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;
 live audio/video envelopes use authenticated Socket.IO rooms. The server
 maintains a bounded, ephemeral cache of initial Opus headers for late joiners.
-The event-sourced database remains responsible for persistent application
+The database remains responsible for persistent application
 state, not an append-only audio recording. Optional recording is separate.
 
 ## Direct-call route handshake (2026-11-29)
@@ -473,9 +473,9 @@ holds.
 
 A picture that is wanted again starts with the sender's next full picture. On a
 screen where nothing moves that can take long, so the app has to ask the sender
-for one. A sound cannot be played without the first two packets of its
-stream, so when `screen-sound` is wanted again the Authority sends those once
-more, as it does on joining. When it cannot, because the queue is full or staff
+for one. Older apps cannot play a sound without the header of its stream
+([how a voice begins](#how-a-voice-begins-2027-01-02)), so when `screen-sound` is
+wanted again the Authority sends that once more, as it does on joining. When it cannot, because the queue is full or staff
 deafened the person, the sound stays left out, and the answer says so.
 
 This is for relayed media only. What two browsers send each other directly, and
@@ -500,6 +500,40 @@ The two media routes consume that selected, processed microphone:
 Relay capture starts only after correlated `wabidb-call-joined` authorization.
 Socket loss stops both encoders immediately; rejoin restarts with fresh Opus
 headers. Client and server changes to this acknowledgment must ship together.
+
+### How a voice begins (2027-01-02)
+
+Over the relay a voice is a row of Ogg pages: a head (`OpusHead`), tags (`OpusTags`),
+then sound. Whoever plays it makes a decoder from the head. The decoder used here
+(opus-recorder) tells header and sound apart by the number of a page alone: 0 and 1 are
+the header, everything above is sound. A header with a higher number is decoded as sound.
+The decoder says nothing and never comes back from that page: nothing is heard of that
+voice any more, and one processor core of the listener stays busy, in Safari's engine also
+after the voice is gone.
+
+The encoder sits on the browser's sound thread. It is asked for its header by a message,
+and in the same moment the microphone is plugged in. Nothing puts the two in order. In
+Chrome and Firefox the header came first whenever somebody looked; in Safari's engine
+(iPhone, iPad, Safari, the Linux app) often one to twelve pages of sound did. Until a
+page held 800 ms that did no harm. Since 7 September 2026 it holds 40, and whoever spoke
+there was often heard by nobody.
+
+| Who | What they do about it |
+|---|---|
+| Who speaks: `headerFirst` in `oggPages.ts` | Head and tags go out first, and every page gets its place in the row as its number. Of the sound before them about the last 200 ms follow right behind |
+| The Authority: `header_place` in `call_security.rs` | Knows a header by what is in it. A late one gets its right numbers on the way through, so two older apps hear each other, and is kept as pieces 0 and 1 for whoever comes later |
+| Who listens: `numberByKind` and `A_HEAD` in `oggPages.ts` | Every page gets a number that says what is in it. A voice without any head is played with one of ours, because all voices here have one channel and 48 kHz |
+| Who listens: `DECODER_GOES_ON` in `oggPages.ts` | A page that is no sound is silent, and the decoder goes on with the next one |
+
+A voice message of the Linux app comes from the same encoder and goes through
+`headerFirst` too (`components/oggRecorder.ts`).
+
+Two checks count silence. `scripts/desktop-call-smoke.mjs` lets two finished Linux apps
+talk to each other: 20 rounds before every release, 6 on a pull request that builds the
+app. `frontend/scripts/call-webkit-browser-smoke.mjs` does it with Playwright's WebKit and
+Chromium on every pull request that changes the page or the Authority. Both load the page
+anew before most rounds, because the first sound of a page is the one that went wrong,
+and both let somebody come later.
 
 ### Another microphone or speaker during a call (2026-12-30)
 

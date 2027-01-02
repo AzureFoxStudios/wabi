@@ -203,6 +203,13 @@ describe('dmEncryptionError: plain words, never the raw message', () => {
 		expect(copy.text).toContain('starts with http');
 	});
 
+	test('when all places for keys are taken, a button leads to their list, and only then', () => {
+		const full = dmEncryptionError('check', new Error('E2EE devices are limited to 8 active devices per account'));
+		expect(full).toMatchObject({ title: 'This device has no key yet', devicesFull: true });
+		expect(full.text).toContain('8 other devices');
+		for (const raw of raws) expect(dmEncryptionError('check', new Error(raw)).devicesFull).toBeUndefined();
+	});
+
 	test('each action says what stayed unchanged', () => {
 		expect(dmEncryptionError('check', new Error('boom')).text).toContain('Sending stays paused');
 		expect(dmEncryptionError('enable', null).text).toBe('Nothing changed. Try again.');

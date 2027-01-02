@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, IncidentsFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -60,7 +60,7 @@ impl IncidentProjection {
     /// Look up a single incident.
     pub fn get_incident(state: &ProjectionState, channel_id: &str, incident_id: &str) -> Result<Option<IncidentRecord>> {
         let key = encode_key(channel_id, incident_id);
-        match state.get("incidents", &key) {
+        match state.get("incidents", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -73,23 +73,14 @@ impl IncidentProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("incidents", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("incidents", &prefix, |key, value| {
+            if let Some(record) = readable("incidents", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
-    }
-
-    /// Remove all soft-deleted records from the `incidents` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("incidents", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })
     }
 }
 
@@ -120,7 +111,7 @@ impl IncidentProjection {
         record.incident_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 
@@ -128,7 +119,7 @@ impl IncidentProjection {
         let record: IncidentRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 
@@ -136,7 +127,7 @@ impl IncidentProjection {
         let record: IncidentRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 }
@@ -157,18 +148,18 @@ impl QueryableProjection for IncidentProjection {
                     prefix.extend_from_slice(&(incident_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(incident_id.as_bytes());
                 }
-                state.prefix_scan("incidents", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("incidents", &prefix, |key, value| {
+                    if let Some(record) = readable("incidents", key, decode_record(value)) {
                         if !filter.include_deleted && record.is_deleted {
                             return;
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
-                state.for_each("incidents", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("incidents", |key, value| {
+                    if let Some(record) = readable("incidents", key, decode_record(value)) {
                         if let Some(incident_id) = &filter.incident_id {
                             if &record.incident_id != incident_id {
                                 return;
@@ -179,7 +170,7 @@ impl QueryableProjection for IncidentProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -235,7 +226,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.incident_id, expected_id);
         assert_eq!(decoded.severity, "high");
@@ -251,7 +242,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        assert!(state.get("incidents", &key).is_some());
+        assert!(state.get("incidents", &key).unwrap().is_some());
     }
 
     #[test]
@@ -263,7 +254,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.status = "identified".into();
         stored_record.assigned_user_id = Some(42);
@@ -274,7 +265,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("incidents", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("incidents", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.status, "identified");
         assert_eq!(decoded.assigned_user_id, Some(42));
     }
@@ -302,7 +293,7 @@ mod tests {
         }
         // There's no dedicated delete event type; simulate via updated.
         let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "incident_updated", &deleted), &state).unwrap();
@@ -314,27 +305,6 @@ mod tests {
         let with_deleted = IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|i| i.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_incidents() {
-        let state = ProjectionState::new();
-        let proj = IncidentProjection;
-        for seq in 1..=3 {
-            let mut r = sample_incident();
-            r.title = format!("Incident {seq}");
-            proj.apply(&make_event(seq, "incident_created", &r), &state).unwrap();
-        }
-        let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "incident_updated", &deleted), &state).unwrap();
-
-        assert_eq!(IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap().len(), 3);
-        let removed = IncidentProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap().len(), 2);
     }
 
     #[test]
@@ -395,7 +365,7 @@ mod tests {
             proj.apply(&make_event(seq, "incident_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "incident_updated", &deleted), &state).unwrap();

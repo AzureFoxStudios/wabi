@@ -16,6 +16,7 @@ export const LONG = {
 	'workspace-browser-smoke.mjs': 110,
 	'dm-call-camera-browser-smoke.mjs': 100,
 	'change-picture-browser-smoke.mjs': 90,
+	'first-steps-browser-smoke.mjs': 90,
 	'first-visit-browser-smoke.mjs': 90,
 	'older-messages-browser-smoke.mjs': 90,
 	'sign-out-browser-smoke.mjs': 90,

@@ -2,12 +2,12 @@
 # Does the finished AppImage hear a microphone, make sound and play a video on a computer that has nothing for it?
 #
 #   smoke.sh path/to/Wabi.AppImage
-#   smoke.sh --packages        the Ubuntu packages it needs beside those of parts.sh. Only for a container or a build
-#                              machine: PulseAudio pushes PipeWire's sound out of the computer somebody sits at.
+#   smoke.sh --packages        the Ubuntu packages it and ../desktop-call-smoke.mjs need beside those of parts.sh. Only for
+#                              a container or a build machine: PulseAudio pushes PipeWire's sound out of the computer somebody sits at.
 #
 # The microphone is made up (a tone of 440 Hz) and lives on a sound server of its own, like everything else here.
 set -euo pipefail
-if [ "${1:-}" = --packages ]; then echo gstreamer1.0-tools pulseaudio xvfb xauth dbus binutils; exit; fi
+if [ "${1:-}" = --packages ]; then echo gstreamer1.0-tools pulseaudio xvfb xauth dbus binutils webkit2gtk-driver; exit; fi
 appimage="$(realpath "${1:?Usage: smoke.sh path/to/Wabi.AppImage}")"
 here="$(dirname "$(realpath "$0")")"
 work="$(mktemp -d)"

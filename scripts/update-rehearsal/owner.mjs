@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { Person } from './client.mjs';
 import { idOf } from './fill.mjs';
-import { copyHome, open, start, stop } from './server.mjs';
+import { aboutTheMove, copyHome, open, start, stop } from './server.mjs';
+import { goBackToTheLog } from './stored.mjs';
 
 const NEW_PASSWORD = 'Recovered-Made-Up-2026!';
 const recover = (server, body) => new Person('nobody', server).call('/api/auth/recover', { method: 'POST', body });
@@ -31,7 +32,7 @@ export async function fillOwner(program, home) {
 /** What has to hold with NEW on the data the old version left. Changes nothing but sign-ins. */
 export async function asLeftByOld(world, server) {
 	const wrong = [], check = async (what, job) => { try { await job(); } catch (error) { wrong.push(`${what}: ${error.message.split('\n')[0]}`); } };
-	await check('the second owner still owns the server, with five unused codes', async () => { const owner = await back('made_up_second', server); const codes = await owner.ok('/api/admin/recovery-codes'); assert.equal(codes.unused, 5, JSON.stringify(codes)); world.heldByFormer = codes.heldByFormerOwners; });
+	await check('the second owner still owns the server, with five unused codes', async () => { const owner = await back('made_up_second', server); const codes = await owner.ok('/api/admin/recovery-codes'); assert.equal(codes.unused, 5, JSON.stringify(codes)); assert.equal(codes.heldByFormerOwners, 0, 'a handover ends the codes of whoever had the server'); });
 	await check('the first owner does not', async () => { const former = await back('made_up_first', server); assert.equal((await former.call('/api/admin/recovery-codes')).status, 403); });
 	await check('a used code stays used', async () => assert.equal((await recover(server, { code: world.codesOfFirst[0], userId: world.first })).status, 401));
 	return wrong;
@@ -58,29 +59,32 @@ export async function asLeftByNew(world, server) {
 	await check('the third owner owns the server', async () => { const owner = await back('made_up_third', server); await owner.provenPost('/api/bot/rotate', { botUserId: world.bot }); });
 	await check('the second one does not, and signs in with the password the code set', async () => { const former = await back('made_up_second', server, NEW_PASSWORD); assert.ok((await former.call('/api/bot/rotate', { method: 'POST', headers: await former.proven(), body: { botUserId: world.bot } })).status >= 400); });
 	await check('used codes stay used', async () => { for (const [code, userId] of [[world.codesOfFirst[0], world.first], [world.codesOfSecond[0], world.second]]) assert.equal((await recover(server, { code, userId })).status, 401); });
-	await check('the invites of the former owner have ended', async () => { const owner = await back('made_up_third', server); const { invites } = await owner.ok('/api/invites'); assert.equal(invites.find(({ id }) => id === world.inviteOfSecond)?.revoked, true, JSON.stringify(invites).slice(0, 400)); });
-	// Handed over in the old version, which ended nothing: the new owner has to look at this list once.
-	await check('an invite from before an older handover is still open', async () => { const owner = await back('made_up_third', server); assert.equal((await owner.ok('/api/invites')).invites.find(({ id }) => id === world.invite)?.revoked, false); });
+	await check('the invites of both former owners have ended', async () => { const owner = await back('made_up_third', server); const { invites } = await owner.ok('/api/invites'); for (const ended of [world.invite, world.inviteOfSecond]) assert.equal(invites.find(({ id }) => id === ended)?.revoked, true, JSON.stringify(invites).slice(0, 400)); });
 	return wrong;
 }
 
-export async function rehearseOwner({ root, older, newer, say, report, spoil }) {
+/** `spoil` is done before the new version has the data, or with `moved` afterwards. */
+export async function rehearseOwner({ root, older, newer, say, report, spoil, moved }) {
 	const home = join(root, 'owner'), tell = (title, wrong) => { say(`${title}: ${wrong.length ? `${wrong.length} things are wrong` : 'as it has to be'}`); for (const line of wrong) { console.log(`    NOT AS IT HAS TO BE: ${line}`); report.findings.push({ title, line }); } };
 	const world = await fillOwner(older, home);
+	if (moved) await stop(await start(newer, home));
 	if (spoil) say(`SPOILED ON PURPOSE: ${await spoil(home, world)}`);
 	let server = await start(newer, home);
-	tell('the owner after the update', await asLeftByOld(world, server));
-	say(`codes of former owners that still open the server: ${world.heldByFormer}`);
+	const wrong = await asLeftByOld(world, server), move = await aboutTheMove(server, spoil ? 30 : 0);
+	if (spoil) report.move = move;
+	else if (move) wrong.push(move);
+	tell('the owner after the update', wrong);
 	const later = await useOwner(world, server);
 	await stop(server);
 	const kept = await copyHome(home, join(root, 'owner-kept'));
+	await goBackToTheLog(newer, home);
 	server = await open(older, home);
 	if (server.refusal) { report.findings.push({ title: 'the owner, going back', line: server.refusal }); console.log(`    DOES NOT START: ${server.refusal}`); return; }
 	tell('the owner after going back', await asLeftByNew(later, server));
 	assert.equal((await recover(server, { code: later.codesOfThird[0], userId: later.third })).status, 200, 'the old version takes a code the new one made');
 	await stop(server);
 	server = await start(newer, home);
-	// asLeftByNew gave the bot a new key in the old version, which knows nothing of the note about old keys.
+	// asLeftByNew gave the bot a new key in the old version.
 	const old = await (await back('made_up_third', server)).ok('/api/bot/keys-after-handover');
 	if (JSON.stringify(old).includes(String(later.bot))) tell('a bot key renewed in the old version', [`it is still called an old key: ${JSON.stringify(old)}`]);
 	tell('the owner after going forward again', await asLeftByNew(later, server));
