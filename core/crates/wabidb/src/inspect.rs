@@ -427,7 +427,7 @@ mod tests {
             if looks.get() == 1 {
                 let run = || {
                     tokio::runtime::Runtime::new().unwrap().block_on(async {
-                        let sent = event("message_created", "ch_a", encode_record(&record("ch_a", "m-1")));
+                        let sent = created(&record("ch_a", "m-1"));
                         open(dir.path()).await.run_command(command(vec![sent])).await.unwrap();
                     })
                 };

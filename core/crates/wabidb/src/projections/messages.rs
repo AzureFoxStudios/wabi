@@ -741,7 +741,7 @@ pub(crate) fn stored_message_count(state: &ProjectionState) -> usize {
 mod tests {
     use super::*;
     use crate::projections::message_lookup::tests::{apply, put, record};
-    use crate::projections::reactions::{composite_key, ReactionsProjection};
+    use crate::projections::reactions::composite_key;
 
     fn made(room: &str, id: &str, created_at_micros: i64) -> MessageRecord {
         MessageRecord { created_at_micros, ..record(room, id) }
