@@ -413,7 +413,10 @@ async fn closing_saves_what_waits_and_leaves_one_file() {
     // Asked for and not waited for: whoever asks may be gone before the answer.
     for n in 0..50u8 {
         let mut asked = Box::pin(engine.run_command(note(&[n])));
-        assert!(futures_poll(asked.as_mut()).is_none());
+        // The writer can be done before this one look.
+        if let Some(saved) = futures_poll(asked.as_mut()) {
+            saved.unwrap();
+        }
     }
     engine.close();
     assert_eq!(engine.applied_commit_seq(), 50);
