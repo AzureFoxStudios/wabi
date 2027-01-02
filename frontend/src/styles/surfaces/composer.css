@@ -101,6 +101,13 @@
 	-webkit-text-fill-color: var(--w-faint);
 	opacity: 1;
 }
+/* An empty field is one line, also where "Message #a-long-name" is longer than it. */
+.composer .composer__input:placeholder-shown,
+.composer .composer__input::placeholder {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 /* The field shows focus (accent edge + ring); a second outline inside it would be noise. */
 .composer .composer__input:focus,
 .composer .composer__input:focus-visible {

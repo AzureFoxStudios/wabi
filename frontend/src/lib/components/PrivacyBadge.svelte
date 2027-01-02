@@ -19,7 +19,7 @@
 	  It never shrinks; the row's own text gives way.
 	- `popover-trigger`: the same chip as a button that opens the popover (DM and group headers).
 
-	Phones (`surface="phone"`, or "auto" under the 768px phone shell) always use the short
+	Phones (`surface="phone"`, or "auto" where `isMobile` is true) always use the short
 	sentence. The state word is never dropped, cut or reduced to a bare glyph.
 
 	<PrivacyBadge variant="colophon" input={{ channelType: 'text', policy: summary }}
@@ -29,8 +29,8 @@
 	<PrivacyBadge variant="chip" state={rowState} conversation />
 -->
 <script lang="ts">
-	import { MediaQuery } from 'svelte/reactivity';
 	import { _ } from '$lib/i18n';
+	import { isMobile } from '$lib/layoutStoreStates';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
@@ -51,7 +51,7 @@
 
 	type Props = PrivacySubject & {
 		variant?: Variant;
-		/** 'auto' follows the phone shell (≤768px); 'phone' always uses the short sentence. */
+		/** 'auto' follows `isMobile`; 'phone' always uses the short sentence. */
 		surface?: 'desktop' | 'phone' | 'auto';
 		/** Popover Room fact: "#general · Common Ground", "Theo Park". */
 		room?: string | null;
@@ -92,8 +92,7 @@
 	const desktop = $derived(privacyWords(current, { surface: 'desktop', conversation: inConversation, t: $_ }));
 	const phone = $derived(privacyWords(current, { surface: 'phone', conversation: inConversation, t: $_ }));
 
-	const phoneShell = new MediaQuery('max-width: 768px', false);
-	const shortOnly = $derived(surface === 'phone' || (surface === 'auto' && phoneShell.current));
+	const shortOnly = $derived(surface === 'phone' || (surface === 'auto' && $isMobile));
 	const word = $derived(shortOnly ? phone.word : desktop.word);
 
 	const keptSource = $derived(retention === undefined ? (input?.policy ?? null) : retention);

@@ -13,7 +13,8 @@ import { isDesktopTauri, isMobileTauri } from './tauri-platform';
 import type { Channel } from './socket-types';
 import { windowsEnabled } from './motion/animationQuality';
 import { toast } from './toast';
-import { focusPanelWindow, openWindow } from './windowing/panelWindows';
+import { focusPanelWindow, openWindow, placeScope } from './windowing/panelWindows';
+import { lastPlace, type WindowPlace } from './windowing/windowPlaces';
 import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './workspacePanels';
 
 /** Panels that work without the page around them. Calls and media stay with the page that runs them. */
@@ -35,14 +36,18 @@ export function canOpenInWindow(panel: PanelKind): boolean {
 	return standsAlone(panel) && canOpenDetachedPanel();
 }
 
+/** A panel is as narrow as a phone. A map shows nothing in that. */
+const firstPlace = (panel: PanelKind): WindowPlace => (panel.component === 'map' ? { width: 960, height: 760 } : { width: 460, height: 720 });
+
 async function open(panel: WorkspacePanelManifest): Promise<boolean> {
 	if (!canOpenInWindow(panel)) return false;
 	if (focusPanelWindow(panel.id)) return true;
+	const server = getServerUrl();
 	const opened = await openWindow({
 		panel: panel.id,
-		server: getServerUrl(),
+		server,
 		title: `${panel.label} · ${brandName}`,
-		wide: panel.component === 'map' || panel.component === 'channel-chat'
+		place: lastPlace(placeScope(server), panel.id) ?? firstPlace(panel)
 	});
 	if (!opened) {
 		toast(get(_)('panels.window_failed'), { tone: 'error' });

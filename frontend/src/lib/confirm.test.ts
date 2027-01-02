@@ -217,10 +217,13 @@ describe('menu grammar (context-menu/ContextMenu.svelte)', () => {
 		directory = mkdtempSync(join(tmpdir(), 'wabi-menu-'));
 		const icons = fileUrl('./components/ui/icons.ts');
 		const icon = compileTo('Icon.svelte', './components/ui/Icon.svelte', [[/from ['"]\.\/icons['"]/g, icons]]);
+		const layout = join(directory, 'layout.mjs');
+		writeFileSync(layout, 'export const isMobile = { subscribe: (run) => { run(false); return () => {}; } };');
 		const menu = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
 			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
+			[/from ['"]\$lib\/layoutStoreStates['"]/g, pathToFileURL(layout).href],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ sentenceCaseLabel, arrangeMenu } = await import(menu));

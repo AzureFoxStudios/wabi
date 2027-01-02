@@ -20,6 +20,11 @@ class Storage {
 }
 type Listener = (event: unknown) => void;
 class FakeWindow {
+	screen = { availWidth: 1920 };
+	innerWidth = 460;
+	innerHeight = 720;
+	screenX = 40;
+	screenY = 60;
 	listeners = new Map<string, Set<Listener>>();
 	closed = false;
 	location = { origin: 'https://app.example', pathname: '/detached', hostname: 'app.example', protocol: 'https:', href: 'https://app.example/detached', search: '' };

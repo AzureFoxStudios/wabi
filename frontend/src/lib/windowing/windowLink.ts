@@ -6,6 +6,7 @@
 import { isDesktopTauri } from '$lib/tauri-platform';
 import type { NativeExportInput } from '$lib/workspaces/fileExportCore';
 import type { WindowDrafts } from './windowDrafts';
+import type { WindowPlace } from './windowPlaces';
 
 export type ToMain =
 	/** `account`: whose window it is, once it has a token. */
@@ -18,6 +19,8 @@ export type ToMain =
 	| { type: 'navigate'; id: string; detail: { view: string; channelId?: string; scopeId?: string; noteId?: string } }
 	/** Desktop: ask for the save window. Only the main window may (own_page.rs), and the person still picks the place. */
 	| { type: 'save'; id: string; request: number; input: NativeExportInput }
+	/** How large the page in the window is, and in a browser where the window stands. */
+	| { type: 'place'; id: string; place: WindowPlace }
 	| { type: 'bye'; id: string };
 export type ToWindow =
 	| { type: 'token'; request: number; token: string | null; ended: boolean; guest: boolean }

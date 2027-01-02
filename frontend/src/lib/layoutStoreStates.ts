@@ -8,6 +8,7 @@ import type { User, Channel } from './socket-types';
 import { createDefaultLayoutState, FALLBACK_WORKSPACE_PANEL_ID, type LayoutStateV1, type WorkspacePanelId } from '$lib/docking/layoutSchema';
 import { resolveServerUrl } from './serverUrl';
 import { getWorkspacePanelManifest } from './workspacePanels';
+import { isDetachedWindow } from './windowing/ownWindow';
 
 type RightPanelTab = WorkspacePanelId;
 
@@ -66,8 +67,11 @@ function roomFlag(min: number, max: number): Readable<boolean> {
 	});
 }
 
-/** The phone shell structure (one top bar, drawers, sheets, the You page): up to 768px (§8.12). */
-export const isMobile = mediaFlag('(max-width: 768px)');
+/**
+ * The phone shell structure (one top bar, drawers, sheets, the You page): up to 768px (§8.12).
+ * Never in a panel's own window, however narrow: that is a piece of a desktop (ownWindow.ts).
+ */
+export const isMobile = isDetachedWindow() ? readable(false) : mediaFlag('(max-width: 768px)');
 
 /**
  * 600–768px (portrait tablets, e.g. iPad mini): the phone shell keeps its structure, but the five

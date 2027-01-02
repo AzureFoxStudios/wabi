@@ -27,11 +27,12 @@ mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
 	close: async () => { if (closing.size) for (const run of [...closing]) await run({ preventDefault: () => { asked.push('kept open'); } }); else asked.push('closed'); },
 	onCloseRequested: async (run: (event: { preventDefault(): void }) => Promise<void>) => { closing.add(run); return async () => { closing.delete(run); }; }
 }), Window: { getByLabel: async (label: string) => ({ unminimize: async () => {}, setFocus: async () => { asked.push(`${label} forward`); } }) } }));
-const { openWindow, startPanelWindows, isWindowed } = await import('./panelWindows');
+const { openWindow, placeScope, startPanelWindows, isWindowed } = await import('./panelWindows');
+const { lastPlace } = await import('./windowPlaces');
 const { setConfiguredServerUrl } = await import('$lib/serverUrl');
 
 const SERVER = 'https://a.example';
-const request = { panel: 'users', server: SERVER, title: 'People · Wabi', wide: false };
+const request = { panel: 'users', server: SERVER, title: 'People · Wabi', place: { width: 460, height: 720 } };
 
 test('the app is asked for the window, and a window that ends without a goodbye is off the list', async () => {
 	setConfiguredServerUrl(SERVER, true);
@@ -48,6 +49,36 @@ test('the app is asked for the window, and a window that ends without a goodbye 
 	expect(ended.target).toEqual({ kind: 'WebviewWindow', label: 'detached-1' });
 	ended.handler({ payload: null });
 	expect(isWindowed('users')).toBe(false);
+	stop();
+});
+
+test('a window tells how large it is and the app where it stands, and both are remembered', async () => {
+	const stop = startPanelWindows(() => {});
+	await Bun.sleep(5);
+	const line = heard.findLast((one) => one.event === 'wabi-window')!;
+	const main = (payload: unknown) => line.handler({ payload });
+	await openWindow({ ...request, panel: 'notes' });
+	await Bun.sleep(5);
+	const moved = heard.findLast((one) => one.event === 'tauri://move')!;
+	expect(moved.target).toEqual({ kind: 'WebviewWindow', label: 'detached-1' });
+	const place = () => lastPlace(placeScope(SERVER), 'notes');
+	main({ type: 'place', id: 'detached-1', place: { width: 240, height: 410 } });
+	expect(place()).toBeNull(); // It has not said which panel it is.
+	main({ type: 'hello', id: 'detached-1', panelId: 'notes', server: SERVER });
+	main({ type: 'place', id: 'detached-1', place: { width: 240, height: 410 } });
+	moved.handler({ payload: { x: 900, y: 40 } });
+	moved.handler({ payload: { x: 1300, y: 60 } });
+	await Bun.sleep(300);
+	expect(place()).toEqual({ width: 240, height: 410, x: 1300, y: 60 });
+	// Windows says this of a minimised window.
+	moved.handler({ payload: { x: -32000, y: -32000 } });
+	await Bun.sleep(300);
+	expect(place()).toEqual({ width: 240, height: 410, x: 1300, y: 60 });
+	// One that was open before the main window loaded again is followed from its hello on.
+	main({ type: 'hello', id: 'detached-8', panelId: 'dms', server: SERVER });
+	main({ type: 'hello', id: 'detached-8', panelId: 'dms', server: SERVER });
+	await Bun.sleep(5);
+	expect(heard.filter((one) => one.event === 'tauri://move' && (one.target as { label: string }).label === 'detached-8')).toHaveLength(1);
 	stop();
 });
 

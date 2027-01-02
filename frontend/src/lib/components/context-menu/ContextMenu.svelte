@@ -7,7 +7,7 @@
 	  flips left/up at the viewport edge; at an `anchor` rect (a trigger button) it opens below and
 	  flips above when there is more room there, `gap` px from the anchor (4 by default). It never
 	  leaves an 8px viewport margin.
-	- Under (max-width: 768px) it opens as a bottom sheet (`.w-scrim` + `.w-sheet`) with 52px rows.
+	- On a phone (`isMobile`) it opens as a bottom sheet (`.w-scrim` + `.w-sheet`) with 52px rows.
 	- role=menu with role=menuitem / menuitemradio / menuitemcheckbox rows, a roving tabindex,
 	  ↑/↓, Home/End, typeahead, Esc (focus returns to the opener) and Tab (closes). Disabled rows
 	  stay focusable (aria-disabled) so their hint can be read, but cannot be activated.
@@ -246,7 +246,6 @@
 	}
 
 	let menuCounter = 0;
-	const SHEET_QUERY = '(max-width: 768px)';
 	const MARGIN = 8;
 	/** Default space between an anchor (a trigger button) and its menu. */
 	const GAP = 4;
@@ -256,6 +255,7 @@
 	import { createEventDispatcher, flushSync, onDestroy, tick } from 'svelte';
 	import { portal } from '$lib/actions/portal';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { isMobile } from '$lib/layoutStoreStates';
 	import { pageTop } from '$lib/pageTop';
 
 	export let open = false;
@@ -300,7 +300,7 @@
 	let typeahead = '';
 	let typeaheadTimer: ReturnType<typeof setTimeout> | null = null;
 	let wasOpen = false;
-	let mediaQuery: MediaQueryList | null = null;
+	let stopWatching: (() => void) | null = null;
 	/** Read when the menu opens, so a menu opened over a fullscreen element portals into it. */
 	let portalTarget: HTMLElement | undefined;
 	let inTopLayer = false;
@@ -332,9 +332,10 @@
 			const above = over?.closest<HTMLElement>(popovers ? '[popover]:popover-open, dialog[open]' : 'dialog[open]') ?? null;
 			inTopLayer = !!above;
 			portalTarget = above ?? (document.fullscreenElement as HTMLElement | null) ?? document.body;
-			mediaQuery = window.matchMedia(SHEET_QUERY);
-			sheetMode = mediaQuery.matches;
-			mediaQuery.addEventListener('change', handleMediaChange);
+			stopWatching = isMobile.subscribe((phone) => {
+				sheetMode = phone;
+				placed = false;
+			});
 			window.addEventListener('resize', handleResize);
 			placed = false;
 			focusedIndex = -1;
@@ -345,19 +346,14 @@
 	}
 
 	function teardown() {
-		mediaQuery?.removeEventListener('change', handleMediaChange);
-		mediaQuery = null;
+		stopWatching?.();
+		stopWatching = null;
 		if (typeof window !== 'undefined') window.removeEventListener('resize', handleResize);
 		if (typeaheadTimer) clearTimeout(typeaheadTimer);
 		typeahead = '';
 	}
 
 	onDestroy(teardown);
-
-	function handleMediaChange(event: MediaQueryListEvent) {
-		sheetMode = event.matches;
-		placed = false;
-	}
 
 	function handleResize() {
 		void schedulePlace();
@@ -694,7 +690,7 @@
 				class:menu-surface--placed={placed}
 				style:left="{position.left}px"
 				style:top="{position.top}px"
-				style:min-width="{Math.max(minWidth, anchor ? Math.round(anchor.right - anchor.left) : 0)}px"
+				style:min-width="min({Math.max(minWidth, anchor ? Math.round(anchor.right - anchor.left) : 0)}px, calc(100vw - {2 * MARGIN}px))"
 				style:max-height={position.maxHeight ? `${position.maxHeight}px` : undefined}
 				role="menu"
 				aria-orientation="vertical"

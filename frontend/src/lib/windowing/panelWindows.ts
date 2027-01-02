@@ -8,8 +8,9 @@ import { isDesktopTauri } from '$lib/tauri-platform';
 import { activeServerUrl, getServerUrl, leavingFor, normalizeServerUrl } from '$lib/serverUrl';
 import { accountTokenSubject } from '$lib/apiRequest';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
-import { getAuthToken, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, getStoredDbUserId, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
 import { listenAsMain, tokenMark, type Reply, type ToMain } from './windowLink';
+import { keepPlace, type WindowPlace } from './windowPlaces';
 
 interface PanelWindow {
 	id: string;
@@ -29,7 +30,11 @@ export function isWindowed(panelId: string): boolean {
 
 /** Windows told to close. Only they may bring what was typed in them. */
 const leaving = new Set<string>();
-const forget = (id: string): void => windows.update((all) => all.filter((entry) => entry.id !== id));
+const forget = (id: string): void => {
+	windows.update((all) => all.filter((entry) => entry.id !== id));
+	void followed.get(id)?.then((stop) => stop());
+	followed.delete(id);
+};
 
 /** Bring a panel's window to the front. False when it is not open after all. */
 export function focusPanelWindow(panelId: string): boolean {
@@ -126,10 +131,17 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 			const held = base ? getAuthToken(base) : null;
 			if (message.account !== undefined && held && accountTokenSubject(held) !== message.account) return reply({ type: 'ended', server: message.server });
 			windows.update((all) => [...all.filter((entry) => entry.id !== message.id), { id: message.id, panelId: message.panelId, server: message.server, reply, source }]);
+			// Opened before this window was loaded again.
+			if (isDesktopTauri()) followPlace(message.id, message.panelId, message.server);
 			return;
 		}
 		if (message.type === 'save') {
 			void saveFor(message, reply);
+			return;
+		}
+		if (message.type === 'place') {
+			const entry = get(windows).find((candidate) => candidate.id === message.id);
+			if (entry) keepPlace(placeScope(entry.server), entry.panelId, message.place);
 			return;
 		}
 		if (message.type === 'drafts') {
@@ -198,12 +210,38 @@ async function showMain(): Promise<void> {
 	await getCurrentWindow().setFocus().catch(() => undefined);
 }
 
+/** Whose places these are: of the account signed in here. */
+export const placeScope = (server: string): string => `${normalizeServerUrl(server)}#${getStoredDbUserId(server) ?? ''}`;
+
 /** What a new window shows: a panel, of this server. */
 interface PanelWindowRequest {
 	panel: string;
 	server: string;
 	title: string;
-	wide: boolean;
+	place: WindowPlace;
+}
+
+/** Desktop windows whose place is followed, with the way to stop. */
+const followed = new Map<string, Promise<() => void>>();
+
+/**
+ * Desktop: remember where the app says a window stands. Its page tells the size itself
+ * (detachedSession.ts) and may not ask for the place.
+ */
+function followPlace(id: string, panelId: string, server: string): void {
+	if (followed.has(id)) return;
+	const scope = placeScope(server);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	followed.set(id, import('@tauri-apps/api/event')
+		.then(({ listen }) => listen<{ x: number; y: number }>('tauri://move', ({ payload: { x, y } }) => {
+			clearTimeout(timer);
+			// Windows puts a minimised window at -32000.
+			if (x > -30_000 && y > -30_000) timer = setTimeout(() => keepPlace(scope, panelId, { x, y }), 250);
+		}, { target: { kind: 'WebviewWindow', label: id } }))
+		.catch((error) => {
+			console.warn('[panelWindows] Will not hear where the window stands:', error);
+			return () => {};
+		}));
 }
 
 /** Open the window itself. Resolves false when the system or the browser refused. */
@@ -214,6 +252,7 @@ export async function openWindow(request: PanelWindowRequest): Promise<boolean> 
 			const { invoke } = await import('@tauri-apps/api/core');
 			const id = await invoke<string>('open_panel_window', { ...request });
 			const { once } = await import('@tauri-apps/api/event');
+			followPlace(id, request.panel, request.server);
 			void once('tauri://destroyed', () => forget(id), { target: { kind: 'WebviewWindow', label: id } })
 				.catch((error) => console.warn('[panelWindows] Will not hear when the window closes:', error));
 			return true;
@@ -225,7 +264,9 @@ export async function openWindow(request: PanelWindowRequest): Promise<boolean> 
 	const url = new URL('/detached', window.location.origin);
 	url.searchParams.set('panel', request.panel);
 	url.searchParams.set('server', request.server);
-	const size = request.wide ? 'width=960,height=760' : 'width=460,height=720';
+	// The browser keeps it on a screen that is there by itself.
+	const { width, height, x, y } = request.place;
+	const size = `width=${width},height=${height}${x === undefined ? '' : `,left=${x},top=${y}`}`;
 	// No noopener: this is our own page, it needs its line back here, and with it a blocked pop-up
 	// could not be told from an open one.
 	return Boolean(window.open(url, `detached-${crypto.randomUUID()}`, `popup=yes,${size}`));

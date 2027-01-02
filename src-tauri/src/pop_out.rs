@@ -12,6 +12,79 @@ use crate::own_page::POP_OUT;
 const MAX_PANEL: usize = 200;
 const MAX_SERVER: usize = 2000;
 const MAX_TITLE: usize = 200;
+/// The smallest such a window gets, in the page's own pixels: thinner than a phone, and the page still
+/// has its header, messages and field there (`panel-window-size-browser-smoke.mjs`).
+const SMALLEST: (f64, f64) = (220.0, 200.0);
+/// About what the system's title bar takes on top of that.
+const TITLE_BAR: f64 = 40.0;
+
+/// The size of the page in its own pixels, and where the window stood: its corner as
+/// `tauri://move` tells it, in those of the screen.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+pub struct Place {
+    width: f64,
+    height: f64,
+    x: Option<i32>,
+    y: Option<i32>,
+}
+
+/// The part of a screen a window may take, and how many of its pixels are one of the page's.
+#[derive(Clone, Copy)]
+struct Screen {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+}
+
+impl From<&tauri::Monitor> for Screen {
+    fn from(monitor: &tauri::Monitor) -> Self {
+        let area = monitor.work_area();
+        Self {
+            x: area.position.x.into(),
+            y: area.position.y.into(),
+            width: area.size.width.into(),
+            height: area.size.height.into(),
+            scale: monitor.scale_factor(),
+        }
+    }
+}
+
+/// How large a window opens, and where: as it was last, all of it on the screen it stood on.
+/// Without a place when none of it would be on a screen that is there.
+fn fit(place: Place, screens: &[Screen]) -> ((f64, f64), Option<(i32, i32)>) {
+    let (width, height) = (place.width.max(SMALLEST.0), place.height.max(SMALLEST.1));
+    let corner = place.x.zip(place.y).map(|(x, y)| (f64::from(x), f64::from(y)));
+    let shared = |at: f64, size: f64, from: f64, room: f64| (at + size).min(from + room) - at.max(from);
+    let on = corner.and_then(|(x, y)| {
+        screens
+            .iter()
+            .map(|s| {
+                let across = shared(x, width * s.scale, s.x, s.width);
+                let down = shared(y, (height + TITLE_BAR) * s.scale, s.y, s.height);
+                (s, across.max(0.0) * down.max(0.0))
+            })
+            .filter(|(_, shared)| *shared > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(s, _)| (s, x, y))
+    });
+    let Some(screen) = on.map(|(s, ..)| s).or(screens.first()) else {
+        return ((width.min(4000.0), height.min(4000.0)), None);
+    };
+    let size = (
+        width.min((screen.width / screen.scale).max(SMALLEST.0)),
+        height.min((screen.height / screen.scale - TITLE_BAR).max(SMALLEST.1)),
+    );
+    let inside = |at: f64, size: f64, from: f64, room: f64| at.min(from + room - size).max(from).round() as i32;
+    let corner = on.map(|(s, x, y)| {
+        (
+            inside(x, size.0 * s.scale, s.x, s.width),
+            inside(y, (size.1 + TITLE_BAR) * s.scale, s.y, s.height),
+        )
+    });
+    (size, corner)
+}
 
 /// The page's address inside the app. Both texts are encoded whole, so neither
 /// can lead to another page or add a word of its own to the question.
@@ -61,7 +134,7 @@ pub async fn open_panel_window(
     panel: String,
     server: String,
     title: String,
-    wide: bool,
+    place: Place,
 ) -> Result<String, String> {
     let url = window.url().map_err(|e| e.to_string())?;
     if !crate::hosting::local_main_origin(window.label(), &url, cfg!(debug_assertions)) {
@@ -74,7 +147,13 @@ pub async fn open_panel_window(
     );
     #[cfg(not(mobile))]
     {
-        let (width, height) = if wide { (960.0, 760.0) } else { (460.0, 720.0) };
+        let screens: Vec<Screen> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(Screen::from)
+            .collect();
+        let ((width, height), corner) = fit(place, &screens);
         let new = tauri::WebviewWindowBuilder::new(
             &app,
             &label,
@@ -82,41 +161,52 @@ pub async fn open_panel_window(
         );
         #[cfg(target_os = "linux")]
         let bare = crate::linux_window::begins_bare();
+        #[cfg(not(target_os = "linux"))]
+        let bare = false;
         // Shown when it has its title bar: a window that gets its frame while it is on the screen
-        // grows by the frame's shadow.
-        #[cfg(target_os = "linux")]
-        let new = new.decorations(!bare).visible(!bare);
-        let _opened = new
+        // grows by the frame's shadow. And when it stands where it was.
+        let later = bare || corner.is_some();
+        let new = new.decorations(!bare).visible(!later);
+        let new = if corner.is_some() { new } else { new.center() };
+        // On Linux this number would count the frame too where the app draws it (`hold_smallest`).
+        #[cfg(not(target_os = "linux"))]
+        let new = new.min_inner_size(SMALLEST.0, SMALLEST.1);
+        let opened = new
             .title(title)
             .inner_size(width, height)
-            .min_inner_size(300.0, 320.0)
-            .center()
             .focused(true)
             // Dropped files go to the page, as in the main window (`dragDropEnabled`).
             .disable_drag_drop_handler()
             .build()
             .map_err(|e| e.to_string())?;
+        if let Some((x, y)) = corner {
+            // Wayland lets no program say where its window goes: there it is only as large as it was.
+            if let Err(error) = opened.set_position(tauri::PhysicalPosition::new(x, y)) {
+                log::warn!("A panel's window does not stand where it was: {error}");
+            }
+        }
         #[cfg(target_os = "linux")]
         {
-            let window = _opened.clone();
-            _opened
+            let window = opened.clone();
+            opened
                 .run_on_main_thread(move || {
+                    if let Err(error) = crate::linux_window::hold_smallest(&window, SMALLEST) {
+                        log::warn!("A panel's window has no smallest size: {error}");
+                    }
                     if let Err(error) = crate::linux_window::show_title_bar(&window) {
                         log::warn!("A panel's window has no title bar: {error}");
                     }
-                    if bare {
-                        if let Err(error) = window.show() {
-                            log::warn!("A panel's window did not come up: {error}");
-                        }
-                    }
                 })
                 .map_err(|e| e.to_string())?;
+        }
+        if later {
+            opened.show().map_err(|e| e.to_string())?;
         }
         Ok(label)
     }
     #[cfg(mobile)]
     {
-        let _ = (app, address, title, label, wide);
+        let _ = (app, address, title, label, place);
         Err("Windows of their own are not available on mobile".into())
     }
 }
@@ -178,6 +268,51 @@ mod tests {
         let long = |length: usize| format!("{server}/{}", "x".repeat(length - server.len() - 1));
         assert!(page_address("users", &long(MAX_SERVER)).is_ok());
         assert!(page_address("users", &long(MAX_SERVER + 1)).is_err());
+    }
+
+    const SCREEN: Screen = Screen { x: 0.0, y: 0.0, width: 1920.0, height: 1040.0, scale: 1.0 };
+    /// Left of the first one, twice as sharp.
+    const SECOND: Screen = Screen { x: -2560.0, y: 0.0, width: 2560.0, height: 1400.0, scale: 2.0 };
+
+    fn place(width: f64, height: f64, corner: Option<(i32, i32)>) -> Place {
+        Place { width, height, x: corner.map(|(x, _)| x), y: corner.map(|(_, y)| y) }
+    }
+
+    #[test]
+    fn a_window_opens_as_large_and_where_it_was() {
+        for (size, corner, screens) in [
+            ((220.0, 200.0), (1700, 0), vec![SCREEN]),
+            ((460.0, 720.0), (100, 200), vec![SCREEN]),
+            ((300.0, 500.0), (-700, 20), vec![SCREEN, SECOND]),
+        ] {
+            assert_eq!(fit(place(size.0, size.1, Some(corner)), &screens), (size, Some(corner)));
+        }
+        // Never opened before.
+        assert_eq!(fit(place(460.0, 720.0, None), &[SCREEN]), ((460.0, 720.0), None));
+    }
+
+    #[test]
+    fn a_window_never_opens_outside_a_screen_that_is_there() {
+        // The second screen was unplugged.
+        assert_eq!(fit(place(300.0, 500.0, Some((-700, 20))), &[SCREEN]), ((300.0, 500.0), None));
+        // Half of it hung out, to the right and at the bottom; or the title bar was above the top.
+        assert_eq!(fit(place(300.0, 500.0, Some((1800, 900))), &[SCREEN]).1, Some((1620, 500)));
+        assert_eq!(fit(place(300.0, 500.0, Some((-100, -30))), &[SCREEN]).1, Some((0, 0)));
+        // Most of it was on the second one.
+        assert_eq!(fit(place(300.0, 500.0, Some((-500, 20))), &[SCREEN, SECOND]).1, Some((-600, 20)));
+        // Larger than the screen that is left.
+        let small = Screen { width: 800.0, height: 600.0, ..SCREEN };
+        assert_eq!(fit(place(2000.0, 1300.0, Some((50, 50))), &[small]), ((800.0, 560.0), Some((0, 0))));
+        // What Windows says of a minimised window, and where no screen is known.
+        assert_eq!(fit(place(300.0, 500.0, Some((-32000, -32000))), &[SCREEN]).1, None);
+        assert_eq!(fit(place(1e9, 1e9, Some((0, 0))), &[]), ((4000.0, 4000.0), None));
+    }
+
+    #[test]
+    fn a_window_is_never_smaller_than_its_page_can_be() {
+        for size in [(0.0, 0.0), (-5.0, 1.0), (219.0, 199.0)] {
+            assert_eq!(fit(place(size.0, size.1, Some((0, 0))), &[SCREEN]).0, SMALLEST);
+        }
     }
 
     #[test]

@@ -59,6 +59,15 @@ pub fn show_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     filled
 }
 
+/// The smallest size of a window, as a wish of the page in it. Said of the window itself, GTK counts its
+/// own frame and the shadow around it in on Wayland, and the page got 52 thinner and 99 lower than
+/// written. Call on the main thread.
+pub fn hold_smallest(window: &WebviewWindow, (width, height): (f64, f64)) -> tauri::Result<()> {
+    use gtk::prelude::WidgetExt;
+    window.default_vbox()?.set_size_request(width as i32, height as i32);
+    Ok(())
+}
+
 fn fill_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::*;
     // tao's empty place for a title bar. X11 windows have none.

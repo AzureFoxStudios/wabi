@@ -12,6 +12,8 @@ import { getAuthToken, getRememberedWebAuthPair, onAuthSessionCleared, setAuthTo
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import type { NativeExportInput } from './workspaces/fileExportCore';
 import type { WindowDrafts } from './windowing/windowDrafts';
+import { isDesktopTauri } from './tauri-platform';
+import { isDetachedWindow } from './windowing/ownWindow';
 import { closeSelf, connectToMain, tokenMark, type MainLink, type ToWindow } from './windowing/windowLink';
 
 /** Why this window stopped: the sign-in ended, the main window moved to another server, or it is gone. */
@@ -40,9 +42,7 @@ function belongsHere(token: string): boolean {
 	return account === subject;
 }
 
-export function isDetachedWindow(): boolean {
-	return typeof window !== 'undefined' && window.location?.pathname === '/detached';
-}
+export { isDetachedWindow };
 
 function askMain(server: string, refused: string | null): Promise<string | null> {
 	const line = link;
@@ -128,6 +128,14 @@ function endSession(server: string): void {
 	stopFor('signed_out');
 }
 
+/** Tell the main window how large this one is, so that it opens like that again. The desktop says itself where it stands. */
+function sayPlace(line: MainLink): void {
+	// Filling the screen is no size to open in again.
+	if (window.innerWidth >= window.screen.availWidth - 20) return;
+	const place = { width: window.innerWidth, height: window.innerHeight };
+	line.send({ type: 'place', id: line.id, place: isDesktopTauri() ? place : { ...place, x: window.screenX, y: window.screenY } });
+}
+
 /** Over for good: the main window forgets this one, and nothing here renews or borrows a token again. */
 function whenEnded(line: MainLink): void {
 	let over = false;
@@ -173,7 +181,17 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 	const line = link;
 	dropCopiedRefreshTokens(remembered ? base : undefined);
 	whenEnded(line);
-	window.addEventListener('pagehide', () => { line.send({ type: 'bye', id: line.id }); });
+	window.addEventListener('pagehide', () => {
+		sayPlace(line);
+		line.send({ type: 'bye', id: line.id });
+	});
+	// Nothing tells a page that its window was moved. Whoever moved it goes on somewhere else after that.
+	window.addEventListener('blur', () => sayPlace(line));
+	let resized: ReturnType<typeof setTimeout> | undefined;
+	window.addEventListener('resize', () => {
+		clearTimeout(resized);
+		resized = setTimeout(() => sayPlace(line), 250);
+	});
 	// Center stage is in the main window, so what opens there is passed on.
 	window.addEventListener('wabi:navigate', (event) => {
 		const { view, channelId, scopeId, noteId } = (event as CustomEvent<{ view?: string; channelId?: string; scopeId?: string; noteId?: string }>).detail ?? {};
@@ -196,5 +214,6 @@ export function keepDetachedSessionAlive(server: string): void {
 
 /** Put this panel back beside the page; the main window closes this one. */
 export function returnToMain(): void {
+	if (link) sayPlace(link);
 	if (!link || !link.send({ type: 'dock', id: link.id })) stopFor('unreachable');
 }

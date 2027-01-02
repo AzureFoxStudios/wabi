@@ -156,7 +156,8 @@
 	onMount(() => {
 		// The bundled catalog loads on first picker open, not on boot.
 		void ensureEmojisLoaded();
-		if (window.matchMedia('(pointer: fine)').matches) search?.focus({ preventScroll: true });
+		// After what holds it has come up: nothing in a closed popover takes the focus, and Escape went nowhere.
+		if (window.matchMedia('(pointer: fine)').matches) void tick().then(() => search?.focus({ preventScroll: true }));
 	});
 
 	$effect(() => prepareEmojiSearch($emojis));
@@ -681,5 +682,10 @@
 	@media (max-height: 420px) {
 		.section-jumps { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
 		.section-jump { flex: none; width: 44px; }
+	}
+	/* A small window of its own. The emojis come first; the groups are further down in the list. */
+	@media (max-width: 599px) and (max-height: 359.98px) {
+		.section-jumps { display: none; }
+		.search-box { min-height: 34px; }
 	}
 </style>
