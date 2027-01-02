@@ -1,3 +1,4 @@
+export const look = { margin: 2 };
 export default async ({ page, open, world }) => {
 	const day = new Date();
 	day.setHours(0, 0, 0, 0);
@@ -9,14 +10,14 @@ export default async ({ page, open, world }) => {
 		return bytes.toString('base64');
 	};
 	const room = `/meetings/${world.rooms.general}/questions`;
-	const asked = await world.ask(room, 'theo', { operationId: crypto.randomUUID(), title: 'Build the raft', lengthMinutes: 60, showsNames: true, firstMillis: day.getTime(), halves });
-	for (const [who, free] of [['theo', can([0, 18, 24], [2, 18, 24], [5, 12, 18])], ['sofia', can([2, 18, 24], [3, 18, 24])], ['nora', can([0, 12, 18], [2, 18, 22], [5, 12, 24])]])
+	const asked = await world.ask(room, 'mira', { operationId: crypto.randomUUID(), title: 'Build the raft', lengthMinutes: 60, showsNames: true, firstMillis: day.getTime(), halves });
+	for (const [who, free] of [['mira', can([1, 18, 24], [2, 12, 18], [5, 12, 18])], ['sofia', can([1, 18, 24], [3, 18, 24])], ['nora', can([0, 12, 18], [1, 18, 22], [5, 12, 24])]])
 		await world.ask(`${room}/${asked.meetingId}/hours`, who, { free, utcOffsetMinutes: -day.getTimezoneOffset() });
 	await open.room('general');
 	await page.getByRole('article', { name: 'Build the raft' }).getByRole('button', { name: 'Say when you can' }).click();
 	const week = page.getByRole('dialog', { name: 'When can you?' });
 	await week.getByRole('radio', { name: 'Parts of the day' }).click();
-	await week.getByRole('button', { name: /, Evening/ }).nth(2).click();
-	await week.getByRole('button', { name: /, Afternoon/ }).nth(5).click();
-	return week;
+	await week.getByRole('button', { name: /, Evening/ }).nth(1).click();
+	await week.getByRole('button', { name: /, Afternoon/ }).nth(0).click();
+	return week.locator('.base-modal__body');
 };

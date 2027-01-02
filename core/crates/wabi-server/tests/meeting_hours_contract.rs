@@ -132,6 +132,52 @@ async fn everybody_marks_and_whoever_asked_takes_an_hour() {
     assert_eq!(rows(&w), [1, 0]);
 }
 
+/// Who stands in the meeting for having marked its hour, as one reader sees it.
+async fn could(w: &World, room: &str, who: u64) -> Value {
+    let (_, one) = w.call(Method::GET, &format!("/meetings/{room}"), &w.person(who), Value::Null).await;
+    one["meetings"][0].get("couldUserIds").cloned().unwrap_or(json!([]))
+}
+
+#[tokio::test]
+async fn who_marked_the_hour_stands_in_the_meeting_until_they_answer() {
+    let w = world().await;
+    for (names, moves) in [(true, json!({"startsAtMillis": first() + 50 * HALF})), (true, json!({"lengthMinutes": 90})), (true, json!({"askedUserIds": []})), (false, json!({}))] {
+        let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo, w.admin, w.moderator, w.owner]).await;
+        let row = asked(&w, &room, w.hana, json!({"askedUserIds": [w.milo, w.admin, w.moderator], "showsNames": names})).await;
+        // The admin can at another time, and the moderator can, but has left since.
+        for (who, halves) in [(w.hana, 40..44), (w.milo, 40..44), (w.admin, 41..44), (w.moderator, 40..44)] {
+            assert_eq!(give(&w, &row, who, &free(&[halves])).await.0, 200);
+        }
+        w.leave(&room, w.moderator).await;
+        let (status, meeting) = take(&w, &row, w.hana, 40).await;
+        assert_eq!(status, 200, "{meeting}");
+        if !names {
+            assert!(meeting.get("couldUserIds").is_none(), "only how many was promised: {meeting}");
+            assert_eq!(could(&w, &room, w.hana).await, json!([]));
+            continue;
+        }
+        for who in [w.hana, w.milo, w.admin] {
+            assert_eq!(could(&w, &room, who).await, json!([w.milo]));
+        }
+        assert_eq!(could(&w, &room, w.owner).await, json!([]), "who was not asked learns nobody's hours");
+        let path = format!("/meetings/{room}/{}", meeting["meetingId"].as_str().unwrap());
+        let change = |title: &str, more: Value| with(json!({"expectedRevision": 1, "title": title, "startsAtMillis": meeting["startsAtMillis"], "lengthMinutes": 60, "askedUserIds": [w.milo, w.admin]}), more);
+        let (status, renamed) = w.call(Method::PUT, &path, &w.person(w.hana), change("Plan the last field", json!({}))).await;
+        assert_eq!((status, &renamed["couldUserIds"]), (200, &json!([w.milo])), "{renamed}");
+        let (status, other) = w.call(Method::PUT, &path, &w.person(w.hana), with(change("Plan the last field", json!({"expectedRevision": 2})), moves)).await;
+        assert_eq!((status, other.get("couldUserIds")), (200, None), "{other}");
+    }
+
+    let room = w.room("Shed", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let row = asked(&w, &room, w.hana, json!({})).await;
+    give(&w, &row, w.milo, &free(&[40..44])).await;
+    let (_, meeting) = take(&w, &row, w.hana, 40).await;
+    assert_eq!(meeting["couldUserIds"], json!([w.milo]), "also when the whole room was asked");
+    let answer = format!("/meetings/{room}/{}/answer", meeting["meetingId"].as_str().unwrap());
+    assert_eq!(w.call(Method::POST, &answer, &w.person(w.milo), json!({"coming": "no", "forMove": 0})).await.0, 200);
+    assert_eq!(could(&w, &room, w.hana).await, json!([]));
+}
+
 #[tokio::test]
 async fn whose_hours_somebody_sees() {
     let w = world().await;

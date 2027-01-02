@@ -75,6 +75,21 @@ async fn waited_for(state: &AppState, question: &QuestionRecord, people: &[Perso
     Some(waited)
 }
 
+/// The hours of somebody who left the room or was banned do not count.
+async fn there(state: &AppState, channel_id: &str, people: Vec<PersonHours>) -> Vec<PersonHours> {
+    let mut there = Vec::with_capacity(people.len());
+    for person in people {
+        if channel_access::require_access(state, person.user_id as i64, channel_id).await.is_ok() {
+            there.push(person);
+        }
+    }
+    there
+}
+
+fn names_show(question: &QuestionRecord, people: &[PersonHours]) -> bool {
+    question.shows_names && people.len() <= MOST_NAMED
+}
+
 /// As one reader sees them.
 pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionRecord>) -> Result<Vec<Value>> {
     let mut shown = Vec::with_capacity(rows.len());
@@ -95,16 +110,9 @@ pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionR
             let waited = waited_for(state, &row, &people).await;
             value["missing"] = json!(waited.as_ref().map(Vec::len));
             value["mine"] = json!(people.iter().find(|person| person.user_id == auth.user_id as u64).map(|person| &person.free));
-            // Nor do the hours of somebody who left count.
-            let mut there = Vec::with_capacity(people.len());
-            for person in people {
-                if channel_access::require_access(state, person.user_id as i64, &row.channel_id).await.is_ok() {
-                    there.push(person);
-                }
-            }
-            let people = there;
+            let people = there(state, &row.channel_id, people).await;
             value["answered"] = json!(people.len());
-            if row.shows_names && people.len() <= MOST_NAMED {
+            if names_show(&row, &people) {
                 value["waitsFor"] = json!(waited);
                 value["hours"] = json!(people.iter().map(|person| json!({ "userId": person.user_id, "free": person.free, "utcOffsetMinutes": person.utc_offset_minutes })).collect::<Vec<_>>());
             } else {
@@ -285,11 +293,15 @@ pub(super) async fn take_hour(State(state): State<Arc<AppState>>, auth: AuthUser
             writing_limits::admit_bytes(&work, auth.user_id, question.title.len() + question.note.len()).await?;
             // Read before they are erased. Somebody who answers in this moment hears of it in the room.
             let half = ((body.starts_at_millis - question.first_millis).max(0) / HALF_MILLIS) as usize;
-            let could = work.wdb.hours_of(&question)?.into_iter().filter(|person| can_begin(&bits(&person.free), half, halves_for(question.length_minutes))).map(|person| person.user_id);
-            let mut hear: Vec<u64> = question.asked_user_ids.iter().copied().chain(could).filter(|id| *id != me).collect();
+            let people = there(&work, &channel_id, work.wdb.hours_of(&question)?).await;
+            let named = names_show(&question, &people);
+            let mut could: Vec<u64> = people.iter().filter(|person| can_begin(&bits(&person.free), half, halves_for(question.length_minutes))).map(|person| person.user_id).collect();
+            let mut hear: Vec<u64> = question.asked_user_ids.iter().chain(&could).copied().filter(|id| *id != me).collect();
             hear.sort_unstable();
             hear.dedup();
-            let (meeting, is_new) = work.wdb.take_hour(&channel_id, &meeting_id, body.starts_at_millis, me).await.map_err(write_error)?;
+            // Nobody learns from the meeting what the question kept to itself.
+            could.retain(|id| named && *id != me);
+            let (meeting, is_new) = work.wdb.take_hour(&channel_id, &meeting_id, body.starts_at_millis, could, me).await.map_err(write_error)?;
             if is_new {
                 tell_of_taken_hour(&work, &meeting, hear, auth.user_id);
             }

@@ -173,6 +173,7 @@ impl WdbAdapter {
             length_minutes: new.length_minutes,
             voice_channel_id: new.voice_channel_id,
             asked_user_ids: new.asked_user_ids,
+            could_user_ids: Vec::new(),
             moves: 0,
             moved_from_millis: None,
             knocked_for_millis: knock_is_past(new.starts_at_millis, now),
@@ -201,6 +202,11 @@ impl WdbAdapter {
             record.knocked_for_millis = knock_is_past(new.starts_at_millis, now);
             record.moves += 1;
             own = before.answers.iter().find(|answer| answer.user_id == actor).map(|answer| MeetingAnswer { late_minutes: 0, for_move: record.moves, ..answer.clone() });
+        }
+        // Who could then said nothing about another hour, nor about a longer one, and said it only to those who were asked.
+        let asks_more = !before.asked_user_ids.is_empty() && (new.asked_user_ids.is_empty() || new.asked_user_ids.iter().any(|id| !before.asked_user_ids.contains(id)));
+        if record.moves != before.moves || new.length_minutes > before.length_minutes || asks_more {
+            record.could_user_ids.clear();
         }
         record.title = new.title;
         record.note = new.note;

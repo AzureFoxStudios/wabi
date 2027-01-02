@@ -13,6 +13,8 @@ export interface Meeting {
 	voiceChannelId: string | null;
 	/** Empty: whoever is in the room. */
 	askedUserIds: number[];
+	/** Who had marked this hour when it was taken, and has not answered since. */
+	couldUserIds?: number[];
 	answers: MeetingAnswer[];
 	/** How often it was moved: an answer counts for one of these. */
 	moves: number;

@@ -13993,6 +13993,7 @@
     "no_people": "Couldn't load who is in this room.",
     "too_many": "That's too much at once. 20 meetings of yours fit in one room, cancelled ones count for a week.",
     "changed_press_again": "Somebody changed this meeting meanwhile. What you typed is still here; save again to use yours.",
+    "said_they_can": "Said they can",
     "they_come": "Coming",
     "they_cant": "Can't",
     "ask": "Ask",

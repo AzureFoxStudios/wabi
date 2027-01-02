@@ -111,8 +111,9 @@ impl WdbAdapter {
 
     /// Makes the meeting and erases the hours, both or neither. `true` when it is new: the
     /// same press once more gives the meeting back. Whoever takes the hour comes; whoever
-    /// could is asked, because being free is no promise.
-    pub async fn take_hour(&self, channel_id: &str, meeting_id: &str, starts_at_millis: i64, actor: u64) -> Result<(Meeting, bool), MeetingWriteError> {
+    /// could is asked, because being free is no promise. `could`: whose names may stand in
+    /// the meeting for having marked that hour.
+    pub async fn take_hour(&self, channel_id: &str, meeting_id: &str, starts_at_millis: i64, could: Vec<u64>, actor: u64) -> Result<(Meeting, bool), MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let (micros, now) = clock();
         if let Some(meeting) = self.get_meeting(channel_id, meeting_id)? {
@@ -138,6 +139,7 @@ impl WdbAdapter {
             length_minutes: question.length_minutes,
             voice_channel_id: question.voice_channel_id,
             asked_user_ids: question.asked_user_ids,
+            could_user_ids: could,
             moves: 0,
             moved_from_millis: None,
             knocked_for_millis: knock_is_past(starts_at_millis, now),

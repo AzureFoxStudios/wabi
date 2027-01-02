@@ -52,6 +52,22 @@ try {
 	const line = (page) => page.getByRole('region', { name: 'Next meeting' });
 	const card = (page, title) => page.locator('.messages').getByRole('article', { name: title });
 	const toast = (page, words) => page.locator('.w-toast').filter({ hasText: words });
+	/** A notice comes only to whoever does not have the meeting before their eyes. */
+	const elsewhere = async (page) => {
+		const box = page.getByPlaceholder('Message #general');
+		for (let tries = 0; tries < 6 && !(await box.isVisible()); tries++) {
+			const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+			if (await channels.isVisible()) await channels.click();
+			await page.locator('nav.channel-sidebar').getByText('general', { exact: true }).filter({ visible: true }).first().click();
+			await box.waitFor({ timeout: 3000 }).catch(() => {});
+		}
+		await box.waitFor();
+	};
+	const back = async (page, words) => {
+		await toast(page, words).waitFor({ timeout: 40_000 });
+		await toast(page, words).getByRole('button', { name: 'Open' }).click();
+		await page.getByPlaceholder('Message #night-market').waitFor();
+	};
 	const answer = (where, name) => where.getByRole('radio', { name, exact: true });
 	const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
 
@@ -86,6 +102,7 @@ try {
 	await desk.getByRole('menuitemradio', { name: 'Kept 30 days' }).click();
 	await desk.keyboard.press('Tab');
 	await app.picture(desk, 'meeting-form');
+	await elsewhere(hand);
 	await form.getByRole('button', { name: 'Ask Theo', exact: true }).click();
 	await form.waitFor({ state: 'detached' });
 	await card(desk, 'Plan the stall').waitFor();
@@ -98,7 +115,7 @@ try {
 	ok('a meeting made from the paperclip stands between the messages and on top of the room');
 
 	// The other hears of it, in their own clock, and answers.
-	await toast(hand, "Mina asks if you're coming: Plan the stall").waitFor();
+	await back(hand, "Mina asks if you're coming: Plan the stall");
 	await line(hand).getByText('Are you coming?').waitFor();
 	// The same moment in the clock of a phone in Madrid, in summer as in winter.
 	const inMadrid = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Madrid' }).format(saved.startsAtMillis);
@@ -149,13 +166,18 @@ try {
 	const change = desk.getByRole('dialog', { name: 'Change the meeting' });
 	assert.equal(await change.getByLabel('Time', { exact: true }).inputValue(), '20:00');
 	await change.getByLabel('Time', { exact: true }).fill('21:30');
+	await card(hand, 'Plan the stall').getByRole('radiogroup').scrollIntoViewIfNeeded();
 	await change.getByRole('button', { name: 'Move and ask again' }).click();
 	await change.waitFor({ state: 'detached' });
-	await toast(hand, /Plan the stall has a new time/).waitFor();
 	await line(hand).getByText('Are you coming?').waitFor();
 	await card(desk, 'Plan the stall').getByText(/^Moved, it was/).waitFor();
-	// Everybody is told once: whoever reads the room again later is not asked a second time.
-	await toast(hand, /Plan the stall has a new time/).waitFor({ state: 'detached', timeout: 30_000 });
+	// A notice would cover the very buttons it is about. Nor does it come later, in another room.
+	await hand.waitForTimeout(1500);
+	assert.equal(await toast(hand, /Plan the stall/).count(), 0, 'a notice over the meeting somebody is looking at');
+	await elsewhere(hand);
+	await hand.waitForTimeout(1500);
+	assert.equal(await toast(hand, /Plan the stall/).count(), 0, 'told of what was in sight');
+	await toTheRoom(hand);
 	await api(`/meetings/${room}/${saved.meetingId}/answer`, { token: ana.token, body: { coming: 'maybe', forMove: saved.moves + 1 } });
 	await card(hand, 'Plan the stall').getByText('Ana').waitFor({ timeout: 20_000 });
 	assert.equal(await toast(hand, /Plan the stall/).count(), 0, 'told twice');
@@ -166,8 +188,9 @@ try {
 	assert.equal(soon.status, 200, JSON.stringify(soon.body));
 	await line(hand).getByText('Taste the soup').waitFor();
 	await line(hand).getByRole('button', { name: 'Join', exact: true }).waitFor();
-	await answer(card(hand, 'Taste the soup'), 'Coming').click();
-	await toast(hand, /Taste the soup begins in \d minutes/).waitFor({ timeout: 40_000 });
+	await elsewhere(hand);
+	await api(`/meetings/${room}/${soon.body.meetingId}/answer`, { token: theo.token, body: { coming: 'yes', forMove: 0 } });
+	await back(hand, /Taste the soup begins in \d minutes/);
 	await card(hand, 'Taste the soup').getByRole('button', { name: "I'm 5 minutes late" }).click();
 	await card(desk, 'Taste the soup').getByText('Theo (5 minutes late)').waitFor();
 	await card(desk, 'Taste the soup').getByRole('button', { name: 'Join in Lounge' }).waitFor();

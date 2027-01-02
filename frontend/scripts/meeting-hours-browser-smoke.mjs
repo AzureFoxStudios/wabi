@@ -183,9 +183,13 @@ try {
 	assert.deepEqual(questions, [], 'the question is gone');
 	assert.equal(new Date(meetings[0].startsAtMillis).toISOString().slice(11, 16), '14:00', '21:00 in Bangkok');
 	assert.deepEqual(meetings[0].askedUserIds, [theo.id]);
+	await card(desk, 'Plan the stall').locator('dl > div').filter({ hasText: /^Said they can\s*Theo$/ }).waitFor();
+	assert.equal(await card(desk, 'Plan the stall').getByText('No answer yet').count(), 0);
 	await app.picture(desk, 'hours-taken');
 	// A yes to "I could" is no yes to this evening: the other is asked.
 	await line(hand, 'Next meeting').getByText('Are you coming?').waitFor({ timeout: 30_000 });
+	await card(hand, 'Plan the stall').getByRole('radio', { name: 'Coming', exact: true }).click();
+	await card(desk, 'Plan the stall').getByText('Said they can').waitFor({ state: 'detached' });
 	ok('an hour is taken with one press and becomes a meeting');
 
 	// Only how many, and for the whole room. The next week begins as the last one was marked.

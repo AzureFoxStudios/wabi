@@ -215,7 +215,7 @@ mod tests {
         let answers = answers.iter().map(|(user_id, coming)| MeetingAnswer { user_id: *user_id, coming: *coming, late_minutes: 0, at_millis: 1, first_at_millis: 1, for_move: 0 }).collect();
         let record = MeetingRecord {
             meeting_id: "m".into(), channel_id: "room".into(), title: "Plan".into(), note: String::new(), state: MeetingState::On, starts_at_millis, length_minutes: 60,
-            voice_channel_id: None, asked_user_ids: asked.to_vec(), moves: 0, moved_from_millis: None, knocked_for_millis: None, keep_millis: None, created_by_user_id: 1, updated_by_user_id: 1,
+            voice_channel_id: None, asked_user_ids: asked.to_vec(), could_user_ids: vec![], moves: 0, moved_from_millis: None, knocked_for_millis: None, keep_millis: None, created_by_user_id: 1, updated_by_user_id: 1,
             created_at_micros: 0, updated_at_micros: 0, revision: 1,
         };
         Meeting { record, answers }

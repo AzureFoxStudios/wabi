@@ -52,12 +52,15 @@
 			.format(people.length > NAMES && !everyName ? [...people.slice(0, NAMES), $_('meet.more_people', { values: { n: people.length - NAMES } })] : people);
 		const said = (coming: Coming) => meeting.answers.filter((answer) => answer.coming === coming)
 			.map((answer) => (answer.lateMinutes && !over ? $_('meet.name_late', { values: { name: name(answer.userId), n: answer.lateMinutes } }) : name(answer.userId)));
-		const open = over || cancelled ? [] : meeting.askedUserIds.filter((one) => !answerOf(meeting, one)).map((one) => name(one));
+		const silent = (ids: number[]) => (over || cancelled ? [] : ids.filter((one) => !answerOf(meeting, one)));
+		const could = silent(meeting.couldUserIds ?? []);
+		const open = silent(meeting.askedUserIds).filter((one) => !could.includes(one));
 		return [
 			{ label: $_(over ? 'meet.came' : 'meet.they_come'), people: said('yes') },
 			{ label: $_('meet.maybe'), people: said('maybe') },
+			{ label: $_('meet.said_they_can'), people: could.map((one) => name(one)) },
 			{ label: $_('meet.they_cant'), people: said('no') },
-			{ label: $_('meet.no_answer_yet'), people: open }
+			{ label: $_('meet.no_answer_yet'), people: open.map((one) => name(one)) }
 		].filter((group) => group.people.length).map((group) => ({ label: group.label, names: list(group.people), cut: group.people.length > NAMES && !everyName }));
 	});
 
@@ -69,7 +72,7 @@
 	}
 </script>
 
-<article class="meeting" class:quiet={over || cancelled} aria-labelledby="{id}-title" oncontextmenu={openMenu}>
+<article class="meeting" data-planned={meeting.meetingId} class:quiet={over || cancelled} aria-labelledby="{id}-title" oncontextmenu={openMenu}>
 	<header>
 		<Icon name="calendar" size={16} />
 		<h3 id="{id}-title" class:struck={cancelled}>{meeting.title}</h3>
@@ -85,9 +88,9 @@
 	{#if meeting.note}<p class="note">{meeting.note}</p>{/if}
 	{#if !over && !cancelled}
 		<div class="answer">
-			<Segmented label={$_('meet.are_you_coming')} controlled value={mine?.coming} options={[{ value: 'yes', label: $_('meet.coming') }, { value: 'maybe', label: $_('meet.maybe') }, { value: 'no', label: $_('meet.cant') }]} onchange={(coming) => press(meeting, coming)} />
+			<div data-answers="asked moved"><Segmented label={$_('meet.are_you_coming')} controlled value={mine?.coming} options={[{ value: 'yes', label: $_('meet.coming') }, { value: 'maybe', label: $_('meet.maybe') }, { value: 'no', label: $_('meet.cant') }]} onchange={(coming) => press(meeting, coming)} /></div>
 			{#if mayBeLate}<button type="button" class="w-btn w-btn--sm late" aria-pressed={!!mine?.lateMinutes} onclick={() => press(meeting, 'yes', mine?.lateMinutes ? 0 : 5)}>{$_('meet.im_late')}</button>{/if}
-			{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join_in', { values: { room: voice.name } })}</button>{/if}
+			{#if begins && voice}<button type="button" data-answers="begins" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join_in', { values: { room: voice.name } })}</button>{/if}
 		</div>
 		<p class="waits" role="status">{waits ? $_('meet.waits') : ''}</p>
 	{/if}

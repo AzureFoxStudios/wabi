@@ -31,8 +31,9 @@
 	/** "6–12": the word above says which 6. */
 	const bare = (hour: number) => new Intl.DateTimeFormat(locale, { hour: 'numeric' }).formatToParts(hourOf(hour)).find((part) => part.type === 'hour')!.value;
 
-	const days = $derived(daysOf(span, now));
 	const parts = $derived(PARTS.filter((part) => nights || part !== 'night'));
+	/** Asked from another clock, a day can have nothing but hours of the night: there is nothing to tap on it until those show. */
+	const days = $derived(daysOf(span, now).filter((day) => parts.some((part) => !isEmpty(day.parts[part]))));
 	const hours = $derived(Array.from({ length: 24 }, (_, hour) => hour).filter((hour) => nights || hour >= 6));
 	/** Two weeks of single hours stand below each other. Asked from another clock there is one day more, and it stands with the others. */
 	const atOnce = $derived(days.length % 7 === 1 ? 8 : 7);

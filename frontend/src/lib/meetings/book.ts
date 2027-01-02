@@ -392,7 +392,7 @@ async function send(): Promise<void> {
 
 /** Also on the page itself: a device whose storage is full would say everything again and again. */
 const toldHere = new Set<string>();
-const isTold = (id: string) => toldHere.has(`${key} ${id}`) || (key !== null && readKept(key).told.includes(id));
+export const isTold = (id: string) => toldHere.has(`${key} ${id}`) || (key !== null && readKept(key).told.includes(id));
 /** For one tab of this device, once. */
 export function claim(id: string): boolean {
 	if (!key || isTold(id)) return false;

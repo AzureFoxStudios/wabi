@@ -98,6 +98,16 @@ pub(super) async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) 
     Ok(channel_access::shown_in_room_list(state, &blacklist, auth.user_id, &room).await?.then_some(room))
 }
 
+/// Who marked this hour and has not answered since, for whoever could see that when it was
+/// still being looked for.
+fn could(row: &Meeting, user_id: i64) -> Vec<u64> {
+    let me = user_id as u64;
+    if !row.asked_user_ids.is_empty() && row.created_by_user_id != me && !row.asked_user_ids.contains(&me) {
+        return Vec::new();
+    }
+    row.could_user_ids.iter().copied().filter(|id| row.answers.iter().all(|answer| answer.user_id != *id)).collect()
+}
+
 /// As one reader sees them: with what they may do, and without a voice room that is
 /// closed to them, or of which that can't be told.
 async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Value> {
@@ -113,6 +123,7 @@ async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Val
         if !may.contains_key(&row.created_by_user_id) {
             may.insert(row.created_by_user_id, may_change(state, auth.user_id, row.created_by_user_id).await);
         }
+        row.record.could_user_ids = could(&row, auth.user_id);
         let mut value = json!(row);
         value["mayChange"] = json!(may[&row.created_by_user_id]);
         shown.push(value);
@@ -127,6 +138,7 @@ async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[Meeting], que
             people.push(row.created_by_user_id as i64);
             people.extend(row.asked_user_ids.iter().map(|id| *id as i64));
             people.extend(row.answers.iter().map(|one| one.user_id as i64));
+            people.extend(could(row, auth.user_id).into_iter().map(|id| id as i64));
         }
         crate::socketio::name_authors_for_guest(state, auth.user_id, people.into_iter()).await;
     }

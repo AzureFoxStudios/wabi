@@ -75,6 +75,9 @@ pub struct MeetingRecord {
     /// Empty: whoever is in the room.
     #[serde(default)]
     pub asked_user_ids: Vec<u64>,
+    /// Who had marked this hour when it was taken out of a question that showed names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub could_user_ids: Vec<u64>,
     /// How often it was moved: each time asks everybody again.
     #[serde(default)]
     pub moves: u32,
@@ -144,6 +147,7 @@ impl MeetingRecord {
             length_minutes: 0,
             voice_channel_id: None,
             asked_user_ids: Vec::new(),
+            could_user_ids: Vec::new(),
             moves: 0,
             moved_from_millis: None,
             knocked_for_millis: None,
@@ -434,6 +438,7 @@ pub(crate) mod tests {
                 length_minutes: 60,
                 voice_channel_id: None,
                 asked_user_ids: vec![2],
+                could_user_ids: vec![],
                 moves: 0,
                 moved_from_millis: None,
                 knocked_for_millis: None,

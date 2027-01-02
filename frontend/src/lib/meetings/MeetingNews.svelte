@@ -8,7 +8,7 @@
 	import { showNotification } from '$lib/notificationDisplay';
 	import { toast } from '$lib/toast';
 	import { roomName, sayRefusals } from './actions';
-	import { claim, meetingBook, newsKey, notices, questionsIn, serverNow, tell, type News } from './book';
+	import { claim, isTold, meetingBook, newsKey, notices, questionsIn, serverNow, tell, type News } from './book';
 	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed } from './meeting';
 	import { nameOfPerson } from './names';
 	import { inSight } from './sight';
@@ -43,7 +43,7 @@
 	}
 
 	async function say(news: News): Promise<void> {
-		if (!stillSo(news)) return void tell(news);
+		if (isTold(newsKey(news)) || !stillSo(news)) return void tell(news);
 		const { channelId, meetingId } = aboutOf(news);
 		const open = { action: get(_)('meet.open'), onAction: () => openChannel(channelId) };
 		if (document.hidden) {
@@ -53,8 +53,7 @@
 			showNotification({ title: `#${roomName(channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(channelId); } });
 			return;
 		}
-		// A notice would lie right on top of the button it talks about.
-		if ('question' in news && await inSight(meetingId)) return void tell(news);
+		if (await inSight(meetingId, news.kind)) return void tell(news);
 		if (document.hidden) return;
 		if (!stillSo(news)) return void tell(news);
 		if (tell(news)) notices.set(meetingId, toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 }).dismiss);
