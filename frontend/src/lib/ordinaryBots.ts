@@ -117,7 +117,8 @@ export function closedToBots(
 	}
 	const why = around.map((id) => closed?.get(id));
 	if (why.includes('staff')) return 'staff';
-	if (isLiveRoom(room) && (address || (room.type !== 'planning' && room.type !== 'lore'))) return 'live';
+	const kind: string = room.type ?? 'text';
+	if (isLiveRoom(room) && (address || (kind !== 'planning' && kind !== 'lore'))) return 'live';
 	return why.find(Boolean) ?? null;
 }
 
