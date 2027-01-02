@@ -471,14 +471,22 @@ pub(crate) fn find_in(sql: &Connection, room: Span, message_id: &str) -> Result<
     Ok(all(sql, line!("WHERE id = ?1 AND n BETWEEN ?2 AND ?3 LIMIT 1"), which, deleted)?.pop().map(Found::Deleted))
 }
 
-/// As much of a span as a caller takes, and whether there is more. The messages are read one
-/// after the other, so large ones are not all in memory first.
-fn part(sql: &Connection, text: &str, span: Span, most: Most) -> Result<(Vec<Stored>, bool)> {
+/// As much of a span as a caller takes, and whether there is more. A message of which `read`
+/// makes nothing takes no place. They are read one after the other, so large ones are not all
+/// in memory first.
+fn part<T>(
+    sql: &Connection,
+    text: &str,
+    span: Span,
+    most: Most,
+    mut read: impl FnMut(Stored) -> Option<T>,
+) -> Result<(Vec<T>, bool)> {
     let (mut found, mut bytes, mut more) = (Vec::new(), 0, false);
-    // One more than is taken says that there are more.
-    let values = params![span.from, span.to, at_most(most.messages.saturating_add(1))];
-    walk(sql, text, values, stored, |message| {
-        bytes += message.weight();
+    walk(sql, text, params![span.from, span.to], stored, |message| {
+        let weight = message.weight();
+        let Some(message) = read(message) else { return Ok(true) };
+        bytes += weight;
+        // One more than is taken says that there are more.
         more = found.len() == most.messages || (bytes > most.bytes && !found.is_empty());
         if !more {
             found.push(message);
@@ -490,19 +498,30 @@ fn part(sql: &Connection, text: &str, span: Span, most: Most) -> Result<(Vec<Sto
 
 /// Messages of a span in the order in which they were saved, the newest first when
 /// `down`.
-pub(crate) fn page(sql: &Connection, span: Span, down: bool, most: Most) -> Result<(Vec<Stored>, bool)> {
+pub(crate) fn page<T>(
+    sql: &Connection,
+    span: Span,
+    down: bool,
+    most: Most,
+    read: impl FnMut(Stored) -> Option<T>,
+) -> Result<(Vec<T>, bool)> {
     let text = if down {
-        message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3")
+        message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC")
     } else {
-        message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n LIMIT ?3")
+        message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n")
     };
-    part(sql, text, span, most)
+    part(sql, text, span, most, read)
 }
 
 /// The pinned messages of a room, the newest first.
-pub(crate) fn pinned(sql: &Connection, room: Span, most: Most) -> Result<(Vec<Stored>, bool)> {
-    let text = message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3");
-    part(sql, text, room, most)
+pub(crate) fn pinned<T>(
+    sql: &Connection,
+    room: Span,
+    most: Most,
+    read: impl FnMut(Stored) -> Option<T>,
+) -> Result<(Vec<T>, bool)> {
+    let text = message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC");
+    part(sql, text, room, most, read)
 }
 
 /// The first messages of a room, without what is in them: the number and the id of each, and
@@ -602,7 +621,7 @@ mod tests {
     }
 
     fn page_of(sql: &Connection, span: Span, down: bool, messages: usize) -> Vec<String> {
-        ids(page(sql, span, down, Most { messages, bytes: usize::MAX }).unwrap().0)
+        ids(page(sql, span, down, Most { messages, bytes: usize::MAX }, Some).unwrap().0)
     }
 
     #[test]
@@ -678,8 +697,8 @@ mod tests {
         }
         let room = room(&sql, "room").unwrap().unwrap();
         let down = |messages, bytes| {
-            let (found, more) = page(&sql, room, true, Most { messages, bytes }).unwrap();
-            assert_eq!((found.clone(), more), pinned(&sql, room, Most { messages, bytes }).unwrap());
+            let (found, more) = page(&sql, room, true, Most { messages, bytes }, Some).unwrap();
+            assert_eq!((found.clone(), more), pinned(&sql, room, Most { messages, bytes }, Some).unwrap());
             (ids(found).concat(), more)
         };
         assert_eq!(down(9, usize::MAX), ("543210".into(), false));
@@ -688,6 +707,13 @@ mod tests {
         assert_eq!(down(9, 5_999), ("54321".into(), true));
         assert_eq!(down(9, 1), ("5".into(), true), "one is always there");
         assert_eq!(down(0, 1), (String::new(), true));
+        // One that cannot be read takes no place, and is not one more either.
+        let without = |id: &str, messages| {
+            let most = Most { messages, bytes: usize::MAX };
+            let (found, more) = page(&sql, room, true, most, |message| (message.id != id).then_some(message)).unwrap();
+            (ids(found).concat(), more)
+        };
+        assert_eq!([without("4", 3), without("0", 5)], [("532".into(), true), ("54321".into(), false)]);
         // What is written as more bytes counts as more.
         let weigh = |body: &str, rest: Option<&str>| Stored { rest: rest.map(Into::into), ..message("m", body) }.weight();
         assert_eq!([weigh("ab", None), weigh("a\n", None), weigh("ภ", None), weigh("ab", Some("{}"))], [302, 307, 303, 304]);
@@ -737,10 +763,10 @@ mod tests {
         let sql = tables();
         for (query, index) in [
             (message!("WHERE id = ?1 LIMIT 2"), "message_ids (id=?)"),
-            (message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3"), "INTEGER PRIMARY KEY (rowid>? AND rowid<?)"),
+            (message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC"), "INTEGER PRIMARY KEY (rowid>? AND rowid<?)"),
             (line!("WHERE id = ?1 LIMIT 2"), "PRIMARY KEY (id=?)"),
             (
-                message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3"),
+                message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC"),
                 "messages_pinned (n>? AND n<?)",
             ),
             (over!(""), "messages_expiring (expires<?)"),
