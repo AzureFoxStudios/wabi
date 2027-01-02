@@ -545,6 +545,10 @@
 	.small .stamp {
 		margin-bottom: 18px;
 	}
+	/* Words under the name leave no room for a face. */
+	.small:has(.away) .stamp {
+		visibility: hidden;
+	}
 	.rank {
 		position: absolute;
 		z-index: 3;

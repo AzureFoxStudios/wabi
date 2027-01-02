@@ -23,11 +23,6 @@
 	overflow: hidden;
 }
 
-.cstage--media .cstage-body {
-	flex: 1;
-	min-height: 0;
-}
-
 /* ---------- the audio room ---------- */
 .cstage-room {
 	flex: 1;
@@ -199,197 +194,6 @@
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-}
-
-.cstage-body {
-	flex: 1;
-	min-height: 0;
-}
-
-/* ---------- the audio room ---------- */
-.cstage-room {
-	flex: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	min-height: 0;
-}
-
-/* Rows are centred one by one; CallStage caps them at four (then "and N more"). */
-.cstage-people {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: 28px 24px;
-	width: 100%;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-
-.cstage-person {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	width: 120px;
-	min-width: 0;
-	text-align: center;
-}
-
-.cstage-stamp {
-	position: relative;
-	display: grid;
-	place-items: center;
-	flex: none;
-	width: 88px;
-	height: 88px;
-	margin-bottom: 10px;
-	border-radius: var(--w-avr);
-	background: var(--disc, var(--w-raise));
-	color: var(--on, var(--w-text));
-	transition: box-shadow var(--w-dur-1) var(--w-ease);
-}
-
-/* A profile picture replaces the stamp; no disc shows around a picture with its own corners. */
-.cstage-stamp--pic {
-	background: transparent;
-}
-
-.cstage-stamp__img {
-	width: 100%;
-	height: 100%;
-	border-radius: inherit;
-	object-fit: cover;
-}
-
-.cstage-stamp__initial {
-	font: 600 calc(38px * var(--w-fs)) / 1 var(--w-serif);
-}
-
-/* Speaking: a ring in --w-online with a gap in the surface color, plus the word below. */
-.cstage-person.speaking .cstage-stamp {
-	box-shadow:
-		0 0 0 3px var(--w-bg),
-		0 0 0 5.5px var(--w-online);
-}
-
-/* Mic-off and listen-only marks sit on the stamp's lower right. */
-.cstage-mark {
-	position: absolute;
-	right: -2px;
-	bottom: -2px;
-	display: grid;
-	place-items: center;
-	box-sizing: border-box;
-	width: 28px;
-	height: 28px;
-	border: var(--w-bw) solid var(--w-line-strong);
-	border-radius: var(--w-avr);
-	background: var(--w-bg2);
-	box-shadow: 0 0 0 2px var(--w-bg);
-	color: var(--w-mute);
-}
-
-.cstage-person__name {
-	max-width: 100%;
-	overflow: hidden;
-	color: var(--w-text);
-	font: var(--w-t-label);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.cstage-person.listening .cstage-person__name {
-	color: var(--w-mute);
-	font-weight: 400;
-}
-
-.cstage-person__state {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	min-height: calc(16px * var(--w-fs));
-	color: var(--w-faint);
-	font: 400 calc(12px * var(--w-fs)) / calc(16px * var(--w-fs)) var(--w-sans);
-}
-
-.cstage-person.speaking .cstage-person__state {
-	color: var(--w-mute);
-}
-
-.cstage-person.speaking .cstage-person__state > svg {
-	color: var(--w-online);
-}
-
-.cstage-stamp--more {
-	box-sizing: border-box;
-	border: var(--w-bw) dashed var(--w-line-strong);
-	background: transparent;
-	color: var(--w-mute);
-	font: 500 calc(18px * var(--w-fs)) / 1 var(--w-mono);
-	font-feature-settings: 'tnum';
-}
-
-.cstage-person--more .cstage-person__name {
-	color: var(--w-mute);
-	font-weight: 400;
-}
-
-/* The dots of a person or a picture: with the pointer or the keyboard. A finger has the long press, and the list of people. */
-.cstage-person {
-	position: relative;
-}
-.cstage .cstage-dots {
-	position: absolute;
-	z-index: 3;
-	top: 8px;
-	right: 8px;
-	background: color-mix(in srgb, var(--w-bg) 78%, transparent);
-}
-.cstage-person > .cstage-dots {
-	top: -4px;
-	right: 8px;
-}
-.cstage-person:not(:hover, :focus-within) > .cstage-dots:not(.thing-dots--open) {
-	opacity: 0;
-}
-@media (hover: none) {
-	.cstage .cstage-dots {
-		display: none;
-	}
-}
-
-/* ---------- with video or a shared screen ---------- */
-.cstage-chip__stamp {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	width: 24px;
-	height: 24px;
-	overflow: hidden;
-	border-radius: var(--w-avr);
-	background: var(--disc, var(--w-raise));
-	color: var(--on, var(--w-text));
-	font: 500 calc(11px * var(--w-fs)) / 1 var(--w-sans);
-}
-
-.cstage-chip__stamp img {
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-}
-
-.cstage-chip.speaking .cstage-chip__stamp {
-	box-shadow:
-		0 0 0 2px var(--w-bg),
-		0 0 0 3.5px var(--w-online);
-}
-
-.cstage-chip__name {
-	max-width: 160px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .cstage-body {
@@ -401,6 +205,7 @@
 	min-height: 0;
 }
 
+/* ---------- spatial seats: a popover in the stage, opened from Call options ---------- */
 .cstage-seats {
 	position: absolute;
 	top: 12px;
