@@ -413,6 +413,7 @@ await part('two quick presses leave one vote, the last one', async () => {
 	assert.deepEqual(await picked(poll), []);
 });
 await part('a second vote nobody sees goes with the first', async () => {
+	await go(page, orchard);
 	const where = await gardener.say(orchard, pollOf('Where do we sit?', ['Barn', 'Meadow', 'Porch']));
 	votes(beekeeper, orchard, where, 2);
 	votes(beekeeper, orchard, where, 3);
@@ -424,6 +425,7 @@ await part('a second vote nobody sees goes with the first', async () => {
 	await has(where, friend, '');
 });
 await part('a vote without a line waits on the card, and goes out once', async () => {
+	await go(page, orchard);
 	const lunch = await gardener.say(orchard, pollOf('What is for lunch?', ['Stew', 'Pie', 'Salad']));
 	const poll = pollBy(page, 'What is for lunch?');
 	await poll.waitFor();
@@ -439,6 +441,7 @@ await part('a vote without a line waits on the card, and goes out once', async (
 	assert.deepEqual(await picked(poll), ['Pie']);
 });
 await part('the sign of an answer among the reactions is the same vote', async () => {
+	await go(page, orchard);
 	const sweets = await gardener.say(orchard, pollOf('Which sweets?', ['Fudge', 'Toffee', 'Mints']));
 	const poll = pollBy(page, 'Which sweets?');
 	await pick(poll, 'Toffee').click();
@@ -468,6 +471,7 @@ await part('the answers lock while the form is open, as soon as somebody votes',
 	assert.deepEqual(await after.locator('.poll__answer').allInnerTexts(), ['Fiddle', 'Drums']);
 });
 await part('once somebody has voted, the ordinary editor does not change the answers either', async () => {
+	await go(otherPage, orchard);
 	const fruit = await gardener.say(orchard, `Say now:\n${pollOf('Which fruit?', ['Quince', 'Medlar'])}`);
 	votes(miller, orchard, fruit, 1);
 	const poll = pollBy(otherPage, 'Which fruit?');
@@ -489,7 +493,9 @@ await part('once somebody has voted, the ordinary editor does not change the ans
 	assert.deepEqual(await pollBy(page, 'Which fruit?').locator('.poll__answer').allInnerTexts(), ['Quince', 'Medlar']);
 });
 await part('a poll sent as a reply ends the reply', async () => {
-	await menuOf(page, 'Say today:', 'Reply');
+	await go(page, orchard);
+	await gardener.say(orchard, 'Who is hungry?');
+	await menuOf(page, 'Who is hungry?', 'Reply');
 	await page.locator('.reply-bar').waitFor();
 	await page.getByRole('button', { name: 'Attach a file' }).first().click();
 	await page.getByRole('menuitem', { name: 'Poll', exact: true }).click();
@@ -502,6 +508,7 @@ await part('a poll sent as a reply ends the reply', async () => {
 	assert.equal(await page.locator('.reply-bar').count(), 0);
 });
 await part('cancelled and opened again, the form has the question and the answers', async () => {
+	await go(page, orchard);
 	const openForm = async () => {
 		await page.getByRole('button', { name: 'Attach a file' }).first().click();
 		await page.getByRole('menuitem', { name: 'Poll', exact: true }).click();
@@ -522,6 +529,7 @@ await part('cancelled and opened again, the form has the question and the answer
 	await page.getByRole('button', { name: 'Cancel' }).click();
 });
 await part('a forwarded poll is a quote without votes', async () => {
+	await go(page, orchard);
 	await gardener.say(orchard, `Pass it on:\n${pollOf('Which nut?', ['Hazel', 'Walnut'])}`);
 	await menuOf(page, 'Pass it on:', 'Forward');
 	const dialog = page.getByRole('dialog', { name: 'Forward message' });
