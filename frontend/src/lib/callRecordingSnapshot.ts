@@ -12,14 +12,16 @@ import { wabidbPictureTrouble } from './pictureTrouble';
 import { nothingToSee, PICTURE_WORDS } from './callingVideoState';
 import { _ } from './i18n';
 import type { CallRecordingSnapshot, PictureNote } from './callRecordingTypes';
-import { loadMemory } from './callTileOrder';
+import { emptyMemory, type TileMemory } from './callTileOrder';
+import { callTilePicks } from './callTilePicks';
+import { PICKED_AT_MOST } from './callTiles';
 import type { RecordedCall } from './callRecorder';
 
 /** Everything that changes who or what is in the picture and in the mix. */
 export const recordingSources = [
 	activeCalls, activeCallSessionId, activeGroupCall, activeVoiceChannel, callMode, isInCall, isLocalSpeaking, isMuted, isSharing, isVideoOff,
 	listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares,
-	callSessions, voiceChannelMembers, wabidbLocalPreviewSessions, wabidbRemoteVideoSessions, wabidbPictureTrouble
+	callSessions, voiceChannelMembers, wabidbLocalPreviewSessions, wabidbRemoteVideoSessions, wabidbPictureTrouble, callTilePicks
 ];
 
 /** The call a recording would belong to now. Null while there is none. */
@@ -40,6 +42,12 @@ export function recordedCall(): RecordedCall | null {
 }
 
 const sessionIdsOf = (call: RecordedCall): string[] => (call.scope === 'channel' ? call.rooms : [call.channelId ?? call.key]);
+
+/** Two rooms at once are one picture: what somebody picked in either of them. */
+function tilesOf(sessionIds: string[]): TileMemory {
+	const all = sessionIds.map((id) => callTilePicks.of(id)), both = (one: 'picked' | 'order' | 'whole') => [...new Set(all.flatMap((memory) => memory[one]))];
+	return { ...emptyMemory(), ...all[0], picked: both('picked').slice(0, PICKED_AT_MOST), order: both('order'), whole: both('whole') };
+}
 
 /** Another call can be heard beside this one. Its people see no sign, so nothing of theirs is taken. */
 export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot {
@@ -85,7 +93,7 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		remoteVideo,
 		pictureNotes,
 		localVideo,
-		picks: sessionIds.map((id) => loadMemory(id).picked).find((picked) => picked.length) ?? []
+		tiles: tilesOf(sessionIds)
 	};
 }
 

@@ -1,33 +1,4 @@
-import type { ActiveSpeakerState } from '$lib/callLayoutManager';
 import type { SpatialPosition } from '$lib/audio/spatialEngine';
-
-export function sanitizePinnedIds(pinned: string[], tiles: Map<string, unknown>): string[] {
-	const next: string[] = [];
-	for (const tileId of pinned) {
-		if (next.length >= 2) break;
-		if (!tiles.has(tileId)) continue;
-		if (next.includes(tileId)) continue;
-		next.push(tileId);
-	}
-	return next;
-}
-
-export function isSameIdList(a: string[], b: string[]): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i += 1) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
-
-export function isSameSpeakerState(a: ActiveSpeakerState, b: ActiveSpeakerState): boolean {
-	return (
-		a.heroParticipantId === b.heroParticipantId &&
-		a.candidateParticipantId === b.candidateParticipantId &&
-		a.candidateSinceMs === b.candidateSinceMs &&
-		a.lastSwitchAtMs === b.lastSwitchAtMs
-	);
-}
 
 export function hashString(value: string): number {
 	let hash = 0;

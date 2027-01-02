@@ -4736,14 +4736,12 @@
     "placeholder": "Escriba una nota…"
   },
   "call_tile": {
-    "pin_tile": "Fijar mosaico",
-    "unpin_tile": "Desfijar mosaico",
     "speaking": "Hablando",
     "disconnected": "Desconectado",
-    "make_biggest": "Hacer más grande",
-    "make_smaller": "Volver a hacerlo más pequeño",
+    "make_biggest": "Hacerla la más grande",
+    "make_smaller": "Volver al tamaño normal",
     "fill_window": "Llenar la ventana",
-    "leave_window": "Mostrar todas las imágenes",
+    "leave_window": "Volver a mostrar a todos",
     "show_all": "Mostrar toda la imagen",
     "fill_tile": "Llenar el mosaico",
     "same_size": "Todas del mismo tamaño",
@@ -4751,10 +4749,9 @@
     "biggest": "la más grande",
     "second": "la segunda",
     "third": "la tercera",
-    "more": "+{n}",
     "camera": "Cámara",
-    "screen": "Pantalla",
-    "person": "En la llamada"
+    "no_camera": "Sin cámara",
+    "move_where": "Ahora pulsa la imagen con la que cambia de lugar"
   },
   "lore_diff": {
     "unified": "Unificada",

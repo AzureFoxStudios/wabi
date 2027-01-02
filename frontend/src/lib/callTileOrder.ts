@@ -1,203 +1,157 @@
 /**
- * What this person does with the pictures of a call, around the arithmetic in callTiles.ts:
- * who is picked, who traded places, who wants all of their picture, and what stays on this
- * device for as long as the call lasts. No names go in here, only the ids of tiles.
+ * What this person does with the pictures of a call, around the arithmetic in callTiles.ts: who is picked, who sits
+ * where, who traded places, and who stands behind "+3". No browser and no clock in here, and no names: only the ids
+ * of tiles (`callTileId` in callRenderModel.ts). callTilePicks.ts keeps it.
  */
-import { arrangeTiles, pickTile, type CallTile, type TileArrangement, type TileRoom } from './callTiles';
+import { arrangeTiles, pickTile, PICKED_AT_MOST, type CallTile, type PlacedTile, type TileArrangement, type TileRoom } from './callTiles';
 
+/** Whoever is back within a minute lost their line and did not leave. */
 export const GONE_MS = 60_000;
+/** So long a click of the mouse waits for a second one. */
 export const DOUBLE_MS = 200;
+/** With more than this the arithmetic is too slow for every step of a window that is being resized. */
 export const MANY = 12;
 export const STILL_MS = 150;
 
 export interface TileMemory {
+	/** What this person clicked, the last one first. */
 	picked: string[];
+	/** Everybody's seat: who came first sits first, this person last, until two trade places. Whoever left keeps it for a minute. */
 	order: string[];
+	/** Cameras of which all is shown. */
 	whole: string[];
+	/** The one picture that fills the room. */
 	filled: string | null;
-	gone: Record<string, { at: number; pick?: number; seat?: number; whole?: boolean }>;
+	/** What somebody had who is not here any more. */
+	gone: Record<string, { at: number; pick?: number; whole?: boolean }>;
+	/** When somebody's picture went away, and 0 while it is there. Nobody is in here who never had one. */
+	lit: Record<string, number>;
 }
 
-export const emptyMemory = (): TileMemory => ({ picked: [], order: [], whole: [], filled: null, gone: {} });
+export const emptyMemory = (): TileMemory => ({ picked: [], order: [], whole: [], filled: null, gone: {}, lit: {} });
 
-const keyOf = (callId: string) => `wabi.call-tiles.${callId}`;
+const OWN = 'local';
+const isPerson = ({ kind }: Pick<CallTile, 'kind'>): boolean => kind === 'person';
 
-export function loadMemory(callId: string, store: Pick<Storage, 'getItem'> | null = typeof sessionStorage === 'undefined' ? null : sessionStorage): TileMemory {
-	if (!callId || !store) return emptyMemory();
-	try {
-		const raw = store.getItem(keyOf(callId));
-		if (!raw) return emptyMemory();
-		const parsed = JSON.parse(raw) as Partial<TileMemory>;
-		return {
-			picked: Array.isArray(parsed.picked) ? parsed.picked.filter((id) => typeof id === 'string') : [],
-			order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === 'string') : [],
-			whole: Array.isArray(parsed.whole) ? parsed.whole.filter((id) => typeof id === 'string') : [],
-			filled: typeof parsed.filled === 'string' ? parsed.filled : null,
-			gone: parsed.gone && typeof parsed.gone === 'object' ? parsed.gone : {}
-		};
-	} catch {
-		return emptyMemory();
+/**
+ * Who is here now. Whoever leaves takes their pick along and gets it back within a minute, and so long their seat is kept.
+ * A new picture takes the last seat before one's own, so that the others hardly move; also the picture of somebody
+ * who sat here without one. The same object comes back when nothing changed.
+ */
+export function remember(memory: TileMemory, tiles: readonly Pick<CallTile, 'id' | 'kind'>[], now: number): TileMemory {
+	const here = new Set(tiles.map(({ id }) => id)), fresh = (at: number) => now - at <= GONE_MS;
+	const gone: TileMemory['gone'] = {};
+	for (const id of memory.order) {
+		const pick = memory.picked.indexOf(id), was = memory.gone[id];
+		if (was ? fresh(was.at) : !here.has(id)) gone[id] = was ?? { at: now, ...(pick < 0 ? {} : { pick }), ...(memory.whole.includes(id) ? { whole: true } : {}) };
 	}
-}
-
-export function saveMemory(callId: string, memory: TileMemory, store: Pick<Storage, 'setItem' | 'removeItem'> | null = typeof sessionStorage === 'undefined' ? null : sessionStorage): void {
-	if (!callId || !store) return;
-	store.setItem(keyOf(callId), JSON.stringify(memory));
-}
-
-export function forgetMemory(callId: string, store: Pick<Storage, 'removeItem'> | null = typeof sessionStorage === 'undefined' ? null : sessionStorage): void {
-	if (!callId || !store) return;
-	store.removeItem(keyOf(callId));
-}
-
-/** Cameras and screens all go in. Of people without a picture, only as many as can still be seen. */
-export function tilesThatFit(tiles: readonly CallTile[], picked: readonly string[], room: TileRoom): { tiles: CallTile[]; hidden: string[] } {
-	const pictures = tiles.filter((tile) => tile.kind !== 'person');
-	const people = tiles.filter((tile) => tile.kind === 'person');
-	if (!people.length) return { tiles: [...tiles], hidden: [] };
-	const gap = room.gap ?? 8;
-	const width = Math.max(1, room.width), height = Math.max(1, room.height);
-	const places = Math.max(1, Math.floor(Math.min(
-		(width * height) / ((72 + gap) * (56 + gap)),
-		Math.floor((width + gap) / (72 + gap)) * Math.max(1, Math.floor((height + gap) / (56 + gap)))
-	)));
-	const keepPeople = Math.max(0, places - pictures.length);
-	const chosen = new Set(picked);
-	const kept: CallTile[] = [], hidden: string[] = [];
-	for (const person of people) {
-		if (chosen.has(person.id) || kept.length < keepPeople) kept.push(person);
-		else hidden.push(person.id);
+	const order = memory.order.filter((id) => here.has(id) ? !memory.gone[id] || gone[id] : gone[id]);
+	const lit = Object.fromEntries(Object.entries(memory.lit).map(([id, at]): [string, number] => [id, here.has(id) ? at : at || now]).filter(([, at]) => !at || fresh(at)));
+	for (const tile of tiles) {
+		const { id } = tile, seat = order.indexOf(id), newPicture = !isPerson(tile) && lit[id] === undefined;
+		if (newPicture && seat >= 0) order.splice(seat, 1);
+		if (newPicture || seat < 0) order.splice(id !== OWN && order[order.length - 1] === OWN ? order.length - 1 : order.length, 0, id);
+		if (!isPerson(tile)) lit[id] = 0;
+		else if (lit[id] === 0) lit[id] = now;
 	}
-	return { tiles: [...pictures, ...kept], hidden };
-}
 
-/** Seat order: what this person last put them in, then whoever is new, pictures before people without one. */
-export function seated(tiles: readonly CallTile[], order: readonly string[]): CallTile[] {
-	const byId = new Map(tiles.map((tile) => [tile.id, tile]));
-	const seen = new Set<string>();
-	const out: CallTile[] = [];
-	for (const id of order) {
-		const tile = byId.get(id);
-		if (tile) { out.push(tile); seen.add(id); }
-	}
-	for (const tile of tiles) if (!seen.has(tile.id) && tile.kind !== 'person') out.push(tile);
-	for (const tile of tiles) if (!seen.has(tile.id) && tile.kind === 'person') out.push(tile);
-	return out;
-}
-
-export function swapSeats(order: readonly string[], a: string, b: string, present: readonly string[]): string[] {
-	const next = seated(present.map((id) => ({ id, kind: 'camera' as const })), order).map((tile) => tile.id);
-	const i = next.indexOf(a), j = next.indexOf(b);
-	if (i < 0 || j < 0 || i === j) return next;
-	[next[i], next[j]] = [next[j], next[i]];
-	return next;
-}
-
-/** A pick of somebody who is gone leaves with them, and comes back if they come back within a minute. */
-export function rememberGone(memory: TileMemory, present: readonly string[], now: number): TileMemory {
-	const here = new Set(present);
-	const gone = { ...memory.gone };
-	for (const [id, was] of Object.entries(gone)) if (now - was.at > GONE_MS) delete gone[id];
-	let picked = [...memory.picked], whole = [...memory.whole], order = [...memory.order], filled = memory.filled;
-	for (const id of [...picked, ...whole, ...order, ...(filled ? [filled] : [])]) {
-		if (here.has(id) || gone[id]) continue;
-		gone[id] = {
-			at: now,
-			pick: picked.includes(id) ? picked.indexOf(id) : undefined,
-			seat: order.includes(id) ? order.indexOf(id) : undefined,
-			whole: whole.includes(id) || undefined
-		};
-	}
-	picked = picked.filter((id) => here.has(id));
-	whole = whole.filter((id) => here.has(id));
-	order = order.filter((id) => here.has(id));
-	if (filled && !here.has(filled)) filled = null;
-	for (const id of present) {
-		const was = gone[id];
-		if (!was || now - was.at > GONE_MS) { delete gone[id]; continue; }
-		if (was.pick !== undefined && !picked.includes(id)) picked.splice(Math.min(was.pick, picked.length), 0, id);
-		if (was.whole && !whole.includes(id)) whole.push(id);
-		if (was.seat !== undefined && !order.includes(id)) order.splice(Math.min(was.seat, order.length), 0, id);
+	const picked = memory.picked.filter((id) => here.has(id)), whole = memory.whole.filter((id) => here.has(id));
+	for (const [id, was] of Object.entries(gone).filter(([id]) => here.has(id)).sort(([, a], [, b]) => (a.pick ?? 9) - (b.pick ?? 9))) {
+		if (was.pick !== undefined && picked.length < PICKED_AT_MOST) picked.splice(Math.min(was.pick, picked.length), 0, id);
+		if (was.whole) whole.push(id);
 		delete gone[id];
 	}
-	return { picked: picked.slice(0, 3), order, whole, filled, gone };
+	const next: TileMemory = { picked, order, whole, filled: memory.filled !== null && here.has(memory.filled) ? memory.filled : null, gone, lit };
+	return JSON.stringify(next) === JSON.stringify(memory) ? memory : next;
 }
 
-export function arrangeCall(tiles: readonly CallTile[], memory: TileMemory, room: TileRoom, before?: TileArrangement | null): { arrangement: TileArrangement; hidden: string[]; seated: CallTile[] } {
-	const withWhole = tiles.map((tile) => memory.whole.includes(tile.id) ? { ...tile, whole: true } : tile);
-	const fit = tilesThatFit(withWhole, memory.picked, room);
-	const order = seated(fit.tiles, memory.order);
-	const arrangement = arrangeTiles(order, memory.picked, room, before);
-	const hidden = [...fit.hidden, ...(arrangement.more?.ids ?? [])];
-	if (!hidden.length) return { arrangement, hidden, seated: order };
-	if (arrangement.more) return { arrangement: { ...arrangement, more: { ids: hidden, rect: arrangement.more.rect } }, hidden, seated: order };
-	const last = [...arrangement.tiles].reverse().find((tile) => !memory.picked.includes(tile.id) && order.find((one) => one.id === tile.id)?.kind === 'person')
-		?? [...arrangement.tiles].reverse().find((tile) => !memory.picked.includes(tile.id));
-	if (!last) return { arrangement, hidden, seated: order };
+/** By their seats. Whoever has none yet comes last. */
+export function seated<T extends Pick<CallTile, 'id'>>(tiles: readonly T[], order: readonly string[]): T[] {
+	const seats = new Map(order.map((id, seat) => [id, seat])), seatOf = ({ id }: T) => seats.get(id) ?? order.length;
+	return [...tiles].sort((a, b) => seatOf(a) - seatOf(b));
+}
+
+/** Stands for everybody without a picture who would not even be looked at. */
+const REST = '\u0000rest';
+
+/**
+ * Where everybody is. All cameras and screens go into the arithmetic, but of people without a picture only as many as
+ * there can be room for: with a hundred of them it would take seconds. The others stand behind "+n".
+ */
+export function arrangeCall(tiles: readonly CallTile[], memory: TileMemory, room: TileRoom, before?: TileArrangement | null): TileArrangement {
+	const seats = seated(tiles, memory.order).map((tile) => (memory.whole.includes(tile.id) ? { ...tile, whole: true } : tile));
+	const gap = room.gap ?? 8, people = seats.filter(isPerson), pictures = seats.length - people.length;
+	let places = Math.max(1, Math.floor((room.width * room.height) / ((72 + gap) * (56 + gap))) - pictures);
+	const over = people.length > places ? new Set(people.filter(({ id }) => !memory.picked.includes(id) && places-- <= 0).map(({ id }) => id)) : new Set<string>();
+	if (over.size < 2) return arrangeTiles(seats, memory.picked, room, before);
+
+	const was = before?.more ? { ...before, tiles: [...before.tiles, { id: REST, rank: 0, ...before.more.rect }] } : before;
+	const made = arrangeTiles([...seats.filter(({ id }) => !over.has(id)), { id: REST, kind: 'person' }], memory.picked, room, was);
+	const rest = made.tiles.find(({ id }) => id === REST);
+	const rect = made.more?.rect ?? { x: rest!.x, y: rest!.y, width: rest!.width, height: rest!.height };
 	return {
-		arrangement: {
-			...arrangement,
-			tiles: arrangement.tiles.filter((tile) => tile.id !== last.id),
-			more: { ids: [...hidden, last.id], rect: { x: last.x, y: last.y, width: last.width, height: last.height } }
-		},
-		hidden: [...hidden, last.id],
-		seated: order
+		...made,
+		tiles: made.tiles.filter(({ id }) => id !== REST),
+		more: { ids: [...(made.more?.ids ?? []).filter((id) => id !== REST), ...over], rect }
 	};
 }
 
+/** The same arrangement in a room of another size, until it is calculated again. */
 export function scaleArrangement(before: TileArrangement, room: TileRoom): TileArrangement {
-	const width = Math.max(1, room.width), height = Math.max(1, room.height), gap = room.gap ?? before.room.gap;
-	const sx = width / Math.max(1, before.room.width), sy = height / Math.max(1, before.room.height);
-	const scale = ({ x, y, width: w, height: h }: { x: number; y: number; width: number; height: number }) => ({
-		x: Math.round(x * sx), y: Math.round(y * sy), width: Math.max(0, Math.round(w * sx)), height: Math.max(0, Math.round(h * sy))
-	});
-	return {
-		room: { width, height, gap },
-		tiles: before.tiles.map((tile) => ({ ...tile, ...scale(tile) })),
-		more: before.more ? { ids: before.more.ids, rect: scale(before.more.rect) } : null
+	const gap = room.gap ?? before.room.gap, sx = (room.width + gap) / (before.room.width + before.room.gap), sy = (room.height + gap) / (before.room.height + before.room.gap);
+	const scale = <T extends { x: number; y: number; width: number; height: number }>(rect: T): T => {
+		const x = Math.round(rect.x * sx), y = Math.round(rect.y * sy);
+		return {
+			...rect, x, y,
+			width: Math.max(0, Math.round((rect.x + rect.width + before.room.gap) * sx) - gap - x),
+			height: Math.max(0, Math.round((rect.y + rect.height + before.room.gap) * sy) - gap - y)
+		};
 	};
+	return { room: { width: room.width, height: room.height, gap }, tiles: before.tiles.map(scale), more: before.more && { ids: before.more.ids, rect: scale(before.more.rect) } };
 }
 
-/** The neighbour in that direction: closest along the way, then closest beside it. */
-export function neighbourOf(tiles: readonly { id: string; x: number; y: number; width: number; height: number }[], id: string, dx: number, dy: number): string | null {
-	const from = tiles.find((tile) => tile.id === id);
+/** Whoever is next in that direction: a short way there, and not far to the side. */
+export function neighbourOf(tiles: readonly PlacedTile[], id: string, dx: number, dy: number): string | null {
+	const middle = ({ x, y, width, height }: PlacedTile) => [x + width / 2, y + height / 2], from = tiles.find((tile) => tile.id === id);
 	if (!from) return null;
-	const [sx, sy] = [from.x + from.width / 2, from.y + from.height / 2];
+	const [x, y] = middle(from);
 	let best: { id: string; cost: number } | null = null;
 	for (const tile of tiles) {
-		if (tile.id === id) continue;
-		const along = (tile.x + tile.width / 2 - sx) * dx + (tile.y + tile.height / 2 - sy) * dy;
-		if (along <= 4) continue;
-		const beside = Math.abs((tile.x + tile.width / 2 - sx) * dy) + Math.abs((tile.y + tile.height / 2 - sy) * dx);
-		const cost = along + beside * 2;
-		if (!best || cost < best.cost) best = { id: tile.id, cost };
+		const [tx, ty] = middle(tile), along = (tx - x) * dx + (ty - y) * dy, aside = Math.abs((tx - x) * dy) + Math.abs((ty - y) * dx);
+		if (tile.id !== id && along > 4 && (!best || along + aside * 2 < best.cost)) best = { id: tile.id, cost: along + aside * 2 };
 	}
 	return best?.id ?? null;
 }
 
-export function applyPick(memory: TileMemory, id: string): TileMemory {
-	return { ...memory, picked: pickTile(memory.picked, id), filled: null };
-}
+/** A pick of somebody who is gone must not come back in front of what was clicked since. */
+const behind = (gone: TileMemory['gone']): TileMemory['gone'] => Object.fromEntries(Object.entries(gone).map(([id, was]) => [id, was.pick === undefined ? was : { ...was, pick: 9 }]));
 
-export function applyFill(memory: TileMemory, id: string): TileMemory {
-	return { ...memory, filled: memory.filled === id ? null : id };
-}
+export const applyPick = (memory: TileMemory, id: string): TileMemory => ({ ...memory, picked: pickTile(memory.picked, id), filled: null, gone: behind(memory.gone) });
 
-export function applySame(memory: TileMemory): TileMemory {
-	return { ...memory, picked: [], filled: null };
-}
+/** All the same size again, also for whoever comes back. */
+export const applySame = (memory: TileMemory): TileMemory => ({
+	...memory, picked: [], filled: null,
+	gone: Object.fromEntries(Object.entries(memory.gone).map(([id, { pick: _pick, ...was }]) => [id, was]))
+});
 
-export function applyWhole(memory: TileMemory, id: string): TileMemory {
-	return { ...memory, whole: memory.whole.includes(id) ? memory.whole.filter((one) => one !== id) : [...memory.whole, id] };
-}
+export const applyWhole = (memory: TileMemory, id: string): TileMemory =>
+	({ ...memory, whole: memory.whole.includes(id) ? memory.whole.filter((one) => one !== id) : [...memory.whole, id] });
 
-export function applySwap(memory: TileMemory, a: string, b: string, present: readonly string[]): TileMemory {
-	const order = swapSeats(memory.order.length ? memory.order : present, a, b, present);
-	const swap = (id: string) => (id === a ? b : id === b ? a : id);
-	return { ...memory, order, picked: memory.picked.map(swap), filled: memory.filled ? swap(memory.filled) : null };
-}
+const other = (a: string, b: string) => (id: string) => (id === a ? b : id === b ? a : id);
 
-/** Mouse: wait a moment so a double-click does not pick first. Touch: the tap is the click. */
-export function waitsForDouble(pointer: string | undefined): boolean {
-	return pointer !== 'touch' && pointer !== 'pen';
+/** While nobody is big, people without a picture sit behind all pictures: one of them and a camera cannot change seats. */
+export const canTrade = (a: CallTile, b: CallTile, arrangement: TileArrangement): boolean =>
+	a.id !== b.id && (isPerson(a) === isPerson(b) || arrangement.tiles.some(({ rank }) => rank > 0));
+
+/** Two trade places, and with them how big they are. */
+export const applyTrade = (memory: TileMemory, a: CallTile, b: CallTile): TileMemory => ({
+	...memory, picked: memory.picked.map(other(a.id, b.id)), order: isPerson(a) === isPerson(b) ? memory.order.map(other(a.id, b.id)) : memory.order
+});
+
+/** So that the next arrangement begins where the two are then. */
+export const tradePlaces = (before: TileArrangement, a: string, b: string): TileArrangement => ({ ...before, tiles: before.tiles.map((tile) => ({ ...tile, id: other(a, b)(tile.id) })) });
+
+/** The shape of a picture that plays. A weaker line changes how many points it has, hardly the shape: nobody moves for that. */
+export function aspectOf(width: number, height: number, had = 16 / 9): number {
+	return width > 0 && height > 0 && Math.abs(width / height / had - 1) > 0.03 ? width / height : had;
 }

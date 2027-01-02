@@ -2,7 +2,7 @@
    The incoming / outgoing call dialog, the minimized call card (docked bar), the offline notice,
    and the call shell frame: the embedded call below the masthead and the full-window call, with
    their 48px header. Role tokens, type tokens and kit classes only; no raw colors.
-   The DM / group tile grid (CallParticipantGrid / CallParticipantTile) and the recording banner
+   The DM / group tile grid (CallParticipantGrid / CallTiles) and the recording banner
    (CallRecordingPanel) carry their own scoped styles. */
 
 .remote-audio-sink {

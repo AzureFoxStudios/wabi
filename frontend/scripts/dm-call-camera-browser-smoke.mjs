@@ -199,7 +199,7 @@ async function boards(caller, callee) {
 	for (const one of [caller, callee]) { await route(one, 'auto'); await one.call('joinVoiceChannel', voice); }
 	await callee.call('startScreenShare');
 	await caller.press('openChannelCallPanel');
-	await page.waitForFunction(() => document.querySelector('.call-tiles video, .cstage-hero-item video')?.videoWidth > 0);
+	await page.waitForFunction(() => document.querySelector('.call-tiles video')?.videoWidth > 0);
 	await press(items[0]);
 	await says(items[0], /Picture taken/, [chat, voice].join());
 	// On a slow line it is still on its way when somebody opens yet another board, on the same canvas.

@@ -4,6 +4,7 @@ import { mimeCandidates, PRESETS, type CallRecordingSnapshot } from './callRecor
 import { KEEP_UNSAVED_MS, sortLeft, type KeptRecording } from './callRecordingKeep';
 import { noteAt, placeTiles, whoIsInThePicture } from './callRecordingVideo';
 import { buildRenderTiles, type RenderTile } from './callRenderModel';
+import { applyPick, emptyMemory, remember } from './callTileOrder';
 import { lengthSpotIn, roomForLength, withLength } from './webmLength';
 
 const at = new Date(2026, 11, 30, 16, 5).getTime();
@@ -84,7 +85,7 @@ describe('the picture', () => {
 	const stream = (kind = 'video') => ({ getVideoTracks: () => (kind === 'video' ? [{}] : []), getAudioTracks: () => [] }) as unknown as MediaStream;
 	const snapshot = (over: Partial<CallRecordingSnapshot>): CallRecordingSnapshot => ({
 		activeCalls: [], screenShares: [], isInCall: true, isSharing: false, isMuted: false, isVideoOff: true, isLocalSpeaking: false, speaking: new Set(), localStream: stream('audio'), localScreenStream: null,
-		sessionIds: ['direct:user-2'], people: [{ userId: 'user-2', username: 'Bob' }], myName: 'Ann', remoteVideo: new Map(), pictureNotes: new Map(), localVideo: new Map(), ...over
+		sessionIds: ['direct:user-2'], people: [{ userId: 'user-2', username: 'Bob' }], myName: 'Ann', remoteVideo: new Map(), pictureNotes: new Map(), localVideo: new Map(), tiles: emptyMemory(), ...over
 	});
 	const tiles = (over: Partial<CallRecordingSnapshot>) => { const { participants, shares } = whoIsInThePicture(snapshot(over)); return buildRenderTiles(participants, shares).map((tile) => [tile.label, tile.kind, tile.stream]); };
 
@@ -124,17 +125,25 @@ describe('the picture', () => {
 });
 
 describe('where everybody is in the picture', () => {
+	const people = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `${i}`, kind: 'video' }) as RenderTile);
+
 	test('nobody is outside it or behind somebody else, however many they are', () => {
-		const people = (count: number, first = 0) => Array.from({ length: count }, (_, i) => ({ id: `${first + i}`, kind: 'video' }) as RenderTile);
-		for (const [width, height] of [[1280, 720], [1920, 1080]]) for (const count of [1, 2, 4, 8, 9, 16, 30]) {
-			const places = placeTiles(people(count), width, height);
-			expect(places.length).toBeGreaterThan(0);
-			expect(places.length).toBeLessThanOrEqual(count);
-			places.forEach((a, i) => {
-				expect([a.x >= 0, a.y >= 0, a.x + a.width <= width + 1, a.y + a.height <= height + 1, a.width >= 40, a.height >= 24]).toEqual(Array(6).fill(true));
-				for (const b of places.slice(i + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+		for (const room of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) for (const heroes of [0, 1, 2]) for (const others of [0, 1, 3, 7, 8, 9, 15, 30]) {
+			if (heroes + others === 0) continue;
+			const { tiles, more } = placeTiles(people(heroes + others), { ...emptyMemory(), picked: people(heroes).map(({ id }) => id) }, room);
+			expect([tiles.length, more]).toEqual([heroes + others, null]);
+			tiles.forEach((a, i) => {
+				expect([a.x >= 0, a.y >= 0, a.x + a.width <= room.width, a.y + a.height <= room.height, a.width >= 80, a.height >= 40]).toEqual(Array(6).fill(true));
+				for (const b of tiles.slice(i + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
 			});
 		}
+	});
+
+	test('whoever this person picked is the biggest in the recording, too', () => {
+		const tiles = people(5), memory = applyPick(remember(emptyMemory(), tiles.map(({ id }) => ({ id, kind: 'camera' })), 0), '3');
+		const sizes = placeTiles(tiles, memory, { width: 1280, height: 720 }).tiles.map(({ id, width, height }) => [id, width * height] as const).sort(([, a], [, b]) => b - a);
+		expect(sizes[0][0]).toBe('3');
+		expect(sizes[0][1]).toBeGreaterThan(sizes[1][1] * 1.5);
 	});
 });
 

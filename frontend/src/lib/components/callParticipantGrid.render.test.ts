@@ -12,6 +12,7 @@ mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble:
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
 const { default: Grid } = await import('./CallParticipantGrid.svelte');
+const { callTileId } = await import('$lib/callRenderModel');
 const { activeGroupCall } = await import('$lib/callingStateStores');
 
 test('a picture that stands still, whichever way it comes', () => {
@@ -28,37 +29,37 @@ test('a picture that stands still, whichever way it comes', () => {
 });
 
 const stream = {} as MediaStream;
-const tile = (id: string, extra: object = {}) => ({ id: `avatar:${id}`, participantId: id, label: id, kind: 'avatar', stream, isLocal: false, isMuted: false, ...extra });
-const stage = (tiles: object[], _layoutTemplate = 'grid', _heroIds: string[] = []): string =>
+const tile = (id: string, extra: { kind?: string } & Record<string, unknown> = {}) => ({ id: callTileId(id, extra.kind === 'screen'), participantId: id, label: id, kind: 'avatar', stream, isLocal: false, isMuted: false, ...extra });
+const stage = (tiles: object[]): string =>
 	render(Grid as never, { props: {
 		callId: 'test-call', orderedTiles: tiles, isSpeaking: () => false,
 		personOf: () => ({ avatarUrl: null, color: undefined, initial: 'N' }), presenterOverlayVisible: false, activePresenterOverlayTileId: '',
 		presenterOverlayTool: 'pen', presenterOverlayColor: '', presenterOverlayStrokeWidth: 1, presenterOverlayElementsByTile: {},
 		onPresenterOverlayChange() {}, onPresenterOverlayActivate() {}
 	} } as never).body;
-const count = (html: string) => html.match(/Disconnected/g)?.length ?? 0;
+const count = (html: string) => html.match(/>Disconnected</g)?.length ?? 0;
 
-for (const [name, template, heroes] of [['the room', 'floating-bubbles', []], ['even tiles', 'grid', []], ['a strip under a big one', 'hero', ['avatar:theo']]] as const) {
+for (const [name, others] of [['the room', []], ['among pictures', [tile('bob', { kind: 'video' })]]] as const) {
 	test(`${name}: only the one without media is marked`, () => {
-		const people = [tile('theo'), tile('nora', { stream: null, isMuted: true }), tile('local', { isLocal: true, stream: null })];
-		expect(count(stage(people, template, [...heroes]))).toBe(1);
-		expect(count(stage([tile('theo')], template, [...heroes]))).toBe(0);
+		const people = [tile('theo'), tile('nora', { stream: null, isMuted: true }), tile('local', { isLocal: true, stream: null }), ...others];
+		expect(count(stage(people))).toBe(1);
+		expect(count(stage([tile('theo'), ...others]))).toBe(0);
 		// Over the server nobody has a stream of their own: the call says that this person is in it.
-		expect(count(stage([tile('theo'), tile('nora', { stream: null, listed: true })], template, [...heroes]))).toBe(0);
+		expect(count(stage([tile('theo'), tile('nora', { stream: null, listed: true }), ...others]))).toBe(0);
 	});
 }
 
 test('a picture that a weak line made small, still or took away says so, one\'s own too', () => {
 	const people = [
-		tile('user-2', { id: 'video:user-2', kind: 'video' }), tile('3', { id: 'video:3', kind: 'video' }),
-		tile('user-4'), tile('user-5', { id: 'share:user-5', kind: 'screen' }), tile('local', { id: 'video:local', kind: 'video', isLocal: true })
+		tile('user-2', { kind: 'video' }), tile('3', { kind: 'video' }),
+		tile('user-4'), tile('user-5', { kind: 'screen' }), tile('local', { kind: 'video', isLocal: true })
 	];
-	expect(stage(people, 'grid')).not.toContain('Weak connection');
+	expect(stage(people)).not.toContain('Weak connection');
 	troubles.set(new Map([['user-2:camera', 'still'], ['user-3:camera', 'gone'], ['user-4:camera', 'off'], ['user-5:screen', 'small'], ['own:camera', 'small']]));
-	const html = stage(people, 'grid');
+	const html = stage(people);
 	const of = (id: string) => html.split(`data-tile-id="${id}"`)[1]?.split('data-tile-id="')[0] ?? '';
 	troubles.set(new Map());
-	const [two, three, four, screen, own] = ['video:user-2', 'video:3', 'avatar:user-4', 'share:user-5', 'video:local'].map(of);
+	const [two, three, four, screen, own] = ['user-2', 'user-3', 'user-4', 'user-5:screen', 'local'].map(of);
 	expect(two).toContain('Weak connection: still picture');
 	expect(two).not.toMatch(/<video[^>]* hidden/);
 	expect(three).toContain('No picture is coming');
@@ -70,24 +71,24 @@ test('a picture that a weak line made small, still or took away says so, one\'s 
 });
 
 test('in a group: a camera that comes straight from the other computer stays, however weak the way through the server is', () => {
-	const bob = [tile('user-2', { id: 'video:user-2', kind: 'video' })];
+	const bob = [tile('user-2', { kind: 'video' })];
 	const good = (html: string) => /<video(?![^>]* hidden)/.test(html) && !html.includes('class="stamp') && !html.includes('class="away');
 	activeGroupCall.set({ id: 'team', name: 'Team' });
 	for (const trouble of ['small', 'still', 'off', 'gone']) {
 		troubles.set(new Map([['user-2:camera', trouble]]));
 		overServer.set(new Map([['user-2:camera', {} as MediaStream]]));
-		expect(good(stage(bob, 'grid'))).toBe(true);
+		expect(good(stage(bob))).toBe(true);
 		overServer.set(new Map([['user-2:camera', stream]])); // the one on the screen is the one over the server
-		expect(good(stage(bob, 'grid'))).toBe(false);
+		expect(good(stage(bob))).toBe(false);
 	}
 	overServer.set(new Map());
 	// The way between the two computers is down and nothing came over the server yet: what is known is said at once.
-	expect(stage([{ ...bob[0], isDown: true }], 'grid')).toContain('No picture is coming');
+	expect(stage([{ ...bob[0], isDown: true }])).toContain('No picture is coming');
 	// What stands at one's own camera is about its way to the server, too.
 	troubles.set(new Map([['own:camera', 'off']]));
-	expect(stage([tile('local', { id: 'video:local', kind: 'video', isLocal: true })], 'grid')).toContain('Weak connection: no picture');
+	expect(stage([tile('local', { kind: 'video', isLocal: true })])).toContain('Weak connection: no picture');
 	troubles.set(new Map([['user-2:camera', 'gone']]));
 	activeGroupCall.set(null); // two people have one way, and what is said is about that one
-	expect(good(stage(bob, 'grid'))).toBe(false);
+	expect(good(stage(bob))).toBe(false);
 	troubles.set(new Map());
 });

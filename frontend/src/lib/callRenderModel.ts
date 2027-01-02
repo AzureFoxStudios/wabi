@@ -125,74 +125,29 @@ export function buildShares(
 	return list;
 }
 
-export function buildRenderTiles(participantsList: ParticipantMedia[], shareList: ShareMedia[]): RenderTile[] {
-	const hasShares = shareList.length > 0;
-	const videoParticipants = participantsList.filter((participant) => participant.hasVideo);
-	const avatarParticipants = participantsList.filter((participant) => !participant.hasVideo);
-	const hasVideoTiles = videoParticipants.length > 0;
-	const tiles: RenderTile[] = [];
+/** Whose tile it is, and whether it is their screen. It stays the same while a camera goes off and on, in every place that shows the call and in a recording. */
+export const callTileId = (owner: string, screen = false): string => `${toStableUserKey(owner)}${screen ? ':screen' : ''}`;
 
+export function buildRenderTiles(participantsList: ParticipantMedia[], shareList: ShareMedia[]): RenderTile[] {
 	const screenSharingIds = new Set(shareList.map((share) => share.participantId));
-	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isDown' | 'isMuted' | 'isScreenSharing' | 'listed'> {
-		return {
+	const participantById = new Map(participantsList.map((participant) => [participant.id, participant]));
+	// Nobody is there twice, whichever ways they come in.
+	const tiles = new Map<string, RenderTile>();
+	const add = (kind: RenderTileKind, participantId: string, { label, stream, isLocal }: ParticipantMedia | ShareMedia) => {
+		const id = callTileId(participantId, kind === 'screen'), participant = participantById.get(participantId);
+		if (!tiles.has(id)) tiles.set(id, {
+			id, participantId, label, kind, stream, isLocal,
 			isMuted: participant?.isMuted,
 			isScreenSharing: screenSharingIds.has(participantId),
 			...(participant?.isDown ? { isDown: true } : {}),
 			...(participant?.listed ? { listed: true } : {})
-		};
-	}
-	const participantById = new Map(participantsList.map((participant) => [participant.id, participant]));
-
-	if (hasShares || hasVideoTiles) {
-		for (const share of shareList) {
-			tiles.push({
-				id: `share:${share.id}`,
-				participantId: share.participantId,
-				label: share.label,
-				kind: 'screen',
-				stream: share.stream,
-				isLocal: share.isLocal,
-				...tileFlags(share.participantId, participantById.get(share.participantId))
-			});
-		}
-		for (const participant of videoParticipants) {
-			tiles.push({
-				id: `video:${participant.id}`,
-				participantId: participant.id,
-				label: participant.label,
-				kind: 'video',
-				stream: participant.stream,
-				isLocal: participant.isLocal,
-				...tileFlags(participant.id, participant)
-			});
-		}
-		for (const participant of avatarParticipants) {
-			tiles.push({
-				id: `avatar:${participant.id}`,
-				participantId: participant.id,
-				label: participant.label,
-				kind: 'avatar',
-				stream: participant.stream,
-				isLocal: participant.isLocal,
-				...tileFlags(participant.id, participant)
-			});
-		}
-		return tiles.sort((a, b) => a.id.localeCompare(b.id));
-	}
-
-	for (const participant of participantsList) {
-		tiles.push({
-			id: `avatar:${participant.id}`,
-			participantId: participant.id,
-			label: participant.label,
-			kind: 'avatar',
-			stream: participant.stream,
-			isLocal: participant.isLocal,
-			...tileFlags(participant.id, participant)
 		});
-	}
-
-	return tiles.sort((a, b) => a.id.localeCompare(b.id));
+	};
+	for (const share of shareList) add('screen', share.participantId, share);
+	for (const one of participantsList) if (one.hasVideo) add('video', one.id, one);
+	for (const one of participantsList) if (!one.hasVideo) add('avatar', one.id, one);
+	const sortBy = (tile: RenderTile) => `${{ avatar: 0, screen: 1, video: 2 }[tile.kind]}${tile.id}`;
+	return [...tiles.values()].sort((a, b) => sortBy(a).localeCompare(sortBy(b)));
 }
 
 /** In a group a camera can come straight from the other computer as well as through the server (`overServer`). Whether this tile
@@ -200,26 +155,6 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 export function straightWay(tile: RenderTile, overServer: ReadonlyMap<string, MediaStream>): 'open' | 'down' | null {
 	if (tile.kind !== 'video' || tile.isLocal || !tile.stream || tile.stream === overServer.get(videoStreamKey(tile.participantId))) return null;
 	return tile.isDown ? 'down' : 'open';
-}
-
-export function buildActiveSpeakerLevels(
-	participantsList: ParticipantMedia[],
-	calls: Call[],
-	localSpeaking: boolean,
-	muted: boolean,
-	deafened: boolean,
-	speaking: ReadonlySet<string> = new Set()
-): Record<string, number> {
-	const levels: Record<string, number> = {};
-	for (const participant of participantsList) {
-		if (participant.isLocal) {
-			levels[participant.id] = !deafened && !muted && localSpeaking ? 1 : 0;
-			continue;
-		}
-		const call = calls.find((entry) => entry.userId === participant.id);
-		levels[participant.id] = speaking.has(participant.id) || call?.isSpeaking ? 1 : 0;
-	}
-	return levels;
 }
 
 /**

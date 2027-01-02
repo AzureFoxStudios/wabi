@@ -62,7 +62,6 @@
 	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
-	import { tileOwnerParticipantId } from '$lib/callLayoutManager';
 	import {
 		formatRecordingElapsed,
 		formatRecordingPresenceCopy,
@@ -601,11 +600,7 @@
 	}
 
 	function findScreenCaptureVideo(): HTMLVideoElement | null {
-		if (!callStageElement) return null;
-		return (
-			callStageElement.querySelector('.media-tile[data-kind="screen"] video') ||
-			callStageElement.querySelector('video.tile-video.contain')
-		) as HTMLVideoElement | null;
+		return callStageElement?.querySelector<HTMLVideoElement>('.media-tile[data-kind="screen"] video') ?? null;
 	}
 
 	function getPresenterOverlayElements(tileId: string): PresenterOverlayElement[] {
@@ -958,8 +953,7 @@
 	function isTileSpeaking(tile: RenderTile): boolean {
 		if ($isDeafened) return false;
 		if (tile.isLocal) return $isLocalSpeaking && !$isMuted;
-		const owner = tileOwnerParticipantId(tile.id);
-		return $speakingUsers.has(owner) || $activeCalls.some((call) => call.userId === owner && call.isSpeaking);
+		return $speakingUsers.has(tile.participantId) || $activeCalls.some((call) => call.userId === tile.participantId && call.isSpeaking);
 	}
 
 	function openRingingMenu(event: MouseEvent, target: { stableUserId: string; username: string }) {

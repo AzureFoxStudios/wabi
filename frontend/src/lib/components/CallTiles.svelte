@@ -1,32 +1,12 @@
-<script lang="ts">
-	/**
-	 * Every picture of a call is a tile. They fill the room, a click makes one bigger, and a
-	 * `<video>` never leaves its place in the page: only position and size change.
-	 */
-	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { _ } from '$lib/i18n';
-	import { bindMediaStream } from '$lib/mediaStreamBinding';
-	import { watchCameraFrames } from '$lib/cameraFrames';
-	import { inkFor } from '$lib/theme/identity';
-	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
+<script lang="ts" module>
 	import type { PictureTrouble } from '$lib/pictureTrouble';
-	import { shapesOf, type CallTile, type TileArrangement } from '$lib/callTiles';
-	import {
-		applyPick, applySame, applySwap, applyWhole, arrangeCall, loadMemory, neighbourOf,
-		rememberGone, saveMemory, scaleArrangement, waitsForDouble, DOUBLE_MS, MANY, STILL_MS,
-		type TileMemory
-	} from '$lib/callTileOrder';
-	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
-	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
-	import ThingDots from '$lib/context-menu/ThingDots.svelte';
-	import { callThing } from '$lib/context-menu/callThing';
-	import { thing } from '$lib/context-menu/thing';
-	import Icon from './ui/Icon.svelte';
 
 	export interface ShownTile {
+		/** `callTileId`: the same while somebody's camera goes off and on. */
 		id: string;
 		kind: 'camera' | 'screen' | 'person';
 		name: string;
+		/** `user-2` as in the lists of a call, or `local` for this person. */
 		userId: string;
 		stream: MediaStream | null;
 		isLocal: boolean;
@@ -34,6 +14,7 @@
 		speaking?: boolean;
 		muted?: boolean;
 		listenOnly?: boolean;
+		/** In the call, but nothing comes from them. */
 		away?: boolean;
 		trouble?: PictureTrouble | null;
 		straight?: 'open' | 'down' | null;
@@ -41,19 +22,36 @@
 		color?: string;
 		initial: string;
 	}
+</script>
 
-	let {
-		callId,
-		tiles,
-		presenterOverlayVisible = false,
-		activePresenterOverlayTileId = '',
-		presenterOverlayTool = 'pen',
-		presenterOverlayColor = '',
-		presenterOverlayStrokeWidth = 2,
-		presenterOverlayElementsByTile = {} as Record<string, PresenterOverlayElement[]>,
-		onPresenterOverlayChange = (_tileId: string, _elements: PresenterOverlayElement[]) => {},
-		onPresenterOverlayActivate = (_tileId: string) => {}
-	}: {
+<script lang="ts">
+	/**
+	 * The pictures of a call, all of them in sight. They fill the room there is, a click makes one bigger right where it
+	 * is, and the others make room. One flat list: every tile is placed by position and size and never leaves its place in
+	 * the page, because a `<video>` that does goes black for a moment. Where everybody is comes from callTiles.ts.
+	 */
+	import { onDestroy, untrack } from 'svelte';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { _ } from '$lib/i18n';
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
+	import { watchCameraFrames } from '$lib/cameraFrames';
+	import { inkFor } from '$lib/theme/identity';
+	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { shapesOf, type CallTile, type TileArrangement } from '$lib/callTiles';
+	import {
+		applyPick, applySame, applyTrade, applyWhole, arrangeCall, aspectOf, canTrade, neighbourOf, remember, scaleArrangement, seated,
+		tradePlaces, DOUBLE_MS, MANY, STILL_MS, type TileMemory
+	} from '$lib/callTileOrder';
+	import { callTilePicks } from '$lib/callTilePicks';
+	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
+	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { callThing } from '$lib/context-menu/callThing';
+	import { thing } from '$lib/context-menu/thing';
+	import Icon from './ui/Icon.svelte';
+	import Menu from './ui/Menu.svelte';
+
+	interface Props {
 		callId: string;
 		tiles: ShownTile[];
 		presenterOverlayVisible?: boolean;
@@ -64,284 +62,286 @@
 		presenterOverlayElementsByTile?: Record<string, PresenterOverlayElement[]>;
 		onPresenterOverlayChange?: (tileId: string, elements: PresenterOverlayElement[]) => void;
 		onPresenterOverlayActivate?: (tileId: string) => void;
-	} = $props();
-
-	let roomEl: HTMLDivElement | undefined = $state();
-	let width = $state(0);
-	let height = $state(0);
-	let memory = $state<TileMemory>(loadMemory(''));
-	let loadedFor = $state('');
-	let before: TileArrangement | null = null;
-	let aspects = $state<Record<string, number>>({});
-	let stills = $state<Record<string, boolean>>({});
-	let resizing = $state(false);
-	let moving = $state<string | null>(null);
-	let over = $state<string | null>(null);
-	let namesOpen = $state(false);
-	let videos = $state<Record<string, HTMLVideoElement | undefined>>({});
-
-	let waitPick: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
-	let stillTimer: ReturnType<typeof setTimeout> | null = null;
-	let lastFrame = 0;
-	let pull: { id: string; x: number; y: number; pulling: boolean; pointer: string } | null = null;
-
-	$effect(() => {
-		if (callId === loadedFor) return;
-		loadedFor = callId;
-		memory = loadMemory(callId);
-		before = null;
-	});
-
-	const present = $derived(tiles.map((tile) => tile.id));
-	$effect(() => {
-		if (!loadedFor) return;
-		const next = rememberGone(memory, present, Date.now());
-		if (JSON.stringify(next) !== JSON.stringify(memory)) memory = next;
-	});
-	$effect(() => {
-		if (!loadedFor) return;
-		saveMemory(callId, memory);
-	});
-
-	const arithmetic = $derived(tiles.map((tile): CallTile => ({
-		id: tile.id,
-		kind: tile.kind,
-		aspect: aspects[tile.id],
-		whole: tile.kind === 'screen' || memory.whole.includes(tile.id)
-	})));
-
-	const gap = $derived(width > 0 && width < 600 ? 6 : 8);
-	const room = $derived({ width: Math.max(1, width), height: Math.max(1, height), gap });
-
-	let arrangement = $state<TileArrangement | null>(null);
-	let hiddenIds = $state<string[]>([]);
-
-	function place(scaleOnly = false) {
-		if (width < 8 || height < 8) return;
-		const fit = arrangeCall(arithmetic, memory, room, before);
-		hiddenIds = fit.hidden;
-		arrangement = scaleOnly && before ? scaleArrangement(before, room) : fit.arrangement;
-		if (!scaleOnly) before = arrangement;
 	}
+	let {
+		callId, tiles, presenterOverlayVisible = false, activePresenterOverlayTileId = '', presenterOverlayTool = 'pen', presenterOverlayColor = '',
+		presenterOverlayStrokeWidth = 2, presenterOverlayElementsByTile = {}, onPresenterOverlayChange = () => {}, onPresenterOverlayActivate = () => {}
+	}: Props = $props();
 
-	$effect(() => {
-		void arithmetic; void memory; void width; void height;
-		if (resizing && tiles.length > MANY && before) {
-			arrangement = scaleArrangement(before, room);
-			return;
-		}
-		place(false);
+	// ---------- who is big ----------
+	const memory = $derived(callTilePicks.of(callId, $callTilePicks));
+	const change = (how: (memory: TileMemory) => TileMemory) => callTilePicks.change(callId, how);
+	// `tiles` is rebuilt whenever somebody speaks. What depends on who is here looks at these words instead.
+	const here = $derived(JSON.stringify(tiles.map(({ id, kind }) => [id, kind])));
+	$effect.pre(() => {
+		void here; void callId;
+		untrack(() => { if (tiles.length) change((now) => remember(now, tiles, Date.now())); });
 	});
+	const filled = $derived(tiles.some(({ id }) => id === memory.filled) ? memory.filled : null);
 
+	const pick = (id: string) => change((now) => applyPick(now, id));
+	const same = () => change(applySame);
+	const fill = (id: string, picked = memory.picked) => change((now) => ({ ...now, picked, filled: id }));
+	const leave = () => change((now) => ({ ...now, filled: null }));
+
+	// ---------- the room ----------
+	let roomEl = $state<HTMLDivElement>();
+	let size = $state.raw({ width: 0, height: 0 });
+	/** The room of the last calculation. With many people it waits until the window stands still, and what there is grows along. */
+	let madeFor = $state.raw({ width: 0, height: 0 });
+	/** Nothing slides while the window gets another size, nor when the call opens. */
+	let settling = $state(true);
 	$effect(() => {
 		if (!roomEl) return;
-		const watch = new ResizeObserver(() => {
-			if (!roomEl) return;
-			const box = roomEl.getBoundingClientRect();
-			const nextW = Math.round(box.width), nextH = Math.round(box.height);
-			if (nextW === width && nextH === height) return;
-			resizing = true;
-			width = nextW;
-			height = nextH;
-			const now = performance.now();
-			if (now - lastFrame >= 16) { lastFrame = now; place(tiles.length > MANY); }
-			if (stillTimer) clearTimeout(stillTimer);
-			stillTimer = setTimeout(() => { resizing = false; place(false); }, STILL_MS);
+		let still: ReturnType<typeof setTimeout>;
+		// It says so at most once per picture of the screen, and before that one is painted.
+		const watch = new ResizeObserver(([{ contentRect }]) => {
+			const next = { width: Math.round(contentRect.width), height: Math.round(contentRect.height) };
+			if (next.width === size.width && next.height === size.height) return;
+			size = next;
+			if (tiles.length <= MANY || !madeFor.width) madeFor = next;
+			settling = true;
+			clearTimeout(still);
+			still = setTimeout(() => { madeFor = size; settling = false; }, STILL_MS);
 		});
 		watch.observe(roomEl);
-		const box = roomEl.getBoundingClientRect();
-		width = Math.round(box.width);
-		height = Math.round(box.height);
-		return () => watch.disconnect();
+		return () => { watch.disconnect(); clearTimeout(still); };
 	});
 
-	const placed = $derived(new Map((arrangement?.tiles ?? []).map((tile) => [tile.id, tile])));
-	const ranks = $derived(new Map((arrangement?.tiles ?? []).map((tile) => [tile.id, tile.rank])));
+	// ---------- where everybody is ----------
+	/** The real shape of a picture is known only when it plays, and a phone that is turned changes it. */
+	let aspects = $state.raw<Record<string, number>>({});
+	const callTileOf = ({ id, kind }: ShownTile): CallTile => ({ id, kind, aspect: aspects[id] });
+	/** All that it depends on. Who speaks or is muted is not in here, and the same people once more would already move. */
+	const asked = $derived(JSON.stringify([seated(tiles.map(callTileOf), memory.order), memory.picked, memory.whole, madeFor]));
+	/** What was on the screen last: the next arrangement changes as little of it as it can. Plain on purpose, nothing waits for it. */
+	let before: TileArrangement | null = null;
+	/** The same after two of one shape traded places: nothing to calculate, and nobody else moves. */
+	let traded: TileArrangement | null = null;
+	// Derived and no effect: however often it runs, it cannot set itself off.
+	const made = $derived.by(() => {
+		void asked;
+		return untrack(() => {
+			if (madeFor.width < 8 || madeFor.height < 8) return null;
+			const ready = traded?.room.width === madeFor.width && traded.room.height === madeFor.height ? traded : null;
+			traded = null;
+			return (before = ready ?? arrangeCall(tiles.map(callTileOf), memory, { ...madeFor, gap: madeFor.width < 600 ? 6 : 8 }, before));
+		});
+	});
+	const shown = $derived(made && (size === madeFor ? made : scaleArrangement(made, size)));
+	const places = $derived(new Map(shown?.tiles.map((tile) => [tile.id, tile])));
+	const hidden = $derived(shown?.more ? tiles.filter(({ id }) => shown.more!.ids.includes(id)) : []);
 
-	function commit(next: TileMemory) {
-		memory = next;
-		place(false);
-	}
+	/** In the page they stand in the order they came, whatever order they are handed over in. */
+	let came: string[] = [];
+	const steady = $derived.by(() => {
+		const byId = new Map(tiles.map((tile) => [tile.id, tile]));
+		came = [...came.filter((id) => byId.has(id)), ...[...byId.keys()].filter((id) => !came.includes(id))];
+		return came.map((id) => byId.get(id)!);
+	});
 
-	function pick(id: string) {
-		commit(applyPick(memory, id));
-	}
-	function fill(id: string) {
-		if (waitPick) { clearTimeout(waitPick.timer); waitPick = null; }
-		commit({ ...memory, filled: id, picked: memory.picked });
-	}
-	function goBack() {
-		if (memory.filled) commit({ ...memory, filled: null });
-	}
-	function same() {
-		commit(applySame(memory));
-	}
-	function whole(id: string) {
-		commit(applyWhole(memory, id));
-	}
-	function swap(a: string, b: string) {
-		commit(applySwap(memory, a, b, present));
-	}
+	// ---------- clicks ----------
+	/** `mouse`, `pen` or `touch`, of the last press. Not every browser says it with the click. */
+	let pointer = '';
+	let last: { id: string; at: number; x: number; y: number; picked: string[]; left: boolean; timer?: ReturnType<typeof setTimeout> } | null = null;
+	onDestroy(() => clearTimeout(last?.timer));
 
-	function onTileClick(id: string, event: MouseEvent) {
-		if (moving) return;
-		if (memory.filled) { goBack(); return; }
-		if (event.detail > 1) { fill(id); return; }
-		if (waitsForDouble(event instanceof PointerEvent ? undefined : 'mouse') && matchMedia('(pointer: fine)').matches) {
-			if (waitPick) { clearTimeout(waitPick.timer); waitPick = null; fill(id); return; }
-			waitPick = { id, timer: setTimeout(() => { waitPick = null; pick(id); }, DOUBLE_MS) };
+	function press(id: string, event: MouseEvent) {
+		if (pulled) return; // the end of a pull is no click
+		if (moving) { const one = moving; moving = null; trade(one, id); return; }
+		// Keys and screen readers have no second click to wait for, and a finger has the menu.
+		if (!event.detail || pointer === 'touch') { if (filled) leave(); else pick(id); return; }
+		const { timeStamp: at, clientX: x, clientY: y } = event;
+		if (last && at - last.at < 450 && Math.hypot(x - last.x, y - last.y) < 14) {
+			// The second one means the same picture, although somebody else may be under the pointer by now. What the first one did goes back.
+			clearTimeout(last.timer);
+			if (!last.left) fill(last.id, last.picked);
+			last = null;
 			return;
 		}
-		pick(id);
+		const one: NonNullable<typeof last> = (last = { id, at, x, y, picked: memory.picked, left: Boolean(filled) });
+		if (filled) leave();
+		else one.timer = setTimeout(() => { one.picked = memory.picked; pick(id); }, DOUBLE_MS);
 	}
 
-	function onPointerDown(id: string, event: PointerEvent) {
-		if (event.button || memory.filled) return;
-		pull = { id, x: event.clientX, y: event.clientY, pulling: false, pointer: event.pointerType };
-		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+	// ---------- trading places ----------
+	/** "Move" in the menu: the next picture that is pressed is the other one. */
+	let moving = $state<string | null>(null);
+	let pull: { id: string; x: number; y: number; on: HTMLElement } | null = null;
+	/** The picture that hangs on the pointer, how far it is from its place, and the one under it. */
+	let carried = $state.raw<{ id: string; x: number; y: number; over: string | null } | null>(null);
+	let pulled = false;
+
+	const tileOf = (id: string) => tiles.find((tile) => tile.id === id);
+	function tradable(a: string, b: string) {
+		const one = tileOf(a), two = tileOf(b);
+		return one && two && shown && places.has(a) && places.has(b) && canTrade(one, two, shown) ? ([one, two] as const) : null;
 	}
-	function onPointerMove(event: PointerEvent) {
-		if (!pull || memory.filled) return;
-		if (!pull.pulling && Math.hypot(event.clientX - pull.x, event.clientY - pull.y) < 9) return;
-		if (pull.pointer === 'touch') return;
-		pull.pulling = true;
-		moving = pull.id;
-		const hit = document.elementsFromPoint(event.clientX, event.clientY)
-			.map((node) => (node as Element).closest?.('[data-tile-id]'))
-			.find((node) => node && (node as HTMLElement).dataset.tileId !== pull!.id) as HTMLElement | undefined;
-		over = hit?.dataset.tileId ?? null;
+	function trade(a: string, b: string) {
+		const both = tradable(a, b);
+		if (!both) return;
+		if (before) before = tradePlaces(before, a, b);
+		const [one, two] = both.map((tile) => shapesOf({ ...callTileOf(tile), whole: memory.whole.includes(tile.id) }));
+		if (both[0].kind === both[1].kind && one.widest === two.widest) traded = before;
+		change((now) => applyTrade(now, ...both));
 	}
-	function onPointerUp() {
+	function takeHold(id: string, event: PointerEvent) {
+		pointer = event.pointerType;
+		pulled = false;
+		if (!event.button && pointer !== 'touch' && !filled && tiles.length > 1) pull = { id, x: event.clientX, y: event.clientY, on: event.currentTarget as HTMLElement };
+	}
+	function onMove(event: PointerEvent) {
 		if (!pull) return;
-		const { id, pulling } = pull;
-		const target = over;
+		if (!(event.buttons & 1)) { letGo(); return; } // let go outside the window
+		const { id, on } = pull, x = event.clientX - pull.x, y = event.clientY - pull.y;
+		if (!carried) {
+			if (Math.hypot(x, y) < 9) return;
+			on.setPointerCapture?.(event.pointerId); // also when it leaves the window
+		}
+		const under = document.elementsFromPoint(event.clientX, event.clientY).map((node) => node.closest<HTMLElement>('.call-tile')?.dataset.tileId).find((one) => one && one !== id);
+		carried = { id, x, y, over: under && roomEl?.contains(on) && tradable(id, under) ? under : null };
+	}
+	function letGo(event?: PointerEvent) {
+		const held = carried;
 		pull = null;
-		moving = null;
-		over = null;
-		if (pulling && target) swap(id, target);
+		carried = null;
+		if (!held) return;
+		pulled = true; // the click that belongs to this comes right after it
+		setTimeout(() => (pulled = false));
+		if (event && held.over) trade(held.id, held.over);
 	}
 
+	// ---------- keys ----------
+	const WAYS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+	/** Enter and Space are a click of the button. */
 	function onKey(id: string, event: KeyboardEvent) {
-		if (event.key === 'Escape') { event.preventDefault(); goBack(); return; }
-		if (event.key === 'Enter' || event.key === ' ') {
+		if (event.key === 'Enter' && (event.shiftKey || event.repeat)) {
 			event.preventDefault();
-			if (memory.filled) goBack();
-			else if (event.shiftKey) fill(id);
-			else pick(id);
+			if (!event.repeat) { if (filled) leave(); else fill(id); }
 			return;
 		}
-		const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-		if (!dir || !arrangement || memory.filled) return;
+		const way = WAYS[event.key];
+		if (!way || filled || !shown || event.ctrlKey || event.altKey || event.metaKey) return;
 		event.preventDefault();
-		const next = neighbourOf(arrangement.tiles, id, dir[0], dir[1]);
+		const next = neighbourOf(shown.tiles, id, ...way);
 		if (!next) return;
-		if (event.shiftKey) swap(id, next);
-		else queueMicrotask(() => roomEl?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(next)}"]`)?.focus());
+		if (event.shiftKey) trade(id, next);
+		else roomEl?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(next)}"] > .press`)?.focus({ preventScroll: true });
+	}
+	function onEscape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.defaultPrevented || !(filled || moving || carried)) return;
+		// Somebody who writes beside the call means what they write in.
+		const at = document.activeElement;
+		if (at && at !== document.body && !roomEl?.closest('.call-room')?.contains(at)) return;
+		event.preventDefault();
+		if (carried) letGo();
+		else if (moving) moving = null;
+		else leave();
 	}
 
-	function watchVideo(node: HTMLVideoElement, id: string) {
-		videos[id] = node;
+	// ---------- a picture ----------
+	/** Cameras from which no new picture has come for a while. */
+	let stills = $state.raw<Record<string, boolean>>({});
+	function watchVideo(node: HTMLVideoElement, { id, kind, isLocal }: ShownTile) {
 		const read = () => {
-			if (node.videoWidth > 0 && node.videoHeight > 0) aspects = { ...aspects, [id]: node.videoWidth / node.videoHeight };
+			const aspect = aspectOf(node.videoWidth, node.videoHeight, aspects[id]);
+			if (aspect !== (aspects[id] ?? 16 / 9)) aspects = { ...aspects, [id]: aspect };
 		};
 		read();
 		node.addEventListener('loadedmetadata', read);
 		node.addEventListener('resize', read);
-		const tile = tiles.find((one) => one.id === id);
-		const stop = tile?.kind === 'camera' && !tile.isLocal ? watchCameraFrames(node, (still) => { stills = { ...stills, [id]: still }; }) : () => {};
+		const stop = kind === 'camera' && !isLocal ? watchCameraFrames(node, (still) => { stills = { ...stills, [id]: still }; }) : undefined;
 		return {
 			destroy() {
 				node.removeEventListener('loadedmetadata', read);
 				node.removeEventListener('resize', read);
-				stop();
-				delete videos[id];
+				stop?.();
+				stills = { ...stills, [id]: false };
 			}
 		};
 	}
 
-	function labelOf(tile: ShownTile): string {
-		const rank = ranks.get(tile.id) ?? 0;
-		const kind = tile.kind === 'screen' ? $_('call_tile.screen') : tile.kind === 'camera' ? $_('call_tile.camera') : $_('call_tile.person');
-		const order = rank === 1 ? `, ${$_('call_tile.biggest')}` : rank === 2 ? `, ${$_('call_tile.second')}` : rank === 3 ? `, ${$_('call_tile.third')}` : '';
-		return `${tile.name}, ${kind}${order}`;
+	function wordsFor(tile: ShownTile, said: PictureTrouble | null): string {
+		const kind = tile.kind === 'screen' ? '' : $_(tile.kind === 'camera' ? 'call_tile.camera' : 'call_tile.no_camera');
+		const sound = tile.muted ? $_('call_stage.muted') : tile.listenOnly ? $_('call_stage.listening') : '';
+		const trouble = said ? $_(PICTURE_WORDS[said]) : tile.away ? $_('call_tile.disconnected') : '';
+		const rank = places.get(tile.id)?.rank ?? 0;
+		return [tile.name, kind, sound, trouble, rank ? $_(['call_tile.biggest', 'call_tile.second', 'call_tile.third'][Math.min(rank, 3) - 1]) : ''].filter(Boolean).join(', ');
 	}
 
 	function menuOf(tile: ShownTile) {
-		const rank = ranks.get(tile.id) ?? 0;
+		const { id } = tile, alone = tiles.length < 2;
+		// A shared screen is on top by itself: picking it changes nothing anybody sees.
+		const already = !memory.picked.length && places.get(id)?.rank === 1 && shown!.tiles.filter(({ rank }) => rank === 1).length === 1;
 		return callThing({
 			title: tile.name,
-			userId: tile.isLocal ? 'local' : tile.userId,
+			userId: tile.userId,
 			tile: {
-				biggest: rank === 1 || memory.picked[0] === tile.id,
-				filled: memory.filled === tile.id,
-				camera: tile.kind === 'camera',
-				whole: memory.whole.includes(tile.id),
-				canSame: memory.picked.length > 0 || Boolean(memory.filled),
-				pick: () => pick(tile.id),
-				fill: () => fill(tile.id),
-				wholePicture: () => whole(tile.id),
-				same,
-				move: () => { moving = tile.id; }
+				pick: alone || already ? undefined : () => pick(id),
+				biggest: memory.picked[0] === id,
+				fill: alone && !filled ? undefined : () => (filled ? leave() : fill(id)),
+				filled: Boolean(filled),
+				whole: tile.kind === 'camera' ? () => change((now) => applyWhole(now, id)) : undefined,
+				isWhole: memory.whole.includes(id),
+				same: memory.picked.length ? same : undefined,
+				move: filled || !tiles.some((one) => tradable(id, one.id)) ? undefined : () => (moving = id)
 			}
 		});
 	}
-
-	const hiddenNames = $derived(hiddenIds.map((id) => tiles.find((tile) => tile.id === id)?.name).filter(Boolean).join(', '));
 </script>
 
-<svelte:window
-	onpointermove={onPointerMove}
-	onpointerup={onPointerUp}
-	onpointercancel={onPointerUp}
-	onkeydown={(event) => { if (event.key === 'Escape' && memory.filled) { event.preventDefault(); goBack(); } }}
-/>
+<svelte:window onpointermove={onMove} onpointerup={letGo} onpointercancel={() => letGo()} onkeydown={onEscape} />
 
-<div class="call-tiles" class:resizing class:still={resizing} bind:this={roomEl} role="group" aria-label={$_('call_stage.people_label')}>
-	{#each tiles as tile (tile.id)}
-		{@const placeNow = memory.filled ? (memory.filled === tile.id ? { x: 0, y: 0, width, height, rank: 1 } : null) : placed.get(tile.id)}
-		{@const shown = cameraShows(tile.trouble ?? null, Boolean(stills[tile.id]), tile.straight ?? null)}
-		{@const blank = tile.kind === 'person' || !tile.stream || shown.blank}
-		{@const shape = shapesOf({ kind: tile.kind, aspect: aspects[tile.id], whole: tile.kind === 'screen' || memory.whole.includes(tile.id) || memory.filled === tile.id })}
+<div class="call-tiles" class:settling class:moving bind:this={roomEl} role="group" aria-label={$_('call_stage.people_label')}>
+	{#each steady as tile (tile.id)}
+		{@const fills = filled === tile.id}
+		{@const at = fills ? { x: 0, y: 0, ...size, rank: 0 } : places.get(tile.id)}
+		{@const box = at ?? shown?.more?.rect}
+		{@const held = carried?.id === tile.id ? carried : null}
+		{@const whole = tile.kind === 'screen' || fills || memory.whole.includes(tile.id)}
+		{@const shape = shapesOf({ ...callTileOf(tile), whole })}
+		{@const { said, blank } = cameraShows(tile.trouble ?? null, Boolean(stills[tile.id]), tile.straight ?? null)}
+		{@const picture = tile.kind !== 'person' && tile.stream}
+		{@const draws = presenterOverlayVisible && tile.kind === 'screen'}
 		{@const menu = menuOf(tile)}
-		{@const rank = ranks.get(tile.id) ?? 0}
 		<div
 			class="media-tile call-tile"
-			class:speaking={Boolean(tile.speaking) && !tile.muted}
-			class:small={Boolean(placeNow && (placeNow.height < 84 || placeNow.width < 110))}
-			class:pulled={moving === tile.id}
-			class:over={over === tile.id}
-			class:gone={!placeNow}
-			role="button"
-			tabindex={placeNow ? 0 : -1}
+			class:speaking={tile.speaking}
+			class:drawing={draws && activePresenterOverlayTileId === tile.id}
+			class:small={at && (at.height < 84 || at.width < 110)}
+			class:fills
+			class:hidden={!at}
+			class:carried={held || moving === tile.id}
+			class:over={carried?.over === tile.id}
 			data-tile-id={tile.id}
 			data-kind={tile.kind}
-			aria-label={labelOf(tile)}
-			aria-pressed={memory.picked.includes(tile.id)}
-			style={placeNow
-				? `transform:translate(${placeNow.x}px,${placeNow.y}px);width:${placeNow.width}px;height:${placeNow.height}px;--narrowest:${shape.narrowest};--widest:${shape.widest};z-index:${rank ? 6 - rank : 1}`
-				: 'transform:translate(-9999px,0);width:1px;height:1px'}
-			use:thing={presenterOverlayVisible && tile.kind === 'screen' ? null : menu}
-			onclick={(event) => {
-				if (moving && moving !== tile.id) { swap(moving, tile.id); moving = null; return; }
-				onTileClick(tile.id, event);
-			}}
-			onpointerdown={(event) => onPointerDown(tile.id, event)}
-			onkeydown={(event) => onKey(tile.id, event)}
+			inert={!at || (filled !== null && !fills)}
+			style:transform={box && `translate(${box.x + (held?.x ?? 0)}px, ${box.y + (held?.y ?? 0)}px)`}
+			style:width={box && `${box.width}px`}
+			style:height={box && `${box.height}px`}
+			style:--narrowest={shape.narrowest}
+			style:--widest={shape.widest}
+			use:thing={draws ? null : menu}
 		>
-			{#if tile.stream && tile.kind !== 'person'}
-				<video
-					class="tile-video"
-					class:mirror={Boolean(tile.mirror)}
-					class:contain={tile.kind === 'screen' || memory.whole.includes(tile.id) || memory.filled === tile.id}
-					hidden={blank}
-					autoplay
-					playsinline
-					muted
-					use:bindMediaStream={tile.stream}
-					use:watchVideo={tile.id}
-				></video>
+			{#if picture}
+				<video class="tile-video" class:mirror={tile.mirror} class:contain={whole} hidden={blank} autoplay playsinline muted use:bindMediaStream={tile.stream} use:watchVideo={tile}></video>
 			{/if}
-			{#if tile.kind === 'screen' && presenterOverlayVisible}
+			{#if !picture || blank}
+				<span class="stamp" style={$inkFor(tile.color)}>
+					{#if tile.avatarUrl}<img src={shownUrl(tile.avatarUrl)} alt="" />
+					{:else}<span aria-hidden="true">{tile.initial}</span>{/if}
+				</span>
+			{/if}
+			<button
+				type="button"
+				class="press"
+				aria-label={wordsFor(tile, said)}
+				aria-pressed={memory.picked.includes(tile.id)}
+				onpointerdown={(event) => takeHold(tile.id, event)}
+				onclick={(event) => press(tile.id, event)}
+				onkeydown={(event) => onKey(tile.id, event)}
+			></button>
+			{#if draws}
 				<PresenterOverlayCanvas
 					elements={presenterOverlayElementsByTile[tile.id] || []}
 					enabled={presenterOverlayVisible}
@@ -354,36 +354,30 @@
 					onActivate={() => onPresenterOverlayActivate(tile.id)}
 				/>
 			{/if}
-			{#if blank}
-				<span class="stamp" style={$inkFor(tile.color)}>
-					{#if tile.avatarUrl}<img src={shownUrl(tile.avatarUrl)} alt="" />
-					{:else}<span aria-hidden="true">{tile.initial}</span>{/if}
-				</span>
-			{/if}
-			<span class="name">
+			<span class="name" aria-hidden="true">
 				{#if tile.kind === 'screen'}<Icon name="monitor" size={12} />{/if}
 				{#if tile.muted}<Icon name="micOff" size={12} label={$_('call_stage.muted')} />
 				{:else if tile.listenOnly}<Icon name="headphones" size={12} label={$_('call_stage.listening')} />{/if}
 				<span>{tile.name}</span>
-				{#if shown.said}<span class="away">{$_(PICTURE_WORDS[shown.said])}</span>
+				{#if said}<span class="away">{$_(PICTURE_WORDS[said])}</span>
 				{:else if tile.away}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 			</span>
-			{#if rank && !memory.filled}<span class="rank" aria-hidden="true">{rank}</span>{/if}
-			<span class="corner">
-				<ThingDots thing={menu} class="w-ibtn w-ibtn--sm" />
-			</span>
+			{#if at?.rank && memory.picked.includes(tile.id)}<span class="rank" aria-hidden="true">{at.rank}</span>{/if}
+			<span class="corner"><ThingDots thing={menu} always class="w-ibtn w-ibtn--sm" /></span>
 		</div>
 	{/each}
-	{#if arrangement?.more && !memory.filled}
-		<button
-			type="button"
-			class="call-tile-more"
-			style={`transform:translate(${arrangement.more.rect.x}px,${arrangement.more.rect.y}px);width:${arrangement.more.rect.width}px;height:${arrangement.more.rect.height}px`}
-			aria-label={$_('call_tile.more', { values: { n: hiddenIds.length } })}
-			onclick={() => (namesOpen = !namesOpen)}
-		>+{hiddenIds.length}</button>
-		{#if namesOpen}<p class="call-tile-more-names">{hiddenNames}</p>{/if}
+	{#if shown?.more && !filled}
+		{@const { x, y, width, height } = shown.more.rect}
+		<div class="more" class:speaking={hidden.some(({ speaking }) => speaking)} style:transform={`translate(${x}px, ${y}px)`} style:width={`${width}px`} style:height={`${height}px`}>
+			<Menu
+				class="more-key"
+				label={$_('call_stage.people_label')}
+				triggerLabel={$_('call_stage.more', { values: { n: hidden.length } })}
+				items={hidden.map(({ id, name }) => ({ id, label: name, keepCase: true, onSelect: () => pick(id) }))}
+			>+{hidden.length}</Menu>
+		</div>
 	{/if}
+	{#if moving}<p class="hint" role="status">{$_('call_tile.move_where')}</p>{/if}
 </div>
 
 <style>
@@ -391,68 +385,82 @@
 		position: relative;
 		width: 100%;
 		height: 100%;
-		min-height: 0;
 		overflow: hidden;
-		touch-action: none;
+	}
+	.call-tile,
+	.more {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 0;
+		height: 0;
+		box-sizing: border-box;
+		transition:
+			transform 0.26s var(--w-ease),
+			width 0.26s var(--w-ease),
+			height 0.26s var(--w-ease);
 	}
 	.call-tile {
-		position: absolute;
-		left: 0;
-		top: 0;
-		isolation: isolate;
+		z-index: 1;
+		isolation: isolate; /* its name and its dots stay under the call bar and what that says */
 		display: grid;
 		place-items: center;
 		overflow: hidden;
-		box-sizing: border-box;
-		border: var(--w-bw) solid var(--w-line);
 		border-radius: var(--radius-lg);
 		background: var(--w-sink);
 		container-type: size;
 		user-select: none;
-		cursor: pointer;
-		transition:
-			transform 0.26s var(--w-ease),
-			width 0.26s var(--w-ease),
-			height 0.26s var(--w-ease),
-			border-color var(--w-dur-1) var(--w-ease),
-			box-shadow var(--w-dur-1) var(--w-ease);
 	}
-	.call-tiles.still .call-tile,
-	.call-tile.pulled {
+	.settling .call-tile,
+	.settling .more,
+	.call-tile.carried {
 		transition: none;
 	}
-	.call-tile.gone {
-		visibility: hidden;
+	/* The edge lies over the picture. */
+	.call-tile::after {
+		content: '';
+		position: absolute;
+		z-index: 5;
+		inset: 0;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: inherit;
 		pointer-events: none;
+		transition: border-color var(--w-dur-1) var(--w-ease);
 	}
-	.call-tile.speaking {
-		border-color: var(--w-online);
-		box-shadow: inset 0 0 0 1px var(--w-online);
+	.call-tile.speaking::after {
+		border: 2px solid var(--w-online);
 	}
-	.call-tile.over {
-		border-color: var(--w-accent);
-		box-shadow: inset 0 0 0 1px var(--w-accent);
+	.call-tile:is(.drawing, .over)::after {
+		border: 2px solid var(--w-accent);
 	}
-	.call-tile.pulled {
-		z-index: 20;
+	/* Clear, and not away: Firefox stops a picture nobody can see, and then nobody learns when the camera is back. */
+	.call-tile.hidden {
+		z-index: 0;
+		opacity: 0;
+	}
+	.call-tile.fills {
+		z-index: 3;
+	}
+	.call-tile.carried {
+		z-index: 4;
 		opacity: 0.82;
-		cursor: grabbing;
 	}
+
+	/* Around a picture that would be cropped too much some of the tile stays empty. */
 	.tile-video {
 		position: absolute;
 		inset: 0;
-		margin: auto;
 		width: 100%;
 		height: 100%;
-		max-width: calc(100cqh * var(--widest, 1.78));
-		max-height: calc(100cqw / var(--narrowest, 0.89));
+		max-width: calc(100cqh * var(--widest));
+		max-height: calc(100cqw / var(--narrowest));
+		margin: auto;
 		object-fit: cover;
 		object-position: 50% 30%;
 	}
 	.tile-video.contain {
-		max-width: none;
-		max-height: none;
 		object-fit: contain;
+		object-position: center;
 	}
 	.tile-video[hidden] {
 		display: block;
@@ -465,7 +473,7 @@
 		display: grid;
 		place-items: center;
 		overflow: hidden;
-		width: clamp(40px, 26%, 88px);
+		width: clamp(28px, min(26cqw, 46cqh), 88px);
 		aspect-ratio: 1;
 		border-radius: var(--w-avr);
 		background: var(--disc, var(--w-raise));
@@ -476,6 +484,25 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+
+	.press {
+		position: absolute;
+		z-index: 1;
+		inset: 0;
+		padding: 0;
+		border: 0;
+		border-radius: inherit;
+		background: none;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+	.press:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -4px;
+	}
+	.call-tile.carried .press {
+		cursor: grabbing;
 	}
 	.name {
 		position: absolute;
@@ -501,87 +528,91 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* On a small tile the words stand under the name. */
 	.name > .away {
 		color: var(--w-mute);
 		white-space: normal;
 	}
+	.small .name {
+		bottom: 4px;
+		left: 4px;
+		max-width: calc(100% - 8px);
+		padding: 1px 6px;
+	}
+	.small .stamp {
+		margin-bottom: 18px;
+	}
 	.rank {
 		position: absolute;
-		top: 8px;
-		right: 40px;
 		z-index: 3;
+		top: 8px;
+		left: 8px;
 		display: grid;
 		place-items: center;
 		width: 22px;
 		height: 22px;
 		border-radius: 50%;
-		background: var(--w-accent);
-		color: var(--w-on-accent);
+		background: color-mix(in srgb, var(--w-bg) 78%, transparent);
+		color: var(--w-text);
 		font: 500 calc(12px * var(--w-fs)) / 1 var(--w-sans);
+		pointer-events: none;
 	}
 	.corner {
 		position: absolute;
-		z-index: 3;
+		z-index: 4;
 		top: 8px;
 		right: 8px;
 		display: flex;
-		gap: 4px;
+	}
+	.small .corner {
+		top: 2px;
+		right: 2px;
 	}
 	.corner > :global(button) {
 		background: color-mix(in srgb, var(--w-bg) 78%, transparent);
-	}
-	.call-tile-more {
-		position: absolute;
-		left: 0;
-		top: 0;
-		display: grid;
-		place-items: center;
-		border: 1px dashed var(--w-line-strong);
-		border-radius: var(--radius-lg);
-		background: transparent;
-		color: var(--w-mute);
-		font: 500 calc(16px * var(--w-fs)) / 1 var(--w-sans);
-		cursor: pointer;
-	}
-	.call-tile-more-names {
-		position: absolute;
-		left: 8px;
-		right: 8px;
-		bottom: 8px;
-		z-index: 8;
-		margin: 0;
-		padding: 8px 10px;
-		border-radius: var(--radius-md);
-		background: var(--w-bg2);
-		color: var(--w-text);
-		font: var(--w-t-small);
 	}
 	@media (hover: hover) {
 		.call-tile:not(:hover, :focus-within) .corner > :global(.thing-dots:not(.thing-dots--open)) {
 			opacity: 0;
 		}
 	}
-	@media (hover: none) and (pointer: coarse) {
-		.corner :global(.thing-dots) {
+	/* A finger has the long press. */
+	@media (hover: none) {
+		.corner {
 			display: none;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.call-tile {
-			transition: none;
-		}
+
+	.more {
+		z-index: 1;
 	}
-	:global(:root[data-motion='reduce']) .call-tile {
-		transition: none;
+	.more > :global(.more-key) {
+		width: 100%;
+		height: 100%;
+		border: var(--w-bw) dashed var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: transparent;
+		color: var(--w-mute);
+		font: 500 calc(18px * var(--w-fs)) / 1 var(--w-mono);
+		cursor: pointer;
 	}
-	.call-tile:focus-visible {
-		outline: 2px solid var(--w-accent);
-		outline-offset: 2px;
+	.more.speaking > :global(.more-key) {
+		border: 2px solid var(--w-online);
 	}
-	.small .name {
-		left: 4px;
-		bottom: 4px;
-		padding: 1px 6px;
-		max-width: calc(100% - 8px);
+	.hint {
+		position: absolute;
+		z-index: 6;
+		top: 8px;
+		left: 50%;
+		max-width: calc(100% - 16px);
+		margin: 0;
+		padding: 6px 12px;
+		border-radius: var(--radius-md);
+		background: var(--w-bg2);
+		box-shadow: var(--w-shadow);
+		color: var(--w-text);
+		font: var(--w-t-small);
+		transform: translateX(-50%);
+		pointer-events: none;
 	}
 </style>

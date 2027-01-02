@@ -19,7 +19,7 @@
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
 	import { computeSpatialPosition, loadSpatialSeats, sortByUserId } from '$lib/callingSpatialRuntime';
-	import { mergeScreenShareEntries } from '$lib/callRenderModel';
+	import { callTileId, mergeScreenShareEntries } from '$lib/callRenderModel';
 	import { micGoesTo, type CallSession, type CallSpatialPosition } from '$lib/callSessionTypes';
 	import { currentUser, users, serverMembers } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -35,10 +35,6 @@
 
 	const STATE_WORDS = { Speaking: 'call_tile.speaking', Muted: 'call_stage.muted', Listening: 'call_stage.listening' } as const;
 
-	function streamOwner(key: string): string {
-		return key.replace(/:(camera|screen)$/, '');
-	}
-
 	let {
 		session,
 		spatialEnabled = false,
@@ -50,9 +46,10 @@
 		seatsOpen?: boolean;
 	} = $props();
 
+	const ownId = $derived(typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id);
 	/** The server says who is in the room. Who speaks is heard here, and only here. */
 	let speaks = $derived.by(() => {
-		const own = typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id;
+		const own = ownId;
 		const ownVoice = $isLocalSpeaking && !$isMuted && micGoesTo(session, { transmitMode: $voiceTransmitMode });
 		return (id: string) => (id === own ? ownVoice : $speakingUsers.has(id));
 	});
@@ -85,22 +82,13 @@
 	}));
 
 	/** `id` as in the participants, or 'local' for this person. */
-	function personOf(id: string) {
-		const own = typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id;
-		return participants.find((p) => p.userId === (id === 'local' ? own : id));
-	}
+	const personOf = (id: string) => participants.find((p) => p.userId === (id === 'local' ? ownId : id));
 
 	// A participant may be present in several calls with different feeds.
 	let sessionVideo = $derived($wabidbRemoteVideoSessions.get(session.id) ?? new Map<string, MediaStream>());
 	let localPreviews = $derived($wabidbLocalPreviewSessions.get(session.id));
 	/** Why a picture is not what it should be, by `user-2:camera`, `own:screen` and so on. */
 	let troubles = $derived($wabidbPictureTrouble.get(session.id));
-	let videoEntries = $derived(
-		[...sessionVideo.entries()].filter(([key]) =>
-			participants.some((p) => key === `${p.userId}:camera` || key === `${p.userId}:screen`)
-		)
-	);
-	let cameraEntries = $derived(videoEntries.filter(([key]) => !key.endsWith(':screen')));
 	let localCamera = $derived(localPreviews?.get('camera') ?? null);
 
 	// Screen tiles span BOTH transports (round 5): wabidb `:screen` streams,
@@ -125,87 +113,36 @@
 		mergedScreenEntries.filter((entry) => entry.isLocal || participantIds.has(entry.ownerId))
 	);
 
-	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
-	let hasMedia = $derived(screenEntries.length > 0 || cameraEntries.length > 0 || Boolean(localCamera));
 	let stageTiles = $derived.by((): ShownTile[] => {
-		const own = typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id;
-		const cameras = new Set(cameraEntries.map(([key]) => streamOwner(key)));
-		if (localCamera) cameras.add(own ?? 'local');
-		const list: ShownTile[] = [];
-		for (const share of screenEntries) {
-			const who = personOf(share.ownerId);
-			list.push({
-				id: `share:${share.isLocal ? 'local' : share.ownerId}`,
-				kind: 'screen',
-				name: share.label,
-				userId: share.isLocal ? 'local' : share.ownerId,
-				stream: share.stream,
-				isLocal: share.isLocal,
-				speaking: participants.some((p) => p.userId === share.ownerId && p.isSpeaking),
-				trouble: troubles?.get(share.isLocal ? 'own:screen' : `${share.ownerId}:screen`) ?? null,
-				avatarUrl: who?.avatarUrl ?? null,
-				color: who?.color,
-				initial: stampInitial(who?.username || share.label)
-			});
-		}
-		if (localCamera) {
-			const who = personOf('local');
-			list.push({
-				id: 'video:local',
-				kind: 'camera',
-				name: $_('call_stage.you'),
-				userId: 'local',
-				stream: localCamera,
-				isLocal: true,
-				mirror: $cameraFacing !== 'environment',
-				speaking: Boolean(who?.isSpeaking),
-				muted: Boolean(who?.isMuted),
-				listenOnly: Boolean(who?.isListenOnly),
-				trouble: troubles?.get('own:camera') ?? null,
-				avatarUrl: who?.avatarUrl ?? null,
-				color: who?.color,
-				initial: stampInitial(who?.username || 'You')
-			});
-		}
-		for (const [key, stream] of cameraEntries) {
-			const userId = streamOwner(key);
-			const who = participants.find((p) => p.userId === userId);
-			list.push({
-				id: `video:${userId}`,
-				kind: 'camera',
-				name: who?.username || userId,
-				userId,
-				stream,
-				isLocal: false,
-				speaking: Boolean(who?.isSpeaking),
-				muted: Boolean(who?.isMuted),
-				listenOnly: Boolean(who?.isListenOnly),
-				trouble: troubles?.get(`${userId}:camera`) ?? null,
-				avatarUrl: who?.avatarUrl ?? null,
-				color: who?.color ?? '',
-				initial: stampInitial(who?.username || userId)
-			});
-		}
-		for (const p of participants) {
-			if (cameras.has(p.userId) || (p.userId === own && localCamera)) continue;
-			list.push({
-				id: `avatar:${p.userId}`,
-				kind: 'person',
-				name: p.username || p.userId,
-				userId: p.userId,
-				stream: null,
-				isLocal: p.userId === own,
-				speaking: p.isSpeaking,
-				muted: p.isMuted,
-				listenOnly: p.isListenOnly,
-				trouble: troubles?.get(`${p.userId}:camera`) ?? null,
-				avatarUrl: p.avatarUrl,
-				color: p.color,
-				initial: stampInitial(p.username || p.userId)
-			});
-		}
-		return list;
+		// Their own camera can be on before the list of the room says that they are in it.
+		const own = ownId ?? 'local', everybody = participants.some((p) => p.userId === own) || !localCamera ? participants
+			: [...participants, { userId: own, username: '', isMuted: false, isSpeaking: false, isListenOnly: false, avatarUrl: null, color: '' }];
+		return [
+			...screenEntries.map(({ ownerId, label, stream, isLocal }): ShownTile => {
+				const who = personOf(ownerId);
+				return {
+					id: callTileId(ownerId, true), kind: 'screen', name: label, userId: ownerId, stream, isLocal,
+					speaking: who?.isSpeaking,
+					trouble: troubles?.get(`${isLocal ? 'own' : ownerId}:screen`) ?? null,
+					avatarUrl: who?.avatarUrl, color: who?.color, initial: stampInitial(who?.username || label)
+				};
+			}),
+			...everybody.map((who): ShownTile => {
+				const isLocal = who.userId === own, userId = isLocal ? 'local' : who.userId, source = `${isLocal ? 'own' : userId}:camera`;
+				const stream = isLocal ? localCamera : sessionVideo.get(source) ?? null, name = who.username || who.userId;
+				return {
+					id: callTileId(userId), kind: stream ? 'camera' : 'person', name: isLocal ? $_('call_stage.you') : name, userId, stream, isLocal,
+					mirror: isLocal && $cameraFacing !== 'environment',
+					speaking: who.isSpeaking, muted: who.isMuted, listenOnly: who.isListenOnly,
+					trouble: troubles?.get(source) ?? null,
+					avatarUrl: who.avatarUrl, color: who.color, initial: stampInitial(name)
+				};
+			})
+		];
 	});
+	let hasMedia = $derived(stageTiles.some(({ kind }) => kind !== 'person'));
+
+	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
 	let roomWidth = $state(0);
 	// Phone-width stages use 104px cells 16px apart (call-stage.css, @container stage < 600px).
 	let narrowRoom = $derived(roomWidth > 0 && roomWidth < 568);

@@ -358,11 +358,11 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				if (open) (await import('/src/lib/calling.ts')).openChannelCallPanel();
 				await new Promise((resolve) => setTimeout(resolve, 100));
 				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
-				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
+				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')];
 				const seen = (one) => one.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
 				await new Promise((resolve) => setTimeout(resolve, 500));
 				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
-					name: text(one, '.name > span, .cstage-person__name, .cstage-chip__name, .cstage-tile-label'),
+					name: text(one, '.name > span, .cstage-person__name'),
 					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
 					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };

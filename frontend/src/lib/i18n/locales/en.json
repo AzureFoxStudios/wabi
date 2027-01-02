@@ -4736,14 +4736,12 @@
     "placeholder": "Write a note…"
   },
   "call_tile": {
-    "pin_tile": "Pin tile",
-    "unpin_tile": "Unpin tile",
     "speaking": "Speaking",
     "disconnected": "Disconnected",
     "make_biggest": "Make biggest",
     "make_smaller": "Make smaller again",
     "fill_window": "Fill the window",
-    "leave_window": "Show all pictures",
+    "leave_window": "Show everybody again",
     "show_all": "Show all of the picture",
     "fill_tile": "Fill the tile",
     "same_size": "All the same size",
@@ -4751,10 +4749,9 @@
     "biggest": "biggest",
     "second": "second",
     "third": "third",
-    "more": "+{n}",
     "camera": "Camera",
-    "screen": "Screen",
-    "person": "In the call"
+    "no_camera": "No camera",
+    "move_where": "Now press the picture to trade places with"
   },
   "lore_diff": {
     "unified": "Unified",

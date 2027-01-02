@@ -172,7 +172,7 @@
 	top: -4px;
 	right: 8px;
 }
-:is(.cstage-person, .cstage-hero-item, .cstage-tile):not(:hover, :focus-within) > .cstage-dots:not(.thing-dots--open) {
+.cstage-person:not(:hover, :focus-within) > .cstage-dots:not(.thing-dots--open) {
 	opacity: 0;
 }
 @media (hover: none) {
@@ -182,33 +182,184 @@
 }
 
 /* ---------- with video or a shared screen ---------- */
-.cstage-roster {
+.cstage-chip__stamp {
+	display: inline-grid;
+	place-items: center;
 	flex: none;
+	width: 24px;
+	height: 24px;
+	overflow: hidden;
+	border-radius: var(--w-avr);
+	background: var(--disc, var(--w-raise));
+	color: var(--on, var(--w-text));
+	font: 500 calc(11px * var(--w-fs)) / 1 var(--w-sans);
+}
+
+.cstage-chip__stamp img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.cstage-body {
+	flex: 1;
+	min-height: 0;
+}
+
+/* ---------- the audio room ---------- */
+.cstage-room {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+}
+
+/* Rows are centred one by one; CallStage caps them at four (then "and N more"). */
+.cstage-people {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px 18px;
+	justify-content: center;
+	gap: 28px 24px;
+	width: 100%;
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.cstage-chip {
+.cstage-person {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	width: 120px;
+	min-width: 0;
+	text-align: center;
+}
+
+.cstage-stamp {
+	position: relative;
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 88px;
+	height: 88px;
+	margin-bottom: 10px;
+	border-radius: var(--w-avr);
+	background: var(--disc, var(--w-raise));
+	color: var(--on, var(--w-text));
+	transition: box-shadow var(--w-dur-1) var(--w-ease);
+}
+
+/* A profile picture replaces the stamp; no disc shows around a picture with its own corners. */
+.cstage-stamp--pic {
+	background: transparent;
+}
+
+.cstage-stamp__img {
+	width: 100%;
+	height: 100%;
+	border-radius: inherit;
+	object-fit: cover;
+}
+
+.cstage-stamp__initial {
+	font: 600 calc(38px * var(--w-fs)) / 1 var(--w-serif);
+}
+
+/* Speaking: a ring in --w-online with a gap in the surface color, plus the word below. */
+.cstage-person.speaking .cstage-stamp {
+	box-shadow:
+		0 0 0 3px var(--w-bg),
+		0 0 0 5.5px var(--w-online);
+}
+
+/* Mic-off and listen-only marks sit on the stamp's lower right. */
+.cstage-mark {
+	position: absolute;
+	right: -2px;
+	bottom: -2px;
+	display: grid;
+	place-items: center;
+	box-sizing: border-box;
+	width: 28px;
+	height: 28px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--w-avr);
+	background: var(--w-bg2);
+	box-shadow: 0 0 0 2px var(--w-bg);
+	color: var(--w-mute);
+}
+
+.cstage-person__name {
+	max-width: 100%;
+	overflow: hidden;
+	color: var(--w-text);
+	font: var(--w-t-label);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cstage-person.listening .cstage-person__name {
+	color: var(--w-mute);
+	font-weight: 400;
+}
+
+.cstage-person__state {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	color: var(--w-mute);
-	font: var(--w-t-small);
-}
-
-.cstage-chip.speaking {
-	color: var(--w-text);
-}
-
-.cstage-chip > svg {
+	gap: 4px;
+	min-height: calc(16px * var(--w-fs));
 	color: var(--w-faint);
+	font: 400 calc(12px * var(--w-fs)) / calc(16px * var(--w-fs)) var(--w-sans);
 }
 
+.cstage-person.speaking .cstage-person__state {
+	color: var(--w-mute);
+}
+
+.cstage-person.speaking .cstage-person__state > svg {
+	color: var(--w-online);
+}
+
+.cstage-stamp--more {
+	box-sizing: border-box;
+	border: var(--w-bw) dashed var(--w-line-strong);
+	background: transparent;
+	color: var(--w-mute);
+	font: 500 calc(18px * var(--w-fs)) / 1 var(--w-mono);
+	font-feature-settings: 'tnum';
+}
+
+.cstage-person--more .cstage-person__name {
+	color: var(--w-mute);
+	font-weight: 400;
+}
+
+/* The dots of a person or a picture: with the pointer or the keyboard. A finger has the long press, and the list of people. */
+.cstage-person {
+	position: relative;
+}
+.cstage .cstage-dots {
+	position: absolute;
+	z-index: 3;
+	top: 8px;
+	right: 8px;
+	background: color-mix(in srgb, var(--w-bg) 78%, transparent);
+}
+.cstage-person > .cstage-dots {
+	top: -4px;
+	right: 8px;
+}
+.cstage-person:not(:hover, :focus-within) > .cstage-dots:not(.thing-dots--open) {
+	opacity: 0;
+}
+@media (hover: none) {
+	.cstage .cstage-dots {
+		display: none;
+	}
+}
+
+/* ---------- with video or a shared screen ---------- */
 .cstage-chip__stamp {
 	display: inline-grid;
 	place-items: center;
@@ -250,126 +401,6 @@
 	min-height: 0;
 }
 
-/* A shared screen owns the stage. */
-.cstage-hero {
-	flex: 1 1 0;
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	grid-auto-rows: minmax(0, 1fr);
-	gap: 12px;
-	min-height: 200px;
-}
-
-.cstage-hero:has(> :only-child) {
-	grid-template-columns: 1fr;
-}
-
-.cstage-hero:has(> :nth-child(3):last-child) > :last-child {
-	grid-column: 1 / -1;
-	justify-self: center;
-	width: calc(50% - 6px);
-}
-
-.cstage-hero-item,
-.cstage-tile {
-	position: relative;
-	min-height: 0;
-	overflow: hidden;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-lg);
-	background: var(--w-sink);
-	transition:
-		border-color var(--w-dur-1) var(--w-ease),
-		box-shadow var(--w-dur-1) var(--w-ease);
-}
-
-.cstage-hero-item video {
-	width: 100%;
-	height: 100%;
-	object-fit: contain;
-	background: var(--w-sink);
-}
-
-.cstage-tiles {
-	flex: none;
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-	gap: 12px;
-	min-height: 0;
-}
-
-/* Cameras alone fill the stage; beside a shared screen they become a strip of small tiles. */
-.cstage-tiles:not(.has-hero) {
-	flex: 1;
-	align-content: center;
-}
-
-.cstage-tiles.has-hero {
-	grid-template-columns: repeat(auto-fill, minmax(160px, 220px));
-}
-
-.cstage-tile {
-	aspect-ratio: 16 / 9;
-}
-
-.cstage-tile video {
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-}
-
-.cstage-hero-item.speaking,
-.cstage-tile.speaking {
-	border-color: var(--w-online);
-	box-shadow: inset 0 0 0 1px var(--w-online);
-}
-
-.cstage-tile-label {
-	position: absolute;
-	left: 8px;
-	bottom: 8px;
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 0 6px;
-	box-sizing: border-box;
-	max-width: calc(100% - 16px);
-	padding: 2px 8px;
-	overflow: hidden;
-	border-radius: var(--radius-inner);
-	background: color-mix(in srgb, var(--w-bg) 78%, transparent);
-	color: var(--w-text);
-	font: var(--w-t-caption);
-	white-space: nowrap;
-	pointer-events: none;
-}
-
-.cstage-tile-label > span {
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-/* Why the picture is not what it should be; on a small tile it stands under the name. */
-.cstage-tile-label > .cstage-tile-why {
-	color: var(--w-mute);
-	white-space: normal;
-}
-
-.cstage-nobody {
-	display: grid;
-	place-items: center;
-	width: 100%;
-	height: 100%;
-}
-
-.cstage-nobody > .cstage-stamp {
-	width: clamp(40px, 26%, 88px);
-	height: auto;
-	aspect-ratio: 1;
-	margin: 0;
-}
-
-/* ---------- spatial seats: a popover in the stage, opened from Call options ---------- */
 .cstage-seats {
 	position: absolute;
 	top: 12px;
@@ -493,16 +524,6 @@
 
 	.cstage-person {
 		width: 104px;
-	}
-
-	.cstage-hero {
-		grid-template-columns: 1fr;
-		grid-auto-rows: minmax(200px, 1fr);
-	}
-
-	.cstage-hero:has(> :nth-child(3):last-child) > :last-child {
-		grid-column: auto;
-		width: 100%;
 	}
 }
 

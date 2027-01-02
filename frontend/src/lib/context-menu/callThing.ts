@@ -5,22 +5,20 @@ import { personById } from '$lib/callPeople';
 import { currentUser, serverMembers, users } from '$lib/presenceIdentity';
 import type { Thing } from './openThing';
 
-export const callThing = ({ title, userId, pin, open, tile }: {
+export const callThing = ({ title, userId, open, tile }: {
 	title: string;
 	/** `user-2` as in the lists of a call, or `local` for this person. */
 	userId: string;
-	pin?: { pinned: boolean; run: () => void };
 	open?: () => void;
+	/** What can be done with a picture in the call. What would change nothing is left out. */
 	tile?: {
+		pick?: () => void;
 		biggest: boolean;
+		fill?: () => void;
 		filled: boolean;
-		camera: boolean;
-		whole: boolean;
-		canSame: boolean;
-		pick: () => void;
-		fill: () => void;
-		wholePicture: () => void;
-		same: () => void;
+		whole?: () => void;
+		isWhole: boolean;
+		same?: () => void;
 		move?: () => void;
 	};
 }): Thing => ({
@@ -34,15 +32,14 @@ export const callThing = ({ title, userId, pin, open, tile }: {
 			...(tile ? [
 				{ id: 'biggest', label: t(tile.biggest ? 'call_tile.make_smaller' : 'call_tile.make_biggest'), onSelect: tile.pick },
 				{ id: 'fill', label: t(tile.filled ? 'call_tile.leave_window' : 'call_tile.fill_window'), onSelect: tile.fill },
-				...(tile.camera ? [{ id: 'whole', label: t(tile.whole ? 'call_tile.fill_tile' : 'call_tile.show_all'), onSelect: tile.wholePicture }] : []),
-				...(tile.canSame ? [{ id: 'same', label: t('call_tile.same_size'), onSelect: tile.same }] : []),
-				...(tile.move ? [{ id: 'move', label: t('call_tile.move'), onSelect: tile.move }] : [])
-			] : []),
+				{ id: 'whole', label: t(tile.isWhole ? 'call_tile.fill_tile' : 'call_tile.show_all'), onSelect: tile.whole },
+				{ id: 'same', label: t('call_tile.same_size'), onSelect: tile.same },
+				{ id: 'move', label: t('call_tile.move'), onSelect: tile.move }
+			].filter((entry): entry is { id: string; label: string; onSelect: () => void } => Boolean(entry.onSelect)) : []),
 			...(person ? [{ id: 'profile', label: t('profile_card.view_profile'), icon: 'user' as const, onSelect: () => void import('$lib/profilePanelNavigation').then(({ openProfilePanel }) => openProfilePanel(person)) }] : [])
 		];
 		return {
 			open: open && { run: open, label: t('calls.strip_open') },
-			pin: pin && { ...pin, label: t(pin.pinned ? 'call_tile.unpin_tile' : 'call_tile.pin_tile') },
 			own
 		};
 	}

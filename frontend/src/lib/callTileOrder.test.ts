@@ -1,127 +1,147 @@
+/** What this person does with the pictures of a call: who sits where, who is big, and what stays of it. */
 import { describe, expect, test } from 'bun:test';
-import { arrangeTiles, type CallTile } from './callTiles';
+import { arrangeTiles, type CallTile, type PlacedTile, type TileArrangement } from './callTiles';
 import {
-	applyFill, applyPick, applySame, applySwap, applyWhole, arrangeCall, emptyMemory, loadMemory, neighbourOf,
-	rememberGone, saveMemory, scaleArrangement, seated, swapSeats, tilesThatFit, waitsForDouble, GONE_MS
+	applyPick, applySame, applyTrade, applyWhole, arrangeCall, aspectOf, canTrade, emptyMemory, neighbourOf, remember, scaleArrangement, seated, tradePlaces,
+	GONE_MS, type TileMemory
 } from './callTileOrder';
 
-const cameras = (count: number): CallTile[] => Array.from({ length: count }, (_, i) => ({ id: `p${i}`, kind: 'camera', aspect: 16 / 9 }));
-const people = (count: number): CallTile[] => Array.from({ length: count }, (_, i) => ({ id: `n${i}`, kind: 'person' }));
+const camera = (id: string): CallTile => ({ id, kind: 'camera', aspect: 16 / 9 }), person = (id: string): CallTile => ({ id, kind: 'person' });
+const cameras = (count: number) => Array.from({ length: count }, (_, i) => camera(`p${i}`)), people = (count: number) => Array.from({ length: count }, (_, i) => person(`n${i}`));
 const room = { width: 1120, height: 630, gap: 8 };
-const store = () => {
-	const data = new Map<string, string>();
-	return {
-		getItem: (key: string) => data.get(key) ?? null,
-		setItem: (key: string, value: string) => { data.set(key, value); },
-		removeItem: (key: string) => { data.delete(key); }
-	};
-};
+const at = (made: TileArrangement, id: string) => { const { x, y, width, height } = made.tiles.find((tile) => tile.id === id)!; return { x, y, width, height }; };
+const area = (made: TileArrangement, id: string) => at(made, id).width * at(made, id).height;
+const overlap = (a: PlacedTile, b: PlacedTile) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-describe('picks and their keeping', () => {
-	test('a click, a second, and the biggest taken back', () => {
-		let memory = emptyMemory();
-		memory = applyPick(memory, 'p1');
-		expect(memory.picked).toEqual(['p1']);
-		memory = applyPick(memory, 'p2');
-		expect(memory.picked).toEqual(['p2', 'p1']);
-		memory = applyPick(memory, 'p2');
-		expect(memory.picked).toEqual(['p1']);
-		memory = applySame(memory);
-		expect(memory.picked).toEqual([]);
+describe('who sits where', () => {
+	test('who came first sits first, and this person last', () => {
+		const first = remember(emptyMemory(), [camera('local'), camera('a'), person('b')], 0);
+		expect(first.order).toEqual(['a', 'b', 'local']);
+		expect(remember(first, [camera('c'), camera('local'), camera('a'), person('b')], 1).order).toEqual(['a', 'b', 'c', 'local']);
+		expect(seated([camera('new'), camera('local'), camera('a')], first.order).map(({ id }) => id)).toEqual(['a', 'local', 'new']);
 	});
-	test('what this person chose stays on this device for that call', () => {
-		const held = store();
-		let memory = applyPick(emptyMemory(), 'p1');
-		memory = applyWhole(memory, 'p1');
-		memory = applyFill(memory, 'p2');
-		saveMemory('call-a', memory, held);
-		expect(loadMemory('call-a', held)).toEqual(memory);
-		expect(loadMemory('call-b', held)).toEqual(emptyMemory());
-		expect(JSON.stringify(loadMemory('call-a', held))).not.toMatch(/Mira|Jun/);
+
+	test('the same people again change nothing at all', () => {
+		const memory = remember(emptyMemory(), cameras(3), 0);
+		expect(remember(memory, cameras(3).reverse(), 90_000)).toBe(memory);
 	});
-	test('somebody who left takes their pick with them, and gets it back within a minute', () => {
-		let memory = applyPick(applyPick(emptyMemory(), 'p2'), 'p1');
-		memory = rememberGone(memory, ['p0', 'p2'], 1_000);
-		expect(memory.picked).toEqual(['p2']);
-		memory = rememberGone(memory, ['p0', 'p1', 'p2'], 1_000 + GONE_MS - 1);
-		expect(memory.picked).toEqual(['p1', 'p2']);
-		memory = rememberGone(memory, ['p0', 'p2'], 2_000);
-		memory = rememberGone(memory, ['p0', 'p1', 'p2'], 2_000 + GONE_MS + 1);
-		expect(memory.picked).toEqual(['p2']);
+
+	test('whoever leaves for less than a minute gets their seat and their pick back; after that they are new', () => {
+		const all = [...cameras(4), camera('local')], without = all.filter(({ id }) => id !== 'p1');
+		const picked = applyWhole(applyPick(applyPick(remember(emptyMemory(), all, 0), 'p1'), 'p3'), 'p1');
+		const left = remember(picked, without, 1_000);
+		expect([left.picked, left.whole]).toEqual([['p3'], []]);
+		const back = remember(left, all, 1_000 + GONE_MS);
+		expect([back.picked, back.whole, back.order]).toEqual([['p3', 'p1'], ['p1'], ['p0', 'p1', 'p2', 'p3', 'local']]);
+		const late = remember(left, all, 1_001 + GONE_MS);
+		expect([late.picked, late.whole, late.order]).toEqual([['p3'], [], ['p0', 'p2', 'p3', 'p1', 'local']]);
+	});
+
+	test('what was clicked meanwhile stays in front of somebody who comes back', () => {
+		const all = cameras(4), left = remember(applyPick(remember(emptyMemory(), all, 0), 'p1'), all.slice(2), 10);
+		expect(remember(applyPick(left, 'p3'), all, 20).picked).toEqual(['p3', 'p1']);
+		expect(remember(applySame(left), all, 20).picked).toEqual([]);
+		// Three are big by now: nobody is pushed away by somebody who comes back.
+		const full = ['p2', 'p3', 'p0'].reduce(applyPick, remember(left, all.filter(({ id }) => id !== 'p1'), 15));
+		expect(remember(full, all, 20).picked).toEqual(['p0', 'p3', 'p2']);
+	});
+
+	test('a camera that goes off and on keeps its seat and its pick; the first picture of somebody takes the last seat', () => {
+		const on = applyPick(remember(emptyMemory(), [camera('a'), camera('b'), person('c'), camera('d'), camera('local')], 0), 'b');
+		const off = remember(on, [camera('a'), person('b'), person('c'), camera('d'), camera('local')], 1_000);
+		expect([off.order, off.picked]).toEqual([on.order, ['b']]);
+		expect(remember(off, [camera('a'), camera('b'), person('c'), camera('d'), camera('local')], 30_000).order).toEqual(on.order);
+		expect(remember(on, [camera('a'), camera('b'), camera('c'), camera('d'), camera('local')], 1_000).order).toEqual(['a', 'b', 'd', 'c', 'local']);
+	});
+
+	test('the picture that fills the room is gone with whoever is in it', () => {
+		const memory: TileMemory = { ...remember(emptyMemory(), cameras(3), 0), filled: 'p1' };
+		expect(remember(memory, cameras(3), 1).filled).toBe('p1');
+		expect(remember(memory, cameras(1), 1).filled).toBeNull();
 	});
 });
 
-describe('who is in +n', () => {
-	test('cameras stay, people without a picture wait behind the last tile', () => {
+describe('where they are then', () => {
+	test('with a hundred listeners all cameras are in sight, and "+n" says everybody else', () => {
 		const tiles = [...cameras(4), ...people(100)];
-		const fit = tilesThatFit(tiles, [], { width: 280, height: 360, gap: 6 });
-		expect(fit.tiles.filter((tile) => tile.kind === 'camera')).toHaveLength(4);
-		expect(fit.hidden.length).toBeGreaterThan(50);
-		expect(fit.hidden.every((id) => id.startsWith('n'))).toBe(true);
-		const shown = arrangeCall(tiles, emptyMemory(), { width: 280, height: 360, gap: 6 });
-		expect(shown.arrangement.tiles.filter((tile) => tile.id.startsWith('p'))).toHaveLength(4);
-		expect(shown.hidden.length).toBeGreaterThan(0);
-		expect(shown.hidden.every((id) => !shown.arrangement.tiles.some((tile) => tile.id === id))).toBe(true);
+		for (const small of [room, { width: 280, height: 360, gap: 6 }, { width: 740, height: 260, gap: 8 }]) for (const pick of ['p1', 'n99', null]) {
+			const memory = remember(emptyMemory(), tiles, 0), made = arrangeCall(tiles, pick ? applyPick(memory, pick) : memory, small);
+			const ids = made.tiles.map(({ id }) => id);
+			for (const { id } of [...cameras(4), ...(pick ? [{ id: pick }] : [])]) expect(ids).toContain(id);
+			expect([...ids, ...(made.more?.ids ?? [])].sort()).toEqual(tiles.map(({ id }) => id).sort());
+			expect(new Set(ids).size).toBe(ids.length);
+			for (const tile of [...made.tiles, ...(made.more ? [{ ...made.more.rect, id: '+', rank: 0 }] : [])]) expect([tile.x >= 0, tile.y >= 0, tile.x + tile.width <= small.width, tile.y + tile.height <= small.height]).toEqual([true, true, true, true]);
+		}
+		expect(arrangeCall(tiles, emptyMemory(), { width: 280, height: 360, gap: 6 }).more!.ids.length).toBeGreaterThan(50);
 	});
-	test('somebody picked is never behind +n', () => {
-		const tiles = [...cameras(4), ...people(40)];
-		const memory = applyPick(emptyMemory(), 'n39');
-		const shown = arrangeCall(tiles, memory, { width: 280, height: 200, gap: 6 });
-		expect(shown.hidden).not.toContain('n39');
-		expect(shown.arrangement.tiles.some((tile) => tile.id === 'n39')).toBe(true);
+
+	test('it is fast enough for a click: four cameras and a hundred listeners, and twenty-five cameras', () => {
+		for (const tiles of [[...cameras(4), ...people(100)], cameras(25)]) for (const picked of [[], ['p1'], ['p2', 'p1', 'p0']]) {
+			const memory = { ...remember(emptyMemory(), tiles, 0), picked };
+			arrangeCall(tiles, memory, room);
+			const start = performance.now();
+			arrangeCall(tiles, memory, room);
+			const took = performance.now() - start;
+			console.log(`    ${tiles.length} in the call, ${picked.length} picked: ${took.toFixed(1)} ms`);
+			expect(took).toBeLessThan(400);
+		}
+	});
+
+	test('while the window changes, what there is grows along and nobody overlaps', () => {
+		const tiles = cameras(25), made = arrangeCall(tiles, { ...emptyMemory(), picked: ['p7'] }, room);
+		for (const size of [{ width: 700, height: 630 }, { width: 1900, height: 400 }, { width: 301, height: 299 }]) {
+			const scaled = scaleArrangement(made, size);
+			expect(scaled.room).toEqual({ ...size, gap: 8 });
+			scaled.tiles.forEach((tile, i) => {
+				expect([tile.x >= 0, tile.y >= 0, tile.x + tile.width <= size.width + 1, tile.y + tile.height <= size.height + 1]).toEqual([true, true, true, true]);
+				for (const other of scaled.tiles.slice(i + 1)) expect(overlap(tile, other)).toBe(false);
+			});
+		}
+		expect(scaleArrangement(made, room)).toEqual(made);
 	});
 });
 
-describe('keys to the neighbour', () => {
-	test('arrows go to the tile in that direction', () => {
-		const placed = arrangeTiles(cameras(4), [], room).tiles;
-		const first = placed[0];
-		const right = neighbourOf(placed, first.id, 1, 0);
-		const down = neighbourOf(placed, first.id, 0, 1);
-		expect(right).toBeTruthy();
-		expect(down).toBeTruthy();
-		expect(right).not.toBe(first.id);
-		expect(neighbourOf(placed, first.id, -1, 0)).toBeNull();
+describe('two trade places', () => {
+	const trade = (tiles: CallTile[], memory: TileMemory, a: string, b: string) => {
+		const before = arrangeCall(tiles, memory, room), [one, two] = [a, b].map((id) => tiles.find((tile) => tile.id === id)!);
+		expect(canTrade(one, two, before)).toBe(true);
+		const next = applyTrade(memory, one, two);
+		return { before, next, after: arrangeCall(tiles, next, room, tradePlaces(before, a, b)) };
+	};
+
+	test('all the same size: both sit where the other one was, and nobody else moves', () => {
+		const tiles = cameras(6), { before, after } = trade(tiles, remember(emptyMemory(), tiles, 0), 'p0', 'p4');
+		expect([at(after, 'p0'), at(after, 'p4')]).toEqual([at(before, 'p4'), at(before, 'p0')]);
+		for (const id of ['p1', 'p2', 'p3', 'p5']) expect(at(after, id)).toEqual(at(before, id));
+	});
+
+	test('with the biggest one: the other one is the biggest then', () => {
+		const tiles = cameras(5), { before, next, after } = trade(tiles, applyPick(remember(emptyMemory(), tiles, 0), 'p2'), 'p2', 'p0');
+		expect(next.picked).toEqual(['p0']);
+		expect(area(after, 'p0')).toBe(area(before, 'p2'));
+		expect(area(after, 'p2')).toBeLessThan(area(before, 'p2'));
+	});
+
+	test('somebody without a picture sits behind all pictures, so the two of them only trade when one is big', () => {
+		const tiles = [...cameras(3), person('n0')], memory = remember(emptyMemory(), tiles, 0);
+		expect(canTrade(tiles[0], tiles[3], arrangeCall(tiles, memory, room))).toBe(false);
+		expect(canTrade(tiles[0], tiles[0], arrangeCall(tiles, memory, room))).toBe(false);
+		expect(trade(tiles, applyPick(memory, 'p0'), 'p0', 'n0').next).toMatchObject({ picked: ['n0'], order: memory.order });
 	});
 });
 
-describe('a swap and the seats', () => {
-	test('two pictures trade places, and a pick follows the picture', () => {
-		const ids = ['p0', 'p1', 'p2'];
-		expect(swapSeats(ids, 'p0', 'p2', ids)).toEqual(['p2', 'p1', 'p0']);
-		const memory = applySwap(applyPick(emptyMemory(), 'p0'), 'p0', 'p2', ids);
-		expect(memory.order).toEqual(['p2', 'p1', 'p0']);
-		expect(memory.picked).toEqual(['p2']);
-		expect(seated(cameras(3), memory.order).map((tile) => tile.id)).toEqual(['p2', 'p1', 'p0']);
+describe('the keys', () => {
+	test('an arrow goes to whoever is next in that direction, and not further', () => {
+		const { tiles } = arrangeTiles(cameras(4), [], room), corner = tiles.find(({ x, y }) => x === 0 && y === 0)!;
+		const right = tiles.find(({ x, y }) => x > 0 && y === 0)!, below = tiles.find(({ x, y }) => x === 0 && y > 0)!;
+		expect([neighbourOf(tiles, corner.id, 1, 0), neighbourOf(tiles, corner.id, 0, 1)]).toEqual([right.id, below.id]);
+		expect([neighbourOf(tiles, corner.id, -1, 0), neighbourOf(tiles, corner.id, 0, -1), neighbourOf(tiles, 'nobody', 1, 0)]).toEqual([null, null, null]);
 	});
 });
 
-describe('double-click and filling', () => {
-	test('a mouse waits, a finger does not', () => {
-		expect(waitsForDouble('mouse')).toBe(true);
-		expect(waitsForDouble('touch')).toBe(false);
-		expect(waitsForDouble('pen')).toBe(false);
-	});
-	test('fill is its own state, and the same picture again goes back', () => {
-		let memory = applyFill(emptyMemory(), 'p1');
-		expect(memory.filled).toBe('p1');
-		memory = applyFill(memory, 'p1');
-		expect(memory.filled).toBeNull();
-	});
-});
-
-describe('the room while it changes', () => {
-	test('an old arrangement scales with the room', () => {
-		const before = arrangeTiles(cameras(4), [], room);
-		const next = scaleArrangement(before, { ...room, width: 560, height: 315 });
-		expect(next.room.width).toBe(560);
-		expect(next.tiles).toHaveLength(4);
-		expect(next.tiles[0].width).toBeLessThan(before.tiles[0].width);
-	});
-	test('four cameras and a hundred listeners, and twenty-five cameras, stay cheap enough', () => {
-		const start = performance.now();
-		arrangeCall([...cameras(4), ...people(100)], emptyMemory(), room);
-		arrangeCall(cameras(25), emptyMemory(), room);
-		expect(performance.now() - start).toBeLessThan(800);
-	});
+test('a weaker line changes how many points a picture has, hardly its shape: nobody moves for that', () => {
+	expect(aspectOf(1280, 720)).toBe(16 / 9);
+	expect(aspectOf(320, 178, 16 / 9)).toBe(16 / 9);
+	expect(aspectOf(720, 1280, 16 / 9)).toBe(720 / 1280);
+	expect(aspectOf(0, 0, 4 / 3)).toBe(4 / 3);
 });

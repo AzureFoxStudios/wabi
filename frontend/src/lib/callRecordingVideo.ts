@@ -13,9 +13,9 @@ import {
 	type RenderTile,
 	type ShareMedia
 } from './callRenderModel';
-import { pictureIn, type CallTile, type TileArrangement } from './callTiles';
-import { arrangeCall, loadMemory, type TileMemory } from './callTileOrder';
-import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote, TileRect } from './callRecordingTypes';
+import { pictureIn, type CallTile, type TileArrangement, type TileRect, type TileRoom } from './callTiles';
+import { arrangeCall, aspectOf, emptyMemory, remember, type TileMemory } from './callTileOrder';
+import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
 import { putStream } from './mediaStreamBinding';
 
@@ -62,14 +62,18 @@ export class RecordingVideoComposer {
 	private readonly context: CanvasRenderingContext2D;
 	private readonly stream: MediaStream;
 	private readonly videoElements = new Map<string, HTMLVideoElement>();
-	private readonly width: number;
-	private readonly height: number;
+	readonly width: number;
+	readonly height: number;
 	private readonly frameRate: number;
 	private stopClock: (() => void) | null = null;
 	private orderedTiles: RenderTile[] = [];
 	private notes = new Map<string, PictureNote>();
-	private memory: TileMemory = loadMemory('');
-	private lastArrangement: TileArrangement | null = null;
+	private memory: TileMemory = emptyMemory();
+	/** The shape of every picture, as far as it is known. */
+	private aspects: Record<string, number> = {};
+	private arrangement: TileArrangement | null = null;
+	/** What the arrangement was made from. */
+	private madeFrom = '';
 
 	constructor(preset: CallRecordingPresetConfig) {
 		this.width = preset.width;
@@ -95,8 +99,7 @@ export class RecordingVideoComposer {
 	sync(snapshot: CallRecordingSnapshot): void {
 		const { participants, shares } = whoIsInThePicture(snapshot);
 		this.orderedTiles = buildRenderTiles(participants, shares);
-		const sessionId = snapshot.sessionIds[0] ?? '';
-		this.memory = snapshot.picks ? { ...loadMemory(sessionId), picked: snapshot.picks } : loadMemory(sessionId);
+		this.memory = remember(snapshot.tiles, this.orderedTiles.map(callTileOf), Date.now());
 		this.notes = new Map(this.orderedTiles.flatMap((tile) => { const note = noteAt(tile, snapshot); return note ? [[tile.id, note] as const] : []; }));
 		this.syncVideoElements();
 	}
@@ -138,30 +141,15 @@ export class RecordingVideoComposer {
 		}
 	}
 
-	private computeRects(): TileRect[] {
-		const byId = new Map(this.orderedTiles.map((tile) => [tile.id, tile]));
-		const tiles: CallTile[] = this.orderedTiles.map((tile) => {
-			const video = this.videoElements.get(tile.id);
-			const aspect = video && video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : undefined;
-			return {
-				id: tile.id,
-				kind: tile.kind === 'screen' ? 'screen' : tile.kind === 'video' ? 'camera' : 'person',
-				aspect,
-				whole: tile.kind === 'screen' || this.memory.whole.includes(tile.id)
-			};
-		});
-		const { arrangement } = arrangeCall(tiles, this.memory, { width: this.width, height: this.height, gap: 12 }, this.lastArrangement);
-		this.lastArrangement = arrangement;
-		const rects: TileRect[] = [];
-		for (const place of arrangement.tiles) {
-			const tile = byId.get(place.id);
-			if (tile) rects.push({ tile, x: place.x, y: place.y, width: place.width, height: place.height });
+	/** Thirty times a second it looks whether something changed, and calculates only then. */
+	private arrange(): TileArrangement {
+		for (const [id, { videoWidth, videoHeight }] of this.videoElements) this.aspects[id] = aspectOf(videoWidth, videoHeight, this.aspects[id]);
+		const from = JSON.stringify([this.orderedTiles.map(({ id, kind }) => [id, kind, this.aspects[id]]), this.memory.picked, this.memory.whole, this.memory.order]);
+		if (!this.arrangement || from !== this.madeFrom) {
+			this.madeFrom = from;
+			this.arrangement = placeTiles(this.orderedTiles, this.memory, this, this.aspects, this.arrangement);
 		}
-		if (arrangement.more) {
-			const first = byId.get(arrangement.more.ids[0]);
-			if (first) rects.push({ tile: { ...first, label: `+${arrangement.more.ids.length}` }, ...arrangement.more.rect });
-		}
-		return rects;
+		return this.arrangement;
 	}
 
 	private drawFrame(): void {
@@ -174,9 +162,9 @@ export class RecordingVideoComposer {
 			return;
 		}
 
-		for (const rect of this.computeRects()) {
-			this.drawTile(rect);
-		}
+		const { tiles, more } = this.arrange(), byId = new Map(this.orderedTiles.map((tile) => [tile.id, tile]));
+		for (const place of tiles) this.drawTile(byId.get(place.id)!, place);
+		if (more) this.drawMore(more.ids.length, more.rect);
 	}
 
 	private drawEmptyState(): void {
@@ -193,8 +181,7 @@ export class RecordingVideoComposer {
 		ctx.fillText('Waiting for active media', this.width / 2, this.height / 2 + 28);
 	}
 
-	private drawTile(rect: TileRect): void {
-		const { tile, x, y, width, height } = rect;
+	private drawTile(tile: RenderTile, { x, y, width, height }: TileRect): void {
 		const ctx = this.context;
 		const radius = 18;
 		ctx.save();
@@ -204,14 +191,8 @@ export class RecordingVideoComposer {
 		ctx.fillRect(x, y, width, height);
 
 		const video = this.videoElements.get(tile.id), note = this.notes.get(tile.id);
-		if (!note?.blank && video && video.readyState >= 2) {
-			const whole = tile.kind === 'screen' || this.memory.whole.includes(tile.id);
-			this.drawVideo(video, x, y, width, height, whole ? 'contain' : 'cover', {
-				id: tile.id,
-				kind: tile.kind === 'screen' ? 'screen' : 'camera',
-				aspect: video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : undefined,
-				whole
-			});
+		if (!note?.blank && video && video.readyState >= 2 && video.videoWidth) {
+			this.drawVideo(video, { ...callTileOf(tile), aspect: this.aspects[tile.id], whole: this.memory.whole.includes(tile.id) }, { x, y, width, height });
 		} else {
 			this.drawAvatarCard(tile, x, y, width, height);
 		}
@@ -220,53 +201,24 @@ export class RecordingVideoComposer {
 		ctx.restore();
 	}
 
-	private drawVideo(
-		video: HTMLVideoElement,
-		x: number,
-		y: number,
-		width: number,
-		height: number,
-		fit: 'cover' | 'contain',
-		tile?: CallTile
-	): void {
+	/** As much of the picture as the call itself shows, and like there rather the upper part than the lower one. */
+	private drawVideo(video: HTMLVideoElement, tile: CallTile, { x, y, width, height }: TileRect): void {
+		const part = pictureIn(tile, { width, height }), scale = Math.max(part.width / video.videoWidth, part.height / video.videoHeight);
+		const w = part.width / scale, h = part.height / scale;
+		this.context.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) * 0.3, w, h, x + part.x, y + part.y, part.width, part.height);
+	}
+
+	/** Those who have no room of their own. */
+	private drawMore(count: number, { x, y, width, height }: TileRect): void {
 		const ctx = this.context;
-		const sourceWidth = video.videoWidth || width;
-		const sourceHeight = video.videoHeight || height;
-		const sourceRatio = sourceWidth / sourceHeight;
-		if (tile && fit === 'cover') {
-			const seen = pictureIn(tile, { width, height });
-			const destRatio = seen.width / seen.height;
-			let drawWidth = seen.width, drawHeight = seen.height, drawX = x + seen.x, drawY = y + seen.y;
-			if (sourceRatio > destRatio) {
-				drawWidth = seen.height * sourceRatio;
-				drawX = x + seen.x - (drawWidth - seen.width) / 2;
-			} else {
-				drawHeight = seen.width / sourceRatio;
-				drawY = y + seen.y - (drawHeight - seen.height) / 2;
-			}
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(x + seen.x, y + seen.y, seen.width, seen.height);
-			ctx.clip();
-			ctx.drawImage(video, drawX, drawY, drawWidth, drawHeight);
-			ctx.restore();
-			return;
-		}
-		const destRatio = width / height;
-		let drawWidth = width;
-		let drawHeight = height;
-		let drawX = x;
-		let drawY = y;
-
-		if ((fit === 'cover' && sourceRatio > destRatio) || (fit === 'contain' && sourceRatio < destRatio)) {
-			drawWidth = height * sourceRatio;
-			drawX = x - (drawWidth - width) / 2;
-		} else {
-			drawHeight = width / sourceRatio;
-			drawY = y - (drawHeight - height) / 2;
-		}
-
-		ctx.drawImage(video, drawX, drawY, drawWidth, drawHeight);
+		this.roundRectPath(ctx, x, y, width, height, 18);
+		ctx.fillStyle = '#111827';
+		ctx.fill();
+		ctx.fillStyle = '#94a3b8';
+		ctx.font = '600 24px sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.fillText(`+${count}`, x + width / 2, y + height / 2);
 	}
 
 	private drawAvatarCard(tile: RenderTile, x: number, y: number, width: number, height: number): void {
@@ -337,16 +289,8 @@ export class RecordingVideoComposer {
 	}
 }
 
-/** The same arrangement as the call itself, with the picks of whoever records. */
-export function placeTiles(tiles: RenderTile[], width: number, height: number, picked: readonly string[] = []): TileRect[] {
-	const arithmetic: CallTile[] = tiles.map((tile) => ({
-		id: tile.id,
-		kind: tile.kind === 'screen' ? 'screen' : tile.kind === 'video' ? 'camera' : 'person'
-	}));
-	const { arrangement } = arrangeCall(arithmetic, { picked: [...picked], order: [], whole: [], filled: null, gone: {} }, { width, height, gap: 12 });
-	const byId = new Map(tiles.map((tile) => [tile.id, tile]));
-	return arrangement.tiles.flatMap((place) => {
-		const tile = byId.get(place.id);
-		return tile ? [{ tile, x: place.x, y: place.y, width: place.width, height: place.height }] : [];
-	});
-}
+const callTileOf = ({ id, kind }: RenderTile): CallTile => ({ id, kind: kind === 'screen' ? 'screen' : kind === 'video' ? 'camera' : 'person' });
+
+/** Everybody where the call itself would have them in a room of this size, with what whoever records did there. */
+export const placeTiles = (tiles: RenderTile[], memory: TileMemory, { width, height }: TileRoom, aspects: Record<string, number> = {}, before?: TileArrangement | null): TileArrangement =>
+	arrangeCall(tiles.map((tile) => ({ ...callTileOf(tile), aspect: aspects[tile.id] })), memory, { width, height, gap: 12 }, before);

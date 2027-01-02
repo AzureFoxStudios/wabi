@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Call } from './calling';
-import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, buildWabidbAwareParticipants, mergeScreenShareEntries, straightWay } from './callRenderModel';
+import { buildParticipants, buildRenderTiles, buildWabidbAwareParticipants, callTileId, mergeScreenShareEntries, straightWay } from './callRenderModel';
 
 function streamOf(label: string): MediaStream {
 	return { __label: label, getTracks: () => [] } as unknown as MediaStream;
@@ -17,11 +17,15 @@ describe('who has a tile in a call', () => {
 		expect(buildRenderTiles(people, []).map((tile) => Boolean(tile.listed))).toEqual([false, false, true]);
 	});
 
-	test('who speaks is marked, whichever way the voice comes', () => {
-		const people = buildParticipants([connected], true, null, true, known);
-		const marked = (...speaking: string[]) => buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(speaking));
-		expect(marked('user-3')).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
-		expect(marked('user-2')).toEqual({ local: 0, 'user-2': 1, 'user-3': 0 });
+	test('a camera that goes off and on leaves the tile what it is, and nobody is there twice', () => {
+		const shown = (hasVideo: boolean) => buildRenderTiles([
+			{ id: 'local', label: 'You', isLocal: true, hasVideo: false, stream: null },
+			{ id: '2', label: 'Bob', isLocal: false, hasVideo, stream: streamOf('bob') },
+			{ id: 'user-2', label: 'Bob', isLocal: false, hasVideo: false, stream: null, listed: true }
+		], [{ id: 'wabidb:user-2:screen', participantId: 'user-2', label: "Bob's Screen", isLocal: false, stream: streamOf('screen') }]).map(({ id, kind }) => `${id} ${kind}`);
+		expect(shown(true)).toEqual(['local avatar', 'user-2:screen screen', 'user-2 video']);
+		expect(shown(false)).toEqual(['local avatar', 'user-2 avatar', 'user-2:screen screen']);
+		expect([callTileId('local'), callTileId('7'), callTileId('user-7', true)]).toEqual(['local', 'user-7', 'user-7:screen']);
 	});
 });
 

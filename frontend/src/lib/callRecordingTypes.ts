@@ -3,7 +3,7 @@
  * Type definitions and preset configurations for call recording
  */
 
-import type { RenderTile } from './callRenderModel';
+import type { TileMemory } from './callTileOrder';
 import type { CallRecordingStemMode } from './mediaRuntime';
 
 export type CallRecordingMode = 'audio' | 'video';
@@ -83,8 +83,8 @@ export interface CallRecordingSnapshot {
 	pictureNotes: Map<string, PictureNote>;
 	/** What this device sends over the server itself. */
 	localVideo: Map<'camera' | 'screen', MediaStream>;
-	/** What this person picked in the call, the last one first. */
-	picks?: string[];
+	/** What this person did with the pictures of the call: who is big, and who sits where. */
+	tiles: TileMemory;
 }
 
 export interface CallRecordingStartOptions {
@@ -98,14 +98,6 @@ export interface RecordingAudioInput {
 	id: string;
 	stream: MediaStream;
 	gain: number;
-}
-
-export interface TileRect {
-	tile: RenderTile;
-	x: number;
-	y: number;
-	width: number;
-	height: number;
 }
 
 /** An extra file with one voice in it. */

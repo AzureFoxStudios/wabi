@@ -59,7 +59,10 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 		const me = `user-${get((await import('$lib/presenceIdentity')).currentUser)?.dbUserId}`;
 		return { component: import('$lib/components/CallTiles.svelte'), props: {
 			callId: 'fixture-call',
-			tiles: [{ id: `avatar:${me}`, kind: 'person', name: 'owner_fixture', userId: me, stream: null, isLocal: false, initial: 'O' }]
+			tiles: [
+				{ id: me, kind: 'person', name: 'owner_fixture', userId: me, stream: null, isLocal: false, initial: 'O' },
+				{ id: 'user-999', kind: 'person', name: 'bob_fixture', userId: 'user-999', stream: null, isLocal: false, initial: 'B' }
+			]
 		} };
 	},
 	document: async () => {
