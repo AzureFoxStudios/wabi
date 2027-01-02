@@ -1,0 +1,42 @@
+[
+	{
+		"name": "a proper poll",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\none answer\nends: 2027-01-04T20:00:00.000Z\n```",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": "2027-01-04T20:00:00.000Z" }
+	},
+	{
+		"name": "several answers",
+		"text": "```poll\nPick some\n- Bread\n- Soup\nseveral answers\n```",
+		"poll": { "question": "Pick some", "answers": ["Bread", "Soup"], "one": false, "ends": null }
+	},
+	{
+		"name": "Thai answers within the length",
+		"text": "```poll\nไปกินที่ไหน\n- ร้านก๋วยเตี๋ยวใกล้บ้านที่เปิดถึงดึก\n- ตลาดนัด\n```",
+		"poll": { "question": "ไปกินที่ไหน", "answers": ["ร้านก๋วยเตี๋ยวใกล้บ้านที่เปิดถึงดึก", "ตลาดนัด"], "one": true, "ends": null }
+	},
+	{
+		"name": "Spanish answers within the length",
+		"text": "```poll\n¿Dónde comemos?\n- El puesto de fideos junto al río que abre hasta tarde todos los días\n- En casa\n```",
+		"poll": { "question": "¿Dónde comemos?", "answers": ["El puesto de fideos junto al río que abre hasta tarde todos los días", "En casa"], "one": true, "ends": null }
+	},
+	{
+		"name": "one answer is not a poll",
+		"text": "```poll\nOnly this\n- A\n```",
+		"poll": null
+	},
+	{
+		"name": "no question is not a poll",
+		"text": "```poll\n- A\n- B\n```",
+		"poll": null
+	},
+	{
+		"name": "a quote is not a poll to vote in",
+		"text": "> ```poll\n> When do we play?\n> - Friday\n> - Saturday\n> ```",
+		"poll": null
+	},
+	{
+		"name": "words around the poll stay",
+		"text": "Hey all, please vote:\n```poll\nWhen do we play?\n- Friday\n- Saturday\n```\nThanks!",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	}
+]

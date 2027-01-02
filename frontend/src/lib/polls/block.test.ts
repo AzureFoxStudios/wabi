@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { asBlock, hasPoll, isPollMessage, pollBlock, pollIn, pollsAsWords, readPoll, sameAnswers } from './block';
+import { asBlock, hasPoll, isPollMessage, nextPollTick, pollAlone, pollBlock, pollIn, pollsAsWords, readPoll, readPollCommand, replacePoll, sameAnswers, storedMessageId } from './block';
+import examples from './read-examples.json';
 
 const sample = `When do we play?
 - Friday, 21:00
@@ -50,5 +51,40 @@ describe('reading a poll', () => {
 		const a = readPoll(sample)!;
 		expect(sameAnswers(a, { ...a, question: 'When?' })).toBe(true);
 		expect(sameAnswers(a, { ...a, answers: [...a.answers, 'Sunday'] })).toBe(false);
+	});
+
+	test('the words around a poll stay when it is changed', () => {
+		const text = `Hey all, please vote:\n\`\`\`poll\n${sample}\n\`\`\`\nThanks!`;
+		const next = replacePoll(text, { ...readPoll(sample)!, question: 'When?' });
+		expect(next.startsWith('Hey all, please vote:\n')).toBe(true);
+		expect(next.endsWith('\nThanks!')).toBe(true);
+		expect(pollIn(next)?.question).toBe('When?');
+		expect(pollAlone(text)).toBe(false);
+		expect(pollAlone(`\`\`\`poll\n${sample}\n\`\`\``)).toBe(true);
+	});
+
+	test('/poll keeps the words after it', () => {
+		expect(readPollCommand('/poll Where do we eat?')).toEqual({ question: 'Where do we eat?' });
+		expect(readPollCommand('/poll')).toEqual({ question: '' });
+		expect(readPollCommand('hello')).toBeNull();
+	});
+
+	test('an optimistic id is not ready to vote', () => {
+		expect(storedMessageId('optimistic:garden:1:a')).toBe(false);
+		expect(storedMessageId('msg_12')).toBe(true);
+	});
+
+	test('the clock ticks at the end, and not past a day', () => {
+		const now = Date.parse('2027-01-04T19:00:00.000Z');
+		expect(nextPollTick('2027-01-04T19:00:10.000Z', now)).toBe(10_000);
+		expect(nextPollTick(null, now)).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
+	});
+
+	test('the shared examples', () => {
+		for (const example of examples) {
+			const got = pollIn(example.text);
+			if (!example.poll) expect(got, example.name).toBeNull();
+			else expect(got, example.name).toMatchObject(example.poll);
+		}
 	});
 });

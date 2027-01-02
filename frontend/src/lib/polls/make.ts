@@ -11,6 +11,7 @@ export interface PollMaking {
 	messageId?: string;
 	locked?: boolean;
 	replyTo?: string;
+	question?: string;
 }
 
 export const openPollMaker = (making: PollMaking): Promise<void> => open(() => import('./PollForm.svelte'), () => ({ ...making }));

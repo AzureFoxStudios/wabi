@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { CLOSED } from '$lib/copiedText';
 import { hasPoll, readPoll } from './block';
+import { makePollLive, type PollLive } from './place.svelte';
 import { NotLoaded, fetchQuietly, waitAfter } from '$lib/flow/load';
 
 // ---------------------------------------------------------------------------
@@ -13,21 +14,31 @@ export interface PollPlace {
 	html: string;
 	channelId?: string;
 	messageId?: string;
+	clientMessageId?: string;
 	authorId?: string;
 	canVote?: boolean;
-	reactions?: Record<string, string[]>;
 }
 
 interface Shown {
 	pre: HTMLElement;
 	host: HTMLElement;
 	source: string;
+	live: PollLive;
 	stop: () => void;
 }
 
 const MARKS = 'pre.language-poll, pre[data-reader-language="poll"]';
 
 export const holdsPoll = (html: string): boolean => html.includes('language-poll') || html.includes('data-reader-language="poll"') || hasPoll(html);
+
+const liveOf = (place: PollPlace, first: boolean): PollLive => ({
+	channelId: place.channelId ?? '',
+	messageId: place.messageId ?? '',
+	clientMessageId: place.clientMessageId ?? '',
+	authorId: place.authorId ?? '',
+	canVote: Boolean(place.canVote),
+	first
+});
 
 export function pollCards(node: HTMLElement, place: PollPlace) {
 	let shown: Shown[] = [];
@@ -40,13 +51,22 @@ export function pollCards(node: HTMLElement, place: PollPlace) {
 		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest(`.poll-place, ${CLOSED}`));
 		const lost = shown.filter((one) => !found.includes(one.pre) || one.pre.textContent !== one.source);
 		const staying = shown.filter((one) => !lost.includes(one));
+		let firstTaken = false;
 		shown = found.map((pre) => {
+			const quoted = Boolean(pre.closest('blockquote'));
+			const proper = Boolean(readPoll(pre.textContent ?? ''));
+			const first = proper && !quoted && !firstTaken;
+			if (first) firstTaken = true;
 			const same = staying.find((one) => one.pre === pre);
-			if (same) return same;
+			if (same) {
+				Object.assign(same.live, liveOf(current, first));
+				return same;
+			}
 			const at = lost.findIndex((one) => one.source === pre.textContent);
-			if (at < 0) return show(pre, current);
+			if (at < 0) return show(pre, current, first);
 			const [moved] = lost.splice(at, 1);
 			moved.pre = pre;
+			Object.assign(moved.live, liveOf(current, first));
 			pre.style.display = 'none';
 			pre.after(moved.host);
 			return moved;
@@ -61,10 +81,6 @@ export function pollCards(node: HTMLElement, place: PollPlace) {
 	return {
 		update(next: PollPlace) {
 			current = next;
-			if (next.html === html) {
-				if (shown.length) queueMicrotask(look);
-				return;
-			}
 			html = next.html;
 			if (shown.length || holdsPoll(html)) queueMicrotask(look);
 		},
@@ -88,17 +104,18 @@ function getCard(): ReturnType<typeof fetchCard> {
 	}));
 }
 
-function show(pre: HTMLElement, place: PollPlace): Shown {
+function show(pre: HTMLElement, place: PollPlace, first: boolean): Shown {
 	const source = pre.textContent ?? '';
 	const poll = readPoll(source);
 	const host = document.createElement('div');
 	host.className = 'poll-place';
 	pre.style.display = 'none';
 	pre.after(host);
+	const live = makePollLive(liveOf(place, first));
 	if (!poll) {
 		pre.style.display = '';
 		host.remove();
-		return { pre, host, source, stop() {} };
+		return { pre, host, source, live, stop() {} };
 	}
 	const quoted = Boolean(pre.closest('blockquote'));
 	host.append(sketch(poll.question, poll.answers));
@@ -129,14 +146,7 @@ function show(pre: HTMLElement, place: PollPlace): Shown {
 		try {
 			const app = mount(PollCard, {
 				target: box,
-				props: {
-					source,
-					channelId: place.channelId ?? '',
-					messageId: place.messageId ?? '',
-					authorId: place.authorId ?? '',
-					canVote: Boolean(place.canVote) && !quoted && Boolean(place.messageId),
-					quoted
-				}
+				props: { source, live, quoted }
 			});
 			host.replaceChildren(box);
 			off = () => void unmount(app);
@@ -149,7 +159,7 @@ function show(pre: HTMLElement, place: PollPlace): Shown {
 	const watch = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && void play(), { rootMargin: '240px 0px' });
 	watch.observe(host);
 	const one: Shown = {
-		pre, host, source,
+		pre, host, source, live,
 		stop() {
 			stopped = true;
 			forget();

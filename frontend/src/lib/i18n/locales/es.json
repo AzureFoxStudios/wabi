@@ -13985,6 +13985,10 @@
     "tie": "Terminada · empate",
     "reload": "Vuelve a cargar la página para ver esta encuesta",
     "not_loaded": "El formulario de la encuesta no se cargó",
-    "preview": "Encuesta: {question}"
+    "preview": "Encuesta: {question}",
+    "ends_kept": "Como está: {when}",
+    "pick_one": "Se puede elegir una respuesta.",
+    "pick_several": "Se pueden elegir varias respuestas.",
+    "live_no": "Esta sala no guarda los mensajes, así que no puede tener una encuesta."
   }
 }

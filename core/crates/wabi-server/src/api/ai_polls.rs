@@ -14,6 +14,11 @@ struct Poll {
     question: String,
     answers: Vec<String>,
     one: bool,
+    ends: Option<String>,
+}
+
+fn utf16(text: &str) -> usize {
+    text.encode_utf16().count()
 }
 
 fn vote_index(id: &str) -> Option<usize> {
@@ -29,19 +34,15 @@ fn vote_index(id: &str) -> Option<usize> {
     None
 }
 
-fn read_poll(text: &str) -> Option<Poll> {
-    let start = text.find("```poll").or_else(|| text.find("~~~poll"))?;
-    let after = &text[start..];
-    let body = after.split_once('\n')?.1;
-    let end = body.find("\n```").or_else(|| body.find("\n~~~"))?;
-    let source = &body[..end];
+fn read_source(source: &str) -> Option<Poll> {
     let mut question = String::new();
     let mut answers = Vec::new();
-    let mut one = true;
+    let mut one: Option<bool> = None;
+    let mut ends = None;
     for line in source.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if let Some(answer) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
             let answer = answer.trim();
-            if answer.is_empty() || answer.len() > 80 {
+            if answer.is_empty() || utf16(answer) > 80 {
                 return None;
             }
             answers.push(answer.to_string());
@@ -49,18 +50,29 @@ fn read_poll(text: &str) -> Option<Poll> {
         }
         let lower = line.to_ascii_lowercase();
         if lower == "one answer" || lower == "one" {
-            one = true;
+            if one == Some(false) {
+                return None;
+            }
+            one = Some(true);
             continue;
         }
         if lower == "several answers" || lower == "several" || lower == "many" {
-            one = false;
+            if one == Some(true) {
+                return None;
+            }
+            one = Some(false);
             continue;
         }
-        if lower.starts_with("ends:") {
+        if let Some(when) = lower.strip_prefix("ends:") {
+            let when = when.trim();
+            if when.is_empty() {
+                return None;
+            }
+            ends = Some(when.to_string());
             continue;
         }
         if question.is_empty() && answers.is_empty() {
-            if line.len() > 200 {
+            if utf16(line) > 200 {
                 return None;
             }
             question = line.to_string();
@@ -71,7 +83,24 @@ fn read_poll(text: &str) -> Option<Poll> {
     if question.is_empty() || answers.len() < 2 || answers.len() > 10 {
         return None;
     }
-    Some(Poll { question, answers, one })
+    Some(Poll { question, answers, one: one.unwrap_or(true), ends })
+}
+
+fn fence_body(text: &str) -> Option<&str> {
+    let start = text.find("```poll").or_else(|| text.find("~~~poll"))?;
+    // A quoted poll is not a poll to vote in.
+    let line_start = text[..start].rfind('\n').map(|at| at + 1).unwrap_or(0);
+    if text[line_start..start].contains('>') {
+        return None;
+    }
+    let after = &text[start..];
+    let body = after.split_once('\n')?.1;
+    let end = body.find("\n```").or_else(|| body.find("\n~~~"))?;
+    Some(&body[..end])
+}
+
+fn read_poll(text: &str) -> Option<Poll> {
+    read_source(fence_body(text)?)
 }
 
 /// Adds `poll` to each readable poll in a `read_chat` answer.
@@ -124,14 +153,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_proper_poll_is_read_and_a_short_one_is_not() {
-        let text = "```poll\nWhen do we play?\n- Friday\n- Saturday\none answer\n```";
-        let poll = read_poll(text).unwrap();
-        assert_eq!(poll.question, "When do we play?");
-        assert_eq!(poll.answers, ["Friday", "Saturday"]);
-        assert!(poll.one);
-        assert!(read_poll("```poll\nOnly\n- A\n```").is_none());
+    fn the_shared_examples_read_the_same_as_the_page() {
+        let raw = include_str!("../../../../../../frontend/src/lib/polls/read-examples.json");
+        let examples: Vec<Value> = serde_json::from_str(raw).expect("examples");
+        for example in examples {
+            let text = example["text"].as_str().unwrap();
+            let got = read_poll(text);
+            if example["poll"].is_null() {
+                assert!(got.is_none(), "{}", example["name"]);
+                continue;
+            }
+            let poll = got.unwrap_or_else(|| panic!("{}", example["name"]));
+            assert_eq!(poll.question, example["poll"]["question"].as_str().unwrap(), "{}", example["name"]);
+            let answers: Vec<_> = example["poll"]["answers"].as_array().unwrap().iter().map(|one| one.as_str().unwrap()).collect();
+            assert_eq!(poll.answers, answers, "{}", example["name"]);
+            assert_eq!(poll.one, example["poll"]["one"].as_bool().unwrap(), "{}", example["name"]);
+        }
         assert_eq!(vote_index("0031-FE0F-20E3"), Some(0));
         assert_eq!(vote_index("1F51F"), Some(9));
+        assert!(utf16("ไปกิน") < "ไปกิน".len());
     }
 }

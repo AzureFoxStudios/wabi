@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readPoll } from './block';
-import { countVotes, isPollVote, myVotes, voteId, voteIndex } from './count';
+import { countVotes, countVoter, isPollVote, myVotes, voteChange, voteId, voteIndex } from './count';
 
 const poll = readPoll('When?\n- Friday\n- Saturday\n- Sunday\none answer')!;
 const many = readPoll('Pick\n- A\n- B\n- C\nseveral answers')!;
@@ -48,5 +48,17 @@ describe('counting votes', () => {
 			'0032-FE0F-20E3': ['user-2']
 		});
 		expect(tally.leaders).toEqual([0, 1]);
+	});
+
+	test('votes stay while the list of members is still coming', () => {
+		expect(countVoter(false, false, false)).toBe(true);
+		expect(countVoter(true, false, false)).toBe(false);
+		expect(countVoter(true, true, false)).toBe(true);
+	});
+
+	test('changing a vote sends the new one first', () => {
+		expect(voteChange(poll, [0], 1)).toEqual({ add: '0032-FE0F-20E3', remove: ['0031-FE0F-20E3'] });
+		expect(voteChange(poll, [0], 0)).toEqual({ add: null, remove: ['0031-FE0F-20E3'] });
+		expect(voteChange(many, [0], 1)).toEqual({ add: '0032-FE0F-20E3', remove: [] });
 	});
 });

@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import { sendMessage } from '$lib/socket';
+	import { channelMessages, sendMessage } from '$lib/socket';
 	import { editMessage } from '$lib/messageEdits';
-	import { asBlock, ANSWER_MAX, QUESTION_MAX, endedNow, endsAt, readPoll, type Poll, type PollEnds } from './block';
+	import { asBlock, ANSWER_MAX, QUESTION_MAX, endedNow, endsAt, pollIn, readPoll, replacePoll, type Poll, type PollEnds } from './block';
 	import { pollDrafts, type PollDraft } from './drafts';
+
+	type EndsChoice = PollEnds | 'kept';
 
 	let {
 		channelId,
@@ -14,6 +17,7 @@
 		messageId = '',
 		locked = false,
 		replyTo = '',
+		question: asked = '',
 		onclose
 	}: {
 		channelId: string;
@@ -21,16 +25,17 @@
 		messageId?: string;
 		locked?: boolean;
 		replyTo?: string;
+		question?: string;
 		onclose: () => void;
 	} = $props();
 
 	const editing = Boolean(messageId);
 	const slot = untrack(() => (editing ? null : pollDrafts.open(channelId, () => true, 'form')));
 	const kept = slot?.initial;
-	let question = $state(untrack(() => poll?.question ?? kept?.question ?? ''));
+	let question = $state(untrack(() => poll?.question ?? asked ?? kept?.question ?? ''));
 	let answers = $state(untrack(() => (poll ? [...poll.answers] : kept?.answers?.length ? [...kept.answers] : ['', ''])));
 	let one = $state(untrack(() => (poll ? poll.one : kept?.one !== false)));
-	let ends = $state<PollEnds>(untrack(() => kept?.ends ?? 'never'));
+	let ends = $state<EndsChoice>(untrack(() => (editing && poll?.ends ? 'kept' : kept?.ends ?? 'never')));
 	let busy = $state(false);
 	let error = $state('');
 	let formEl: HTMLFormElement | null = null;
@@ -39,8 +44,9 @@
 		return { destroy() { if (formEl === node) formEl = null; } };
 	};
 	const fieldAt = (index: number) => formEl?.querySelectorAll<HTMLInputElement>('input.w-field')[index + 1];
+	const keptWhen = $derived(poll?.ends ? new Date(poll.ends).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
-	const snapshot = (): PollDraft => ({ question, answers: [...answers], one, ends });
+	const snapshot = (): PollDraft => ({ question, answers: [...answers], one, ends: ends === 'kept' ? 'never' : ends });
 	$effect(() => {
 		if (!slot) return;
 		slot.hold(snapshot);
@@ -69,10 +75,21 @@
 		fieldAt(index + 1)?.focus();
 	}
 
+	function endValue(): string | null {
+		if (ends === 'kept') return poll?.ends ?? null;
+		if (ends === 'never') return null;
+		return endsAt(ends);
+	}
+
 	function ready(): Poll | null {
 		const filled = answers.map((answer) => answer.trim()).filter(Boolean);
-		const end = ends === 'never' ? (editing && poll?.ends ? poll.ends : null) : endsAt(ends);
+		const end = endValue();
 		return readPoll([question.trim(), ...filled.map((answer) => `- ${answer}`), one ? 'one answer' : 'several answers', end ? `ends: ${end}` : ''].filter(Boolean).join('\n'));
+	}
+
+	function liveText(): string {
+		const rows = get(channelMessages)[channelId] ?? [];
+		return rows.find((message) => message.id === messageId)?.text ?? '';
 	}
 
 	async function send(): Promise<void> {
@@ -85,8 +102,10 @@
 		error = '';
 		try {
 			if (editing && messageId) {
-				const keptPoll = locked && poll ? { ...nextPoll, answers: poll.answers, one: poll.one } : nextPoll;
-				if (!(await editMessage(channelId, messageId, asBlock(keptPoll)))) return;
+				const text = liveText();
+				const current = pollIn(text) ?? poll;
+				const keptPoll = locked && current ? { ...nextPoll, answers: current.answers, one: current.one } : nextPoll;
+				if (!(await editMessage(channelId, messageId, replacePoll(text, keptPoll)))) return;
 			} else {
 				const sent = await sendMessage(channelId, asBlock(nextPoll), 'text', replyTo ? { replyTo } : {});
 				if (!sent.ok) return;
@@ -100,10 +119,13 @@
 	}
 
 	async function endNow(): Promise<void> {
-		if (!poll || !messageId) return;
+		if (!messageId) return;
 		busy = true;
 		try {
-			if (await editMessage(channelId, messageId, asBlock(endedNow(poll)))) {
+			const text = liveText();
+			const current = pollIn(text) ?? poll;
+			if (!current) return;
+			if (await editMessage(channelId, messageId, replacePoll(text, endedNow(current)))) {
 				slot?.release();
 				onclose();
 			}
@@ -149,7 +171,8 @@
 		/>
 
 		<label class="poll-form__label" for="poll-ends">{$_('poll.ends')}</label>
-		<select id="poll-ends" class="w-select" value={ends} onchange={(event) => (ends = event.currentTarget.value as PollEnds)}>
+		<select id="poll-ends" class="w-select" value={ends} onchange={(event) => (ends = event.currentTarget.value as EndsChoice)}>
+			{#if editing && poll?.ends}<option value="kept">{$_('poll.ends_kept', { values: { when: keptWhen } })}</option>{/if}
 			<option value="never">{$_('poll.ends_never')}</option>
 			<option value="hour">{$_('poll.ends_hour')}</option>
 			<option value="tomorrow">{$_('poll.ends_tomorrow_choice')}</option>
@@ -161,7 +184,7 @@
 		{#if error}<p class="poll-form__error" role="alert">{error}</p>{/if}
 
 		<div class="poll-form__acts">
-			{#if editing && poll && !poll.ends}
+			{#if editing && poll && !(poll.ends && Date.parse(poll.ends) <= Date.now())}
 				<button type="button" class="w-btn" disabled={busy} onclick={() => void endNow()}>{$_('poll.end_now')}</button>
 			{/if}
 			<button type="button" class="w-btn" onclick={close}>{$_('common.cancel')}</button>

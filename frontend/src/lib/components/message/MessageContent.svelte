@@ -129,7 +129,7 @@
 	// A flow map can be sent on from the map itself: the same rule as Forward.
 	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
 	$: pollVote = canReactToMessages($currentUser, channels.find((channel) => channel.id === currentChannel));
-	$: pollPlace = { html: '', channelId: currentChannel, messageId: message.id, authorId: message.userId, canVote: pollVote };
+	$: pollPlace = { html: '', channelId: currentChannel, messageId: message.id, clientMessageId: message.clientMessageId ?? '', authorId: message.userId, canVote: pollVote };
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	// A covered one waits behind its own plate: the gate would print its address.

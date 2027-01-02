@@ -161,6 +161,46 @@ export function pollIn(text: string): Poll | null {
 /** True when this message is a poll people can vote in. */
 export const isPollMessage = (text: string | null | undefined): boolean => Boolean(text && pollIn(text));
 
+/** The first proper poll that is not inside a quote, with where it stands. */
+export function firstPollSpot(text: string): PollSpot | null {
+	for (const spot of pollSpots(text)) {
+		if (spot.lead.includes('>')) continue;
+		if (readPoll(spot.source)) return spot;
+	}
+	return null;
+}
+
+/** The message is only a poll, with no other words around it. */
+export const pollAlone = (text: string): boolean => Boolean(pollIn(text) && !outsidePolls(text).trim());
+
+/** Puts a poll in place of the first proper one, and keeps the words around it. */
+export function replacePoll(text: string, poll: Poll): string {
+	const spot = firstPollSpot(text);
+	if (!spot) return asBlock(poll);
+	const block = asBlock(poll);
+	const lead = spot.lead.replace(/[^>\s]/g, ' ');
+	return text.slice(0, spot.from) + block.replace(/\n/g, `\n${lead}`) + text.slice(spot.to);
+}
+
+/** `/poll` or `/poll Where do we eat?` */
+export function readPollCommand(typed: string): { question: string } | null {
+	const match = typed.trim().match(/^\/poll(?:\s+([\s\S]*))?$/i);
+	return match ? { question: (match[1] ?? '').trim().slice(0, QUESTION_MAX) } : null;
+}
+
+export const storedMessageId = (id: string | null | undefined): boolean => Boolean(id && !String(id).startsWith('optimistic:'));
+
+const TICK_MAX = 2_147_483_647;
+
+/** How long until the end, or until midnight, whichever comes first. */
+export function nextPollTick(ends: string | null, now = Date.now()): number {
+	const midnight = new Date(now);
+	midnight.setHours(24, 0, 0, 0);
+	const untilMidnight = midnight.getTime() - now;
+	const untilEnd = ends ? Date.parse(ends) - now : untilMidnight;
+	return Math.min(TICK_MAX, Math.max(50, Math.min(untilMidnight, untilEnd > 0 ? untilEnd : untilMidnight)));
+}
+
 /** For previews of one line: the question in place of the block. */
 export const pollsAsWords = (text: string, say: (question: string) => string = (question) => `Poll: ${question}`): string =>
 	instead(text, pollSpots(text), ({ source, lead }) => {

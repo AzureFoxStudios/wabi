@@ -1,56 +1,65 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { currentUser } from '$lib/presenceIdentity';
+	import { serverMembers } from '$lib/presenceIdentity';
 	import { userLookup, getUserByIdentityId } from '$lib/userLookupStore';
 	import { channelMessages } from '$lib/socket';
 	import { addReaction, removeReaction } from '$lib/messageReactions';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
-	import { readPoll, hasEnded } from './block';
-	import { countVotes, myVotes, voteId } from './count';
+	import { readPoll, hasEnded, nextPollTick, storedMessageId } from './block';
+	import { countVotes, countVoter, myVotes, voteChange } from './count';
 	import { openPollMaker } from './make';
+	import type { PollLive } from './place.svelte';
 
 	let {
 		source,
-		channelId = '',
-		messageId = '',
-		authorId = '',
-		canVote = false,
+		live,
 		quoted = false
 	}: {
 		source: string;
-		channelId?: string;
-		messageId?: string;
-		authorId?: string;
-		canVote?: boolean;
+		live: PollLive;
 		quoted?: boolean;
 	} = $props();
 
 	const poll = $derived(readPoll(source));
-	const live = $derived(($channelMessages[channelId] ?? []).find((message) => message.id === messageId));
-	const reactions = $derived(live?.reactions);
+	const rows = $derived($channelMessages[live.channelId] ?? []);
+	const row = $derived(rows.find((message) => message.id === live.messageId || message.clientMessageId === live.clientMessageId || message.id === live.clientMessageId || message.clientMessageId === live.messageId));
+	const messageId = $derived(row?.id ?? live.messageId);
+	const ready = $derived(storedMessageId(messageId));
+	const reactions = $derived(row?.reactions);
 	const lookup = $derived($userLookup);
 	const me = $derived($currentUser);
-	const lookupReady = $derived(lookup.byDbId.size > 0);
+	const membersReady = $derived($serverMembers.length > 0);
 	const here = (id: string) =>
-		!lookupReady ||
-		Boolean(getUserByIdentityId(id, lookup) || (me && (id === me.id || id === `user-${me.dbUserId}`)));
+		countVoter(membersReady, Boolean(getUserByIdentityId(id, lookup)), Boolean(me && (id === me.id || id === `user-${me.dbUserId}`)));
 	const tally = $derived(poll ? countVotes(poll, reactions, here) : null);
-	const mine = $derived(tally ? myVotes(tally, me?.id ?? (me?.dbUserId != null ? `user-${me.dbUserId}` : null)) : []);
-	const ended = $derived(poll ? hasEnded(poll) : false);
+	const counted = $derived(tally ? myVotes(tally, me?.id ?? (me?.dbUserId != null ? `user-${me.dbUserId}` : null)) : []);
+	let pending = $state<number[] | null>(null);
+	const mine = $derived(pending ?? counted);
+	let now = $state(Date.now());
+	$effect(() => {
+		void poll?.ends;
+		const wait = nextPollTick(poll?.ends ?? null, Date.now());
+		const timer = setTimeout(() => (now = Date.now()), wait);
+		return () => clearTimeout(timer);
+	});
+	const ended = $derived(poll ? hasEnded(poll, now) : false);
 	let revealed = $state(false);
-	const showBars = $derived(Boolean(revealed || mine.length || ended || quoted));
+	const voting = $derived(Boolean(live.canVote && live.first && ready && !ended && !quoted));
+	const showBars = $derived(Boolean(!quoted && live.first && (revealed || mine.length || ended)));
 	const calm = prefersReducedMotion() || (typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduce');
-	const own = $derived(Boolean(me && (authorId === me.id || authorId === `user-${me.dbUserId}` || live?.userId === me.id)));
+	const own = $derived(Boolean(me && (live.authorId === me.id || live.authorId === `user-${me.dbUserId}` || row?.userId === me.id)));
 	let namesFor = $state<number | null>(null);
+	const groupHint = $derived(poll ? (poll.one ? $_('poll.pick_one') : $_('poll.pick_several')) : '');
 
 	function whenEnds(iso: string): string {
 		const at = new Date(iso);
-		const now = new Date();
-		const sameDay = at.toDateString() === now.toDateString();
-		const tomorrow = new Date(now);
-		tomorrow.setDate(now.getDate() + 1);
+		const today = new Date(now);
+		const sameDay = at.toDateString() === today.toDateString();
+		const tomorrow = new Date(today);
+		tomorrow.setDate(today.getDate() + 1);
 		const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 		if (sameDay) return $_('poll.ends_today', { values: { time } });
 		if (at.toDateString() === tomorrow.toDateString()) return $_('poll.ends_tomorrow', { values: { time } });
@@ -58,16 +67,17 @@
 	}
 
 	async function vote(index: number): Promise<void> {
-		if (!poll || !canVote || ended || quoted || !channelId || !messageId) return;
-		const id = voteId(index);
-		if (mine.includes(index)) {
-			await removeReaction(channelId, messageId, id);
-			return;
+		if (!poll || !voting || !live.channelId || !ready) return;
+		const change = voteChange(poll, mine, index);
+		pending = change.add
+			? (poll.one ? [index] : [...mine.filter((one) => one !== index), index])
+			: mine.filter((one) => one !== index);
+		try {
+			if (change.add) await addReaction(live.channelId, messageId, change.add);
+			for (const id of change.remove) await removeReaction(live.channelId, messageId, id);
+		} finally {
+			pending = null;
 		}
-		if (poll.one) {
-			for (const other of mine) await removeReaction(channelId, messageId, voteId(other));
-		}
-		await addReaction(channelId, messageId, id);
 	}
 
 	function names(index: number): string {
@@ -78,8 +88,8 @@
 	}
 
 	function edit(): void {
-		if (!poll || !channelId || !messageId) return;
-		void openPollMaker({ channelId, poll, messageId, locked: Boolean(tally && tally.total > 0) });
+		if (!poll || !live.channelId || !ready) return;
+		void openPollMaker({ channelId: live.channelId, poll, messageId, locked: Boolean(tally && tally.total > 0) });
 	}
 </script>
 
@@ -87,20 +97,20 @@
 	<article class="poll" class:ended class:calm aria-label={poll.question}>
 		<h3 class="poll__question">{poll.question}</h3>
 		<p class="poll__seen">{$_('poll.who_sees')}</p>
-		<div class="poll__answers" role={poll.one ? 'radiogroup' : 'group'} aria-label={poll.question}>
+		<p class="poll__hint" id="poll-hint-{messageId}">{groupHint}</p>
+		<div class="poll__answers" role="group" aria-label={poll.question} aria-describedby="poll-hint-{messageId}">
 			{#each poll.answers as answer, index (index)}
 				{@const count = tally.counts[index]}
 				{@const share = tally.total ? Math.round((count / Math.max(tally.total, 1)) * 100) : 0}
 				{@const picked = mine.includes(index)}
 				{@const lead = ended && tally.leaders.includes(index)}
 				<div class="poll__row" class:lead class:picked>
-					{#if canVote && !ended && !quoted}
+					{#if voting}
 						<button
 							type="button"
 							class="poll__choice w-btn"
 							class:picked
-							role={poll.one ? 'radio' : 'checkbox'}
-							aria-checked={picked}
+							aria-pressed={picked}
 							onclick={() => void vote(index)}
 						>
 							<span class="poll__mark" aria-hidden="true">{index + 1}</span>
@@ -134,22 +144,24 @@
 				</div>
 			{/each}
 		</div>
-		<p class="poll__foot">
-			{#if !showBars}
-				<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (revealed = true)}>{$_('poll.show_results')}</button>
-			{:else}
-				<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
-			{/if}
-			{#if ended}
-				<span class="poll__ended">{tally.leaders.length > 1 ? $_('poll.tie') : $_('poll.ended')}</span>
-			{:else if poll.ends}
-				<span>{whenEnds(poll.ends)}</span>
-			{/if}
-			{#if own && !ended && messageId}
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={edit}>{$_('poll.change')}</button>
-			{/if}
-		</p>
+		{#if !quoted && live.first}
+			<p class="poll__foot">
+				{#if !showBars}
+					<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (revealed = true)}>{$_('poll.show_results')}</button>
+				{:else}
+					<span>{tally.total === 1 ? $_('poll.voted_one') : $_('poll.voted_many', { values: { n: tally.total } })}</span>
+				{/if}
+				{#if ended}
+					<span class="poll__ended">{tally.leaders.length > 1 ? $_('poll.tie') : $_('poll.ended')}</span>
+				{:else if poll.ends}
+					<span>{whenEnds(poll.ends)}</span>
+				{/if}
+				{#if own && !ended && ready}
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={edit}>{$_('poll.change')}</button>
+				{/if}
+			</p>
+		{/if}
 	</article>
 {/if}
 
@@ -168,8 +180,8 @@
 		font: var(--w-t-title);
 		color: var(--w-text);
 	}
-	.poll__seen {
-		margin: 0.2rem 0 0.55rem;
+	.poll__seen, .poll__hint {
+		margin: 0.2rem 0 0.35rem;
 		color: var(--w-mute);
 		font-size: calc(12px * var(--w-fs));
 	}

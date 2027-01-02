@@ -62,3 +62,12 @@ export function myVotes(tally: VoteTally, me: string | null | undefined): number
 	const id = identity(me);
 	return tally.voters.flatMap((people, i) => (people.includes(id) || people.includes(me) ? [i] : []));
 }
+
+/** Leave somebody out only once the whole list of members is there. */
+export const countVoter = (membersReady: boolean, known: boolean, self: boolean): boolean => !membersReady || known || self;
+
+/** What to send, then what to take back, so a dropped line never leaves the vote gone. */
+export function voteChange(poll: Poll, mine: readonly number[], index: number): { add: string | null; remove: string[] } {
+	if (mine.includes(index)) return { add: null, remove: [voteId(index)] };
+	return { add: voteId(index), remove: poll.one ? mine.map(voteId) : [] };
+}

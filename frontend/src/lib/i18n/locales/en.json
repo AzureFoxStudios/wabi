@@ -13985,6 +13985,10 @@
     "tie": "Ended · a tie",
     "reload": "Reload the page to see this poll",
     "not_loaded": "The poll form did not load",
-    "preview": "Poll: {question}"
+    "preview": "Poll: {question}",
+    "ends_kept": "As it is: {when}",
+    "pick_one": "One answer can be chosen.",
+    "pick_several": "Several answers can be chosen.",
+    "live_no": "This room does not keep messages, so it cannot hold a poll."
   }
 }
