@@ -84,8 +84,9 @@ Nothing opens further than it was, except what the owner is told:
 | several ordinary roles open it | moderators, and the owner is asked to pick |
 | only roles with power over others | moderators; only administrators: admins |
 | the role everybody gets on coming in opens it | members, once the owner names that role |
-| age-restricted | moderators, and it is named |
-| one role is shut out of an open channel | members, and it is named: a blueprint cannot shut somebody out |
+| age-restricted, or a spoiler channel (when the template says so) | moderators, and it is named |
+| a role is shut out of a channel others can open | the others, and it is named: a blueprint cannot shut somebody out. Rules for single people are not in the plan |
+| rules that cannot be read | the whole template is refused |
 | text channel that its people only read | announcement room |
 | stage, media channel | voice room, forum |
 

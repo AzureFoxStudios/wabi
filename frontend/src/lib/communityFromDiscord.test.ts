@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, readTemplate, templateCode } from './communityFromDiscord';
+import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, readTemplate, sameTemplate, templateCode } from './communityFromDiscord';
 import en from './i18n/locales/en.json';
 
 const VIEW = 1 << 10, SEND = 1 << 11, CONNECT = 1 << 20, ALL = VIEW | SEND | CONNECT;
@@ -40,7 +40,7 @@ describe('the link of a template', () => {
 		expect(await missed(askTemplate('abc', (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch))).toBe('no_answer');
 		const words = en.community_setup as Record<string, string>;
 		for (const code of ['invite', 'no_link', 'not_found', 'busy', 'no_answer', 'strange']) expect(words[`discord_${code}`]).toBeTruthy();
-		for (const code of ['several_roles', 'shut_out', 'adults', 'power', 'some_wrote', 'now_writable', 'renamed', 'skipped']) expect(words[`discord_look_${code}`]).toContain('{names}');
+		for (const code of ['several_roles', 'shut_out', 'adults', 'power', 'some_wrote', 'now_writable', 'shortened', 'renamed', 'skipped']) expect(words[`discord_look_${code}`]).toContain('{names}');
 	});
 });
 
@@ -132,11 +132,53 @@ describe('from a template to a plan', () => {
 		const before = move(channels, [crew, captain]).blueprint, next = move(channels, [crew, captain], { everybody: '1' }).blueprint;
 		const now = { ...before, newMembersWait: true, rooms: before.rooms.filter((room) => room.name !== 'old').map((room) =>
 			room.name === 'hall' ? { ...room, name: 'Great hall' } : room.name === 'bridge' ? { ...room, access: { who: 'role' as const, role: 'r1' } } : { ...room, access: { who: 'admins' as const } }) };
-		const kept = keepChanges(before, now, next);
+		const kept = keepChanges(before, now, next, 'r1');
 		expect(kept.newMembersWait).toBe(true);
-		// The hall follows the answer; the bridge cannot stay with a role that is gone; the deck stays as chosen.
-		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['Great hall', { who: 'members' }], ['bridge', { who: 'role', role: 'r2' }], ['deck', { who: 'admins' }]]);
+		// The hall follows the answer; the bridge was given to the role that means everybody now; the deck stays as chosen.
+		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['Great hall', { who: 'members' }], ['bridge', { who: 'members' }], ['deck', { who: 'admins' }]]);
 		expect(keepChanges(before, before, next)).toEqual(next);
+	});
+	test('a room closed by hand stays closed when its role would have stayed behind', () => {
+		const channels = [channel(1, 0, 'hall')], blue = role(2, 'Blue');
+		const before = move(channels, [blue]).blueprint, next = move(channels, [blue], { idle: false }).blueprint;
+		expect(next.roles).toEqual([]);
+		const kept = keepChanges(before, { ...before, rooms: [{ ...before.rooms[0], access: { who: 'role', role: 'r1' } }] }, next);
+		expect(kept.rooms[0].access).toEqual({ who: 'role', role: 'r1' });
+		expect(kept.roles.map((one) => [one.name, one.hidden])).toEqual([['Blue', true]]);
+	});
+
+	test('who was shut out is told, also somebody with power, and not when another role let them in', () => {
+		const shut = (channels: unknown[], options = {}) => move(channels, [crew, captain, mod, admin], options).look.find(({ code }) => code === 'shut_out')?.names;
+		expect(shut([channel(1, 0, 'hall', null, [rule(3, 0, VIEW)])])).toEqual(['hall']);
+		expect(shut([channel(1, 0, 'hall', null, [rule(4, 0, VIEW)])])).toBeUndefined(); // an administrator sees everything
+		expect(shut([channel(1, 0, 'hall', null, [rule(1, 0, SEND)])])).toBeUndefined();
+		// Crew has the right itself; Captain takes it away from people who have both.
+		const shown = { ...readTemplate(answer([channel(1, 0, 'crew', null, [rule(2, 0, VIEW)])], [role(1, 'Crew', VIEW), captain])) };
+		shown.everyone = { ...shown.everyone, rights: 0n };
+		expect(blueprintFromDiscord(shown).look).toEqual([{ code: 'shut_out', names: ['crew'] }]);
+		// Opened by name for Crew: that wins over what another role forbids.
+		expect(shut([channel(1, 0, 'crew', null, [...hidden(1), rule(2, 0, VIEW)])], { everybody: '1' })).toBeUndefined();
+	});
+
+	test('a door whose rules cannot be read refuses the template, it does not open', () => {
+		const broken = (rules: unknown) => why(() => readTemplate(answer([{ ...channel(1, 0, 'secret'), permission_overwrites: rules }])));
+		for (const rules of [null, undefined, 'none', {}, [null], [{ type: 0 }], [{ id: 0, allow_new: '0', deny_new: 'x' }], [{ id: 0, allow_new: '0' }]]) expect(broken(rules), JSON.stringify(rules)).toBe('strange');
+		expect(broken([{ id: 0, type: 0, allow: 0, deny: 1024 }])).toBe('');
+		// A rule about one person says nothing about a role that has the same number.
+		expect(move([channel(1, 0, 'hall', null, [{ ...rule(0, 0, VIEW), type: 1 }])]).blueprint.rooms[0].access).toEqual({ who: 'members' });
+	});
+
+	test('a spoiler channel waits like an age-restricted one, and a long topic is cut with a word', () => {
+		const { blueprint, look } = move([channel(1, 0, 'endings', null, [], { flags: 1 << 21 }), channel(2, 15, 'ideas', null, [], { topic: 'x'.repeat(4096), flags: 1 << 4 })]);
+		expect(blueprint.rooms.map((room) => room.access?.who)).toEqual(['moderators', 'members']);
+		expect(blueprint.rooms[1].description?.length).toBe(500);
+		expect(look).toEqual([{ code: 'adults', names: ['endings'] }, { code: 'shortened', names: ['ideas'] }]);
+	});
+
+	test('the same server again is known as the same', () => {
+		const one = answer([channel(1, 0, 'a', null, hidden(1))], [crew]);
+		expect(sameTemplate(readTemplate(one), readTemplate(structuredClone(one)))).toBe(true);
+		expect(sameTemplate(readTemplate(one), readTemplate(answer([channel(1, 0, 'a')], [crew])))).toBe(false);
 	});
 
 	test('rights beyond 32 bits are read from the text, a server without its first role is refused', () => {

@@ -100,6 +100,36 @@ try {
 		await panel.locator('.row').nth(2).getByLabel('Room name').blur();
 		await panel.getByRole('button', { name: 'Leave out keys', exact: true }).click();
 		await panel.getByRole('button', { name: 'Check my changes', exact: true }).waitFor();
+		// The same link again is the same plan, with what was changed in it.
+		await again(() => button('Show me what it makes').click());
+		assert.equal(await opens('hello'), 'Members');
+		assert.equal(await panel.locator('.row').count(), 13);
+	});
+
+	await step('when the server cannot be asked, the plan stays on the screen and nothing can be built', async () => {
+		const everybody = panel.getByLabel('Did everybody get the same role when they came in?');
+		await page.route('**/community-roles', (route) => route.fulfill({ status: 500, json: {} }));
+		await everybody.selectOption('Member');
+		await panel.getByRole('alert').waitFor();
+		assert.equal(await everybody.locator('option:checked').textContent(), 'No', 'the answer that changed nothing is not shown');
+		assert.equal(await panel.locator('.row').count(), 13);
+		await page.unroute('**/community-roles');
+		await page.route('**/community-setup/preview', (route) => route.fulfill({ status: 500, json: {} }));
+		await panel.getByLabel(/^Take along/).uncheck();
+		await panel.getByRole('button', { name: 'Check my changes', exact: true }).waitFor();
+		assert.equal(await panel.locator('.row').count(), 13);
+		assert.equal(await panel.getByRole('button', { name: /^Make these/ }).count(), 0);
+		await page.unroute('**/community-setup/preview');
+		await again(() => panel.getByLabel(/^Take along/).check());
+	});
+
+	await step('another plan asks before it takes the place of a changed one', async () => {
+		await button('Use an AI or a file').click();
+		await panel.locator('textarea.code').fill(JSON.stringify({ version: 1, name: 'Other', roles: [], rooms: [{ key: 'a', kind: 'text', name: 'a', access: { who: 'members' } }] }));
+		await button('Show me what it makes').click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Keep this plan', exact: true }).click();
+		assert.equal(await panel.locator('.row').count(), 13);
+		await button('Move in from Discord').click();
 	});
 
 	await step('the role everybody got: its rooms are for members, and the role is not needed', async () => {
@@ -108,7 +138,7 @@ try {
 		assert.equal(await opens('hello'), 'Members');
 		assert.equal(await panel.locator('.row').count(), 13);
 		assert.match(await opens('tools'), /Builder/);
-		assert.equal(asked.length, 1, 'Discord is not asked again');
+		assert.equal(asked.length, 2, 'a question answered does not ask Discord again');
 		await again(() => panel.getByLabel(/^Take along/).uncheck());
 		await picture('3-everybody');
 	});

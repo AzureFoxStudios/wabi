@@ -7,10 +7,10 @@
 	import { _ } from '$lib/i18n';
 	import { get } from 'svelte/store';
 	import { activeServerUrl } from '$lib/serverUrl';
-	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
+	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, listedRoleNames, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
 	import { blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
-	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
-	import { getAuthToken } from '$lib/authSession';
+	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, sameTemplate, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
+	import { confirmAction } from '$lib/confirm';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { retentionTitle } from '$lib/privacy/privacyState';
 	import Notice from '../ui/Notice.svelte';
@@ -36,6 +36,8 @@
 	let shown = $state.raw<SetupPreview | null>(null);
 	/** Changed since the server showed it: build waits for a new look. */
 	let stale = $state(false);
+	/** Changed by hand: another plan does not take its place without a question. */
+	let touched = $state(false);
 	let busy = $state('');
 	let failure = $state('');
 	let problems = $state.raw<SetupRemark[]>([]);
@@ -47,6 +49,8 @@
 	let moved = $state.raw<FromDiscord | null>(null);
 	let everybody = $state('');
 	let withIdle = $state(true);
+	/** The answers the plan on the screen was made with. */
+	let answered = { everybody: '', withIdle: true };
 	let note = $state('');
 
 	const hasUnfinished = $derived(!!waiting && !waiting.working && (!!waiting.running || waiting.closedRooms > 0));
@@ -75,32 +79,47 @@
 		blueprint = { ...plan, roles: plan.roles ?? [] };
 		stale = false;
 	});
-	function lookAtForm() { moved = null; void look(blueprintFromForm($state.snapshot(form) as CommunityForm)); }
+	/** Whether the plan on the screen may go. */
+	const mayReplace = async () => !blueprint || !touched || confirmAction({
+		title: $_('community_setup.replace'), body: $_('community_setup.replace_hint'), confirm: $_('community_setup.replace_yes'), cancel: $_('community_setup.replace_no')
+	});
+	/** Another plan in place of the one that is there, which stays when the server refuses. */
+	async function lookAnew(plan: Blueprint) {
+		if (busy || !(await mayReplace())) return;
+		await look(plan);
+		if (!failure) { moved = null; touched = false; }
+	}
+	const lookAtForm = () => lookAnew(blueprintFromForm($state.snapshot(form) as CommunityForm));
 	function lookAtText() {
 		let plan: unknown;
 		try { plan = readBlueprintText(text); } catch { failure = $_('community_setup.not_json'); problems = []; return; }
-		moved = null;
-		void look(plan as Blueprint);
+		void lookAnew(plan as Blueprint);
 	}
-	/** Names this server has: a second role called the same would be refused. */
-	async function roleNames(): Promise<string[]> {
-		const response = await fetch(`${server}/api/server-center/community-roles`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` }, credentials: 'include' });
-		const answer = response.ok ? await response.json() : null;
-		return Array.isArray(answer?.roles) ? answer.roles.map((role: { name?: unknown }) => String(role.name ?? '')) : [];
-	}
-	const lookAtDiscord = (fresh: boolean) => during('look', async () => {
+	/** `ask`: the button. Without it one of the two questions was answered, and Discord is not asked again. */
+	const lookAtDiscord = (ask: boolean) => during('look', async () => {
 		built = null;
-		if (fresh || !template) {
-			template = null; moved = null; shown = null; blueprint = null; everybody = '';
-			try { template = await askTemplate(link); } catch (cause) {
+		let from = template;
+		if (ask || !from) {
+			try { from = await askTemplate(link); } catch (cause) {
 				failure = $_(`community_setup.discord_${cause instanceof DiscordTemplateError ? cause.why : 'strange'}`);
 				return;
 			}
 		}
-		const next = blueprintFromDiscord(template, { everybody, idle: withIdle, taken: await roleNames() });
-		blueprint = moved && blueprint ? keepChanges(moved.blueprint, $state.snapshot(blueprint) as Blueprint, next.blueprint) : next.blueprint;
-		moved = next;
-		shown = null;
+		// The same template again: the plan goes on with what was changed in it.
+		const same = template !== null && moved !== null && sameTemplate(template, from);
+		if (!same && !(await mayReplace())) return;
+		let taken: string[];
+		try { taken = await listedRoleNames(server); } catch (cause) {
+			if (same) ({ everybody, withIdle } = answered);
+			throw cause;
+		}
+		if (!same) { everybody = ''; withIdle = true; touched = false; }
+		const next = blueprintFromDiscord(from, { everybody, idle: withIdle, taken });
+		blueprint = same && moved && blueprint ? keepChanges(moved.blueprint, $state.snapshot(blueprint) as Blueprint, next.blueprint, next.common) : next.blueprint;
+		template = from; moved = next; answered = { everybody, withIdle };
+		// Until the server has seen it, nothing can be built. Rooms on the screen stay there when it does not answer.
+		stale = true;
+		if (!same) shown = null;
 		shown = await previewSetup(server, $state.snapshot(blueprint) as Blueprint);
 		stale = false;
 	});
@@ -131,7 +150,7 @@
 			built = (await applySetup(server, $state.snapshot(blueprint) as Blueprint, shown.digest)).finished;
 			note = moved ? $_('community_setup.discord_note', { values: { address: server || location.origin } }) : '';
 			copied = false;
-			shown = null; blueprint = null; template = null; moved = null;
+			shown = null; blueprint = null; template = null; moved = null; touched = false;
 			onbuilt?.();
 		} finally { await refreshStatus(); }
 	});
@@ -141,7 +160,7 @@
 	function change(edit: (plan: Blueprint) => Blueprint) {
 		if (!blueprint) return;
 		blueprint = edit($state.snapshot(blueprint) as Blueprint);
-		stale = true;
+		stale = true; touched = true;
 	}
 	const rename = (key: string, name: string) => change((plan) => ({ ...plan, rooms: plan.rooms.map((room) => (room.key === key ? { ...room, name } : room)) }));
 	/** With everything that stands in it. */
