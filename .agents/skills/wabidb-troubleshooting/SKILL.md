@@ -181,7 +181,7 @@ curl -s https://wabi.chat/ | grep -o 'version":"[^"]*"' | cut -d'"' -f4
 ## Related Skills
 
 - `wabidb-client-offline` - Client-side WabiDB offline persistence layer
-- `wabidb-core-capabilities` - Server-side WabiDB engine reference
+- `wabidb-engine` - The database of the server
 - `wabi-deploy-debug` - Wabi production deployment and runtime debugging
 - `hermes-agent` - Hermes agent configuration and troubleshooting
 

@@ -1,11 +1,10 @@
-//! Ordered account/session denial state. New commands validate the whole
-//! bounded delta before encryption; replay applies the same transition rules.
+//! Which sign-ins no longer count. The whole of a change is checked before any row
+//! is written; the import goes by the same rules.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::handler::{DurableEvent, Projection},
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -157,7 +156,7 @@ fn current(state: &ProjectionState, changes: &Changes, key: &[u8]) -> Result<Opt
         return Ok(value.clone());
     }
     state
-        .get(INDEX, key)
+        .get(INDEX, key)?
         .map(|bytes| decode_value(key, &bytes))
         .transpose()
 }
@@ -168,7 +167,7 @@ fn put(changes: &mut Changes, value: Value) {
 fn plan(delta: &Delta, state: &ProjectionState, now: Option<u64>) -> Result<Changes> {
     let mut changes = Changes::new();
     let initialized = state
-        .get(INDEX, READY)
+        .get(INDEX, READY)?
         .map(|b| decode_value(READY, &b))
         .transpose()?
         .is_some();
@@ -287,15 +286,22 @@ pub(crate) fn validate_global_floor(state: &ProjectionState, epoch: u64) -> Resu
         state,
         None,
     )?;
-    let mut failure = None;
-    state.for_each(INDEX, |key, bytes| match decode_value(key, bytes) {
-        Ok(Value::User { floor, .. }) if floor >= epoch => {
-            failure = Some(bad("recovery floor must exceed every account floor"));
+    state.try_prefix_scan(INDEX, &[], |key, bytes| match decode_value(key, bytes)? {
+        Value::User { floor, .. } if floor >= epoch => {
+            Err(bad("recovery floor must exceed every account floor"))
         }
-        Err(error) => failure = Some(error),
-        _ => {}
-    });
-    failure.map_or(Ok(()), Err)
+        _ => Ok(()),
+    })
+}
+
+/// Let the next change in although the one that marked this list as ready is lost: without
+/// the mark every later change is refused (`import`).
+pub(crate) fn mark_as_ready(state: &ProjectionState) -> Result<()> {
+    if state.get(INDEX, READY)?.is_some() {
+        return Ok(());
+    }
+    let mark = serde_json::to_vec(&Value::Initialized).map_err(|_| bad("revocation mark encoding failed"))?;
+    state.insert(INDEX, READY, mark)
 }
 
 pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState, now: u64) -> Result<()> {
@@ -307,11 +313,10 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState, now: u
         return Err(bad("one revocation delta is required per command"));
     }
     let event = relevant[0];
-    if event.stream_id != STREAM || event.stream_kind != 6 || event.record_kind != RecordKind::Event
-    {
-        return Err(bad("invalid revocation stream or record kind"));
+    if event.stream_id != STREAM {
+        return Err(bad("invalid revocation stream"));
     }
-    let delta = decode(&event.plaintext)?;
+    let delta = decode(&event.payload)?;
     if events.len() != 1 {
         validate_credential_command(events, &delta, state)?;
     }
@@ -336,9 +341,9 @@ fn validate_new_password(
     state: &ProjectionState,
     first: bool,
 ) -> Result<()> {
-    let record = super::users::decode_record(&event.plaintext)?;
+    let record = super::users::decode_record(&event.payload)?;
     let current = state
-        .get("users", &super::users::encode_key(user_id as u64))
+        .get("users", &super::users::encode_key(user_id as u64))?
         .map(|bytes| super::users::decode_record(&bytes))
         .transpose()?
         .ok_or_else(|| bad("credential account no longer exists"))?;
@@ -366,8 +371,7 @@ fn validate_new_password(
 
 /// Only the Authority's two existing-format account transactions may join a
 /// denial delta. Arbitrary mixed writes, migrations and additional operations
-/// remain forbidden. The sequencer isolates these controls and validates all
-/// events before writing, then the dispatcher applies the whole commit.
+/// remain forbidden. All events are checked before anything is written.
 fn validate_credential_command(
     events: &[EventToWrite],
     delta: &Delta,
@@ -387,12 +391,8 @@ fn validate_credential_command(
             "credential command requires one account revocation floor",
         ));
     };
-    if *user_id <= 0
-        || events[..events.len() - 1]
-            .iter()
-            .any(|event| event.stream_kind != 6 || event.record_kind != RecordKind::Event)
-    {
-        return Err(bad("invalid credential stream or record kind"));
+    if *user_id <= 0 {
+        return Err(bad("invalid credential account"));
     }
     match events[0].event_type.as_str() {
         "user_updated" if events.len() == 2 => {
@@ -404,13 +404,13 @@ fn validate_credential_command(
         }
         "owner_claimed" if matches!(events.len(), 2 | 3) => {
             let owner_bytes = state
-                .get("server_meta", super::owner::OWNER_KEY)
+                .get("server_meta", super::owner::OWNER_KEY)?
                 .ok_or_else(|| bad("ownership transfer requires a current owner"))?;
             let previous: super::owner::OwnerRecord = serde_json::from_slice(&owner_bytes)
                 .map_err(|_| bad("invalid current owner state"))?;
-            let target: super::owner::OwnerRecord = serde_json::from_slice(&events[0].plaintext)
+            let target: super::owner::OwnerRecord = serde_json::from_slice(&events[0].payload)
                 .map_err(|_| bad("invalid ownership transfer"))?;
-            let payload: serde_json::Value = serde_json::from_slice(&events[0].plaintext)
+            let payload: serde_json::Value = serde_json::from_slice(&events[0].payload)
                 .map_err(|_| bad("invalid ownership transfer"))?;
             if events[0].stream_id != "server_meta"
                 || previous.owner_user_id != *user_id as u64
@@ -422,11 +422,11 @@ fn validate_credential_command(
             {
                 return Err(bad("ownership transfer must revoke the current owner"));
             }
-            let removes_owner = super::audit::AuditProjection::get_role(
+            let removes_owner = super::audit::AuditProjection::get_role_checked(
                 state,
                 "default-workspace",
                 previous.owner_user_id,
-            )
+            )?
             .as_deref()
                 == Some("Owner");
             if removes_owner != (events.len() == 3) {
@@ -436,7 +436,7 @@ fn validate_credential_command(
             }
             if removes_owner {
                 let role = &events[1];
-                let payload: serde_json::Value = serde_json::from_slice(&role.plaintext)
+                let payload: serde_json::Value = serde_json::from_slice(&role.payload)
                     .map_err(|_| bad("invalid transferred owner role removal"))?;
                 if role.event_type != "role_removed"
                     || role.stream_id != "rbac:default-workspace"
@@ -465,20 +465,19 @@ impl Projection for AuthRevocationsProjection {
     }
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         if event.stream_id != STREAM {
-            return Err(bad("invalid revocation replay stream"));
+            return Err(bad("not the stream of revocations"));
         }
         let changes = plan(&decode(&event.payload)?, state, None)?;
-        // Everything was validated before any index mutation, including replay.
+        // Everything was checked before any row changes.
         for (key, value) in changes {
             match value {
                 Some(value) => state.insert(
                     INDEX,
                     key,
                     serde_json::to_vec(&value).map_err(|_| bad("revocation encoding failed"))?,
-                    event.commit_seq,
-                ),
+                )?,
                 None => {
-                    state.remove(INDEX, &key);
+                    state.remove(INDEX, &key)?;
                 }
             }
         }
@@ -528,13 +527,11 @@ mod tests {
             status_message: None,
         }
     }
-    fn write(stream: &str, kind: &str, plaintext: Vec<u8>) -> EventToWrite {
+    fn write(stream: &str, kind: &str, payload: Vec<u8>) -> EventToWrite {
         EventToWrite {
             stream_id: stream.into(),
             event_type: kind.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext,
+            payload,
         }
     }
     fn test_copy(events: &[EventToWrite]) -> Vec<EventToWrite> {
@@ -543,9 +540,7 @@ mod tests {
             .map(|event| EventToWrite {
                 stream_id: event.stream_id.clone(),
                 event_type: event.event_type.clone(),
-                stream_kind: event.stream_kind,
-                record_kind: event.record_kind,
-                plaintext: event.plaintext.clone(),
+                payload: event.payload.clone(),
             })
             .collect()
     }
@@ -609,16 +604,14 @@ mod tests {
             "users",
             super::super::users::encode_key(8),
             super::super::users::encode_record(&user(8, "old-owner", "old-hash")),
-            1,
-        );
+        ).unwrap();
         state.insert(
             "server_meta",
             super::super::owner::OWNER_KEY.to_vec(),
             serde_json::json!({"owner_user_id":8})
                 .to_string()
                 .into_bytes(),
-            1,
-        );
+        ).unwrap();
         let password = password_command(8, "new-hash", 100);
         preflight(&password, &state, 10_000).unwrap();
         let transfer = owner_command(8, 9, 101);
@@ -631,25 +624,25 @@ mod tests {
         invalid[0].stream_id = "user:9".into();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut patch = super::super::users::decode_record(&invalid[0].plaintext).unwrap();
+        let mut patch = super::super::users::decode_record(&invalid[0].payload).unwrap();
         patch.username = "renamed-in-credential-command".into();
-        invalid[0].plaintext = super::super::users::encode_record(&patch);
+        invalid[0].payload = super::super::users::encode_record(&patch);
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
         invalid.reverse();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut delta = decode(&invalid[1].plaintext).unwrap();
+        let mut delta = decode(&invalid[1].payload).unwrap();
         delta.operations.push(Operation::Token {
             jti: "extra".into(),
             expires_at: 100,
         });
-        invalid[1].plaintext = serde_json::to_vec(&delta).unwrap();
+        invalid[1].payload = serde_json::to_vec(&delta).unwrap();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut delta = decode(&invalid[1].plaintext).unwrap();
+        let mut delta = decode(&invalid[1].payload).unwrap();
         delta.migration = true;
-        invalid[1].plaintext = serde_json::to_vec(&delta).unwrap();
+        invalid[1].payload = serde_json::to_vec(&delta).unwrap();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         assert!(preflight(&owner_command(9, 10, 100), &state, 10_000).is_err());
         assert!(preflight(&owner_command(8, 8, 100), &state, 10_000).is_err());
@@ -672,7 +665,7 @@ mod tests {
                     commit_seq: 3,
                     stream_id: STREAM.into(),
                     event_type: EVENT.into(),
-                    payload: password[1].plaintext.clone(),
+                    payload: password[1].payload.clone(),
                 },
                 &state,
             )
@@ -685,9 +678,7 @@ mod tests {
             &[EventToWrite {
                 stream_id: event.stream_id.clone(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: event.payload.clone(),
+                payload: event.payload.clone(),
             }],
             state,
             now,
@@ -733,9 +724,9 @@ mod tests {
             }],
         );
         AuthRevocationsProjection.apply(&next, &state).unwrap();
-        assert!(state.get(INDEX, &legacy_key(8)).is_none());
+        assert!(state.get(INDEX, &legacy_key(8)).unwrap().is_none());
         assert_eq!(
-            decode_value(b"user:8", &state.get(INDEX, b"user:8").unwrap()).unwrap(),
+            decode_value(b"user:8", &state.get(INDEX, b"user:8").unwrap().unwrap()).unwrap(),
             Value::User {
                 user_id: 8,
                 floor: 10,
@@ -770,7 +761,7 @@ mod tests {
         );
         assert!(preflight_event(&delta, &state, 10_000).is_err());
         assert!(AuthRevocationsProjection.apply(&delta, &state).is_err());
-        assert!(state.get(INDEX, &token_key("must-not-appear")).is_none());
+        assert!(state.get(INDEX, &token_key("must-not-appear")).unwrap().is_none());
     }
 
     #[test]
@@ -808,14 +799,14 @@ mod tests {
             }],
         );
         AuthRevocationsProjection.apply(&stale, &state).unwrap();
-        assert!(state.get(INDEX, &token_key("stolen")).is_some());
+        assert!(state.get(INDEX, &token_key("stolen")).unwrap().is_some());
         preflight_event(&early, &state, 13_600).unwrap();
         AuthRevocationsProjection.apply(&early, &state).unwrap();
-        assert!(state.get(INDEX, &token_key("stolen")).is_none());
+        assert!(state.get(INDEX, &token_key("stolen")).unwrap().is_none());
     }
 
     #[test]
-    fn schema_stream_kind_size_and_readiness_are_checked_before_writing() {
+    fn schema_stream_size_and_readiness_are_checked_before_writing() {
         let state = initialized();
         assert!(decode(b"{}").is_err());
         assert!(decode(&vec![b' '; MAX_BYTES + 1]).is_err());
@@ -830,28 +821,6 @@ mod tests {
             ],
         );
         assert!(decode(&over_count.payload).is_err());
-        let valid = event(
-            false,
-            vec![Operation::Token {
-                jti: "valid".into(),
-                expires_at: 100,
-            }],
-        );
-        for (stream_kind, record_kind) in [
-            (1, RecordKind::Event),
-            (6, RecordKind::Snapshot),
-            (6, RecordKind::Tombstone),
-            (6, RecordKind::Checkpoint),
-        ] {
-            let record = EventToWrite {
-                stream_id: STREAM.into(),
-                event_type: EVENT.into(),
-                stream_kind,
-                record_kind,
-                plaintext: valid.payload.clone(),
-            };
-            assert!(preflight(&[record], &state, 10_000).is_err());
-        }
         let mut mixed = command(
             false,
             vec![Operation::Token {
@@ -862,9 +831,7 @@ mod tests {
         mixed.events.push(EventToWrite {
             stream_id: "other-stream".into(),
             event_type: "probe".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: vec![],
+            payload: vec![],
         });
         assert!(preflight(&mixed.events, &state, 10_000).is_err());
         let mut delta = event(
@@ -916,7 +883,7 @@ mod tests {
     fn config(path: &std::path::Path) -> crate::engine::WabiDbConfig {
         let mut config = crate::engine::WabiDbConfig::new(
             path.into(),
-            crate::crypto::bootstrap::BootstrapSource::Provided([0xD2; 32]),
+            [0xD2; 32],
         );
         config.allow_init = true;
         config
@@ -924,21 +891,17 @@ mod tests {
     fn command(
         migration: bool,
         operations: Vec<Operation>,
-    ) -> crate::sequencer::types::CommandCommit {
-        crate::sequencer::types::CommandCommit {
+    ) -> crate::command::CommandCommit {
+        crate::command::CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "auth-revocation-test".into(),
             command_name: "auth_revocations_test".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: STREAM.into(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: event(migration, operations).payload,
+                payload: event(migration, operations).payload,
             }],
         }
     }
@@ -946,7 +909,6 @@ mod tests {
         let engine = crate::engine::WabiDbEngine::open(config(path))
             .await
             .unwrap();
-        engine.get_or_create_stream_key(STREAM).await.unwrap();
         engine
     }
 
@@ -970,10 +932,6 @@ mod tests {
             ))
             .await
             .unwrap();
-        let before = crate::commit_index::batcher::read_all_entries(
-            &directory.path().join("global/commit-index"),
-        )
-        .unwrap();
         assert!(engine
             .run_command(command(
                 false,
@@ -992,19 +950,11 @@ mod tests {
             ))
             .await
             .is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         assert!(engine
             .projection_state()
-            .get(INDEX, &token_key("partial"))
+            .get(INDEX, &token_key("partial")).unwrap()
             .is_none());
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            before.len()
-        );
         engine
             .run_command(command(
                 false,
@@ -1018,16 +968,13 @@ mod tests {
             .await
             .unwrap();
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(directory.path()).await;
-        std::fs::remove_file(directory.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(directory.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(directory.path()))
             .await
             .unwrap();
         assert_eq!(
             decode_value(
                 b"user:8",
-                &reopened.projection_state().get(INDEX, b"user:8").unwrap()
+                &reopened.projection_state().get(INDEX, b"user:8").unwrap().unwrap()
             )
             .unwrap(),
             Value::User {
@@ -1038,7 +985,7 @@ mod tests {
         );
         assert!(reopened
             .projection_state()
-            .get(INDEX, &token_key("partial"))
+            .get(INDEX, &token_key("partial")).unwrap()
             .is_none());
     }
 
@@ -1063,7 +1010,6 @@ mod tests {
                 "user_registered",
                 super::super::users::encode_record(&user(0, name, "old-hash")),
             )];
-            engine.get_or_create_stream_key("users").await.unwrap();
             engine.run_command(cmd).await.unwrap();
         }
         let mut cmd = command(
@@ -1080,12 +1026,7 @@ mod tests {
                 .to_string()
                 .into_bytes(),
         )];
-        engine
-            .get_or_create_stream_key("server_meta")
-            .await
-            .unwrap();
         engine.run_command(cmd).await.unwrap();
-        engine.get_or_create_stream_key("user:2").await.unwrap();
         let mut cmd = command(
             false,
             vec![Operation::Token {
@@ -1095,11 +1036,6 @@ mod tests {
         );
         cmd.events = password_command(2, "new-hash", 100);
         let accepted = engine.run_command(cmd).await.unwrap();
-        let before = crate::commit_index::batcher::read_all_entries(
-            &directory.path().join("global/commit-index"),
-        )
-        .unwrap()
-        .len();
         let mut cmd = command(
             false,
             vec![Operation::Token {
@@ -1109,19 +1045,11 @@ mod tests {
         );
         cmd.events = password_command(2, "must-not-publish", 99);
         assert!(engine.run_command(cmd).await.is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            before
-        );
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         let record = super::super::users::decode_record(
             &engine
                 .projection_state()
-                .get("users", &super::super::users::encode_key(2))
+                .get("users", &super::super::users::encode_key(2)).unwrap()
                 .unwrap(),
         )
         .unwrap();
@@ -1136,21 +1064,18 @@ mod tests {
         cmd.events = owner_command(2, 3, 101);
         engine.run_command(cmd).await.unwrap();
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(directory.path()).await;
-        std::fs::remove_file(directory.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(directory.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(directory.path()))
             .await
             .unwrap();
         let state = reopened.projection_state();
         assert_eq!(
-            super::super::owner::OwnerProjection::get_owner(&state),
+            super::super::owner::OwnerProjection::get_owner(state).unwrap(),
             Some(3)
         );
         assert_eq!(
             super::super::users::decode_record(
                 &state
-                    .get("users", &super::super::users::encode_key(2))
+                    .get("users", &super::super::users::encode_key(2)).unwrap()
                     .unwrap()
             )
             .unwrap()
@@ -1158,7 +1083,7 @@ mod tests {
             "new-hash"
         );
         assert_eq!(
-            decode_value(b"user:2", &state.get(INDEX, b"user:2").unwrap()).unwrap(),
+            decode_value(b"user:2", &state.get(INDEX, b"user:2").unwrap().unwrap()).unwrap(),
             Value::User {
                 user_id: 2,
                 floor: 101,
@@ -1175,44 +1100,19 @@ mod tests {
             .run_command(command(true, vec![Operation::Initialize]))
             .await
             .unwrap();
-        let mut responses = vec![];
-        for floor in [100, 99, 101] {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let mut command = command(
-                false,
-                vec![Operation::UserFloor {
-                    user_id: 8,
-                    floor,
-                    exempt_jtis: vec![],
-                    clear_legacy: true,
-                }],
-            );
-            command.response_tx = tx;
-            engine
-                .sequencer()
-                .unwrap()
-                .sender()
-                .try_send(command)
-                .unwrap();
-            responses.push(rx);
-        }
-        let mut responses = responses.into_iter();
-        assert!(responses.next().unwrap().await.unwrap().is_ok());
-        assert!(responses.next().unwrap().await.unwrap().is_err());
-        let accepted = responses.next().unwrap().await.unwrap().unwrap();
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            3
-        );
+        let raise = |floor| {
+            let operation =
+                Operation::UserFloor { user_id: 8, floor, exempt_jtis: vec![], clear_legacy: true };
+            engine.run_command(command(false, vec![operation]))
+        };
+        let (first, lower, higher) = tokio::join!(raise(100), raise(99), raise(101));
+        assert!(first.is_ok() && lower.is_err());
+        assert_eq!(higher.unwrap().commit_seq, 3);
+        assert_eq!(engine.applied_commit_seq(), 3);
         assert_eq!(
             decode_value(
                 b"user:8",
-                &engine.projection_state().get(INDEX, b"user:8").unwrap()
+                &engine.projection_state().get(INDEX, b"user:8").unwrap().unwrap()
             )
             .unwrap(),
             Value::User {

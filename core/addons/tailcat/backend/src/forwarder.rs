@@ -347,7 +347,6 @@ mod tests {
     use http_body_util::BodyExt;
     use hyper::body::Incoming as IncomingBody;
     use hyper::service::service_fn;
-    use std::net::SocketAddr as SA;
 
     /// Target server that echoes back the pipe headers it received.
     async fn echo_headers_target() -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {

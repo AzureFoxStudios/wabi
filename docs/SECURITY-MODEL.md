@@ -100,13 +100,12 @@ in `private_chat_choices_contract.rs`.
   cleared, and nobody else has to wait for it. A bot keeps no copy of its own: a DM with a bot is
   erased when the person deletes it.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
-  read the data until it is erased, and the event log and backups keep the
-  original records after that. An `/uploads/` address that somebody copied
+  read the data until it is erased, and backups keep it after that. An `/uploads/` address that somebody copied
   works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file).
 - **The record of a direct call** (who started it, when it began and ended) is not shown
   any more to a person who deleted the DM, nor to anybody once it is erased or when
   there is no DM, unless the two are in a call right now. The
-  record itself stays in the database, like the event log, and the next call of the
+  record itself stays in the database, and the next call of the
   two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
@@ -1433,7 +1432,7 @@ is not safe for that reason alone. The door's commands (`status`,
 (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
-- `GET  /api/operator/status` — shows current owner + whether enabled, and (in `main` since 24 December 2026) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
+- `GET  /api/operator/status` — shows current owner + whether enabled, and (in `main` since 24 December 2026) `database: stopped` with the storage error in `database_problem` while the database takes no writes, or `database: disk full` while there is no room. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation. With `{ "before": "2027-01-31T18:00:00+07:00" }`
@@ -1489,17 +1488,13 @@ issued tokens (users re-authenticate).
 
 ---
 
-## 9. wabiDB backing — the `rbac_roles` index
+## 9. Where roles are kept: the table `rbac_roles`
 
-`AuditProjection` (`projections/audit.rs`) now maintains a secondary
-**`rbac_roles`** index keyed by `workspace_id` + `user_id`, updated on
-`role_assigned` / `role_removed` events (reverts to `Member` on removal).
-`get_role(state, workspace_id, user_id)` (`audit.rs:130`) reads it.
-
-`WabiStore::get_user_role(workspace_id, user_id)` (`engine/wabi_store.rs:144`)
-exposes this to the server; `LocalWabiStore` (in-memory test store) returns
-`Ok(None)` since it has no role tracking. This index is what makes `is_admin`
-and `has_role` O(1) and live, instead of a hardcoded constant.
+`AuditProjection` (`projections/audit.rs`) keeps the table `rbac_roles`, one row per
+workspace and user, and changes it with `role_assigned` and `role_removed` (back to
+`Member`). `WabiStore::get_user_role(workspace_id, user_id)` reads that one row, so
+`is_admin` and `has_role` are quick and see a change at once. `LocalWabiStore` (the store
+in memory for tests) returns `Ok(None)`: it knows no roles.
 
 ---
 
@@ -2011,8 +2006,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   the sender has chosen it too; in every other private chat the offer says `file`,
   and the name goes from device to device with the file. The server does not
   store them, list them, or show them to
-  staff in the app; the test reads the decoded WabiDB event log and scans
-  the plaintext read model and uploads (`realtime_security_contract.rs`
+  staff in the app; the test looks for them in every file of the database
+  and in the uploads (`realtime_security_contract.rs`
   `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default
   log level they are not logged; if whoever runs the machine turns on trace
   logging (`RUST_LOG=trace`), the WebSocket library (tungstenite's

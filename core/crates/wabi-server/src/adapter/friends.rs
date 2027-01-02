@@ -32,10 +32,8 @@ impl WdbAdapter {
             "friend_relationship",
             format!("friends:{}:{}", row.low_user_id, row.high_user_id),
             friends::EVENT,
-            6,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())

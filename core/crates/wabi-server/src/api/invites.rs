@@ -218,16 +218,16 @@ pub(crate) fn standing(data: &str) -> Result<std::collections::HashMap<String, S
 /// Caller holds GRANTS. A damaged list lets nobody in, so there is nothing to
 /// end in it. An error says that the door of private access could not note it.
 pub(crate) fn end_all_of(data: &str, door: &crate::invite_door::InviteDoor, maker: i64) -> Result<()> {
+    // Only an owner's invitations bring a key, so all of them are this person's.
+    let noted = door.end_all();
     let Ok(mut registry) = load(data) else {
         tracing::error!("the list of invitations cannot be read; nobody gets in with one until it is repaired");
-        return Ok(());
+        return noted.map(|_| ());
     };
     let unused = |grant: &Grant| grant.created_by == maker && !grant.consumed && !grant.revoked;
-    let ended: Vec<&str> = registry.grants.iter().filter(|grant| unused(grant)).map(|grant| grant.id.as_str()).collect();
-    if ended.is_empty() {
-        return Ok(());
+    if !registry.grants.iter().any(unused) {
+        return noted.map(|_| ());
     }
-    let noted = door.end(&ended);
     for grant in registry.grants.iter_mut().filter(|grant| unused(grant)) {
         grant.revoked = true;
     }

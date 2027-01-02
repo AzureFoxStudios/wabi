@@ -143,18 +143,18 @@ async fn a_revoked_helper_keeps_no_room() {
     assert_ne!(asked["room"]["assignedNodeId"], json!(bad), "{asked}");
 }
 
-/// payments-2#1: the log names who lifted the block, not the person it was on.
+/// payments-2#1: the block names who set it, and lifting it takes it away.
 #[tokio::test]
-async fn lifting_a_payment_block_is_recorded_under_the_admin() {
+async fn a_payment_block_names_the_admin_until_it_is_lifted() {
     let w = world().await;
+    let blocks = || async { w.state.wdb.list_payment_user_blocks("default-workspace").await.unwrap() };
     for path in ["/payments/user-blocks", "/admin/payments/blocks"] {
         let admin = w.person(w.admin);
         assert_eq!(w.call(Method::POST, path, &admin, json!({"userId": w.hana})).await.0, 200, "{path}");
+        let set: Vec<_> = blocks().await.iter().map(|block| (block.user_id, block.blocked_by_user_id)).collect();
+        assert_eq!(set, [(w.hana as i64, Some(w.admin as i64))], "{path}");
         assert_eq!(w.call(Method::DELETE, &format!("{path}/{}", w.hana), &admin, Value::Null).await.0, 200, "{path}");
-        let seq = w.state.wdb.engine().projection_state().applied_commit_seq();
-        let index = w.state.wdb.engine().data_dir().join("global/commit-index");
-        let last = wabidb::commit_index::batcher::read_all_entries(&index).unwrap().into_iter().find(|entry| entry.commit_seq == seq).unwrap();
-        assert_eq!(last.caller_user_id, w.admin, "{path}");
+        assert!(blocks().await.is_empty(), "{path}");
     }
 }
 

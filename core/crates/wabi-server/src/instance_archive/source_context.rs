@@ -13,16 +13,16 @@ pub(crate) struct FrozenSourceIdentity {
     node: String,
     bootstrap: String,
     applied: u64,
-    prefix: String,
+    content: String,
 }
 impl FrozenSourceIdentity {
-    pub(crate) fn capture(state: &AppState, applied: u64, prefix: &str) -> Self {
+    pub(crate) fn capture(state: &AppState, applied: u64, content: &str) -> Self {
         Self {
             community: state.community_roster.community_id().into(),
             node: state.config.node_id.clone(),
-            bootstrap: state.wdb.engine().replica_fingerprint(),
+            bootstrap: state.wdb.engine().root_key_name(),
             applied,
-            prefix: prefix.into(),
+            content: content.into(),
         }
     }
     pub(crate) fn claims(
@@ -35,7 +35,7 @@ impl FrozenSourceIdentity {
             receipt.schema_version == 1
                 && !receipt.full_instance_ready
                 && receipt.applied_commit_seq == self.applied
-                && receipt.commit_prefix_fingerprint == self.prefix,
+                && receipt.content_fingerprint == self.content,
             "checkpoint capture position differs"
         );
         Ok(SourceClaims {
@@ -47,7 +47,7 @@ impl FrozenSourceIdentity {
             inventory_sha256: receipt.inventory_sha256.clone(),
             ciphertext_bytes: receipt.ciphertext_bytes,
             applied_commit_seq: self.applied,
-            commit_prefix_fingerprint: self.prefix.clone(),
+            content_fingerprint: self.content.clone(),
             bootstrap_fingerprint: self.bootstrap.clone(),
             allocation: AllocationKnowledge::Unknown,
         })
@@ -68,7 +68,7 @@ pub(crate) fn validate_receipt(
             && claims.inventory_sha256 == receipt.inventory_sha256
             && claims.ciphertext_bytes == receipt.ciphertext_bytes
             && claims.applied_commit_seq == receipt.applied_commit_seq
-            && claims.commit_prefix_fingerprint == receipt.commit_prefix_fingerprint,
+            && claims.content_fingerprint == receipt.content_fingerprint,
         "checkpoint context differs from completed export"
     );
     Ok(())

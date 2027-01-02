@@ -2,8 +2,8 @@
 //!
 //! Per the kanban card body (wabidb-25):
 //! - A `Reaction` struct with `message_id`, `user_id`, `reaction_type` (an emoji
-//!   string), `created_at_micros`, and `key_id` (the active encryption key id
-//!   at the time of the reaction — used for tombstoning on rotation).
+//!   string), `created_at_micros`, and `key_id` (of the older encrypted log;
+//!   nothing reads it).
 //! - A `ReactionsProjection` that implements the `Projection` trait.
 //! - The `event_type` is `reaction_added`.
 //! - The composite key in the projection index is `(message_id, user_id,
@@ -24,9 +24,9 @@
 //! (each projection is a separate index in `ProjectionState`).
 
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ReactionsFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -47,9 +47,8 @@ pub struct Reaction {
     pub reaction_type: String,
     /// Server time of the reaction, in microseconds since Unix epoch.
     pub created_at_micros: i64,
-    /// The active encryption key id at the time of the reaction. Used by
-    /// the retention engine to tombstone reactions whose key has been
-    /// destroyed (Council Review #1 §1.4).
+    /// Which key encrypted the older log at the time. Nothing reads it; it stays
+    /// because the layout of a stored record does.
     pub key_id: String,
 }
 
@@ -86,7 +85,7 @@ impl ReactionsProjection {
     /// Look up a single reaction by its composite key.
     pub fn get_reaction(state: &ProjectionState, message_id: &str, user_id: u64, reaction_type: &str) -> Result<Option<Reaction>> {
         let key = composite_key(message_id, user_id, reaction_type);
-        match state.get("reactions", &key) {
+        match state.get("reactions", &key)? {
             None => Ok(None),
             Some(bytes) => decode_reaction(&bytes).map(Some),
         }
@@ -97,11 +96,9 @@ impl ReactionsProjection {
         let mut prefix = Vec::from(message_id.as_bytes());
         prefix.push(0);
         let mut results = Vec::new();
-        state.prefix_scan("reactions", &prefix, |_key, value| {
-            if let Ok(reaction) = decode_reaction(value) {
-                results.push(reaction);
-            }
-        });
+        state.prefix_scan("reactions", &prefix, |key, value| {
+            results.extend(readable("reactions", key, decode_reaction(value)));
+        })?;
         Ok(results)
     }
 }
@@ -121,10 +118,10 @@ impl Projection for ReactionsProjection {
         let key = composite_key(&reaction.message_id, reaction.user_id, &reaction.reaction_type);
         if event.event_type == "reaction_removed" {
             // Removing an absent reaction is a no-op, so replay is idempotent.
-            state.remove("reactions", &key);
+            state.remove("reactions", &key)?;
         } else {
             let value = event.payload.clone();
-            state.insert("reactions", key, value, event.commit_seq);
+            state.insert("reactions", key, value)?;
         }
         Ok(())
     }
@@ -141,8 +138,8 @@ impl QueryableProjection for ReactionsProjection {
             Some(message_id) => {
                 let mut prefix = Vec::from(message_id.as_bytes());
                 prefix.push(0);
-                state.prefix_scan("reactions", &prefix, |_key, value| {
-                    if let Ok(reaction) = decode_reaction(value) {
+                state.prefix_scan("reactions", &prefix, |key, value| {
+                    if let Some(reaction) = readable("reactions", key, decode_reaction(value)) {
                         if let Some(uid) = filter.user_id {
                             if reaction.user_id != uid {
                                 return;
@@ -150,11 +147,11 @@ impl QueryableProjection for ReactionsProjection {
                         }
                         results.push(reaction);
                     }
-                });
+                })?;
             }
             None => {
-                state.for_each("reactions", |_key, value| {
-                    if let Ok(reaction) = decode_reaction(value) {
+                state.for_each("reactions", |key, value| {
+                    if let Some(reaction) = readable("reactions", key, decode_reaction(value)) {
                         if let Some(uid) = filter.user_id {
                             if reaction.user_id != uid {
                                 return;
@@ -162,7 +159,7 @@ impl QueryableProjection for ReactionsProjection {
                         }
                         results.push(reaction);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -306,7 +303,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
 
         let key = composite_key(&r.message_id, r.user_id, &r.reaction_type);
-        let stored = state.get("reactions", &key);
+        let stored = state.get("reactions", &key).unwrap();
         assert_eq!(stored, Some(bytes));
     }
 
@@ -364,10 +361,10 @@ mod tests {
         p.apply(&event2, &state).unwrap();
         // Only one entry exists for the key.
         let key = composite_key("msg_01H", 42, "👍");
-        assert!(state.get("reactions", &key).is_some());
+        assert!(state.get("reactions", &key).unwrap().is_some());
         // The for_each loop confirms exactly one.
         let mut count = 0;
-        state.for_each("reactions", |_, _| count += 1);
+        state.for_each("reactions", |_, _| count += 1).unwrap();
         assert_eq!(count, 1);
     }
 
