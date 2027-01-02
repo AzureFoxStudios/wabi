@@ -1070,7 +1070,10 @@
 					try { sessionStorage.setItem('wabi.start.again', times); } catch (_) { return showLoss(); }
 					// Only the files of this build: what a browser add-on puts into a page may never answer.
 					for (const { href } of document.querySelectorAll('link[href*="/_app/immutable/"]')) await untilHere(href);
-					window.location.reload();
+					// Some browsers do ask again for a lost script, and the page is open by now. An invitation has taken
+					// its link out of the address then, and somebody may be typing.
+					const shell = getShell();
+					if (shell && !shell.classList.contains('is-hidden')) window.location.reload();
 				};
 				// Says whether that was the end of a start. Then the app waits for the next one instead of showing an
 				// error page (src/hooks.client.ts). An invitation is in the address, so it is still there after that.
