@@ -486,6 +486,12 @@ pub(crate) fn find(sql: &Connection, message_id: &str) -> Result<Vec<(String, Fo
     found.into_iter().map(|found| Ok((name_of(sql, found.n())?, found))).collect()
 }
 
+/// Whether some room has a message with this id that is not deleted.
+pub(crate) fn is_there(sql: &Connection, message_id: &str) -> Result<bool> {
+    let there = all(sql, "SELECT 1 FROM messages WHERE id = ?1 LIMIT 1", &[&Id(message_id)], |_| Ok(()))?;
+    Ok(!there.is_empty())
+}
+
 /// The message with this id in a room, also a deleted one.
 pub(crate) fn find_in(sql: &Connection, room: Span, message_id: &str) -> Result<Option<Found>> {
     let which = params![Id(message_id), room.from, room.to];

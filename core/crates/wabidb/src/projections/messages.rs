@@ -443,7 +443,7 @@ fn delete(state: &ProjectionState, room: &str, seq: u64, delete: Deleted) -> Res
         }
         Ok(gone.len())
     })?;
-    gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))
+    forget_reactions(state, &gone)
 }
 
 fn clear(state: &ProjectionState, room: &str, seq: u64, clear: Cleared) -> Result<()> {
@@ -456,7 +456,18 @@ fn clear(state: &ProjectionState, room: &str, seq: u64, clear: Cleared) -> Resul
         gone.extend(oldest.into_iter().map(|(_, id, _)| id));
         Ok(gone.len())
     })?;
-    gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))
+    forget_reactions(state, &gone)
+}
+
+/// The reactions go with their message. Messages of two very old rooms can share an id, and
+/// so their reactions: they stay with the one that is left.
+fn forget_reactions(state: &ProjectionState, gone: &[String]) -> Result<()> {
+    for id in gone {
+        if !state.read(|sql| rows::is_there(sql, id))? {
+            reactions::remove_all_on(state, id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Erase the first [`MOST_AT_ONCE`] messages of a room that is gone, with their
@@ -466,7 +477,7 @@ pub(crate) fn erase_first(state: &ProjectionState, room: &str) -> Result<usize> 
         Some(room) => rows::erase_first(sql, room, MOST_AT_ONCE),
         None => Ok(Vec::new()),
     })?;
-    gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))?;
+    forget_reactions(state, &gone)?;
     Ok(gone.len())
 }
 
@@ -1156,7 +1167,8 @@ mod tests {
         }
         damage(&state, "m2", "{\"later\":1}");
         let page = MessagesProjection::list_messages_page(&state, "room", MessagePageCursor::Latest, 2).unwrap();
-        assert_eq!((ids(&page.messages), page.has_more), (vec!["m3"], true));
+        // It takes no place on the page either.
+        assert_eq!((ids(&page.messages), page.has_more), (vec!["m1", "m3"], false));
         assert!(MessagesProjection::get_message(&state, "room", "m2").is_err());
         assert!(MessagesProjection::list_messages_made(&state, "room", 0, 9, 9).is_err());
         // An edit would write over what nobody has read.
@@ -1240,13 +1252,19 @@ mod tests {
     #[test]
     fn messages_of_very_old_rooms_that_share_an_id_are_changed_each_by_itself() {
         let state = ProjectionState::new();
-        for room in ["a", "b"] {
+        for room in ["a", "b", "c", "d"] {
             put(&state, record(room, "shared"));
         }
+        state.insert("reactions", composite_key("shared", 9, "👍"), b"-").unwrap();
+        let reactions = || state.index_len("reactions").unwrap();
         apply(&state, 1, edited("a", "shared", "words", 5)).unwrap();
         apply(&state, 2, deleted("b", &["shared".into()], 6, 1)).unwrap();
         assert_eq!(get(&state, "a", "shared").unwrap().encrypted_body_ref, "words");
         assert!(get(&state, "b", "shared").unwrap().is_deleted);
-        assert!(ReactionsProjection::list_reactions(&state, "shared").unwrap().is_empty());
+        // The reactions stay with those that are left, whichever way the others go.
+        apply(&state, 3, cleared("c", 7)).unwrap();
+        assert_eq!((erase_first(&state, "d").unwrap(), reactions()), (1, 1));
+        apply(&state, 4, deleted("a", &["shared".into()], 8, 1)).unwrap();
+        assert_eq!(reactions(), 0);
     }
 }

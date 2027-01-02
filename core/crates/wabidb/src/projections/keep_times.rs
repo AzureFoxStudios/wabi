@@ -26,7 +26,7 @@ use crate::projections::channels::{self, ChannelProjection};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::messages as message_rows;
 use crate::store::rows::{self, Table};
-use crate::store::ProjectionState;
+use crate::store::{schema, ProjectionState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -302,33 +302,43 @@ pub(crate) fn begin(state: &ProjectionState, at_micros: i64) -> Result<()> {
     state.insert(TABLE, HERE_SINCE, at_micros.to_string())
 }
 
-fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> Result<()> {
+fn bring_over(state: &ProjectionState, file: BTreeMap<String, RoomTimes>, at_micros: i64) -> Result<()> {
     if are_here(state)? {
         return Err(refuse("the times of the rooms are here already"));
     }
-    if !rooms.values().all(RoomTimes::is_valid) {
+    if !file.values().all(RoomTimes::is_valid) {
         return Err(refuse("these are no times a room can have"));
     }
-    for (room, said_meanwhile) in all(state)? {
-        let from_the_file = rooms.remove(&room);
-        rooms.insert(room, said_meanwhile.after(from_the_file));
-    }
-    // A breakout room had the time of its voice room from its first moment on, as long as
-    // it stays inside. What was said for one of them while the other was not known counts
-    // for both.
+    let meanwhile = all(state)?;
+    let with_the_file = |room: &str, said: &RoomTimes| said.clone().after(file.get(room).cloned());
+    let mut rooms = file.clone();
+    rooms.extend(meanwhile.iter().map(|(room, said)| (room.clone(), with_the_file(room, said))));
     let is_inside = |room: &str, above: &str| {
         let stored = ChannelProjection::stored_record(state, room).ok().flatten();
         let channel = stored.and_then(|record| channels::decode_stored(&record).ok());
         channel.is_some_and(|channel| channel.parent_id.as_deref() == Some(above))
     };
-    let as_above = rooms.iter().filter_map(|(room, row)| {
-        let above = row.follows.as_deref()?;
-        let times = &rooms.get(above)?.times;
-        is_inside(room, above).then(|| (room.clone(), times.clone()))
+    let of_breakouts = rooms.iter().filter_map(|(room, row)| {
+        let above = row.follows.as_ref().filter(|above| is_inside(room, above))?;
+        let times = if file.get(room).is_some_and(|own| !own.times.is_empty()) {
+            // Its own times count, never those of the voice room: a time without a message in
+            // its room was dropped there, and the one after it took its place. Only what was
+            // said for the voice room while the file was missing did not reach it.
+            with_the_file(room, meanwhile.get(above)?).times
+        } else {
+            // It was opened while the file was missing: it had the time of its voice room from
+            // its first moment on.
+            rooms.get(above)?.times.clone()
+        };
+        Some((room.clone(), times))
     });
-    for (room, times) in as_above.collect::<Vec<_>>() {
+    for (room, times) in of_breakouts.collect::<Vec<_>>() {
         rooms.entry(room).or_default().times = times;
     }
+    // A computer can start with a clock that is far behind. The last change was not later
+    // than now, so no message from before it counts as one from the future.
+    let last_change = state.read(|sql| schema::read_about::<i64>(sql, schema::LATEST_TIME))?;
+    let now = last_change.map_or(at_micros, |last| last.max(at_micros));
     state.write(|sql| {
         for (room, span) in message_rows::rooms(sql)? {
             let nobody_chose = RoomTimes::default();
@@ -339,7 +349,7 @@ fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, a
             };
             for (from, to, label) in row.spans() {
                 if let Some(micros) = timed_micros(label) {
-                    message_rows::let_expire(sql, span, (from, to), at_micros, micros)?;
+                    message_rows::let_expire(sql, span, (from, to), now, micros)?;
                 }
             }
         }
@@ -698,6 +708,52 @@ mod tests {
         assert_eq!(["voice", "in the file", "moved out", "new"].map(label), ["5s", "5s", "forever", "forever"]);
         assert_eq!(over(&state, i64::MAX), Vec::<String>::new(), "both were written while the room kept everything");
         assert_eq!(followers(&state, "voice").unwrap(), ["in the file", "moved out"]);
+    }
+
+    /// Older versions dropped a time when no message of that room was from it, and let the
+    /// next one begin where it had begun. So the two rooms can have other times in the file.
+    #[test]
+    fn a_breakout_room_keeps_the_times_it_has_in_the_file() {
+        for said_meanwhile in [false, true] {
+            let state = ProjectionState::new();
+            change(&state, room("voice"));
+            let breakout = Channel { parent_id: Some("voice".into()), ..Channel::new("breakout", "breakout", 1) };
+            change(&state, EventToWrite { payload: serde_json::to_vec(&breakout).unwrap(), ..room("breakout") });
+            for (id, at) in [("kept", 5), ("for an hour", 25), ("kept too", 35)] {
+                put_message(&state, made("breakout", id, at));
+            }
+            let file = BTreeMap::from([
+                ("voice".to_owned(), RoomTimes { times: times(&[(0, "1h"), (30, "forever")]), follows: None }),
+                ("breakout".to_owned(), RoomTimes {
+                    times: times(&[(0, "forever"), (20, "1h"), (31, "forever")]),
+                    follows: Some("voice".into()),
+                }),
+            ]);
+            let mut expected = file["breakout"].times.clone();
+            if said_meanwhile {
+                change(&state, set("voice", "5s", 40));
+                expected.extend(times(&[(40, "5s")]));
+            }
+            change(&state, take_over(file.clone(), 50));
+            assert_eq!(over(&state, i64::MAX), ["for an hour"]);
+            assert_eq!(of(&state, "breakout").unwrap(), RoomTimes { times: expected, follows: Some("voice".into()) });
+            assert_eq!(of(&state, "voice").unwrap().times[..2], file["voice"].times);
+        }
+    }
+
+    #[test]
+    fn a_clock_that_is_behind_ends_no_message_before_its_time() {
+        let state = ProjectionState::new();
+        for (id, at) in [("yesterday", 9 * DAY), ("today", 10 * DAY), ("from the future", 20 * DAY)] {
+            put_message(&state, made("room", id, at));
+        }
+        state.write(|sql| Ok(schema::write_about(sql, schema::LATEST_TIME, 10 * DAY + 5).unwrap())).unwrap();
+        let week = RoomTimes { times: times(&[(0, "7d")]), follows: None };
+        change(&state, take_over([("room".to_owned(), week)].into(), DAY));
+        assert_eq!(over(&state, 16 * DAY - 1), Vec::<String>::new());
+        assert_eq!(over(&state, 16 * DAY), ["yesterday"]);
+        assert_eq!(over(&state, 17 * DAY), ["today", "yesterday"]);
+        assert_eq!(over(&state, 17 * DAY + 5), ["from the future", "today", "yesterday"]);
     }
 
     #[test]
