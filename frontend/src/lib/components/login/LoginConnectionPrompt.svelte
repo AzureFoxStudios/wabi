@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
-	import { setConfiguredServerUrlFromEntry } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, setConfiguredServerUrlFromEntry } from '$lib/serverUrl';
 	import { forgetTunnelAddress } from '$lib/tunnelDoor';
 	import { clearAuthSession, clearStoredIdentity } from '$lib/authSession';
 	import { brandConfig, brandName } from '$lib/branding';
@@ -24,9 +24,11 @@
 		connectionError = '';
 		applying = true;
 		try {
+			const before = getConfiguredServerUrl();
 			const normalized = await setConfiguredServerUrlFromEntry(serverDomain, rememberServer);
 			// An old address of the private tunnel, typed for another server: its sign-in is not for that one.
-			if (forgetTunnelAddress(normalized)) { clearAuthSession(normalized); clearStoredIdentity(normalized); }
+			// The one that stood here already is still the same place.
+			if (normalized !== before && forgetTunnelAddress(normalized)) { clearAuthSession(normalized); clearStoredIdentity(normalized); }
 			serverDomain = normalized;
 			dispatch('applied', { serverDomain: normalized });
 		} catch (err) {

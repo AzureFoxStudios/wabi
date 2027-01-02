@@ -47,5 +47,5 @@ export function ownPlaceShut(store: Store, host: HostStatus, activeServer: strin
 	const address = sharedAddress(store, host);
 	if (!address || host.localUrl === activeServer || !hasOwnPlace(host, signedInThere)) return null;
 	if (!host.running) return 'closed';
-	return host.sharing === 'lan' || address.startsWith('https:') ? null : 'alone';
+	return host.sharing !== 'local' || address.startsWith('https:') ? null : 'alone';
 }

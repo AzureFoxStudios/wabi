@@ -7,7 +7,12 @@ export interface HostStatus {
 	ready: boolean;
 	setupRequired: boolean | null;
 	localUrl: string | null;
-	sharing: 'local' | 'lan';
+	/** Who gets in besides this computer: nobody, friends in other houses, or the Wi-Fi and other houses. */
+	sharing: 'local' | 'away' | 'lan';
+	/** Open for other houses, but private access is switched off in Admin: nobody gets in that way. */
+	awayOff?: boolean;
+	/** With the next start of the app it opens without a press, for friends in other houses. */
+	byItself: boolean;
 	error: string | null;
 	dataDirectory: string;
 	logDirectory: string;
@@ -61,7 +66,7 @@ export function firstHostStep(host: HostStatus, asked: string, configuredUrl: st
 	if (host.ready && host.setupRequired) return 'make';
 	if (!hasOwnPlace(host, signedInHere)) return 'start';
 	if (asked === 'settings') return 'settings';
-	if (asked === 'invite') return !host.running ? 'closed' : host.sharing === 'lan' ? 'code' : 'wifi';
+	if (asked === 'invite') return !host.running ? 'closed' : host.sharing === 'local' ? 'wifi' : 'code';
 	// Whoever last stood in somebody else's community came here to look, not to be asked.
 	if (!host.running && (!configuredUrl || configuredUrl === host.localUrl)) return 'closed';
 	return 'start';

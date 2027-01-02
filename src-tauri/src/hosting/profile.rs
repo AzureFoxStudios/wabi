@@ -93,6 +93,30 @@ pub fn load(root: &Path) -> Result<Option<Settings>> {
     Ok(Some(settings))
 }
 
+/// Beside `host.json`, which older versions read strictly. It names the place it was ticked for.
+const BY_ITSELF: &str = "opens-by-itself";
+
+/// Whether this place opens for friends in other houses when the app starts.
+pub fn by_itself(root: &Path) -> bool {
+    let Ok(Some(settings)) = load(root) else {
+        return false;
+    };
+    fs::read_to_string(root.join(BY_ITSELF)).is_ok_and(|place| place.trim() == settings.server_id)
+}
+
+pub fn set_by_itself(root: &Path, on: bool) -> Result<()> {
+    let path = root.join(BY_ITSELF);
+    let settings = load(root)?.ok_or("Start the community first")?;
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.to_string()),
+        _ => {}
+    }
+    if on {
+        archive::write_private(&path, settings.server_id.as_bytes())?;
+    }
+    Ok(())
+}
+
 pub fn validate_identity(root: &Path, settings: &Settings) -> Result<()> {
     let directory = fs::canonicalize(root.join("data"))
         .map_err(|e| format!("The saved community folder is unavailable: {e}"))?;
@@ -168,6 +192,30 @@ mod tests {
         fs::remove_file(key).unwrap();
         assert!(validate_identity(&temp.0, &settings).is_err());
         assert!(temp.0.join("host.json").is_file());
+    }
+
+    #[test]
+    fn a_place_opens_by_itself_only_after_the_tick_and_only_this_one() {
+        let temp = Temp::new();
+        assert!(!by_itself(&temp.0));
+        assert!(set_by_itself(&temp.0, true).is_err(), "there is no place yet");
+        archive::private_dir(&temp.0.join("data/wabidb")).unwrap();
+        let key = temp.0.join("data/wabidb/root_key");
+        archive::write_private(&key, b"first-key").unwrap();
+        save_new(&temp.0, 31337).unwrap();
+        assert!(!by_itself(&temp.0));
+        set_by_itself(&temp.0, true).unwrap();
+        set_by_itself(&temp.0, true).unwrap();
+        assert!(by_itself(&temp.0));
+        // Another place in the same folder was never ticked.
+        fs::remove_file(temp.0.join("host.json")).unwrap();
+        fs::write(&key, b"second-key").unwrap();
+        save_new(&temp.0, 31338).unwrap();
+        assert!(!by_itself(&temp.0));
+        set_by_itself(&temp.0, true).unwrap();
+        set_by_itself(&temp.0, false).unwrap();
+        set_by_itself(&temp.0, false).unwrap();
+        assert!(!by_itself(&temp.0));
     }
 
     #[test]
