@@ -129,9 +129,12 @@ impl Sent<'_> {
 
 /// Said in `init`: an app sends a message again by itself only to a server that says this. The value
 /// is another one after each start, because what `LiveSent` knew is gone then.
-pub(crate) fn announce(init: &mut Value) {
+pub(crate) fn announce(init: &mut Value) { init["knowsRepeats"] = Value::from(this_run()); }
+
+/// The same word for who has no live connection yet: it stands beside the messages of a room (`GET /api/messages/{room}`).
+pub(crate) fn this_run() -> &'static str {
     static THIS_RUN: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
-    init["knowsRepeats"] = Value::String(THIS_RUN.clone());
+    &THIS_RUN
 }
 
 #[cfg(test)]
