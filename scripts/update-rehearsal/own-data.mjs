@@ -28,7 +28,9 @@ assert.deepEqual(Object.keys(networkInterfaces()).filter(name => name !== 'lo'),
 const [older, newer] = await twoPrograms(usage);
 assert.ok(argument('--data'), usage);
 const given = resolve(argument('--data'));
-assert.ok(existsSync(`${given}/wabidb/streams`) && !existsSync(`${given}/wabidb/wabi.sqlite3`), `${given} is not the data folder of a version with a log`);
+// OLD is a version with a log, or one with the one file in a form from before.
+const withALog = !existsSync(`${given}/wabidb/wabi.sqlite3`);
+assert.ok(!withALog || existsSync(`${given}/wabidb/streams`), `${given} is not the data folder of a server`);
 const left = (argument('--without') ?? '').split(',').filter(Boolean);
 const root = await workFolder('wabi-own-data-');
 const secret = newSecret();
@@ -175,7 +177,7 @@ async function compareFiles(title, before, after) {
 async function toldBy(home) {
 	const logs = await readdir(`${home}/logs`).catch(() => []);
 	const lines = (await Promise.all(logs.map(name => readFile(`${home}/logs/${name}`, 'utf8')))).join('\n').split('\n');
-	return lines.filter(line => /one database now|the data is in wabi\.sqlite3|came from the log|were left out|cannot be used|cannot be read|were counted again|do not hold everything|stay until you delete them/.test(line)).map(line => line.replace(/^\S+\s+/, '').trim().slice(0, 400));
+	return lines.filter(line => /one database now|the data is in wabi\.sqlite3|new form|what was in it is in the database|came from the log|were left out|cannot be used|cannot be read|were counted again|do not hold everything|stay until you delete them/.test(line)).map(line => line.replace(/^\S+\s+/, '').trim().slice(0, 400));
 }
 
 // ---------------------------------------------------------------- before the update
@@ -203,11 +205,14 @@ async function logAlone(name) {
 	await mkdir(`${alone}/data/wabidb/projections`);
 	return alone;
 }
-const oldFromLog = await logAlone('old-from-the-log');
-await visit('the old version, from the log alone', older, oldFromLog);
-await settle(older, oldFromLog, settings(oldFromLog));
-const oldLogRows = await storedRows(oldFromLog);
-await throwAway(oldFromLog);
+let oldLogRows;
+if (withALog) {
+	const oldFromLog = await logAlone('old-from-the-log');
+	await visit('the old version, from the log alone', older, oldFromLog);
+	await settle(older, oldFromLog, settings(oldFromLog));
+	oldLogRows = await storedRows(oldFromLog);
+	await throwAway(oldFromLog);
+}
 
 // ---------------------------------------------------------------- the update
 const home = await copyOf(`${base}/data`, 'new');
@@ -227,13 +232,15 @@ if (argument('--check')) {
 	if (status !== 0) for (const line of lines) finding(`the new file: ${line}`);
 }
 comparePictures('the new version, started again', world, moved, await visit('the new version, started again', newer, home, everybody), anyway);
-say(`older files beside it: ${Math.round(megabytes(`${home}/data/wabidb/before-sqlite`))} MB; the database file alone: ${Math.round(megabytes(`${home}/data/wabidb/wabi.sqlite3`) * 10) / 10} MB`);
+say(`older files beside it: ${existsSync(`${home}/data/wabidb/before-sqlite`) ? Math.round(megabytes(`${home}/data/wabidb/before-sqlite`)) : 0} MB; the database file alone: ${Math.round(megabytes(`${home}/data/wabidb/wabi.sqlite3`) * 10) / 10} MB, before ${withALog ? 'there was a log' : `${Math.round(megabytes(`${oldHome}/data/wabidb/wabi.sqlite3`) * 10) / 10} MB`}`);
 
-const fromLog = await logAlone('from-the-log');
-await visit('the new version, from the log alone', newer, fromLog);
-for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
-await compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
-await throwAway(fromLog);
+if (withALog) {
+	const fromLog = await logAlone('from-the-log');
+	await visit('the new version, from the log alone', newer, fromLog);
+	for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
+	await compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
+	await throwAway(fromLog);
+}
 
 // ---------------------------------------------------------------- the old version, and the way back
 const untouched = await fingerprints(`${home}/data/wabidb`);

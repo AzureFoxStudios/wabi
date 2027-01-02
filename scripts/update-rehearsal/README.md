@@ -110,7 +110,8 @@ unshare -rn bash -c 'ip link set lo up && node scripts/update-rehearsal/own-data
 ```
 
 It refuses to run with a network: a server with real data sends notifications to real phones.
-The copy must come from a stopped server. What differs between two starts of the old version
+The copy must come from a stopped server. When its database is one file already, in the form
+of the version before, the parts about a log are left out. What differs between two starts of the old version
 is only counted; everything else that differs is named.
 
 ## Before every update
