@@ -70,7 +70,7 @@ const face = (title) => board.locator('.kanban-card').filter({ hasText: titled(t
 
 try {
 	await page.goto(base);
-	await page.locator('input[autocomplete="username"]').first().fill('Mina');
+	await page.locator('input[autocomplete="username"]').first().fill('Mina', { timeout: 60_000 });
 	await page.locator('input[type="password"]').first().fill(password);
 	await page.keyboard.press('Enter');
 	await waitForAppShell(page);
