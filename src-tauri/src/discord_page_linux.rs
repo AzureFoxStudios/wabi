@@ -2,9 +2,14 @@
 //! systems that forbid it its locks): a second WebKitGTK view over Wabi's.
 //! It works the same on X11 and on Wayland, because GTK lays both into one
 //! window instead of asking the desktop for a second one.
-use super::{free_name, is_discord, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
+use super::{free_name, is_discord, unread, way_of, FileNews, News, Place, Way, FILE, NEWS, PRESSED, START, WANTED};
 use gtk::{cairo, glib, prelude::*};
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter, Manager};
 use webkit2gtk::{
     CookieManagerExt, CookiePersistentStorage, DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, NetworkError, NotificationExt,
@@ -124,7 +129,23 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
         }
     });
     let downloads = app.path().download_dir().or_else(|_| app.path().home_dir()).map_err(|error| error.to_string())?;
+    let told = app.clone();
     context.connect_download_started(move |_, download| {
+        if !pressed_within(Duration::from_secs(30)) {
+            log::info!("Discord may not use: a file nobody asked for");
+            return download.cancel();
+        }
+        let whole = Rc::new(Cell::new(true));
+        let broken = whole.clone();
+        download.connect_failed(move |_, _| broken.set(false));
+        let app = told.clone();
+        // Comes after `failed` too.
+        download.connect_finished(move |download| {
+            let path = download.destination().and_then(|address| glib::filename_from_uri(&address).ok());
+            if let Some(name) = path.and_then(|(path, _)| path.file_name().map(|name| name.to_string_lossy().into_owned())) {
+                say(&app, FILE, FileNews { name, whole: whole.get() });
+            }
+        });
         let downloads = downloads.clone();
         download.connect_decide_destination(move |download, wanted| {
             let path = free_name(&downloads, wanted);
@@ -157,7 +178,15 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
     links(&view);
     let pressed = app.clone();
     view.connect_button_press_event(move |_, _| {
+        LAST.set(Some(Instant::now()));
         say(&pressed, PRESSED, ());
+        glib::Propagation::Proceed
+    });
+    view.connect_key_press_event(|_, key| {
+        use gtk::gdk::keys::constants::{space, KP_Enter, Return};
+        if [Return, KP_Enter, space].contains(&key.keyval()) {
+            LAST.set(Some(Instant::now()));
+        }
         glib::Propagation::Proceed
     });
     view.connect_title_notify(|view| {
@@ -189,11 +218,9 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
                 log::warn!("Discord's yes to notifications was not kept: {error}");
             }
             request.allow();
-        } else if asked_by_discord && is_clipboard(request) {
-            // Its own "Paste". WebKit asks only after a press by the person, and
-            // turns a page down by itself that wants to read without one.
-            request.allow();
         } else {
+            // The clipboard too: WebKit doesn't say which frame wants it, and it may be a video's. Ctrl+V and the
+            // right-click menu need no yes.
             request.deny();
         }
         true
@@ -226,9 +253,11 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
 
 const FULL: &str = "discord-full";
 
-/// The library we build with doesn't know this one yet (WebKitGTK 2.42).
-fn is_clipboard(request: &webkit2gtk::PermissionRequest) -> bool {
-    request.type_().name() == "WebKitClipboardPermissionRequest"
+thread_local!(static LAST: Cell<Option<Instant>> = const { Cell::new(None) });
+
+/// Somebody pressed something in Discord not long ago.
+fn pressed_within(time: Duration) -> bool {
+    LAST.get().is_some_and(|last| last.elapsed() < time)
 }
 
 /// Where links go. A page in the surface is always Discord's own; what it shows
@@ -277,7 +306,11 @@ fn links(view: &WebView) {
             return;
         }
         view.stop_loading();
-        to_browser(&address);
+        // One way out for one press.
+        if pressed_within(Duration::from_secs(30)) {
+            LAST.set(None);
+            to_browser(&address);
+        }
         view.load_uri(START);
     });
 }

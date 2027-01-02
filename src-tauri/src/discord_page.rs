@@ -80,6 +80,16 @@ pub(crate) const PRESSED: &str = "discord-pressed";
 /// Somebody pressed a notification of Discord's.
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) const WANTED: &str = "discord-wanted";
+/// A file from Discord lies in the downloads folder, or didn't make it.
+#[cfg(target_os = "linux")]
+pub(crate) const FILE: &str = "discord-file";
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct FileNews {
+    pub name: String,
+    pub whole: bool,
+}
 
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) const START: &str = "https://discord.com/app";

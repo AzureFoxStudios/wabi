@@ -13892,6 +13892,8 @@
     "no_channel": "Ningún canal se llama “{name}”."
   },
   "discord_page": {
+    "file_here": "{name} está en tu carpeta de descargas.",
+    "file_broken": "{name} no terminó de descargarse.",
     "opening": "Abriendo Discord…",
     "fetching": "Preparando Discord, solo esta vez: {part} % de 120 MB",
     "no_answer": "Discord no contestó.",

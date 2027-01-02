@@ -264,6 +264,15 @@ try {
 		await settled();
 	});
 
+	await step('a file that arrived is said over it', async () => {
+		await page.evaluate(() => window.surface.say('discord-file', { name: 'list.zip', whole: true }));
+		await page.getByText('list.zip is in your downloads folder').waitFor();
+		leavesOut(await settled(), await box('.w-toast'), 'the message');
+		await picture('file');
+		await page.evaluate(() => window.surface.say('discord-file', { name: 'film.mkv', whole: false }));
+		await page.getByText("film.mkv didn't finish downloading").waitFor();
+	});
+
 	await step('while it runs, “Close” stands under its tile and ends it', async () => {
 		const close = page.locator('.rail-apart').getByRole('button', { name: 'Close Discord' });
 		await close.waitFor();

@@ -10,7 +10,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use webview2_com::{
     take_pwstr, ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, FocusChangedEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    DocumentTitleChangedEventHandler, FocusChangedEventHandler, LaunchingExternalUriSchemeEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
 };
 use windows::{
@@ -252,7 +252,9 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 let address = text(|to| args.Uri(to));
                 if !is_discord(&address) {
                     args.SetCancel(true)?;
-                    leave(address);
+                    if yes(|to| args.IsUserInitiated(to)) {
+                        leave(address);
+                    }
                 }
                 Ok(())
             })),
@@ -262,6 +264,10 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
             &NewWindowRequestedEventHandler::create(Box::new(|page, args| {
                 let Some(args) = args else { return Ok(()) };
                 args.SetHandled(true)?;
+                // No window without a press, and Discord doesn't start over either: that would end a call.
+                if !yes(|to| args.IsUserInitiated(to)) {
+                    return Ok(());
+                }
                 let address = text(|to| args.Uri(to));
                 match way_of(&address) {
                     Way::Here => {
@@ -271,8 +277,7 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                     }
                     Way::Nowhere => {}
                     // A file somebody sent comes down in the browser too: shown in here, it would take Discord's place.
-                    _ if yes(|to| args.IsUserInitiated(to)) => leave(address),
-                    _ => {}
+                    _ => leave(address),
                 }
                 Ok(())
             })),
@@ -299,6 +304,13 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
             })),
             token,
         )?;
+        // Programs that a page wants to start through an address of their own. On Linux there is no way to them either.
+        if let Ok(page) = page.cast::<ICoreWebView2_18>() {
+            page.add_LaunchingExternalUriScheme(
+                &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| args.map_or(Ok(()), |args| args.SetCancel(true)))),
+                token,
+            )?;
+        }
         page.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(|page, _| {
                 if let Some(page) = page {

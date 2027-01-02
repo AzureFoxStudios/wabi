@@ -5,6 +5,8 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { get, writable } from 'svelte/store';
+import { _ } from '$lib/i18n';
+import { toast } from '$lib/toast';
 import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
 import type { Box } from './whatCovers';
 
@@ -58,6 +60,7 @@ export function startDiscord(): () => void {
 		for (const each of [
 			listen<DiscordNews>('discord-news', ({ payload }) => discordNews.set(payload)),
 			listen('discord-wanted', openDiscord),
+			listen<{ name: string; whole: boolean }>('discord-file', ({ payload }) => toast(get(_)(payload.whole ? 'discord_page.file_here' : 'discord_page.file_broken', { values: { name: payload.name } }), payload.whole ? {} : { tone: 'error' })),
 			listen('discord-pressed', pressedOutside)
 		]) {
 			const stop = await each;

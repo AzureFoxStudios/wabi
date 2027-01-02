@@ -3,12 +3,13 @@
 //! Wabi's as a child, in a frame that is cut out where Wabi covers it. When it
 //! ends, all of its memory is back. Wayland has no way to put one program's
 //! window into another's; there `discord_page_linux.rs` does the work.
-use super::{cut_boxes, discord_engine as engine, stands, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
+use super::{cut_boxes, discord_engine as engine, stands, unread, way_of, FileNews, News, Place, Way, FILE, NEWS, PRESSED, START, WANTED};
 use gtk::{cairo, gdk, glib, prelude::*};
 use serde::Deserialize;
 use std::{
     cell::RefCell,
     io::{BufRead, BufReader, Write},
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     time::{Duration, Instant},
@@ -27,6 +28,8 @@ struct Said {
     link: Option<String>,
     /// What Discord wanted to use and may not, by Chromium's name for it. For the log, when something doesn't work.
     refused: Option<String>,
+    /// A file that lies in the downloads folder now, or didn't make it.
+    file: Option<FileNews>,
     pressed: bool,
     /// Discord went to another of its rooms.
     moved: bool,
@@ -370,6 +373,9 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        // A group of its own: nothing it ends by mistake is Wabi's or the desktop's. It still ends with Wabi, because
+        // then nobody holds its stdin any more.
+        .process_group(0)
         .spawn()
         .map_err(words)?;
     let heard = helper.stdout.take().ok_or("the helper has no voice")?;
@@ -445,6 +451,11 @@ fn hear(said: Said) {
                     log::warn!("A link from Discord did not open: {error}");
                 }
             }
+        }
+    }
+    if let Some(file) = said.file {
+        if let Some(app) = with(|surface| surface.app.clone()) {
+            say(&app, FILE, file);
         }
     }
     if let Some(what) = said.refused {

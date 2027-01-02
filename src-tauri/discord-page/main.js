@@ -40,19 +40,32 @@ const FREE = ['clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
 /** The clipboard is read for Discord's own "Paste", so only right after somebody pressed something there. Chromium
  * itself would let the page read it at any time once it may. */
 let touched = -Infinity;
-const mayPaste = (what) => what === 'clipboard-read' && performance.now() - touched < 3000;
+/** The last press of the mouse, or Enter or Space. Other keys are writing. */
+let pressed = -Infinity;
+const since = (time) => performance.now() - time;
+/** One window, or one way out of Discord, for one press. */
+let spent = -Infinity;
+function mayLeave(within = 10_000) {
+	if (pressed <= spent || since(pressed) > within) return false;
+	spent = performance.now();
+	return true;
+}
+const mayPaste = (what) => what === 'clipboard-read' && since(touched) < 3000;
 
 /**
  * One question for each device, however often Discord asks while it is open: it asks several times when somebody joins
  * a call. And never as a dialog that belongs to the window: Electron takes the presses away from a window under a
- * dialog and doesn't always give them back. People stood in a call then and couldn't leave it.
+ * dialog, and one that lies behind Wabi is never answered. "Not now" holds until the next press in Discord.
  */
 const asking = new Map();
+const saidNo = new Map();
 function ask(kind) {
+	if (saidNo.get(kind) > pressed) return Promise.resolve(false);
 	if (!asking.has(kind)) {
-		const links = [words().allow, words().no].map((word, at) => `<a href="https://pick.invalid/${at}"${at ? '' : ' autofocus'}>${word}</a>`);
+		const links = [words().allow, words().no].map((word, at) => `<a href="https://pick.invalid/${at}">${word}</a>`);
 		asking.set(kind, choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 136, useContentSize: true, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
 			if (at === 0) allow(kind);
+			else saidNo.set(kind, performance.now());
 			return at === 0;
 		}).finally(() => asking.delete(kind)));
 	}
@@ -70,16 +83,21 @@ async function mayUse(what, details) {
 	return true;
 }
 
-/** A page of our own with links, above everything. Pressing one is the answer, by its number, so it needs no script. */
+/** A page of our own with links, above everything. Pressing one is the answer, by its number, so it needs no script.
+ * It can come up under a hand that is writing or pressing something else: no link has the keyboard until somebody goes
+ * there with Tab, and the first moment counts for nothing. */
 let files = 0;
 function choose(links, look) {
 	const file = join(folder, `pick-${++files}.html`);
 	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- links -->', () => links), { mode: 0o600 });
 	const picker = new BrowserWindow({ ...look, alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
 	picker.on('page-title-updated', (event) => event.preventDefault());
+	let up = Infinity;
+	picker.webContents.once('did-finish-load', () => { up = performance.now(); });
 	return new Promise((done) => {
 		picker.webContents.on('will-navigate', (event) => {
 			event.preventDefault();
+			if (!(since(up) > 700)) return;
 			done(Number(new URL(event.url).pathname.slice(1)));
 			picker.close();
 		});
@@ -133,9 +151,11 @@ app.whenReady().then(() => {
 	const page = window.webContents;
 	const { session } = page;
 
-	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || mayPaste(what) || what === 'media' || allowed.has(what)));
-	session.setPermissionRequestHandler((asking, what, answer, details) => {
-		if (!isDiscord(details.requestingUrl ?? asking.getURL())) return answer(false);
+	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || mayPaste(what) || what === 'media' || allowed.has(what)) || what === 'fullscreen');
+	session.setPermissionRequestHandler((_, what, answer, details) => {
+		// A video from somewhere else may fill the screen, as in any browser. That is all a frame gets.
+		if (what === 'fullscreen') return answer(true);
+		if (!isDiscord(details.requestingUrl)) return answer(false);
 		if (what !== 'display-capture') {
 			return mayUse(what, details).catch(() => false).then((yes) => {
 				answer(yes);
@@ -148,8 +168,18 @@ app.whenReady().then(() => {
 		// gets a picture. (`forcefullyCrashRenderer` lets it run on for ten seconds.)
 		picking = false;
 		answer(true);
-		if (!picking) process.kill(page.getOSProcessId(), 'SIGKILL');
+		if (!picking) endPage();
 	});
+	/** Never a number that isn't a process of the page's: 0, when it is gone already, would mean a whole group. */
+	function endPage() {
+		let frames = [];
+		try { frames = page.mainFrame.framesInSubtree; } catch { /* gone already */ }
+		for (const frame of frames) {
+			try {
+				if (frame.osProcessId > 0) process.kill(frame.osProcessId, 'SIGKILL');
+			} catch { /* gone already */ }
+		}
+	}
 	let picking = false, choosing = false;
 	session.setDisplayMediaRequestHandler((request, answer) => {
 		picking = true;
@@ -158,26 +188,40 @@ app.whenReady().then(() => {
 		pickSource().then((video) => answer(video ? { video } : {}), () => answer({})).finally(() => { choosing = false; });
 	});
 	const coming = new Set();
-	session.on('will-download', (_, item) => {
+	/** What we fetch ourselves, because somebody pressed it. */
+	const wanted = new Set();
+	const fetchFile = (url) => {
+		wanted.add(url);
+		page.downloadURL(url);
+	};
+	session.on('will-download', (event, item) => {
+		// A slow line may take its time between the press and the file.
+		if (!wanted.delete(item.getURLChain()[0]) && since(pressed) > 30_000) {
+			event.preventDefault();
+			return say({ refused: 'a file nobody asked for' });
+		}
 		let path = freeName(item.getFilename());
 		while (coming.has(path)) path = freeName(`${Date.now()} ${item.getFilename()}`);
 		coming.add(path);
 		item.setSavePath(path);
-		item.once('done', () => coming.delete(path));
+		item.once('done', (_, how) => {
+			coming.delete(path);
+			if (how !== 'cancelled') say({ file: { name: basename(path), whole: how === 'completed' } });
+		});
 	});
 
 	// Where a link goes is decided in one place, in discord_page.rs.
 	page.setWindowOpenHandler(({ url }) => {
-		say({ link: url });
+		if (mayLeave()) say({ link: url });
 		return { action: 'deny' };
 	});
-	const stay = (event) => {
+	const stay = (event, within) => {
 		if (isDiscord(event.url)) return;
 		event.preventDefault();
-		say({ link: event.url });
+		if (mayLeave(within)) say({ link: event.url });
 	};
-	page.on('will-navigate', stay);
-	page.on('will-redirect', (event) => event.isMainFrame && stay(event));
+	page.on('will-navigate', (event) => stay(event));
+	page.on('will-redirect', (event) => event.isMainFrame && stay(event, 30_000));
 
 	// A notification that is pressed makes Discord go to its room, and that is all Chromium lets anybody notice. So the
 	// app hears that Discord went to another room, never to which. The first one after loading is Discord's own doing.
@@ -197,9 +241,15 @@ app.whenReady().then(() => {
 	page.on('before-mouse-event', (_, mouse) => {
 		if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') return;
 		touched = performance.now();
-		if (mouse.type === 'mouseDown') say({ pressed: true });
+		if (mouse.type !== 'mouseDown') return;
+		pressed = touched;
+		say({ pressed: true });
 	});
-	page.on('before-input-event', (_, key) => { if (key.type === 'keyDown') touched = performance.now(); });
+	page.on('before-input-event', (_, key) => {
+		if (key.type !== 'keyDown') return;
+		touched = performance.now();
+		if (!key.isAutoRepeat && (key.key === 'Enter' || key.key === ' ')) pressed = touched;
+	});
 	page.on('enter-html-full-screen', () => say({ full: true }));
 	page.on('leave-html-full-screen', () => say({ full: false }));
 
@@ -212,7 +262,7 @@ app.whenReady().then(() => {
 			at.isEditable && { label: word.all, role: 'selectAll' },
 			at.linkURL && { label: word.link, click: () => clipboard.writeText(at.linkURL) },
 			at.mediaType === 'image' && { label: word.image, click: () => page.copyImageAt(at.x, at.y) },
-			at.mediaType === 'image' && { label: word.save, click: () => page.downloadURL(at.srcURL) }
+			at.mediaType === 'image' && { label: word.save, click: () => fetchFile(at.srcURL) }
 		].filter(Boolean);
 		if (items.length) Menu.buildFromTemplate(items).popup({ window });
 	});
@@ -221,7 +271,7 @@ app.whenReady().then(() => {
 		show: () => window.showInactive(),
 		hide: () => window.hide(),
 		go: (url) => page.loadURL(url),
-		download: (url) => page.downloadURL(url),
+		download: fetchFile,
 		drop: (what) => drop(page, what).catch(() => {}),
 		zoom: (factor) => page.setZoomFactor(factor)
 	};
@@ -235,5 +285,10 @@ app.whenReady().then(() => {
 
 	say({ window: window.getNativeWindowHandle().readUInt32LE(0) });
 	page.loadURL(start).catch(() => {});
+});
+// A server may ask who somebody is by their personal certificate. Electron would hand over the first one it finds.
+app.on('select-client-certificate', (event, _page, _url, _list, answer) => {
+	event.preventDefault();
+	answer();
 });
 app.on('window-all-closed', () => app.exit(0));

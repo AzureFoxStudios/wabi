@@ -10,7 +10,7 @@ Linux and Windows. The Mac app doesn't have it yet. A browser and a phone show n
 - What comes out is what any browser shows: the number in the title, that it is up, that somebody pressed a link, a notification that was pressed, a file to save.
 - Nothing goes to a Wabi server and nothing to an AI.
 - It starts when somebody presses it, never by itself.
-- A link that leads out of Discord opens in your browser. Files go to your downloads folder (on Windows through your browser), never over one that is there.
+- A link that leads out of Discord opens in your browser, one for each press and never without one. Files go to your downloads folder, never over one that is there, and on Linux Wabi says so when one has arrived. On Windows a file somebody posted comes down in your browser.
 - It asks before it uses the microphone or the camera, and asks each time what to share of the screen.
 
 ## Two engines on Linux, one on Windows
@@ -23,6 +23,7 @@ On Linux there are two:
 |---|---|---|
 | When | X11, and Wayland once you said yes to a restart | everywhere else |
 | Pasting pictures | yes | depends on its version |
+| "Paste" in Discord's own menu | yes | no, use Ctrl+V |
 | Calls | Chromium can do them | no |
 
 **Chromium** is Electron as its makers publish it, about 120 MB. Wabi fetches it once, at the first press, and runs it only if the checksum in `src-tauri/src/discord_engine.rs` fits. It needs what most desktops have anyway: NSS, GBM, CUPS, and libnotify for notifications. The `.deb` recommends them. It is a program of its own (`src-tauri/discord-page/main.js`), and its window is put into Wabi's.
