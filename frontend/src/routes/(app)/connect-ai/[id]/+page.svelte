@@ -9,7 +9,7 @@
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { aiAppName } from '$lib/aiConnections';
 	import { initializeTheme } from '$lib/theme/initTheme';
-	import '../../../styles/components/desktop-hosting.css';
+	import '../../../../styles/components/desktop-hosting.css';
 
 	type Review = { project: string | null; wholeServer?: boolean; ownAi?: boolean; openToOthers?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
 	let step: 'loading' | 'sign-in' | 'review' | 'done' | 'stopped' = $state('loading');

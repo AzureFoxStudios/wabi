@@ -23,8 +23,8 @@
 	import { motion, show } from '$lib/opening/motion.svelte';
 	import Story from '$lib/opening/Story.svelte';
 	import { storyWords } from '$lib/opening/words';
-	import '../../styles/public-pages.css';
-	import '../../styles/opening.css';
+	import '../../../styles/public-pages.css';
+	import '../../../styles/opening.css';
 
 	$effect(() => storyWords($currentLocale));
 

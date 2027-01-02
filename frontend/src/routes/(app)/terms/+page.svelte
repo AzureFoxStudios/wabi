@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { onMount } from 'svelte';
 	import { initializeTheme } from '$lib/theme/initTheme';
-	import '../../styles/public-pages.css';
+	import '../../../styles/public-pages.css';
 
 	// Reading pages are reachable signed out; apply the viewer's saved theme so they match the app.
 	onMount(() => void initializeTheme(false));
