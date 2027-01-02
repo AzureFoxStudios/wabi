@@ -167,7 +167,7 @@ changes in its tables without noticing: it read its log up to a file that was mi
 and when somebody put that file back, only the log was whole again. Most rows do not say which
 change they are from, so nothing but the whole log shows that a page, a role or the name of a
 room is missing. But when the log skips a number, that change can have been the one that
-removed the row, so then the server says it at every start. On 29 backups of a server
+removed the row, so then the server says it at every start. On 30 backups of a server
 that had been in use for months, both gave the same rows, field by field, except for four that
 the version before had forgotten to remove.
 

@@ -3164,8 +3164,9 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
 /// cannot be read.
 #[tokio::test]
 async fn a_room_whose_deletion_is_missing_is_no_fault() {
-    let cases: [(Change, &str); 4] = [
-        (|folder| std::fs::remove_file(index(folder, 1)).unwrap(), "00000001.widx is missing"),
+    // What is wrong with the log, and what else the operator hears about it.
+    let cases: [(Change, Option<&str>); 4] = [
+        (|folder| std::fs::remove_file(index(folder, 1)).unwrap(), Some("00000001.widx is missing")),
         // Another change has its number.
         (
             |folder| {
@@ -3173,7 +3174,7 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
                 add_change(folder, 64, &[("ch_general", "of.no.version", b"?")]);
                 saved_with(folder, 64);
             },
-            "change 64 is in it twice, and not the same",
+            Some("change 64 is in it twice, and not the same"),
         ),
         // Nothing at all is there of change 64.
         (
@@ -3181,14 +3182,14 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
                 skip_a_number(folder, WRITTEN);
                 saved_with(folder, WRITTEN + 2);
             },
-            "",
+            None,
         ),
         (
             |folder| {
                 add_change(folder, 64, &[("ch_2", "channel_deleted", b"?")]);
                 saved_with(folder, 64);
             },
-            "",
+            None,
         ),
     ];
     let mut expected = expected();
@@ -3202,7 +3203,7 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
         assert!(!engine.must_sign_everybody_out().unwrap());
         let told = why(forget(&engine).await.unwrap());
         let perhaps = "change 2 (channel_created) is not in the saved tables (projections), and one that is missing or cannot be read";
-        assert!(told.contains(says) && told.contains(perhaps), "{told}");
+        assert!(says.map_or(told.starts_with(perhaps), |says| told.contains(says) && told.contains(perhaps)), "{told}");
     }
 }
 
