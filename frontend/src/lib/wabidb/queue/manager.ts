@@ -13,8 +13,8 @@ type NewAction = Omit<QueuedAction, 'id' | 'status' | 'createdAt'>;
 type News = { left?: string; accepted?: Accepted } | null;
 
 const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
-/** For so long a window has it to itself when it sends it anew. After that it may have been closed in the middle of it. */
-const ANEW_MS = 60_000;
+/** For so long a window has it to itself when it sends it anew: on a bad line that takes a while. After that it may have been closed in the middle of it. */
+const ANEW_MS = 2 * 60_000;
 const goesAnew = ({ anewAt }: QueuedAction): boolean => anewAt !== undefined && Math.abs(Date.now() - anewAt) < ANEW_MS;
 
 /** What waits for an answer goes by a name of its own, so that its row, its entry and the server's answer find each

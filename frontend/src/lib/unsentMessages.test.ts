@@ -398,8 +398,12 @@ test('two windows, and “Try again” in both: one of them sends it. When that 
 		await settle();
 		expect([line.all('message').length, told()]).toEqual([1, ['It is on its way already.']]);
 		expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed', deliveryOutcome: 'rejected' }]);
-		if (closed) kept.get(`corechat:${clientMessageId}`).anewAt -= 60_000;
-		else await other.releaseAnew(clientMessageId);
+		if (closed) {
+			// On a bad line sending takes a while, and the window is still at it.
+			kept.get(`corechat:${clientMessageId}`).anewAt -= 90_000;
+			expect(await new QueueManager().claimAnew(clientMessageId)).toBe(false);
+			kept.get(`corechat:${clientMessageId}`).anewAt -= 30_000;
+		} else await other.releaseAnew(clientMessageId);
 		unsentActs('hall', rows()[0])!.tryAgain!();
 		await settle();
 		expect([line.all('message').length, kept.size, await other.claimAnew(clientMessageId)]).toEqual([2, 1, false]);
