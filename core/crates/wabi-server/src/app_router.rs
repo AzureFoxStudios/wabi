@@ -29,18 +29,19 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
-use tower_http::trace::TraceLayer;
 use wabidb::engine::wabi_store::WabiStore;
 
-/// The request log names the path only. The query can hold a key: that of a
-/// signed file link, for one.
-fn request_span(request: &Request) -> tracing::Span {
-    tracing::debug_span!(
-        "request",
-        method = %request.method(),
-        path = %crate::upload_links::log_uri(request.uri()),
-        version = ?request.version(),
-    )
+/// Middleware: a request that the server could not answer gets a line in its log. That names the
+/// path only: the query can hold a key, that of a signed file link, for one. The others get no
+/// line. Two for each of them were most of what a quiet server wrote to its disk.
+async fn log_what_failed(request: Request, next: axum::middleware::Next) -> Response {
+    let (method, uri, start) = (request.method().clone(), request.uri().clone(), std::time::Instant::now());
+    let response = next.run(request).await;
+    if response.status().is_server_error() {
+        let (path, status, ms) = (crate::upload_links::log_uri(&uri), response.status(), start.elapsed().as_millis());
+        tracing::error!("{method} {path} was answered with {status} after {ms} ms");
+    }
+    response
 }
 
 /// Serve a file from the uploads directory.
@@ -482,6 +483,43 @@ fn is_safe_local_origin(origin: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod request_log_tests {
+    use super::{get, log_what_failed, Arc, Body, Request, Router, StatusCode};
+    use std::sync::Mutex;
+    use tower::ServiceExt;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_request_that_failed_is_in_the_log_and_without_its_key() {
+        let log = Log::default();
+        let writer = log.clone();
+        let listens = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_ansi(false).with_writer(move || writer.clone());
+        let _here = tracing::subscriber::set_default(listens.finish());
+        let app = Router::new()
+            .route("/fine", get(|| async { "" }))
+            .route("/broken", get(|| async { StatusCode::BAD_GATEWAY }))
+            .layer(axum::middleware::from_fn(log_what_failed));
+        for address in ["/fine?lk=secret", "/broken?lk=secret", "/none"] {
+            app.clone().oneshot(Request::builder().uri(address).body(Body::empty()).unwrap()).await.unwrap();
+        }
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("GET /broken was answered with 502 Bad Gateway after ") && !log.contains("secret"), "{log}");
+    }
 }
 
 #[cfg(test)]
@@ -1445,7 +1483,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // smaller at this speed and holds several MB for each until the last byte is taken. The
         // build's own files are there in Brotli already (`embedded_immutable_asset`).
         .layer(CompressionLayer::new().no_br())
-        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(log_what_failed))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -1476,7 +1514,7 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         .fallback(operator_door_fallback)
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
-        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(log_what_failed))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }

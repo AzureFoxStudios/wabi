@@ -1085,20 +1085,17 @@ pub fn operator_door_plan(
     }
 }
 
-/// What reaches the log file. The storage engine's warnings always do: a first
-/// start that rebuilds, a full disk and a skipped commit are only said there.
-/// A level the operator set for everything, or for `wabidb`, is left alone.
+/// What reaches the log file: what the server says of itself, and the storage engine's
+/// warnings. A first start that rebuilds, a full disk and a skipped commit are only said
+/// there. A level the operator set for everything, or for one of the two, is left alone.
 fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
-    let covers_engine = rust_log
-        .split(',')
-        .map(str::trim)
-        .any(|part| !part.is_empty() && (!part.contains('=') || part.starts_with("wabidb")));
-    let mut filter = tracing_subscriber::EnvFilter::builder().parse_lossy(rust_log);
-    for directive in ["wabi_server=info", "tower_http=debug"] {
-        filter = filter.add_directive(directive.parse().expect("a fixed log directive"));
-    }
-    if !covers_engine {
-        filter = filter.add_directive("wabidb=warn".parse().expect("a fixed log directive"));
+    let parts: Vec<&str> = rust_log.split(',').map(str::trim).filter(|part| !part.is_empty()).collect();
+    let is_for_everything = |part: &str| part.parse::<tracing::level_filters::LevelFilter>().is_ok();
+    let mut filter = tracing_subscriber::EnvFilter::builder().parse_lossy(parts.join(","));
+    for (name, level) in [("wabi_server", "info"), ("wabidb", "warn")] {
+        if !parts.iter().any(|part| is_for_everything(part) || part.split('=').next() == Some(name)) {
+            filter = filter.add_directive(format!("{name}={level}").parse().expect("a fixed log directive"));
+        }
     }
     filter
 }
@@ -1194,14 +1191,23 @@ mod operator_door_tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn engine_warnings_reach_the_log_unless_the_operator_chose_a_level() {
-        for (rust_log, expected) in
-            [("", "wabidb=warn"), ("wabi_server=debug", "wabidb=warn"), ("wabidb=debug", "wabidb=debug")]
-        {
+    fn the_log_holds_the_usual_unless_the_operator_chose_a_level() {
+        for (rust_log, server, engine) in [
+            ("", "wabi_server=info", "wabidb=warn"),
+            ("wabi_server=debug", "wabi_server=debug", "wabidb=warn"),
+            ("hyper=warn, wabidb=debug", "wabi_server=info", "wabidb=debug"),
+            // One part of it is not all of it.
+            ("wabidb::store=trace,wabi_server::socketio=warn", "wabi_server=info", "wabidb=warn"),
+        ] {
             let filter = super::log_filter(rust_log).to_string();
-            assert!(filter.split(',').any(|part| part == expected), "{rust_log:?}: {filter}");
+            for expected in [server, engine] {
+                assert_eq!(filter.split(',').filter(|part| *part == expected).count(), 1, "{rust_log:?}: {filter}");
+            }
         }
-        assert!(!super::log_filter("debug").to_string().contains("wabidb"));
+        for everything in ["warn", "DEBUG", "off"] {
+            let filter = super::log_filter(everything).to_string();
+            assert!(!filter.contains("wabi"), "{everything}: {filter}");
+        }
     }
 
     #[test]
