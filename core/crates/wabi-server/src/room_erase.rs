@@ -137,6 +137,7 @@ async fn erase_room(state: &AppState, room: &str, mut presentations: Vec<Vec<Str
     if room.starts_with("group-") {
         crate::api::conversation_notes::remove_channel_notes(&state.config.data_dir, room)?;
     }
+    #[cfg(feature = "wabi-lore")]
     if let Some(project) = deleted_rooms::number_of(room) {
         state.lore_backups.forget(project);
     }
