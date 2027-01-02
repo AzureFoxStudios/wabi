@@ -1,5 +1,5 @@
 import Prism from 'prismjs';
-import { writable } from 'svelte/store';
+import { readable } from 'svelte/store';
 import { askUntilThere, scriptLater } from './loadLater';
 
 // prismjs grammar components are classic scripts that mutate the GLOBAL Prism
@@ -16,18 +16,33 @@ if (!globalScope.Prism) {
 	globalScope.Prism = Prism;
 }
 
-/** True once the grammars have arrived. Who shows code in one color until then shows it again. */
-export const grammarsHere = writable(false);
-
 // Every grammar the app uses, as one download (prismGrammars.ts lists them in the order they
 // build on each other). One import per grammar, each waiting for the one before, cost 21 round
 // trips in a row. The import stays dynamic: it must not run before the pin.
 const getGrammars = scriptLater(() => import('./prismGrammars'), import.meta.url, () => true);
-let coming: Promise<void> | null = null;
 
-/** They come with the first code somebody sees, not with the app, and are asked for until they are there. Never wait for them with anything else: code can be read without. */
-export function ensurePrismGrammars(): Promise<void> {
-	return (coming ??= askUntilThere(getGrammars, () => true).then(() => grammarsHere.set(true)));
+/**
+ * True once the grammars have arrived. Who shows code in one color until then shows it again. They come with the first
+ * code somebody sees, not with the app: while anybody follows this, they are asked for until they are there.
+ */
+export const grammarsHere = readable(false, (set) => {
+	let wanted = true;
+	// A look in passing (`get`) asks for nothing.
+	void Promise.resolve().then(() => askUntilThere(getGrammars, () => wanted)).then((came) => { if (came) set(true); });
+	return () => { wanted = false; };
+});
+
+/** Once, as soon as they are there. Never wait for them with anything else: code can be read without. What it gives back ends the waiting. */
+export function whenGrammarsHere(then: () => void): () => void {
+	let done = false, stop: (() => void) | undefined;
+	stop = grammarsHere.subscribe((here) => {
+		if (!here || done) return;
+		done = true;
+		stop?.();
+		then();
+	});
+	if (done) stop();
+	return stop;
 }
 
 export default Prism;

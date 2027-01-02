@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { COMING, colorCode, colorsLater, hasColors } from './codeColors';
-import Prism, { ensurePrismGrammars, grammarsHere } from './prism';
+import { COMING, colorCode, colorsLater, hasColors, whenNotSelected } from './codeColors';
+import Prism, { grammarsHere, whenGrammarsHere } from './prism';
 import { renderLayersWithBlend } from './whiteboard/boardRenderer';
-import { CODE_TEXT_COLOR, TOKEN_COLORS } from './whiteboard/codeHighlight';
+import { CODE_TEXT_COLOR, TOKEN_COLORS, colorsComing } from './whiteboard/codeHighlight';
 
 const block = (language: string, code: string) => `<pre class="language-${language}"><code class="language-${language}">${code}</code></pre>`;
 const known = () => Object.keys(Prism.languages).filter((name) => typeof Prism.languages[name] === 'object');
@@ -52,11 +52,45 @@ test('a block that names something else gets no colors, and nobody fetches any f
 	}
 });
 
+test('they are asked for while somebody waits for them, and not for a look in passing', async () => {
+	let came = 0;
+	whenGrammarsHere(() => { came++; })();
+	expect(get(grammarsHere)).toBe(false);
+	expect([colorsComing('js'), colorsComing('cobol')]).toEqual([false, false]);
+	await new Promise((done) => setTimeout(done, 30));
+	expect([get(grammarsHere), came, known()]).toEqual([false, 0, core]);
+});
+
+test('what somebody has selected stays as it is until they let go of it', () => {
+	const page = globalThis as { document?: unknown; getSelection?: unknown }, { document, getSelection } = page;
+	const place = (isConnected = true) => ({ isConnected }) as Element, looks = new Set<() => void>();
+	let picked: Element | null = null;
+	page.document = { addEventListener: (_: string, look: () => void) => looks.add(look), removeEventListener: (_: string, look: () => void) => looks.delete(look) };
+	page.getSelection = () => ({ isCollapsed: !picked, containsNode: (one: Element, partly: boolean) => partly && one === picked });
+	try {
+		const done: string[] = [], held = place(), gone = place() as Element & { isConnected: boolean };
+		picked = held;
+		whenNotSelected(place(), () => done.push('another'));
+		whenNotSelected(held, () => done.push('held'));
+		for (const look of [...looks]) look();
+		expect(done).toEqual(['another']);
+		picked = null;
+		for (const look of [...looks]) look();
+		expect(done).toEqual(['another', 'held']);
+		picked = gone;
+		whenNotSelected(gone, () => done.push('gone'));
+		gone.isConnected = false;
+		for (const look of [...looks]) look();
+		expect([done.at(-1), looks.size]).toEqual(['gone', 0]);
+	} finally { Object.assign(page, { document, getSelection }); }
+});
+
 test('with the languages there, code is colored at once and keeps its words, on a board too', async () => {
 	expect(card('fn main() {}', 'rust')).toEqual([['fn main() {}', CODE_TEXT_COLOR]]); // a board asks for them
 	expect(card('fn main() {}', 'rust')).toEqual([]);
-	await ensurePrismGrammars();
-	expect(get(grammarsHere)).toBe(true);
+	expect(colorsComing('rs')).toBe(true); // a picture of the board waits for them
+	await new Promise<void>(whenGrammarsHere);
+	expect([get(grammarsHere), colorsComing('rs')]).toEqual([true, false]);
 	expect(known().filter((name) => !core.includes(name)).sort()).toEqual([...COMING].sort());
 	expect(card('fn main() {}', 'rust')[0]).toEqual(['fn', TOKEN_COLORS.keyword]); // and draws the same card again
 	const colored = colorCode('fn main() { a < b }', 'rust');

@@ -5,7 +5,7 @@
 // - when the script or the styles get lost, that one is asked for again without anybody doing anything, and no alarm;
 // - drawn, a formula looks like one, and the newest message is still in view;
 // - after that, the next formula is there at once;
-// - the colors of code come the same way, with the first block that needs them;
+// - the colors of code come the same way, with the first block that needs them, and not under a selection;
 // - a formula also keeps its shape under the rules of the desktop app, which drop styles written into the page as text.
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
 import assert from 'node:assert/strict';
@@ -175,8 +175,21 @@ try {
 	assert.equal(await alarm.count(), 0, 'no alarm for something that comes again by itself');
 	await picture('code-in-one-color');
 	const height = (await program.boundingBox()).height;
+	await open('plain-words');
+	await page.getByText('Costs $5 and then $7').waitFor();
+	const left = count(isColors);
+	await page.waitForTimeout(3000);
+	assert.equal(count(isColors), left, 'nobody looks at code any more, and nobody asks for its colors');
+	await open('programs');
+	await until('they are asked for again at once', () => count(isColors) > left);
+	await program.evaluate((code) => { const words = code.querySelector('wabi-code').firstChild; getSelection().setBaseAndExtent(words, 3, words, 7); });
+	const arrived = page.waitForResponse((answer) => isColors(new URL(answer.url()).pathname) && answer.ok(), { timeout: 40_000 });
 	letGo();
-	await program.locator('.token.keyword').first().waitFor({ timeout: 40_000 });
+	await arrived;
+	await page.waitForTimeout(500);
+	assert.deepEqual([await page.evaluate(() => getSelection().toString()), await program.locator('.token').count()], ['main', 0], 'what somebody has selected stays selected');
+	await page.evaluate(() => getSelection().removeAllRanges());
+	await program.locator('.token.keyword').first().waitFor();
 	assert.equal((await program.textContent()).trim(), PROGRAM, 'the same words');
 	assert.equal((await program.boundingBox()).height, height, 'nothing around it moves');
 	assert.equal(await page.locator('wabi-code').count(), 0);

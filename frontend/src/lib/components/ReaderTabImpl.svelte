@@ -146,7 +146,7 @@
 		html;
 		if (!selection || !view || (selection.contentType !== 'images' && !content)) return;
 		return untrack(() => {
-			let cancelled = false;
+			let cancelled = false, endColors = () => {};
 			clearTimeout(saveTimer);
 			activeDocumentKey = selection.docKey;
 			restoring = true;
@@ -166,7 +166,7 @@
 				wordCount = content ? countWords(content.textContent || '') : 0;
 				outline = content ? prepareReaderDocument(content) : [];
 				codeBlocks = content ? prepareReaderCodeBlocks(content, selection.format, selection.language, projectContext) : [];
-				if (content && codeBlocks.length) void highlightReaderCodeBlocks(content);
+				if (content && codeBlocks.length) endColors = highlightReaderCodeBlocks(content);
 				blocks = content ? readerBlocks(content) : Array.from(view.querySelectorAll<HTMLElement>('.reader-image-page'));
 				contentHasTitle = !!content?.querySelector('h1');
 				if (selection.format === 'code' && codeBlocks.length) sidebarTab = 'code';
@@ -179,6 +179,7 @@
 			});
 			return () => {
 				cancelled = true;
+				endColors();
 				clearTimeout(saveTimer);
 				if (activeDocumentKey === selection.docKey) persistPosition();
 			};

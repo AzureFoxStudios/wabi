@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	// Prism grammar components are loaded by $lib/prism (see that module for
 	// why they must not be statically imported here).
-	import Prism, { ensurePrismGrammars, grammarsHere } from '$lib/prism';
+	import Prism, { grammarsHere } from '$lib/prism';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 
@@ -94,8 +94,8 @@
 		};
 		const lang = map[ext];
 		if (!lang) return null;
-		if (!$grammarsHere) { void ensurePrismGrammars(); return null; } // in one color until then
 		const grammar = (Prism.languages as Record<string, object | undefined>)[lang];
+		if (!grammar) void $grammarsHere; // in one color until then
 		return grammar ? { grammar, lang } : null;
 	}
 
