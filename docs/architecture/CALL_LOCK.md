@@ -83,6 +83,22 @@ What locks a call is not part of the app's first load. `callLocks.ts` brings it 
 
 `callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
 
+## What it costs
+
+Measured on 2 January 2027 with two Chromium browsers and a server on one computer, the same call under lock and in the open.
+
+| | Locked | Open |
+|---|---|---|
+| A voice on its way up, 25 pieces a second | 482 bytes a piece, 96.5 kbit/s | 469 bytes, 93.8 kbit/s |
+| The same on its way down | 531 bytes, 106 kbit/s | 503 bytes, 100.5 kbit/s |
+| How the voice sounds (ViSQOL, 4.5 is a perfect copy): in one house | 4.4 to 4.5, 0.1 to 0.2 s late | 4.3 to 4.5, 0.1 to 0.2 s |
+| Thailand to Florida, 1 of 100 messages lost | 4.4 to 4.5, 0.5 to 0.6 s | 4.2 to 4.5, 0.5 to 0.6 s |
+| One bar (100 and 50 kbit/s, 600 ms, 3 of 100 lost) | 2.2 to 3.5, 1.1 to 1.6 s | 2.3 to 2.7, 0.8 to 1.5 s |
+
+The lock adds 24 bytes to the inside of a piece: 16 for the tag, the rest for its number under the key and the time it was sent, which no longer stands beside it in the open. The app's first load is as big as before, because the lock comes with the first call (19 kB).
+
+On a computer slowed down six times, with both cameras on, the page was busy for 84 % of the time under lock and for 81 % in the open. The voice kept its 25 pieces a second both ways. How many pictures came through changed more from round to round than between locked and open.
+
 ## Tests
 
 - `callLock/standards.test.ts`: the numbers of the two standards.
