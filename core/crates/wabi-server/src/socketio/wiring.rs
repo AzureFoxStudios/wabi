@@ -189,15 +189,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
             socket.on("watch-time", {
                 let s = state.clone();
                 move |socket: SocketRef, Data(data): Data<Value>, ack: AckSender| {
-                    let s = s.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-time", &data), s.app.instance_operations.clone(), socket.clone(), async move { on_watch_time(socket, data, ack).await })
+                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-time", &data), s.app.instance_operations.clone(), socket, async move { on_watch_time(data, ack).await })
                 }
             });
             socket.on("watch-join", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-join", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_join(socket, data, s, io).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-join", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_join(socket, data, s, io).await })
                 }
             });
             socket.on("watch-leave", {
@@ -211,49 +210,42 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-add", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_add(socket, data, s, io).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-add", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_add(socket, data, s, io).await })
+                }
+            });
+            socket.on("watch-title", {
+                let s = state.clone(); let io = io.clone();
+                move |socket: SocketRef, Data(data): Data<Value>| {
+                    let s = s.clone(); let io = io.clone();
+                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-title", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_title(socket, data, s, io).await })
                 }
             });
             socket.on("watch-remove", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-remove", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_remove(socket, data, s, io).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-remove", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_remove(socket, data, s, io).await })
                 }
             });
             socket.on("watch-move", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-move", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_move(socket, data, s, io).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-move", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_move(socket, data, s, io).await })
                 }
             });
-            socket.on("watch-play", {
+            socket.on("watch-press", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-play", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_control(socket, data, s, io, PlayAction::Play).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-press", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_press(socket, data, s, io).await })
                 }
             });
-            socket.on("watch-pause", {
+            socket.on("watch-vote", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-pause", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_control(socket, data, s, io, PlayAction::Pause).await })
-                }
-            });
-            socket.on("watch-seek", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-seek", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_control(socket, data, s, io, PlayAction::Seek).await })
-                }
-            });
-            socket.on("watch-skip", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-skip", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_control(socket, data, s, io, PlayAction::Skip).await })
+                    scoped_socket_event(Event::new(Kind::Told, "watch-vote", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_vote(socket, data, s, io).await })
                 }
             });
             socket.on("watch-ended", {
@@ -261,20 +253,6 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
                     scoped_socket_event(Event::new(Kind::Ordinary, "watch-ended", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_ended(socket, data, s, io).await })
-                }
-            });
-            socket.on("watch-mode", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-mode", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_mode(socket, data, s, io).await })
-                }
-            });
-            socket.on("watch-vote", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-vote", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_watch_vote(socket, data, s, io).await })
                 }
             });
 

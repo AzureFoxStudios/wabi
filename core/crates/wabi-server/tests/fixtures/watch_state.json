@@ -1,0 +1,16 @@
+{
+  "channelId": "room-1",
+  "rev": 7,
+  "current": { "id": "w3", "videoId": "dQw4w9wgGcQ", "title": "Night walk", "addedBy": "user-1", "addedByName": "Mira" },
+  "queue": [{ "id": "w4", "videoId": "oHg5SJYRHA0", "title": "", "addedBy": "user-2", "addedByName": "Owen" }],
+  "positionSec": 12.5,
+  "atMs": 1000000,
+  "playing": true,
+  "serverTimeMs": 1060000,
+  "control": "everybody",
+  "starterId": "user-1",
+  "starterName": "Mira",
+  "hostId": "user-1",
+  "viewers": [{ "userId": "user-1", "username": "Mira" }, { "userId": "user-2", "username": "Owen" }],
+  "vote": null
+}

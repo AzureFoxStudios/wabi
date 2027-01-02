@@ -157,6 +157,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("socketio/game_ops.rs", "on_game_pass", Contribution, "adds or changes something others in the room see"),
     ("socketio/game_ops.rs", "require_game_participation", ContributionHelper, "its callers are listed here"),
     ("socketio/group_members_messages.rs", "on_edit_message", CheckedAfter, "require_announcement_poster follows in the same fn"),
+    ("socketio/watch_ops.rs", "may_change_watch", Contribution, "starts, stops and queues what everybody in the room watches"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_cursor", Contribution, "adds or changes something others in the room see"),
     ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),
     ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),

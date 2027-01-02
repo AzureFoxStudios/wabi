@@ -367,8 +367,8 @@ pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     if let Err(error) = crate::api::calls::leave_voice_calls(state, user_id).await {
         warn!("[sio] user {user_id} is timed out, but the stored call list could not be updated: {error}");
     }
-    watch_timeout_user(state, user_id).await;
     let Some(io) = io else { return };
+    watch_evict_everywhere(&io, state, user_id).await;
     for (channel, gone) in &left {
         announce_voice_roster_evictions(&io, state, channel, gone).await;
     }
@@ -1222,7 +1222,7 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
                 close_empty_private_media_rooms(&state.app, Instant::now()).await;
-                watch_drop_idle(&state.app).await;
+                watch_sweep(&state.app).await;
             }).await;
         }
     })

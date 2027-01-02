@@ -710,6 +710,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
         crate::api::channels::forget_channel_retention(&state.app, &room.id).await;
         state.app.session_messages.write().await.remove(&room.id);
+        watch_drop_channel(&io, &state.app, &room.id).await;
     }
 
     let closed: Vec<Value> = rooms.iter().map(breakout_room_view).collect();
