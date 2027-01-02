@@ -10,6 +10,7 @@
 	import { openChannel } from '$lib/channelNavigation';
 	import { serverSettings, toggleServerMutedChannelId, getActiveServerUrl } from '$lib/serverSettings';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
+	import { rulesFromText } from '$lib/houseRules/ruleText';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { authSessionGeneration, getAuthToken } from '$lib/authSession';
@@ -43,6 +44,8 @@
 	let changingRole = $state('');
 	let editingChoices = $state(false);
 	let rulesText = $state('');
+	/** As they were made in a list (houseRules/); a text somebody wrote by hand is shown as it is. */
+	const rulesList = $derived(rulesFromText(rulesText));
 	let motionAllowed = $state(false);
 	let motionPaused = $state(false);
 	let pageVisible = $state(true);
@@ -202,7 +205,8 @@
 			{#if guideError}<p class="guide-error" role="alert">{guideError}</p>{/if}
 			<section class="reception-section">
 				<h2>{$_('community_rules.title')}</h2>
-				{#if rulesText}<p class="rules-excerpt">{rulesText.length > 320 ? `${rulesText.slice(0, 320).trimEnd()}…` : rulesText}</p>{:else}<p class="reception-hint">{$_('rb.no_rules')}{#if rulesChannel} {$_('rb.rules_room_pre')} <strong>#{rulesChannel.name}</strong> {$_('rb.rules_room_post')}{/if}</p>{/if}
+				{#if rulesList?.length}<ol class="rules-list">{#each rulesList.slice(0, 6) as rule (rule.id)}<li>{rule.name || rule.more}</li>{/each}</ol>
+				{:else if rulesText}<p class="rules-excerpt">{rulesText.length > 320 ? `${rulesText.slice(0, 320).trimEnd()}…` : rulesText}</p>{:else}<p class="reception-hint">{$_('rb.no_rules')}{#if rulesChannel} {$_('rb.rules_room_pre')} <strong>#{rulesChannel.name}</strong> {$_('rb.rules_room_post')}{/if}</p>{/if}
 				{#if !rulesText && rulesChannel}<button type="button" class="rules-button" onclick={() => openRoom(rulesChannel.id)}>{$_('rb.read_room', { values: { name: rulesChannel.name } })}</button>{/if}
 				{#if !rulesText && canWriteRules}<button type="button" class="rules-button" onclick={() => layoutStore.showAdminCenterStage()}>{$_('rb.publish_rules')}</button>{/if}
 				{#if $communityRulesAvailable}<button type="button" class="rules-button" onclick={() => communityRulesOpen.set(true)}>{$_('rb.read_all_rules')}</button>{/if}
@@ -464,6 +468,7 @@
 		color: var(--w-accent);
 		text-underline-offset: 3px;
 	}
+	.rules-list { display: grid; gap: 4px; max-width: var(--w-measure); margin: 0; padding-left: 1.5em; font: var(--w-t-read); overflow-wrap: anywhere; }
 	.rules-excerpt {
 		max-width: var(--w-measure);
 		font: var(--w-t-read);

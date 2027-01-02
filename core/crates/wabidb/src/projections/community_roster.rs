@@ -2,7 +2,7 @@
 //! Authority from its root key; this projection stores the versioned body.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -56,7 +56,7 @@ impl Projection for CommunityRosterProjection {
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let roster = decode(&event.payload)?;
-        if let Some(existing) = state.get(INDEX, KEY) {
+        if let Some(existing) = state.get(INDEX, KEY)? {
             let existing = decode(&existing)?;
             if existing.version.checked_add(1) != Some(roster.version) {
                 return Err(WabiError::Corrupt {
@@ -65,7 +65,7 @@ impl Projection for CommunityRosterProjection {
                 });
             }
         }
-        state.insert(INDEX, KEY.to_vec(), event.payload.clone(), event.commit_seq);
+        state.insert(INDEX, KEY.to_vec(), event.payload.clone())?;
         Ok(())
     }
 }
@@ -111,9 +111,9 @@ mod tests {
         projection.apply(&event(1, 4), &state).unwrap();
         assert!(projection.apply(&event(2, 6), &state).is_err());
         assert!(projection.apply(&event(3, 4), &state).is_err());
-        assert_eq!(decode(&state.get(INDEX, KEY).unwrap()).unwrap().version, 4);
+        assert_eq!(decode(&state.get(INDEX, KEY).unwrap().unwrap()).unwrap().version, 4);
 
         projection.apply(&event(4, 5), &state).unwrap();
-        assert_eq!(decode(&state.get(INDEX, KEY).unwrap()).unwrap().version, 5);
+        assert_eq!(decode(&state.get(INDEX, KEY).unwrap().unwrap()).unwrap().version, 5);
     }
 }

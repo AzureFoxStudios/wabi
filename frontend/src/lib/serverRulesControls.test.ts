@@ -106,7 +106,7 @@ describe('one control for each rule', () => {
 			.filter(([, text]) => /\b(saveAdminPolicy(<\w+>)?|closeToGuests(<\w+>)?|wired)\(|api\/admin\/policies\//.test(text));
 		for (const [id, { control, policyKey, savedBy }] of Object.entries(RULE_CONTROLS)) {
 			if (!policyKey) continue;
-			const expected = [savedBy ?? `components/${control}`, ...SECOND_WRITERS.filter((writer) => writer.policyKeys.includes(policyKey)).map((writer) => `components/${writer.file}`)];
+			const expected = [savedBy ?? `components/${control}`, ...SECOND_WRITERS.filter((writer) => writer.policyKeys.includes(policyKey)).map((writer) => writer.file)];
 			const found = writers.filter(([path, text]) => new RegExp(`['"\`/]${policyKey}['"\`?/]`).test(text)
 				|| (path === 'components/admin/OwnerSetupWalkthrough.svelte' && Object.values(STEPS).some((step) => step.policyKey === policyKey))).map(([path]) => path);
 			expect(found.sort(), id).toEqual(expected.sort());

@@ -10,7 +10,7 @@ const card = (taskId: string, more: Partial<ProjectCard> = {}): ProjectCard => (
 	assigneeUserId: null, createdByUserId: 2, updatedByUserId: 2, notes: '', checklist: [], relatedTaskIds: [], humanEstimateMinutes: null,
 	createdAtMicros: 1_000_000, updatedAtMicros: 2_000_000, revision: 1, isArchived: false, ...more
 });
-const names = (cards: readonly ProjectCard[] = []) => cards.map((item) => item.taskId);
+const names = (cards: readonly { taskId: string }[] = []) => cards.map((item) => item.taskId);
 
 describe('the cards on a project calendar', () => {
 	test('finished cards stay, archived and set-aside ones do not', () => {

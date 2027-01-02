@@ -124,7 +124,7 @@ fn count(posts: Vec<StandingPost>, votes: Vec<(Vec<u8>, u64)>, person: &HashMap<
 pub async fn overview(state: &AppState) -> Result<Overview, AppError> {
     let (mut posts, votes) = {
         let projections = state.wdb.engine().projection_state();
-        (ForumProjection::standing_posts(&projections), ForumProjection::up_votes(&projections))
+        (ForumProjection::standing_posts(&projections)?, ForumProjection::up_votes(&projections)?)
     };
     let mut shared = HashSet::new();
     for channel_id in posts.iter().map(|post| post.channel_id.clone()).collect::<HashSet<_>>() {

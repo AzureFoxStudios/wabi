@@ -28,7 +28,7 @@ import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { byItsTime, isStoredRow, unsentLast } from './historyWindow';
 import { showToast } from './toast';
-import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
+import { E2eeElsewhereError, E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 import { wayOf } from './openWords';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
@@ -79,7 +79,7 @@ channelMessages.subscribe((state) => {
 						return changed ? next : list;
 					}));
 				})
-				.catch((error) => console.warn('[e2ee] Message hydration failed', error))
+				.catch((error) => { e2eeSeenText.delete(scanKey); console.warn('[e2ee] Message hydration failed', error); })
 				.finally(() => e2eeHydrating.delete(key));
 		}
 	}
@@ -343,6 +343,8 @@ export async function sendMessage(
 				e2eeEpoch = encrypted.epoch;
 			}
 		} catch (error) {
+			// The view it was written in is gone, so nobody is told anything.
+			if (error instanceof E2eeElsewhereError) return { ok: false, reason: 'no_socket', told: true };
 			waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);
 			if (!waits) {
 				console.warn('[e2ee] send not encrypted:', error);

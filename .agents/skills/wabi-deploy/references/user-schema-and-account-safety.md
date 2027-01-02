@@ -1,5 +1,7 @@
 # User schema, owner health, and post-deploy account safety
 
+> **Old engine.** Written before the database became one SQLite file (`docs/architecture/STORAGE_FORMAT.md`). There is no `snapshot.json`, no `.wseg` file and no replay any more; what this page says about them no longer applies.
+
 > **WARNING (superseded lock guidance):** this file may tell you to delete `data/wabi-server/.lock` or `wabidb/.lock`. That predates the OS advisory-lock engine. Do **not** unlink `wabidb/.lock`; see `AGENTS.md` rule 9 and `docs/deployment/BACKUP_AND_RECOVERY.md`. A legacy root `data/wabi-server/.lock` may be removed only after every old Wabi process is confirmed stopped.
 
 Use when owners “disappear,” login fails while `setupRequired:false`, or after shipping a binary that touched `UserRecord` / projections.

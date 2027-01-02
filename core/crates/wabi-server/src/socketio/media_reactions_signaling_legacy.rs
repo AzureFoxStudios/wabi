@@ -1,6 +1,6 @@
 // WDB-compat shim: this file calls `state.app.wdb.X(...)` for
 // methods the WDB doesn't have equivalents for yet
-// (is_user_muted, get_channel_retention, mute_user, etc.).
+// (is_user_muted, mute_user, etc.).
 // The compat WdbClient in `db/` returns no-op defaults for all
 // of these. When WDB has the corresponding engine methods, this
 // file can be migrated to use `state.app.wdb.X(...)` instead.

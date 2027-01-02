@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { getWabiDB } from './index';
+import { getWabiDB, sentFromElsewhere } from './index';
 import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
 import { groupQueueDecision, isKeptDelete, NO_SERVER_QUEUE_ERROR, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
@@ -119,6 +119,7 @@ async function drainOnce(): Promise<void> {
 			if (eventName === 'message') {
 				const payload = action.payload as MessagePayload;
 				const { channelId, clientMessageId } = payload ?? {};
+				if (sentFromElsewhere.has(clientMessageId)) continue;
 				if (!channelId || !clientMessageId) {
 					await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
 					continue;

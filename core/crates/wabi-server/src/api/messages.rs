@@ -59,7 +59,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct MessageListResponse { messages: Vec<MessageResponse>, has_more: bool }
+pub(super) struct MessageListResponse {
+    messages: Vec<MessageResponse>, has_more: bool,
+    /// See `message_repeats::announce`.
+    knows_repeats: &'static str,
+}
 
 #[derive(Debug, Serialize)]
 struct MessageResponse {
@@ -184,7 +188,7 @@ pub(super) async fn get_messages(
         }
         messages.push(view);
     }
-    Ok(Json(MessageListResponse { messages, has_more }))
+    Ok(Json(MessageListResponse { messages, has_more, knows_repeats: crate::message_repeats::this_run() }))
 }
 
 #[derive(Debug, Deserialize)]

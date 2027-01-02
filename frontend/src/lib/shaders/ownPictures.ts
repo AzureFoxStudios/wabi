@@ -31,10 +31,10 @@ function softNoise(): ImageData {
 	return (noise = out);
 }
 
-/** A little picture of a boat with nothing around it, for shaders that change one. */
-function boat(): ImageData {
+/** A little picture of a boat, for shaders that change one. Alone it has round corners with nothing around them; `whole` goes to its edges. */
+function boat(whole = false): ImageData {
 	const canvas = Object.assign(document.createElement('canvas'), { width: SIDE, height: SIDE }), pen = canvas.getContext('2d', { willReadFrequently: true })!;
-	pen.beginPath(); pen.roundRect(16, 16, 224, 224, 36); pen.clip();
+	if (!whole) { pen.beginPath(); pen.roundRect(16, 16, 224, 224, 36); pen.clip(); }
 	const sky = pen.createLinearGradient(0, 16, 0, 170);
 	sky.addColorStop(0, '#2b4c6f'); sky.addColorStop(1, '#f0b67a');
 	pen.fillStyle = sky; pen.fillRect(0, 0, SIDE, SIDE);
@@ -57,6 +57,6 @@ export function ownPicture(which: OwnPicture, gray: boolean): ImageData {
 		for (let at = 0; at < one.data.length; at += 4) one.data[at + 1] = one.data[at + 2] = one.data[at];
 		return one;
 	}
-	if (which === 'sprite') return boat();
+	if (which === 'sprite' || which === 'scene') return boat(which === 'scene');
 	return which === 'white' ? plain(255, 255, 255, 255) : which === 'black' ? plain(0, 0, 0, 255) : which === 'clear' ? plain(0, 0, 0, 0) : plain(128, 128, 255, 255);
 }

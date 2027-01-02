@@ -6,7 +6,9 @@ import type { Thing } from '$lib/context-menu/openThing';
 import type { Choice, Remove } from '$lib/context-menu/thingItems';
 import { cardLink, ownTab } from '$lib/context-menu/thingLinks';
 import { completedAtFor, laneLabel } from './plannerBoard';
+import { wholeCard } from './projectCardApi';
 import type { ProjectTask } from './projectCalendar';
+import { isShort, type ListedCard } from './sharedCards';
 import { deleteTodo, updateTodo, visibleKanbanColumns } from './store';
 import type { KanbanColumn, Project, Todo, TodoStatus } from './types';
 
@@ -46,8 +48,13 @@ export const askDeleteTask = (todo: Todo): Promise<boolean> => {
 	});
 };
 
+/** What "Copy text" copies. The text of a finished card comes only then. */
+export const cardText = (card: ListedCard) => isShort(card)
+	? async () => words(card.title, (await wholeCard(card)).description)
+	: words(card.title, card.description);
+
 /** A shared card. `claim`, `move` and `archive` only where the board offers them. */
-export function cardThing(card: { channelId: string; taskId: string; title: string; description?: string | null }, { open, claim, move, archive }: {
+export function cardThing(card: ListedCard, { open, claim, move, archive }: {
 	open: () => void;
 	claim?: { label: string; run: () => unknown } | false;
 	move?: Choice;
@@ -59,7 +66,7 @@ export function cardThing(card: { channelId: string; taskId: string; title: stri
 		actions: () => ({
 			open,
 			href: cardLink(card.channelId, card.taskId),
-			copyText: words(card.title, card.description),
+			copyText: cardText(card),
 			own: claim ? [{ id: 'claim', label: claim.label, icon: 'check', onSelect: () => void claim.run() }] : [],
 			choices: move ? [move] : [],
 			remove: archive ? archiving(card.title, archive) : undefined

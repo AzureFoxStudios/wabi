@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { HOST_KNOWN, hostProblem } from './hostProblem';
+import { HOST_KNOWN, hostProblem, wasStopped } from './hostProblem';
 
 test('every answer it knows is one that is really given', async () => {
 	const files = await Promise.all([
@@ -13,6 +13,14 @@ test('every answer it knows is one that is really given', async () => {
 test('a place that does not start says so in plain words and keeps the reason', () => {
 	const reason = 'Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.';
 	expect(hostProblem(reason)).toEqual({ text: 'host_page.problem_start', detail: reason });
+});
+
+test('whoever stops a start is not told that it failed', () => {
+	expect(wasStopped('Stopped while it was starting. The data is kept.')).toBe(true);
+	expect(wasStopped(new Error('Stopped while it was starting. The data is kept.'))).toBe(true);
+	expect(wasStopped(new Error('Authority stopped during startup. The port may be occupied.'))).toBe(false);
+	// That the restore was undone has to be said.
+	expect(wasStopped('Restored data did not start; the original data was put back. Stopped while it was starting.')).toBe(false);
 });
 
 test('its own address is explained to the owner, not to a friend', () => {

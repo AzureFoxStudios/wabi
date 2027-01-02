@@ -23,7 +23,7 @@ import { plainUploadText } from './fileLinks/uploadLinks';
 import { encryptMessageForChannel, forgetReadable, knownReadable, prepareIncomingE2eeMessage } from './e2ee';
 import { askAbout, wayOf } from './openWords';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeEnvelopeText, isE2eeObserved, keepE2eeRead, sealedBesideWords, wireTextOf } from './e2eeEnvelope';
-import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
+import { E2eeElsewhereError, E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 import { editRefusalText, refusalReason } from './limitRefusal';
 import { showToast } from './toast';
 import { _ } from './i18n';
@@ -320,6 +320,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 				edit = { ...edit, newText: sealed.wireText, shown: { ...edit.shown, ...marks, [E2EE_OBSERVED]: true, [E2EE_READ]: read } as Partial<Message> };
 			} else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
 		} catch (error) {
+			if (error instanceof E2eeElsewhereError) return false; // as in `sendMessage`
 			waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);
 			if (!waits) {
 				console.warn('[e2ee] edit not encrypted:', error);
