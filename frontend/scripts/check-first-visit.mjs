@@ -77,7 +77,8 @@ for (const [what, module, instead] of [
 	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
 	['what reads and plays shaders', /\/src\/lib\/shaders\/(?:readShader|shaderPlayer)\.ts$/, 'src/lib/shaders/play.ts comes with the press on play; the app only knows shaderFile.ts.'],
 	['the card of a shader', /\/src\/lib\/components\/shaders\/ShaderView\.svelte$/, 'MessageFileContent.svelte and GalleryLightbox.svelte import it where they show one.'],
-	['the languages that color code (Prism)', /\/src\/lib\/prismGrammars\.ts$/, 'src/lib/codeColors.ts brings them with the first block of code.']
+	['the languages that color code (Prism)', /\/src\/lib\/prismGrammars\.ts$/, 'src/lib/codeColors.ts brings them with the first block of code.'],
+	['what locks a call', /\/src\/lib\/callLock\/(?:callLock|lockedWire|callKeys|callPieces|hpke|sframe)\.ts$/, 'src/lib/callLocks.ts brings it with the first call; everybody else takes only its types.']
 ]) {
 	const files = holding(module);
 	if (!files.length) problems.push(`No file holds ${what}: this check no longer finds what it should measure.`);

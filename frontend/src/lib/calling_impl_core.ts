@@ -18,6 +18,7 @@ import { ensureChannelMembership } from './api/channelAccess';
 import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
+import { isFailedModuleLoad } from './failedScreenLoad';
 import { showToast } from './toast';
 import { forgetTroubles, tellTrouble } from './pictureTrouble';
 import type { PictureKind } from './pictureBrake';
@@ -123,7 +124,7 @@ import {
 	type ExperimentalWabidbCallScope
 } from './experimentalWabidbCalls';
 import { clearAllRecordingPresence, recordedHere, removeDirectRecordingParticipant } from './callRecordingPresence';
-import { beginLock, endLock, lockFor, whenForged } from './callLocks';
+import { beginLock, bringLocks, endLock, lockFor, whenForged } from './callLocks';
 import {
 	PERFORMANCE_GUARD_SAMPLE_MS,
 	PERFORMANCE_GUARD_LAG_THRESHOLD_MS,
@@ -2574,9 +2575,9 @@ export async function startCall(
 			throw new Error(`No connection to server. Calls require an active connection to the ${brandName} server.`);
 		}
 
-		await prefetchTurnCredentials().catch((err) => {
+		await Promise.all([bringLocks(), prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
-		});
+		})]);
 		await resolveActiveTransport();
 		const stream = await ensureLocalAudioStream();
 		if (isVideoCall && needsCamera(stream)) {
@@ -2981,17 +2982,18 @@ export async function answerCall(
 		callOfflineNotice.set(DIRECT_ROUTE_MISMATCH_NOTICE);
 		return null;
 	}
-	const lock = beginLock(callerId, 'called');
-	await lock.met(ringing?.userId === callerId ? ringing.lock : undefined);
-	if (lock.view.state === 'wrong') {
-		decline(socket, ringing, callerId, { reason: 'could_not_answer' });
-		endLock();
-		incomingCall.set(null);
-		callOfflineNotice.set(get(_)('calls.lock_wrong'));
-		return null;
-	}
 	answersUnderWay++;
 	try {
+		await bringLocks();
+		const lock = beginLock(callerId, 'called');
+		await lock.met(ringing?.userId === callerId ? ringing.lock : undefined);
+		if (lock.view.state === 'wrong') {
+			decline(socket, ringing, callerId, { reason: 'could_not_answer' });
+			endLock();
+			incomingCall.set(null);
+			callOfflineNotice.set(get(_)('calls.lock_wrong'));
+			return null;
+		}
 		await prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
 		});
@@ -4392,6 +4394,8 @@ export function isSfuMediaTransportActive(): boolean {
 
 /** `running`: the call goes on, and a notice that stands over it is not about this. */
 function handleMediaError(error: DOMException | Error, action: string, running = false) {
+	// A part of the app did not arrive. What stands there about the connection says it better.
+	if (!running && isFailedModuleLoad(error)) return;
 	if (error instanceof NoMediaHereError) {
 		callOfflineNotice.set(null); // it says that the connection is to blame
 		showToast(error.message, 'error');

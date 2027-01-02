@@ -79,7 +79,9 @@ Whoever records says so in every piece and in every signed description, besides 
 
 ## Where it sits
 
-`callLocks.ts` holds the lock of the call that goes on and keeps it while the call moves from one way to another. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
+What locks a call is not part of the app's first load. `callLocks.ts` brings it (`callLock/parts.ts`) with the first ring or the first call from here, and is the only file that may: everybody else takes types and nothing more, and `scripts/check-first-visit.mjs` fails otherwise. It is there before anything of a call goes out. When it gets lost on the way, the call does not begin, and the next try asks for the file again.
+
+`callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
 
 ## Tests
 
@@ -87,5 +89,6 @@ Whoever records says so in every piece and in every signed description, besides 
 - `callLock/protocol.test.ts`: what exactly stands under each signature and each lock. Whoever changes one of these texts locks out the apps that are out there, so that needs a new name in it (`-v2`) and both for a while.
 - `callLock/callLock.test.ts`: two devices and a server between them that loses, changes, repeats, swaps and makes up messages.
 - `callLocks.test.ts`: the same through the real code that rings, answers, moves and ends a call.
+- `callLockLate.test.ts`: the file with the lock gets lost on the way.
 - `scripts/call-lock-browser-smoke.mjs`: two real browsers. Every message between them and the server goes through the check.
 - `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`.

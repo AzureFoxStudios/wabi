@@ -7,16 +7,37 @@ import { get } from 'svelte/store';
 import { tick } from 'svelte';
 import { keyOfAccount } from './authSession';
 import { callAccountId } from './callIdentity';
-import { CallLock, type WhyWrong } from './callLock/callLock';
+import type { CallLock, WhyWrong } from './callLock/callLock';
+import type { LockedWire } from './callLock/lockedWire';
+import type { CallLockParts } from './callLock/parts';
 import { recordedHere, recordsUnderLock } from './callRecordingPresence';
 import { callSessionManager } from './callSessionManager';
 import { directCallSessionId, wabidbDmSessionKey } from './callSessionTypes';
-import { callLockViews } from './callingStateStores';
+import { callLockViews, incomingCall } from './callingStateStores';
 import { callDevice } from './e2ee';
+import { scriptLater } from './loadLater';
 import { stableUserPrefix } from './pictureStreams';
 
 const LOOK_MS = 500;
 const locks = new Map<string, { lock: CallLock; clock: ReturnType<typeof setInterval> }>();
+
+let parts: CallLockParts | null = null;
+const getParts = scriptLater(() => import('./callLock/parts'), import.meta.url, (file) => {
+	const found = Object.values(file).find((one): one is CallLockParts => Boolean((one as CallLockParts | null)?.LockedWire));
+	if (!found) throw new Error('The file of the lock holds no lock');
+	return found;
+});
+/**
+ * What locks a call comes with the first one, and is here before anything of it goes out. When it gets lost on the way, the call does
+ * not begin: none goes on in the open because of that. The next try asks for it again.
+ */
+export async function bringLocks(): Promise<void> { parts ??= await getParts(); }
+function brought(): CallLockParts {
+	if (!parts) throw new Error('What locks a call is not here');
+	return parts;
+}
+// While it rings, so that nobody who answers waits for it.
+incomingCall.subscribe((ring) => { if (ring && !ring.channelId) void bringLocks().catch(() => undefined); });
 
 let forged: (peer: string, why: WhyWrong) => void = () => {};
 /** The one thing to do about a call that is not with whom it says: to end it. */
@@ -41,7 +62,7 @@ function rememberLocked(user: string): void {
 export function beginLock(peer: string, part: 'caller' | 'called'): CallLock {
 	endLock(); // one at a time
 	const id = directCallSessionId(peer), me = stableUserPrefix(String(callAccountId())), other = stableUserPrefix(peer);
-	const lock = new CallLock(wabidbDmSessionKey(me, other), me, other, part, {
+	const lock = new (brought().CallLock)(wabidbDmSessionKey(me, other), me, other, part, {
 		identity: callDevice(),
 		lockedBefore: lockedWith().includes(other),
 		show(view) {
@@ -61,6 +82,9 @@ export function beginLock(peer: string, part: 'caller' | 'called'): CallLock {
 
 /** The lock of the call with this person that goes on now. None can go on without one: then it says on the screen how it is. */
 export const lockFor = (peer: string): CallLock => locks.get(directCallSessionId(peer))?.lock ?? beginLock(peer, 'called');
+
+/** What its relay and its lane take for the connection (lockedWire.ts). `anew`: both have to begin again. */
+export const lockedLine = (under: unknown, lock: CallLock, anew: () => void): LockedWire => new (brought().LockedWire)(under, lock, anew);
 
 /** The call of two is over. */
 export function endLock(): void {

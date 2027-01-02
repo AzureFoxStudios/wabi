@@ -30,8 +30,7 @@ import {
 	resumeCallAudioGraph
 } from './callAudioGraph';
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
-import { LockedWire } from './callLock/lockedWire';
-import { lockFor } from './callLocks';
+import { lockedLine, lockFor } from './callLocks';
 import { hasWebCodecs } from './mediaCapabilities';
 import { joinRelayRoom } from './relayRoom';
 import { voiceRoom } from './thinVoice';
@@ -576,7 +575,7 @@ async function doConnectWabidbCall(
 		// line; everything else of the connection is as it was. When another key counts, both begin anew.
 		const lock = peerUserId ? lockFor(peerUserId) : null;
 		let lane: WabidbVideoLane | undefined;
-		const line = lock ? new LockedWire(socket, lock, () => {
+		const line = lock ? lockedLine(socket, lock, () => {
 			relay?.beginAnew().catch((error: Error) => console.error('[Wabidb] the sound could not begin anew:', error));
 			lane?.beginAnew();
 		}) : socket;

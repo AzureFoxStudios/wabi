@@ -238,6 +238,9 @@ const { addMessages, init } = await import('svelte-i18n');
 addMessages('en', (await import('../src/lib/i18n/locales/en.json')).default);
 init({ fallbackLocale: 'en', initialLocale: 'en' });
 
+// It comes with the first call, and no test waits for a file (callLocks.ts).
+await import('../src/lib/callLock/parts');
+
 const { callSocketDisconnected, callSocketInitialized } = await import('../src/lib/callSocketLifecycle');
 let connections = 0;
 /** The app's connection from now on. */
