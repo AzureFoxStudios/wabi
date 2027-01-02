@@ -1,13 +1,22 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { filledExample } from './botExamples';
+import { exampleFile, filledExample } from './botExamples';
+
+const file = (name: string) => readFileSync(new URL(`../../../examples/bots/${name}`, import.meta.url), 'utf8');
 
 test('the page shows the same programs as examples/bots', () => {
-	const js = readFileSync(new URL('../../../examples/bots/dice.mjs', import.meta.url), 'utf8');
-	const py = readFileSync(new URL('../../../examples/bots/dice.py', import.meta.url), 'utf8');
-	expect(filledExample('js', '{{SERVER}}', '{{KEY}}')).toBe(js);
-	expect(filledExample('py', '{{SERVER}}', '{{KEY}}')).toBe(py);
-	expect(filledExample('js', 'https://wabi.example', 'wbt_abc')).toContain('https://wabi.example');
-	expect(filledExample('js', 'https://wabi.example', 'wbt_abc')).toContain('wbt_abc');
-	expect(filledExample('js', 'https://wabi.example', 'wbt_abc')).not.toContain('{{');
+	for (const language of ['js', 'py'] as const) {
+		// Changed one? Copy its text into PROGRAMS in botExamples.ts, with \ ` and ${ written as \\ \` and \${.
+		expect(filledExample(language, '{{SERVER}}', '{{KEY}}')).toBe(file(exampleFile(language)));
+	}
+});
+
+test('address and key are filled in, once each and between the quotes', () => {
+	for (const language of ['js', 'py'] as const) {
+		const program = filledExample(language, 'https://wabi.example', 'wbt_$&abc');
+		expect(program).toContain('https://wabi.example');
+		expect(program).toContain('wbt_$&abc');
+		expect(program).not.toContain('{{');
+		expect(filledExample(language, `https://x'"\\\n;evil()`, 'k')).toContain('https://x;evil()');
+	}
 });

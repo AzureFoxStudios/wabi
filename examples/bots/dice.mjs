@@ -1,89 +1,70 @@
-// Save as dice.mjs, run: node dice.mjs
-// Then write @dice 2d6 in a channel the bot is in, or /roll 2d6
-if (typeof fetch !== 'function') {
-	console.error('This bot needs Node 18 or newer.');
-	process.exit(1);
-}
+// A bot for Wabi that rolls dice. Save it as dice.mjs and start it: node dice.mjs
+// Then write "@dice 2d6" or "/roll 2d6" in a channel the bot is in. It needs Node 18 or newer.
 const SERVER = '{{SERVER}}';
 const KEY = '{{KEY}}';
-const headers = { Authorization: 'Bot ' + KEY, 'Content-Type': 'application/json' };
 
-async function api(path, init = {}) {
-	const response = await fetch(SERVER + path, { ...init, headers: { ...headers, ...init.headers } });
-	const body = await response.json().catch(() => ({}));
-	if (!response.ok) {
-		const error = new Error(body.error || String(response.status));
-		error.status = response.status;
-		throw error;
-	}
-	return body;
+function stop(why) {
+	console.error(why);
+	process.exit(1);
+}
+if (typeof fetch !== 'function') stop('This bot needs Node 18 or newer. This is Node ' + process.versions.node + '.');
+
+// One call to the server.
+async function ask(method, path, body) {
+	const answer = await fetch(SERVER + path, {
+		method,
+		headers: { Authorization: 'Bot ' + KEY, 'Content-Type': 'application/json' },
+		body: body && JSON.stringify(body),
+		signal: AbortSignal.timeout(40000)
+	});
+	if (answer.status === 401) stop("The key isn't right (401). Make a new one in Server Center › AI and bots.");
+	const data = await answer.json().catch(() => ({ error: 'The server answered ' + answer.status }));
+	if (data.error) throw Object.assign(new Error(data.error), { status: answer.status });
+	return data;
 }
 
-function roll(text) {
-	const match = /(\d*)d(\d+)/i.exec(text) || [0, 1, 6];
-	const n = Math.min(20, Math.max(1, Number(match[1] || 1)));
-	const sides = Math.min(100, Math.max(2, Number(match[2] || 6)));
-	const faces = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
-	return faces.join(' + ') + (n > 1 ? ' = ' + faces.reduce((a, b) => a + b, 0) : '');
-}
-
-function stop(error) {
-	if (error.status === 401) {
-		console.error("The key isn't right (401). Make a new one in Server Center › AI and bots.");
-		process.exit(1);
-	}
-	if (error.status === 409) {
-		console.error('Another program is listening with this key.');
-		process.exit(1);
-	}
-}
-
-let wait = 1000;
-let lost = false;
-async function ready() {
-	for (;;) {
+// The same until it works: again after 1, 2, 4 … 30 seconds.
+async function askUntilItWorks(method, path, body) {
+	for (let wait = 0; ; ) {
 		try {
-			await api('/api/bot/commands', { method: 'PUT', body: JSON.stringify({ commands: [{ name: 'roll', description: 'roll some dice' }] }) });
-			return;
+			const data = await ask(method, path, body);
+			if (wait) console.log('Back again.');
+			return data;
 		} catch (error) {
-			stop(error);
-			if (!lost) console.error('The line is lost. Trying again.');
-			lost = true;
-			await new Promise((done) => setTimeout(done, wait));
-			wait = Math.min(30000, wait * 2);
+			if (error.status === 409) stop('Another program is listening with this key.');
+			if (error.status === 400) stop(error.message);
+			if (!wait) console.error('Trying again: ' + (error.status ? error.message : 'the line is lost (' + ((error.cause && error.cause.code) || error.message) + ')'));
+			wait = Math.min(30, wait * 2 || 1);
+			await new Promise((done) => setTimeout(done, wait * 1000));
 		}
 	}
 }
 
-await ready();
-if (lost) console.log('Back again.');
-console.log('dice is listening. Write @dice 2d6 in the channel.');
-wait = 1000;
-lost = false;
-let after = '';
-for (;;) {
-	try {
-		const inbox = await api('/api/bot/inbox?wait=25' + (after ? '&after=' + after : ''));
-		if (lost) console.log('Back again.');
-		lost = false;
-		wait = 1000;
-		after = inbox.cursor || after;
-		for (const event of inbox.events || []) {
+// "2d6" is two dice with six sides. Without that it is one.
+const DICE = /\b(\d*)d(\d+)\b/i;
+function roll(text) {
+	const [, many, sides] = DICE.exec(text) || [0, 1, 6];
+	const dice = [];
+	while (dice.length < Math.min(Number(many) || 1, 20)) dice.push(1 + Math.floor(Math.random() * Math.min(sides, 1000)));
+	return '🎲 ' + dice.join(' + ') + (dice.length > 1 ? ' = ' + dice.reduce((sum, die) => sum + die) : '');
+}
+
+async function main() {
+	await askUntilItWorks('PUT', '/api/bot/commands', { commands: [{ name: 'roll', description: 'roll some dice, like 2d6' }] });
+	const name = (await askUntilItWorks('GET', '/api/bot/rooms')).bot.username;
+	console.log(name + ' is listening. Write @' + name + ' 2d6 in the channel.');
+	let after = '';
+	for (;;) {
+		const inbox = await askUntilItWorks('GET', '/api/bot/inbox?wait=25&after=' + after);
+		after = inbox.cursor;
+		for (const event of inbox.events) {
+			if (event.kind === 'reply' && !DICE.test(event.text)) continue; // Somebody says thanks.
 			try {
-				const words = event.kind === 'command' ? event.rest : event.text;
-				if (event.kind === 'command' || /\d*d\d+/i.test(words) || event.kind === 'mention') {
-					await api('/api/bot/send-message', { method: 'POST', body: JSON.stringify({ channel_id: event.channelId, content: roll(words || '1d6'), replyTo: event.messageId }) });
-				}
+				await ask('POST', '/api/bot/send-message', { channel_id: event.channelId, replyTo: event.messageId, content: roll(event.text) });
 			} catch (error) {
-				stop(error);
-				console.error(error.message || 'One answer did not go out.');
+				console.error('"' + event.text + '" got no answer: ' + error.message); // The others still get theirs.
 			}
 		}
-	} catch (error) {
-		stop(error);
-		if (!lost) console.error('The line is lost. Trying again.');
-		lost = true;
-		await new Promise((done) => setTimeout(done, wait));
-		wait = Math.min(30000, wait * 2);
 	}
 }
+main();

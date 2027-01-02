@@ -1,182 +1,179 @@
-/** The example programs, with this server and this key filled in. Same files as examples/bots. */
-const diceMjs = `// Save as dice.mjs, run: node dice.mjs
-// Then write @dice 2d6 in a channel the bot is in, or /roll 2d6
-if (typeof fetch !== 'function') {
-	console.error('This bot needs Node 18 or newer.');
-	process.exit(1);
-}
+/**
+ * The example bots that Server Center shows, with the address of this server and the key filled in.
+ * They are the files in `examples/bots`, word for word: `botExamples.test.ts` compares them, and
+ * says how to copy a changed one into this file.
+ */
+export type BotLanguage = 'js' | 'py';
+
+const PROGRAMS: Record<BotLanguage, { file: string; run: string; text: string }> = {
+	js: {
+		file: 'dice.mjs',
+		run: 'node dice.mjs',
+		text: `// A bot for Wabi that rolls dice. Save it as dice.mjs and start it: node dice.mjs
+// Then write "@dice 2d6" or "/roll 2d6" in a channel the bot is in. It needs Node 18 or newer.
 const SERVER = '{{SERVER}}';
 const KEY = '{{KEY}}';
-const headers = { Authorization: 'Bot ' + KEY, 'Content-Type': 'application/json' };
 
-async function api(path, init = {}) {
-	const response = await fetch(SERVER + path, { ...init, headers: { ...headers, ...init.headers } });
-	const body = await response.json().catch(() => ({}));
-	if (!response.ok) {
-		const error = new Error(body.error || String(response.status));
-		error.status = response.status;
-		throw error;
-	}
-	return body;
+function stop(why) {
+	console.error(why);
+	process.exit(1);
+}
+if (typeof fetch !== 'function') stop('This bot needs Node 18 or newer. This is Node ' + process.versions.node + '.');
+
+// One call to the server.
+async function ask(method, path, body) {
+	const answer = await fetch(SERVER + path, {
+		method,
+		headers: { Authorization: 'Bot ' + KEY, 'Content-Type': 'application/json' },
+		body: body && JSON.stringify(body),
+		signal: AbortSignal.timeout(40000)
+	});
+	if (answer.status === 401) stop("The key isn't right (401). Make a new one in Server Center › AI and bots.");
+	const data = await answer.json().catch(() => ({ error: 'The server answered ' + answer.status }));
+	if (data.error) throw Object.assign(new Error(data.error), { status: answer.status });
+	return data;
 }
 
-function roll(text) {
-	const match = /(\\d*)d(\\d+)/i.exec(text) || [0, 1, 6];
-	const n = Math.min(20, Math.max(1, Number(match[1] || 1)));
-	const sides = Math.min(100, Math.max(2, Number(match[2] || 6)));
-	const faces = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
-	return faces.join(' + ') + (n > 1 ? ' = ' + faces.reduce((a, b) => a + b, 0) : '');
-}
-
-function stop(error) {
-	if (error.status === 401) {
-		console.error("The key isn't right (401). Make a new one in Server Center › AI and bots.");
-		process.exit(1);
-	}
-	if (error.status === 409) {
-		console.error('Another program is listening with this key.');
-		process.exit(1);
-	}
-}
-
-let wait = 1000;
-let lost = false;
-async function ready() {
-	for (;;) {
+// The same until it works: again after 1, 2, 4 … 30 seconds.
+async function askUntilItWorks(method, path, body) {
+	for (let wait = 0; ; ) {
 		try {
-			await api('/api/bot/commands', { method: 'PUT', body: JSON.stringify({ commands: [{ name: 'roll', description: 'roll some dice' }] }) });
-			return;
+			const data = await ask(method, path, body);
+			if (wait) console.log('Back again.');
+			return data;
 		} catch (error) {
-			stop(error);
-			if (!lost) console.error('The line is lost. Trying again.');
-			lost = true;
-			await new Promise((done) => setTimeout(done, wait));
-			wait = Math.min(30000, wait * 2);
+			if (error.status === 409) stop('Another program is listening with this key.');
+			if (error.status === 400) stop(error.message);
+			if (!wait) console.error('Trying again: ' + (error.status ? error.message : 'the line is lost (' + ((error.cause && error.cause.code) || error.message) + ')'));
+			wait = Math.min(30, wait * 2 || 1);
+			await new Promise((done) => setTimeout(done, wait * 1000));
 		}
 	}
 }
 
-await ready();
-if (lost) console.log('Back again.');
-console.log('dice is listening. Write @dice 2d6 in the channel.');
-wait = 1000;
-lost = false;
-let after = '';
-for (;;) {
-	try {
-		const inbox = await api('/api/bot/inbox?wait=25' + (after ? '&after=' + after : ''));
-		if (lost) console.log('Back again.');
-		lost = false;
-		wait = 1000;
-		after = inbox.cursor || after;
-		for (const event of inbox.events || []) {
+// "2d6" is two dice with six sides. Without that it is one.
+const DICE = /\\b(\\d*)d(\\d+)\\b/i;
+function roll(text) {
+	const [, many, sides] = DICE.exec(text) || [0, 1, 6];
+	const dice = [];
+	while (dice.length < Math.min(Number(many) || 1, 20)) dice.push(1 + Math.floor(Math.random() * Math.min(sides, 1000)));
+	return '🎲 ' + dice.join(' + ') + (dice.length > 1 ? ' = ' + dice.reduce((sum, die) => sum + die) : '');
+}
+
+async function main() {
+	await askUntilItWorks('PUT', '/api/bot/commands', { commands: [{ name: 'roll', description: 'roll some dice, like 2d6' }] });
+	const name = (await askUntilItWorks('GET', '/api/bot/rooms')).bot.username;
+	console.log(name + ' is listening. Write @' + name + ' 2d6 in the channel.');
+	let after = '';
+	for (;;) {
+		const inbox = await askUntilItWorks('GET', '/api/bot/inbox?wait=25&after=' + after);
+		after = inbox.cursor;
+		for (const event of inbox.events) {
+			if (event.kind === 'reply' && !DICE.test(event.text)) continue; // Somebody says thanks.
 			try {
-				const words = event.kind === 'command' ? event.rest : event.text;
-				if (event.kind === 'command' || /\\d*d\\d+/i.test(words) || event.kind === 'mention') {
-					await api('/api/bot/send-message', { method: 'POST', body: JSON.stringify({ channel_id: event.channelId, content: roll(words || '1d6'), replyTo: event.messageId }) });
-				}
+				await ask('POST', '/api/bot/send-message', { channel_id: event.channelId, replyTo: event.messageId, content: roll(event.text) });
 			} catch (error) {
-				stop(error);
-				console.error(error.message || 'One answer did not go out.');
+				console.error('"' + event.text + '" got no answer: ' + error.message); // The others still get theirs.
 			}
 		}
-	} catch (error) {
-		stop(error);
-		if (!lost) console.error('The line is lost. Trying again.');
-		lost = true;
-		await new Promise((done) => setTimeout(done, wait));
-		wait = Math.min(30000, wait * 2);
 	}
 }
-`;
-
-const dicePy = `# Save as dice.py, run: python3 dice.py
-# Then write @dice 2d6 in a channel the bot is in, or /roll 2d6
-import json, random, sys, time, urllib.error, urllib.request
-
-if sys.version_info < (3, 8):
-    sys.stderr.write("This bot needs Python 3.8 or newer.\\n")
-    sys.exit(1)
+main();
+`
+	},
+	py: {
+		file: 'dice.py',
+		run: 'python3 dice.py',
+		text: `# A bot for Wabi that rolls dice. Save it as dice.py and start it: python3 dice.py
+# Then write "@dice 2d6" or "/roll 2d6" in a channel the bot is in. It needs Python 3.6 or newer.
+import json, random, re, sys, time
+if sys.version_info < (3, 6):
+    sys.exit("This bot needs Python 3.6 or newer. This is Python " + sys.version.split()[0] + ".")
+import urllib.error, urllib.request
 
 SERVER = "{{SERVER}}"
 KEY = "{{KEY}}"
 
-def api(path, data=None, method=None):
-    body = None if data is None else json.dumps(data).encode()
-    req = urllib.request.Request(SERVER + path, data=body, method=method or ("POST" if body else "GET"))
-    req.add_header("Authorization", "Bot " + KEY)
-    req.add_header("Content-Type", "application/json")
+def say(text):
+    sys.stderr.write(text + "\\n")
+
+class Refused(Exception):
+    status = 0
+
+# One call to the server.
+def ask(method, path, body=None):
+    headers = {"Authorization": "Bot " + KEY, "Content-Type": "application/json", "User-Agent": "dice"}
+    data = None if body is None else json.dumps(body).encode()
     try:
-        with urllib.request.urlopen(req, timeout=40) as answer:
-            return json.loads(answer.read().decode() or "{}")
+        with urllib.request.urlopen(urllib.request.Request(SERVER + path, data, headers, method=method), timeout=40) as answer:
+            return json.loads(answer.read().decode())
     except urllib.error.HTTPError as error:
-        raise error
+        if error.code == 401:
+            sys.exit("The key isn't right (401). Make a new one in Server Center \\u203a AI and bots.")
+        try:
+            refused = Refused(json.loads(error.read().decode())["error"])
+        except (ValueError, KeyError, TypeError):
+            refused = Refused("The server answered " + str(error.code))
+        refused.status = error.code
+        raise refused
 
+# The same until it works: again after 1, 2, 4 ... 30 seconds.
+def ask_until_it_works(method, path, body=None):
+    wait = 0
+    while True:
+        try:
+            data = ask(method, path, body)
+            if wait:
+                say("Back again.")
+            return data
+        except (Refused, OSError, ValueError) as error:
+            status = getattr(error, "status", 0)
+            if status == 409:
+                sys.exit("Another program is listening with this key.")
+            if status == 400:
+                sys.exit(str(error))
+            if not wait:
+                say("Trying again: " + (str(error) if status else "the line is lost (" + str(getattr(error, "reason", error)) + ")"))
+            wait = min(30, wait * 2 or 1)
+            time.sleep(wait)
+
+# "2d6" is two dice with six sides. Without that it is one.
+DICE = re.compile(r"\\b(\\d*)d(\\d+)\\b", re.I)
 def roll(text):
-    n, sides = 1, 6
-    for part in text.replace("+", " ").split():
-        if "d" in part.lower():
-            left, right = part.lower().split("d", 1)
-            n = min(20, max(1, int(left or 1)))
-            sides = min(100, max(2, int(right or 6)))
-            break
-    faces = [random.randint(1, sides) for _ in range(n)]
-    return " + ".join(map(str, faces)) + (" = " + str(sum(faces)) if n > 1 else "")
+    found = DICE.search(text)
+    many, sides = (int(found.group(1) or 1), int(found.group(2))) if found else (1, 6)
+    dice = [random.randint(1, max(1, min(sides, 1000))) for _ in range(max(1, min(many, 20)))]
+    return "\\U0001f3b2 " + " + ".join(map(str, dice)) + (" = " + str(sum(dice)) if len(dice) > 1 else "")
 
-def stop(error):
-    if getattr(error, "code", None) == 401:
-        sys.stderr.write("The key isn't right (401). Make a new one in Server Center › AI and bots.\\n")
-        sys.exit(1)
-    if getattr(error, "code", None) == 409:
-        sys.stderr.write("Another program is listening with this key.\\n")
-        sys.exit(1)
-
-wait, lost = 1, False
-while True:
-    try:
-        api("/api/bot/commands", {"commands": [{"name": "roll", "description": "roll some dice"}]}, "PUT")
-        break
-    except Exception as error:
-        stop(error)
-        if not lost:
-            sys.stderr.write("The line is lost. Trying again.\\n")
-        lost = True
-        time.sleep(wait)
-        wait = min(30, wait * 2)
-if lost:
-    print("Back again.")
-print("dice is listening. Write @dice 2d6 in the channel.")
-wait, lost, after = 1, False, ""
-while True:
-    try:
-        inbox = api("/api/bot/inbox?wait=25" + (("&after=" + after) if after else ""))
-        if lost:
-            print("Back again.")
-        lost, wait = False, 1
-        after = inbox.get("cursor") or after
-        for event in inbox.get("events") or []:
+def main():
+    ask_until_it_works("PUT", "/api/bot/commands", {"commands": [{"name": "roll", "description": "roll some dice, like 2d6"}]})
+    name = ask_until_it_works("GET", "/api/bot/rooms")["bot"]["username"]
+    say(name + " is listening. Write @" + name + " 2d6 in the channel.")
+    after = ""
+    while True:
+        inbox = ask_until_it_works("GET", "/api/bot/inbox?wait=25&after=" + after)
+        after = inbox["cursor"]
+        for event in inbox["events"]:
+            if event["kind"] == "reply" and not DICE.search(event["text"]):
+                continue  # Somebody says thanks.
             try:
-                words = event.get("rest") if event.get("kind") == "command" else event.get("text") or ""
-                if event.get("kind") in ("command", "mention", "reply"):
-                    api("/api/bot/send-message", {"channel_id": event["channelId"], "content": roll(words or "1d6"), "replyTo": event["messageId"]})
-            except Exception as error:
-                stop(error)
-                sys.stderr.write((getattr(error, "reason", None) or str(error)) + "\\n")
-    except Exception as error:
-        stop(error)
-        if not lost:
-            sys.stderr.write("The line is lost. Trying again.\\n")
-        lost = True
-        time.sleep(wait)
-        wait = min(30, wait * 2)
-`;
+                ask("POST", "/api/bot/send-message", {"channel_id": event["channelId"], "replyTo": event["messageId"], "content": roll(event["text"])})
+            except (Refused, OSError, ValueError) as error:
+                say('"' + event["text"] + '" got no answer: ' + str(error))  # The others still get theirs.
 
-export type BotLanguage = 'js' | 'py';
+try:
+    main()
+except KeyboardInterrupt:
+    pass
+`
+	}
+};
 
+export const exampleFile = (language: BotLanguage): string => PROGRAMS[language].file;
+export const exampleRun = (language: BotLanguage): string => PROGRAMS[language].run;
+
+/** Both stand between quotes in the programs, so nothing may end those. */
 export function filledExample(language: BotLanguage, server: string, key: string): string {
-	const source = language === 'py' ? dicePy : diceMjs;
-	return source.replaceAll('{{SERVER}}', server.replace(/\/$/, '')).replaceAll('{{KEY}}', key);
+	const safe = (text: string) => text.replace(/["'\\\r\n]/g, '');
+	return PROGRAMS[language].text.replace('{{SERVER}}', () => safe(server).replace(/\/+$/, '')).replace('{{KEY}}', () => safe(key));
 }
-
-export const exampleFile = (language: BotLanguage) => (language === 'py' ? 'dice.py' : 'dice.mjs');
-export const exampleRun = (language: BotLanguage) => (language === 'py' ? 'python3 dice.py' : 'node dice.mjs');
