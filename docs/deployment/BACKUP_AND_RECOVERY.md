@@ -609,7 +609,7 @@ docker compose run --rm wabi-server --data-dir /data --write-older-files /data/o
 
 ### Going back after somebody made a meeting
 
-From the version with [meetings](../features/MEETINGS.md) (January 2027) to the one before it, which has the one database too: nothing has to be changed. Stop the server in the ordinary way and start the older one. It shows no meetings and knocks for none. It leaves their tables in the database alone (`meetings` and `meeting_answers`), so the next newer version has every meeting again. Tried on 2 January 2027 on a copy of a real server, back and forward again.
+From the version with [meetings](../features/MEETINGS.md) (January 2027) to the one before it, which has the one database too: nothing has to be changed. Stop the server in the ordinary way and start the older one. It shows no meetings and knocks for none. It leaves their tables in the database alone (`meetings` and `meeting_answers`, and `meeting_questions` and `meeting_hours` once somebody looked for an hour), so the next newer version has every meeting again. Tried on 2 January 2027 on a copy of a real server, back and forward again.
 
 ### Every message once
 

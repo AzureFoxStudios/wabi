@@ -71,9 +71,10 @@
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
-	import { lookBack, meetingBook, meetingsIn, onScreen } from '$lib/meetings/book';
+	import { lookBack, meetingBook, meetingsIn, onScreen, questionsIn } from '$lib/meetings/book';
 	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
 	import { meetingRow } from '$lib/meetings/later';
+	import type { Question } from '$lib/meetings/question';
 	import { roomToHopInto } from '$lib/meetings/hopIn';
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
@@ -151,8 +152,9 @@
 	$: hasMeetings = channelUsesChatStream && !isLiveChannel && !isDMChannel && !isGroupChannel && $meetingBook.available !== false;
 	$: roomMeetings = hasMeetings ? meetingsIn($meetingBook, viewChannelId) : [];
 	// They come in together with what draws them, so that nothing jumps.
-	$: if (roomMeetings.length) meetingRow.bring();
-	$: streamMeetings = !$meetingRow ? [] : inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
+	$: roomQuestions = hasMeetings ? questionsIn($meetingBook, viewChannelId) : [];
+	$: if (roomMeetings.length || roomQuestions.length) meetingRow.bring();
+	$: streamMeetings = !$meetingRow ? [] : [...inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now()), ...roomQuestions];
 	// Whoever reads back past yesterday also sees the meetings of that time.
 	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId).catch(() => {});
 	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && Boolean($currentUser) && !isTemporaryGuestSession();
@@ -162,10 +164,15 @@
 	/** A form: null for a new meeting. Undefined: no form. */
 	let meetingForm: Meeting | null | undefined;
 	let showMeetings: false | 'ahead' | 'back' = false;
-	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; }
+	/** The question whose week is being marked. It can be answered by others meanwhile, or be gone. */
+	let marking = '';
+	$: markingNow = marking ? roomQuestions.find((question) => question.meetingId === marking) : undefined;
+	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; marking = ''; }
 	let leaveMeetings = () => {};
 	$: { leaveMeetings(); leaveMeetings = hasMeetings ? onScreen(viewChannelId) : () => {}; }
 	onDestroy(() => leaveMeetings());
+	const markHours = (question: Question) => { showMeetings = false; meetingForm = undefined; marking = question.meetingId; };
+	setContext('mark-hours', markHours);
 	setContext('change-meeting', (meeting: Meeting) => { showMeetings = false; meetingForm = meeting; });
 	// A room set to Live has a door that says nothing is saved. Behind it is the ordinary chat.
 	$: isLiveChannel = channelUsesChatStream && isLiveRoom(currentChannelData);
@@ -487,8 +494,8 @@
 	{/if}
 
 	{#if isLiveChannel && !atLiveDoor && chatSurface === 'messages'}<LiveRoomBar onLeave={() => void leaveLive()} />{/if}
-	{#if roomMeetings.length && chatSurface === 'messages'}
-		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = 'ahead')} />
+	{#if (roomMeetings.length || roomQuestions.length) && chatSurface === 'messages'}
+		<MeetingLine meetings={roomMeetings} questions={roomQuestions} me={$meetingBook.me} onmark={markHours} onopen={() => (showMeetings = 'ahead')} />
 	{/if}
 
 	<!-- TEMPORARY: DMs now render in center like channels -->
@@ -596,12 +603,18 @@
 	<!-- Loaded when somebody asks for it. -->
 	{#if showMeetings}
 		{#await import('$lib/meetings/MeetingsDialog.svelte') then module}
-			<svelte:component this={module.default} channelId={viewChannelId} back={showMeetings === 'back'} meetings={roomMeetings} me={$meetingBook.me} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
+			<svelte:component this={module.default} channelId={viewChannelId} back={showMeetings === 'back'} meetings={roomMeetings} questions={roomQuestions} me={$meetingBook.me} onmark={markHours} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
 		{/await}
 	{/if}
 	{#if meetingForm !== undefined}
 		{#await import('$lib/meetings/MeetingForm.svelte') then module}
-			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} onclose={() => (meetingForm = undefined)} onearlier={() => { meetingForm = undefined; showMeetings = 'back'; }} />
+			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} finds={$meetingBook.questions !== null} onasked={markHours} onclose={() => (meetingForm = undefined)} onearlier={() => { meetingForm = undefined; showMeetings = 'back'; }} />
+		{/await}
+	{/if}
+
+	{#if markingNow}
+		{#await import('$lib/meetings/TimesForm.svelte') then module}
+			<svelte:component this={module.default} question={markingNow} me={$meetingBook.me} onclose={() => (marking = '')} />
 		{/await}
 	{/if}
 

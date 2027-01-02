@@ -81,7 +81,7 @@
 	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
-	import type { Meeting } from '$lib/meetings/meeting';
+	import type { Planned } from '$lib/meetings/question';
 	import StreamEntries from '$lib/projectNews/StreamEntries.svelte';
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
@@ -154,7 +154,7 @@
 	/** Cards of the project this conversation belongs to; drawn between the messages, never as messages. */
 	export let projectCards: ProjectCardsState = NO_CARDS;
 	/** Made in this room; they stand where they were made. */
-	export let meetings: Meeting[] = [];
+	export let meetings: Planned[] = [];
 	export let projectNews: ProjectNews = NO_NEWS;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;

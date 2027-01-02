@@ -1,4 +1,7 @@
-<!-- The next meeting of a room, as one line on top of it. A press opens the meeting; once it begins, there is the button into the voice room. -->
+<!--
+	The next meeting of a room, as one line on top of it. A press opens the meeting; once it begins, there is the button into the voice room.
+	A question that waits for the reader stands there first, and a press goes right to the week to mark.
+-->
 <script lang="ts">
 	import { _, currentLocale } from '$lib/i18n';
 	import { channels } from '$lib/socket';
@@ -6,11 +9,16 @@
 	import { hopIn } from './join';
 	import { answerOf, isNow, isOver, nextOf, whenOf, type Meeting } from './meeting';
 	import { now } from './now';
+	import { expected, wants, type Question } from './question';
 
-	let { meetings, me, onopen }: { meetings: Meeting[]; me: number | null; onopen: () => void } = $props();
+	let { meetings, questions, me, onopen, onmark }: { meetings: Meeting[]; questions: Question[]; me: number | null; onopen: () => void; onmark: (question: Question) => void } = $props();
 
 	const next = $derived(nextOf(meetings, me, $now));
-	const others = $derived(meetings.filter((meeting) => meeting !== next && meeting.state === 'on' && !isOver(meeting, $now)).length);
+	/** What begins goes before everything; then what somebody waits for; an open question alone is only mentioned. */
+	const question = $derived(next && isNow(next, $now) ? undefined : questions.find((one) => wants(one)) ?? (next ? undefined : questions[0]));
+	const others = $derived(meetings.filter((meeting) => (question || meeting !== next) && meeting.state === 'on' && !isOver(meeting, $now)).length + questions.filter((one) => one !== question).length);
+	const answered = $derived(!question?.mayAnswer ? '' : expected(question) ? $_('meet.n_of_answered', { values: { n: question.answered ?? 0, of: expected(question)! } }) : $_('meet.n_answered', { values: { n: question.answered ?? 0 } }));
+	const wanted = $derived(question && wants(question));
 	const when = $derived(next && whenOf(next, $now, $currentLocale ?? undefined));
 	const begins = $derived(!!next && isNow(next, $now));
 	const voice = $derived(next && $channels.find((channel) => channel.id === next.voiceChannelId));
@@ -18,7 +26,17 @@
 	const state = $derived(!next ? '' : next.state === 'cancelled' ? $_('meet.cancelled') : mine === 'yes' ? $_('meet.you_come') : mine === 'maybe' ? $_('meet.you_maybe') : mine === 'no' ? $_('meet.you_cant') : $_('meet.are_you_coming'));
 </script>
 
-{#if next && when}
+{#if question}
+	<section class="line" aria-label={$_('meet.looking')}>
+		<button type="button" class="open" onclick={() => (wanted === 'hours' ? onmark(question) : onopen())}>
+			<Icon name="calendar" size={16} />
+			<span class="what">{question.title}</span>
+			{#if answered}<span class="when">{answered}</span>{/if}
+			{#if others}<span class="more">{$_('meet.more', { values: { n: others } })}</span>{/if}
+			<span class="mine" class:ask={!!wanted}>{$_(wanted === 'hours' ? 'meet.when_can_you' : wanted === 'pick' ? 'meet.pick_hour' : 'meet.looking')}</span>
+		</button>
+	</section>
+{:else if next && when}
 	<section class="line" class:now={begins} aria-label={$_('meet.next')}>
 		<button type="button" class="open" onclick={onopen}>
 			<Icon name="calendar" size={16} />

@@ -2,20 +2,27 @@
 import { onAuthSessionCleared } from '$lib/authSession';
 import { normalizeServerUrl } from '$lib/serverUrl';
 import type { Meeting, Pressed } from './meeting';
+import type { Given, Question } from './question';
 
-export interface Kept { meetings: Meeting[]; pressed: Record<string, Pressed>; told: string[] }
+export interface Kept {
+	meetings: Meeting[];
+	questions: Question[];
+	pressed: Record<string, Pressed>;
+	given: Record<string, Given>;
+	told: string[];
+	/** When this person usually can (hours.ts). */
+	usual: string | null;
+}
 const PREFIX = 'wabi:meetings:';
 const of = (server: string) => `${PREFIX}${normalizeServerUrl(server)}|`;
 export const keptUnder = (server: string, account: number) => `${of(server)}${account}`;
 export const isKeptOf = (key: string | null, server: string) => !!key?.startsWith(of(server));
 
 export function readKept(key: string): Kept {
-	try {
-		const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<Kept> | null;
-		return { meetings: Array.isArray(kept?.meetings) ? kept.meetings : [], pressed: kept?.pressed ?? {}, told: Array.isArray(kept?.told) ? kept.told : [] };
-	} catch {
-		return { meetings: [], pressed: {}, told: [] };
-	}
+	let kept: Partial<Kept> | null = null;
+	try { kept = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* Nothing that can be read. */ }
+	const list = <T>(rows: T[] | undefined): T[] => (Array.isArray(rows) ? rows : []);
+	return { meetings: list(kept?.meetings), questions: list(kept?.questions), pressed: kept?.pressed ?? {}, given: kept?.given ?? {}, told: list(kept?.told), usual: kept?.usual ?? null };
 }
 export function writeKept(key: string, kept: Kept): void {
 	try { localStorage.setItem(key, JSON.stringify(kept)); } catch { /* A full or closed storage: it lasts as long as the page. */ }

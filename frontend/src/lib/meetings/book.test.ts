@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:
 import { get } from 'svelte/store';
 import { connected } from '../socketConnectionState';
 import type { Meeting } from './meeting';
+import type { Question } from './question';
 
 const START = Date.now() + 5 * 3_600_000;
 const SERVER = 'https://one.test';
@@ -18,7 +19,7 @@ mock.module('../authSession', () => ({ ...realAuth,
 }));
 const realServerUrl = { ...(await import('../serverUrl')) };
 mock.module('../serverUrl', () => ({ ...realServerUrl, getServerUrl: () => server }));
-const { claim, createMeeting, keepMeeting, lookBack, meetingBook, meetingsIn, onRefused, press, tell, throwAway } = await import('./book');
+const { claim, createMeeting, giveHours, keepMeeting, lookBack, meetingBook, meetingsIn, onRefused, press, questionsIn, takeHour, tell, throwAway, usualWeekOf } = await import('./book');
 const noWait = spyOn(Math, 'random').mockReturnValue(-0.25);
 afterAll(() => { noWait.mockRestore(); });
 
@@ -309,4 +310,73 @@ test('signing out clears a server nobody is looking at as well', () => {
 	kept.set('wabi:meetings:https://three.test|4', '{}');
 	for (const clear of clearers) clear('https://two.test');
 	expect([...kept.keys()]).toEqual(['wabi:meetings:https://three.test|4']);
+});
+
+const question = (more: Partial<Question> = {}): Question => ({
+	meetingId: 'q', channelId: 'room', title: 'Plan the stall', note: '', askedUserIds: [1], lengthMinutes: 60, voiceChannelId: null, keepMillis: null, showsNames: true,
+	firstMillis: START, halves: 16, createdByUserId: 2, createdAtMicros: 1, mayTake: false, mayThrowAway: false, mayAnswer: true, mine: null, answered: 0, hours: [], ...more
+});
+const both = (...questions: Question[]) => ({ body: { meetings: [], questions, nowMillis: Date.now() } });
+const evening = Array.from({ length: 16 }, (_, half) => half < 4);
+
+test('hours marked without a signal show at once, are kept and go out later', async () => {
+	reply = () => both(question());
+	connected.set(true);
+	await open();
+	expect(get(meetingBook).news.map((news) => news.kind)).toEqual(['when']);
+	reply = () => 'offline';
+	giveHours(questionsIn(get(meetingBook), 'room')[0], evening);
+	await settled();
+	expect(questionsIn(get(meetingBook), 'room')[0]).toMatchObject({ mine: 'DwA=', answered: 1, hours: [{ userId: 1, free: 'DwA=' }] });
+	expect(JSON.parse([...kept.values()][0]).given.q.free).toBe('DwA=');
+	expect(usualWeekOf()).not.toBeNull();
+
+	sent.length = 0;
+	reply = (path, body) => (path.endsWith('/hours') ? { body: question({ mine: body.free, answered: 1, hours: [{ userId: 1, free: body.free, utcOffsetMinutes: 0 }] }) } : both(question({ mine: 'DwA=', answered: 1 })));
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	expect(sent.filter((one) => one.path === '/room/questions/q/hours').map((one) => one.body.free)).toEqual(['DwA=']);
+	expect(get(meetingBook).given).toEqual({});
+	expect(JSON.parse([...kept.values()][0]).given).toEqual({});
+	expect(questionsIn(get(meetingBook), 'room')[0].mine).toBe('DwA=');
+});
+
+test('hours for a question that is gone are said to be too late', async () => {
+	reply = () => both(question());
+	connected.set(true);
+	await open();
+	const said: unknown[] = [];
+	const quiet = onRefused((about, error) => said.push([about?.title, error.status]));
+	reply = (path) => (path.endsWith('/hours') ? { status: 404, body: { error: 'gone' } } : both());
+	giveHours(questionsIn(get(meetingBook), 'room')[0], evening);
+	await settled();
+	expect(said).toEqual([['Plan the stall', 404]]);
+	expect(get(meetingBook)).toMatchObject({ given: {}, questions: [] });
+	quiet();
+});
+
+test('once an hour is taken the question is a meeting, also when an older look comes in last', async () => {
+	reply = () => both(question({ createdByUserId: 1, mayTake: true }));
+	connected.set(true);
+	await open();
+	let arrive = (_: Reply) => {};
+	let looks = 0;
+	const made = meeting({ meetingId: 'q', title: 'Plan the stall', createdByUserId: 1, updatedByUserId: 1 });
+	reply = (path) => path.endsWith('/take') ? { body: made } : ++looks === 1 ? new Promise<Reply>((done) => { arrive = done; }) : { body: { meetings: [made], questions: [], nowMillis: Date.now() } };
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	await takeHour(questionsIn(get(meetingBook), 'room')[0], START);
+	arrive(both(question({ createdByUserId: 1, mayTake: true })));
+	await settled();
+	expect(questionsIn(get(meetingBook), 'room')).toEqual([]);
+	expect(meetingsIn(get(meetingBook), 'room').map((one) => one.meetingId)).toEqual(['q']);
+});
+
+test('a server that cannot look for an hour says so by not naming any', async () => {
+	reply = () => list(meeting());
+	connected.set(true);
+	await open();
+	expect(get(meetingBook).questions).toBeNull();
 });

@@ -1,4 +1,4 @@
-<!-- Tells whoever has Wabi open that they were asked, that a meeting was moved or cancelled, and ten minutes before one begins. Draws nothing. -->
+<!-- Tells whoever has Wabi open that they were asked, that a meeting was moved or cancelled, that everybody said when they can, and ten minutes before one begins. Draws nothing. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -8,11 +8,14 @@
 	import { showNotification } from '$lib/notificationDisplay';
 	import { toast } from '$lib/toast';
 	import { roomName, sayRefusals } from './actions';
-	import { claim, meetingBook, serverNow, tell } from './book';
-	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, newsKey, whenOf, withPressed, type MeetingNews } from './meeting';
+	import { claim, meetingBook, newsKey, questionsIn, serverNow, tell, type News } from './book';
+	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed } from './meeting';
 	import { nameOfPerson } from './names';
 
-	const wordsOf = ({ kind, meeting }: MeetingNews): string => {
+	const aboutOf = (news: News) => ('question' in news ? news.question : news.meeting);
+	const wordsOf = (news: News): string => {
+		if ('question' in news) return get(_)(`meet.news_${news.kind}`, { values: { title: news.question.title, name: get(nameOfPerson)(news.question.createdByUserId, false) } });
+		const { kind, meeting } = news;
 		const now = serverNow();
 		const { short } = whenOf(meeting, now, get(currentLocale) ?? undefined);
 		const values = { title: meeting.title, when: short, name: get(nameOfPerson)(meeting.createdByUserId, false) };
@@ -29,22 +32,24 @@
 	}
 
 	/** What is still so by the time somebody can read it. */
-	function stillSo({ kind, meeting }: MeetingNews): boolean {
+	function stillSo(news: News): boolean {
+		if ('question' in news) return questionsIn(book, news.question.channelId).some((one) => one.meetingId === news.question.meetingId && (news.kind === 'all_answered' || one.mine == null));
+		const { kind, meeting } = news;
 		const now = all().find((one) => one.meetingId === meeting.meetingId);
 		if (!now || now.startsAtMillis !== meeting.startsAtMillis) return false;
 		if (kind === 'cancelled') return now.state === 'cancelled';
 		return now.state === 'on' && (kind === 'begins' || !answerOf(now, book.me));
 	}
 
-	async function say(news: MeetingNews): Promise<void> {
+	async function say(news: News): Promise<void> {
 		if (!stillSo(news)) return void tell(news);
-		const { meeting } = news;
-		const open = { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId) };
+		const { channelId } = aboutOf(news);
+		const open = { action: get(_)('meet.open'), onAction: () => openChannel(channelId) };
 		if (document.hidden) {
 			// It stays on the list until somebody looks: a push or a notice of the system can be off or go unseen.
 			if (await pushReaches() || !document.hidden || !claim(`away:${newsKey(news)}`)) return;
 			const body = isNotificationPreviewEnabled() ? wordsOf(news) : get(_)('meet.news_hidden');
-			showNotification({ title: `#${roomName(meeting.channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(meeting.channelId); } });
+			showNotification({ title: `#${roomName(channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(channelId); } });
 		} else if (tell(news)) toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 });
 	}
 

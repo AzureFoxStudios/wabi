@@ -16,7 +16,7 @@
 	import type { ChannelPaneAnimation } from './types';
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
-	import type { Meeting } from '$lib/meetings/meeting';
+	import type { Planned } from '$lib/meetings/question';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
 	import AiSeenLine from './AiSeenLine.svelte';
 
@@ -37,7 +37,7 @@
 	/** Only a project's Discussion has these. */
 	export let projectCards: ProjectCardsState = NO_CARDS;
 	export let projectNews: ProjectNews = NO_NEWS;
-	export let meetings: Meeting[] = [];
+	export let meetings: Planned[] = [];
 	export let channelPaneAnimation: ChannelPaneAnimation;
 	export let searchBackfillBusy = false;
 	export let currentChannelPersistMessages = false;

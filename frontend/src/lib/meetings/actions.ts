@@ -11,9 +11,10 @@ import { showToast, toast } from '$lib/toast';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import { copyToClipboard } from '$lib/shareToChannel';
 import { calendarFile, fileName } from './calendarFile';
-import { cancelMeeting, keepMeeting, lookAgain, lookBack, throwAway, MeetingError, onRefused, serverNow } from './book';
+import { cancelMeeting, keepMeeting, lookAgain, lookBack, throwAway, throwAwayQuestion, MeetingError, onRefused, serverNow } from './book';
 import { openChannel } from '$lib/channelNavigation';
 import { keepLabelOf, endOf, isOver, type Coming, type Meeting } from './meeting';
+import { isQuestion, type Question } from './question';
 import { limitRefusalText } from '$lib/limitRefusal';
 import { nameOfPerson } from './names';
 import { takeAlongText } from './takeAlong';
@@ -72,6 +73,12 @@ export async function askAndThrowAway(meeting: Meeting): Promise<void> {
 	if (!yes) return;
 	try { await throwAway(meeting); } catch (error) { showToast(whyNot(error), 'error'); }
 }
+export async function askAndThrowAwayQuestion(question: Question): Promise<void> {
+	const words = get(_);
+	const yes = await confirmAction({ title: words('meet.throw_question', { values: { title: question.title } }), body: words('meet.throw_hours_body'), confirm: words('meet.throw_away'), cancel: words('meet.keep_it'), danger: true });
+	if (!yes) return;
+	try { await throwAwayQuestion(question); } catch (error) { showToast(whyNot(error), 'error'); }
+}
 
 /** Why something did not work, in the reader's language. */
 export function whyNot(error: unknown): string {
@@ -87,9 +94,10 @@ export function whyNot(error: unknown): string {
 }
 
 /** Says when an answer that waited here did not count. `opens`: this window can go to the room. */
-export const sayRefusals = (opens: boolean) => onRefused((meeting, error) => {
-	const go = opens && meeting ? { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId) } : {};
-	if (error.status === 409 && meeting) toast(get(_)('meet.answer_too_late', { values: { title: meeting.title } }), { ...go, timeout: 12_000 });
+export const sayRefusals = (opens: boolean) => onRefused((about, error) => {
+	const go = opens && about ? { action: get(_)('meet.open'), onAction: () => openChannel(about.channelId) } : {};
+	const tooLate = about && (isQuestion(about) ? error.status === 404 && 'meet.hours_too_late' : error.status === 409 && 'meet.answer_too_late');
+	if (tooLate) toast(get(_)(tooLate, { values: { title: about.title } }), { ...go, timeout: 12_000 });
 	else toast(whyNot(error), { tone: 'error' });
 });
 

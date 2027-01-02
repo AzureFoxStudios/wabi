@@ -6,11 +6,13 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import { lookBack } from './book';
 	import MeetingCard from './MeetingCard.svelte';
+	import QuestionCard from './QuestionCard.svelte';
+	import type { Question } from './question';
 	import { goneAt, isOver, type Meeting } from './meeting';
 	import { now } from './now';
 
 	/** `back`: opened to look at earlier ones. */
-	let { channelId, meetings, me, back = false, onclose, onchange }: { channelId: string; meetings: Meeting[]; me: number | null; back?: boolean; onclose: () => void; onchange: (meeting: Meeting) => void } = $props();
+	let { channelId, meetings, questions, me, back = false, onclose, onchange, onmark }: { channelId: string; meetings: Meeting[]; questions: Question[]; me: number | null; back?: boolean; onclose: () => void; onchange: (meeting: Meeting) => void; onmark: (question: Question) => void } = $props();
 	let read = $state<'no' | 'reading' | 'yes' | 'failed'>('no');
 	async function look(): Promise<void> {
 		read = 'reading';
@@ -21,9 +23,9 @@
 	const ahead = $derived(meetings.filter((meeting) => !isOver(meeting, $now)).sort((a, b) => a.startsAtMillis - b.startsAtMillis));
 </script>
 
-<BaseModal isOpen onClose={onclose} size="md" padded title={$_(back ? 'meet.earlier' : ahead.length === 1 ? 'meet.one' : 'meet.ahead')} closeLabel={$_('common.close')}>
+<BaseModal isOpen onClose={onclose} size="md" padded title={$_(back ? 'meet.earlier' : ahead.length === 1 && !questions.length ? 'meet.one' : 'meet.ahead')} closeLabel={$_('common.close')}>
 	<div class="list">
-		{#if !back}{#each ahead as meeting (meeting.meetingId)}<MeetingCard {meeting} {me} onchange={() => onchange(meeting)} />{:else}<p>{$_('meet.none_ahead')}</p>{/each}{/if}
+		{#if !back}{#each questions as question (question.meetingId)}<QuestionCard {question} {me} onmark={() => onmark(question)} />{/each}{#each ahead as meeting (meeting.meetingId)}<MeetingCard {meeting} {me} onchange={() => onchange(meeting)} />{:else}{#if !questions.length}<p>{$_('meet.none_ahead')}</p>{/if}{/each}{/if}
 		{#if read === 'no' && !back}<button type="button" class="w-btn w-btn--quiet" onclick={() => void look()}>{$_('meet.earlier')}</button>
 		{:else}
 			{#if !back}<h3>{$_('meet.earlier')}</h3>{/if}

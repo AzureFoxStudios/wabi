@@ -3,7 +3,8 @@
  * once when Wabi connects; after that only a room where something changed is read again, so without
  * a signal everything is still there.
  *
- * Coming or not is written down here first and sent when there is a connection. The last press counts.
+ * Coming or not, and when somebody can, is written down here first and sent when there is a connection.
+ * The last press counts.
  */
 import { get, readable, type Readable } from 'svelte/store';
 import { fetchWithTimeout } from '$lib/api/utils';
@@ -13,19 +14,27 @@ import { ROOM_CHANGED } from '$lib/roomChanges';
 import { getServerUrl } from '$lib/serverUrl';
 import { connected, socket } from '$lib/socketConnectionState';
 import { dropKept, isKeptOf, keptUnder, readKept, writeKept } from './keep';
-import { DAY, endOf, goneAt, newsFor, newsKey, withPressed, type Coming, type Meeting, type MeetingNews, type Pressed } from './meeting';
+import { packed, usualWeek, type Free } from './hours';
+import { DAY, endOf, goneAt, newsFor, newsKey as meetingNewsKey, withPressed, type Coming, type Meeting, type MeetingNews, type Pressed } from './meeting';
+import { isOpen, questionNewsFor, withGiven, type Given, type Question, type QuestionNews } from './question';
+
+export type News = MeetingNews | QuestionNews;
+export const newsKey = (news: News) => ('question' in news ? `${news.kind}:${news.question.meetingId}` : meetingNewsKey(news));
 
 export interface Book {
 	/** Null while it is not known. False with a server that has no meetings. */
 	available: boolean | null;
 	me: number | null;
 	meetings: Meeting[];
+	/** An hour somebody looks for. Null with a server that cannot do that. */
+	questions: Question[] | null;
 	/** Over for more than a day, by room, once somebody read back that far. */
 	past: Record<string, Meeting[]>;
 	pressed: Record<string, Pressed>;
-	news: MeetingNews[];
+	given: Record<string, Given>;
+	news: News[];
 }
-const EMPTY: Book = { available: null, me: null, meetings: [], past: {}, pressed: {}, news: [] };
+const EMPTY: Book = { available: null, me: null, meetings: [], questions: null, past: {}, pressed: {}, given: {}, news: [] };
 
 /** Everybody hears of a change in the same moment; asked for in the same moment it would be a rush. [at least, and up to so much more] */
 const SOON_MS = [250, 1000];
@@ -77,18 +86,22 @@ function show(next: Partial<Book>): void {
 	book = { ...book, ...next };
 	publish(book);
 }
+type Waiting = Pick<Book, 'pressed' | 'given'>;
 /** Of two presses for one meeting the later one. */
-function later(one: Record<string, Pressed>, other: Record<string, Pressed>): Record<string, Pressed> {
+function later<One extends Pressed | Given>(one: Record<string, One>, other: Record<string, One>): Record<string, One> {
 	const all = { ...one };
 	for (const [id, press] of Object.entries(other)) if (!all[id] || all[id].pressedAtMillis <= press.pressedAtMillis) all[id] = press;
 	return all;
 }
+const laterOf = (one: Waiting, other: Waiting): Waiting => ({ pressed: later(one.pressed, other.pressed), given: later(one.given, other.given) });
+const without = <One extends Pressed | Given>(all: Record<string, One>, sent: Record<string, One> = {}) =>
+	Object.fromEntries(Object.entries(all).filter(([id, one]) => !(sent[id] && one.pressedAtMillis <= sent[id].pressedAtMillis)));
 /** Another tab may have told something or taken an answer meanwhile: that stays. `sent` is no longer waiting. */
-function keep(sent: Record<string, Pressed> = {}): void {
+function keep(sent: Partial<Waiting> = {}): void {
 	if (!key) return;
 	const kept = readKept(key);
-	const pressed = Object.fromEntries(Object.entries(later(kept.pressed, book.pressed)).filter(([id, one]) => !(sent[id] && one.pressedAtMillis <= sent[id].pressedAtMillis)));
-	writeKept(key, { meetings: book.meetings, pressed, told: kept.told });
+	const { pressed, given } = laterOf(kept, book);
+	writeKept(key, { ...kept, meetings: book.meetings, questions: book.questions ?? [], pressed: without(pressed, sent.pressed), given: without(given, sent.given) });
 }
 
 function startOver(): void {
@@ -113,10 +126,10 @@ function settle(): boolean {
 		if (moved && kept && now) {
 			// The same community under another address, without a reload: what waits goes along.
 			const old = readKept(before);
-			show({ pressed: later(later(kept.pressed, old.pressed), book.pressed) });
-			writeKept(now, { meetings: book.meetings, pressed: book.pressed, told: [...new Set([...kept.told, ...old.told])].slice(-MOST_TOLD) });
+			show(laterOf(laterOf(kept, old), book));
+			writeKept(now, { meetings: book.meetings, questions: book.questions ?? [], pressed: book.pressed, given: book.given, usual: kept.usual ?? old.usual, told: [...new Set([...kept.told, ...old.told])].slice(-MOST_TOLD) });
 			dropKept(before);
-		} else show({ ...EMPTY, me: account, meetings: kept?.meetings ?? [], pressed: kept?.pressed ?? {} });
+		} else show({ ...EMPTY, me: account, meetings: kept?.meetings ?? [], questions: kept?.questions ?? null, pressed: kept?.pressed ?? {}, given: kept?.given ?? {} });
 	}
 	return key !== null;
 }
@@ -124,19 +137,22 @@ function settle(): boolean {
 const mine = (meeting: Meeting) => withPressed(meeting, book.pressed[meeting.meetingId], book.me);
 const byStart = (a: Meeting, b: Meeting) => a.startsAtMillis - b.startsAtMillis;
 
+interface Read { meetings: Meeting[]; questions?: Question[] }
 /** What was read about one room, or about every room. False: something newer is there already. */
-function take(rows: Meeting[], room: string | null, now: number, started: number): boolean {
+function take({ meetings: rows, questions: asked }: Read, room: string | null, now: number, started: number): boolean {
 	if (room !== null && freshOf(room) > started) return false;
 	const before = book.meetings;
 	const isNews = (id: string) => (room === null ? (fresh.get(id) ?? 0) <= started : id === room);
 	const taken = rows.filter((meeting) => isNews(meeting.channelId));
 	const meetings = [...before.filter((meeting) => !isNews(meeting.channelId)), ...taken].sort(byStart);
+	const questions = !asked ? null : [...(book.questions ?? []).filter((question) => !isNews(question.channelId)), ...asked.filter((question) => isNews(question.channelId))];
 	if (room === null) allFresh = Math.max(allFresh, started); else fresh.set(room, started);
 	const past = { ...book.past };
 	// It was over a day ago while the page stayed open: it goes to the others of its room.
 	for (const old of before) if (past[old.channelId] && endOf(old) + DAY <= now && !meetings.some((meeting) => meeting.meetingId === old.meetingId)) past[old.channelId] = [...past[old.channelId], old];
-	const news = book.me === null ? [] : newsFor(before.map(mine), taken.map(mine), book.me, now).filter((one) => !isTold(newsKey(one)) && !book.news.some((other) => newsKey(other) === newsKey(one)));
-	show({ available: true, meetings, past, news: [...book.news, ...news] });
+	const { me } = book;
+	const news = me === null ? [] : [...newsFor(before.map(mine), taken.map(mine), me, now), ...questionNewsFor((questions ?? []).map((question) => withGiven(question, book.given[question.meetingId], me)), me, now)].filter((one) => !isTold(newsKey(one)) && !book.news.some((other) => newsKey(other) === newsKey(one)));
+	show({ available: true, meetings, questions, past, news: [...book.news, ...news] });
 	keep();
 	return true;
 }
@@ -156,18 +172,18 @@ function look(room: string): Promise<void> {
 			one.again = false;
 			const started = ++turn;
 			try {
-				const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>(room ? at(room) : '');
+				const { nowMillis, ...read } = await ask<Read & { nowMillis: number }>(room ? at(room) : '');
 				if (mineToTell !== epoch) return;
 				clockIsOff = nowMillis - Date.now();
 				failed.delete(room);
-				if (!take(meetings, room || null, nowMillis, started)) one.again = true;
+				if (!take(read, room || null, nowMillis, started)) one.again = true;
 				// An older one may have been thrown away or be kept longer. Nobody said so while the connection was away.
 				if (room) pastMayDiffer(room); else for (const one of backs.keys()) pastMayDiffer(one, true);
 			} catch (error) {
 				if (mineToTell !== epoch) return;
 				const status = error instanceof MeetingError ? error.status : 0;
 				if (!room && status === 404) show({ available: false }); // An older server has no meetings; nothing of them is shown then.
-				else if (room && (status === 403 || status === 404)) take([], room, serverNow(), started); // Closed to this account since, or gone.
+				else if (room && (status === 403 || status === 404)) take({ meetings: [], questions: book.questions ? [] : undefined }, room, serverNow(), started); // Closed to this account since, or gone.
 				else if (!final(status)) {
 					failed.add(room);
 					tryAgain ??= setTimeout(() => {
@@ -236,13 +252,20 @@ function pastMayDiffer(room: string, now = false): void {
 function put(meeting: Meeting, gone = false): void {
 	fresh.set(meeting.channelId, ++turn);
 	pastMayDiffer(meeting.channelId);
-	const without = (rows: Meeting[]) => rows.filter((old) => old.meetingId !== meeting.meetingId);
+	const others = (rows: Meeting[]) => rows.filter((old) => old.meetingId !== meeting.meetingId);
 	const older = book.past[meeting.channelId];
 	const isPast = !gone && !!older && endOf(meeting) + DAY <= serverNow();
 	show({
-		meetings: gone || isPast ? without(book.meetings) : [...without(book.meetings), meeting].sort(byStart),
-		past: older ? { ...book.past, [meeting.channelId]: isPast ? [...without(older), meeting].sort(byStart) : without(older) } : book.past
+		// An hour was taken: what was the question is the meeting now.
+		questions: book.questions?.filter((question) => question.meetingId !== meeting.meetingId) ?? null,
+		meetings: gone || isPast ? others(book.meetings) : [...others(book.meetings), meeting].sort(byStart),
+		past: older ? { ...book.past, [meeting.channelId]: isPast ? [...others(older), meeting].sort(byStart) : others(older) } : book.past
 	});
+}
+function putQuestion(question: Question, gone = false): void {
+	fresh.set(question.channelId, ++turn);
+	const others = (book.questions ?? []).filter((old) => old.meetingId !== question.meetingId);
+	show({ questions: gone ? others : [...others, question] });
 }
 async function write(path: string, method: string, body: unknown): Promise<Meeting> {
 	const started = epoch;
@@ -262,6 +285,20 @@ export async function throwAway(meeting: Meeting): Promise<void> {
 	await ask(at(meeting.channelId, meeting.meetingId), 'DELETE').catch((error) => { if (!(error instanceof MeetingError && error.status === 404)) throw error; });
 	if (started === epoch) { put(meeting, true); keep(); }
 }
+
+export interface QuestionWords extends Omit<MeetingWords, 'startsAtMillis'> { showsNames: boolean; firstMillis: number; halves: number }
+export async function askForHours(room: string, operationId: string, words: QuestionWords): Promise<Question> {
+	const started = epoch;
+	const question = await ask<Question>(at(room, 'questions'), 'POST', { operationId, ...words });
+	if (started === epoch) { putQuestion(question); keep(); }
+	return question;
+}
+export const takeHour = (question: Question, startsAtMillis: number) => write(`${at(question.channelId, 'questions', question.meetingId)}/take`, 'POST', { startsAtMillis });
+export async function throwAwayQuestion(question: Question): Promise<void> {
+	const started = epoch;
+	await ask(at(question.channelId, 'questions', question.meetingId), 'DELETE').catch((error) => { if (!(error instanceof MeetingError && error.status === 404)) throw error; });
+	if (started === epoch) { putQuestion(question, true); keep(); }
+}
 export const peopleToAsk = async (room: string) => (await ask<{ people: { id: number; name: string }[] }>(`${at(room)}/people`)).people;
 
 /** Coming or not. Shown at once, also without a signal. */
@@ -273,12 +310,24 @@ export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
 	void send();
 }
 
+/** When I can. Shown at once as well, and the next question begins with the same week. */
+export function giveHours(question: Question, free: Free): void {
+	if (!settle() || !key) return;
+	const one: Given = { channelId: question.channelId, free: packed(free), utcOffsetMinutes: -new Date(question.firstMillis).getTimezoneOffset(), pressedAtMillis: Date.now() };
+	show({ given: { ...book.given, [question.meetingId]: one } });
+	keep();
+	// "None of these" says something about this week, not about how it usually is.
+	if (free.some(Boolean)) { const kept = readKept(key); writeKept(key, { ...kept, usual: usualWeek(free, question, kept.usual) }); }
+	void send();
+}
+export const usualWeekOf = (): string | null => (settle() && key ? readKept(key).usual : null);
+
 let sending = false;
 /** Somebody pressed, or the connection came back, while answers were on their way: they go out once more right after. */
 let sendMore = false;
 let sendLater: ReturnType<typeof setTimeout> | undefined;
 /** Whoever has to be told that an answer did not count. What says so may come later than the refusal. */
-type Refused = (meeting: Meeting | undefined, error: MeetingError) => void;
+type Refused = (about: Meeting | Question | undefined, error: MeetingError) => void;
 let refused: Refused | null = null;
 const unsaid: Parameters<Refused>[] = [];
 export function onRefused(tell: Refused): () => void {
@@ -295,26 +344,32 @@ async function send(): Promise<void> {
 	const started = epoch;
 	let left = false;
 	// Another tab that was closed may have left one.
-	const pressed = later(readKept(key!).pressed, book.pressed);
-	if (Object.keys(pressed).length !== Object.keys(book.pressed).length) show({ pressed });
-	for (const [id, one] of Object.entries(pressed)) {
-		let done: Meeting | null = null;
+	const { pressed, given } = laterOf(readKept(key!), book);
+	if (Object.keys(pressed).length !== Object.keys(book.pressed).length || Object.keys(given).length !== Object.keys(book.given).length) show({ pressed, given });
+	const all = [
+		...Object.entries(pressed).map(([id, one]) => ({ what: 'pressed' as const, id, one })),
+		...Object.entries(given).map(([id, one]) => ({ what: 'given' as const, id, one }))
+	];
+	for (const { what, id, one } of all) {
+		let done: Meeting | Question | null = null;
 		let error: unknown = null;
 		try {
 			const { channelId, pressedAtMillis, ...answer } = one;
-			done = await ask<Meeting>(`${at(channelId, id)}/answer`, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - pressedAtMillis) });
+			const path = what === 'pressed' ? `${at(channelId, id)}/answer` : `${at(channelId, 'questions', id)}/hours`;
+			done = await ask<Meeting | Question>(path, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - pressedAtMillis) });
 		} catch (cause) { error = cause; }
 		if (started !== epoch) break;
 		if (!done && !(error instanceof MeetingError && final(error.status))) { left = true; continue; }
-		if (done) put(done);
+		if (done) { if (what === 'pressed') put(done as Meeting); else putQuestion(done as Question); }
 		// Pressed again while this one was on its way: that one stays, and goes next.
-		if (book.pressed[id]?.pressedAtMillis === one.pressedAtMillis) {
-			const { [id]: _sent, ...rest } = book.pressed;
-			show({ pressed: rest });
+		if (book[what][id]?.pressedAtMillis === one.pressedAtMillis) {
+			const { [id]: _sent, ...rest } = book[what];
+			show({ [what]: rest });
 		}
-		keep({ [id]: one });
+		keep({ [what]: { [id]: one } });
 		if (!done) {
-			const why: Parameters<Refused> = [book.meetings.find((meeting) => meeting.meetingId === id), error as MeetingError];
+			const about = what === 'pressed' ? book.meetings : book.questions;
+			const why: Parameters<Refused> = [about?.find((other) => other.meetingId === id), error as MeetingError];
 			if (refused) refused(...why); else unsaid.push(why);
 			void look(one.channelId);
 		}
@@ -336,7 +391,7 @@ export function claim(id: string): boolean {
 	return true;
 }
 /** Takes the news off the list. False: it was told already, before a reload or in another tab. */
-export function tell(news: MeetingNews): boolean {
+export function tell(news: News): boolean {
 	const id = newsKey(news);
 	const first = claim(id);
 	if (book.news.some((one) => newsKey(one) === id)) show({ news: book.news.filter((one) => newsKey(one) !== id) });
@@ -416,3 +471,7 @@ export function meetingsIn(all: Book, room: string): Meeting[] {
 	const past = (all.past[room] ?? []).filter((old) => !now.some((meeting) => meeting.meetingId === old.meetingId));
 	return [...past, ...now].filter((meeting) => goneAt(meeting) > serverNow()).map(lay);
 }
+/** What is looked for in one room, with what was marked here laid over it. */
+export const questionsIn = (all: Book, room: string): Question[] => (all.questions ?? [])
+	.filter((question) => question.channelId === room && isOpen(question, serverNow()))
+	.map((question) => withGiven(question, all.given[question.meetingId], all.me));
