@@ -228,7 +228,8 @@ try {
 		await rests(calm, card);
 		// A still one rests as well: a slider that is turned out of sight draws when it is seen again.
 		await card.evaluate((node) => { node.closest('.chat-container').style.visibility = 'hidden'; node.closest('.chat-container').style.display = 'none'; });
-		await calm.waitForTimeout(200);
+		// The browser says so with one of its next pictures, and a busy machine makes few of them.
+		await calm.waitForTimeout(1500);
 		const drawn = await calm.evaluate(() => new Promise((done) => {
 			let times = 0;
 			const real = WebGL2RenderingContext.prototype.drawArrays;
