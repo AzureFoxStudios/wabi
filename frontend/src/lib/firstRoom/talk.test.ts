@@ -36,7 +36,7 @@ function room(knows_repeats: string | undefined = 'run 1') {
 
 /** What stands in the app's outbox, by name: its words, and what the server had said about repeats. */
 const kept = new Map<string, [string, string?]>();
-const outbox: Outbox = { note: async (name, text, knows) => { kept.set(name, [text, knows]); }, there: async (name) => { kept.delete(name); }, back: async (name) => { kept.delete(name); } };
+const outbox: Outbox = { waits: async (name, text) => { kept.set(name, [text]); }, note: async (name, text, knows) => { kept.set(name, [text, knows]); }, there: async (name) => { kept.delete(name); }, back: async (name) => { kept.delete(name); } };
 let server: ReturnType<typeof room>, talk: Talk, count = 0;
 beforeEach(() => { kept.clear(); server = room(); count = 0; talk = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: async () => {}, now: () => 5000 + count, name: () => `n${++count}` }); });
 afterEach(() => talk.stop());
@@ -241,6 +241,16 @@ test('it is written down before it leaves, and nothing leaves before the server 
 	await talk.settled();
 	expect(order).toEqual(['read', 'read', 'sent, 1 kept']);
 	expect(kept.size).toBe(0);
+});
+
+test('all that was written stands in the outbox at once, also while nobody has answered anything yet', async () => {
+	server.on(() => 'lost');
+	const one = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: () => new Promise(() => {}), name: () => `early ${++count}` });
+	one.send('hello'); one.send('is this thing on?');
+	await new Promise((resolve) => setTimeout(resolve));
+	expect([...kept.values()]).toEqual([['hello'], ['is this thing on?']]);
+	expect(there()).toEqual([]);
+	one.stop();
 });
 
 test('where nobody may read, a message still goes', async () => {

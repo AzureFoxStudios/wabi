@@ -6,7 +6,7 @@
  * leads to none of those). That something can't be written down never stops a message: then it is only in this page.
  */
 import { groupMembership } from '$lib/groupAccess';
-import { getWabiDB, openWabiDB } from '$lib/wabidb';
+import { getWabiDB, openWabiDB, sentFromElsewhere } from '$lib/wabidb';
 import type { Outbox } from './talk';
 
 const queue = async () => { await openWabiDB(); return getWabiDB()!; };
@@ -21,7 +21,13 @@ export function outboxOf(channelId: string): Outbox {
 	let last: Promise<unknown> = Promise.resolve();
 	const inTurn = (work: () => Promise<unknown>) => atMost(last = last.then(work, work));
 	return {
-		note: (clientMessageId, text, knows) => inTurn(() => queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))),
+		// The app may start behind this page meanwhile. What waits here leaves from here, in the order it was written in.
+		waits: (clientMessageId, text) => {
+			sentFromElsewhere.add(clientMessageId);
+			return inTurn(() => queue().then((db) => db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: { channelId, text, type: 'text', clientMessageId } })));
+		},
+		note: (clientMessageId, text, knows) => inTurn(() => queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))
+			.finally(() => sentFromElsewhere.delete(clientMessageId))),
 		there: (clientMessageId, messageId, timestamp) => inTurn(() => queue().then((db) => db.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), { status: 'synced', as: { messageId, timestamp } }))),
 		back: (clientMessageId) => inTurn(() => queue().then((db) => db.takeMessage(channelId, clientMessageId)))
 	};

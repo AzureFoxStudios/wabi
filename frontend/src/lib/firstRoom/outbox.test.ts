@@ -1,6 +1,7 @@
 /** What the small room writes down, in the hands of the real app: its queue, its connection and its rows. */
 import { beforeEach, expect, test } from 'bun:test';
 import { arrive, kept, load, openPage, rows, server, settle } from '../../../test/lineFixture';
+import { sentFromElsewhere } from '$lib/wabidb';
 import { outboxOf } from './outbox';
 
 const NAME = 'optimistic:1-2-3-4', hall = outboxOf('hall');
@@ -15,6 +16,25 @@ test('the page closes while a message is on its way: the app sends the same one 
 	expect(rows().map(({ text }) => text)).toEqual(['hello']);
 	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello', type: 'text', clientMessageId: NAME }]);
 	line.receive('message-accepted', accepted);
+	await settle();
+	expect(rows().map(({ id, text }) => [id, text])).toEqual([['m1', 'hello']]);
+	expect(kept.size).toBe(0);
+});
+
+test('the page closes before a message could leave: the app sends it, and not while the small room is still at it', async () => {
+	await hall.waits(NAME, 'hello');
+	expect(kept.size).toBe(1);
+	await load();
+	const line = await arrive();
+	line.receive('channel-messages', { channelId: 'hall', messages: [] });
+	expect(line.all('message')).toEqual([]);
+	sentFromElsewhere.clear(); // as in a page that was opened anew
+	await openPage();
+	await load();
+	const next = await arrive();
+	next.receive('channel-messages', { channelId: 'hall', messages: [] });
+	expect(next.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello', clientMessageId: NAME }]);
+	next.receive('message-accepted', accepted);
 	await settle();
 	expect(rows().map(({ id, text }) => [id, text])).toEqual([['m1', 'hello']]);
 	expect(kept.size).toBe(0);
