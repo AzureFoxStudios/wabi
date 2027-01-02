@@ -236,10 +236,12 @@ try {
 		await page.locator('[role="dialog"]').first().waitFor();
 		assert.deepEqual(await rawKeys(page), [], `search, ${language}`);
 		await page.keyboard.press('Escape');
-		const settings = page.getByRole('tablist').getByRole('tab').filter({ hasText: language === 'en' ? 'About' : '' }).first();
+		const settings = page.locator('.settings-nav__list [role="tab"]').first();
 		const gear = page.locator('.sb-foot-settings:visible').first();
 		await gear.click();
 		await page.waitForTimeout(2500);
+		const sign = page.locator('.screen-on-its-way');
+		assert.ok(await sign.isVisible(), 'nothing says that settings are on their way');
 		assert.deepEqual(await rawKeys(page), [], `settings on their way, ${language}`);
 		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-on-their-way-${language}.png` });
 		lose = language === 'en'; // and once they get lost altogether
@@ -251,6 +253,7 @@ try {
 			lose = false; // then they open by themselves
 		}
 		await settings.waitFor();
+		assert.equal(await sign.count(), 0, 'the line stays');
 		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-here-${language}.png` });
 		assert.deepEqual(await rawKeys(page), [], `settings, ${language}`);
 		assert.deepEqual(broken, []);

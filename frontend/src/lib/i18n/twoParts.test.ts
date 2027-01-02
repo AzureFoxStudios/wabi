@@ -56,7 +56,10 @@ test('a screen whose words get lost says so once and opens by itself when they a
 	await i18n.setAppLocale('qq');
 	let told = 0; const pauses: number[] = [];
 	window.addEventListener('vite:preloadError', () => told++);
+	let line = false; const stop = i18n.screenOnItsWay.subscribe((shown) => { line ||= shown; });
 	const screen = i18n.withLaterWords(Promise.resolve('screen'), async (ms) => { pauses.push(ms); lost = pauses.length < 2; });
 	expect(await screen).toBe('screen');
 	expect([told, pauses.length, get(i18n._)('second.title')]).toEqual([1, 2, 'Qq zwei']);
+	expect([line, get(i18n.screenOnItsWay)]).toEqual([true, false]);
+	stop();
 }, 30_000);

@@ -1940,8 +1940,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			requestedPasswordChangeRequest={requestedSettingsPasswordChangeRequest}
 			on:logout
 		/>
-	{:else}
-		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
 {/if}
 

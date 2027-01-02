@@ -142,6 +142,10 @@ const laterWords = () => Promise.all([...new Set([shown, normalizeLocale(chosen 
 /** After the words got lost for good. Two and a half minutes together, sooner when the connection is back. */
 const AGAIN_AFTER_MS = [5000, 10_000, 15_000, 30_000, 30_000, 60_000];
 
+/** Somebody has waited for a screen for a moment: the layout draws a line at the top until it is here. */
+export const screenOnItsWay = writable(false);
+let onTheirWay = 0, sign: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * A screen fetched on demand opens once its words are here too. A production build puts this around the
  * import of everything that says more than the app (`appMessages` in scripts/first-visit-build.ts), so
@@ -151,6 +155,7 @@ const AGAIN_AFTER_MS = [5000, 10_000, 15_000, 30_000, 30_000, 60_000];
  * opens by itself once they arrive: most places that open one ask for it a single time.
  */
 export async function withLaterWords<Module>(screen: Promise<Module>, pause = pauseOrOnline): Promise<Module> {
+	if (!onTheirWay++) sign = setTimeout(() => screenOnItsWay.set(true), 400);
 	const words = (async () => {
 		for (const ms of AGAIN_AFTER_MS) {
 			try { return await laterWords(); } catch (error) {
@@ -160,8 +165,12 @@ export async function withLaterWords<Module>(screen: Promise<Module>, pause = pa
 		}
 		return laterWords();
 	})();
-	const [module] = await Promise.all([screen, words]);
-	return module;
+	try {
+		const [module] = await Promise.all([screen, words]);
+		return module;
+	} finally {
+		if (!--onTheirWay) { clearTimeout(sign); screenOnItsWay.set(false); }
+	}
 }
 if (typeof window !== 'undefined') window.__wabiWithWords = withLaterWords;
 
