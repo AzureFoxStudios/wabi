@@ -251,7 +251,25 @@ try {
 			(await import('/src/lib/channelStore.ts')).channels.subscribe((list) => (all = list))();
 			return all.some((one) => one.id === dm);
 		}, dm));
+		/** What Ctrl K finds for "watch", where this person is. */
+		const found = async (page) => {
+			await page.keyboard.press('Control+k');
+			await page.locator('[data-jump-palette] [role="combobox"]').fill('watch');
+			await wait(400);
+			const names = await page.locator('[data-jump-palette] [role="option"]').allInnerTexts();
+			await page.keyboard.press('Escape');
+			await page.locator('[data-jump-palette]').waitFor({ state: 'detached' });
+			return names.filter((name) => /^Watch\b/.test(name.trim())).length;
+		};
+		await goTo(owen.page, films);
+		assert.equal(await found(owen.page), 1, 'Ctrl K finds Watch in a channel');
 		await openDmConversation(owen.page, dm);
+		const composer = owen.page.locator('.composer:visible textarea').first();
+		await composer.fill(linkTo('kitchen0003'));
+		await composer.press('Enter');
+		await owen.page.locator('.dm-conversation').getByRole('link', { name: /kitchen0003/ }).first().waitFor();
+		await wait(500);
+		for (const words of ['Watch together', 'Add to the queue']) assert.equal(await owen.page.locator('.dm-conversation').getByRole('button', { name: words }).count(), 0, `"${words}" in a private chat`);
 		assert.equal(await owen.page.locator('[data-view="watch"]:visible').count(), 0, 'no Watch in a private chat');
 		await owen.context.close();
 
@@ -261,6 +279,7 @@ try {
 		await wait(500);
 		for (const words of ['Watch together', 'Add to the queue', 'Watch']) assert.equal(await older.page.getByRole('button', { name: words, exact: true }).count(), 0, `"${words}" with an older server`);
 		assert.equal(await older.page.locator('[data-view="watch"]:visible, .stub[data-panel-id="watch"], [data-watch-notice]').count(), 0);
+		assert.equal(await found(older.page), 0, 'nor with Ctrl K');
 		assert.equal(older.line.count('watch-join'), 0);
 	});
 

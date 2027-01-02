@@ -48,9 +48,12 @@ try {
 		await owen.page.locator(`[data-channel-id="${id}"]`).getByTitle('Watching together').waitFor();
 		await wait(5_000); // what the double counting was: these five seconds again
 		assert.deepEqual(owen.tube.asked, [], 'YouTube was asked before Join');
+		const jumps = await mira.calls('seekTo');
 		await notice.getByRole('button', { name: 'Join' }).click();
 		await until('it plays for whoever joined', async () => (await owen.state()) === 1);
 		await together('after joining', [mira, owen], { ms: 4_000 });
+		// Both hear of it, so both could be wrong by the same.
+		assert.equal(await mira.calls('seekTo'), jumps, 'whoever was there first goes on undisturbed');
 		assert.ok((await owen.second()) > 5, 'from the middle, not from the start');
 		await until('two people', async () => (await peopleIn(mira)) === 2);
 		// Watching, this person gets no line about it.
