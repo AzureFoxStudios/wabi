@@ -67,10 +67,18 @@ export class ShaderPlayer {
 	private step = 0;
 	/** Since when even the smallest size is too much. */
 	private slowSince = 0;
+	/** How many times in a row it was. */
+	private slow = 0;
 	private paces: number[] = [];
 	/** Where a frame is drawn that nobody sees, and when the last one was. */
 	private aside: { into: WebGLFramebuffer; color: WebGLRenderbuffer; depth: WebGLRenderbuffer; width: number; height: number } | null = null;
 	private asideAt = -Infinity;
+	/** The first of two: one alone may have met something else. */
+	private asideTook = 0;
+	/** How often a still picture was held against one, at the size it has. */
+	private asked = 0;
+	/** How often it was looked for a frame that is overdue. */
+	private late = 0;
 	/** The frame that is on its way is such a one. */
 	private unshown = false;
 	/** What a frame takes on a computer that is too busy for more: it gets as long a pause after each. */
@@ -100,7 +108,7 @@ export class ShaderPlayer {
 		canvas.addEventListener('webglcontextlost', this.lost);
 	}
 
-	private lost = (event: Event) => { event.preventDefault(); this.end({ why: 'heavy' }); };
+	private lost = (event: Event) => { event.preventDefault(); this.heavy('the card gave up'); };
 
 	/** How wide it is drawn now, and how often: what a check reads. */
 	get state() { return { width: this.canvas.width, height: this.canvas.height, moving: this.moving, clock: this.clock, frames: this.frame }; }
@@ -118,12 +126,12 @@ export class ShaderPlayer {
 		CORNER_NAMES.forEach((name, at) => gl.bindAttribLocation(program, at, name));
 		gl.linkProgram(program);
 		for (const from = performance.now(); later && !gl.getProgramParameter(program, later.COMPLETION_STATUS_KHR); ) {
-			if (performance.now() - from > MAKING) return this.end({ why: 'heavy' });
+			if (performance.now() - from > MAKING) return this.heavy('it was not made in time');
 			await new Promise((done) => setTimeout(done, 30));
 			if (this.over) return;
 		}
 		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-			if (gl.isContextLost()) return this.end({ why: 'heavy' });
+			if (gl.isContextLost()) return this.heavy('the card gave up while it was made');
 			const wrong = !gl.getShaderParameter(fragment, gl.COMPILE_STATUS) ? troubleFrom(gl.getShaderInfoLog(fragment), this.plan.before.fragment)
 				: !gl.getShaderParameter(vertex, gl.COMPILE_STATUS) ? troubleFrom(gl.getShaderInfoLog(vertex), this.plan.before.vertex) : { why: 'unreadable' as const };
 			console.warn('[shader] not made', gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program));
@@ -244,13 +252,14 @@ export class ShaderPlayer {
 	near(by: number) { if (this.stage) { this.stage.look = nearedLook(this.stage.look, by); this.redraw(); } }
 	get look(): Look | null { return this.stage?.look ?? null; }
 
-	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
+	play() { if (this.over || this.moving) return; this.moving = true; this.slow = 0; this.last = performance.now(); this.redraw(); }
 	pause() { this.moving = false; }
 	/** Out of sight, or in a hidden tab. */
 	rest(on: boolean) {
 		if (this.resting === on) return;
 		this.resting = on;
 		if (on && this.fence) this.unseen = true;
+		this.slow = this.asideTook = 0;
 		this.last = performance.now();
 		if (!on) this.next();
 	}
@@ -437,14 +446,16 @@ export class ShaderPlayer {
 			// A hidden page gets its answers late, and that is not the shader's doing.
 			if (document.hidden) { this.sent = performance.now(); this.unseen = true; }
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
-			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
-			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
+			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.heavy('the card gave up');
+			// A page that stood still itself has to look a few times before it knows.
+			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP && ++this.late > 20 ? this.heavy(`a frame did not come back for ${Math.round(took)} ms`) : this.wait();
+			this.late = 0;
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
 			const { unseen, unshown } = this;
 			this.unseen = this.unshown = false;
-			if (unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else if (unshown) this.judge(took); else this.weigh(took);
+			if (unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else if (unshown) this.compare(took); else this.weigh(took);
 			this.next();
 		}, 3);
 	}
@@ -459,24 +470,37 @@ export class ShaderPlayer {
 		this.breath = middle > TOO_MUCH ? Math.min(middle, 500) : 0;
 		if (middle < this.easy()) return this.judge(middle);
 		// Slow, but whose doing is it?
-		if (performance.now() - this.asideAt > ASIDE) this.drawAside();
+		const wait = this.asideAt + ASIDE - performance.now();
+		if (wait <= 0) this.drawAside(); else if (!this.moving) this.later(wait);
 	}
+
+	/** Two are drawn aside, and the faster one counts: the first one of a size has to get its buffers ready, too. */
+	private compare(took: number) {
+		if (!this.asideTook && took >= this.easy() && took < TOO_MUCH * 4) { this.asideTook = took; return this.drawAside(); }
+		const cost = Math.min(took, this.asideTook || took);
+		this.asideTook = 0;
+		// Nothing asks for another frame while it stands still, so it asks a few times by itself and then leaves it at that.
+		if (!this.moving && cost >= this.easy() && this.asked < 5) this.later(ASIDE * 2 ** this.asked++);
+		this.judge(cost);
+	}
+
+	private later(wait: number) { clearTimeout(this.again); this.again = window.setTimeout(() => this.redraw(), wait + 20); }
 
 	/** A picture that stands still may take its time: it is drawn once, and never gets coarser again. */
 	private easy(): number { return this.moving ? EASY : TOO_MUCH / 3; }
 
 	/** `middle` is what a frame of this size costs the card. */
 	private judge(middle: number) {
-		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.asideAt = -Infinity; this.wanted = true; };
-		if (middle <= TOO_MUCH) this.slowSince = 0;
+		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.asideAt = -Infinity; this.asked = 0; this.wanted = true; };
+		if (middle <= TOO_MUCH) this.slow = 0;
+		else if (!this.slow) this.slowSince = performance.now();
 		if (this.moving && middle > HARD) {
 			if (this.step > 0) {
 				const times = (this.fell.get(this.step)?.times ?? 0) + 1;
 				this.fell.set(this.step, { times, until: performance.now() + 1000 * 4 ** times });
 				step(-1);
 			} else if (middle > TOO_MUCH) {
-				this.slowSince ||= performance.now();
-				if (performance.now() - this.slowSince > FOR_A_WHILE) this.end({ why: 'heavy' });
+				if (++this.slow > 2 && performance.now() - this.slowSince > FOR_A_WHILE) this.heavy(`its frames take ${Math.round(middle)} ms`);
 				else this.wanted = true;
 			}
 			return;
@@ -487,7 +511,7 @@ export class ShaderPlayer {
 		const wait = (this.fell.get(this.step + 1)?.until ?? 0) - performance.now();
 		if (wait <= 0) return step(1);
 		// Nothing asks for another frame while it stands still, and it should not stay a coarse one.
-		if (!this.moving) { clearTimeout(this.again); this.again = window.setTimeout(() => this.redraw(), wait + 20); }
+		if (!this.moving) this.later(wait);
 	}
 
 	/** The last frame as a plain picture, for when the card is let go. */
@@ -514,6 +538,12 @@ export class ShaderPlayer {
 		if (this.over) return;
 		this.leave();
 		this.wishes.ontrouble(trouble);
+	}
+
+	/** The reason goes to the console, for whoever wonders about a shader that runs elsewhere. */
+	private heavy(because: string) {
+		if (!this.over) console.warn(`[shader] let go at ${this.canvas.width} pixels: ${because}`);
+		this.end({ why: 'heavy' });
 	}
 
 	private leave() {

@@ -71,6 +71,7 @@ try {
 	const [hills] = await paint(1);
 	const mine = await device(mira), page = await open(mine);
 	const fetched = [];
+	page.on('console', (line) => { if (line.text().startsWith('[shader]')) console.log(`    ${line.text()}`); });
 	page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
 	await openRoom(page, 'talk');
 	let fire, flag;
@@ -202,11 +203,11 @@ try {
 		await stage(page.locator('.chat-container .shader').last(), 'off').waitFor();
 		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), [], 'opening the cover does not play it');
 	});
-	for (const [what, rounds] of [['slow', 60_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
+	for (const [what, rounds] of [['slow', 150_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
 		const much = await post(page, [made(`${what}.frag`, heavy(rounds))]);
 		await much.scrollIntoViewIfNeeded();
 		await much.locator('.start').click();
-		await stage(much, 'failed').waitFor({ timeout: 60_000 });
+		await stage(much, 'failed').waitFor({ timeout: 90_000 });
 		assert.match(await much.getByRole('alert').innerText(), /too heavy for your computer/);
 		const from = Date.now();
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
