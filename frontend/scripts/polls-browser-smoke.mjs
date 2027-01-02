@@ -136,7 +136,7 @@ const open = async (options) => {
 	const context = await browser.newContext(options);
 	await context.route(/giphy\.com/, (route) => route.request().resourceType() === 'image'
 		? route.fulfill({ contentType: 'image/gif', body: GIF })
-		: route.fulfill({ json: { data: [{ id: 'wave', title: 'A wave', images: Object.fromEntries(['fixed_height', 'fixed_height_small'].map((size) => [size, { url: 'https://media.giphy.com/media/wave/200.gif', width: '1', height: '1' }])) }], pagination: { total_count: 1, count: 1, offset: 0 }, meta: { status: 200, msg: 'OK', response_id: '' } }, headers: { 'access-control-allow-origin': '*' } }));
+		: route.fulfill({ json: { data: [{ id: 'wave', title: 'A wave', images: Object.fromEntries(['fixed_height', 'fixed_height_small'].map((size) => [size, { url: 'https://media.giphy.com/media/wave/200.gif', width: '1', height: '1' }])) }], pagination: { total_count: 1, count: 1, offset: 0 }, meta: { status: 200, msg: 'OK', response_id: 'browser-check' } }, headers: { 'access-control-allow-origin': '*' } }));
 	const next = await context.newPage();
 	next.setDefaultTimeout(PATIENCE);
 	next.on('pageerror', (error) => errors.push(error.message));
@@ -321,6 +321,13 @@ await part('an encrypted private chat shows the card', async () => {
 // ── What the first reader found ─────────────────────────────────────────────
 const messageOf = (who, text) => who.locator('.messages .message').filter({ hasText: text }).last();
 const pollBy = (who, question) => who.locator('.messages .poll').filter({ hasText: question }).last();
+/** These answers and no others, also after the room came back and was drawn anew. */
+const shows = async (poll, answers) => {
+	const now = () => poll.locator('.poll__answer').allInnerTexts();
+	for (let left = 100; left && String(await now()) !== String(answers); left--) await sleep(100);
+	await sleep(1200);
+	assert.deepEqual(await now(), answers);
+};
 const picked = (poll) => poll.locator('.poll__choice.picked .poll__answer').allInnerTexts();
 /** Every answer pressed in one go, before the page has heard anything of the first press. */
 const pressAtOnce = (poll, answers) => poll.evaluate((el, answers) => {
@@ -510,10 +517,10 @@ await part('somebody votes while a change of the answers waits for the line: it 
 	const row = messageOf(otherPage, 'Which pie?');
 	await row.getByText('People have already voted, so only the question and the end can change.').waitFor();
 	await row.getByText('Mushroom').first().waitFor();
-	assert.deepEqual(await poll.locator('.poll__answer').allInnerTexts(), ['Cherry', 'Rhubarb']);
+	await shows(poll, ['Cherry', 'Rhubarb']);
 	await otherPage.screenshot({ path: `${shots}/waiting-change-refused.jpg`, type: 'jpeg', quality: 70 });
 	await go(page, orchard);
-	assert.deepEqual(await pollBy(page, 'Which pie?').locator('.poll__answer').allInnerTexts(), ['Cherry', 'Rhubarb']);
+	await shows(pollBy(page, 'Which pie?'), ['Cherry', 'Rhubarb']);
 });
 await part('two windows without a line: the later press counts, and with several answers both stay', async () => {
 	await go(page, orchard);
@@ -540,6 +547,9 @@ await part('two windows without a line: the later press counts, and with several
 		await has(single, friend, '3');
 		await has(several, friend, '1,3');
 		for (const who of [page, second]) {
+			// The server is done; each window hears of it in its own time, and then it stays so.
+			await pollBy(who, 'Which spreads?').locator('.poll__choice.picked').nth(1).waitFor();
+			await pollBy(who, 'Which cheese?').locator('.poll__choice.picked').filter({ hasText: 'Feta' }).waitFor();
 			assert.deepEqual(await picked(pollBy(who, 'Which cheese?')), ['Feta']);
 			assert.deepEqual(await picked(pollBy(who, 'Which spreads?')), ['Honey', 'Jam']);
 		}
