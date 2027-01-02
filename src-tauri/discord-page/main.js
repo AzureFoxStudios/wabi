@@ -38,8 +38,9 @@ async function mayUse(window, what, details) {
 		allow(what);
 		return true;
 	}
-	if (what !== 'media') return false;
-	for (const kind of details.mediaTypes ?? []) {
+	// Without a kind it is neither microphone nor camera but an old way to the whole screen, with no question of its own.
+	if (what !== 'media' || !details.mediaTypes?.length) return false;
+	for (const kind of details.mediaTypes) {
 		if (allowed.has(kind)) continue;
 		const { response } = await dialog.showMessageBox(window, { message: words()[kind], buttons: [words().allow, words().no], defaultId: 0, cancelId: 1 });
 		if (response !== 0) return false;
@@ -51,8 +52,8 @@ async function mayUse(window, what, details) {
 /** A page of our own with a picture of each screen and window. Pressing one is a link, so it needs no script. */
 async function pickSource(window) {
 	const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 240 } });
-	// On Wayland the desktop has asked already, and there is just the one.
-	if (sources.length < 2) return sources[0];
+	// On Wayland the desktop has asked already, and there is just the one. On X11 nobody has.
+	if (!sources.length || (sources.length === 1 && process.env.XDG_SESSION_TYPE === 'wayland' && process.env.WAYLAND_DISPLAY)) return sources[0];
 	const plain = (text) => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
 	const tiles = sources.map(({ name, thumbnail }, at) => `<a href="https://pick.invalid/${at}"><img alt="" src="${thumbnail.toDataURL()}"><span>${plain(name)}</span></a>`);
 	const file = join(folder, 'pick.html');
