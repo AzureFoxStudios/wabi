@@ -275,12 +275,10 @@ test('written without a connection, to a message too old to be among the latest:
 	}
 });
 
-test('nobody says what an old message is now: the edit goes out as it is', async () => {
-	for (const answer of [
-		(line: Line) => line.receive('history-error', { channelId: 'hall', requestId: looks(line)[0].requestId, code: 'failed', error: 'English.' }),
-		(line: Line) => found(line),
-		() => {}
-	]) {
+const notFound = (line: Line, code: string, error = 'English.') => line.receive('history-error', { channelId: 'hall', requestId: looks(line).at(-1).requestId, code, error });
+
+test('the old message is not there any more, or an older server cannot look for it: the edit goes out as it is, and the answer to that decides', async () => {
+	for (const answer of [(line: Line) => notFound(line, 'gone'), (line: Line) => found(line), (line: Line) => found(line, mine('m9', 'much later'))]) {
 		await openPage([mine('m1', 'before')]);
 		await lose();
 		await editMessage('hall', 'm1', 'after');
@@ -297,6 +295,33 @@ test('nobody says what an old message is now: the edit goes out as it is', async
 		await moment();
 		expect([looks(line).length, edits(line)]).toEqual([1, ['m1: after']]);
 	}
+});
+
+test('the server cannot say what an old message is now, or does not answer: the edit waits and the server is asked again, until it can', async () => {
+	for (const answer of [(line: Line) => notFound(line, 'failed'), (line: Line) => notFound(line, 'denied', 'authentication required'), () => {}]) {
+		await openPage([mine('m1', 'before')]);
+		await lose();
+		await editMessage('hall', 'm1', 'after');
+		const line = await back();
+		line.receive('channel-messages', hall());
+		answer(line);
+		await until(() => looks(line).length > 2);
+		expect([edits(line), left(), waiting().length, told()]).toEqual([[], undefined, 1, []]);
+		found(line, mine('m1', 'before'));
+		await settle();
+		expect(edits(line)).toEqual(['m1: after']);
+	}
+});
+
+test('the server does not let this person look at an old message: the edit does not go out, and its writer has it back', async () => {
+	await openPage([mine('m1', 'before')]);
+	await lose();
+	await editMessage('hall', 'm1', 'after');
+	const line = await back();
+	line.receive('channel-messages', hall());
+	notFound(line, 'denied', 'access denied');
+	await settle();
+	expect([edits(line), left()]).toMatchObject([[], { words: 'after', reason: "You can't write in this room." }]);
 });
 
 test('“Show” leads to the message itself, which can stand far above what is on the screen', async () => {

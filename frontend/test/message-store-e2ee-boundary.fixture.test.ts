@@ -61,6 +61,9 @@ mock.module('../src/lib/e2ee', () => ({
 		return sealed;
 	},
 	knownReadable: () => false,
+	standing: () => 'readable',
+	askStanding: async () => {},
+	whenTold: () => {},
 	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => {
 		prepareCalls += 1;
 		return message;

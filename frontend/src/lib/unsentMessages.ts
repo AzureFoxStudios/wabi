@@ -83,6 +83,8 @@ const waitsToDelete = (action: QueuedAction, here: boolean): boolean => action.s
 
 let reading = 0;
 let readFor: string | null | undefined;
+/** Private chats that somebody deleted here, and the server has not answered. What is written there now goes after that, or it would go with the chat. */
+let deletedChats = new Set<string>();
 /** The last account this page belonged to. While it is being signed out, nobody is signed in any more. */
 let whose: string | null = null;
 /** Read the queue again. What was read before a newer change is thrown away. */
@@ -96,6 +98,8 @@ async function read(here: boolean): Promise<void> {
 	const news = here && readFor === realm;
 	readFor = realm;
 	whose = realm ?? whose;
+	deletedChats = new Set(all.filter(({ type, status, authority }) => type === 'delete-dm' && status === 'pending' && authority?.realm === realm)
+		.map(({ payload }) => (payload as { channelId: string }).channelId));
 	const now = realm ? all.filter((action) => isAccountOwned(action, realm)).sort((a, b) => a.createdAt - b.createdAt) : [];
 	kept.set(now);
 	// Accepted, taken back or removed, maybe in another tab. A row that the server confirmed has its id and stays.
@@ -153,6 +157,7 @@ export function followUnsentMessages(): () => void {
 		readFor = undefined;
 		whose = null;
 		clearTimeout(others);
+		deletedChats.clear();
 		kept.set([]);
 	};
 }
@@ -250,7 +255,7 @@ export function _goesAgain(action: QueuedAction): boolean {
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
 /** Something written there before goes out by itself and has not left over this line: it waits, is being put right, or goes once more. Before `init` nobody knows whether it does. */
-const goesFirst = (channelId: string): boolean => turns.has(channelId) || keptIn(channelId).some((action) =>
+const goesFirst = (channelId: string): boolean => turns.has(channelId) || deletedChats.has(channelId) || keptIn(channelId).some((action) =>
 	action.status === 'pending' && !isUnderWay(of(action)) &&
 	(action.attemptedAt === undefined || _goesAgain(action) || (Boolean(action.sentTo) && serverKnowsRepeats(getSocket() ?? {}) === undefined)));
 
@@ -480,7 +485,7 @@ export function _messageRefused(failure: MessageFailure): void {
 	const noted = refuse();
 	const turn: Promise<boolean> = Promise.allSettled([noted, turns.get(channelId)]).then(async ([, before]): Promise<End> => {
 		// Where that cannot be written down, or another tab has sent it once more, a new one could stand there beside it.
-		if (await noted === 'unknown') return { stays: failure.reason };
+		if (await noted === 'unknown' || getWabiDB()?.diskIsBehind(clientMessageId)) return { stays: failure.reason };
 		return putRight(failure, before.status === 'fulfilled' && before.value === true);
 	}).catch((error): End => {
 		console.warn('[unsent] Could not put a message right', error);
@@ -532,6 +537,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (lineWent() && await waitsAgain()) return { waits: true };
 	const result = await sendAgain(channelId, row, { group });
 	if (result?.ok === false) {
+		if (result.reason === 'elsewhere') return {};
 		if (result.reason === 'files_stay') return { stays: 'e2ee_attachment_invalid' };
 		if (result.reason === 'group_changed') return { stays: 'group_changed' };
 		if (result.reason === 'live') return { stays: 'live_no_files' };
@@ -578,8 +584,9 @@ function takesItsPlace(channelId: string, id: string, clientMessageId: string): 
 /**
  * Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do.
  * Until it is known how it can go it says that it is on its way: nobody can take it back in the middle of that.
+ * `elsewhere`: another window is sending it just now, or has done so.
  */
-export async function sendAgain(channelId: string, row: Message, byItself?: { group?: string }): Promise<SendMessageResult | null> {
+export async function sendAgain(channelId: string, row: Message, byItself?: { group?: string }): Promise<SendMessageResult | { ok: false; reason: 'elsewhere'; told?: boolean } | null> {
 	const old = String(row.clientMessageId ?? row.id);
 	if (goingAgain.has(old) || !canBeRead(row)) return null;
 	goingAgain.add(old);
@@ -589,8 +596,22 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 	let result: SendMessageResult | null = null;
 	// What was sealed is never sent open. Files that went up before the conversation was encrypted lie open: those are attached anew.
 	const sealed = isE2eeEnvelopeText(wireTextOf(row));
-	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere: !sealed, sealed, byItself }); }
-	finally { if (!result?.ok) { goingAgain.delete(old); paint({ deliveryState, deliveryOutcome, deliveryError }); } }
+	const db = getWabiDB();
+	let claimed = false;
+	try {
+		// Where the disk cannot say who does it, it goes all the same.
+		if (db && keptIn(channelId).some((action) => of(action).clientMessageId === old)) {
+			claimed = await db.claimAnew(old).catch((error) => { console.warn('[queue] Could not write down that a message is sent anew', error); return true; });
+			if (!claimed) return { ok: false, reason: 'elsewhere' };
+		}
+		result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere: !sealed, sealed, byItself });
+	} finally {
+		if (!result?.ok) {
+			goingAgain.delete(old);
+			paint({ deliveryState, deliveryOutcome, deliveryError });
+			if (claimed) await db!.releaseAnew(old).catch((error) => console.warn('[queue] Could not write down that a message stays', error));
+		}
+	}
 	if (!result.ok) return result;
 	// Before anything else is waited for: the server can answer at once.
 	_wentAs(old, result.clientMessageId);

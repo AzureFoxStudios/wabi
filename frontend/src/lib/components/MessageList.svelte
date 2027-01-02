@@ -421,7 +421,8 @@
 		if (key !== retentionRequestKey) {
 			retentionRequestKey = key;
 			retentionEpochs = retentionCache.get(key) ?? null;
-			void refreshRetentionEpochs(activeChannelId, key, ++retentionRequestGeneration);
+			// Nothing said in a live room is kept, so there are no times to ask for.
+			if (!isLiveRoom(activeMessageChannel)) void refreshRetentionEpochs(activeChannelId, key, ++retentionRequestGeneration);
 		}
 	}
 

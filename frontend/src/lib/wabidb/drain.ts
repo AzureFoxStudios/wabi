@@ -86,6 +86,8 @@ async function drainOnce(): Promise<void> {
 		return true;
 	};
 
+	const noFilesThere = ({ id }: QueuedAction) => db.markFailed(id, sendRefusalText({ code: 'live_no_files' }) ?? UNCONFIRMED_MESSAGE, false, 'live_no_files');
+
 	for (const action of pending) {
 		if (!current()) return;
 		const room = (action.payload as Partial<MessagePayload> | null)?.channelId;
@@ -124,14 +126,12 @@ async function drainOnce(): Promise<void> {
 				// `init` says what this server can do, and starts the queue once more.
 				const sentTo = serverKnowsRepeats(sock);
 				if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
-				if (_filesStay(payload)) {
-					await db.markFailed(action.id, sendRefusalText({ code: 'live_no_files' }) ?? UNCONFIRMED_MESSAGE, false, 'live_no_files');
-					continue;
-				}
+				if (_filesStay(payload)) { await noFilesThere(action); continue; }
 				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
 				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
 				if (again) {
-					if (!await db.claimRepeat(action.id) || !current() || !_goesAgain(action) || mustAsk(payload)) continue;
+					if (!await db.claimRepeat(action.id, action.again)) { otherTabIsAtIt(channelId); continue; }
+					if (!current() || !_goesAgain(action) || mustAsk(payload)) continue;
 				} else {
 					if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) { otherTabIsAtIt(channelId); continue; }
 					const still = groupQueueDecision(action, groupMembership);
@@ -147,6 +147,7 @@ async function drainOnce(): Promise<void> {
 						await db.releaseMessage(action.id);
 						continue;
 					}
+					if (_filesStay(payload)) { await noFilesThere(action); continue; }
 				}
 				_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
 					{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });

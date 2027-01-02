@@ -228,6 +228,26 @@ test('another tab sent it once more before the refusal was heard here: that one 
 	expect(told()).toEqual(['Your message to attic may not have arrived.']);
 });
 
+test('its writer presses “Try again” in another window while this one puts it right: it goes once, also when the line goes here', async () => {
+	server.run = 'one';
+	for (const lineGoes of [false, true]) {
+		const line = await waited('attic', 'hello up there');
+		const [first] = sent(line);
+		const letGo = holdTheDoor();
+		refuses(line, first, 'access_denied');
+		await settle();
+		const other = new QueueManager();
+		expect(await other.claimAnew(first.clientMessageId)).toBe(true);
+		if (lineGoes) await lose();
+		letGo();
+		await settle();
+		const now = lineGoes ? await back() : line;
+		await moment();
+		expect([sent(now).length, told()]).toEqual([lineGoes ? 0 : 1, []]);
+		expect([...kept.values()]).toMatchObject([{ status: 'failed', deliveryOutcome: 'rejected' }]);
+	}
+});
+
 test('the device cannot write it down: nothing is put right, and its writer reads why', async () => {
 	const line = await waited('attic', 'hello up there');
 	device.during = () => { throw new Error('The disk is gone.'); };

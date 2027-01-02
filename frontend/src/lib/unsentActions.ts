@@ -43,16 +43,20 @@ export function unsentActs(channelId: string, row: Message, takeBack?: TakeBack 
 	};
 }
 
+/** Just being taken out of its room: a second press does nothing. */
+const taking = new Set<string>();
+
 async function tryAgain(channelId: string, row: Message): Promise<void> {
+	if (taking.has(String(row.clientMessageId ?? row.id))) return;
 	const result = await sendAgain(channelId, row).catch((error): SendMessageResult => {
 		console.warn('[unsent] Could not send again', error);
 		return { ok: false, reason: 'queue_failed' };
 	});
-	if (result?.ok === false && !result.told) showToast(say(result.reason === 'files_stay' ? 'delivery.why_e2ee_attachment_invalid' : 'delivery.not_taken_back'), 'error');
+	if (result?.ok !== false || result.told) return;
+	if (result.reason === 'elsewhere') toast(say('delivery.on_its_way'));
+	else showToast(say(result.reason === 'files_stay' ? 'delivery.why_e2ee_attachment_invalid' : 'delivery.not_taken_back'), 'error');
 }
 
-/** Just being taken out of its room: a second press does nothing. */
-const taking = new Set<string>();
 /** Takes it out, and gives the way back to `then`. When this device cannot, it stays and its writer hears that. */
 async function take(channelId: string, row: Message, then: (putBack: () => void) => unknown): Promise<void> {
 	const id = String(row.clientMessageId ?? row.id);

@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import { getApiBase } from '$lib/api';
-import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
+import { accountTokenSubject } from '$lib/apiRequest';
+import { getAuthToken, getStoredDbUserId, isGuestToken } from '$lib/authSession';
 import { connected } from '$lib/socketConnectionState';
 import {
 	createDefaultLayoutState,
@@ -23,10 +24,14 @@ function layoutApiUrl(): string {
 	return `${getApiBase()}/api/user/layout`;
 }
 
+/** Whose sign-in this is. Each window has its own; what the browser remembers is shared by all of them. Guests have one layout together: their accounts do not last. */
+const accountOf = (token: string | null): string =>
+	isGuestToken(token) ? '' : accountTokenSubject(token) ?? String(getStoredDbUserId() ?? '');
+
 /** A layout names the rooms of one server and the private chats of one account, so each account of each server has its own here. The one from before belongs to whoever comes first. */
 function ofThisAccount(key: string): string {
 	const shared = `${key}:${getApiBase()}`;
-	const own = `${shared}:${getStoredDbUserId() ?? ''}`;
+	const own = `${shared}:${accountOf(getAuthToken())}`;
 	for (const older of [shared, key]) {
 		const before = localStorage.getItem(older);
 		if (before === null) continue;
@@ -45,7 +50,7 @@ interface StoredLayout {
 }
 
 /** A change belongs to the server and the account it was made for. */
-const whose = (url = layoutApiUrl()): string => `${url} ${getStoredDbUserId() ?? ''}`;
+const whose = (url = layoutApiUrl(), token = getAuthToken()): string => `${url} ${accountOf(token)}`;
 
 /** The server counts in microseconds. */
 const inMilliseconds = (at: number): number => (at > 1e14 ? at / 1000 : at);
@@ -117,7 +122,7 @@ async function mergeOnce(url: string, token: string, slot: string, value: unknow
 		'Content-Type': 'application/json',
 		Authorization: `Bearer ${token}`
 	};
-	const [forWhom, began] = [whose(url), Date.now()];
+	const [forWhom, began] = [whose(url, token), Date.now()];
 	let container: Record<string, unknown> = {};
 	let unsent: StoredLayout | null = null;
 	try {

@@ -123,7 +123,8 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(send).toContain("return { ok: false, reason: 'queue_failed', told };");
 		// Without an answer nothing goes out. Only words for a conversation known to be readable may wait here for one.
 		expect(send).toContain('waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);');
-		expect(send).toContain('const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);');
+		expect(send).toContain("const unsaid = stands && !waits && wayOf(channelId, wireText) !== 'go';");
+		expect(send).toContain('const online = stands && !waits && !unsaid;');
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
 		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await identityIn(status);', encryptAt));

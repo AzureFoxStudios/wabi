@@ -6,6 +6,7 @@ import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, 
 const { deleteMessage } = await import('./messageStore');
 const { editMessage, refusedEdits, rememberTypedEdit, typedEdit } = await import('./messageEdits');
 const { QueueManager } = await import('./wabidb/queue/manager');
+const { clearAuthSession, getAuthToken, setAuthToken } = await import('./authSession');
 
 type Line = Awaited<ReturnType<typeof openPage>>;
 const asked = (line: Line) => line.all('delete-message').map(({ channelId, messageId }) => `${channelId}: ${messageId}`);
@@ -187,4 +188,17 @@ test('one that an earlier Wabi kept goes out once, and is gone from here then', 
 	const line = await arrive();
 	await settle();
 	expect([asked(line), kept.size]).toEqual([['hall: m1'], 0]);
+});
+
+test('a guest without a connection: the message stays, and they hear why. Nothing waits that somebody else could send later', async () => {
+	await openPage(both());
+	await lose();
+	const token = getAuthToken()!;
+	clearAuthSession();
+	try {
+		channelMessages.set({ hall: both() });
+		await deleteMessage('hall', 'm1');
+		await settle();
+		expect([left(), kept.size, told()]).toEqual([['m1', 'm2'], 0, [`${NOT_DELETED}Without a connection, only somebody who is signed in can do that.`]]);
+	} finally { setAuthToken(token); }
 });

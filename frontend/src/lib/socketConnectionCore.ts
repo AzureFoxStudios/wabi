@@ -1226,7 +1226,7 @@ export class SocketManager {
 			if (Array.isArray(payload.messages)) void _pinsLoaded(payload.channelId, payload.messages.filter(isRenderableMessage));
 		});
 		on('history-error', (payload: { channelId?: string; requestId?: string; code?: string; error?: string }) => {
-			if (_messageOfEdit({ requestId: payload?.requestId })) return;
+			if (_messageOfEdit(payload ?? {})) return;
 			if (payload?.channelId) _refuseHistoryRequest(payload.channelId, payload.requestId, payload.code);
 			console.warn('[socket] history-error', payload?.channelId, payload?.error);
 		});

@@ -7,13 +7,13 @@
 import { get } from 'svelte/store';
 import { askStanding, standing, whenTold } from './e2ee';
 import { looksLikePrivateConversationId } from './e2eeChannelPolicy';
-import { isE2eeEnvelopeText } from './e2eeEnvelope';
+import { isE2eeEnvelope } from './e2eeEnvelope';
 import { E2eeUnansweredError } from './e2eeSendFailure';
 import { connected, getSocket } from './socketConnection';
 
 /** `ask`: nobody has said yet how it stands there now, so it stays here for the moment. */
 export function wayOf(channelId: string, text: string): 'go' | 'seal' | 'ask' {
-	if (isE2eeEnvelopeText(text) || !looksLikePrivateConversationId(channelId)) return 'go';
+	if (!looksLikePrivateConversationId(channelId) || isE2eeEnvelope(text)) return 'go';
 	return ({ readable: 'go', sealed: 'seal', unknown: 'ask' } as const)[standing(channelId)];
 }
 

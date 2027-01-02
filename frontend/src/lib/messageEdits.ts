@@ -151,10 +151,20 @@ function leave(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
 	show(edit);
 	if (way === 'ask') void askAbout(edit.channelId);
 }
-/** It has said it. */
+/** It has said it. Somebody can have joined the group meanwhile. */
 export function _editsGoOn(channelId: string): void {
 	const sock = line();
-	for (const edit of [...underWay.values()]) if (sock && edit.ready === sock && edit.channelId === channelId) leave(edit, sock);
+	for (const edit of [...underWay.values()]) {
+		if (!sock || edit.ready !== sock || edit.channelId !== channelId) continue;
+		const { decision, code } = forItsGroup(edit);
+		if (decision === 'reject') refuse(edit, { code });
+		else if (decision === 'send') leave(edit, sock);
+	}
+}
+/** Whether it may go to the people who are there now (groupPolicy.ts), and if not, why. */
+function forItsGroup(edit: Edit): { decision: 'send' | 'defer' | 'reject'; code?: string } {
+	const action = { type: 'edit-message', payload: payloadOf(edit), authority: edit.authority } as QueuedAction;
+	return { decision: edit.authority ? groupQueueDecision(action, groupMembership) : 'send', code: queueRejectionCode(action, groupMembership) };
 }
 export const _openEditsWait = (channelId: string): boolean =>
 	[...underWay.values()].some((edit) => edit.channelId === channelId && edit.ready !== null && edit.ready === getSocket());
@@ -289,9 +299,10 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	const db = getWabiDB();
 	/** Nobody said in time how the conversation stands. So it stays here until somebody does, as it would without a connection. */
 	let waits = false;
+	let atFirst: Awaited<ReturnType<typeof _howKept>> | undefined;
 	if (await _shouldAttemptE2ee(channelId)) {
 		const row = findRow(get(channelMessages), channelId, messageId);
-		const { notLater } = await _howKept(channelId);
+		const { notLater } = atFirst = await _howKept(channelId);
 		// Then that is the reason, as in `sendMessage`.
 		if (notLater && !byItself && !line()) return no(editRefusalText({ code: notLater }));
 		const canWait = Boolean(db) && !byItself && !isE2eeObserved(row) && !notLater;
@@ -316,22 +327,25 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			}
 		}
 	}
-	const { notLater, meanwhile } = await _howKept(channelId);
+	const { notLater, meanwhile } = await _howKept(channelId, atFirst);
 	if (!sameSession() || !groupMembership.acceptsContent(channelId)) return no(null);
 	if (byItself && !byItself.still()) return false;
 
 	const sock = line();
-	if (!sock || waits) {
+	// Also while nobody has said over the connection that stands now that it may go there as it is.
+	const stays = !sock || waits || wayOf(channelId, edit.newText) !== 'go';
+	if (stays) {
 		if (!db) return no(null);
+		if (sock && notLater) return no(encryptionFailureText(new E2eeUnansweredError(null), 'edit'));
 		if (notLater || !groupMembership.realm()) return no(editRefusalText({ code: notLater ?? 'needs_account' }));
 	}
 	const earlier = underWay.get(messageId);
 	const now = begin(edit, group);
-	const goes = sock !== null && !waits;
+	const goes = !stays;
 	/** On its way it is written down only where that is known to be right, as in `sendMessage`. */
 	const held = !goes || meanwhile === 'disk' ? undefined : notLater ? 'ever' : 'on its way';
 	const written = db?.keepEdit(payloadOf(now), now.was, goes, group, held).then(() => { now.kept = groupMembership.realm() !== null; });
-	if (goes) {
+	if (!stays) {
 		send(now, sock);
 		void written?.catch(warn);
 	} else {
@@ -461,9 +475,8 @@ function decide(edit: Edit, there?: Message): void {
 		else { edit.again = true; leave(edit, sock); }
 		return;
 	}
-	const action = { type: 'edit-message', payload: payloadOf(edit), authority: edit.authority } as QueuedAction;
-	const decision = edit.authority ? groupQueueDecision(action, groupMembership) : 'send';
-	if (decision === 'reject') refuse(edit, { code: queueRejectionCode(action, groupMembership) });
+	const { decision, code } = forItsGroup(edit);
+	if (decision === 'reject') refuse(edit, { code });
 	else if (there && edit.was && !edit.was.includes(wireTextOf(there))) refuse(edit, { code: 'edited_elsewhere' });
 	else if (decision !== 'send') show(edit);
 	else if (there || !edit.was) leave(edit, sock);
@@ -473,21 +486,27 @@ function decide(edit: Edit, there?: Message): void {
 }
 
 let looks = 0;
-/** Somebody can have changed it on another device since. Nobody says what it is now: then the edit goes out as it is. */
+/** Somebody can have changed it on another device since. Until the server has said what it is now, the edit waits, and after a while it is asked again. */
 function lookFor(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
 	const requestId = `edit:${++looks}:${edit.messageId}`;
 	edit.look = { over: sock, asked: requestId };
 	sock.emit('load-history', { requestId, channelId: edit.channelId, aroundMessageId: edit.messageId, limit: 1 });
 	show(edit);
 	clearTimeout(edit.timer);
-	edit.timer = setTimeout(() => _messageOfEdit({ requestId }), editPatience.ask);
+	edit.timer = setTimeout(() => { if (isCurrent(edit) && line() === sock) lookFor(edit, sock); }, editPatience.ask);
 }
-/** The answer to that, or none. False when it was not asked here. */
-export function _messageOfEdit({ requestId, messages }: { requestId?: string; messages?: Message[] }): boolean {
+/** The answer to that. `code`: why there are no messages. False when it was not asked here. */
+export function _messageOfEdit({ requestId, messages, code, error }: { requestId?: string; messages?: Message[]; code?: string; error?: string }): boolean {
 	const edit = [...underWay.values()].find(({ look }) => look?.asked && look.asked === requestId);
 	if (!edit) return false;
-	edit.look!.asked = null;
-	if (edit.look!.over === line()) decide(edit, messages?.find((message) => message.id === edit.messageId));
+	if (edit.look!.over !== line()) return true;
+	// That nobody is signed in over this connection any more is no word about the room.
+	if (code === 'denied' && !/authentication/i.test(error ?? '')) refuse(edit, { code: 'access_denied' });
+	// It is not there any more, or an older server cannot look for it. What the server says to the edit itself decides then.
+	else if (messages || code === 'gone') {
+		edit.look!.asked = null;
+		decide(edit, messages?.find((message) => message.id === edit.messageId));
+	}
 	return true;
 }
 

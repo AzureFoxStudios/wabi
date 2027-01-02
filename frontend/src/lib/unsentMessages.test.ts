@@ -17,6 +17,7 @@ const { setAppLocale } = await import('./i18n');
 const { startAskedPlaces } = await import('./pwa/deepLink');
 const { disableScope, enableScope, getScopeState } = await import('./wabidb/scopes/registry');
 const { getWabiDB } = await import('./wabidb');
+const { QueueManager } = await import('./wabidb/queue/manager');
 patience.ask = patience.late = 0;
 
 type Sent = { channelId: string; clientMessageId: string };
@@ -374,6 +375,36 @@ test('two quick presses are one', async () => {
 	await settle();
 	expect(rows()).toMatchObject([{ text: 'bread', deliveryState: 'failed' }]);
 	expect(kept.size).toBe(1);
+
+	const pressed = unsentActs('hall', rows()[0])!;
+	toasts.clear();
+	pressed.remove!();
+	pressed.tryAgain!();
+	await moment();
+	expect([rows(), line.all('message').length, told()]).toEqual([[], 2, ['Message removed.']]);
+});
+
+test('two windows, and “Try again” in both: one of them sends it. When that comes to nothing, or that window is closed, the other one can', async () => {
+	for (const closed of [false, true]) {
+		const line = await openPage();
+		await sendMessage('hall', 'hello');
+		const [{ clientMessageId }] = line.all('message');
+		line.receive('message-error', refused({ channelId: 'hall', clientMessageId }));
+		await settle();
+		toasts.clear();
+		const other = new QueueManager();
+		expect(await other.claimAnew(clientMessageId)).toBe(true);
+		unsentActs('hall', rows()[0])!.tryAgain!();
+		await settle();
+		expect([line.all('message').length, told()]).toEqual([1, ['It is on its way already.']]);
+		expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed', deliveryOutcome: 'rejected' }]);
+		if (closed) kept.get(`corechat:${clientMessageId}`).anewAt -= 60_000;
+		else await other.releaseAnew(clientMessageId);
+		unsentActs('hall', rows()[0])!.tryAgain!();
+		await settle();
+		expect([line.all('message').length, kept.size, await other.claimAnew(clientMessageId)]).toEqual([2, 1, false]);
+		expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'sending' }]);
+	}
 });
 
 test('the Up key opens what waits for a connection, the last of it, or else the last message that is in the room or just going there. One that was refused is left to its buttons', () => {

@@ -29,6 +29,7 @@ import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { byItsTime, isStoredRow, unsentLast } from './historyWindow';
 import { showToast } from './toast';
 import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
+import { wayOf } from './openWords';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
 export const unreadCount = writable(0);
@@ -194,19 +195,21 @@ export function _sameSession(): () => boolean {
 		groupMembership.realm() === realm && getGuestSessionId() === guest;
 }
 
+type HowKept = { notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null; noFiles: boolean };
 /**
  * What this device keeps of something written in a room. `notLater`: why it cannot wait here for a connection.
  * `meanwhile`: where it is held while it is on its way. That may be a live room when nobody knows how long the
- * room keeps things (an older server does not say), so then nothing of it is written down.
+ * room keeps things (an older server does not say), so then nothing of it is written down. `before`: how it was when its
+ * writer pressed the key. Where nothing was kept then, that holds, also when the room has changed while it was being sealed.
  */
-export async function _howKept(channelId: string): Promise<{ notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null; noFiles: boolean }> {
+export async function _howKept(channelId: string, before?: HowKept): Promise<HowKept> {
 	const channel = await knownChannel(channelId).catch(() => undefined);
 	const off = !getScopeState('corechat')?.enabled;
-	return {
-		notLater: isLiveRetention(channel?.autoDeleteAfter) ? 'live_offline' : off ? 'later_off' : null,
-		meanwhile: off ? null : keepsMessages(channel) ? 'disk' : 'memory',
-		noFiles: isLiveRoom(channel)
+	const { notLater, meanwhile } = before?.notLater === 'live_offline' ? before : {
+		notLater: isLiveRetention(channel?.autoDeleteAfter) ? 'live_offline' as const : off ? 'later_off' as const : null,
+		meanwhile: off ? null : keepsMessages(channel) ? 'disk' as const : 'memory' as const
 	};
+	return { notLater, meanwhile, noFiles: isLiveRoom(channel) };
 }
 
 export function markMessagesAsRead(): void {
@@ -317,8 +320,9 @@ export async function sendMessage(
 	let e2eeEpoch: number | null = null;
 	/** Nobody said in time how the conversation stands. So it stays here until somebody does (openWords.ts), as it would without a connection. */
 	let waits = false;
+	let atFirst: HowKept | undefined;
 	if (await _shouldAttemptE2ee(channelId)) {
-		const { notLater } = await _howKept(channelId);
+		const { notLater } = atFirst = await _howKept(channelId);
 		const now = getSocket();
 		// Then that is the reason, and how the conversation stands is not asked at all.
 		if (notLater && !byItself && !(now && get(connected) && now.connected !== false)) return neither(notLater);
@@ -347,7 +351,7 @@ export async function sendMessage(
 			}
 		}
 	}
-	const { notLater, meanwhile, noFiles } = await _howKept(channelId);
+	const { notLater, meanwhile, noFiles } = await _howKept(channelId, atFirst);
 	// A stale socket must never receive a message prepared for another account or server.
 	if (!sameSession()) return { ok: false, reason: 'no_socket' };
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
@@ -358,11 +362,18 @@ export async function sendMessage(
 	}
 	const later = notLater ? null : db;
 	const sock = getSocket();
-	const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);
+	const stands = Boolean(sock && get(connected) && sock.connected !== false);
+	/** Nobody has said over the connection that stands now that it may go there as it is. */
+	const unsaid = stands && !waits && wayOf(channelId, wireText) !== 'go';
+	const online = stands && !waits && !unsaid;
 	/** What was written there before has not left yet. So this one goes after it, through the queue. */
 	const behind = online && later !== null && !byItself && earlierWaits(channelId);
 	// The one it replaces is still here, and waits in its place (unsentMessages.ts).
 	if (!online && (!db || byItself)) return { ok: false, reason: 'no_socket' };
+	if (unsaid && notLater) {
+		tell(encryptionFailureText(new E2eeUnansweredError(null), 'message'));
+		return { ok: false, reason: 'queue_failed', told };
+	}
 	if (!online && notLater) return neither(notLater);
 
 	const clientMessageId = createClientMessageId(channelId);
@@ -409,7 +420,7 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
-	// Whoever wrote it was told that nothing is kept here. A room that keeps its messages by now does not take it.
+	// A room that keeps its messages by now does not take it.
 	const live = notLater === 'live_offline';
 	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId, ...(live ? { live } : {}) };
 	addOwnRow(channelId, optimisticMessage);
@@ -606,7 +617,8 @@ export async function deleteMessage(channelId: string, messageId: string): Promi
 	try { await db?.keepDelete({ channelId, messageId }, Boolean(online)); }
 	catch (error) {
 		console.warn('[queue] Could not keep a delete:', error);
-		if (!online) rejectPendingDelete(messageId, deleteRefusalText({ code: 'not_kept' }));
+		const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
+		if (!online) rejectPendingDelete(messageId, deleteRefusalText({ code }));
 	}
 }
 
