@@ -76,6 +76,8 @@
 	let tableOverview = false;
 	$: overviewVisible = view === 'cards' ? showOverview : tableOverview;
 	let requestEpoch = 0;
+	/** Somebody pressed Refresh or Retry and has no answer yet. A look of the board's own that comes in between takes over that question, so it has to say how it went. */
+	let asked = false;
 	let shown = false;
 	let showScrapped = false;
 	let currentUserId: number | null = null;
@@ -137,6 +139,7 @@
 	// can also retire a visit while its requests are still in flight.
 	function resetVisit(): void {
 		requestEpoch++;
+		asked = false;
 		tracker = null;
 		batch = null;
 		server = '';
@@ -174,6 +177,7 @@
 		} else if (!members.length) void loadMembers();
 		const owner = tracker;
 		const epoch = ++requestEpoch;
+		if (!quiet) asked = true;
 		let answered = false, refused = false;
 		if (anew) forgetCards(origin, user, channelId);
 		try {
@@ -198,11 +202,11 @@
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
 			const noAnswer = lineFailed(cause);
 			const stays = shown && !refused && (quiet || answered || noAnswer);
-			if (stays && quiet) return;
+			if (stays && quiet && !asked) return;
 			if (!stays) { tasks = []; shown = false; }
 			error = cause instanceof Error && !noAnswer ? cause.message : $_('spb.load_failed');
 		} finally {
-			if (epoch === requestEpoch) loading = false;
+			if (epoch === requestEpoch) loading = asked = false;
 		}
 	}
 	/** The words looked for can be in the text of a finished card, and those texts come only now. */
