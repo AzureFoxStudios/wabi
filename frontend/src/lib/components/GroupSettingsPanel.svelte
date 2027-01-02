@@ -14,6 +14,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { toStore } from 'svelte/store';
 	import { hasBotMember } from '$lib/dm/botSwitch';
+	import { leaveGroupBody } from '$lib/dm/leaveConversation';
 	import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import BotWorkspaceSwitch from './BotWorkspaceSwitch.svelte';
@@ -84,7 +85,7 @@
 		});
 	}
 	async function handleLeave() {
-		const leave = await confirmAction({ title: $_('dm.leave_group_title'), body: $_('dm.leave_group_body', { values: { name: channel.name || $_('dm.this_group') } }), confirm: $_('dm.leave_group_confirm'), danger: true });
+		const leave = await confirmAction({ title: $_('dm.leave_group_title'), body: leaveGroupBody(channel, $_), confirm: $_('dm.leave_group_confirm'), danger: true });
 		if (!leave) return;
 		// The authoritative removal closes only this group's selected surfaces.
 		return perform(() => leaveGroup(channel.id));

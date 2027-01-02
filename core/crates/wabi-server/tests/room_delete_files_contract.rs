@@ -176,6 +176,26 @@ async fn a_refused_delete_closes_nothing() {
     assert_eq!((opens(&server, &name).await, opens(&server, &private).await), (StatusCode::OK, StatusCode::OK));
 }
 
+/// A group ends when its last member leaves, and its files end like those of a room.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_of_a_group_go_when_its_last_member_leaves() {
+    let server = Server::start().await;
+    server.state.wdb.create_group("group-files", "a group", server.anna, &[server.anna, server.ben]).await.unwrap();
+    let (name, _) = post(&server, server.anna, "group-files").await;
+    server.leave_group("group-files", server.anna).await;
+    assert_eq!(opens(&server, &name).await, StatusCode::OK, "Ben is still there");
+    server.leave_group("group-files", server.ben).await;
+    // Nobody waits for this.
+    for _ in 0..100 {
+        if opens(&server, &name).await == StatusCode::GONE { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(opens(&server, &name).await, StatusCode::GONE);
+    finish_pending(&server.state).await;
+    assert!(!on_disk(&server, &name));
+    assert_eq!(noted(&server), json!({"closings": []}));
+}
+
 /// Reading everything stored takes a while, and the closing must not wait for anybody either.
 #[tokio::test(flavor = "multi_thread")]
 async fn many_files_close_without_the_membership_gate() {

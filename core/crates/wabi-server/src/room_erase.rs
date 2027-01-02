@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use wabidb::{engine::wabi_store::WabiStore, projections::deleted_rooms};
 
-use crate::{adapter::deleted_rooms::HeldIn, error::Result, state::AppState};
+use crate::{adapter::deleted_rooms::HeldIn, error::Result, state::AppState, upload_uses::RoomsClosing};
 
 /// How long the answer to a delete waits for this. Within it a hundred thousand
 /// messages go; the app waits fifteen seconds for the whole answer.
@@ -49,6 +49,15 @@ pub(crate) async fn finish(state: &AppState, rooms: &[String]) -> Result<Erased>
         erased.going_on |= deleted_rooms::is_left(stored, room)?;
     }
     Ok(erased)
+}
+
+/// Close the files of these rooms and erase the rooms, where nobody waits for an answer.
+/// Call it without the membership gate.
+pub(crate) async fn finish_noted(state: &AppState, noted: &RoomsClosing) {
+    crate::upload_uses::close_files_of_noted_rooms(state, noted).await;
+    if let Err(error) = finish(state, &noted.rooms).await {
+        tracing::warn!(%error, rooms = ?noted.rooms, "whether these rooms are erased cannot be told");
+    }
 }
 
 /// Erase what is left of every deleted room: of one with very many messages, or
@@ -124,6 +133,10 @@ fn in_steps<'a>(held: impl Iterator<Item = &'a HeldIn>) -> Vec<Vec<String>> {
 /// nothing says that it is still to be done.
 async fn erase_room(state: &AppState, room: &str, mut presentations: Vec<Vec<String>>, until: Option<Instant>) -> Result<()> {
     crate::forum_extras::forget_room(state, room)?;
+    // Only private chats have shared notes, and of those only a group ends here.
+    if room.starts_with("group-") {
+        crate::api::conversation_notes::remove_channel_notes(&state.config.data_dir, room)?;
+    }
     if let Some(project) = deleted_rooms::number_of(room) {
         state.lore_backups.forget(project);
     }

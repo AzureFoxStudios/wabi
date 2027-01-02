@@ -410,7 +410,10 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "leave-group", &data), s.app.instance_operations.clone(), socket.clone(), async move { on_leave_group(socket, data, s, io).await })
+                    let app = s.app.clone();
+                    scoped_socket_event_then(Event::new(Kind::Ordinary, "leave-group", &data), app.instance_operations.clone(), socket.clone(),
+                        async move { on_leave_group(socket, data, s, io).await },
+                        move |ended| async move { crate::room_erase::finish_noted(&app, &ended).await })
                 }
             });
 
@@ -881,12 +884,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                         let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await;
                         let _membership = s.app.membership_gate.clone().write_owned().await;
                         on_close_breakout_rooms(socket, data, s, io, seen).await
-                    }, move |closing| async move {
-                        crate::upload_uses::close_files_of_noted_rooms(&app, &closing).await;
-                        if let Err(error) = crate::room_erase::finish(&app, &closing.rooms).await {
-                            tracing::warn!(%error, "whether the closed breakout rooms are erased cannot be told");
-                        }
-                    })
+                    }, move |closing| async move { crate::room_erase::finish_noted(&app, &closing).await })
                 }
             });
 

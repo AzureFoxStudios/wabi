@@ -14,8 +14,8 @@ async fn on_kick_group_member(socket: SocketRef, data: Value, state: SioState, i
 }
 
 #[allow(dead_code)]
-async fn on_leave_group(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    on_group_membership(socket, data, state, io, "leave").await;
+async fn on_leave_group(socket: SocketRef, data: Value, state: SioState, io: SocketIo) -> Option<crate::upload_uses::RoomsClosing> {
+    on_group_membership(socket, data, state, io, "leave").await
 }
 
 #[allow(dead_code)]

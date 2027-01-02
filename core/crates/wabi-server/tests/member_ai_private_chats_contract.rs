@@ -72,7 +72,7 @@ async fn only_the_keeper_adds_it_to_a_group_and_it_leaves_with_them() {
     assert_eq!(reads(&w, &hers.key, &room).await, 403);
 }
 
-/// The AI came before the others, but a group is handed on to a person.
+/// The AI came before the others, but a group is handed on to a person, and ends with the last one.
 #[tokio::test]
 async fn a_group_whose_keeper_leaves_is_not_handed_to_the_ai() {
     let w = world().await;
@@ -86,6 +86,14 @@ async fn a_group_whose_keeper_leaves_is_not_handed_to_the_ai() {
     let (_, made) = group(&mut hana, "add-group-member", json!({"channelId": room, "userId": id(late), "expectedRevision": made["membershipRevision"]})).await;
     assert_eq!(made["ok"], true, "{made}");
     group(&mut hana, "leave-group", json!({"channelId": room, "expectedRevision": made["membershipRevision"]})).await;
-    let left = w.state.wdb.get_channel(room.as_str().unwrap()).await.unwrap().unwrap();
+    let id = room.as_str().unwrap();
+    let left = w.state.wdb.get_channel(id).await.unwrap().unwrap();
     assert_eq!(left.owner_user_id, late);
+
+    let mut zoe = socket(&w, &app, late).await;
+    let revision = wabidb::projections::channel_members::ChannelMembersProjection::revision(w.state.wdb.engine().projection_state(), id).unwrap();
+    let (_, ended) = group(&mut zoe, "leave-group", json!({"channelId": id, "expectedRevision": revision.to_string()})).await;
+    assert_eq!((&ended["ok"], &ended["channel"]), (&json!(true), &Value::Null), "{ended}");
+    assert!(w.state.wdb.get_channel(id).await.unwrap().is_none() && w.state.wdb.list_channel_members(id).await.unwrap().is_empty());
+    assert!(w.state.wdb.list_channels(Some(hers.id)).await.unwrap().is_empty());
 }

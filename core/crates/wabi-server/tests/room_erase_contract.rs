@@ -242,13 +242,58 @@ async fn closing_breakout_rooms_erases_what_was_said_in_them() {
     server.say(&breakout, server.owner, "quokkaphone").await;
     server.say(&voice, server.owner, "numbatlamp").await;
     owner.ask("close-breakout-rooms", json!({"parentChannelId": voice}), &["breakout-rooms-closed", "breakout-rooms-error"]).await;
-    // Nobody waits for this.
+    goes_soon(&server, "quokkaphone").await;
+    assert_eq!(places_with(&server, "numbatlamp").await.len(), 1);
+}
+
+/// For what goes without anybody waiting for it.
+async fn goes_soon(server: &Server, word: &str) {
     for _ in 0..100 {
-        if places_with(&server, "quokkaphone").await.is_empty() { break; }
+        if places_with(server, word).await.is_empty() { return; }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    panic!("{word} is still in {:?}", places_with(server, word).await);
+}
+
+/// Then nobody can open it any more. Until then everything in it stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_is_erased_when_its_last_member_leaves() {
+    let server = Server::start().await;
+    let (store, made) = (&server.state.wdb, uuid::Uuid::new_v4());
+    let (gone, stays) = (format!("group-{made}"), "group-stays".to_owned());
+    let mut notes = Vec::new();
+    for (group, word) in [(&gone, "quokkaphone"), (&stays, "numbatlamp")] {
+        store.create_group(group, word, server.anna, &[server.anna, server.ben]).await.unwrap();
+        let message = server.say(group, server.anna, word).await;
+        store.add_reaction(&message, server.ben, "👍").await.unwrap();
+        let album = store.create_album("dm", group, word, server.anna).await.unwrap();
+        store.add_item(&album, "/uploads/none.png", word, Some(word), None, None, server.anna).await.unwrap();
+        store.put_whiteboard_doc(&format!("channel:{group}"), &json!({"elements": [{"id": "a", "text": word}]}).to_string()).await.unwrap();
+        notes.push(json!({"id": word, "channelId": group, "authorUserId": server.anna, "content": word, "encrypted": false, "createdAt": 1, "updatedAt": 1, "revision": 1}));
+    }
+    std::fs::write(server.file("conversation_notes.json"), json!({"notes": notes}).to_string()).unwrap();
+    let before = places_with(&server, "numbatlamp").await;
+    assert!(before.len() >= 6, "{before:?}");
+
+    server.leave_group(&gone, server.anna).await;
+    assert_eq!(places_with(&server, "quokkaphone").await, before, "Ben is still there");
+    server.leave_group(&gone, server.ben).await;
+    goes_soon(&server, "quokkaphone").await;
+    assert_eq!(places_with(&server, "numbatlamp").await, before);
+
+    // An app that never heard that it was made asks for it once more.
+    let again = json!({"requestId": made, "groupName": "quokkaphone", "userIds": [format!("user-{}", server.ben)]});
+    let (_, answer) = server.socket(server.anna).await.ask("create-group", again, &["group-operation-result"]).await;
+    assert_eq!(answer["code"], "CONFLICT", "{answer}");
     assert_eq!(places_with(&server, "quokkaphone").await, Vec::<String>::new());
-    assert_eq!(places_with(&server, "numbatlamp").await.len(), 1);
+
+    // Here the last one left too, and the server stopped before anything else.
+    store.change_group_membership(server.anna, &stays, None, Some(server.anna), server.ben).await.unwrap();
+    store.change_group_membership(server.ben, &stays, None, Some(server.ben), 0).await.unwrap();
+    let started = server.after_a_crash().await;
+    assert!(places_with(&started, "numbatlamp").await.len() > 1);
+    finish_pending(&started.state).await;
+    assert_eq!(places_with(&started, "numbatlamp").await, Vec::<String>::new());
 }
 
 /// A private chat ends in its own way (`conversation_erase`), and the same two people can

@@ -31,6 +31,7 @@
   import ProfileName from './ProfileName.svelte';
   import ProfileMedia from './ProfileMedia.svelte';
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
+  import { isLastPerson } from '$lib/dm/leaveConversation';
   import { conversationFacts, lastMessageWords, livePresenceForUser } from '$lib/dmPresentation';
   import { latestNews } from '$lib/historyWindow';
 
@@ -139,7 +140,8 @@
     const count = selectedGroups.length;
     const leave = await confirmAction({
       title: $_('dm_hub.leave_title', { values: { count, noun: count === 1 ? $_('dm_hub.noun_group_one') : $_('dm_hub.noun_group_many') } }),
-      body: $_('dm_hub.leave_body', { values: { shown, more, target: count === 1 ? $_('dm_hub.target_one') : $_('dm_hub.target_many') } }),
+      body: $_('dm_hub.leave_body', { values: { shown, more, target: count === 1 ? $_('dm_hub.target_one') : $_('dm_hub.target_many') } })
+        + (selectedGroups.some(isLastPerson) ? ` ${$_('dm_hub.leave_last')}` : ''),
       confirm: count === 1 ? $_('dm_hub.confirm_leave_one') : $_('dm_hub.confirm_leave_many'),
       danger: true
     });

@@ -2,7 +2,7 @@
 kind: better
 area: Channels
 ---
-Deleting a channel or a voice room now erases everything in it: messages, files, forum, wiki, boards, albums and project cards. Wabi says how many messages went. Until now they stayed in the server's database, where nobody could see them. Breakout rooms you close go the same way.
+Deleting a channel or a voice room now erases everything in it: messages, files, forum, wiki, boards, albums and project cards. Wabi says how many messages went. Until now they stayed in the server's database, where nobody could see them. Breakout rooms you close go the same way, and a group when the last person leaves it: the question before that says so.
 
 ## Hosts
 - This is for rooms deleted from now on. What older versions left behind stays as it is; with the server stopped, `wabidb-cli status` says how many messages that are.
