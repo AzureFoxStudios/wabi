@@ -62,7 +62,7 @@
 	import { filterMessages, getChannelHistoryFlags, waitForHistoryIdle } from './chat/search';
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
-	import { isNearMessageBottom } from '$lib/messageViewport';
+	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
 	import { latestStored } from '$lib/historyWindow';
@@ -284,12 +284,12 @@
 		await tick();
 		// Something may have asked for an older message meanwhile.
 		if (!chatContainer || (!force && !followLatestMessages)) return;
-		chatContainer.scrollTop = chatContainer.scrollHeight;
+		showNewest(chatContainer);
 		followLatestMessages = true;
 	}
 
 	function handleConversationScroll(target: HTMLElement): void {
-		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[historyKey];
+		followLatestMessages = stillFollows(target, followLatestMessages) && !$channelHasNewerHistory[historyKey];
 		if (chatSurface === 'messages' && !searchInput.trim()) historyReader.scrolled(target);
 	}
 
@@ -515,6 +515,7 @@
 				{visibleTypingUsers}
 				{channelPaneInTransition}
 				{channelPaneOutTransition}
+				onRoomBeforeGoes={() => { void holdPlace(); void scrollToBottom(); }}
 				{formatTypingUsers}
 				onSearchCurrentQueryInBrowser={searchCurrentQueryInBrowser}
 				onToggleFullHistorySearchBackfill={toggleFullHistorySearchBackfill}

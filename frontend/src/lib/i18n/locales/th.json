@@ -458,6 +458,7 @@
     "media": {
       "click_enlarge": "คลิกเพื่อขยาย",
       "click_enlarge_with_options": "คลิกเพื่อขยาย คลิกขวาเพื่อดูตัวเลือก",
+      "small_copy_only": "โหลดรูปนี้ไม่สำเร็จ ที่เห็นอยู่คือสำเนาขนาดเล็ก",
       "audio_not_supported": "เบราว์เซอร์ของคุณไม่รองรับการเล่นเสียง",
       "embedded_image_alt": "รูปภาพที่ฝังมา",
       "model_fallback_name": "โมเดล 3 มิติ",

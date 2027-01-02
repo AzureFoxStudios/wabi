@@ -2,6 +2,7 @@
 import { get } from 'svelte/store';
 import { historyRun } from './historyRuns';
 import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryFailed, channelHistoryLoading, loadNewerHistory, loadOlderHistory, registerHistoryView, type HistoryView } from './messagePagination';
+import { showNewest } from './messageViewport';
 
 interface HistoryViewOptions {
 	/** The view in the center, where links lead. */
@@ -19,10 +20,8 @@ const HIGHLIGHT_MS = 2000;
 
 /** While one room gives way to the next, the pane that leaves is still there, before or after the new one; Svelte makes it inert. */
 const panesIn = (container: HTMLElement) => container.querySelectorAll<HTMLElement>(':scope > .messages-pane');
-function rowsIn(container: HTMLElement): HTMLElement[] {
-	const pane = [...panesIn(container)].find((candidate) => !candidate.inert);
-	return [...(pane ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
-}
+const paneOf = (container: HTMLElement) => [...panesIn(container)].find((candidate) => !candidate.inert);
+const rowsIn = (container: HTMLElement) => [...(paneOf(container) ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
 const idOf = (row: HTMLElement) => row.dataset.messageId ?? '';
 /** Where a message's own words begin: below the name, which only the first of several by one person shows. */
 const wordsOf = (row: HTMLElement) =>
@@ -76,6 +75,10 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				const above = rowsIn(container).findLast((row) => row.getBoundingClientRect().bottom <= edge);
 				if (above) seen.push({ id: idOf(above), top: above.getBoundingClientRect().top - edge });
 			}
+			// With no message to go by, the room itself stays where it is.
+			const room = paneOf(container);
+			const topOf = (pane: HTMLElement) => pane.getBoundingClientRect().top - container.getBoundingClientRect().top;
+			const stood = room ? topOf(room) : 0;
 			const first = rowsIn(container)[0];
 			const begins = first && { id: idOf(first), words: wordsOf(first) - container.getBoundingClientRect().top };
 			// The browser's own anchoring would move the rows a second time.
@@ -87,7 +90,10 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				// The first of them that is still there: the one above it may just have been removed.
 				// One that begins above the edge may change its height there, unseen, so it comes last.
 				const kept = seen.find((row) => row.top >= 0 && now.has(row.id)) ?? seen.find((row) => now.has(row.id));
-				if (!kept) return;
+				if (!kept) {
+					if (room?.isConnected) container.scrollTop += topOf(room) - stood;
+					return;
+				}
 				const row = now.get(kept.id)!;
 				// The very first row may lose its name when another comes in above it: then its words stay where they are, not its edge.
 				const moved = kept.id === begins?.id && rows[0] !== row
@@ -103,7 +109,7 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 			if (!container) return false;
 			if (messageId === null) {
 				options.follow(true);
-				container.scrollTop = container.scrollHeight;
+				showNewest(container);
 				return true;
 			}
 			const row = rowsIn(container).find((candidate) => idOf(candidate) === messageId);
