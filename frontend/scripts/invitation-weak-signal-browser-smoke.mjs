@@ -101,7 +101,7 @@ try {
 
 		// Somebody types, and the app's files begin to come: the first half of each, then nothing more.
 		await page.locator('#new-name').waitFor();
-		assert.deepEqual([...asked].filter((path) => /\/nodes\//.test(path) && !files.join.includes(path)), [], 'and none is found out about later');
+		assert.deepEqual([...asked].filter((path) => /\/nodes\//.test(path) && !html.includes(path)), [], 'and none is found out about later');
 		assert.equal(await page.locator('link[data-wabi-look]').evaluateAll((links) => links.every((link) => link.media === 'all')), true, 'the page has its styles');
 		assert.equal(await page.locator('#new-name').evaluate((field) => getComputedStyle(field).borderTopWidth), '1px', 'the field has its edge before anything of the app is here');
 		// What the small room shares with the app comes at once and stands in no line.
