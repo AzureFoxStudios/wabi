@@ -21,8 +21,10 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    command::{CommandCommit, EventToWrite},
-    projections::messages::{encode_record, MessagesProjection},
+    projections::{
+        handler::{DurableEvent, Projection},
+        messages::{encode_record, MessagesProjection},
+    },
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -638,25 +640,18 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
     writer.emit("message", json!({"channelId": room, "clientMessageId": "c1", "text": "hello"})).await;
     let id = writer.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
     // The same id in a second room, as old data may have it: nobody can say which of them is meant. The server
-    // writes no such thing any more, so the engine is asked for it directly.
+    // writes no such thing any more, so the row goes past the commands.
     let other = state.wdb.create_channel("Other", ChannelKind::Text, writer_id, false).await.unwrap();
     let mut twin = MessagesProjection::get_message(&state.wdb.engine().projection_state(), &room, &id).unwrap().unwrap();
     twin.channel_id = other.clone();
     twin.encrypted_body_ref = "its twin".into();
-    let created = EventToWrite { stream_id: other.clone(), event_type: "message_created".into(), payload: encode_record(&twin) };
-    state
-        .wdb
-        .engine()
-        .run_command(CommandCommit {
-            caller_user_id: writer_id,
-            command_name: "test".into(),
-            idempotency_key: None,
-            room_owner_precondition: None,
-            events: vec![created],
-            essential: true,
-        })
-        .await
-        .unwrap();
+    let created = DurableEvent {
+        commit_seq: state.wdb.engine().applied_commit_seq(),
+        stream_id: other.clone(),
+        event_type: "message_created".into(),
+        payload: encode_record(&twin),
+    };
+    state.wdb.engine().change_tables(move |tables| MessagesProjection.apply(&created, tables)).await.unwrap();
     assert!(state.wdb.get_message_typed(&id).await.is_err());
 
     for (message, code, error) in [
