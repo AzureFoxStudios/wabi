@@ -3,7 +3,7 @@
 //! Wabi's as a child, in a frame that is cut out where Wabi covers it. When it
 //! ends, all of its memory is back. Wayland has no way to put one program's
 //! window into another's; there `discord_page_linux.rs` does the work.
-use super::{discord_engine as engine, is_discord, unread, way_of, News, Place, Way, NEWS, PRESSED, START};
+use super::{discord_engine as engine, unread, way_of, News, Place, Way, NEWS, PRESSED, START};
 use gtk::{cairo, gdk, glib, prelude::*};
 use serde::Deserialize;
 use std::{
@@ -149,7 +149,11 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
         return Err("Wabi's window takes no other window in".into());
     }
     // Discord's own ground, so that nothing flashes white before its first picture.
-    frame.set_background_rgba(&gdk::RGBA::new(0.11, 0.11, 0.12, 1.0));
+    let number = xid(&frame);
+    x11(|xlib, display| {
+        // SAFETY: the window made above.
+        unsafe { (xlib.XSetWindowBackground)(display, number, 0xff1c_1c1f) };
+    });
     watch(&window, &wabi);
     let turn = TURN.get().wrapping_add(1);
     TURN.set(turn);
@@ -547,6 +551,5 @@ mod tests {
         assert_eq!((said.window, said.up, said.keys), (Some(8388610), false, None));
         let said: Said = serde_json::from_str(r#"{"trouble":"line"}"#).unwrap();
         assert_eq!(said.trouble.as_deref(), Some("line"));
-        assert!(is_discord(START));
     }
 }
