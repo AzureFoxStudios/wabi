@@ -19,8 +19,12 @@ function pressable(button: Element): boolean {
  */
 export async function inSight(id: string, kind: News['kind']): Promise<boolean> {
 	if (kind === 'cancelled') return false;
+	let before = false;
 	for (const until = Date.now() + DRAWN_WITHIN; ; ) {
-		if ([...document.querySelectorAll(`[data-planned="${CSS.escape(id)}"] [data-answers~="${kind}"]`)].some(pressable)) return true;
+		const here = [...document.querySelectorAll(`[data-planned="${CSS.escape(id)}"] [data-answers~="${kind}"]`)].some(pressable);
+		// Twice in a row: what only scrolls past was not seen.
+		if (here && before) return true;
+		before = here;
 		if (Date.now() >= until) return false;
 		await new Promise((done) => setTimeout(done, LOOK_EVERY));
 	}

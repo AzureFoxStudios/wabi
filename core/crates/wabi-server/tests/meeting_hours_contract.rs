@@ -141,7 +141,7 @@ async fn could(w: &World, room: &str, who: u64) -> Value {
 #[tokio::test]
 async fn who_marked_the_hour_stands_in_the_meeting_until_they_answer() {
     let w = world().await;
-    for (names, moves) in [(true, json!({"startsAtMillis": first() + 50 * HALF})), (true, json!({"lengthMinutes": 90})), (true, json!({"askedUserIds": []})), (false, json!({}))] {
+    for (names, moves) in [(true, json!({"startsAtMillis": first() + 50 * HALF})), (true, json!({"lengthMinutes": 90})), (true, json!({"askedUserIds": []})), (true, json!({"askedUserIds": [w.admin]})), (false, json!({}))] {
         let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo, w.admin, w.moderator, w.owner]).await;
         let row = asked(&w, &room, w.hana, json!({"askedUserIds": [w.milo, w.admin, w.moderator], "showsNames": names})).await;
         // The admin can at another time, and the moderator can, but has left since.

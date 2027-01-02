@@ -111,9 +111,9 @@ impl WdbAdapter {
 
     /// Makes the meeting and erases the hours, both or neither. `true` when it is new: the
     /// same press once more gives the meeting back. Whoever takes the hour comes; whoever
-    /// could is asked, because being free is no promise. `could`: whose names may stand in
-    /// the meeting for having marked that hour.
-    pub async fn take_hour(&self, channel_id: &str, meeting_id: &str, starts_at_millis: i64, could: Vec<u64>, actor: u64) -> Result<(Meeting, bool), MeetingWriteError> {
+    /// could is asked, because being free is no promise. `could`: the hours of those whose
+    /// names may stand in the meeting for having marked that one, as they were read before.
+    pub async fn take_hour(&self, channel_id: &str, meeting_id: &str, starts_at_millis: i64, could: Vec<PersonHours>, actor: u64) -> Result<(Meeting, bool), MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let (micros, now) = clock();
         if let Some(meeting) = self.get_meeting(channel_id, meeting_id)? {
@@ -129,6 +129,9 @@ impl WdbAdapter {
         if starts_at_millis < now - 5 * 60_000 {
             return Err(MeetingWriteError::Invalid("That time has passed"));
         }
+        // Somebody may have marked others in this moment.
+        let marked = if could.is_empty() { Vec::new() } else { self.hours_of(&question)? };
+        let could = could.into_iter().filter(|person| marked.contains(person)).map(|person| person.user_id).collect();
         let meeting = MeetingRecord {
             meeting_id: question.meeting_id,
             channel_id: question.channel_id,

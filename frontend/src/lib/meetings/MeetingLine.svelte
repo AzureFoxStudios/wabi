@@ -37,7 +37,7 @@
 		</button>
 	</section>
 {:else if next && when}
-	<section class="line" class:now={begins} aria-label={$_('meet.next')}>
+	<section class="line" class:now={begins} data-planned={next.meetingId} aria-label={$_('meet.next')}>
 		<button type="button" class="open" onclick={onopen}>
 			<Icon name="calendar" size={16} />
 			<span class="what" class:struck={next.state === 'cancelled'}>{next.title}</span>
@@ -45,7 +45,7 @@
 			{#if others}<span class="more">{$_('meet.more', { values: { n: others } })}</span>{/if}
 			<span class="mine" class:ask={next.state === 'on' && !mine}>{state}</span>
 		</button>
-		{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join')}</button>{/if}
+		{#if begins && voice}<button type="button" data-answers="begins" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join')}</button>{/if}
 	</section>
 {/if}
 

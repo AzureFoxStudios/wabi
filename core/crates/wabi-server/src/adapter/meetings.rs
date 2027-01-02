@@ -208,6 +208,8 @@ impl WdbAdapter {
         if record.moves != before.moves || new.length_minutes > before.length_minutes || asks_more {
             record.could_user_ids.clear();
         }
+        // Whoever is no longer asked is not waited for.
+        record.could_user_ids.retain(|id| new.asked_user_ids.is_empty() || new.asked_user_ids.contains(id));
         record.title = new.title;
         record.note = new.note;
         record.length_minutes = new.length_minutes;

@@ -33,7 +33,10 @@
 
 	const parts = $derived(PARTS.filter((part) => nights || part !== 'night'));
 	/** Asked from another clock, a day can have nothing but hours of the night: there is nothing to tap on it until those show. */
-	const days = $derived(daysOf(span, now).filter((day) => parts.some((part) => !isEmpty(day.parts[part]))));
+	const days = $derived.by(() => {
+		const every = daysOf(span, now), some = every.filter((day) => parts.some((part) => !isEmpty(day.parts[part])));
+		return some.length ? some : every;
+	});
 	const hours = $derived(Array.from({ length: 24 }, (_, hour) => hour).filter((hour) => nights || hour >= 6));
 	/** Two weeks of single hours stand below each other. Asked from another clock there is one day more, and it stands with the others. */
 	const atOnce = $derived(days.length % 7 === 1 ? 8 : 7);

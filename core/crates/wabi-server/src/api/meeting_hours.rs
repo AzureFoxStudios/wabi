@@ -295,12 +295,12 @@ pub(super) async fn take_hour(State(state): State<Arc<AppState>>, auth: AuthUser
             let half = ((body.starts_at_millis - question.first_millis).max(0) / HALF_MILLIS) as usize;
             let people = there(&work, &channel_id, work.wdb.hours_of(&question)?).await;
             let named = names_show(&question, &people);
-            let mut could: Vec<u64> = people.iter().filter(|person| can_begin(&bits(&person.free), half, halves_for(question.length_minutes))).map(|person| person.user_id).collect();
-            let mut hear: Vec<u64> = question.asked_user_ids.iter().chain(&could).copied().filter(|id| *id != me).collect();
+            let mut could: Vec<PersonHours> = people.into_iter().filter(|person| can_begin(&bits(&person.free), half, halves_for(question.length_minutes))).collect();
+            let mut hear: Vec<u64> = question.asked_user_ids.iter().copied().chain(could.iter().map(|person| person.user_id)).filter(|id| *id != me).collect();
             hear.sort_unstable();
             hear.dedup();
             // Nobody learns from the meeting what the question kept to itself.
-            could.retain(|id| named && *id != me);
+            could.retain(|person| named && person.user_id != me);
             let (meeting, is_new) = work.wdb.take_hour(&channel_id, &meeting_id, body.starts_at_millis, could, me).await.map_err(write_error)?;
             if is_new {
                 tell_of_taken_hour(&work, &meeting, hear, auth.user_id);

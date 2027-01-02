@@ -11,6 +11,7 @@
 	import { claim, isTold, meetingBook, newsKey, notices, questionsIn, serverNow, tell, type News } from './book';
 	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed } from './meeting';
 	import { nameOfPerson } from './names';
+	import { now } from './now';
 	import { inSight } from './sight';
 
 	const aboutOf = (news: News) => ('question' in news ? news.question : news.meeting);
@@ -53,28 +54,32 @@
 			showNotification({ title: `#${roomName(channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(channelId); } });
 			return;
 		}
-		if (await inSight(meetingId, news.kind)) return void tell(news);
+		const seen = await inSight(meetingId, news.kind);
+		// Gone meanwhile: it stays on the list, and coming back looks again.
 		if (document.hidden) return;
+		if (seen) return void tell(news);
 		if (!stillSo(news)) return void tell(news);
 		if (tell(news)) notices.set(meetingId, toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 }).dismiss);
 	}
 
 	let book = get(meetingBook);
+	/** The clock the cards go by: a button that comes with the time is there when its news is. */
+	let clock = get(now);
 	const all = () => book.meetings.map((meeting) => withPressed(meeting, book.pressed[meeting.meetingId], book.me));
 	onMount(() => {
 		const look = () => {
 			if (book.me === null) return;
 			for (const news of book.news) void say(news);
-			for (const news of beginning(all(), book.me, serverNow())) {
+			for (const news of beginning(all(), book.me, clock)) {
 				// Made this late, whoever made it knows that it is about to begin.
 				const own = news.meeting.createdAtMicros / 1000 > news.meeting.startsAtMillis - KNOCK_BEFORE && news.meeting.createdByUserId === book.me;
 				if (own) tell(news); else void say(news);
 			}
 		};
 		const stop = meetingBook.subscribe((next) => { book = next; look(); });
-		const timer = setInterval(look, 15_000);
+		const stopClock = now.subscribe((at) => { clock = at; look(); });
 		document.addEventListener('visibilitychange', look);
 		const stopRefused = sayRefusals(true);
-		return () => { stop(); clearInterval(timer); document.removeEventListener('visibilitychange', look); stopRefused(); };
+		return () => { stop(); stopClock(); document.removeEventListener('visibilitychange', look); stopRefused(); };
 	});
 </script>
