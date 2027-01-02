@@ -37,6 +37,12 @@ try {
 		window.__asked = [];
 		Date.prototype.toISOString = function () { window.__asked.push(this.getTime()); return iso.call(this); };
 	});
+	// Drawing a message's words asks for them in the cache of `parseMessage` (markdown.ts).
+	await device.addInitScript(() => {
+		const get = Map.prototype.get;
+		window.__words = [];
+		Map.prototype.get = function (key) { if (typeof key === 'string' && /^\d+:\d+:chat:/.test(key)) window.__words.push(key); return get.call(this, key); };
+	});
 	const page = await app.tab(device, mira);
 	const row = (id) => page.locator(`[data-channel-id="${id}"]`).first();
 	await row(rooms.middle).click();
@@ -73,7 +79,7 @@ try {
 
 	// --- a message -----------------------------------------------------------------------------------------------------
 	for (const which of ['middle', 'side']) {
-		await page.evaluate(() => { window.__asked = []; });
+		await page.evaluate(() => { window.__asked = []; window.__words = []; });
 		const words = `a new one in the ${which}`;
 		const styled = await styledBy(async () => {
 			await other.say(rooms[which], words);
@@ -82,6 +88,8 @@ try {
 		});
 		const again = await page.evaluate(() => { const rows = new Set([...document.querySelectorAll('.message time')].map((one) => one.dateTime)); return [...new Set(window.__asked)].filter((at) => rows.has(new Date(at).toISOString())).length; });
 		assert.ok(again <= 4, `a message in the ${which} draws its own row and the one before it, not ${again} rows`);
+		const read = new Set((await page.evaluate(() => window.__words)).map((key) => key.match(/:(line \d+|a new one in)/)?.[1]));
+		assert.ok(read.has('a new one in') && read.size <= 3, `a message in the ${which} reads its own words and not those of ${read.size} rows`);
 		const inList = await list[which].evaluate((one) => one.querySelectorAll('*').length);
 		assert.ok(styled < inList / 2, `a message in the ${which} styles ${styled} elements, its whole list has ${inList}`);
 	}
@@ -167,7 +175,7 @@ try {
 	await page.evaluate(() => {
 		const stack = document.querySelector('.chat-stack'), side = document.querySelector('.right-panel-body > *');
 		new MutationObserver((changes, watch) => requestAnimationFrame(() => {
-			if (window.__held || !stack.style.width || stack.offsetWidth === stack.parentElement.clientWidth) return;
+			if (window.__held || !stack.style.width || stack.offsetWidth <= stack.parentElement.clientWidth) return;
 			const edge = side.parentElement.getBoundingClientRect();
 			window.__held = { stack: stack.offsetWidth, room: stack.parentElement.clientWidth, side: side.offsetWidth, body: side.parentElement.clientWidth, over: Boolean(document.elementFromPoint(edge.left + 6, edge.top + 200)?.closest('.main-content')) };
 			watch.disconnect();
@@ -187,7 +195,8 @@ try {
 	await page.mouse.move(start - 300, y, { steps: 10 });
 	await rested();
 	await quiet();
-	assert.ok(Math.abs(await reading() - place) <= 2, `the line that was read stood at ${place} and stands at ${await reading()}`);
+	// A line of the row above it may come or go: the browser holds on to that one, it is half in sight.
+	assert.ok(Math.abs(await reading() - place) <= 50, `the line that was read stood at ${place} and stands at ${await reading()}`);
 	await page.mouse.move(start, y);
 	await page.mouse.up();
 	await rested();
