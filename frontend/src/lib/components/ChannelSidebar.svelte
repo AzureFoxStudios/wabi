@@ -58,7 +58,6 @@
 	import { inFewWords } from '$lib/inFewWords';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import UserPopout from './UserPopout.svelte';
-	import ChannelSettingsModal from './sidebar/ChannelSettingsModal.svelte';
 	import UnifiedChannelList from './sidebar/UnifiedChannelList.svelte';
 	import {
 		buildMixedRoot,
@@ -159,6 +158,8 @@
 	let deleteChannelError = '';
 	let showPinnedModal = false;
 	let selectedChannelForPinned = '';
+	/** A large dialog that few people ever open: it comes with the first press. */
+	let ChannelSettingsModal: typeof import('./sidebar/ChannelSettingsModal.svelte').default | null = null;
 	let showChannelSettingsModal = false;
 	let selectedChannelForSettings: Channel | null = null;
 	let glimpseChannelId: string | null = null;
@@ -1059,7 +1060,13 @@
 		}
 	}
 	function handleShowPinnedMessages(id: string) { selectedChannelForPinned = id; showPinnedModal = true; }
-	function handleOpenChannelSettings(ch: Channel) { selectedChannelForSettings = ch; showChannelSettingsModal = true; }
+	async function handleOpenChannelSettings(ch: Channel) {
+		selectedChannelForSettings = ch;
+		try { ChannelSettingsModal ??= (await import('./sidebar/ChannelSettingsModal.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); return; }
+		// Another room was pressed meanwhile: that press opens it.
+		if (selectedChannelForSettings === ch) showChannelSettingsModal = true;
+	}
 	function handleDeleteFromSettings(e: CustomEvent<{ channel: Channel }>) {
 		showChannelSettingsModal = false;
 		handleDeleteChannel(e.detail.channel.id);
@@ -1607,6 +1614,6 @@
 {#if InviteFriend}<InviteFriend onclose={() => (InviteFriend = null)} />{/if}
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
-{#if showChannelSettingsModal && selectedChannelForSettings}
-	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
+{#if showChannelSettingsModal && selectedChannelForSettings && ChannelSettingsModal}
+	<svelte:component this={ChannelSettingsModal} channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
 {/if}
