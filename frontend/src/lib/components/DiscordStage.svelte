@@ -37,7 +37,10 @@
 		if (!box || !stage || busy) return;
 		const home = stage.offsetParent?.getBoundingClientRect();
 		const [left, top, width, height] = box;
-		Object.assign(stage.style, { left: `${left - (home?.left ?? 0)}px`, top: `${top - (home?.top ?? 0)}px`, width: `${width}px`, height: `${height}px` });
+		stage.style.left = `${left - (home?.left ?? 0)}px`;
+		stage.style.top = `${top - (home?.top ?? 0)}px`;
+		stage.style.width = `${width}px`;
+		stage.style.height = `${height}px`;
 		// Until something of Discord is there, all of the place is ours.
 		const { cuts, dim } = up ? whatCovers(stage, box) : { cuts: [box], dim: 0 };
 		const place: DiscordPlace = { left, top, width, height, pageWidth: window.innerWidth, cuts, dim };

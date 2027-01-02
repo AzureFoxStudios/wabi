@@ -28,7 +28,7 @@ try {
 	for (const relative of [
 		'src/lib/components/ReaderTabImpl.svelte', 'src/lib/components/ReaderImportSheet.svelte',
 		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
-		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
+		'src/lib/components/ReaderIcon.svelte', 'src/lib/onScreen.ts', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
 		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
 		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',

@@ -3,6 +3,7 @@
  * app makes (`src-tauri/src/discord_page.rs`): nothing of ours runs in it and nothing is read from it. This module
  * holds whether it is there, in front or running behind, and what it says about itself.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { get, writable } from 'svelte/store';
 import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
 import type { Box } from './whatCovers';
@@ -35,18 +36,13 @@ export const discordThere = writable(false);
 export const discordOpen = writable(false);
 export const discordNews = writable<DiscordNews>(quiet);
 
-async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
-	return invoke<T>(command, args);
-}
-
 /** The shell starts. Discord may be running already, when only the page was loaded again. */
 export function startDiscord(): () => void {
 	if (!isDesktopTauri() || !isMainWindow()) return () => {};
 	let over = false;
 	const stops: (() => void)[] = [];
 	void (async () => {
-		if (!(await native<boolean>('discord_there').catch(() => false)) || over) return;
+		if (!(await invoke<boolean>('discord_there').catch(() => false)) || over) return;
 		const { listen } = await import('@tauri-apps/api/event');
 		for (const each of [
 			listen<DiscordNews>('discord-news', ({ payload }) => discordNews.set(payload)),
@@ -58,7 +54,7 @@ export function startDiscord(): () => void {
 			else stops.push(stop);
 		}
 		if (over) return;
-		discordNews.set(await native<DiscordNews>('discord_news'));
+		discordNews.set(await invoke<DiscordNews>('discord_news'));
 		discordThere.set(true);
 	})().catch((error) => console.warn('[discord] the app did not answer', error));
 	return () => {
@@ -76,21 +72,21 @@ export function openDiscord(): void {
 export function leaveDiscord(): void {
 	if (!get(discordOpen)) return;
 	discordOpen.set(false);
-	void native('discord_hide').catch(() => {});
+	void invoke('discord_hide').catch(() => {});
 }
 
 /** Away with it and with the memory it takes. The sign-in stays. */
 export function endDiscord(): void {
 	discordOpen.set(false);
 	discordNews.set(quiet);
-	void native('discord_close').catch(() => {});
+	void invoke('discord_close').catch(() => {});
 }
 
-export const showDiscord = (place: DiscordPlace) => native<DiscordNews>('discord_open', { place }).then((news) => discordNews.set(news));
-export const placeDiscord = (place: DiscordPlace) => native<void>('discord_place', { place });
+export const showDiscord = (place: DiscordPlace) => invoke<DiscordNews>('discord_open', { place }).then((news) => discordNews.set(news));
+export const placeDiscord = (place: DiscordPlace) => invoke<void>('discord_place', { place });
 
 /** Once more after trouble. A page that stopped starts over, signed in as before. */
-export const tryDiscordAgain = () => native<void>('discord_again');
+export const tryDiscordAgain = () => invoke<void>('discord_again');
 
 /** A press into Discord's surface is a press beside whatever Wabi has open. The page itself never sees it. */
 function pressedOutside(): void {
