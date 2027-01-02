@@ -347,7 +347,7 @@
 />
 
 <ContextMenu
-	visible={discordMenu !== null}
+	open={discordMenu !== null}
 	anchor={discordMenu}
 	items={[
 		{ id: $discordOpen ? 'back' : 'open', label: $_($discordOpen ? 'discord_page.back' : 'discord_page.open') },
