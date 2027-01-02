@@ -180,6 +180,7 @@ fn watch(window: &gtk::ApplicationWindow, wabi: &gtk::Widget) {
         give_keys_back();
         glib::Propagation::Proceed
     });
+    files_let_go(wabi);
     // Coming back from another program, it is where it was.
     window.connect_focus_in_event(|_, _| {
         glib::idle_add_local_once(|| {
@@ -188,6 +189,52 @@ fn watch(window: &gtk::ApplicationWindow, wabi: &gtk::Widget) {
             }
         });
         glib::Propagation::Proceed
+    });
+}
+
+/// For the desktop there is one window, so a file that is let go over Discord
+/// comes here. What lands beside it stays Wabi's.
+fn files_let_go(wabi: &gtk::Widget) {
+    /// Where that is on Discord's page, in its own pixels.
+    fn over(x: i32, y: i32) -> Option<(f64, f64)> {
+        with(|surface| {
+            let ([left, top, wide, high], scale) = measure(surface);
+            let (dx, dy) = surface.wabi.translate_coordinates(&surface.window, 0, 0).unwrap_or_default();
+            let (x, y) = (x + dx - left, y + dy - top);
+            let inside = surface.front && surface.news.ready && surface.place.dim <= 0.0 && x >= 0 && y >= 0 && x < wide && y < high;
+            inside.then(|| (f64::from(x) / scale, f64::from(y) / scale))
+        })
+        .flatten()
+    }
+    fn files(context: &gdk::DragContext) -> Option<gdk::Atom> {
+        let list = gdk::Atom::intern("text/uri-list");
+        context.list_targets().contains(&list).then_some(list)
+    }
+    thread_local!(static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    wabi.connect_drag_motion(|_, context, x, y, time| {
+        let ours = over(x, y).is_some() && files(context).is_some();
+        if ours {
+            context.drag_status(gdk::DragAction::COPY, time);
+        }
+        ours
+    });
+    wabi.connect_drag_drop(|wabi, context, x, y, time| {
+        let Some(list) = over(x, y).and_then(|_| files(context)) else { return false };
+        ASKED.set(true);
+        wabi.drag_get_data(context, &list, time);
+        true
+    });
+    wabi.connect_drag_data_received(|wabi, context, x, y, data, _, time| {
+        if !ASKED.replace(false) {
+            return;
+        }
+        // Wabi's own page must not take it a second time.
+        wabi.stop_signal_emission_by_name("drag-data-received");
+        let files: Vec<_> = data.uris().iter().filter_map(|address| glib::filename_from_uri(address).ok()).map(|(path, _)| path.to_string_lossy().into_owned()).collect();
+        context.drag_finish(!files.is_empty(), false, time);
+        if let Some((x, y)) = over(x, y).filter(|_| !files.is_empty()) {
+            order(serde_json::json!({ "drop": { "files": files, "x": x, "y": y } }));
+        }
     });
 }
 
@@ -243,7 +290,11 @@ fn trouble(turn: u32, what: &'static str, why: &str) {
     }
 }
 
-const FILES: [(&str, &str); 2] = [("main.js", include_str!("../discord-page/main.js")), ("package.json", include_str!("../discord-page/package.json"))];
+const FILES: [(&str, &str); 3] = [
+    ("main.js", include_str!("../discord-page/main.js")),
+    ("package.json", include_str!("../discord-page/package.json")),
+    ("pick.html", include_str!("../discord-page/pick.html")),
+];
 
 fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
     let words = |error: std::io::Error| error.to_string();

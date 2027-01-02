@@ -2,8 +2,8 @@
 // window into Wabi's). Nothing of ours runs in the page and nothing is read from it: no preload, no script, no
 // command. What goes out is what any browser shows: that it is up, its title, and where somebody pressed a link.
 // Lines of JSON come in on stdin and go out on stdout. When stdin ends, Wabi is gone or done with it, and so is this.
-const { app, BrowserWindow, Menu, clipboard, dialog } = require('electron');
-const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog } = require('electron');
+const { existsSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
 
 const { folder, downloads, start, version } = JSON.parse(process.argv.at(-1));
@@ -16,9 +16,9 @@ const say = (news) => process.stdout.write(`${JSON.stringify(news)}\n`);
 const isDiscord = (url) => URL.canParse(url) && new URL(url).origin === 'https://discord.com';
 
 const WORDS = {
-	en: { allow: 'Allow', no: 'Not now', audio: 'Discord wants to use your microphone.', video: 'Discord wants to use your camera.', cut: 'Cut', copy: 'Copy', paste: 'Paste', all: 'Select all', link: 'Copy link', image: 'Copy picture', save: 'Save picture' },
-	es: { allow: 'Permitir', no: 'Ahora no', audio: 'Discord quiere usar tu micrófono.', video: 'Discord quiere usar tu cámara.', cut: 'Cortar', copy: 'Copiar', paste: 'Pegar', all: 'Seleccionar todo', link: 'Copiar enlace', image: 'Copiar imagen', save: 'Guardar imagen' },
-	th: { allow: 'อนุญาต', no: 'ยังไม่ใช่ตอนนี้', audio: 'Discord ขอใช้ไมโครโฟนของคุณ', video: 'Discord ขอใช้กล้องของคุณ', cut: 'ตัด', copy: 'คัดลอก', paste: 'วาง', all: 'เลือกทั้งหมด', link: 'คัดลอกลิงก์', image: 'คัดลอกรูป', save: 'บันทึกรูป' }
+	en: { allow: 'Allow', no: 'Not now', audio: 'Discord wants to use your microphone.', video: 'Discord wants to use your camera.', cut: 'Cut', copy: 'Copy', paste: 'Paste', all: 'Select all', link: 'Copy link', image: 'Copy picture', save: 'Save picture', share: 'What do you want to share?' },
+	es: { allow: 'Permitir', no: 'Ahora no', audio: 'Discord quiere usar tu micrófono.', video: 'Discord quiere usar tu cámara.', cut: 'Cortar', copy: 'Copiar', paste: 'Pegar', all: 'Seleccionar todo', link: 'Copiar enlace', image: 'Copiar imagen', save: 'Guardar imagen', share: '¿Qué quieres compartir?' },
+	th: { allow: 'อนุญาต', no: 'ยังไม่ใช่ตอนนี้', audio: 'Discord ขอใช้ไมโครโฟนของคุณ', video: 'Discord ขอใช้กล้องของคุณ', cut: 'ตัด', copy: 'คัดลอก', paste: 'วาง', all: 'เลือกทั้งหมด', link: 'คัดลอกลิงก์', image: 'คัดลอกรูป', save: 'บันทึกรูป', share: 'อยากแชร์อะไร' }
 };
 const words = () => WORDS[app.getLocale().slice(0, 2)] ?? WORDS.en;
 
@@ -48,6 +48,44 @@ async function mayUse(window, what, details) {
 	return true;
 }
 
+/** A page of our own with a picture of each screen and window. Pressing one is a link, so it needs no script. */
+async function pickSource(window) {
+	const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 240 } });
+	// On Wayland the desktop has asked already, and there is just the one.
+	if (sources.length < 2) return sources[0];
+	const plain = (text) => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
+	const tiles = sources.map(({ name, thumbnail }, at) => `<a href="https://pick.invalid/${at}"><img alt="" src="${thumbnail.toDataURL()}"><span>${plain(name)}</span></a>`);
+	const file = join(folder, 'pick.html');
+	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- sources -->', () => tiles.join('')), { mode: 0o600 });
+	const picker = new BrowserWindow({ width: 760, height: 560, title: words().share, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
+	picker.on('page-title-updated', (event) => event.preventDefault());
+	return new Promise((done) => {
+		picker.webContents.on('will-navigate', (event) => {
+			event.preventDefault();
+			done(sources[Number(new URL(event.url).pathname.slice(1))]);
+			picker.close();
+		});
+		picker.webContents.on('before-input-event', (_, key) => { if (key.key === 'Escape') picker.close(); });
+		picker.on('closed', () => {
+			rmSync(file, { force: true });
+			done(undefined);
+		});
+		picker.loadFile(file).catch(() => picker.close());
+	});
+}
+
+/** Files somebody let go over Discord. Wabi's window got them, because for the desktop there is only that one. */
+async function drop(page, { files, x, y }) {
+	const tools = page.debugger;
+	tools.attach('1.3');
+	try {
+		const data = { items: [], files, dragOperationsMask: 1 };
+		for (const type of ['dragEnter', 'dragOver', 'drop']) await tools.sendCommand('Input.dispatchDragEvent', { type, x, y, data });
+	} finally {
+		tools.detach();
+	}
+}
+
 function freeName(name) {
 	const clean = basename(name.replaceAll('\\', '/')).replace(/^\.+/, '') || 'download';
 	const end = extname(clean), stem = clean.slice(0, clean.length - end.length);
@@ -69,6 +107,10 @@ app.whenReady().then(() => {
 	session.setPermissionRequestHandler((asking, what, answer, details) => {
 		if (!isDiscord(details.requestingUrl ?? asking.getURL())) return answer(false);
 		mayUse(window, what, details).then(answer, () => answer(false));
+	});
+	session.setDisplayMediaRequestHandler((request, answer) => {
+		if (!isDiscord(request.securityOrigin)) return answer({});
+		pickSource(window).then((video) => answer(video ? { video } : {}), () => answer({}));
 	});
 	const coming = new Set();
 	session.on('will-download', (_, item) => {
@@ -119,6 +161,7 @@ app.whenReady().then(() => {
 		hide: () => window.hide(),
 		go: (url) => page.loadURL(url),
 		download: (url) => page.downloadURL(url),
+		drop: (what) => drop(page, what).catch(() => {}),
 		zoom: (factor) => page.setZoomFactor(factor)
 	};
 	let rest = '';

@@ -76,6 +76,7 @@
 	let gap = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let looking = false;
+	let shifted = false;
 	let gone = false;
 	function look(atOnce = true): void {
 		if (gone) return;
@@ -95,8 +96,14 @@
 		// 0 again: something new came up meanwhile.
 		gap = moved || gap === 0 ? CLOSE : Math.min(Math.max(last * 2, CLOSE), FAR);
 		if (gone) return;
+		if (moved) shifted = true;
 		if (performance.now() < until) timer = setTimeout(step, gap);
-		else gap = 0;
+		else {
+			gap = 0;
+			// WebKitGTK leaves the last lines of something that slid in unpainted. A new ground paints all of it again.
+			if (shifted && stage) stage.toggleAttribute('data-fresh');
+			shifted = false;
+		}
 	}
 	/** What is hidden, and what lets every press through, is decoration and covers nothing. */
 	function mayCover({ target, type }: MutationRecord): boolean {
@@ -169,6 +176,9 @@
 		background: var(--w-bg);
 		color: var(--w-mute);
 		font: var(--w-t-ui);
+	}
+	.discord-stage[data-fresh] {
+		background: color-mix(in srgb, var(--w-bg) 99%, var(--w-mute));
 	}
 	.discord-stage > .w-loadline {
 		position: absolute;
