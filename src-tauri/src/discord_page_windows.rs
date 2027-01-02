@@ -281,8 +281,8 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 args.PermissionKind(&mut kind)?;
                 if !is_discord(&text(|to| args.Uri(to))) {
                     args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
-                    // Its own "Paste", after a press.
+                } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                    // Its own "Paste", after a press. And what it asks to notify about: WebView2 would say no by itself.
                     args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
                 }
                 // For the rest WebView2 asks the person, in their language, and keeps the answer.
