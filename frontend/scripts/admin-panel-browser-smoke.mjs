@@ -1,5 +1,5 @@
 // Real application and isolated backend. The first account is the owner: open the admin
-// panel from the Welcome page, visit every section and fail on any browser exception.
+// panel from the server's page, visit every section and fail on any browser exception.
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
@@ -66,6 +66,8 @@ try {
 	await waitForAppShell(page);
 
 	try {
+		// The owner of a new server starts in its first room; the server's name opens its page.
+		await page.locator('.sb-home').click();
 		await page.getByRole('button', { name: 'Manage server', exact: true }).click();
 		await page.locator('.admin-center-stage').waitFor();
 	} catch (error) {

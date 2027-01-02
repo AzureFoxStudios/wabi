@@ -6,6 +6,7 @@ import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
 import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
+import { noServerYet } from '$lib/serverUrl';
 import { installTunnelDoor } from '$lib/tunnelDoor';
 import { installShowcaseBoundary } from '$lib/showcase/boundary';
 
@@ -36,13 +37,16 @@ async function begin(): Promise<void> {
 		keepDetachedSessionAlive(address.get('server') || '');
 		return;
 	}
-	const remembered = hydrateNativePersistentAuthToken();
-	// After a reload the sign-in is there already, so a locked password store that asks the person first
-	// holds nothing up. At the start of the app there is nothing to open without it.
-	await (getAuthToken() ? Promise.race([remembered, new Promise((resolve) => setTimeout(resolve, 2000))]) : remembered);
-	// A remembered session may hold an expired 15-minute access token; renew it
-	// before the socket tries to connect so a relaunch never shows a login screen.
-	await ensureFreshAccessToken().catch(() => false);
+	// Nobody has picked a server in the app yet: a sign-in kept from before stays where it is, and nobody is handed it.
+	if (!noServerYet()) {
+		const remembered = hydrateNativePersistentAuthToken();
+		// After a reload the sign-in is there already, so a locked password store that asks the person first
+		// holds nothing up. At the start of the app there is nothing to open without it.
+		await (getAuthToken() ? Promise.race([remembered, new Promise((resolve) => setTimeout(resolve, 2000))]) : remembered);
+		// A remembered session may hold an expired 15-minute access token; renew it
+		// before the socket tries to connect so a relaunch never shows a login screen.
+		await ensureFreshAccessToken().catch(() => false);
+	}
 	// Keep it fresh while the app runs and when it returns from the background.
 	installAuthKeepAlive();
 	// Call comfort for backgrounded PWAs (wake lock, media session, audio resume).

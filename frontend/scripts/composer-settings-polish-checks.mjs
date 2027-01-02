@@ -29,6 +29,8 @@ export async function runComposerSettingsChecks(page) {
     };
     try {
       const operation = uploadFileResumable(new File(['fixture'], 'fenced-upload.txt'), 'general', () => {}, false, undefined, () => current);
+      // The file is looked at first (privacy/photoPlace.ts), so the request comes a moment later.
+      for (let tries = 0; !release && tries < 400; tries += 1) await new Promise(resolve => setTimeout(resolve, 10));
       current = false;
       release(new Response(JSON.stringify({ uploadId: 'fixture', uploadToken: 'fixture', uploadedBytes: 0 }), { status: 200 }));
       try { await operation; return { rejected: false, requests: requests.length }; }

@@ -153,6 +153,8 @@
 	import { showMessage } from '$lib/messagePagination';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
+	import { thingMenu } from '$lib/context-menu/openThing';
+	import { roomLink } from '$lib/context-menu/thingLinks';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
@@ -650,6 +652,7 @@
 			items.push({ id: 'phone-sep', type: 'separator' });
 		}
 		if (!conversation) {
+			items.push(...thingMenu({ kind: 'room', title: channel?.name ?? '', actions: () => ({ href: roomLink(channelId) }) }), { id: 'room-sep', type: 'separator' });
 			items.push({ id: 'about', label: $_('stage.about_channel'), icon: 'info', onSelect: () => void tick().then(() => openPop('about', shown(topicButton) ?? moreTrigger())) });
 			if (searchable) items.push({ id: 'pinned', label: pinnedLabel, icon: 'pin', hint: pinned.length ? String(pinned.length) : undefined, onSelect: () => void tick().then(() => openPop('pinned', shown(pinnedButton) ?? moreTrigger())) });
 			if (aiNotice || roomAiFailed) items.push({ id: 'ai_space', label: aiNotice?.short ?? $_('ai_space.col'), icon: 'users', onSelect: () => void tick().then(() => openPop('ai', shown(aiButton) ?? moreTrigger())) });

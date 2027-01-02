@@ -6,6 +6,7 @@
 		The CRT filter is small and works on the whole composed page, so it is always here.
 	*/
 	import { onMount, type Component } from 'svelte';
+	import { page } from '$app/state';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import CRTPostProcess from './CRTPostProcess.svelte';
 	import { FEELER_SETTINGS_EVENT, FEELER_STORAGE_KEY, readFeelerSettings } from './mouseFeelerConfig';
@@ -14,9 +15,12 @@
 	let Scene = $state.raw<Component | null>(null);
 	let Feeler = $state.raw<Component | null>(null);
 
-	const wantsAmbient = $derived(Boolean($currentTheme.ambient?.effect && $currentTheme.ambient.effect !== 'none'));
+	/** These pages lie over the moving background and the living picture: nobody would see them. */
+	const covered = $derived(['/opening', '/privacy', '/terms'].includes(page.route.id ?? ''));
 
-	const wantsScene = $derived(Boolean($currentTheme.look && !$currentTheme.look.still));
+	const wantsAmbient = $derived(!covered && Boolean($currentTheme.ambient?.effect && $currentTheme.ambient.effect !== 'none'));
+
+	const wantsScene = $derived(!covered && Boolean($currentTheme.look && !$currentTheme.look.still));
 
 	// An effect that cannot be downloaded is an effect that is not shown; the next change tries again.
 	const skip = (error: unknown) => console.warn('[effects] could not be loaded', error);
@@ -46,7 +50,7 @@
 	});
 </script>
 
-{#if Scene}<Scene />{/if}
-{#if Ambient}<Ambient />{/if}
+{#if Scene && !covered}<Scene />{/if}
+{#if Ambient && !covered}<Ambient />{/if}
 {#if Feeler}<Feeler />{/if}
 <CRTPostProcess />

@@ -1,5 +1,6 @@
 import type { WikiPage } from './wikiStore';
 import { clip, plainWords } from './forumPreview';
+import { putIntoHtml } from './putIntoHtml';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -168,6 +169,12 @@ export function mapWikiLinks(markdown: string, say: (title: string, label: strin
 		.split(/(```[\s\S]*?```|`[^`\n]*`)/g)
 		.map((part, index) => (index % 2 === 1 ? part : part.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_match, title: string, label?: string) => say(title.trim(), label?.trim()))))
 		.join('');
+}
+
+/** Puts the links where their tokens (wabiwikilinkx0x) stand. In the address or the title of another link one stays as it was written. */
+export function placeWikiLinks(html: string, links: { html: string; written: string }[]): string {
+	const of = (token: string) => links[Number(/\d+/.exec(token)?.[0])];
+	return putIntoHtml(html, /wabiwikilinkx\d+x/g, (token) => of(token)?.html ?? '', (token) => of(token)?.written ?? '');
 }
 
 /** The titles a page links to with [[Title]], each once, in the order they stand there. */

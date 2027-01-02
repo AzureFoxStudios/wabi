@@ -129,13 +129,14 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/wiki.rs", "delete_page", Removal, "the author or higher staff deletes a page"),
     ("api/wiki.rs", "update_page", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "require_edit_participation", ContributionHelper, "its callers are listed here"),
-    ("api/workspace.rs", "review", Contribution, "adds or changes something others in the room see"),
+    ("api/workspace.rs", "review", Contribution, "adds or changes something others in the room see; only who deletes their own comment passes without it"),
     ("api/workspace.rs", "set_access", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "set_protection", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "sync_artifact", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "control", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "control", Removal, "only for the action \"end\", which takes the presentation away"),
     ("api/workspace_present.rs", "heartbeat", Contribution, "the pointer is drawn on every viewer's screen"),
+    ("api/workspace_present.rs", "may_post", ContributionHelper, "says whether somebody may write there; it writes nothing, and nobody is handed the slides without it"),
     ("api/workspace_present.rs", "question", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
@@ -151,10 +152,8 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("socketio/game_ops.rs", "require_game_participation", ContributionHelper, "its callers are listed here"),
     ("socketio/group_members_messages.rs", "on_edit_message", CheckedAfter, "require_announcement_poster follows in the same fn"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_cursor", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),
 ];
 
 fn ident(c: char) -> bool {

@@ -32,8 +32,11 @@ const shot = (tab, name) => tab.screenshot({ path: shots + '/' + name + '.png' }
 async function go(tab, room) {
 	const link = tab.getByText(room, { exact: true }).first();
 	const channels = tab.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
-	if (!(await link.isVisible()) && await channels.isVisible()) await channels.tap();
-	await link.click();
+	// Just after a reload the page is still putting itself together, so one look is not enough.
+	for (const end = Date.now() + 20_000; ;) {
+		if (!(await link.isVisible()) && await channels.isVisible()) await channels.tap();
+		try { return await link.click({ timeout: 3_000 }); } catch (error) { if (Date.now() > end) throw error; }
+	}
 }
 async function api(path, token, body) {
 	const form = body instanceof FormData;

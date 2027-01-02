@@ -15,6 +15,7 @@ For an authorized Planning or Lore channel `CHANNEL_ID`:
 | Operation | Endpoint | Body |
 | --- | --- | --- |
 | List cards, including archived records | `GET /api/projects/CHANNEL_ID/tasks` | none |
+| Only the cards that changed since the newest change you have | `GET /api/projects/CHANNEL_ID/tasks?changedSince=UPDATED_AT_MICROS` | none; answers `{ onlyChanged: true, tasks, revisions }`, where `revisions` is the sum of the revisions of all cards. If yours do not add up to it, read the whole list |
 | List current project members for the assignee picker | `GET /api/projects/CHANNEL_ID/members` | none |
 | Claim an unassigned unfinished card | `POST /api/projects/CHANNEL_ID/tasks/TASK_ID/claim` | `expectedRevision`; actor comes from authentication |
 | Human revision history / estimate burndown | `GET /api/projects/CHANNEL_ID/history` | none; forbidden for bots |
@@ -154,6 +155,7 @@ An open Board, Calendar, Wiki, Forum or Gallery shows what somebody else wrote w
 - **Where it comes from.** One place, `WdbAdapter::note_room_change` (`adapter/room_changes.rs`), called after the commit, so writes by people, bots, AI connections and the Project worker are all covered. A new event type for one of these pages must be added to its list. The sending runs on its own task (`socketio/room_changes.rs`): it cannot delay or fail a write.
 - **What the page does.** `frontend/src/lib/roomChanges.ts` gathers changes that come close together into one quiet reload. While a wiki page or a card is being edited, or the person's own change is being saved, the reload waits until that is done, so an outdated save is still refused with 409.
 - **When an event is missed.** The page also looks once a minute, when its window is shown again and when the connection comes back. That is also how it works with an older server that does not send the event.
+- **What goes over the line.** The whole list of a project's cards comes once. After that `frontend/src/lib/business/cardReads.ts` asks only for the cards that changed, for every place that shows them (Board, Calendar, Discussion, Activity, My Planner). Each answer has two sums over all cards; when they do not fit what the page has, it reads the whole list again, and so does Refresh. The page keeps the last four projects in memory, or more while they have 3,000 cards together, and forgets them at sign-out or when the server refuses. The history behind the overview and the burndown comes once as well: a card is its own newest version (`cardHistory.ts`).
 
 ## Cards in the conversation
 

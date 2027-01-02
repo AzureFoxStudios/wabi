@@ -4,7 +4,8 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { forumDrafts, type ForumDraft } from '$lib/forumDraftState';
+	import { forumBody } from '$lib/forumBody';
+	import { forumDrafts, sentAsIs, type ForumDraft, type ForumTry } from '$lib/forumDraftState';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { composerDraftRealm } from '$lib/composerDraftState';
 	import type { ForumAttachment } from '$lib/forumStore';
@@ -16,9 +17,11 @@
 	import Icon from './ui/Icon.svelte';
 	import ForumLabelPicker from './ForumLabelPicker.svelte';
 	import { uniqueLabels } from '$lib/forumLabels';
+	import DraftNote from './ui/DraftNote.svelte';
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import TextSuggestions from './TextSuggestions.svelte';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { pasteTable } from '$lib/tablePaste';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
@@ -34,6 +37,9 @@
 	export let draftKey = 'new';
 	/** True when the post was accepted; a string is the server's reason for refusing it. */
 	export let onSubmit: (body: string, title?: string, labels?: string[]) => Promise<true | string | false>;
+	/** The newest post the page knows, and a look whether an earlier try without an answer arrived (true: it did). It opens when `show` still says so by then: nothing else was typed since. */
+	export let newest: () => number = () => 0;
+	export let findSent: (tried: ForumTry, show: () => boolean) => Promise<boolean> = async () => false;
 	export let onCancel: (() => void) | undefined = undefined;
 	/** The reply dock opened or folded: while it is open its "Post reply" is the view's primary. */
 	export let onExpandedChange: ((expanded: boolean) => void) | undefined = undefined;
@@ -63,6 +69,7 @@
 	let uploadedScope = JSON.stringify([composerDraftRealm(), channelId]);
 	let uploadProgress = 0;
 	let uploadError: string | null = null;
+	let tried: ForumTry | null = restored?.tried ?? null;
 	// The thumbnails arrive as they upload (lib/uploadArrival); nothing here waits for it.
 	const arrival = createArrivalRun();
 	$: if (selectedFiles.length > 0) arrival.warm();
@@ -76,7 +83,14 @@
 	$: me = $currentUser;
 	$: draftShown = bodyValue.trim().length > 0 || titleValue.trim().length > 0 || selectedFiles.length > 0;
 	$: onExpandedChange?.(expanded);
+	$: keepTyping(bodyValue, titleValue, labels, newLabel, selectedFiles);
 	$: meInitial = ((me?.username || '?').trim().charAt(0) || '?').toUpperCase();
+
+	/** Every change goes into the draft, so a reload at any moment finds it. */
+	let restoredHere = false;
+	function keepTyping(..._changed: unknown[]) {
+		if (restoredHere && mounted && !discarded) draftOwner.save(snapshot());
+	}
 
 	function hasContent(): boolean {
 		return Boolean(bodyValue.trim() || titleValue.trim() || selectedFiles.length);
@@ -88,7 +102,7 @@
 	}
 
 	function snapshot(): ForumDraft {
-		return { body: bodyValue, title: titleValue, category: uniqueLabels([...labels, newLabel]).join('\n'), files: selectedFiles, uploaded: [...uploadedFiles] };
+		return { body: bodyValue, title: titleValue, category: uniqueLabels([...labels, newLabel]).join('\n'), files: selectedFiles, uploaded: [...uploadedFiles], tried };
 	}
 
 	function restore(draft: ForumDraft) {
@@ -97,6 +111,7 @@
 		titleValue = draft.title;
 		labels = savedLabels(draft);
 		newLabel = '';
+		tried = draft.tried ?? null;
 		selectedFiles = draft.files;
 		previews = selectedFiles.map(file => URL.createObjectURL(file));
 		uploadedFiles.clear();
@@ -109,8 +124,10 @@
 		const latest = draftOwner.read();
 		if (latest) restore(latest);
 		draftOwner.hold(snapshot);
+		restoredHere = true;
 		isSubmitting = draftOwner.isSending();
 		void tick().then(autosize);
+		if (!isSubmitting && sentAsIs(snapshot())) void settleTry();
 		return draftOwner.onSendState((pending, update) => {
 			if (!mounted || !draftOwner.current()) return;
 			isSubmitting = pending;
@@ -203,6 +220,7 @@
 	}
 
 	function resetComposer() {
+		tried = null;
 		uploadedFiles.clear();
 		bodyValue = '';
 		titleValue = '';
@@ -215,6 +233,15 @@
 		uploadError = null;
 		uploadProgress = 0;
 		void tick().then(autosize);
+	}
+
+	/** From before a reload: when it did arrive there is nothing left to send. */
+	async function settleTry() {
+		const earlier = tried;
+		const same = () => mounted && draftOwner.current() && tried === earlier && !isSubmitting && sentAsIs(snapshot());
+		if (!earlier || !(await findSent(earlier, same).catch(() => false)) || !same()) return;
+		resetComposer();
+		if (!showTitle) expanded = false;
 	}
 
 	async function handleSubmit() {
@@ -252,12 +279,20 @@
 				uploaded.push(attachment);
 			}
 			isUploading = false;
-			const markdown = uploaded.map((a) => `![${a.name.replace(/[\[\]\n]/g, '')}](${a.url})`).join('\n');
-			const finalBody = markdown ? (text ? `${text}\n\n${markdown}` : markdown) : text;
+			const finalBody = forumBody(text, uploaded);
 			if (!isCurrent()) throw new Error('Account or channel changed; post was not sent');
-			const accepted = await onSubmit(finalBody,
-				showTitle ? titleValue.trim() || undefined : undefined,
-				showTitle ? uniqueLabels([...labels, newLabel]) : undefined);
+			const title = showTitle ? titleValue.trim() : '', now = snapshot();
+			const again = sentAsIs(now) ? tried : null;
+			const arrived = tried ? await findSent(tried, () => !!again) : false;
+			if (!isCurrent()) throw new Error('Account or channel changed; post was not sent');
+			if (arrived && !again) {
+				tried = null;
+				uploadError = $_('refused.arrived_before');
+				return;
+			}
+			if (!arrived) tried = { title, text, category: now.category, body: finalBody, after: again?.after ?? newest() };
+			draftOwner.save(snapshot());
+			const accepted = arrived || await onSubmit(finalBody, title || undefined, showTitle ? uniqueLabels([...labels, newLabel]) : undefined);
 			if (accepted === true) {
 				transaction.settle(() => ({ body: '', title: '', category: '', files: [], uploaded: [] }));
 				if (mounted && draftOwner.current()) {
@@ -270,7 +305,11 @@
 		} catch (err) {
 			// The cause goes to the console; the page says what happened and what is unchanged (§7.16).
 			console.error('[forum] posting failed', err);
-			uploadError = showTitle ? $_('forum_composer.thread_failed') : $_('forum_composer.reply_failed');
+			const { refused, said, limit, message = '' } = (err ?? {}) as { refused?: boolean; said?: boolean; limit?: boolean; message?: string };
+			uploadError = said ? [$_('forum_composer.picture_refused', { values: { reason: message.replace(/([^.!?])$/, '$1.') } }),
+				...(limit ? [$_('forum_composer.without_picture')] : [])].join(' ')
+				: refused && message ? message
+				: tried && !isUploading ? $_('refused.no_answer') : showTitle ? $_('forum_composer.thread_failed') : $_('forum_composer.reply_failed');
 		} finally {
 			if (mounted) draftOwner.save(snapshot());
 			transaction.finish();
@@ -339,8 +378,13 @@
 		if (textarea) textarea.scrollTop = textarea.scrollHeight;
 	}
 
-	/** Leaving the thread or the form: asks before a non-empty draft is dropped. */
-	export async function confirmDiscard(): Promise<boolean> {
+	/** Another thread or the list may come up: what is written here stays and is back with this one. Not while it is being posted. */
+	export function mayLeave(): boolean {
+		return !isSubmitting;
+	}
+
+	/** Cancel on the form: asks before a non-empty draft is dropped. */
+	async function confirmDiscard(): Promise<boolean> {
 		if (isSubmitting) return false;
 		if (!(await askDiscard())) return false;
 		discarded = true;
@@ -471,7 +515,8 @@
 				on:change={handleFilesPicked}
 			/>
 			<div class="forum-composer-foot">
-				<Tooltip text={selectedFiles.length ? $_('forum_composer.attach_count', { values: { count: selectedFiles.length, max: MAX_FORUM_IMAGES } }) : $_('forum_composer.attach')}>
+				<!-- The server takes no files from guests, as with their votes. -->
+				{#if !isGuestAccount($currentUser)}<Tooltip text={selectedFiles.length ? $_('forum_composer.attach_count', { values: { count: selectedFiles.length, max: MAX_FORUM_IMAGES } }) : $_('forum_composer.attach')}>
 					<button
 						type="button"
 						class="w-ibtn forum-attach-btn"
@@ -479,9 +524,9 @@
 						on:click={() => fileInput?.click()}
 						disabled={isSubmitting || selectedFiles.length >= MAX_FORUM_IMAGES}
 					><Icon name="image" /></button>
-				</Tooltip>
+				</Tooltip>{/if}
 				{#if draftShown}
-					<span class="forum-draft-note" title={$_('forum_composer.draft_note_title')}>{$_('locality.draft_kept')}</span>
+					<span class="forum-draft-note"><DraftNote kept={forumDrafts.keeps(channelId)} /></span>
 				{/if}
 				<span class="forum-composer-actions">
 					<!-- The button names its keys to screen readers; this is for eyes, where there is a keyboard. -->

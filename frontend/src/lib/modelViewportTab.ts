@@ -1,5 +1,6 @@
 import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 import { onAuthSessionCleared } from '$lib/authSession';
+import { getServerUrl } from '$lib/serverUrl';
 import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 
@@ -29,7 +30,8 @@ const modelViewportHistory = writable<ModelViewportHistoryEntry[]>([]);
 const MAX_MODEL_HISTORY = 12;
 
 // What somebody looked at is not for the next person on this device.
-onAuthSessionCleared(() => {
+onAuthSessionCleared((server) => {
+	if (server !== getServerUrl()) return;
 	const seen = [...get(modelViewportHistory), get(modelViewportSelection)];
 	modelViewportSelection.set(null);
 	modelViewportHistory.set([]);

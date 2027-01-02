@@ -50,6 +50,11 @@ pub struct Cause {
     pub by_user_id: Option<u64>,
 }
 
+/// What a card takes as its description, and again as its notes.
+const CARD_TEXT: usize = 16_000;
+/// As much as a form's answers can be, with the automation's own text, to fit on one card.
+pub const MOST_ANSWERED: usize = 2 * CARD_TEXT;
+
 const CHANGED: &str = "This automation changed; reload to see it";
 
 impl WdbAdapter {
@@ -160,27 +165,44 @@ impl WdbAdapter {
         self.save_rule("run_project_rule", actor, SavedRule { rule, card }).await.map(Some)
     }
 
+    /// Whether the card an earlier cause made still says what this one would. Once somebody has
+    /// changed or removed it, nobody can tell any more, and then it does.
+    pub fn rule_made_the_same(&self, rule: &ProjectRuleRecord, task_id: Option<&str>, cause: &Cause) -> wabidb::error::Result<bool> {
+        let Some(card) = task_id.map(|id| self.get_project_task(&rule.channel_id, id)).transpose()?.flatten().filter(|card| card.revision == 1) else {
+            return Ok(true);
+        };
+        Ok((card.description, card.notes) == description_and_notes(card_text(rule, cause)))
+    }
+
     async fn save_rule(&self, command: &str, actor: u64, saved: SavedRule) -> Result<ProjectRuleRecord, RuleWriteError> {
         self.run(actor, command, saved.rule.channel_id.clone(), EVENT, 6, encode_event(&saved), true, None).await?;
         Ok(saved.rule)
     }
 }
 
+/// A long text goes on in the card's notes, if it can from a new paragraph on.
+fn description_and_notes(text: String) -> (String, String) {
+    let Some((end, _)) = text.char_indices().nth(CARD_TEXT) else { return (text, String::new()) };
+    let fits = |at: &usize| text[*at..].trim_start().chars().count() <= CARD_TEXT;
+    let cut = text[..end].rfind("\n\n").filter(fits).unwrap_or(end);
+    (text[..cut].to_owned(), text[cut..].trim_start().chars().take(CARD_TEXT).collect())
+}
+
+/// The text of the card a cause makes, before it is divided.
+pub fn card_text(rule: &ProjectRuleRecord, cause: &Cause) -> String {
+    let own = rule.card.description.replace("{title}", &cause.title);
+    [own, cause.details.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
 fn made_card(rule: &ProjectRuleRecord, cause: &Cause, actor: u64, assignee: Option<u64>, now: i64) -> ProjectTaskRecord {
     let fill = |text: &str| text.replace("{title}", &cause.title);
     let title: String = fill(&rule.card.title).chars().take(200).collect();
-    let mut description = fill(&rule.card.description);
-    if !cause.details.is_empty() {
-        if !description.is_empty() {
-            description.push_str("\n\n");
-        }
-        description.push_str(&cause.details);
-    }
+    let (description, notes) = description_and_notes(card_text(rule, cause));
     ProjectTaskRecord {
         task_id: format!("{MADE_BY_RULE}{}", uuid::Uuid::new_v4().simple()),
         channel_id: rule.channel_id.clone(),
         title: if title.trim().is_empty() { rule.name.clone() } else { title },
-        description: description.chars().take(16_000).collect(),
+        description,
         status: "todo".into(),
         priority: rule.card.priority.clone(),
         due_date_millis: rule.card.due_in_days.map(|days| now / 1000 + i64::from(days) * 24 * 60 * 60 * 1000),
@@ -191,7 +213,7 @@ fn made_card(rule: &ProjectRuleRecord, cause: &Cause, actor: u64, assignee: Opti
         updated_at_micros: now,
         revision: 1,
         is_archived: false,
-        notes: String::new(),
+        notes,
         checklist: vec![],
         related_task_ids: vec![],
         human_estimate_minutes: None,

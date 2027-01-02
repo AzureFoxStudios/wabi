@@ -40,7 +40,7 @@ export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     return{id,sheet};
 }
 /** Nothing in it but its rows and columns: no cell, look, width, rule or anything a newer app keeps there. Somebody offline may still have written in it. */
-const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position','removed','rows','columns','ops','styles','structureEdits'].includes(key))&&['ops','styles','structureEdits'].every(part=>map(sheet,part).size===0)&&!axes(sheet,'columns').some(column=>'width' in column);
+const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position','removed','rows','columns','ops','styles','structureEdits'].includes(key))&&['ops','styles'].every(part=>map(sheet,part).size===0)&&[...map<string>(sheet,'structureEdits').values()].every(what=>what==='rename')&&!axes(sheet,'columns').some(column=>'width' in column);
 /**
  * Somebody else may have written in it by the time it is undone. So it is made first, hidden as a removed one is,
  * and what Undo takes back is only that it shows. Rows and columns do the same.
@@ -52,14 +52,18 @@ export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
         const spare=sheets(data).size>=20?[...sheets(data)].find(([,sheet])=>sheet.get('removed')===true&&neverUsed(sheet)):undefined;
         if(spare){made={id:spare[0],sheet:spare[1]};made.sheet.set('name',name.trim().slice(0,100)||'Sheet');made.sheet.set('position',Math.max(0,...orderedSheets(data).map(item=>Number(item.value.get('position'))||0))+1);}
         else{made=addSheet(data,name);made.sheet.set('removed',true);}
+        // A formula that is only a text here may name a sheet that is gone. It would mean this one now.
+        if(namedInText(data,String(made.sheet.get('name'))))structure(made.sheet,'rename')();
     });
     data.doc!.transact(()=>{keepLast(data);made.sheet.set('removed',false);},origin);
     return made.id;
 }
+/** Formulas of a file that are only a text here go on naming the sheets as they were called. Whether one of them holds one of these names. */
+const namedInText=(data:Y.Map<unknown>,...names:string[])=>{const wanted=names.map(name=>name.toLocaleLowerCase().replaceAll("'","''"));return[...sheets(data).values()].some(sheet=>[...map<CellVersion>(sheet,'ops').values()].some(op=>{if(op.expression||!op.input.startsWith('=')||!op.input.includes('!'))return false;const text=op.input.toLocaleLowerCase();return wanted.some(name=>text.includes(name));}));};
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
     const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Told('office.sheets.sheet_needs_name');
     if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Told('office.sheets.sheet_name_taken');
-    data.doc!.transact(()=>sheet.set('name',title),origin);
+    const record=title!==sheet.get('name')&&namedInText(data,String(sheet.get('name')),title)?structure(sheet,'rename'):null;data.doc!.transact(()=>{sheet.set('name',title);record?.();},origin);
 }
 export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin:unknown){
     const list=orderedSheets(data),index=list.findIndex(item=>item.id===id),other=list[index+direction];if(index<0||!other)return;

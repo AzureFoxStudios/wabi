@@ -43,11 +43,17 @@
 	import { confirmAction } from '$lib/confirm';
 	import { occurrencesForRange } from '$lib/business/calendarOccurrences';
 	import { buildCalendarEventData } from '$lib/business/calendarForm';
-	import { dateWords } from '$lib/business/plannerBoard';
+	import { changedFields } from '$lib/business/changedFields';
+	import { dateWords, plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { openPlannerTasksPanel, tasksListShown } from '$lib/business/plannerTasksPanel';
 	import { cardSaved, plannerTasks } from '$lib/business/projectDeadlines';
-	import { isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
+	import { dayField, isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
 	import { tickProjectTask } from '$lib/business/projectTaskTick';
+	import { thing } from '$lib/context-menu/thing';
+	import { thingInForm, type Thing } from '$lib/context-menu/openThing';
+	import { taskThing } from '$lib/business/plannerThings';
+	import { ownTab } from '$lib/context-menu/thingLinks';
+	import { dayOf } from '$lib/forumReferences';
 	import ProjectCardEditor from './ProjectCardEditor.svelte';
 	import { fitDayLines } from './calendarFit';
 	import {
@@ -96,7 +102,18 @@
 		ensurePlannerDirectory();
 		// "Today" moves on at midnight without a reload.
 		const timer = setInterval(() => (now = Date.now()), 60_000);
-		return () => clearInterval(timer);
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('event', 'day');
+			if (!asked) return;
+			const event = asked.what === 'event' ? $calendarEvents.find((item) => item.id === asked.id) : null;
+			const day = event ? new Date(event.startDate) : dayOf(asked.id);
+			if (!day) return;
+			currentMonth = new Date(day.getFullYear(), day.getMonth(), 1);
+			activeDay = day;
+			if (event) openEditModal(event);
+			else openDayModal(day);
+		});
+		return () => { clearInterval(timer); stopOpening(); };
 	});
 
 	// Host "New ▾ → event" trigger
@@ -277,6 +294,28 @@
 		openDayModal(day);
 	}
 
+	// ── menus ──
+	const eventThing = (event: CalendarEvent): Thing => ({
+		kind: 'event',
+		title: event.title,
+		actions: () => ({
+			open: () => openEditModal(event),
+			newTab: ownTab('event', event.id),
+			copyText: [event.title, [fullDateFormat.format(new Date(event.startDate)), event.allDay ? '' : formatTime(event.startDate)].filter(Boolean).join(', '), event.description?.trim()].filter(Boolean).join('\n'),
+			remove: isReadOnly ? undefined : { label: $_('cal.delete_btn'), asks: 'itself', run: () => handleDelete(event.id) }
+		})
+	});
+	const dayThing = (day: Date): Thing => ({
+		kind: 'day',
+		title: fullDateFormat.format(day),
+		actions: () => ({
+			open: { label: $_('thing_menu.open_day'), run: () => openDayModal(day) },
+			newTab: ownTab('day', dayField(day)),
+			own: isReadOnly ? [] : [{ id: 'add', label: $_('cal.add_event_label'), icon: 'plus', onSelect: () => openAddModal(day) }]
+		})
+	});
+	const lineThing = (task: Todo): Thing => taskThing(task, { open: () => openTask(task), readOnly: isReadOnly });
+
 	// ── tasks ──
 	function openTask(todo: Todo) {
 		if (isProjectTask(todo)) openCard = todo.card;
@@ -413,7 +452,9 @@
 		}
 
 		if (editingEvent) {
-			updateCalendarEvent(editingEvent.id, eventData);
+			updateCalendarEvent(editingEvent.id, changedFields(editingEvent, {
+				...eventData, createdBy: editingEvent.createdBy, signedBy: eventData.signedBy ?? legacySignedBy
+			}), editingEvent);
 		} else {
 			addCalendarEvent(eventData);
 		}
@@ -461,6 +502,7 @@
 	<button
 		type="button"
 		class="cal-pill"
+		use:thing={eventThing(event)}
 		style:--pill={eventTint(event)}
 		tabindex={inCell && !active ? -1 : 0}
 		aria-label={$_('cal.pill_aria', { values: { title: event.title, time: event.allDay ? $_('cal.all_day_word') : formatTime(event.startDate) } })}
@@ -531,7 +573,7 @@
 				{:else}
 					{#each agendaList as day (dayKey(day.date))}
 						{@const word = relativeWord(day.date)}
-						<section class="cal-agenda__day" aria-label={fullDateFormat.format(day.date)}>
+						<section class="cal-agenda__day" aria-label={fullDateFormat.format(day.date)} use:thing={dayThing(day.date)}>
 							<div class="cal-agenda__head">
 								<h3 class="cal-agenda__date">{#if word}<strong>{word}</strong>{' · '}{/if}{fullDateFormat.format(day.date)}</h3>
 								{#if !isReadOnly}
@@ -550,7 +592,7 @@
 										<li class="cal-agenda__row">{@render eventPill(event, false, true)}</li>
 									{/each}
 									{#each day.tasks as task (task.id)}
-										<li class="cal-agenda__row cal-task">{@render taskLine(task, false, true)}</li>
+										<li class="cal-agenda__row cal-task" use:thing={lineThing(task)}>{@render taskLine(task, false, true)}</li>
 									{/each}
 								</ul>
 							{/if}
@@ -582,6 +624,7 @@
 								role="gridcell"
 								tabindex={active ? 0 : -1}
 								data-day={key}
+								use:thing={dayThing(day)}
 								aria-label={cellLabel(day, dayEvents.length, dayTasks.length)}
 								aria-current={isToday ? 'date' : undefined}
 								on:keydown={(event) => onCellKey(event, day)}
@@ -628,7 +671,7 @@
 											<li data-fit-item>{@render eventPill(event, true, active)}</li>
 										{/each}
 										{#each dayTasks as task (task.id)}
-											<li class="cal-task" data-fit-item>{@render taskLine(task, true, active)}</li>
+											<li class="cal-task" data-fit-item use:thing={lineThing(task)}>{@render taskLine(task, true, active)}</li>
 										{/each}
 									</ul>
 								{/if}
@@ -648,7 +691,7 @@
 						</h3>
 						<ul class="cal-aside__list">
 							{#each overdue.slice(0, SIDE_LIST_ROWS) as task (task.id)}
-								<li class="cal-aside__row cal-task">
+								<li class="cal-aside__row cal-task" use:thing={lineThing(task)}>
 									{@render taskLine(task, false, true)}
 									<span class="cal-aside__date is-overdue">{dateWords(task.dueDate ?? now, now)}</span>
 								</li>
@@ -670,7 +713,7 @@
 					{:else}
 						<ul class="cal-aside__list">
 							{#each upcoming.slice(0, SIDE_LIST_ROWS) as task (task.id)}
-								<li class="cal-aside__row cal-task">
+								<li class="cal-aside__row cal-task" use:thing={lineThing(task)}>
 									{@render taskLine(task, false, true)}
 									<span class="cal-aside__date">{dateWords(task.dueDate ?? now, now)}</span>
 								</li>
@@ -691,6 +734,7 @@
 <!-- Event Modal -->
 {#if showEventModal}
 	<CalendarEventModal
+		menu={editingEvent && thingInForm(eventThing(editingEvent))}
 		{editingEvent}
 		bind:formTitle
 		bind:formDescription
@@ -715,6 +759,7 @@
 <!-- Day Detail Modal: its task rows open the task (the prop keeps its old name). -->
 {#if showDayModal}
 	<CalendarDayModal
+		menu={thingInForm(dayThing(new Date($selectedDate)))}
 		{selectedDayEvents}
 		modalDayTasks={tasksOn(new Date($selectedDate), taskMap)}
 		{isReadOnly}
@@ -724,6 +769,8 @@
 		toggleTaskComplete={openTaskFromDay}
 		{closeModal}
 		{openAddModal}
+		{eventThing}
+		{lineThing}
 	/>
 {/if}
 

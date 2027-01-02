@@ -159,3 +159,20 @@ test('the list counts replies: as the server says, and the reader\'s own at once
 	expect(get(old.forumThreadsStore)[0].reply_count).toBeUndefined();
 	old.dispose();
 });
+
+test('an empty list that failed to load is not a forum without threads', async () => {
+	respond = () => json({}, 503);
+	const w = createForumWorkspace(), loaded = () => get(w.forumThreadsLoadedStore);
+	await w.loadThreads('forum');
+	// Whoever closes the error has not loaded anything by that.
+	w.forumErrorStore.set(null);
+	expect(loaded()).toBe(false);
+	threads = [];
+	respond = serve;
+	await w.refresh('forum');
+	expect(loaded()).toBe(true);
+	await w.loadThreads('other');
+	expect(loaded()).toBe(true);
+	w.dispose();
+	expect(loaded()).toBe(false);
+});

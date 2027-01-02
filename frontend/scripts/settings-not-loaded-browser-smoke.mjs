@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openSettings, skipOwnerSetup } from './smoke-shell.mjs';
+import { openSettings } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const RULE = { id: 'fixture-rule', enabled: true, name: 'Fixture rule', pattern: 'spoiler', match: 'contains', caseSensitive: false, action: 'flag', timeoutMinutes: 10, reason: null };
@@ -16,7 +16,6 @@ try {
 	await store('PUT', '/server-center/rules', { text: 'Be kind to each other.', requireAckBeforePosting: false, materialChange: true });
 
 	const page = await app.tab(await app.device(), owner);
-	await skipOwnerSetup(page);
 	const admin = page.locator('.admin-center-stage');
 	const screens = [
 		{ section: 'safety', path: '/server-center/safety', screen: admin.locator('.safety-center'), back: (screen) => screen.locator('article input.name'), shows: 'Fixture rule' },

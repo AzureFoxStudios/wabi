@@ -68,7 +68,7 @@ describe('parts and links on a board', () => {
 
 	test('what somebody else moved is drawn again', () => {
 		const a = node('a');
-		boardStore.updateElementSilent(a.id, { x: a.x + 5 });
+		boardStore.updateElementsSilent([{ id: a.id, partial: { x: a.x + 5 } }]);
 		expect(node('a').updatedAt).toBeGreaterThan(a.updatedAt);
 	});
 

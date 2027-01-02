@@ -7,7 +7,7 @@ description: Use when changing Tailcat private access (core/addons/tailcat), pip
 
 Family/friend instances reach a home-hosted wabi-server through tailcat's userspace WireGuard
 pipes. Canonical design + spike/E2E evidence: `docs/plans/2026-09-01-tailcat-private-access.md`.
-Host-specific ops handoff record: `docs/deployment/HERMES_TAILCAT_HANDOFF.md`.
+Host-specific ops handoff record: `docs/deployment/HERMES_TAILCAT_HANDOFF.md` in the branch `docs-archive`.
 Maturity: see `docs/PROJECT_STATUS.md` (first-time invitation enrollment: the server has its half, the apps do not use it yet).
 
 ## Architecture (one paragraph)
@@ -90,7 +90,9 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
       never reaches the server, a log or a URL that is sent anywhere.
     - That door is a second `tailcat serve` with its own key, port and token. Its `--allow` list has
       invitations' keys only, the members' list never has one, and `POST /keys` refuses one. So an
-      invitation never restarts the members' listener. Invitations do restart each other's.
+      invitation never restarts the members' listener. The app switches private access on
+      before every one, so switching on what runs already restarts nothing; neither does a device
+      that registers once more. Invitations do restart each other's.
     - It lets through the exact paths of `joining_only` and answers 403 to every other. Add a path
       only if somebody without an account needs it to join. Registration there always needs an
       invitation, and staff cannot sign in there.

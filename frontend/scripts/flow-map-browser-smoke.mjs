@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const board = (page) => page.evaluate(async () => {
@@ -81,7 +81,6 @@ const openBoard = async (page) => {
 try {
 	const people = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const [ann, ben] = await Promise.all(people.map(async (person) => app.tab(await app.device({ deviceScaleFactor: 1, viewport: { width: 1700, height: 900 } }), person)));
-	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) {
 		await openBoard(page);
 		await page.getByRole('button', { name: 'Flow map', exact: true }).click();
@@ -257,7 +256,8 @@ try {
 	await app.picture(phone, 'flow-view-only');
 
 	// The picture of the board has the map as it starts, not as it stands.
-	const [file] = await Promise.all([ann.waitForEvent('download'), ann.locator('.wb-bar').getByRole('button', { name: 'PNG' }).click()]);
+	await ann.locator('[data-wb-action=files]').click();
+	const [file] = await Promise.all([ann.waitForEvent('download'), ann.getByRole('menuitem', { name: /Picture of the board/ }).click()]);
 	if (process.env.WABI_SMOKE_SCREENSHOTS) await file.saveAs(`${process.env.WABI_SMOKE_SCREENSHOTS}/flow-export.png`);
 	console.log('PASS flow map');
 } catch (error) {

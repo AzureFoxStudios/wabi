@@ -1819,6 +1819,19 @@ async fn feature_text_paths(
         } else if expect_refusal {
             assert_policy_reason("socket.io whiteboard:snapshot", &body);
         }
+        let (_, doc) = request(app, Method::GET, &format!("/whiteboard/boards/{ch}/document"), auth, Value::Null).await;
+        let version = doc["document"]["version"].as_u64().or(doc["version"].as_u64()).unwrap_or(0);
+        sio.emit(
+            "whiteboard:save",
+            json!({"boardId":ch,"saveId":"s1","base":version,"change":{"elements":[{"id":"s2","put":{"id":"s2","type":"text","text":format!("{m} socket save")}}]}}),
+        )
+        .await;
+        let (event, body) = sio.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+        if event == "whiteboard:ack" {
+            accepted.push("socket.io whiteboard:save".into());
+        } else if expect_refusal {
+            assert_policy_reason("socket.io whiteboard:save", &body);
+        }
         sio.emit(
             "whiteboard:patch",
             json!({"boardId":ch,"patch":{"op":"create","patchId":"p1","element":{"id":"p1","type":"text","text":format!("{m} socket patch")}}}),

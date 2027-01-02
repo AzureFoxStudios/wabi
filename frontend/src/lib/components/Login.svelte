@@ -9,12 +9,13 @@
 import { setRefreshToken } from '$lib/api/authRefresh';
 		import { retryDecryptLoadedDmMessages } from '$lib/socket';
 	import { _, getAvailableLocales, currentLocale, setAppLocale } from '$lib/i18n';
-	import { getConfiguredServerUrl, getServerUrl, resolveServerUrl } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, getServerUrl, noServerYet, resolveServerUrl, serverOfPage } from '$lib/serverUrl';
 	import { isCurrentTailcatProxy, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
 	import { accountMaker, lostAccountOfThisTab, lineIsQuick, noAnswer } from '$lib/signingIn';
-	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
+	import { brandConfig, brandName, isWabiLogo, selectBrandConfig, smallBrandLogo } from '$lib/branding';
+	import { resolveServerAssetUrl } from '$lib/serverAssetUrl';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
 	import OwnerRecovery from '$lib/components/login/OwnerRecovery.svelte';
@@ -65,11 +66,29 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	}
 	let gone = false;
 	onDestroy(() => { gone = true; });
+	/** Counts the servers asked on this page. An answer that comes after the next one was picked is dropped. */
+	let asking = 0;
+	/** What the server says about itself: its look, who may join, whether nobody owns it yet. */
+	function askServer(openOnRegister = false): void {
+		const mine = ++asking;
+		launchPageConfig = lookInPage();
+		if (!launchPageConfig) void getLaunchPageConfig().then((config) => { if (mine === asking) launchPageConfig = config && withPicturesFrom(getServerUrl(), config); })
+			.catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
+		void askWhoMayJoin(openOnRegister, mine);
+		void getSetupStatus().then((status) => { if (mine === asking && status.setupRequired) { wizardMode = true; authMode = 'register'; } });
+	}
+	/** Another server than the one this page came from: its pictures lie there. Wabi's own drawing is here already. */
+	function withPicturesFrom(server: string, config: LaunchPageConfig): LaunchPageConfig {
+		if (server === serverOfPage()) return config;
+		const at = (picture: string | null | undefined) => resolveServerAssetUrl(server, picture);
+		return { ...config, logoUrl: isWabiLogo(config.logoUrl) ? config.logoUrl : at(config.logoUrl) ?? '', backgroundImageUrl: at(config.backgroundImageUrl), heroImageUrl: at(config.heroImageUrl) };
+	}
 	/** Who may make an account here. Until the server has said, the page offers it: the server decides anyway. */
-	async function askWhoMayJoin(openOnRegister: boolean): Promise<void> {
+	async function askWhoMayJoin(openOnRegister: boolean, mine: number): Promise<void> {
+		authPolicy = { ...UNTIL_TOLD };
 		for (let wait = 3000; !gone; wait = Math.min(60_000, wait * 2)) {
 			const policy = await getPublicAuthPolicy();
-			if (gone) return;
+			if (gone || mine !== asking) return;
 			if (policy) {
 				authPolicy = policy;
 				if (openOnRegister && policy.allowRegister) authMode = 'register';
@@ -77,6 +96,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, wait));
+			if (mine !== asking) return;
 		}
 	}
 	let loading = false;
@@ -115,7 +135,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	// fall back to the bundled mark instead of rendering a broken image.
 	let logoFailed = false;
 	let lastHostLogoUrl = '';
-	let authPolicy: AuthPolicy = { mode: 'open', allowGuest: false, allowRegister: true, emailVerifyRequired: false };
+	const UNTIL_TOLD: AuthPolicy = { mode: 'open', allowGuest: false, allowRegister: true, emailVerifyRequired: false };
+	let authPolicy: AuthPolicy = { ...UNTIL_TOLD };
 
 	$: selectedLocale = $currentLocale || 'en';
 	$: neutralBranding = $currentSavedServer?.useNeutralBranding === true;
@@ -184,6 +205,37 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		if (!applied && promptReturnDomain !== null) serverDomain = promptReturnDomain;
 		promptReturnDomain = null;
 		showConnectionPrompt = false;
+		if (!applied) return;
+		// Another server: its own look and rules, nothing of the one before.
+		wizardMode = false; authMode = 'login';
+		error = ''; connectionDetails = '';
+		askServer();
+	}
+
+	/**
+	 * What the page's own server wrote into it, when it has no launch story. Then nothing has to be
+	 * asked. It says nothing about another server picked here.
+	 */
+	function lookInPage(): LaunchPageConfig | null {
+		const brand = window.__WABI_SERVER_BRAND__;
+		if (!brand || typeof brand !== 'object' || brand.launchEnabled !== false || serverOfPage() !== getServerUrl()) return null;
+		return {
+			enabled: false,
+			brandName: brand.brandName || '',
+			headline: '',
+			subheadline: '',
+			logoUrl: brand.logoUrl || '',
+			backgroundImageUrl: null,
+			customCss: null,
+			heroImageUrl: null,
+			heroTitle: null,
+			heroBody: null,
+			heroPrimaryCtaLabel: null,
+			heroPrimaryCtaUrl: null,
+			highlights: [],
+			footerNote: null,
+			palette: { backgroundTop: '', backgroundBottom: '', cardBackground: '', accent: brand.accent || '', text: '' }
+		};
 	}
 
 	function switchAuthMode(newMode: 'login' | 'register') {
@@ -248,6 +300,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				// Owner account created — continue to the join-policy step before entering.
 				pendingOwnerLogin = { username: result.user.username, token: result.accessToken };
 				wizardStep = 2;
+				// OwnerReminder.svelte opens the plan for them once the room is there.
+				if (starterTemplate === 'plan') try { sessionStorage.setItem('wabi.planRooms', getServerUrl()); } catch { /* the set-up waits in Admin */ }
 			}
 			else dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', newlyRegistered: true });
 		} catch (err) { error = failure(err, 'login.errors.registration_failed', 'login.errors.no_answer_account'); }
@@ -307,54 +361,27 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		injectNeutralBranding();
 		// The selected theme owns accents and ambient effects. Login must not
 		// replace it with a random theme or leave root-level overrides behind.
-		// Phase 1 boot brand: when the server injected its identity and told us
-		// there is no launch story, skip the launch-page request entirely.
-		const serverBrand = window.__WABI_SERVER_BRAND__;
-		if (serverBrand && typeof serverBrand === 'object' && serverBrand.launchEnabled === false) {
-			// Seed a LaunchPageConfig-compatible object so the reactive chain
-			// (showLaunchPanel / hostBrandName / hostLogoUrl / launchStyles) reads
-			// real values without any fetch. enabled=false keeps the panel closed.
-			launchPageConfig = {
-				enabled: false,
-				brandName: serverBrand.brandName || '',
-				headline: '',
-				subheadline: '',
-				logoUrl: serverBrand.logoUrl || '',
-				backgroundImageUrl: null,
-				customCss: null,
-				heroImageUrl: null,
-				heroTitle: null,
-				heroBody: null,
-				heroPrimaryCtaLabel: null,
-				heroPrimaryCtaUrl: null,
-				highlights: [],
-				footerNote: null,
-				palette: {
-					backgroundTop: '',
-					backgroundBottom: '',
-					cardBackground: '',
-					accent: serverBrand.accent || '',
-					text: ''
-				}
-			};
-		} else {
-			void getLaunchPageConfig().then((config) => { launchPageConfig = config; }).catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
-		}
 		// A guest who chose "Create an account" when the server closed to guests lands on the form.
 		const openOnRegister = takeRegisterRequest();
-		void askWhoMayJoin(openOnRegister);
-		void getSetupStatus().then((status) => { if (status.setupRequired) { wizardMode = true; authMode = 'register'; } });
 		const configured = getConfiguredServerUrl();
-		if (configured) { serverDomain = configured; showConnectionPrompt = false; return; }
 		const resolved = resolveServerUrl();
-		const isTauri = resolved.source === 'dev_tauri' || resolved.source === 'prod_tauri';
-		if (isTauri) { serverDomain = ''; showConnectionPrompt = true; } else { serverDomain = resolved.url; showConnectionPrompt = false; }
+		showConnectionPrompt = !configured && (resolved.source === 'dev_tauri' || resolved.source === 'prod_tauri');
+		serverDomain = configured || (showConnectionPrompt ? '' : resolved.url);
+		// The app starts without a server. Nobody is asked anything before one is picked.
+		if (!noServerYet()) askServer(openOnRegister);
 	});
 </script>
 
 <svelte:head>
 	<style>{launchCustomCss}</style>
 </svelte:head>
+
+{#snippet serverLine()}
+	<p class="login-server-address">
+		{#if serverAddress}<Icon name="server" size={14} /><span>{serverAddress}</span>{/if}
+		<button type="button" class="login-change-server" on:click={openServerPrompt}>{$_('login.auth.change_server_button')}</button>
+	</p>
+{/snippet}
 
 <div class="login-container" class:has-atmosphere={!!atmosphereUrl} data-login-brand={invertHostLogo ? 'wabi' : 'custom'} style={launchContainerStyle + loginTitleFont}>
 	<div class="login-shell" class:has-launch={!!activeLaunchPageConfig}>
@@ -409,6 +436,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 						<div class="wizard">
 							<h3>{$_('login.wizard.welcome')}</h3>
 							<p class="wizard-subtitle">{$_('login.wizard.owner_subtitle')}</p>
+							<!-- Picked in the app: whoever typed somebody else's new server by mistake gets out again. -->
+							{#if serverOfPage() !== getServerUrl()}<div class="login-auth-heading">{@render serverLine()}</div>{/if}
 
 							<form on:submit|preventDefault={handleRegister}>
 								<label class="field-label">
@@ -510,10 +539,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 							<h2>{authMode === 'login' ? $_('login.welcome_back') : $_('login.find_place')}</h2>
 							<p>{authMode === 'login' ? $_('login.sign_in_community') : $_('login.create_on_server')}</p>
 							<!-- The server and the way to change it, together and above the fold at every width. -->
-							<p class="login-server-address">
-								{#if serverAddress}<Icon name="server" size={14} /><span>{serverAddress}</span>{/if}
-								<button type="button" class="login-change-server" on:click={openServerPrompt}>{$_('login.auth.change_server_button')}</button>
-							</p>
+							{@render serverLine()}
 						</header>
 
 						{#if notice && !error}
@@ -657,7 +683,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		<!-- Loaded when asked for: the QR drawing code is not part of the first visit.
 		     A failed load is reported by failedScreenLoad.ts. -->
 		{#await import('$lib/components/login/LoginQRModal.svelte') then { default: LoginQRModal }}
-			<LoginQRModal {serverUrl} on:close={() => (showQR = false)} />
+			<LoginQRModal serverUrl={getServerUrl()} on:close={() => (showQR = false)} />
 		{/await}
 	{/if}
 </div>

@@ -1,60 +1,83 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { bytesAt } from '$lib/fileLinks/localFiles';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { toast } from '$lib/toast';
 	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
+	import { createPictureZoom } from '$lib/zoom/pictureZoom';
 	import MediaViewer from './message/MediaViewer.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
+	import PhotoInSteps from './ui/PhotoInSteps.svelte';
+	import PhotoProgress from './ui/PhotoProgress.svelte';
+	import ZoomButtons from './ui/ZoomButtons.svelte';
 
 	interface Props {
 		imageUrl?: string | null;
 		gallery?: string[];
 		/** The name a picture was shared under; its address only holds a storage id. */
 		nameOf?: (url: string) => string | null | undefined;
+		/** The address of its small copy, for a picture that has one: that is there at once. */
+		smallOf?: (url: string) => string | null | undefined;
+		/** How large its file is, in bytes, where somebody knows. */
+		weightOf?: (url: string) => number | null | undefined;
 		onClose?: () => void;
 	}
-	let { imageUrl = null, gallery = [], nameOf, onClose = () => {} }: Props = $props();
-
-	const MIN_ZOOM = 0.25;
-	const MAX_ZOOM = 5;
+	let { imageUrl = null, gallery = [], nameOf, smallOf, weightOf, onClose = () => {} }: Props = $props();
 
 	const set = $derived(imageUrl ? (gallery.length > 0 ? gallery : [imageUrl]) : []);
 	/** The picture on screen: the one that was opened, until the person moves along the set. Without a signed link, so it can be copied and shared. */
 	let index = $derived(imageUrl ? Math.max(0, set.indexOf(imageUrl)) : 0);
 	const shown = $derived(set[index] ? plainUploadUrl(set[index]) : null);
 
-	let zoom = $state(1);
-	let pan = $state({ x: 0, y: 0 });
-	let dragging = $state(false);
+	/** Taken once for each picture: with a new address it would load again under the person's eyes. */
+	const from = $derived.by(() => {
+		const url = shown;
+		return url ? untrack(() => {
+			const copy = smallOf?.(url);
+			return { small: shownUrl(copy ?? url), full: shownUrl(url), isCopy: !!copy };
+		}) : null;
+	});
+
+	/** Looking closely at the picture on screen. The next one is whole again. */
+	const zoom = createPictureZoom();
+	/** How far the picture itself is, behind its small copy. */
+	let stage = $state<'coming' | 'here' | 'failed'>('coming');
 	let size = $state<{ width: number; height: number } | null>(null);
-	let bytes = $state<number | null>(null);
+	let weighed = $state<number | null>(null);
+	const bytes = $derived((shown && weightOf?.(shown)) || weighed);
 
 	const name = $derived(shown ? nameOf?.(shown) || fileName(shown) : '');
 	const facts = $derived([
 		...(set.length > 1 ? [`${index + 1} / ${set.length}`] : []),
 		...(size ? [`${size.width} × ${size.height}`] : []),
-		...(bytes === null ? [] : [formatBytes(bytes)])
+		...(bytes ? [formatBytes(bytes)] : [])
 	]);
 
 	$effect(() => {
-		const url = shown;
-		zoom = 1;
-		pan = { x: 0, y: 0 };
+		void shown;
 		size = null;
-		bytes = null;
-		if (!url) return;
-		const stop = new AbortController();
-		// Already in the browser's cache; pictures from elsewhere may refuse, and then have no size.
-		fetchUpload(url, { signal: stop.signal })
-			.then(async (response) => { if (response.ok) bytes = (await response.blob()).size; })
-			.catch(() => {});
-		return () => stop.abort();
+		weighed = null;
 	});
+	/** Its size without asking for the file again: a line with one bar carries it once. Where nobody can say, none is shown. */
+	function here(image: HTMLImageElement): void {
+		if (!shown) return;
+		size = image.naturalWidth ? { width: image.naturalWidth, height: image.naturalHeight } : null;
+		if (weightOf?.(shown)) return;
+		// A file on this device is measured here. The desktop app lets nobody fetch such an address.
+		const load = performance.getEntriesByName(image.currentSrc).at(-1) as PerformanceResourceTiming | undefined;
+		weighed = bytesAt(image.currentSrc)?.size || load?.decodedBodySize || null;
+	}
+
+	/** Only a press beside the picture closes: a drag that starts or ends there does not. */
+	let pressedBeside: { x: number; y: number } | null = null;
+	const beside = (event: MouseEvent) => event.target === event.currentTarget;
+	const wandered = (event: MouseEvent) => !pressedBeside || Math.hypot(event.clientX - pressedBeside.x, event.clientY - pressedBeside.y) > 9;
 
 	function fileName(url: string): string {
 		try {
@@ -69,44 +92,15 @@
 		return value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(1)} MB` : `${(value / 1024 ** 3).toFixed(2)} GB`;
 	}
 
-	function zoomTo(next: number): void {
-		zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
-		if (zoom <= 1) pan = { x: 0, y: 0 };
-	}
 	function move(step: 1 | -1): void {
 		if (set.length > 1) index = (index + step + set.length) % set.length;
 	}
-	function drag(event: PointerEvent): void {
-		if (event.button !== 0 || zoom <= 1) return;
-		event.preventDefault();
-		const target = event.currentTarget as HTMLElement;
-		const from = { x: event.clientX - pan.x, y: event.clientY - pan.y };
-		target.setPointerCapture(event.pointerId);
-		dragging = true;
-		const follow = (next: PointerEvent) => { pan = { x: next.clientX - from.x, y: next.clientY - from.y }; };
-		const stop = () => {
-			dragging = false;
-			target.removeEventListener('pointermove', follow);
-			target.removeEventListener('pointerup', stop);
-			target.removeEventListener('pointercancel', stop);
-		};
-		target.addEventListener('pointermove', follow);
-		target.addEventListener('pointerup', stop);
-		target.addEventListener('pointercancel', stop);
-	}
-
 	/** Esc belongs to the viewer itself (modalFocus). */
-	const KEYS: Record<string, () => void> = {
-		ArrowLeft: () => move(-1),
-		ArrowRight: () => move(1),
-		'+': () => zoomTo(zoom + 0.25),
-		'=': () => zoomTo(zoom + 0.25),
-		'-': () => zoomTo(zoom - 0.25),
-		'0': () => zoomTo(1)
-	};
+	const KEYS: Record<string, () => void> = { ArrowLeft: () => move(-1), ArrowRight: () => move(1) };
 	function onkeydown(event: KeyboardEvent): void {
 		// An open menu has the keyboard, and browser shortcuts stay the browser's.
 		if (!shown || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target as Element | null)?.closest?.('[role="menu"]')) return;
+		if (zoom.key(event)) return event.preventDefault();
 		const run = Object.prototype.hasOwnProperty.call(KEYS, event.key) ? KEYS[event.key] : null;
 		if (!run) return;
 		event.preventDefault();
@@ -181,18 +175,12 @@
 
 <svelte:window {onkeydown} />
 
-{#snippet tool(label: string, icon: 'minus' | 'plus' | 'share', run: () => void)}
-	<button type="button" class="w-ibtn" aria-label={label} title={label} onclick={run}><Icon name={icon} /></button>
-{/snippet}
-
-{#if shown}
+{#if shown && from}
 	<MediaViewer {name} {facts} onclose={onClose}>
 		{#snippet actions()}
-			{@render tool($_('messages.viewer.zoom_out'), 'minus', () => zoomTo(zoom - 0.25))}
-			<button type="button" class="w-btn w-btn--quiet zoom" aria-label={$_('messages.viewer.reset_zoom')} title={$_('messages.viewer.reset_zoom')} onclick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
+			<ZoomButtons {zoom} />
 			<span class="part" aria-hidden="true"></span>
-			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
+			{#if !local}<button type="button" class="w-ibtn" aria-label={$_('messages.viewer.forward_share')} title={$_('messages.viewer.forward_share')} onclick={() => void share()}><Icon name="share" /></button>{/if}
 			<!-- The app has no tab for something that exists only on this device. -->
 			{#if !(local && isTauriRuntime())}<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>{/if}
 			<Menu
@@ -209,19 +197,19 @@
 				<Icon name="more" />
 			</Menu>
 		{/snippet}
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keys + - 0 and the bar do the same) -->
-		<img
-			src={shownUrl(shown)}
-			alt={name}
-			draggable="false"
-			class:zoomed={zoom > 1}
-			class:dragging
-			style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})"
-			onload={(event) => { const image = event.currentTarget as HTMLImageElement; size = image.naturalWidth ? { width: image.naturalWidth, height: image.naturalHeight } : null; }}
-			onpointerdown={drag}
-			ondblclick={() => zoomTo(zoom > 1 ? 1 : 2)}
-			onwheel={(event) => { event.preventDefault(); zoomTo(zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)); }}
-		/>
+		<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Esc and the close button are the keyboard's way) -->
+		<div
+			class="stand"
+			use:zoom.frame
+			onpointerdown={(event) => (pressedBeside = beside(event) ? { x: event.clientX, y: event.clientY } : null)}
+			onclick={(event) => { if (beside(event) && !wandered(event)) onClose(); }}
+			ondragstart={(event) => event.preventDefault()}
+		>
+			{#key from}
+				<div class="picture" use:zoom.picture={from}><PhotoInSteps small={from.small} full={from.full} isCopy={from.isCopy} alt={name} bind:stage onhere={here} /></div>
+			{/key}
+		</div>
+		<PhotoProgress bind:stage />
 		{#if set.length > 1}
 			<button type="button" class="w-ibtn step step--back" aria-label={$_('messages.viewer.previous')} title={$_('messages.viewer.previous')} onclick={() => move(-1)}><Icon name="chevLeft" /></button>
 			<button type="button" class="w-ibtn step step--on" aria-label={$_('messages.viewer.next')} title={$_('messages.viewer.next')} onclick={() => move(1)}><Icon name="chevRight" /></button>
@@ -230,28 +218,25 @@
 {/if}
 
 <style>
-	img {
-		display: block;
-		max-width: 100%;
-		max-height: 100%;
+	/* What is close up reaches the edges of the ground around it. */
+	.stand {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		height: 100%;
+		min-width: 0;
 		min-height: 0;
-		object-fit: contain;
-		transition: transform var(--w-dur-1) var(--w-ease);
-		user-select: none;
+		container-type: size;
 	}
-	img.zoomed {
+	.stand:global([data-close-up]) {
 		cursor: grab;
-		touch-action: none;
 	}
-	img.dragging {
+	.stand:global([data-close-up]):active {
 		cursor: grabbing;
-		transition: none;
 	}
-	.zoom {
-		min-width: 56px;
-		padding-inline: 4px;
-		font: var(--w-t-mono);
-		font-variant-numeric: tabular-nums;
+	.picture {
+		-webkit-user-select: none;
+		user-select: none;
 	}
 	.part {
 		width: var(--w-bw);

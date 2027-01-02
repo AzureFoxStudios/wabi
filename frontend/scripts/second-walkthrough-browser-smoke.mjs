@@ -122,22 +122,17 @@ try {
 
 	// ---- The owner's Server home on a phone: the buttons are above the tabs, not under them ---------
 	const phone = await app.tab(await app.device(phoneSize), mara);
-	await runInPage(phone, async () => {
-		const { layoutStore } = await import('/src/lib/layoutStore.ts');
-		layoutStore.setActiveView('server');
-	}).catch(() => {});
+	await phone.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]').click();
+	await phone.locator('.sb-home').click();
 	const manage = phone.getByRole('button', { name: 'Manage server' });
-	if (await manage.isVisible().catch(() => false)) {
-		// The tabs that lay over the buttons come after Welcome.
-		await phone.getByRole('button', { name: 'Explore server' }).click();
-		await phone.locator('.hub-tabs').waitFor();
-		const free = await manage.evaluate((button) => {
-			const { left, right, top, bottom } = button.getBoundingClientRect();
-			return [top + 4, (top + bottom) / 2, bottom - 4].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)));
-		});
-		assert.ok(free, 'the whole button can be pressed');
-		await app.picture(phone, 'server-home-phone');
-	} else throw new Error('Server home was not shown on the phone');
+	await manage.waitFor();
+	await phone.locator('.hub-tabs').waitFor();
+	const free = await manage.evaluate((button) => {
+		const { left, right, top, bottom } = button.getBoundingClientRect();
+		return [top + 4, (top + bottom) / 2, bottom - 4].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)));
+	});
+	assert.ok(free, 'the whole button can be pressed');
+	await app.picture(phone, 'server-home-phone');
 
 	// ---- A new event on the phone: its last button is above the phone's bar ---------------------------
 	await phone.setViewportSize({ width: 390, height: 700 });

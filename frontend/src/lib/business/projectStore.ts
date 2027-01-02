@@ -1,17 +1,25 @@
 import { get } from 'svelte/store';
 import type { Project } from './types';
 import { projects, todos, sprints } from './state';
-import { generateId } from './utils';
+import { wholeProjects } from './mergePlanner';
+import { changeOne, generateId } from './utils';
 
 export function addProject(project: Omit<Project, 'id' | 'createdAt'>): Project {
 	const newProject: Project = { ...project, id: generateId(), createdAt: Date.now() };
-	projects.update(p => [...p, newProject]);
+	// The one it was put under can be gone by now, or be under this one.
+	projects.update(p => wholeProjects([...p, newProject]));
 	return newProject;
 }
 
-export function updateProject(id: string, updates: Partial<Project>): void {
-	projects.update(p => p.map(project => project.id === id ? { ...project, ...updates } : project));
+export function updateProject(id: string, updates: Partial<Project>, opened?: Project): void {
+	projects.update(p => wholeProjects(changeOne(p, id, updates, opened)));
 }
+/** One that another window removed is there again. */
+export function bringBackProject(project: Project): void {
+	projects.update(p => p.some(one => one.id === project.id) ? p : wholeProjects([...p, project]));
+}
+/** A task of a project that is gone by now belongs to none. */
+export const knownProject = (id: string | undefined): string | undefined => get(projects).some(project => project.id === id) ? id : undefined;
 
 export function deleteProject(id: string): void {
 	const allChildIds = getChildProjectIds(id);
@@ -22,13 +30,10 @@ export function deleteProject(id: string): void {
 }
 
 function getChildProjectIds(parentId: string): string[] {
-	const allProjects = get(projects);
-	const directChildren = allProjects.filter(p => p.parentId === parentId);
-	let allChildren = directChildren.map(p => p.id);
-	for (const child of directChildren) {
-		allChildren = [...allChildren, ...getChildProjectIds(child.id)];
-	}
-	return allChildren;
+	const found = new Set<string>([parentId]);
+	// A set grows while it is walked, and a circle from an older version ends here.
+	for (const id of found) for (const child of get(projects)) if (child.parentId === id) found.add(child.id);
+	return [...found].slice(1);
 }
 
 export function getSubProjects(parentId: string): Project[] {

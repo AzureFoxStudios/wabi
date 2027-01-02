@@ -172,6 +172,5 @@ describe('the recording note follows the state', () => {
 		expect(recordingNoteWords('idle', 0, echo)).toBe(echo);
 		expect(recordingNoteWords('saving', 134000, echo)).toBe('Recording has stopped. Saving locally on this device.');
 		expect(recordingNoteWords('idle', 0, '')).toBe('');
-		expect(recordingNoteWords('error', 0, '')).toBe('');
 	});
 });

@@ -213,7 +213,7 @@
 					<span class="w-tag">{@render icon('clock')}Kept 24 hours</span>
 				</div>
 				<div class="kit-row">
-					<span class="w-tag w-tag--mat" title="Office tools are an integration candidate, not a deployed feature">Preview</span>
+					<span class="w-tag w-tag--mat" title="Still a preview: something may change or go wrong">Preview</span>
 					<span class="w-tag w-tag--mat" title="Works, but may change">Experimental</span>
 					<span class="w-tag w-tag--mat" title="Turned on per device">Optional add-on</span>
 					<span class="kit-name">Amara Okafor <span class="w-role" title="Community admin">Admin</span></span>
@@ -543,7 +543,7 @@
 						<p class="kit-truth"><span class="kit-seal-glyph">{@render icon('lockOpen')}</span><span>Publishes to commonground.example. The server operator can read this document. No public link is created.</span></p>
 					</div>
 					<footer class="w-dialog__foot w-dialog__foot--rule">
-						<span class="w-dialog__foot-start w-tag w-tag--mat" title="Office tools are an integration candidate, not a deployed feature">Preview</span>
+						<span class="w-dialog__foot-start w-tag w-tag--mat" title="Still a preview: something may change or go wrong">Preview</span>
 						<button type="button" class="w-btn w-btn--quiet">Cancel</button>
 						<button type="button" class="w-btn w-btn--primary">Share</button>
 					</footer>

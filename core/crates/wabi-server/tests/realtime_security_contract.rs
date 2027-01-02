@@ -114,6 +114,8 @@ struct SocketClient {
     sid: String,
     socket_id: String,
     events: Vec<Value>,
+    /// Answers what the server asks an answer to, as a page does.
+    answers: bool,
 }
 
 /// How long [`SocketClient::event`] waits for one named event, across every
@@ -165,6 +167,10 @@ impl SocketClient {
     }
 
     async fn namespace(app: &Router, token: &str) -> (Self, String) {
+        Self::namespace_as(app, json!({"token": token})).await
+    }
+
+    async fn namespace_as(app: &Router, auth: Value) -> (Self, String) {
         let open = Self::transport(
             app,
             Method::GET,
@@ -178,12 +184,13 @@ impl SocketClient {
             sid: open["sid"].as_str().unwrap().into(),
             socket_id: String::new(),
             events: vec![],
+            answers: false,
         };
         Self::transport(
             app,
             Method::POST,
             &client.path(),
-            format!("40{}", json!({"token": token})),
+            format!("40{auth}"),
         )
         .await;
         let result = client.namespace_answer().await;
@@ -214,7 +221,11 @@ impl SocketClient {
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
-        let (mut client, result) = Self::namespace(app, token).await;
+        Self::connect_as(app, json!({"token": token})).await
+    }
+
+    async fn connect_as(app: &Router, auth: Value) -> Self {
+        let (mut client, result) = Self::namespace_as(app, auth).await;
         assert!(result.starts_with("40"), "{result}");
         client
             .emit("join", json!("client-supplied identity is ignored"))
@@ -231,6 +242,12 @@ impl SocketClient {
             format!("42{}", json!([name, payload])),
         )
         .await;
+    }
+
+    /// Emit and wait for the server's answer to it.
+    async fn asked(&mut self, name: &str, payload: Value) -> Value {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("427{}", json!([name, payload]))).await;
+        self.event("answer 7").await
     }
 
     async fn event(&mut self, name: &str) -> Value {
@@ -270,7 +287,14 @@ impl SocketClient {
                     Self::exchange(&self.app, Method::GET, &self.path(), String::new()).await;
                 for packet in result.split('\u{1e}') {
                     if let Some(event) = packet.strip_prefix("42") {
+                        let (asked, event) = event.split_at(event.find('[').unwrap());
                         self.events.push(serde_json::from_str(event).unwrap());
+                        if self.answers && !asked.is_empty() {
+                            Self::transport(&self.app, Method::POST, &self.path(), format!("43{asked}[true]")).await;
+                        }
+                    } else if let Some(answer) = packet.strip_prefix("437") {
+                        let answer: Value = serde_json::from_str(answer).unwrap();
+                        self.events.push(json!(["answer 7", answer[0]]));
                     } else if packet == "2" {
                         Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
                     }
@@ -3169,6 +3193,7 @@ async fn staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation() {
 
 #[tokio::test]
 async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, guest) = accounts(&state).await;
@@ -3291,8 +3316,416 @@ async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
     assert!(!laptop.events.iter().any(|event| event[0] == "call-cancelled"), "the other device stopped ringing");
 }
 
+/// Whoever comes into a room where somebody records is told at once, and hears when it ends. A
+/// recording that nobody could be told about is refused, and staff who take the recorder out of the
+/// room take the notice away with them.
+#[tokio::test]
+async fn whoever_comes_in_is_told_who_records() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let mut late = Vec::new();
+    for name in ["comes later", "listens later"] {
+        late.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let room = state.wdb.create_channel("recorded room", ChannelKind::Voice, owner, false).await.unwrap();
+    let group = state.wdb.create_channel("recorded group", ChannelKind::GroupDm, owner, false).await.unwrap();
+    for uid in [member, late[0], late[1]] {
+        for place in [&room, &group] { state.wdb.add_channel_member(place, uid, MemberRole::Member).await.unwrap(); }
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut speaker = SocketClient::connect(&app, &jwt(&state, &claims(late[0], false))).await;
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(late[1], false))).await;
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let recorder_stable = format!("user-{member}");
+    const CHANGED: &str = "call-recording-presence-changed";
+
+    // Not in any call: there is nobody to tell, so nothing is announced.
+    for scope in ["channel", "direct"] {
+        recorder.emit("call-recording-set-active", json!({"active": true, "scope": scope})).await;
+        recorder.barrier().await;
+        assert!(!recorder.events.iter().any(|event| event[0] == CHANGED), "{scope}: announced outside a call");
+    }
+
+    recorder.emit("voice-channel-join", json!({"channelId": room})).await;
+    recorder.event("voice-channel-admitted").await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(recorder.event(CHANGED).await["active"], true);
+    for (client, how) in [(&mut speaker, "voice-channel-join"), (&mut listener, "voice-channel-subscribe")] {
+        client.emit(how, json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+        let told = client.event(CHANGED).await;
+        assert_eq!((told["active"].clone(), told["channelIds"].clone()), (json!(true), json!([room])), "{how}: {told}");
+        assert_eq!(told["recorder"]["userId"], recorder_stable.as_str());
+    }
+    staff.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": recorder_stable})).await;
+    for client in [&mut speaker, &mut listener] {
+        let ended = client.event(CHANGED).await;
+        assert_eq!((ended["active"].clone(), ended["channelIds"].clone()), (json!(false), json!([room])), "{ended}");
+    }
+
+    // The same in a group call.
+    recorder.emit("call-initiate", json!({"channelId": group, "requestId": "recorded"})).await;
+    recorder.event("group-call-started").await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "group", "channelId": group})).await;
+    speaker.event("call-incoming").await;
+    speaker.barrier().await;
+    assert!(!speaker.events.iter().any(|event| event[0] == CHANGED), "told before coming in");
+    speaker.emit("call-answer", json!({"callerId": recorder_stable, "channelId": group, "requestId": "in"})).await;
+    speaker.event("group-call-admitted").await;
+    let told = speaker.event(CHANGED).await;
+    assert_eq!((told["active"].clone(), told["scope"].clone(), told["channelIds"].clone()), (json!(true), json!("group"), json!([group])), "{told}");
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    assert_eq!(speaker.event(CHANGED).await["active"], false);
+}
+
+/// Two rooms are recorded: the people in one learn nothing about the other. One of two devices of the
+/// same person stops: the sign stays. Leaving a room takes the sign there down, also without a Stop.
+#[tokio::test]
+async fn a_recording_sign_is_per_room_and_stays_for_a_second_device() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let other = state.wdb.create_user("in the other room", None, "registered-test-hash").await.unwrap();
+    let mut rooms = Vec::new();
+    for name in ["first room", "second room"] {
+        let room = state.wdb.create_channel(name, ChannelKind::Voice, owner, false).await.unwrap();
+        for uid in [member, other] { state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap(); }
+        rooms.push(room);
+    }
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    let mut computer = SocketClient::connect(&app, &token).await;
+    let mut phone = SocketClient::connect(&app, &token).await;
+    let mut first = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut second = SocketClient::connect(&app, &jwt(&state, &claims(other, false))).await;
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    for (client, joins) in [
+        (&mut first, vec![("voice-channel-join", 0)]), (&mut second, vec![("voice-channel-join", 1)]), (&mut phone, vec![("voice-channel-subscribe", 0)]),
+        (&mut computer, vec![("voice-channel-join", 0), ("voice-channel-subscribe", 1)]),
+    ] {
+        for (how, room) in joins {
+            client.emit(how, json!({"channelId": rooms[room]})).await;
+            client.event("voice-channel-admitted").await;
+        }
+    }
+    computer.emit("call-recording-set-active", record("computer", true)).await;
+    for (client, room) in [(&mut first, 0), (&mut second, 1)] {
+        let told = client.event(CHANGED).await;
+        assert_eq!((&told["active"], &told["channelIds"]), (&json!(true), &json!([rooms[room]])), "{told}");
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "told about the other room");
+    }
+
+    // An earlier recording is over, and the word of it comes late.
+    computer.emit("call-recording-set-active", record("the one before", false)).await;
+    computer.barrier().await;
+    for client in [&mut first, &mut second] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "the sign of the new recording stays");
+    }
+
+    phone.emit("call-recording-set-active", record("phone", true)).await;
+    assert_eq!(first.event(CHANGED).await["active"], true);
+    computer.emit("call-recording-set-active", record("computer", false)).await;
+    assert_eq!(second.event(CHANGED).await["active"], false, "nobody records the second room any more");
+    computer.barrier().await;
+    first.barrier().await;
+    assert!(!first.events.iter().any(|event| event[0] == CHANGED), "the phone still records");
+
+    phone.emit("voice-channel-unsubscribe", json!({"channelId": rooms[0]})).await;
+    let ended = first.event(CHANGED).await;
+    assert_eq!((&ended["active"], &ended["channelIds"]), (&json!(false), &json!([rooms[0]])), "{ended}");
+}
+
+/// One person has a direct call on each of two devices. Only the one that is recorded is told, also on
+/// a device that connects while it runs.
+#[tokio::test]
+async fn a_direct_recording_is_told_to_the_person_in_that_call() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    accounts(&state).await;
+    // Who is in a direct call is remembered once per process, by account number, and the other tests here
+    // use the low ones.
+    let mut people = Vec::new();
+    for n in 0..60 { people.push(state.wdb.create_user(&format!("person {n}"), None, "registered-test-hash").await.unwrap()); }
+    let [member, owner, other] = people[57..] else { unreachable!() };
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    let mut computer = SocketClient::connect(&app, &token).await;
+    let mut phone = SocketClient::connect(&app, &token).await;
+    let recorded_token = jwt(&state, &claims(owner, false));
+    let mut recorded = SocketClient::connect(&app, &recorded_token).await;
+    let mut elsewhere = SocketClient::connect(&app, &jwt(&state, &claims(other, false))).await;
+    const CHANGED: &str = "call-recording-presence-changed";
+    for (device, peer, uid) in [(&mut computer, &mut recorded, owner), (&mut phone, &mut elsewhere, other)] {
+        device.emit("call-initiate", json!({"targetUserId": format!("user-{uid}"), "requestId": format!("to-{uid}")})).await;
+        device.event("call-ringing").await;
+        peer.event("call-incoming").await;
+        peer.emit("call-answer", json!({"callerId": format!("user-{member}")})).await;
+        device.event("call-accepted").await;
+    }
+    computer.emit("call-recording-set-active", json!({"active": true, "scope": "direct", "recordingId": "one", "peerId": format!("user-{owner}")})).await;
+    assert_eq!(recorded.event(CHANGED).await["active"], true);
+    let mut second_device = SocketClient::connect(&app, &recorded_token).await;
+    assert_eq!(second_device.event(CHANGED).await["active"], true, "a device that connects meanwhile");
+    computer.emit("call-recording-set-active", json!({"active": false, "recordingId": "one"})).await;
+    for told in [&mut recorded, &mut second_device] { assert_eq!(told.event(CHANGED).await["active"], false); }
+    // That call is over, the other one goes on: nobody else is told in its place.
+    recorded.emit("call-end", json!({"participants": [format!("user-{member}")]})).await;
+    computer.event("call-ended").await;
+    computer.emit("call-recording-set-active", json!({"active": true, "scope": "direct", "recordingId": "two", "peerId": format!("user-{owner}")})).await;
+    computer.barrier().await;
+    elsewhere.barrier().await;
+    assert!(!elsewhere.events.iter().any(|event| event[0] == CHANGED), "told of a call they are not in");
+}
+
+/// Starts the same recording again and again until the server says no, because the line of somebody in
+/// the call is full.
+async fn start_until_no(recorder: &mut SocketClient, record: Value) {
+    for _ in 0..200 {
+        let answer = recorder.asked("call-recording-set-active", record.clone()).await;
+        if answer["ok"] != true { return assert_eq!(answer["error"], "not everybody could be told", "{answer}"); }
+        recorder.events.clear();
+    }
+    panic!("it always said yes");
+}
+
+/// A page that can say so is asked whether the sign is up, and the one who records gets no yes before.
+#[tokio::test]
+async fn a_recording_begins_when_the_others_see_the_sign() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("room far away", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let showing = json!({"token": jwt(&state, &claims(owner, false)), "showsRecording": true});
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut other = SocketClient::connect_as(&app, showing.clone()).await;
+    // It never answers, but isn't in the call.
+    let _asleep = SocketClient::connect_as(&app, showing).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    let answer = recorder.asked("call-recording-set-active", record("one", true)).await;
+    assert_eq!((&answer["ok"], &answer["error"]), (&json!(false), &json!("not everybody could be told")), "{answer}");
+    recorder.asked("call-recording-set-active", record("one", false)).await;
+    for active in [true, false] { assert_eq!(other.event(CHANGED).await["active"], active); }
+
+    other.answers = true;
+    let (answer, sign) = tokio::join!(recorder.asked("call-recording-set-active", record("two", true)), other.event(CHANGED));
+    assert_eq!((&answer["ok"], &answer["rooms"], &sign["active"]), (&json!(true), &json!([room]), &json!(true)), "{answer}");
+
+    // It is up: announcing the same recording again waits for nobody.
+    other.answers = false;
+    assert_eq!(recorder.asked("call-recording-set-active", record("two", true)).await["ok"], true);
+    // After a stop it is down, and the next one asks again.
+    recorder.asked("call-recording-set-active", record("two", false)).await;
+    assert_eq!(recorder.asked("call-recording-set-active", record("three", true)).await["ok"], false);
+
+    // Whoever leaves meanwhile isn't waited for.
+    recorder.asked("call-recording-set-active", record("three", false)).await;
+    other.barrier().await;
+    other.events.clear();
+    let (answer, ()) = tokio::join!(recorder.asked("call-recording-set-active", record("four", true)), async {
+        other.event(CHANGED).await;
+        SocketClient::transport(&other.app, Method::POST, &other.path(), "41".into()).await;
+    });
+    assert_eq!(answer["ok"], true, "{answer}");
+
+    // Back in the room they hear who records there now, and after a stop that nobody does.
+    for recorders in [json!([format!("user-{member}")]), json!([])] {
+        let mut back = SocketClient::connect_as(&app, json!({"token": jwt(&state, &claims(owner, false))})).await;
+        back.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(back.event("call-recording-recorders").await, json!({"channelId": room, "recorders": recorders}));
+        SocketClient::transport(&back.app, Method::POST, &back.path(), "41".into()).await;
+        recorder.asked("call-recording-set-active", record("four", false)).await;
+    }
+}
+
+/// In a direct call only the device in the call has to show the sign, whoever of the two records.
+#[tokio::test]
+async fn a_direct_recording_waits_for_no_other_device() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    accounts(&state).await;
+    // Account numbers no other test here uses for a direct call.
+    let mut people = Vec::new();
+    for n in 0..68 { people.push(state.wdb.create_user(&format!("person {n}"), None, "registered-test-hash").await.unwrap()); }
+    let app = app(&state);
+    let showing = |uid: u64| json!({"token": jwt(&state, &claims(uid, false)), "showsRecording": true});
+    for (caller, called, caller_records) in [(people[64], people[65], false), (people[66], people[67], true)] {
+        let mut calls = SocketClient::connect_as(&app, showing(caller)).await;
+        let mut takes = SocketClient::connect_as(&app, showing(called)).await;
+        let _asleep = (SocketClient::connect_as(&app, showing(caller)).await, SocketClient::connect_as(&app, showing(called)).await);
+        calls.emit("call-initiate", json!({"targetUserId": format!("user-{called}"), "requestId": "one"})).await;
+        calls.event("call-ringing").await;
+        takes.event("call-incoming").await;
+        takes.emit("call-answer", json!({"callerId": format!("user-{caller}")})).await;
+        calls.event("call-accepted").await;
+        let (recorder, other, peer) = if caller_records { (&mut calls, &mut takes, called) } else { (&mut takes, &mut calls, caller) };
+        let record = |id: &str| json!({"active": true, "scope": "direct", "recordingId": format!("{id}-by-{peer}"), "peerId": format!("user-{peer}")});
+        assert_eq!(recorder.asked("call-recording-set-active", record("one")).await["ok"], false, "the device in the call has not said it");
+        // Fetched, and still not answered.
+        other.barrier().await;
+        other.events.clear();
+        other.answers = true;
+        let (answer, _) = tokio::join!(recorder.asked("call-recording-set-active", record("two")), other.event_within("call-recording-presence-changed", Duration::from_secs(3)));
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+}
+
+/// The same in a direct call, whoever of the two records.
+#[tokio::test]
+async fn a_direct_recording_waits_for_the_other_one_in_the_call() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    accounts(&state).await;
+    // Account numbers no other test here uses for a direct call.
+    let mut people = Vec::new();
+    for n in 0..64 { people.push(state.wdb.create_user(&format!("person {n}"), None, "registered-test-hash").await.unwrap()); }
+    let app = app(&state);
+    for (caller, called, caller_records) in [(people[60], people[61], false), (people[62], people[63], true)] {
+        let mut calls = SocketClient::connect(&app, &jwt(&state, &claims(caller, false))).await;
+        let mut takes = SocketClient::connect(&app, &jwt(&state, &claims(called, false))).await;
+        calls.emit("call-initiate", json!({"targetUserId": format!("user-{called}"), "requestId": "one"})).await;
+        calls.event("call-ringing").await;
+        takes.event("call-incoming").await;
+        takes.emit("call-answer", json!({"callerId": format!("user-{caller}")})).await;
+        calls.event("call-accepted").await;
+        let (recorder, peer) = if caller_records { (&mut calls, called) } else { (&mut takes, caller) };
+        start_until_no(recorder, json!({"active": true, "scope": "direct", "recordingId": format!("by-{peer}"), "peerId": format!("user-{peer}")})).await;
+    }
+}
+
+/// Somebody in the call has a line that takes nothing more: nothing is recorded before they are told.
+/// Afterwards they are told how things are by then. And a stop that came first keeps its start out.
+#[tokio::test]
+async fn a_recording_waits_for_somebody_who_cannot_be_told() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("slow room", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let other_token = jwt(&state, &claims(owner, false));
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut other = SocketClient::connect(&app, &other_token).await;
+    // A second device of the other person, which is not in the call and never fetches anything.
+    let _asleep = SocketClient::connect(&app, &other_token).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    // Nobody fetches for `other` meanwhile, so its line fills up.
+    start_until_no(&mut recorder, record("one", true)).await;
+    assert_eq!(recorder.asked("call-recording-set-active", record("one", false)).await["ok"], true);
+    // Many old ones were waiting. The last word is that nobody records.
+    async fn last_word(client: &mut SocketClient, active: bool) {
+        for _ in 0..20 {
+            client.barrier().await;
+            if client.events.iter().rev().find(|event| event[0] == CHANGED).is_some_and(|event| event[1]["active"] == active) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the last word is not {active}: {:?}", client.events.last());
+    }
+    last_word(&mut other, false).await;
+
+    assert_eq!(recorder.asked("call-recording-set-active", record("one", true)).await["error"], "this recording is over");
+    // The line is free again. The device that sleeps still can't be told, and holds nothing up.
+    let answer = recorder.asked("call-recording-set-active", record("two", true)).await;
+    assert_eq!((&answer["ok"], &answer["rooms"]), (&json!(true), &json!([room])), "{answer}");
+    last_word(&mut other, true).await;
+}
+
+/// Which recordings run is remembered once per process, and every test server calls its first room
+/// `ch_a`: without this, one of these tests hears of another's, also of one that is over.
+async fn no_other_recordings() -> tokio::sync::MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let alone = ONE_AT_A_TIME.lock().await;
+    wabi_server::socketio::recording_presence_forget_all();
+    alone
+}
+
+/// The recorder's connection breaks: the sign stays for the others, and for whoever comes in
+/// meanwhile, until the recorder stops over a new connection or stays away too long.
+#[tokio::test]
+async fn the_recording_sign_outlives_a_short_drop() {
+    let _alone = no_other_recordings().await;
+    const LASTS: Duration = Duration::from_secs(6);
+    wabi_server::socketio::RECORDING_SIGN_OUTLIVES_CONNECTION_MS.store(LASTS.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let late = state.wdb.create_user("late", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, late] { state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap(); }
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    const CHANGED: &str = "call-recording-presence-changed";
+    let recording = json!({"active": true, "scope": "channel", "recordingId": "one"});
+    let join = json!({"channelId": room});
+
+    let mut recorder = SocketClient::connect(&app, &token).await;
+    let mut other = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", join.clone()).await;
+        client.event("voice-channel-admitted").await;
+    }
+    recorder.emit("call-recording-set-active", recording.clone()).await;
+    assert_eq!(other.event(CHANGED).await["active"], true);
+    SocketClient::transport(&recorder.app, Method::POST, &recorder.path(), "41".into()).await;
+    other.event("voice-channel-user-left").await;
+    let mut newcomer = SocketClient::connect(&app, &jwt(&state, &claims(late, false))).await;
+    newcomer.emit("voice-channel-join", join.clone()).await;
+    assert_eq!(newcomer.event(CHANGED).await["active"], true, "told while the recorder is away");
+
+    // Back over a new connection: first not in the room yet, then in it.
+    let mut back = SocketClient::connect(&app, &token).await;
+    back.emit("call-recording-set-active", recording.clone()).await;
+    back.barrier().await;
+    for client in [&mut other, &mut newcomer] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED && event[1]["active"] == false), "the sign went off");
+    }
+    back.emit("voice-channel-join", join.clone()).await;
+    back.event("voice-channel-admitted").await;
+    back.emit("call-recording-set-active", recording).await;
+    for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], true); }
+    // The old connection's time runs out: nothing happens to the recording that goes on.
+    tokio::time::sleep(LASTS + Duration::from_millis(500)).await;
+    for client in [&mut other, &mut newcomer] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "the sign went off");
+    }
+
+    // Away for good: it ends by itself, for everybody who was told.
+    SocketClient::transport(&back.app, Method::POST, &back.path(), "41".into()).await;
+    other.event("voice-channel-user-left").await;
+    for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], false); }
+}
+
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3347,6 +3780,7 @@ async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() 
 
 #[tokio::test]
 async fn recording_reannouncement_keeps_the_audience_told_earlier() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -5911,6 +6345,7 @@ async fn assert_voice_slot_gone(
 
 #[tokio::test]
 async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;
@@ -5926,6 +6361,7 @@ async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording()
 
 #[tokio::test]
 async fn raised_gate_drops_voice_roster_slot() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;
@@ -5942,6 +6378,7 @@ async fn raised_gate_drops_voice_roster_slot() {
 
 #[tokio::test]
 async fn channel_ban_withdraws_a_recording_announced_before_it() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;

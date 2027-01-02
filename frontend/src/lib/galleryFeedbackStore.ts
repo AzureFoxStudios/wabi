@@ -64,6 +64,8 @@ export interface GalleryFeedbackSession {
 	feedbackListed: Writable<boolean>;
 	onRetired: (listener: () => void) => () => void;
 	load: (channelId: string, workId: string) => Promise<void>;
+	/** Read the list on screen again, without a word about it. False: something else is on its way, so it is still due. */
+	look: (channelId: string, workId: string) => Promise<boolean>;
 	add: (
 		channelId: string,
 		workId: string,
@@ -177,15 +179,21 @@ export function createGalleryFeedbackSession(
 	let loadedKey: string | null = null;
 	/** Deleted here. A list that was read before that and arrives after it must not bring them back. */
 	const deleted = new Set<string>();
+	/** Stood in a list once. One of these that is not there any more was deleted, here or on another device. */
+	const seen = new Set<string>();
 
-	/** The comments as the server just listed them. An older list that is still on its way counts no more. */
-	function show(key: string, rows: GalleryFeedback[]): void {
+	/**
+	 * The comments as the server just listed them. An older list that is still on its way counts no more.
+	 * `quiet`: nobody asked for it, so what is said about an unsent or undeleted comment stays.
+	 */
+	function show(key: string, rows: GalleryFeedback[], quiet = false): void {
 		seq += 1;
 		listings += 1;
+		for (const row of rows) seen.add(row.feedbackId);
 		loadedKey = key;
 		feedbackListed.set(true);
 		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
-		feedbackError.set(null);
+		if (!quiet || get(feedbackError) === 'load') feedbackError.set(null);
 		feedbackLoading.set(false);
 	}
 
@@ -230,6 +238,7 @@ export function createGalleryFeedbackSession(
 		currentKey = null;
 		loadedKey = null;
 		deleted.clear();
+		seen.clear();
 		feedbackListed.set(false);
 		feedbackItems.set([]);
 		feedbackError.set(reason);
@@ -334,6 +343,26 @@ export function createGalleryFeedbackSession(
 		}
 	}
 
+	/** What others wrote or deleted meanwhile. When it does not work, the list stays as it is until the next look. */
+	async function look(channelId: string, workId: string): Promise<boolean> {
+		if (disposed || !channelId || !workId) return true;
+		const scope = capture(channelId, workId);
+		const key = scopeKey(scope);
+		// Another work, another account: its own load reads the list.
+		if (!scope.token || currentKey !== key) return true;
+		if (get(feedbackLoading)) return false;
+		const my = seq;
+		try {
+			const res = await requestFeedback(scope);
+			const rows = res.ok ? readFeedbackList(await res.json().catch(() => null)) : null;
+			if (disposed || currentKey !== key || !sessionAlive(scope)) return true;
+			// Another list came or was asked for in the meantime, and nobody knows which of them is newer.
+			if (my !== seq) return false;
+			if (rows) show(key, rows, true);
+		} catch { /* the next look tries again */ }
+		return true;
+	}
+
 	async function add(
 		channelId: string,
 		workId: string,
@@ -355,6 +384,7 @@ export function createGalleryFeedbackSession(
 		// The same words can stand there already, from an earlier time.
 		const known = loadedKey === key ? new Set(get(feedbackItems).map((row) => row.feedbackId)) : null;
 		let answered = false;
+		const listed = listings;
 		try {
 			const res = await requestFeedback(scope, {
 				method: 'POST',
@@ -374,8 +404,14 @@ export function createGalleryFeedbackSession(
 			// user navigated on, the new view's own load owns the list.
 			const rows = readFeedbackList(data);
 			if (currentKey === key) {
-				if (rows) show(key, rows);
-				else await load(channelId, workId);
+				if (rows && listings === listed) show(key, rows);
+				else if (rows) {
+					// A list that was read meanwhile can be newer than this one, and know what others said since.
+					const mine = rows.find((row) => row.feedbackId === id && !seen.has(row.feedbackId));
+					if (mine) feedbackItems.update((items) => [...items, mine]);
+					feedbackError.set(null);
+					void look(channelId, workId);
+				} else await load(channelId, workId);
 			}
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
@@ -452,6 +488,7 @@ export function createGalleryFeedbackSession(
 			return () => { retirementListeners.delete(listener); };
 		},
 		load,
+		look,
 		add,
 		remove,
 		dispose

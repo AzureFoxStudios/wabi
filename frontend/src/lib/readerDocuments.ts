@@ -105,6 +105,8 @@ let broadcastChannel: BroadcastChannel | null = null;
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const persistChains = new Map<string, Promise<void>>();
 const discardingDocuments = new Set<string>();
+/** What a save that was under way while its document is being discarded has stored it as. */
+const storedMeanwhile = new Map<string, number>();
 
 /** Monotonic per-tab timestamps make newest-write checks deterministic inside one millisecond. */
 function now(): number {
@@ -161,6 +163,32 @@ function runtimeKey(scopeId: string, documentId: string): string {
 function recoveryStorageKey(scopeId: string, documentId: string): string {
 	return `${RECOVERY_PREFIX}${encodeURIComponent(scopeId)}:${documentId}:${writerId}`;
 }
+
+/**
+ * Every page load writes its recovery copies under a name of its own. When a page closed between writing
+ * one and removing it, no later page took it away, and a document that was discarded came back with it.
+ */
+function removeRecoveryCopies(scopeId: string, documentId: string, done: (copy: ReaderLocalDocument) => boolean): void {
+	safeLocalRemove(recoveryStorageKey(scopeId, documentId));
+	if (!browser) return;
+	const prefix = `${RECOVERY_PREFIX}${encodeURIComponent(scopeId)}:${documentId}:`;
+	try {
+		for (const key of Object.keys(localStorage)) {
+			if (!key.startsWith(prefix)) continue;
+			try { if (done(normalizeDocument(JSON.parse(localStorage.getItem(key) ?? '')))) safeLocalRemove(key); } catch { /* A damaged copy can still be exported. */ }
+		}
+	} catch { /* Storage closed: nothing of it can come back either. */ }
+}
+/** Every word of the one is in the other too. */
+const sameWords = (a: ReaderLocalDocument, b: ReaderLocalDocument): boolean => a.title === b.title && a.content === b.content
+	&& JSON.stringify([a.comments, a.suggestions]) === JSON.stringify([b.comments, b.suggestions]);
+/** The copy of an earlier page that this one went on with. What is written here now came out of it. */
+const wentOnWith = new Map<string, ReaderLocalDocument>();
+const isOwnCopy = (copy: ReaderLocalDocument, record: ReaderLocalDocument): boolean => {
+	const earlier = wentOnWith.get(runtimeKey(record.scopeId, record.documentId));
+	return sameWords(copy, record) || (!!earlier && sameWords(copy, earlier));
+};
+const sameWork = (a: ReaderLocalDocument, b: ReaderLocalDocument): boolean => a.updatedAt === b.updatedAt && a.title === b.title && a.content === b.content;
 
 function toStored(record: ReaderLocalDocument): StoredReaderDocument {
 	return { ...record, storageId: storageId(record.scopeId, record.documentId) };
@@ -549,8 +577,14 @@ async function hydrateScope(scopeId: string): Promise<void> {
 		const conflictedIds = new Set<string>();
 		for (const pending of recovery) {
 			const durable = committed[pending.documentId];
+			if (durable && !runtimeIds.has(pending.documentId) && sameWork(pending, durable)) {
+				// That one was saved after all.
+				removeRecoveryCopies(scopeId, pending.documentId, (copy) => sameWork(copy, durable));
+				continue;
+			}
 			if (runtimeIds.has(pending.documentId) || !durable || pending.updatedAt >= durable.updatedAt) {
 				merged[pending.documentId] = pending;
+				if (!runtimeIds.has(pending.documentId)) wentOnWith.set(runtimeKey(scopeId, pending.documentId), pending);
 				recoveredIds.add(pending.documentId);
 				if (durable && pending.storageRevision !== durable.storageRevision) conflictedIds.add(pending.documentId);
 			}
@@ -660,7 +694,10 @@ async function persistSnapshot(record: ReaderLocalDocument): Promise<void> {
 	if (live && live.updatedAt <= record.updatedAt) setSaveState(record.documentId, 'saving', record.scopeId);
 
 	const result = await idbCompareAndPut(candidate);
-	if (discardingDocuments.has(key)) return;
+	if (discardingDocuments.has(key)) {
+		if (result.status === 'saved') storedMeanwhile.set(key, result.record.storageRevision);
+		return;
+	}
 
 	if (result.status === 'conflict') {
 		setSaveState(record.documentId, 'error', record.scopeId);
@@ -700,7 +737,7 @@ async function persistSnapshot(record: ReaderLocalDocument): Promise<void> {
 		if (!shouldFinalizeReaderDocumentSave(latest, record)) return documents;
 		return { ...documents, [saved.documentId]: saved };
 	});
-	safeLocalRemove(recoveryStorageKey(saved.scopeId, saved.documentId));
+	removeRecoveryCopies(saved.scopeId, saved.documentId, (copy) => isOwnCopy(copy, saved));
 	setConflict(saved.documentId, null);
 	setSaveState(saved.documentId, 'saved');
 }
@@ -945,11 +982,14 @@ export async function discardReaderDocument(documentId: string): Promise<void> {
 	try {
 		const inFlight = persistChains.get(key);
 		if (inFlight) await inFlight.catch(() => {});
-		const durableDeleted = await idbCompareAndDelete(record);
+		const durableDeleted = await idbCompareAndDelete({ ...record, storageRevision: storedMeanwhile.get(key) ?? get(readerDocuments)[documentId]?.storageRevision ?? record.storageRevision });
 		if (!durableDeleted) {
 			setSaveState(documentId, 'error', record.scopeId);
 			throw new Error('The document could not be discarded. Its draft and recovery copy were kept.');
 		}
+		// Before anything can end this early: a copy of these words that stays would bring the document back.
+		removeRecoveryCopies(record.scopeId, documentId, (copy) => isOwnCopy(copy, record));
+		// One with other words can be what another window never got to save. Nobody discarded that: it opens as a draft again.
 		if (record.scopeId !== activeScopeId) return;
 		readerDocuments.update((current) => {
 			const next = { ...current };
@@ -962,10 +1002,11 @@ export async function discardReaderDocument(documentId: string): Promise<void> {
 			return next;
 		});
 		setConflict(documentId, null, record.scopeId);
-		safeLocalRemove(recoveryStorageKey(record.scopeId, documentId));
 		if (durableDeleted) broadcastDeleted(record.scopeId, documentId);
 	} finally {
 		discardingDocuments.delete(key);
+		storedMeanwhile.delete(key);
+		wentOnWith.delete(key);
 		persistChains.delete(key);
 	}
 }

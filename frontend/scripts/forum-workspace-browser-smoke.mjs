@@ -130,15 +130,60 @@ try {
     await openReply(page);
     assert.equal(await page.locator('.forum-composer-textarea').inputValue(), '');
     assert.equal(uploads, 1, 'retry reuses the successful attachment upload');
+    // A picture the server doesn't take: its reason is what the person reads. Only when it's about the picture does it help to take it off.
+    await page.locator('.forum-composer-textarea').fill('Words with a picture');
+    await page.locator('.forum-composer input[type=file]').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: Buffer.from('not the same picture') });
+    let refusal = { error: 'You are muted in this channel', code: 'muted' };
+    await page.route('**/api/upload/resumable/init', route => route.request().method() === 'POST'
+        ? route.fulfill({ status: 403, contentType: 'application/json',
+            headers: { 'Access-Control-Allow-Origin': route.request().headers().origin ?? '*', 'Access-Control-Allow-Credentials': 'true' },
+            body: JSON.stringify(refusal) }) : route.continue());
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    const pictureAlert = page.locator('.forum-composer').getByRole('alert');
+    await pictureAlert.filter({ hasText: 'The picture wasn’t taken: You are muted in this channel. Your words are still here.' }).waitFor();
+    assert.ok(!(await pictureAlert.innerText()).includes('Take the picture off'), 'a muted person can’t post the words either');
+    refusal = { error: 'Too many uploads', code: 'too_many_uploads' };
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    await pictureAlert.filter({ hasText: 'Your words are still here. Take the picture off to post them.' }).waitFor();
+    assert.equal(await page.locator('.forum-composer-textarea').inputValue(), 'Words with a picture');
+    await page.screenshot({ path: `${scratch}/forum-picture-refused.png` });
+    await page.unroute('**/api/upload/resumable/init');
+    await page.getByRole('button', { name: 'Remove image other.png', exact: true }).click();
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    await page.locator('.forum-replies').getByText('Words with a picture', { exact: true }).waitFor();
+    await openReply(page);
     await page.screenshot({ path: `${scratch}/forum-saved-reply.png` });
     const reading = await page.locator('.forum-reading-pane').boundingBox();
     assert.ok(reading.width >= 700, 'discussion uses available center-stage width');
     await page.locator('.forum-composer-textarea').fill('Keep this navigation draft');
+    // Going back to the list asks nothing and keeps it, a reload too. Only Cancel throws it away, and asks.
     await page.locator('.forum-back').click();
+    await page.locator('.forum-post-row').filter({ hasText: 'Pilot discussion' }).getByText('Draft', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('alertdialog').or(page.getByRole('dialog')).count(), 0);
+    await page.getByRole('button', { name: 'New thread', exact: true }).click();
+    await title.fill('Half a thread');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByText('forum_journey', { exact: true }).first().click();
+    await page.locator('.unfinished').getByText('Not sent yet: Half a thread').waitFor();
+    await page.screenshot({ path: `${scratch}/forum-unfinished.png` });
+    await page.locator('.unfinished').getByRole('button', { name: 'Go on writing' }).click();
+    assert.equal(await title.inputValue(), 'Half a thread');
+    await page.locator('.forum-back').click();
+    await page.locator('.unfinished').getByRole('button', { name: 'Discard' }).click();
+    await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Discard' }).click();
+    await page.locator('.unfinished').waitFor({ state: 'detached' });
+    await openThread(page);
+    const kept = page.locator('.forum-composer-textarea');
+    await kept.waitFor();
+    assert.equal(await kept.inputValue(), 'Keep this navigation draft');
+    const cancel = (forum) => forum.locator('.forum-composer').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cancel(page);
     await answerDiscard(false);
-    assert.equal(await page.locator('.forum-composer-textarea').inputValue(), 'Keep this navigation draft');
-    await page.locator('.forum-back').click();
+    assert.equal(await kept.inputValue(), 'Keep this navigation draft');
+    await cancel(page);
     await answerDiscard(true);
+    await page.locator('.forum-back').click();
+    assert.equal(await page.locator('.forum-post-row').getByText('Draft', { exact: true }).count(), 0);
     await openThread(page);
     await page.getByText('Preserve this failed reply', { exact: true }).waitFor();
     await openReply(page);
@@ -172,10 +217,10 @@ try {
     assert.equal(await panelForum.locator('.forum-composer-textarea').inputValue(), 'Independent panel reply', 'closed panel restores its own draft');
     assert.equal(await centerForum.locator('.forum-composer-textarea').inputValue(), 'Center discussion draft');
 
-    await panelForum.locator('.forum-back').click();
+    await cancel(panelForum);
     await answerDiscard(false);
     assert.equal(await panelForum.locator('.forum-composer-textarea').inputValue(), 'Independent panel reply');
-    await panelForum.locator('.forum-back').click();
+    await cancel(panelForum);
     await answerDiscard(true);
     assert.equal(await centerForum.locator('.forum-composer-textarea').inputValue(), 'Center discussion draft');
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });

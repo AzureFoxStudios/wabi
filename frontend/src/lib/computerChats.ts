@@ -1,0 +1,83 @@
+/**
+ * The T3 Code chats of the signed-in person's own computer, to read. The computer brings them
+ * through Wabi's server, which keeps them in memory only: names while the list is open, a text
+ * while its chat is open (`/api/my-computer`). Texts are somebody's words from outside, so they are
+ * shown as plain text and never as markup.
+ */
+import { limitWindow, type AiLimitWindow } from './aiLimits';
+
+export type ChatDoing = 'asks' | 'working' | 'background' | 'failed' | 'finished';
+export type ComputerChat = { key: string; title: string; project: string; machine: string | null; doing: ChatDoing; model: string; by: string; link: string; updatedAtMillis: number };
+export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
+export type OpenText = {
+	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
+	/** There is more before the first one, on the computer. */
+	earlier: boolean; loadingEarlier: boolean;
+	/** Wabi holds as much of it as it takes. */
+	full: boolean;
+	question: string | null; trouble: string | null;
+	reading: string | null; seen: number;
+};
+export type ComputerState = 'connected' | 'silent' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
+export type ComputerData = {
+	state: ComputerState; lastSeenMillis: number | null;
+	list: { id: string | null; seen: number; loaded: boolean; away: string[]; more: number; chats: ComputerChat[] };
+	left: { provider: string; percent: number }[];
+	text: OpenText | null;
+};
+export const nothing = (): ComputerData => ({ state: 'away', lastSeenMillis: null, list: { id: null, seen: 0, loaded: false, away: [], more: 0, chats: [] }, left: [], text: null });
+
+/** What the page has, so that the server gives only the rest. */
+export function question(data: ComputerData, open: string | null, earlier = false): object {
+	const text = data.text?.key === open ? data.text : null;
+	return {
+		list: { list: data.list.id, seen: data.list.seen },
+		...(open ? { chat: { key: open, reading: text?.reading ?? null, seen: text?.seen ?? 0, earlier } } : {})
+	};
+}
+
+type Answer = {
+	state: ComputerState; lastSeenMillis?: number | null;
+	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[]; more?: number };
+	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null };
+	limits?: { provider: string; windows: AiLimitWindow[] }[];
+};
+
+/** Puts what is new into what is there. `open`: the chat that is open now, which may be another one than when it was asked. */
+export function merge(data: ComputerData, answer: Answer, open: string | null): ComputerData {
+	if (answer.state === 'none' || !answer.list) return { ...nothing(), state: answer.state };
+	const { list, chat } = answer;
+	// Changes on top of something this page does not have any more. The next question asks for all of it.
+	if (!list.whole && list.id !== data.list.id) return data;
+	const chats = new Map(list.whole ? [] : data.list.chats.map((row) => [row.key, row] as const));
+	for (const key of list.gone) chats.delete(key);
+	for (const row of list.chats) chats.set(row.key, row);
+	let text = data.text?.key === open ? data.text : null;
+	if (chat && chat.key === open && !(chat.reading && !chat.whole && chat.reading !== text?.reading)) {
+		if (chat.gone || !chat.reading) text = { key: chat.key, gone: chat.gone, loaded: false, messages: [], earlier: false, loadingEarlier: false, full: false, question: null, trouble: null, reading: null, seen: 0 };
+		else {
+			const messages = new Map(chat.whole ? [] : (text?.messages ?? []).map((message) => [message.position, message] as const));
+			for (const message of chat.messages ?? []) messages.set(message.position, message);
+			text = {
+				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
+				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0
+			};
+		}
+	}
+	const left = (answer.limits ?? []).flatMap(({ provider, windows }) => {
+		// The week of the whole subscription, not that of one model.
+		const week = windows.find((window) => { const { key, model } = limitWindow(window); return key === 'week' && !model; });
+		return week?.leftPercent == null ? [] : [{ provider, percent: Math.round(week.leftPercent) }];
+	});
+	return { state: answer.state, lastSeenMillis: answer.lastSeenMillis ?? null, list: { id: list.id, seen: list.seen, loaded: list.loaded, away: list.away, more: list.more ?? 0, chats: [...chats.values()] }, left, text };
+}
+
+export type ChatGroup = { id: 'needs_you' | 'working' | 'resting'; chats: ComputerChat[] };
+/** Who needs the person is on top; inside a group the newest is. */
+export function groups(chats: ComputerChat[], find = ''): ChatGroup[] {
+	const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+	const shown = chats.filter((chat) => { const all = `${chat.title} ${chat.project} ${chat.machine ?? ''}`.toLowerCase(); return words.every((word) => all.includes(word)); })
+		.sort((a, b) => b.updatedAtMillis - a.updatedAtMillis || a.title.localeCompare(b.title));
+	const of = (id: ChatGroup['id'], ...doing: ChatDoing[]): ChatGroup => ({ id, chats: shown.filter((chat) => doing.includes(chat.doing)) });
+	return [of('needs_you', 'asks'), of('working', 'working', 'background'), of('resting', 'failed', 'finished')].filter((group) => group.chats.length);
+}

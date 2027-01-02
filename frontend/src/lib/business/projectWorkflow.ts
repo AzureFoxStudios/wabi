@@ -3,9 +3,10 @@
  * sends, the requests, and where each person left off. Nothing here decides who may agree to what;
  * the server does.
  */
-import { getAuthToken } from '$lib/authSession';
+import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { fetchChannel } from '$lib/api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
+import { idOf, sameWords, sendChange, sendNew, TakenBack, WorkflowError } from './projectRefusal';
 import type { CardDecision, ProjectMember } from './sharedCards';
 
 export type DecisionState = 'suggested' | 'approved' | 'declined' | 'replaced';
@@ -70,10 +71,9 @@ export interface NewDecision {
 	answersCard?: boolean;
 }
 
-/** A refused request: `status` tells the page which sentence to show. */
-export class WorkflowError extends Error {
-	constructor(readonly status: number) { super(`Project request failed (${status})`); }
-}
+export { WorkflowError } from './projectRefusal';
+/** The account whose words these are. */
+export const myId = (): number | null => getStoredDbUserId(getServerUrl());
 
 export async function ask<T>(channelId: string, path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
 	const token = getAuthToken();
@@ -82,16 +82,52 @@ export async function ask<T>(channelId: string, path: string, body?: unknown, me
 		headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
 		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	});
-	if (!response.ok) throw new WorkflowError(response.status);
+	if (!response.ok) throw new WorkflowError(response.status, await response.json().catch(() => null));
 	return response.json() as Promise<T>;
 }
 
 export const fetchBriefing = (channelId: string, sinceMicros: number) => ask<Briefing>(channelId, `briefing?sinceMicros=${Math.max(0, Math.floor(sinceMicros))}`);
 export const fetchDecisions = async (channelId: string) => (await ask<{ decisions: Decision[] }>(channelId, 'decisions')).decisions;
 export const fetchMembers = async (channelId: string) => (await ask<{ members: ProjectMember[] }>(channelId, 'members')).members;
-export const saveDecision = (channelId: string, decision: NewDecision) => ask<Decision>(channelId, 'decisions', decision);
-export const reviewDecision = (channelId: string, row: Decision, approve: boolean, note = '') =>
-	ask<Decision>(channelId, `decisions/${encodeURIComponent(row.decisionId)}/review`, { expectedRevision: row.revision, approve, note });
+/** What became of a decision sent under this number: newer words may have taken its place already. */
+export const decisionNow = async (channelId: string, operationId: string): Promise<Decision | undefined> => {
+	const all = await fetchDecisions(channelId);
+	let there = all.find((row) => row.decisionId === idOf('decision', operationId));
+	while (there?.replacedByDecisionId) there = all.find((row) => row.decisionId === there!.replacedByDecisionId);
+	return there;
+};
+export const decisionHolds = (row: Decision, sent: Omit<NewDecision, 'operationId'>): boolean =>
+	sameWords([row.question, row.answer, row.reason, row.source], [sent.question, sent.answer, sent.reason, sent.source]) && (!sent.approve || row.state !== 'suggested');
+export const saveDecision = (channelId: string, decision: NewDecision, correct = true): Promise<Decision> => sendNew(
+	correct,
+	async () => {
+		const row = await ask<Decision>(channelId, 'decisions', decision);
+		// It was only suggested when it arrived the first time. The server looks at the words alone.
+		if (decision.approve && row.state === 'suggested') throw new WorkflowError(409, { error: 'This operationId was used for a suggestion' });
+		return row;
+	},
+	() => decisionNow(channelId, decision.operationId),
+	(there) => decisionHolds(there, decision),
+	async (there) => {
+		const agreed = there.state === 'approved';
+		if (there.suggestedByUserId !== myId() || (agreed ? there.decidedByUserId !== myId() : there.state !== 'suggested')) return null;
+		const { answersCard: _answered, replacesDecisionId: _replaced, ...newer } = decision;
+		if (agreed) {
+			// A suggestion leaves the agreed one as it is, so an earlier try that got no answer is found here only.
+			const again = (await fetchDecisions(channelId)).find((row) => row.replacesDecisionId === there.decisionId && row.suggestedByUserId === myId() && decisionHolds(row, decision));
+			if (again) return again;
+			return ask<Decision>(channelId, 'decisions', { ...newer, operationId: crypto.randomUUID(), replacesDecisionId: there.decisionId });
+		}
+		// Only suggested so far: the first idea goes, and the newer one is sent as it stands.
+		await reviewDecision(channelId, there, false);
+		throw new TakenBack();
+	}
+);
+export const reviewDecision = (channelId: string, row: Decision, approve: boolean, note = ''): Promise<Decision> => sendChange(
+	() => ask<Decision>(channelId, `decisions/${encodeURIComponent(row.decisionId)}/review`, { expectedRevision: row.revision, approve, note }),
+	async () => (await fetchDecisions(channelId)).find((one) => one.decisionId === row.decisionId),
+	(now) => now.decidedByUserId === myId() && now.state === (approve ? 'approved' : 'declined')
+);
 
 /** The one address a source can open. Anything else is shown as the words it is. */
 export function sourceLink(source: string): string | null {

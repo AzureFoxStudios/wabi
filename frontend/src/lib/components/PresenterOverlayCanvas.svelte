@@ -299,7 +299,7 @@
 		cancelAnimationFrame(frameId);
 	});
 
-	$: requestRender();
+	$: elements, requestRender();
 	$: overlayCursor = !enabled ? 'default' : active ? 'crosshair' : 'pointer';
 </script>
 

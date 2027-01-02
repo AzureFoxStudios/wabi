@@ -11,7 +11,6 @@
 <svelte:head>
 	<title>{$_('error_page.terms')} · Wabi</title>
 	<meta name="description" content={$_('terms.meta_desc')} />
-	<link rel="canonical" href="https://wabi.chat/terms" />
 </svelte:head>
 
 <div class="public-page">

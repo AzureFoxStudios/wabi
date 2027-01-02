@@ -1,0 +1,14 @@
+/* A formula (formulas.ts). Drawn, only what KaTeX made counts for the layout. */
+wabi-math { display: contents; }
+
+/* As written, until what draws it has arrived: the dots say that it goes on, also where nothing moves. */
+wabi-math.is-coming {
+	display: inline;
+	font-family: var(--w-mono);
+	font-size: 0.88em;
+	overflow-wrap: anywhere;
+	animation: formula-coming 1.2s ease-in-out infinite alternate;
+}
+wabi-math.is-coming::after { content: ' …'; }
+wabi-math.is-coming[data-display] { display: block; margin: 1em 0; text-align: center; }
+@keyframes formula-coming { to { opacity: 0.5; } }

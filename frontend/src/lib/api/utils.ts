@@ -1,6 +1,6 @@
-import { getServerUrl } from '../serverUrl';
+import { getServerUrl, goesToNobody } from '../serverUrl';
 import { tryRefresh } from './authRefresh';
-import { getAuthToken, getStoredDbUserId, authSessionGeneration, onAuthSessionCleared } from '../authSession';
+import { getAuthToken, getStoredDbUserId, authSessionGeneration, isKeyOfAnotherServer, onAuthSessionCleared } from '../authSession';
 import { createApiRequester, accountTokenSubject } from '../apiRequest';
 export { API_TIMEOUT_MS, PATIENT_TIMEOUT_MS, RequestTimeoutError, RETRY_DELAYS_MS, type RequestWithTimeout } from '../apiRequest';
 
@@ -16,13 +16,14 @@ export const LAUNCH_PAGE_TIMEOUT_MS = 5000;
 
 export const RETRYABLE_STATUS = new Set([502, 503, 504]);
 export const fetchWithTimeout = createApiRequester({
-	fetch: (url, options) => fetch(url, options),
+	fetch: (url, options) => (goesToNobody(url) ? Promise.reject(new TypeError('No server picked yet')) : fetch(url, options)),
 	base: getApiBase,
 	session: server => {
 		const token = getAuthToken(server);
 		return { token, generation: authSessionGeneration(server), accountId: getStoredDbUserId(server)?.toString() ?? accountTokenSubject(token) };
 	},
 	refresh: tryRefresh,
+	isKeyOfAnotherServer,
 	onSessionCleared: onAuthSessionCleared,
 });
 

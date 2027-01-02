@@ -62,7 +62,7 @@ try {
 		localStorage.setItem('notificationsEnabled', 'false');
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
-	await openWorkspace(page, WORKSPACES.chat); // the owner of a new server lands on its Welcome page
+	await openWorkspace(page, WORKSPACES.chat); // the owner of a new server lands in its first room
 
 	const field = page.locator('textarea.composer__input').first();
 	const rows = page.locator('.command-palette [role=option]');
