@@ -167,7 +167,7 @@ drawing, a zip. It takes two steps.
 - **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment. Until
   everything has said yes it stays where it waits: a message that is refused, by a word filter for example, leaves no file
   behind that somebody could open.
-- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text. The file lands
+- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, glsl, frag, fs), PDF, Markdown and text. The file lands
   in the album the Gallery page itself would use. With `spoiler: true` it is covered from the start, as when a person uploads
   it as a spoiler; `list_gallery` says which ones are covered.
 - **A 3D model can be turned** in a chat message and in a Gallery. In a wiki page or a forum post it is a link: a browser
