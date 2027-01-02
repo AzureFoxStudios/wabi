@@ -4,6 +4,8 @@ import { LONGEST } from './readShader';
 
 export { readShader } from './readShader';
 export { ShaderPlayer, type Picture } from './shaderPlayer';
+export { ownMesh } from './things';
+export { firstLook } from './thingStage';
 
 /** The file's text. What is far too long to be one is not even read to its end. */
 export async function shaderText(src: string): Promise<string> {
@@ -24,6 +26,14 @@ export async function shaderPicture(src: string, topDown: boolean): Promise<Imag
 	const small = await createImageBitmap(whole, { resizeWidth: Math.max(1, Math.round(whole.width * 1024 / most)), resizeHeight: Math.max(1, Math.round(whole.height * 1024 / most)), resizeQuality: 'high', premultiplyAlpha: 'none' });
 	whole.close();
 	return small;
+}
+
+/** Any colour of the page, from 0 to 1. */
+export function colorParts(color: string): number[] {
+	const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!;
+	pen.fillStyle = color;
+	pen.fillRect(0, 0, 1, 1);
+	return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => part / 255);
 }
 
 /** Files that were too much for this computer. They start by hand only, until the page is opened again. */
