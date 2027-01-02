@@ -160,6 +160,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Connection details (ping, loss, route) from the call's Call options and the Calls page.
 	const callDebugPanelEnabled = import.meta.env.DEV;
 	let showServerSwitcher = false;
+	/** How often the desktop menu asked for "All servers · Join or create" since the list was last closed. */
+	let joinOrCreateAsked = 0;
 	let serverHubWelcome = newlyRegistered;
 	const dispatch = createEventDispatcher<{ logout: void }>();
 	// Root navigation is structural chrome (§8.12): present whenever the phone shell is, never
@@ -620,7 +622,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			if ($centerPanelView === 'admin') return;
 			event.preventDefault();
 			openServerSwitcher();
-			requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.server-switcher-overlay .switcher-close')?.focus());
+			// The list may stand there already: then too the press has to show.
+			joinOrCreateAsked += 1;
 		};
 		window.addEventListener('wabi:open-settings', openDesktopSettings);
 		window.addEventListener('wabi:open-server-switcher', openDesktopServers);
@@ -934,7 +937,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function openServerHub(): void {
 		dockCallForNavigation();
-		showServerSwitcher = false;
+		closeServerSwitcher();
 		serverHubWelcome = false;
 		activeView = 'server';
 	}
@@ -1038,6 +1041,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function closeServerSwitcher(): void {
 		showServerSwitcher = false;
+		joinOrCreateAsked = 0;
 	}
 
 	onMount(() => {
@@ -1632,13 +1636,18 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{/if}
 
 	{#if showServerSwitcher}
+		{#if joinOrCreateAsked && !$layoutStore.isMobile}
+			<!-- Pointer-only affordance: Escape and the list's own close button cover the keyboard. -->
+			<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+			<div class="server-switcher-scrim" on:click={closeServerSwitcher}></div>
+		{/if}
 		<div
 			class="server-switcher-overlay"
 			class:mobile={$layoutStore.isMobile}
 			class:dock-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
 			style:width={!$layoutStore.isMobile ? `${desktopServerRailOffset + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
 		>
-			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={$layoutStore.navDock} on:close={closeServerSwitcher} />
+			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={$layoutStore.navDock} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
 		</div>
 	{/if}
 

@@ -10432,7 +10432,6 @@
     "no_saved_title": "No saved servers yet",
     "no_saved_text": "Servers you sign in to are saved on this device and appear here.",
     "open_another": "Open another server",
-    "or": "or",
     "add_hint": "It gets its own sign-in; nothing is shared between servers.",
     "open_server": "Open server"
   },
@@ -12410,6 +12409,8 @@
     "done": "done"
   },
   "desktop": {
+    "make_place": "Make a place for your friends",
+    "my_places": "My communities",
     "host_link": "My communities & hosting settings"
   },
   "delete_room": {
