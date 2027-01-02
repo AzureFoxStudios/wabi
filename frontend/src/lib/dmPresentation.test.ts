@@ -49,7 +49,7 @@ test('a row says its members, unread messages and pin in the language of the app
 });
 
 test('the last message in a few words: never the envelope, never what a spoiler hides', () => {
-	const uncovered = (_id: string, marked: boolean, room = false) => marked || room;
+	const uncovered = (_what: unknown, marked: boolean, room = false) => marked || room;
 	const words = (message: Partial<Message> | null, room = {}) =>
 		lastMessageWords(message ? [{ id: 'm', userId: 'user-2', type: 'text', text: '', ...message } as Message] : [], room, self, uncovered, speak(en));
 	expect(words({ text: 'soup\n at   seven' })).toBe('soup at seven');
