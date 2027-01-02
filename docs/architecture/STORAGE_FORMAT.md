@@ -69,6 +69,8 @@ the room, in the order in which messages were saved. So a page of a room is a fe
 to each other. No such number is given twice (test:
 `store::messages::tests::a_room_counts_its_messages_and_never_gives_a_number_twice`). A
 message id of the usual form (`msg_` and 32 hex digits) is stored as its 16 bytes.
+Messages from layout 1 come in the order of their time. Of those with the same microsecond the
+one that was saved last comes last, where layout 1 went by their random ids.
 
 The tables with long rows (`LONG_ROWS` in `schema.rs`) have row numbers and a separate
 tree of keys; the others are `WITHOUT ROWID`.
