@@ -99,8 +99,6 @@ app.whenReady().then(() => {
 	page.on('before-mouse-event', (_, mouse) => { if (mouse.type === 'mouseDown') say({ pressed: true }); });
 	page.on('enter-html-full-screen', () => say({ full: true }));
 	page.on('leave-html-full-screen', () => say({ full: false }));
-	window.on('focus', () => say({ keys: true }));
-	window.on('blur', () => say({ keys: false }));
 
 	page.on('context-menu', (_, at) => {
 		const word = words(), can = at.editFlags;

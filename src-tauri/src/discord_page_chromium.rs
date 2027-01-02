@@ -26,8 +26,6 @@ struct Said {
     trouble: Option<String>,
     link: Option<String>,
     pressed: bool,
-    /// Its window has the keyboard.
-    keys: Option<bool>,
     /// A video takes the whole window.
     full: Option<bool>,
 }
@@ -50,7 +48,6 @@ struct Surface {
     front: bool,
     /// The keyboard was in Discord when it was last in front.
     typing: bool,
-    has_keys: bool,
     full: bool,
     news: News,
 }
@@ -159,7 +156,7 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
     TURN.set(turn);
     Ok(Surface {
         app: app.clone(), turn, window, wabi, frame, orders: None, page: None, place, seen: (0, 0), zoom: 1.0,
-        front: true, typing: true, has_keys: false, full: false, news: News { running: true, ..News::default() },
+        front: true, typing: true, full: false, news: News { running: true, ..News::default() },
     })
 }
 
@@ -289,7 +286,7 @@ fn start(app: &AppHandle, turn: u32, program: PathBuf) -> Result<(), String> {
         end(helper);
         glib::MainContext::default().invoke(move || {
             if current(turn) {
-                with(|surface| (surface.page, surface.orders, surface.has_keys) = (None, None, false));
+                with(|surface| (surface.page, surface.orders) = (None, None));
                 trouble(turn, "stopped", "the helper ended");
                 show();
             }
@@ -346,9 +343,6 @@ fn hear(said: Said) {
             }
         }
     }
-    if let Some(keys) = said.keys {
-        with(|surface| surface.has_keys = keys);
-    }
     if said.pressed {
         if let Some(app) = with(|surface| {
             surface.typing = true;
@@ -369,24 +363,36 @@ fn hear(said: Said) {
     }
 }
 
+fn has_keys(xlib: &xlib::Xlib, display: *mut xlib::Display, page: xlib::Window) -> bool {
+    let (mut window, mut revert) = (0, 0);
+    // SAFETY: two numbers of our own to write into.
+    unsafe { (xlib.XGetInputFocus)(display, &mut window, &mut revert) };
+    window == page
+}
+
 /// The keyboard goes into Chromium's window. The desktop gives it only to
 /// windows it knows, and this one it doesn't.
 fn take_keys() {
-    let Some(Some(page)) = with(|surface| surface.page.filter(|_| surface.front && !surface.has_keys && surface.place.dim <= 0.0)) else { return };
+    let Some(Some(page)) = with(|surface| surface.page.filter(|_| surface.front && surface.place.dim <= 0.0)) else { return };
     x11(|xlib, display| {
-        // SAFETY: as above.
-        unsafe { (xlib.XSetInputFocus)(display, page, xlib::RevertToParent, xlib::CurrentTime) };
+        if !has_keys(xlib, display, page) {
+            // SAFETY: as above.
+            unsafe { (xlib.XSetInputFocus)(display, page, xlib::RevertToParent, xlib::CurrentTime) };
+        }
     });
 }
 
 fn give_keys_back() {
-    let Some((had, window)) = with(|surface| {
+    let Some((Some(page), window)) = with(|surface| {
         surface.typing = false;
-        (surface.has_keys, surface.window.clone())
+        (surface.page, surface.window.clone())
     }) else { return };
-    let Some(top) = window.window().filter(|_| had) else { return };
+    let Some(top) = window.window() else { return };
     let top = xid(&top);
     x11(|xlib, display| {
+        if !has_keys(xlib, display, page) {
+            return;
+        }
         // The same word the desktop sends when it gives a window the keyboard: GDK knows where to put it.
         // SAFETY: plain data, and a window of our own.
         unsafe {
@@ -548,7 +554,7 @@ mod tests {
     #[test]
     fn a_line_of_the_helpers_says_one_thing() {
         let said: Said = serde_json::from_str(r#"{"window":8388610}"#).unwrap();
-        assert_eq!((said.window, said.up, said.keys), (Some(8388610), false, None));
+        assert_eq!((said.window, said.up, said.full), (Some(8388610), false, None));
         let said: Said = serde_json::from_str(r#"{"trouble":"line"}"#).unwrap();
         assert_eq!(said.trouble.as_deref(), Some("line"));
     }
