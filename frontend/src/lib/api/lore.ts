@@ -10,7 +10,7 @@ export const LORE_CHANGE_TIMEOUT_MS = 120_000;
 /** The server makes a change also when nobody waits for its answer any more. So no answer in time, from
  * here or from a proxy on the way, must not sound like a failure: people would do it twice. */
 async function sendChange(url: string, init: RequestInit): Promise<Response> {
-	const late = (error: RequestTimeoutError) => { error.message = get(_)('lore_project.change_takes_long'); return error; };
+	const late = (error: RequestTimeoutError) => { error.message = get(_)('lore_viewer.change_takes_long'); return error; };
 	try {
 		const response = await fetchWithTimeout(url, { ...init, timeoutMs: LORE_CHANGE_TIMEOUT_MS });
 		if ([408, 504, 524].includes(response.status)) throw new RequestTimeoutError();

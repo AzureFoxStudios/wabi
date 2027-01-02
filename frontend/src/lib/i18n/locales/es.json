@@ -3703,7 +3703,6 @@
     "account_changed": "Tu cuenta o servidor cambió. Vuelve a abrir este proyecto.",
     "sign_in_project": "Inicia sesión para acceder a este proyecto.",
     "load_repo_failed": "No se pudieron cargar los datos del repositorio. Se conservan los resultados anteriores.",
-    "change_takes_long": "Esto tarda más de lo normal. Puede que Wabi siga en ello, así que mire si ya está hecho antes de intentarlo de nuevo.",
     "action_failed": "Falló: {label}.",
     "busy_prepare_download": "Preparando la descarga",
     "busy_creating_repo": "Creando repositorio",
@@ -4163,6 +4162,7 @@
     "no": "No"
   },
   "lore_viewer": {
+    "change_takes_long": "Esto tarda más de lo normal. Puede que Wabi siga en ello, así que mire si ya está hecho antes de intentarlo de nuevo.",
     "fullscreen_unavailable": "La pantalla completa no está disponible en esta ventana.",
     "too_large_editor": "Este archivo es demasiado grande para el editor integrado. Usa tu carpeta local.",
     "open_editor_failed": "No se pudo abrir el editor.",

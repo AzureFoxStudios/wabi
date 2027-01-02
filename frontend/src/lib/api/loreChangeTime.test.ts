@@ -43,7 +43,7 @@ test('whatever changes a project has the time a Lore program may take', async ()
 test('no answer in time says that the change may still come, a refusal says why', async () => {
 	for (const late of [() => { throw new RequestTimeoutError(); }, ...[408, 504, 524].map((status) => () => new Response('', { status }))]) {
 		answer = late;
-		await expect(lore.deleteLoreFile('t', 7, 'a.txt')).rejects.toThrow('lore_project.change_takes_long');
+		await expect(lore.deleteLoreFile('t', 7, 'a.txt')).rejects.toThrow('lore_viewer.change_takes_long');
 	}
 	answer = () => Response.json({ error: 'Not yours' }, { status: 403 });
 	await expect(lore.deleteLoreFile('t', 7, 'a.txt')).rejects.toThrow('Not yours');
