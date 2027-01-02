@@ -41,20 +41,20 @@ source Guests: 1 every 40-90 s, while look or serve or cook or play, at 1 1, "on
 source Street music: 1 every 40 s, while play, at 2 1, "only while you play"
 source A regular says thanks: 2 every 1 min, chance 1 in 4, while cook, planned, at 3 1, "2, only while you cook"
 source While you're away: 1 every 5 h, planned, at 4 1, "one every 5 hours"
-chance Tip?: at 1 2, "a coin or a recipe"
+chance Tip?: at 1 2
 chance Applause?: planned, at 2 2, "2 in 5 give a coin"
 store Tip jar: limit 5, while look or serve or cook or play, planned, at 4 2, "5 at most"
 store Recipes: 18 kinds, at 1 3, "18 kinds"
-step Swap doubles: planned, at 2 3, "2 for 1 coin"
-store Coins: at 3 3
-rule Normal pace: when Coins gets 18 a day, slow Guests, Street music, A regular says thanks to 1 in 5, planned, at 4 3
-choice What next?: planned, at 3 4
-step Build: planned, at 2 5
-step Paint: planned, at 3 5
-step Sew: planned, at 4 5
-goal New stall: planned, at 2 6
-goal Painted signs: planned, at 3 6
-goal Funny hats: planned, at 4 6
+step Swap doubles: planned, at 1.8 3, "2 for 1 coin"
+store Coins: at 2.75 3
+rule Normal pace: when Coins gets 18 a day, slow Guests, Street music, A regular says thanks to 1 in 5, planned, at 3.9 3
+choice What next?: planned, at 2.75 4
+step Build: planned, at 1.6 5
+step Paint: planned, at 2.75 5
+step Sew: planned, at 3.9 5
+goal New stall: planned, at 1.6 6
+goal Painted signs: planned, at 2.75 6
+goal Funny hats: planned, at 3.9 6
 
 Guests -> Tip?
 Tip? -> Coins: 45% coins

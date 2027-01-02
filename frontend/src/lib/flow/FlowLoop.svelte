@@ -4,14 +4,14 @@
 	import { untrack } from 'svelte';
 	import FlowDrawing from './FlowDrawing.svelte';
 	import type { Shape, Wire } from './layout';
-	import { outline } from './look';
+	import { outline } from './signs';
 	import type { FlowRun } from './run.svelte';
 
 	let { run }: { run: FlowRun } = $props();
 
 	const { doc } = untrack(() => run);
 	const loop = doc.loop!;
-	const shapes: Shape[] = loop.steps.map((step) => ({ id: step.name, form: step.choice ? 'diamond' : 'round', name: step.name, note: step.note, ...(step.at ? { at: step.at } : {}) }));
+	const shapes: Shape[] = loop.steps.map((step) => ({ id: step.name, form: step.choice ? 'fork' : 'round', name: step.name, note: step.note, ...(step.at ? { at: step.at } : {}) }));
 	const wires: Wire[] = loop.links.map((link, i) => ({ id: String(i), from: link.from, to: link.to, kind: link.remark ? 'hint' : 'flow', label: link.label }));
 	const stepOf = new Map(loop.steps.map((step) => [step.name, step]));
 
@@ -40,31 +40,26 @@
 	const away = $derived(doing === null && run.tape.net.doing !== null ? loop.steps.filter((step) => !step.when && !step.choice).at(-1)?.name : null);
 </script>
 
-<FlowDrawing {shapes} {wires} label={loop.name || $_('flow.view_loop')} planned={() => false}>
+<FlowDrawing {shapes} {wires} label={loop.name || $_('flow.view_loop')}>
 	{#snippet shape(one, placed)}
-		{@const now = lit(one.id) || away === one.id}
-		<path class={['step', stepOf.get(one.id)?.planned && 'is-planned', now && 'is-now']} d={outline(one.form, placed.w, placed.h)} />
-		{#if now}<circle class="here" r="5" />{/if}
+		<path class={['step', stepOf.get(one.id)?.planned && 'is-planned', (lit(one.id) || away === one.id) && 'is-now']} d={outline(one.form, placed.w, placed.h)} />
 	{/snippet}
 </FlowDrawing>
 
 <style>
 	.step {
-		fill: var(--flow-fill);
+		fill: var(--flow-paper);
 		stroke: var(--w-text);
-		stroke-width: 1.7;
+		stroke-width: 1.6;
 		stroke-linejoin: round;
 		transition: fill var(--w-dur-2) var(--w-ease), stroke var(--w-dur-2) var(--w-ease);
 	}
 	.step.is-planned {
-		stroke-dasharray: 5 3.5;
+		stroke-dasharray: 5 3;
 	}
 	.step.is-now {
-		fill: color-mix(in srgb, var(--flow-1) 26%, var(--flow-paper));
+		fill: color-mix(in srgb, var(--flow-1) 35%, var(--flow-paper));
 		stroke: var(--flow-1);
 		stroke-width: 3;
-	}
-	.here {
-		fill: var(--flow-1);
 	}
 </style>
