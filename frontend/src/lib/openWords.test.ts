@@ -1,7 +1,7 @@
 /** Open words for a private chat leave only when the server has said, over the connection that stands now, that the chat is readable. */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { back, channelMessages, kept, lose, mine, moment, openPage, ROOMS, rows, server, settle, told, until, waiting } from '../../test/lineFixture';
+import { back, channelMessages, greet, kept, load, lose, mine, moment, openPage, reach, ROOMS, rows, server, settle, told, until, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
 
 /** The real module asks the server and decides. Only its envelopes are made of paper here, so that the test can read them. */
@@ -43,8 +43,10 @@ type Word = 'readable' | 'sealed' | 'silent' | number;
 let says: Record<string, Word> = {};
 /** Every question that was asked about a chat. */
 let asked: string[] = [];
-/** Until then no question is answered. */
-let slow: Promise<void> | null = null;
+/** Until then no question is answered. `letGo` with a word: that was how things stood when the question came. */
+let slow: Promise<Word | void> | null = null;
+let letGo: (then?: Word) => void = () => {};
+const holdAnswers = () => { slow = new Promise((go) => { letGo = (then) => { slow = null; go(then); }; }); };
 const usual = globalThis.fetch;
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 	const path = new URL(String(input)).pathname;
@@ -52,8 +54,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 	const room = path.match(/^\/api\/e2ee\/channels\/([^/]+)$/)?.[1];
 	if (!room) return usual(input as string, init);
 	asked.push(room);
-	await slow;
-	const word = says[room] ?? 'readable';
+	const word = await slow || (says[room] ?? 'readable');
 	if (word === 'silent') throw new TypeError('Failed to fetch');
 	return typeof word === 'number' ? new Response('{"error":"No."}', { status: word }) : new Response(JSON.stringify(status(word === 'sealed')));
 }) as typeof fetch;
@@ -99,8 +100,7 @@ test('still readable: it is asked about once, and everything goes as it is, a se
 	await sendMessage(DM, 'one');
 	await sendMessage('hall', 'to everybody');
 	await sendMessage(DM, `${PAPER}{"text":"two"}`);
-	let letGo = () => {};
-	slow = new Promise((go) => { letGo = go; });
+	holdAnswers();
 	const line = await back();
 	await moment();
 	expect(words(line)).toEqual(['open: to everybody']);
@@ -231,8 +231,7 @@ test('nothing may be kept here for later: without a connection that is what is s
 		expect([asked, told()]).toEqual([[], [`Not sent: ${why}`, `The edit was not saved. ${why}`]]);
 
 		await back();
-		let letGo = () => {};
-		slow = new Promise((go) => { letGo = go; });
+		holdAnswers();
 		says[DM] = 'silent';
 		const sending = [sendMessage(DM, 'hello'), editMessage(DM, 'd1', 'after')];
 		await moment();
@@ -256,4 +255,115 @@ test('an edit over a line that stands, and nobody says how the chat stands: it w
 	says[DM] = 'sealed';
 	await until(() => line.all('edit-message').length > 0);
 	expect(inside(line.all('edit-message')[0].newText).text).toBe('after');
+});
+
+const edited = (line: Line) => line.all('edit-message').map(({ newText }) => isE2eeEnvelopeText(newText) ? inside(newText).text : `open: ${newText}`);
+
+test('the server answers, and the answer says nothing about the chat: what it said before counts no longer. Words and an edit wait for the next one', async () => {
+	const line = await knowsReadable([mine('d1', 'before')]);
+	expect(wayOf(DM, 'hello')).toBe('go');
+	says[DM] = 500;
+	await real.getE2eeRoomStatus(DM, 'sealed').catch(() => {});
+	expect(wayOf(DM, 'hello')).toBe('ask');
+	expect(await sendMessage(DM, 'hello')).toMatchObject({ ok: true, queuedOffline: true });
+	expect(await editMessage(DM, 'd1', 'after')).toBe(true);
+	await moment();
+	expect([sent(line), edited(line)]).toEqual([[], []]);
+	says[DM] = 'sealed';
+	await until(() => sent(line).length > 0 && edited(line).length > 0);
+	expect([words(line), edited(line)]).toEqual([['hello'], ['after']]);
+});
+
+test('the chat was readable when the question went out, and by the time of the answer there is another connection: the server is asked anew before words, an edit or a file leave', async () => {
+	await knowsReadable([mine('d1', 'before')]);
+	holdAnswers();
+	const file = real.encryptAttachmentForChannel(DM, new File(['plan'], 'plan.txt')).then((done) => done === null ? 'goes up open' : 'sealed', () => 'does not go up');
+	const written = [sendMessage(DM, 'hello'), editMessage(DM, 'd1', 'after')];
+	await moment();
+	expect(asked.length).toBeGreaterThan(2);
+	await lose();
+	const line = await back();
+	says[DM] = 'sealed';
+	letGo('readable');
+	await Promise.all(written);
+	await until(() => sent(line).length > 0 && edited(line).length > 0);
+	expect([words(line), edited(line)]).toEqual([['hello'], ['after']]);
+	expect(await file).not.toBe('goes up open');
+});
+
+test('connected, and the server has not greeted yet: open words and an edit wait for its word over this connection', async () => {
+	for (const word of ['readable', 'sealed'] as const) {
+		nothingKnown();
+		await knowsReadable();
+		await load({ [DM]: [mine('d1', 'before')] });
+		const line = await reach();
+		expect(await sendMessage(DM, 'hello')).toMatchObject({ ok: true, queuedOffline: true });
+		expect(await editMessage(DM, 'd1', 'after')).toBe(true);
+		await moment();
+		expect([sent(line), edited(line)]).toEqual([[], []]);
+		says[DM] = word;
+		await greet(line);
+		line.receive('channel-messages', { channelId: DM, messages: [mine('d1', 'before')] });
+		await until(() => sent(line).length > 0 && edited(line).length > 0);
+		expect([words(line), edited(line)]).toEqual(word === 'readable' ? [['open: hello'], ['open: after']] : [['hello'], ['after']]);
+	}
+});
+
+test('nothing may be kept here for later, and nobody has said it over the connection that stands: nothing leaves, and the words stay in the message box', async () => {
+	await knowsReadable();
+	disableScope('corechat');
+	try {
+		await load({ [DM]: [mine('d1', 'before')] });
+		const line = await reach();
+		expect(await sendMessage(DM, 'hello')).toMatchObject({ ok: false, told: true });
+		expect(await editMessage(DM, 'd1', 'after')).toBe(false);
+		expect([sent(line), edited(line), rows(DM).map(({ text }) => text), kept.size]).toEqual([[], [], ['before'], 0]);
+		expect(told()).toEqual(['Couldn’t check who can read this conversation. Nothing was sent. Try again.', 'Couldn’t check who can read this conversation. The message was not changed. Try again.']);
+	} finally { enableScope('corechat'); }
+});
+
+test('words that only begin like an envelope are open words', async () => {
+	await knowsReadable();
+	await lose();
+	const typed = `${PAPER} is how it begins`;
+	expect([typed, `${PAPER}null`, `${PAPER}[1]`, `${PAPER}{"text":"one"}`].map((text) => wayOf(DM, text))).toEqual(['ask', 'ask', 'ask', 'go']);
+	await sendMessage(DM, typed);
+	says[DM] = 'sealed';
+	const line = await back();
+	await until(() => rows(DM)[0]?.deliveryState === 'failed');
+	expect(sent(line)).toEqual([]);
+});
+
+test('an edit in a group waits for the word, and somebody joins meanwhile: it does not go to them', async () => {
+	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	ROOMS.push(trip);
+	await openPage();
+	channelMessages.update((all) => ({ ...all, [trip.id]: [mine('g1', 'before')] }));
+	await real.getE2eeRoomStatus(trip.id);
+	says[trip.id] = 'silent';
+	await lose();
+	const line = await back();
+	expect(await editMessage(trip.id, 'g1', 'after')).toBe(true);
+	line.receive('group-membership-updated', { channel: { ...trip, members: ['user-1', 'user-2', 'user-3'], membershipRevision: '2' } });
+	says[trip.id] = 'readable';
+	await until(() => get(refusedEdits).g1 !== undefined);
+	expect([edited(line), get(refusedEdits).g1.words]).toEqual([[], 'after']);
+	expect(get(refusedEdits).g1.reason).toBe('Somebody joined or left this group while it waited. See who is here now, then try again.');
+});
+
+test('the chat is Live when its writer presses Send, and keeps its messages by the time the words leave: nothing of them is written down, and the server hears that they were meant live', async () => {
+	ROOMS[2].autoDeleteAfter = 'live';
+	const line = await knowsReadable([mine('d1', 'before')]);
+	holdAnswers();
+	const sending = [sendMessage(DM, 'psst'), editMessage(DM, 'd1', 'after')];
+	await moment();
+	line.receive('channel-updated', { channelId: DM, autoDeleteAfter: null });
+	letGo();
+	await Promise.all(sending);
+	await settle();
+	expect([line.all('message'), edited(line), kept.size]).toMatchObject([[{ text: 'psst', live: true }], ['open: after'], 0]);
+	await sendMessage(DM, 'for good');
+	await settle();
+	expect('live' in line.all('message')[1]).toBe(false);
+	expect(kept.size).toBe(1);
 });

@@ -1,7 +1,7 @@
 /** A message whose answer never came goes again by itself, to a server that posts it only once. */
 import { beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, device, greet, kept, load, lose, ME, mine, moment, openPage, reach, ROOMS, row, rows, server, SERVER, settle, told, until, waiting } from '../../../test/lineFixture';
+import { arrive, back, channelMessages, device, greet, kept, load, lose, ME, mine, moment, openPage, reach, ROOMS, row, rows, server, SERVER, settle, sockets, told, until, waiting } from '../../../test/lineFixture';
 
 /** Conversations that are encrypted by now. */
 let sealed: string[] = [];
@@ -282,6 +282,33 @@ test('this device has no space left to write down that a message leaves: it leav
 	expect(rows()).toMatchObject([{ id: 'm1', text: 'first' }, { text: 'second', deliveryState: 'sending' }]);
 	expect(get(unsentMessages).map(({ payload }) => (payload as Sent).text)).toEqual(['second', 'elsewhere']);
 	expect(texts(line)).toHaveLength(3);
+	// The page is loaded again before the answer: nothing is lost with it, and the server knows the names.
+	await load();
+	const next = await arrive();
+	expect(sent(next)).toEqual(sent(line).slice(1));
+	for (const message of sent(next)) takes(next, message, `${message.text}_1`);
+	await settle();
+	expect([kept.size, get(unsentMessages).length]).toEqual([0, 0]);
+});
+
+for (const full of ['before it left', 'while it was on its way']) test(`no space left either to write down that the server refused it, and that since ${full}: it stays with the reason, and nothing sends it again by itself`, async () => {
+	let line = await openPage();
+	if (full === 'before it left') await lose();
+	await sendMessage('hall', 'hello');
+	await settle();
+	device.full = true;
+	if (full === 'before it left') line = await back();
+	line.receive('message-error', { ...sent(line)[0], code: 'muted', outcome: 'rejected', error: 'English.' });
+	await settle();
+	const refused = { text: 'hello', deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: 'Not sent: You are muted here.' };
+	expect(rows()).toMatchObject([refused]);
+	await lose();
+	const next = await back();
+	await moment();
+	expect(sent(next)).toEqual([]);
+	expect(rows()).toMatchObject([refused]);
+	await getWabiDB()!.takeMessage('hall', sent(line)[0].clientMessageId);
+	expect(kept.size).toBe(0);
 });
 
 test('one that this device cannot get at holds up its own room and nothing else', async () => {
@@ -298,6 +325,23 @@ test('one that this device cannot get at holds up its own room and nothing else'
 	(getWabiDB() as any).queue.tell(false);
 	await settle();
 	expect(texts(line)).toEqual(['elsewhere', 'first', 'second']);
+});
+
+test('two tabs send one again at the same moment: one of them does, and what comes after it waits for that', async () => {
+	await openPage();
+	await sendMessage('hall', 'hello');
+	await lose();
+	await sendMessage('hall', 'after it');
+	const [first] = waiting();
+	device.during = () => { device.during = null; kept.set(first.key, { ...first, again: Date.now() }); };
+	const line = await back();
+	(getWabiDB() as any).queue.tell(false);
+	await moment();
+	expect(texts(line)).toEqual([]);
+	await otherTab().settleMessageReceipt('hall', first.id, first.authority.realm, { status: 'synced' });
+	(getWabiDB() as any).queue.tell(false);
+	await until(() => texts(line).length > 0);
+	expect(texts(line)).toEqual(['after it']);
 });
 
 test('written in another tab that has no connection: this one has, and sends it, once', async () => {
@@ -393,6 +437,14 @@ test('its room was set to Live while a file waited, or was on its way: the serve
 		expect(told()).toEqual([wasSent ? 'Your message to campfire may not have arrived.'
 			: 'Not sent to campfire: Nothing said in a live room is saved, but the server would keep the file.']);
 	}
+	// That is heard while this device is writing down that the file leaves.
+	ROOMS.splice(2, 1, { ...CAMPFIRE, autoDeleteAfter: null });
+	await openPage();
+	await lose();
+	await sendMessage('campfire', 'the plan', 'file', { fileUrl: '/uploads/plan.pdf', fileName: 'plan.pdf' });
+	device.during = () => { device.during = null; sockets.at(-1)!.receive('channel-updated', { channelId: 'campfire', autoDeleteAfter: 'live' }); };
+	expect(texts(await back())).toEqual([]);
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', reason: 'live_no_files' }]);
 });
 
 test('the group changed since, or the chat is encrypted by now: it does not go again, and nobody claims that it did not arrive', async () => {

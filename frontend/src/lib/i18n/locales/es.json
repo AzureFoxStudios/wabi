@@ -12293,7 +12293,7 @@
     "why_group_changed": "Alguien entró o salió del grupo mientras esperaba. Mira quién está ahora e inténtalo otra vez.",
     "why_signed_out": "Cerraste sesión antes de que saliera.",
     "why_no_account": "No pertenece a ninguna cuenta de este servidor.",
-    "why_needs_account": "Solo quien ha iniciado sesión puede escribir sin conexión.",
+    "why_needs_account": "Sin conexión, eso solo lo puede hacer quien ha iniciado sesión.",
     "why_live_offline": "No hay conexión, y nada de lo que se dice en una sala en vivo se guarda para después.",
     "why_live_no_files": "En una sala en vivo no se guarda nada, pero el servidor se quedaría con el archivo.",
     "why_later_off": "No hay conexión, y “Enviar mensajes de chat más tarde” está desactivado en Ajustes › Almacenamiento."

@@ -46,7 +46,7 @@ test('any other refusal keeps the server’s words', () => {
 });
 
 test('whoever may not write here reads why, in every language, and until when', () => {
-	const until = '2027-01-02T09:30:00Z', today = new Date(new Date().setHours(23, 59, 0, 0));
+	const until = new Date(Date.now() + 3 * 86_400_000).toISOString(), today = new Date(new Date().setHours(23, 59, 0, 0));
 	for (const code of Object.keys(locales)) {
 		locale.set(code);
 		const words = locales[code as keyof typeof locales].delivery;

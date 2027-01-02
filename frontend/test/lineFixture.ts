@@ -38,12 +38,12 @@ mock.module('socket.io-client', () => ({ io: (uri: string, options: { upgrade?: 
 
 /** What the queue keeps on the device. It stays when the page is loaded again. */
 export const kept = new Map<string, any>();
-/** `full`: the device refuses to keep anything more. `during`: what happens while it is writing a change. `slow`: until then nothing new is written. `late`: it is written, and until then the page does not hear of it. `stuck`: this one cannot be changed or taken away. */
+/** `full`: the device refuses to keep anything more. `during`: what happens while it is writing a change. `slow`: until then nothing new is written. `late`: it is written, and until then the page does not hear of it. `stuck`: nobody gets at this one. */
 export const device = { full: false, during: null as (() => void) | null, slow: null as Promise<void> | null, late: null as Promise<void> | null, stuck: null as string | null };
 const reaches = (key: string) => { if (device.stuck === key) throw new Error('UnknownError'); };
 mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
 	async put(key: string, value: unknown) { await device.slow; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); await device.late; }
-	async get(key: string) { return structuredClone(kept.get(key)); }
+	async get(key: string) { reaches(key); return structuredClone(kept.get(key)); }
 	async getAll() { await null; return [...kept.values()].map((value) => structuredClone(value)); }
 	async getSize() { return kept.size; }
 	async delete(key: string) { kept.delete(key); }
@@ -124,7 +124,7 @@ export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
 	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = device.slow = device.late = device.stuck = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
 	// What was only in the memory of the page before is gone with it.
-	(getWabiDB() as any)?.queue.unwritten.clear();
+	for (const held of ['unwritten', 'beneath']) (getWabiDB() as any)?.queue[held].clear();
 	await openWabiDB();
 	manager = new SocketManager();
 	connected.set(false); socket.set(null);

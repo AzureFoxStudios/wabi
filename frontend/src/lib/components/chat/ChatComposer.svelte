@@ -407,7 +407,7 @@ import type { MediaAlbum } from '$lib/api';
 			const at = next.length - waiting.text.length;
 			composerEntities = [...reconcileMessageEntities(messageInput, next, composerEntities), ...entities.map(entity => ({ ...entity, start: entity.start + at, end: entity.end + at }))];
 			messageInput = next; previousComposerInput = next;
-			if (replyTo) replyingTo = messageOf(replyTo);
+			if (waiting.returned && replyingTo?.id !== replyTo) replyingTo = replyTo ? messageOf(replyTo) : null;
 			if (isSpoiler) markAsSpoiler = true;
 			textareaElement?.focus();
 		});

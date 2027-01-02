@@ -61,7 +61,7 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
-	claimRepeat(_actionId: string): Promise<boolean> {
+	claimRepeat(_actionId: string, _seen?: number): Promise<boolean> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
@@ -69,7 +69,19 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
+	claimAnew(_actionId: string): Promise<boolean> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	releaseAnew(_actionId: string): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
 	isElsewhere(_action: QueuedAction): boolean {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	diskIsBehind(_clientMessageId: string): boolean {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 

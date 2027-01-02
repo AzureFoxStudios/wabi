@@ -22,6 +22,12 @@ export function isE2eeEnvelopeText(text: unknown): boolean {
 	return typeof text === 'string' && text.startsWith(E2EE_MESSAGE_PREFIX);
 }
 
+/** An envelope, and not words that somebody began like one. */
+export function isE2eeEnvelope(text: string): boolean {
+	if (!isE2eeEnvelopeText(text)) return false;
+	try { return JSON.parse(text.slice(E2EE_MESSAGE_PREFIX.length))?.constructor === Object; } catch { return false; }
+}
+
 export function isE2eeObserved(message: unknown): boolean {
 	return Boolean(message && typeof message === 'object' && (message as Record<symbol, unknown>)[E2EE_OBSERVED] === true);
 }

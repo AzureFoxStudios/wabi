@@ -45,6 +45,13 @@ describe('message queue account/server ownership', () => {
 		}
 	});
 
+	test('a delete without an account is nobody’s: whoever signs in next does not send it', () => {
+		const { membership, realm } = fixture();
+		membership.finishInit(realm);
+		expect(groupQueueDecision(action('delete-message', 'general'), membership)).toBe('reject');
+		expect(groupQueueDecision(action('delete-message', 'general', { realm }), membership)).toBe('send');
+	});
+
 	test('a guest or cleared login cannot replay owned messages or adopt unowned ones', () => {
 		const { membership, realm, setContext } = fixture();
 		setContext(null);

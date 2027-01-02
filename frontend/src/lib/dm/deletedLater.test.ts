@@ -72,20 +72,24 @@ test('deleted on another device meanwhile: nobody is asked, and nobody hears of 
 	expect([asked(line), kept.size, told()]).toEqual([[], 0, []]);
 });
 
-test('what was written there before has its answer first, and what was written since waits until the chat is gone', async () => {
-	await openPage();
-	await lose();
-	await sendMessage(KAI.id, 'one more thing');
-	await deleteDM(KAI.id);
-	await sendMessage(KAI.id, 'hello again');
-	const line = await back();
-	const out = () => line.sent.flatMap(([event, data]) => (event === 'message' ? [data.text] : event === 'delete-dm' ? ['deleted'] : []));
-	expect(out()).toEqual(['one more thing']);
-	const { clientMessageId } = line.all('message')[0];
-	line.receive('message-accepted', { channelId: KAI.id, clientMessageId, messageId: 'm1', timestamp: Date.now() });
-	await moment();
-	expect(out()).toEqual(['one more thing', 'deleted']);
-	line.receive('dm-deleted', { channelId: KAI.id });
-	await moment();
-	expect(out()).toEqual(['one more thing', 'deleted', 'hello again']);
+test('what was written there before has its answer first, and what was written since waits until the chat is gone, also what is written when there is a connection again', async () => {
+	for (const connected of [false, true]) {
+		await openPage();
+		await lose();
+		await sendMessage(KAI.id, 'one more thing');
+		await deleteDM(KAI.id);
+		if (!connected) await sendMessage(KAI.id, 'hello again');
+		const line = await back();
+		const out = () => line.sent.flatMap(([event, data]) => (event === 'message' ? [data.text] : event === 'delete-dm' ? ['deleted'] : []));
+		if (connected) await sendMessage(KAI.id, 'hello again');
+		await moment();
+		expect(out()).toEqual(['one more thing']);
+		const { clientMessageId } = line.all('message')[0];
+		line.receive('message-accepted', { channelId: KAI.id, clientMessageId, messageId: 'm1', timestamp: Date.now() });
+		await moment();
+		expect(out()).toEqual(['one more thing', 'deleted']);
+		line.receive('dm-deleted', { channelId: KAI.id });
+		await moment();
+		expect(out()).toEqual(['one more thing', 'deleted', 'hello again']);
+	}
 });

@@ -121,8 +121,13 @@ export function bootstrapCoreScopes(): void {
 	});
 }
 
+let listens = false;
 export function initScopeRegistry(): void {
 	loadState();
 	loadDescriptors();
 	bootstrapCoreScopes();
+	if (listens || typeof window === 'undefined') return;
+	listens = true;
+	// A switch that was turned in another window of this browser.
+	window.addEventListener('storage', ({ key }) => { if (key === SCOPE_STATE_KEY) loadState(); });
 }

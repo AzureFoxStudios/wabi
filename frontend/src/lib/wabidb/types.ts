@@ -16,9 +16,12 @@ export interface WabiDB {
 	markSynced(actionId: string): Promise<void>;
 	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
 	claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean>;
-	claimRepeat(actionId: string): Promise<boolean>;
+	claimRepeat(actionId: string, seen?: number): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
+	claimAnew(actionId: string): Promise<boolean>;
+	releaseAnew(actionId: string): Promise<void>;
 	isElsewhere(action: QueuedAction, within?: number): boolean;
+	diskIsBehind(clientMessageId: string): boolean;
 	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live?: boolean): Promise<void>;
 	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
 	signedOut(server: string, realm?: string | null): Promise<void>;
@@ -82,6 +85,8 @@ export interface QueuedAction {
 	status: 'pending' | 'synced' | 'failed';
 	createdAt: number;
 	retriedAt?: number;
+	/** When one of the windows began to send it anew, as a new message. */
+	anewAt?: number;
 	error?: string;
 	/** False for revoked/unscoped legacy intent; retry cannot grant new authority. */
 	retryable?: boolean;

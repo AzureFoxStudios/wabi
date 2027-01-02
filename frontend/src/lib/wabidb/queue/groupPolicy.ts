@@ -18,16 +18,18 @@ export const NO_SERVER_QUEUE_ERROR = 'Not sent: nobody can tell any more which s
 
 /** What people write: a message, and a correction of one. */
 export const isWriting = (type: string): boolean => MESSAGE_QUEUE_ACTIONS.has(type) || type === 'edit-message';
+/** What goes out only for the account that did it. */
+export const belongsToAnAccount = (type: string): boolean => isWriting(type) || type === 'delete-message';
 /** When this device holds too much. Never what people write, and never that they took something away. */
-export const mayBeThrownAway = (type: string): boolean => !isWriting(type) && type !== 'delete-message' && type !== 'delete-dm';
+export const mayBeThrownAway = (type: string): boolean => !belongsToAnAccount(type) && type !== 'delete-dm';
 
-/** How a delete is called that stays until the server has answered. One of a guest, or from an earlier Wabi, has no such name: it is gone from here once it has left. */
+/** How a delete is called that stays until the server has answered. One from an earlier Wabi has no such name: it is gone from here once it has left. */
 export const KEPT_DELETE = 'delete:';
 export const isKeptDelete = ({ type, id }: Pick<QueuedAction, 'type' | 'id'>): boolean => type === 'delete-message' && id.startsWith(KEPT_DELETE);
 
 function isUnownedMessage(action: Pick<QueuedAction, 'type' | 'authority'>): boolean {
   const realm = action.authority?.realm;
-  return isWriting(action.type) && (typeof realm !== 'string' || !realm.trim());
+  return belongsToAnAccount(action.type) && (typeof realm !== 'string' || !realm.trim());
 }
 
 export const queueRejectionReason = (action: Pick<QueuedAction, 'type' | 'authority'>): string =>

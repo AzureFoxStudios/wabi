@@ -74,9 +74,12 @@ class WabiDBImpl implements WabiDB {
 	}
 
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo, kept); }
-	async claimRepeat(actionId: string): Promise<boolean> { return this.queue.claimRepeat(actionId); }
+	async claimRepeat(actionId: string, seen?: number): Promise<boolean> { return this.queue.claimRepeat(actionId, seen); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
+	async claimAnew(actionId: string): Promise<boolean> { return this.queue.claimAnew(actionId); }
+	async releaseAnew(actionId: string): Promise<void> { return this.queue.releaseAnew(actionId); }
 	isElsewhere(action: QueuedAction, within?: number): boolean { return this.queue.isElsewhere(action, within); }
+	diskIsBehind(clientMessageId: string): boolean { return this.queue.diskIsBehind(clientMessageId); }
 	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live?: boolean): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept, group, live); }
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
 	async signedOut(server: string, realm?: string | null): Promise<void> { return this.queue.signedOut(server, realm); }

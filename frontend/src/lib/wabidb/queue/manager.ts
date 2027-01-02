@@ -2,7 +2,7 @@ import type { Accepted, DeletePayload, EditPayload, MessagePayload, QueueChange,
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
 import { getServerUrl } from '$lib/serverUrl';
-import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, KEPT_DELETE, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isKeptDelete, isWriting } from './groupPolicy';
+import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, KEPT_DELETE, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, belongsToAnAccount, isKeptDelete } from './groupPolicy';
 import { PATIENT_RECEIPT_MS, UNCONFIRMED_MESSAGE, type MessageSettlement } from '$lib/messageDelivery';
 
 const MAX_QUEUE_SIZE = 10000;
@@ -13,6 +13,9 @@ type NewAction = Omit<QueuedAction, 'id' | 'status' | 'createdAt'>;
 type News = { left?: string; accepted?: Accepted } | null;
 
 const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
+/** For so long a window has it to itself when it sends it anew. After that it may have been closed in the middle of it. */
+const ANEW_MS = 60_000;
+const goesAnew = ({ anewAt }: QueuedAction): boolean => anewAt !== undefined && Math.abs(Date.now() - anewAt) < ANEW_MS;
 
 /** What waits for an answer goes by a name of its own, so that its row, its entry and the server's answer find each
  * other. A message has one edit at most: a newer one takes the place of the last. */
@@ -34,6 +37,8 @@ export class QueueManager {
 	private atWork = new Map<string, Promise<void>>();
 	/** What must not be written down, by its key. It goes with this page, and no other tab knows of it. */
 	private unwritten = new Map<string, QueuedAction>();
+	/** What of `unwritten` lies on the disk as it was before, because there was no room for the change. */
+	private beneath = new Set<string>();
 
 	constructor() {
 		this.db = new QueueDB();
@@ -70,7 +75,7 @@ export class QueueManager {
 		if (GROUP_QUEUE_ACTIONS.has(action.type)) throw new Error('Group membership changes require a live server confirmation');
 		if (CALL_QUEUE_ACTIONS.has(action.type)) throw new Error('Voice actions belong to the current call, not the offline queue');
 		if (ADMIN_ROLE_QUEUE_ACTIONS.has(action.type)) throw new Error(ADMIN_ROLE_QUEUE_ERROR);
-		if (isWriting(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
+		if (belongsToAnAccount(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
 		const id = nameOf(action) || crypto.randomUUID();
 		const record = this._serialize(this.owned(action, group), id);
 
@@ -111,7 +116,7 @@ export class QueueManager {
 			if (!record.unwritten) {
 				try {
 					await this.db.put(key, record);
-					this.unwritten.delete(key);
+					this.forget(key);
 					return;
 				} catch (error) {
 					if (!leaves) throw error;
@@ -136,16 +141,41 @@ export class QueueManager {
 		if (next.unwritten === 'on its way' && (next.status === 'failed' ? next.deliveryOutcome === 'rejected' : next.attemptedAt === undefined)) {
 			try {
 				await this.db.put(key, { ...next, unwritten: undefined });
-				this.unwritten.delete(key);
+				this.forget(key);
 			} catch (error) { console.warn('[queue] Could not write down what was held in memory', error); }
 		}
 		return true;
 	}
+	/**
+	 * A change that holds for this page also when there is no room to write it down. What lay on the disk before stays there then:
+	 * after the page is loaded again nothing of the message is lost, and what goes once more goes by the same name.
+	 */
+	private changeHere(key: string, how: (current: QueuedAction) => QueuedAction | null): Promise<boolean> {
+		return this.inTurn(key, async () => {
+			try { return await this.change(key, how); }
+			catch (error) {
+				console.warn('[queue] Could not write down a change', error);
+				const there = await this.db.get(key) as QueuedAction | undefined;
+				const next = there ? how(there) : null;
+				if (!next) return false;
+				this.beneath.add(key);
+				this.unwritten.set(key, { ...next, unwritten: 'on its way' });
+				return true;
+			}
+		});
+	}
+	/** The disk has it now, or nothing of it is here any more. */
+	private forget(key: string): void { this.unwritten.delete(key); this.beneath.delete(key); }
+	/** There was no room to write down what became of it. After the page is loaded again, it is as it was before that. */
+	diskIsBehind(clientMessageId: string): boolean { return this.beneath.has(`corechat:${clientMessageId}`); }
 	private take(key: string, expected: (current: QueuedAction) => boolean): Promise<QueuedAction | null> {
 		return this.inTurn(key, async () => {
 			const held = this.unwritten.get(key);
 			if (!held) return this.db.takeAction(key, expected);
-			return expected(held) && this.unwritten.delete(key) ? held : null;
+			if (!expected(held)) return null;
+			if (this.beneath.has(key)) await this.db.delete(key);
+			this.forget(key);
+			return held;
 		});
 	}
 
@@ -244,7 +274,8 @@ export class QueueManager {
 		const key = await this.keyOf(actionId);
 		if (key === null) return false;
 		const claim = (current: QueuedAction): QueuedAction | null => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo, kept } : null;
-		const claimed = await this.inTurn(key, async () => {
+		// The server posts it only once, also when the page is loaded again and it goes from the disk a second time.
+		const claimed = sentTo && kept ? await this.changeHere(key, claim) : await this.inTurn(key, async () => {
 			try { return await this.change(key, claim); }
 			catch (error) {
 				// There is no space left to write that down. To take it off the disk needs none: then this page alone knows of it, and it can leave.
@@ -260,22 +291,38 @@ export class QueueManager {
 		return claimed;
 	}
 
-	/** It goes once more. Not when the server refused it meanwhile, or has it, as another tab heard. That it cannot be written down stops nothing: the server posts it only once. */
-	async claimRepeat(actionId: string): Promise<boolean> {
+	/**
+	 * It goes once more. Not when the server refused it meanwhile, or has it, as another tab heard, and not when another tab was faster:
+	 * then it went again since `seen`. That it cannot be written down stops nothing: the server posts it only once.
+	 */
+	async claimRepeat(actionId: string, seen?: number): Promise<boolean> {
 		const key = await this.keyOf(actionId);
-		const claimed = key !== null && await this.update(key, current => current.status === 'pending' && current.sentTo ? { ...current, again: Date.now() } : null)
+		const claimed = key !== null && await this.update(key, current => current.status === 'pending' && current.sentTo && current.again === seen ? { ...current, again: Date.now() } : null)
 			.catch((error) => { console.warn('[queue] Could not write down that a message goes once more', error); return true; });
 		if (claimed) this.changed({ left: actionId });
+		// As in `claimMessage`.
+		else this.elsewhere.add(actionId);
 		return claimed;
 	}
 
 	/** The line was gone between the claim and the sending, or the server refused it for something that is put right by now. Nothing of it is there, so it waits again. */
 	async releaseMessage(actionId: string): Promise<void> {
 		const key = await this.keyOf(actionId);
-		if (key && await this.update(key, current => current.status !== 'pending' && current.deliveryOutcome !== 'rejected' ? null : {
+		if (key && await this.update(key, current => current.status !== 'pending' && (current.deliveryOutcome !== 'rejected' || goesAnew(current)) ? null : {
 			...current, status: 'pending', attemptedAt: undefined, sentTo: undefined, kept: undefined, again: undefined,
 			error: undefined, reason: undefined, deliveryOutcome: undefined, retryable: undefined
 		})) this.changed();
+	}
+
+	/** It is sent anew, as a new message. One window does that: two would be two messages. False when another one is at it, or has done it, and when it waits to go by itself. */
+	async claimAnew(actionId: string): Promise<boolean> {
+		const key = await this.keyOf(actionId);
+		return key !== null && this.changeHere(key, current => isWaiting(current) || goesAnew(current) ? null : { ...current, anewAt: Date.now() });
+	}
+	/** It was not sent anew after all. */
+	async releaseAnew(actionId: string): Promise<void> {
+		const key = await this.keyOf(actionId);
+		if (key && await this.update(key, current => ({ ...current, anewAt: undefined }))) this.changed();
 	}
 
 	/** Its writer takes it back. `onlyWaiting`: not when it may be on its way already. */
@@ -311,8 +358,12 @@ export class QueueManager {
 			const owner = item.authority?.realm;
 			if (!owner || serverOf(owner) !== server || (realm && serverOf(realm) === server && owner !== realm)) continue;
 			const key = `${item.scopeId}:${item.id}`;
-			if (item.unwritten) await this.take(key, current => current.unwritten !== undefined);
-			else if (item.sentTo) await this.update(key, current => ({ ...current, sentTo: undefined }));
+			// What lies on the disk beneath a change that found no room there is what stays of it.
+			if (this.beneath.has(key)) this.forget(key);
+			try {
+				if (this.unwritten.has(key)) await this.take(key, current => current.unwritten !== undefined);
+				else if (item.sentTo) await this.update(key, current => ({ ...current, sentTo: undefined }));
+			} catch (error) { console.warn('[queue] Could not write down that somebody signed out', error); }
 		}
 		this.changed();
 	}
@@ -340,7 +391,7 @@ export class QueueManager {
 			const key = `${item.scopeId}:${item.id}`;
 			// The server has it. Gone from here, no later word about it can bring it back.
 			if (result.status === 'synced') { settled = Boolean(await this.take(key, matches)) || settled; continue; }
-			settled = await this.update(key, current => {
+			settled = await this.changeHere(key, current => {
 				if (!matches(current) || current.status === 'synced') return null;
 				const next = this.refused(current, result);
 				stands = (next ?? current).deliveryOutcome ?? 'rejected';
@@ -384,7 +435,7 @@ export class QueueManager {
 	async clearScope(scopeId: string): Promise<void> {
 		for (const item of await this.listQueue({ scopeId })) {
 			const key = `${item.scopeId}:${item.id}`;
-			await this.inTurn(key, async () => { this.unwritten.delete(key); await this.db.delete(key); });
+			await this.inTurn(key, async () => { this.forget(key); await this.db.delete(key); });
 		}
 		this.changed();
 	}

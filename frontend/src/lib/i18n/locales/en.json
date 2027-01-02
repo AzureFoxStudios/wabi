@@ -12293,7 +12293,7 @@
     "why_group_changed": "Somebody joined or left this group while it waited. See who is here now, then try again.",
     "why_signed_out": "You signed out before it was on its way.",
     "why_no_account": "It doesn't belong to an account on this server.",
-    "why_needs_account": "Only somebody who is signed in can write without a connection.",
+    "why_needs_account": "Without a connection, only somebody who is signed in can do that.",
     "why_live_offline": "There is no connection, and nothing said in a live room is kept for later.",
     "why_live_no_files": "Nothing said in a live room is saved, but the server would keep the file.",
     "why_later_off": "There is no connection, and “Send chat messages later” is off in Settings › Storage."

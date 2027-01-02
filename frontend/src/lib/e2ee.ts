@@ -656,6 +656,7 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		const answered = code > 0 && code < 502;
 		// Without a line this device goes by what it knows. An answer that is of no use can hide that
 		// the conversation is encrypted by now, so an older "not encrypted" does not count beside it.
+		if (answered && turn > (newest.get(key) ?? 0)) said.delete(key);
 		if (cached && (cached.enabled || (allowCached !== 'sealed' && !answered))) return cached;
 		throw new E2eeUnansweredError(error, code);
 	}
@@ -664,13 +665,16 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 /**
  * How things stand now. A "not encrypted" counts only when nothing has happened since the question went out: when
  * encryption is being turned on here, or was turned on meanwhile, that comes first and the server is asked anew.
+ * The same when there is another connection by now and something is to leave over it (`sealed`).
  * The attempt that turns it on asks `itself` and does not wait for its own end.
  */
 async function askHowItIs(channelId: string, allowCached: boolean | 'sealed', itself = false): Promise<E2eeRoomStatus> {
 	const key = roomStatusStorageKey(channelId);
 	for (;;) {
 		const before = forgotten.get(key);
-		const counts = () => (itself || !turningOn.has(key)) && forgotten.get(key) === before;
+		const over = line();
+		const counts = () => (itself || !turningOn.has(key)) && forgotten.get(key) === before &&
+			(allowCached !== 'sealed' || line() === over || line() === null);
 		const status = await askForRoomStatus(channelId, allowCached, counts);
 		if (status.enabled || counts()) return status;
 		if (!itself) await turnedOn(key);
