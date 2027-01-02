@@ -50,6 +50,8 @@ const middleOf = (all: number[]): number => [...all].sort((a, b) => a - b)[all.l
 
 /** Only one shader of the page plays at a time. */
 let playing: ShaderPlayer | null = null;
+/** Whether one does, so that none takes its place by itself. */
+export const onePlays = (): boolean => playing !== null;
 
 export interface PlayerWishes {
 	/** As wide as it is on the screen, in real pixels. */
@@ -102,7 +104,7 @@ export class ShaderPlayer {
 	private unsure = 0;
 	/** How often a still picture was held against one, at the size it has. */
 	private asked = 0;
-	/** When the frame on its way was still missing. */
+	/** When the frame on its way, or the program, was still missing. */
 	private missed = 0;
 	/** How often it was looked for a frame that is overdue. */
 	private late = 0;
@@ -146,7 +148,7 @@ export class ShaderPlayer {
 		playing = this;
 		const gl = this.gl = this.canvas.getContext('webgl2', { alpha: true, antialias: !!this.wishes.thing, depth: !!this.wishes.thing, premultipliedAlpha: false, powerPreference: 'low-power' });
 		if (!gl) return this.end({ why: 'no_drawing' });
-		this.given = performance.now();
+		this.given = this.missed = performance.now();
 		const later = gl.getExtension('KHR_parallel_shader_compile');
 		const made = (kind: number, text: string) => { const one = gl.createShader(kind)!; gl.shaderSource(one, text); gl.compileShader(one); return one; };
 		const vertex = made(gl.VERTEX_SHADER, this.plan.vertex), fragment = made(gl.FRAGMENT_SHADER, this.plan.fragment), program = gl.createProgram()!;
@@ -157,6 +159,7 @@ export class ShaderPlayer {
 			if (performance.now() - from > MAKING * patience()) return this.heavy('it was not made in time');
 			await new Promise((done) => setTimeout(done, 30));
 			if (this.over) return;
+			this.missed = performance.now();
 		}
 		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
 			if (gl.isContextLost()) return this.taken('the card gave up while it was made');
@@ -514,7 +517,8 @@ export class ShaderPlayer {
 	private compare(cost: number | null, whole: number) {
 		if (cost === null && ++this.unsure <= 3) { this.asideTook = 0; if (!this.moving) this.later(ASIDE); return; }
 		if (cost !== null) this.unsure = 0;
-		this.settle(cost ?? whole);
+		// That alone is no reason for the short way out.
+		this.settle(cost ?? Math.min(whole, SECONDS * patience()));
 	}
 
 	private settle(took: number) {
@@ -591,8 +595,9 @@ export class ShaderPlayer {
 
 	/** The card is gone. Over something that took long it was ours; otherwise nobody here had anything to do with it. */
 	private taken(because: string) {
-		const busy = !this.program || this.fence ? performance.now() - this.given : 0;
-		if (busy > AT_ONCE * patience()) return this.heavy(because);
+		// Up to the last look and not up to now: a computer that slept did not look, and its clock went on.
+		const busy = !this.program || this.fence ? this.missed - this.given : 0;
+		if (this.slow || busy > AT_ONCE * patience()) return this.heavy(because);
 		if (!this.over) console.warn(`[shader] taken away at ${this.canvas.width} pixels`);
 		this.end({ why: 'taken' });
 	}

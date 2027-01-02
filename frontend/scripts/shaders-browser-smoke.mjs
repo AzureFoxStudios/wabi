@@ -197,7 +197,14 @@ try {
 		await slider(card, 'Glow').fill('0.3');
 		const canvas = card.locator('canvas').first(), take = () => canvas.evaluate((one) => one.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
 		const before = await canvas.elementHandle();
+		await card.evaluate((node) => { node.closest('.chat-container').style.display = 'none'; });
+		// The browser says so with one of its next pictures, and a busy machine makes few of them.
+		await page.waitForTimeout(3000);
 		await take();
+		await stage(card, 'off').waitFor({ state: 'attached' });
+		await page.waitForTimeout(1000);
+		assert.equal(await stage(card, 'off').count(), 1, 'it waits until somebody sees it');
+		await card.evaluate((node) => { node.closest('.chat-container').style.display = ''; });
 		await page.waitForFunction((one) => !one.isConnected, before);
 		await stage(card, 'on').waitFor();
 		assert.ok(await moves(page, card), 'it moves again');

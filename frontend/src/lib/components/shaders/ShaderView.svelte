@@ -71,6 +71,8 @@
 	let gone = false;
 	/** When the graphics card was last taken away from it. */
 	let takenAt = -Infinity;
+	/** It was taken while nobody saw it, and begins again when somebody does. */
+	let waits = false;
 	let seen = true;
 
 	const FEW = 4;
@@ -108,13 +110,21 @@
 		takenAt = performance.now();
 		player = null;
 		stage = 'off';
-		void start(false, moving);
+		waits = true;
+		see();
+	}
+	/** Another one that somebody started meanwhile keeps its place. */
+	async function resume() {
+		waits = false;
+		const { onePlays } = await import('$lib/shaders/play');
+		if (!gone && stage === 'off' && !onePlays()) void start(false, moving);
 	}
 
 	/** The first press. Where less motion is wanted it shows a still picture, and the next press moves it. */
 	async function start(quiet = false, moves = !calm()) {
 		if (stage === 'coming' || stage === 'on') return;
 		stage = 'coming';
+		waits = false;
 		trouble = null;
 		const mine = ++run;
 		const late = () => gone || mine !== run;
@@ -266,7 +276,10 @@
 	}
 	/** What can stand in a box that holds a picture. */
 	const choicesFor = (knob: Knob) => [...choices, ...ownPictureNames(knob).map((value) => ({ value, label: $_(`shader.picture.${value}`) }))];
-	const see = () => player?.rest(!seen || document.hidden);
+	const see = () => {
+		player?.rest(!seen || document.hidden);
+		if (waits && seen && !document.hidden) void resume();
+	};
 	/** Fingers and the mouse button that hold the thing, and where they were. */
 	const held = new Map<number, { x: number; y: number }>();
 	function hold(event: PointerEvent) {
