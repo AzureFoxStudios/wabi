@@ -1,7 +1,7 @@
 # Backup and Recovery
 
 **Status:** canonical conservative runbook for the current single-Authority deployment.  
-**Updated:** 2026-12-23
+**Updated:** 2027-01-02
 
 This document intentionally describes the boring recovery path that can be reasoned about today.
 

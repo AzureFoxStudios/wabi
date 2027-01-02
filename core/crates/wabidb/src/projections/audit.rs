@@ -13,7 +13,7 @@
 //! |---|---|
 //! | `role_assigned` | `ingest_event("rbac", "assign_role", ...)` |
 //! | `role_removed` | `ingest_event("rbac", "remove_role", ...)` |
-//! | `channel_settings_updated` | `ingest_event("channel", "update_settings", ...)` |
+//! | `channel_settings_updated` | `ingest_event("channel", "update_settings", ...)`: who changed which settings, not what they wrote |
 //!
 //! Payment events (`payment_*`) are stored in the generic `"events"` index
 //! by the dispatcher's fallback path (no dedicated audit handler needed).
