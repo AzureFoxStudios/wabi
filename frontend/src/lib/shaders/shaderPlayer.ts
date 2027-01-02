@@ -102,6 +102,8 @@ export class ShaderPlayer {
 		gl.disable(gl.BLEND);
 		for (const name of this.pictureNames()) this.hang(name);
 		this.moving = moving;
+		// A still picture from the very beginning is often an empty one.
+		if (!moving) this.clock = 2;
 		this.wanted = true;
 		this.last = performance.now();
 		this.next();
@@ -130,6 +132,9 @@ export class ShaderPlayer {
 
 	/** A picture under a name: one of the post, or one of ours. `TEXTURE` is what Godot paints on, `behind` what lies under it. */
 	setPicture(name: string, picture: Picture) {
+		const before = this.pictures.get(name);
+		if (before && typeof before !== 'string') before.close();
+		if (this.over) { if (typeof picture !== 'string') picture.close(); return; }
 		this.pictures.set(name, picture);
 		if (this.program) { this.hang(name); this.redraw(); }
 	}
@@ -262,7 +267,7 @@ export class ShaderPlayer {
 			if (this.over || !gl || !this.fence) return;
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
-			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
+			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP && !document.hidden ? this.end({ why: 'heavy' }) : this.wait();
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }

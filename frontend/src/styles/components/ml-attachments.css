@@ -210,7 +210,8 @@
 .image-container,
 .video-container,
 .audio-container,
-.model-container {
+.model-container,
+.shader-container {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
