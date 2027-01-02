@@ -1,11 +1,10 @@
 	<script lang="ts">
-	import { takeRegisterRequest } from '$lib/guestClosing';
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { register, login, joinAsGuest, getLaunchPageConfig, getPublicAuthPolicy, getSetupStatus, type LaunchPageConfig } from '$lib/api';
 	import type { AuthPolicy } from '../../../../shared/adminPolicyContracts';
-	import { clearAuthSession, setAuthToken, setPersistentAuthToken, setStoredDbUserId } from '$lib/authSession';
+	import { browserRemembersSignIn, clearAuthSession, setAuthToken, setPersistentAuthToken, setStoredDbUserId } from '$lib/authSession';
 import { setRefreshToken } from '$lib/api/authRefresh';
 		import { retryDecryptLoadedDmMessages } from '$lib/socket';
 	import { _, getAvailableLocales, currentLocale, setAppLocale } from '$lib/i18n';
@@ -71,12 +70,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	/** Counts the servers asked on this page. An answer that comes after the next one was picked is dropped. */
 	let asking = 0;
 	/** What the server says about itself: its look, who may join, whether nobody owns it yet. */
-	function askServer(openOnRegister = false): void {
+	function askServer(): void {
 		const mine = ++asking;
 		launchPageConfig = lookInPage();
 		if (!launchPageConfig) void getLaunchPageConfig().then((config) => { if (mine === asking) launchPageConfig = config && withPicturesFrom(getServerUrl(), config); })
 			.catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
-		void askWhoMayJoin(openOnRegister, mine);
+		void askWhoMayJoin(mine);
 		void getSetupStatus().then((status) => { if (mine === asking && status.setupRequired) bringFirstSteps(); });
 	}
 	/** Another server than the one this page came from: its pictures lie there. Wabi's own drawing is here already. */
@@ -86,14 +85,13 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		return { ...config, logoUrl: isWabiLogo(config.logoUrl) ? config.logoUrl : at(config.logoUrl) ?? '', backgroundImageUrl: at(config.backgroundImageUrl), heroImageUrl: at(config.heroImageUrl) };
 	}
 	/** Who may make an account here. Until the server has said, the page offers it: the server decides anyway. */
-	async function askWhoMayJoin(openOnRegister: boolean, mine: number): Promise<void> {
+	async function askWhoMayJoin(mine: number): Promise<void> {
 		authPolicy = { ...UNTIL_TOLD };
 		for (let wait = 3000; !gone; wait = Math.min(60_000, wait * 2)) {
 			const policy = await getPublicAuthPolicy();
 			if (gone || mine !== asking) return;
 			if (policy) {
 				authPolicy = policy;
-				if (openOnRegister && policy.allowRegister && policy.mode !== 'invite') authMode = 'register';
 				if ((!policy.allowRegister || policy.mode === 'invite') && !wizardMode) authMode = 'login';
 				return;
 			}
@@ -265,6 +263,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			clearAuthSession();
 			setStoredDbUserId(null);
 			setAuthToken(result.accessToken);
+			setRefreshToken(result.refreshToken);
+			// Their place waits for this device, also after the tab was closed. What the browser remembers of a member stays.
+			if (!browserRemembersSignIn()) setPersistentAuthToken(result.accessToken);
 			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'guest' });
 		} catch (cause) {
 			error = failure(cause, 'login.err_guest_join', 'login.errors.no_answer_guest');
@@ -323,14 +324,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		injectNeutralBranding();
 		// The selected theme owns accents and ambient effects. Login must not
 		// replace it with a random theme or leave root-level overrides behind.
-		// A guest who chose "Create an account" when the server closed to guests lands on the form.
-		const openOnRegister = takeRegisterRequest();
 		const configured = getConfiguredServerUrl();
 		const resolved = resolveServerUrl();
 		showConnectionPrompt = !configured && (resolved.source === 'dev_tauri' || resolved.source === 'prod_tauri');
 		serverDomain = configured || (showConnectionPrompt ? '' : resolved.url);
 		// The app starts without a server. Nobody is asked anything before one is picked.
-		if (!noServerYet()) askServer(openOnRegister);
+		if (!noServerYet()) askServer();
 	});
 </script>
 
@@ -352,7 +351,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		{#key unownedServer}
 			<!-- Picked in the app: whoever typed somebody else's new server by mistake gets out again. -->
 			<svelte:component this={FirstSteps} server={unownedServer} address={serverAddress} onserver={serverOfPage() !== unownedServer ? openServerPrompt : undefined}
-				onsignin={() => { wizardMode = false; authMode = 'login'; void askWhoMayJoin(false, ++asking); }}
+				onsignin={() => { wizardMode = false; authMode = 'login'; void askWhoMayJoin(++asking); }}
 				ondone={(owner) => { if (owner) dispatch('login', { ...owner, authMethod: 'registered' }); }} />
 		{/key}
 	{:catch}

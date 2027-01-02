@@ -52,6 +52,17 @@ describe('member menu follows the rank rule', () => {
 		expect(menu(user(1, 'owner'), user(4, 'member'))).toContain('make-role:admin');
 	});
 
+	test('a guest is sent away by those who may ban, and nobody offers a ban the server refuses', () => {
+		const guest = { ...user(9, 'guest'), isRegistered: false } as User;
+		for (const viewer of [user(1, 'owner'), user(2, 'admin')]) {
+			expect(menu(viewer, guest)).toContain('send-away');
+			expect(menu(viewer, guest)).not.toContain('ban-user');
+			expect(menu(viewer, user(4, 'member'))).not.toContain('send-away');
+		}
+		for (const viewer of [user(5, 'mod'), user(4, 'member')]) expect(menu(viewer, guest)).not.toContain('send-away');
+		expect(menu(user(1, 'owner'), guest).some((id) => id.startsWith('make-role:'))).toBe(false);
+	});
+
 	test('a refused emoji delete is shown, not silent', () => {
 		expect(SURFACED_SOCKET_ERRORS).toContain('delete-emoji-error');
 	});

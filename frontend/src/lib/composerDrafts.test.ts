@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ComposerDraftMemory } from './composerDrafts';
+import { ComposerDraftMemory, draftsGoAlong } from './composerDrafts';
 
 describe('composer session drafts', () => {
   test('simultaneous center and dock editors do not cancel one another', () => {
@@ -30,6 +30,15 @@ describe('composer session drafts', () => {
     old.save('late'); old.clear();
     expect(old.current()).toBe(false);
     expect(memory.open('channel').initial).toBe('new');
+  });
+  test('what a guest was writing is still there after the place was kept', () => {
+    let realm = 'server/guest/9';
+    const memory = new ComposerDraftMemory<string>(() => realm);
+    const open = memory.open('one'); open.save('half a sentence');
+    realm = 'server/user/9';
+    draftsGoAlong();
+    expect(open.current()).toBe(true);
+    expect(memory.open('one').initial).toBe('half a sentence');
   });
   test('logout/server/account changes discard drafts and fence old work', () => {
     let realm: string | null = 'server/account';

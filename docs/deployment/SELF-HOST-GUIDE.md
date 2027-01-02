@@ -21,7 +21,7 @@ need Git, Rust, Node, Docker or a separate database.
    creates the first owner. The first time takes up to a minute.
 4. Press **Invite a friend**. Wabi asks whether to open the community to your
    Wi-Fi, then shows a code for a phone's camera and the same link to send. It is
-   for one person and lasts 24 hours. When your friend has joined, the page says so
+   for one person and lasts 7 days. When your friend has joined, the page says so
    and leads you into the room.
 5. **Hosting settings** stop or restart hosting and make a backup.
 
@@ -60,7 +60,10 @@ one-use code to the person's camera or send the link next to it; nobody has to t
 an address. If the phone can't open it, **It doesn't open?** under the code offers
 this computer's other addresses. If none is found, connect to Wi-Fi or Ethernet and
 try again. **Hosting settings** also accept a reachable private HTTP or public HTTPS
-address and let you choose the invitation lifetime.
+address and let you choose the invitation lifetime. **All invitations** is the list of
+everything you have given out: who it is for, whether it was opened, who joined and
+until when it works. There you copy a link again, give it more time or places, or take
+it back. As long as nobody has been given the last one, **Invite a friend** shows the same one again.
 The recipient can scan the code or press **I have an invitation** in the app and
 paste the link. The page shows the name and picture of your community, asks for a
 name and one password, and leads into the first text channel; a Welcome page
@@ -68,10 +71,11 @@ you have filled in comes before that. Existing members can sign in
 using the server address. A loopback address such as `127.0.0.1` points to each
 person's own computer and cannot be shared with someone on another device.
 
-Invitations expire and admit one account. An interrupted account creation may
-consume the invitation; the owner can create a replacement. Invitations do
+An invitation lets in one person for 7 days unless you choose otherwise: up to 500
+people or no limit, and from an hour to forever. If the server itself goes down while an
+account is being made, that can use up a place; the owner can give the same link another one. Invitations do
 not open router ports, provision tunnels or prove network reachability. The
-host screen hides its link and QR when the displayed invitation expires.
+host screen hides its link and QR when the invitation on it runs out.
 
 Tailcat is bundled as an optional private transport for Wabi clients. Its
 current enrollment requires an existing Wabi account and registered device

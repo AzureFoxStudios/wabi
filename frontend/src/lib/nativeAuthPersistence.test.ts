@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), conf
 Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {}, location: { origin: 'https://tauri.localhost', hostname: 'tauri.localhost', protocol: 'https:', port: '' } }, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { clearAuthSession, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken, setPersistentAuthToken, setGuestSessionId, setTemporaryGuestSession, isTemporaryGuestSession, setGuestStaysUntil, guestStays } = await import('./authSession');
+const { clearAuthSession, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken, setPersistentAuthToken, setGuestSessionId, setTemporaryGuestSession, isTemporaryGuestSession } = await import('./authSession');
 const { getRefreshToken, setRefreshToken, tryRefresh } = await import('./api/authRefresh');
 const { hydrateNativePersistentAuthToken } = await import('./nativeAuthPersistence');
 const { nativeAuthQueue } = await import('./nativeAuthQueue');
@@ -34,14 +34,18 @@ test('bootstrap completion cannot restore credentials after logout and a guest v
 	expect(isTemporaryGuestSession(scope)).toBe(true);
 });
 
-test('a guest visit outlasts a reload only until the time the server named, on that server, and ends with the session', () => {
-	expect(guestStays(scope)).toBe(false);
-	setGuestStaysUntil(2_000, scope);
-	expect([guestStays(scope, 1_999), guestStays(scope, 2_000), guestStays('https://other.example', 1_000)]).toEqual([true, false, false]);
-	setGuestStaysUntil(null, scope);
-	expect(guestStays(scope, 1_000)).toBe(false);
-	setGuestStaysUntil(2_000, scope); clearAuthSession(scope);
-	expect(guestStays(scope, 1_000)).toBe(false);
+test('whether a tab is a guest\'s is what its token says; without a token it is what the tab was', () => {
+	const token = (claims: object) => `x.${btoa(JSON.stringify(claims))}.y`;
+	clearAuthSession(scope); setTemporaryGuestSession(true, scope);
+	setAuthToken(token({ sub: '9', is_guest: true }), scope);
+	expect(isTemporaryGuestSession(scope)).toBe(true);
+	// Another tab kept the place, and this one goes on with the member's token.
+	setAuthToken(token({ sub: '9', is_guest: false }), scope);
+	expect(isTemporaryGuestSession(scope)).toBe(false);
+	setAuthToken(null, scope);
+	expect(isTemporaryGuestSession(scope)).toBe(true);
+	clearAuthSession(scope);
+	expect(isTemporaryGuestSession(scope)).toBe(false);
 });
 
 test('in-flight keyring write settles before logout deletion', async () => {

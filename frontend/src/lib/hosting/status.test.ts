@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { firstHostStep, hasOwnPlace, hostState, shouldOpenHosting, type HostStatus } from './status';
+import { firstHostStep, hasOwnPlace, hostState, opensWithHosting, shouldOpenHosting, type HostStatus } from './status';
 
 const fresh: HostStatus = {
-	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
+	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', byItself: false, error: null,
 	dataDirectory: '/profile/community', logDirectory: '/profile/logs', backupIds: [], binaryAvailable: true,
 	buildRevision: 'test', testBuild: true, communityName: null, hasCommunity: false, serverId: null
 };
@@ -17,6 +17,19 @@ describe('desktop existing navigation and status', () => {
 	test('ready configured community and unrelated saved server preserve normal scoped navigation', () => {
 		expect(shouldOpenHosting(ready.localUrl, { ...ready, setupRequired: false })).toBe(false);
 		expect(shouldOpenHosting('https://another.example', { ...ready, running: false, ready: false })).toBe(false);
+	});
+	test('the app waits for a place that opens by itself, but not for minutes', async () => {
+		const never = () => new Promise<HostStatus>(() => {});
+		const open = async () => ({ ...ready, setupRequired: false });
+		const broken = () => Promise.reject(new Error('no answer'));
+		const asked = (url: string | null, far: boolean, status: () => Promise<HostStatus>) => opensWithHosting(url, far, status, 20);
+		expect(await asked(ready.localUrl, false, open)).toBe(false);
+		expect(await asked(ready.localUrl, false, never)).toBe(true);
+		expect(await asked(ready.localUrl, false, broken)).toBe(false);
+		// Somewhere else, and a place in another house behind an address of this computer.
+		expect(await asked('https://another.example', false, never)).toBe(false);
+		expect(await asked('http://127.0.0.1:20222', true, never)).toBe(false);
+		expect(await asked(null, false, never)).toBe(true);
 	});
 	test('exposes four honest lifecycle states', () => {
 		expect(hostState(fresh)).toBe('stopped');
@@ -58,6 +71,7 @@ describe('which screen the hosting page begins with', () => {
 		expect(firstHostStep(own, '', own.localUrl)).toBe('start');
 		expect(firstHostStep(own, 'invite', own.localUrl)).toBe('wifi');
 		expect(firstHostStep({ ...own, sharing: 'lan' }, 'invite', own.localUrl)).toBe('code');
+		expect(firstHostStep({ ...own, sharing: 'away' }, 'invite', own.localUrl)).toBe('code');
 	});
 });
 

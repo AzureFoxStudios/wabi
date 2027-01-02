@@ -805,6 +805,7 @@ fn policy_default(key: &str) -> Value {
         "member_ai_placement" => json!({ "membersMayPlace": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
+        crate::upload_share::KEY => json!(crate::upload_share::Share::DEFAULT),
         "safety_rules_for_admins" => json!({ "mode": "skip" }),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
@@ -891,6 +892,7 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         ("member_ai_placement", json!({ "membersMayPlace": false })),
         ("ai_conversation_limits", json!(crate::bot_conversation::Limits::STRICT)),
         ("bot_surface_limits", json!(crate::bot_surface_limits::Limits::STRICT)),
+        (crate::upload_share::KEY, json!(crate::upload_share::Share::DEFAULT)),
         ("safety_rules_for_admins", json!({ "mode": "block" })),
         ("guest_profile_images", json!({ "guestImagesAllowed": false })),
         ("call_helper_machines", json!({ "adminsMayAdd": false })),
@@ -1080,6 +1082,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "member_ai_placement"
             | "ai_conversation_limits"
             | "bot_surface_limits"
+            | "upload_share"
             | "safety_rules_for_admins"
             | "guest_profile_images"
             | "guest_default_media"
@@ -1256,6 +1259,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/payments/blocks/{user_id}", delete(clear_payment_block))
         .route("/stats", get(get_dashboard_stats))
         .route("/revoke/user", post(revoke_user))
+        .route("/guests/{user_id}/end", post(end_guest_visit))
         .route("/revoke/all", post(revoke_all))
         .route("/revoke/token", post(revoke_token))
         .route("/transfer-ownership", post(transfer_ownership))
@@ -1378,6 +1382,10 @@ pub async fn list_users(
         let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
         users.retain(|user| visible.contains(&(user.user_id as i64)));
     }
+    // A guest who is not here is nobody to pick; their place only waits for them.
+    let mut here = crate::socketio::people_here(&state).await;
+    here.insert(auth.user_id);
+    users.retain(|user| !crate::guest_departure::is_guest_row(user) || here.contains(&(user.user_id as i64)));
     let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users
@@ -1776,7 +1784,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | crate::upload_share::KEY | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -2094,6 +2102,21 @@ async fn save_policy(
             return policy_unavailable(&error);
         }
         tracing::info!(actor, %value, "limits for what AIs write outside chat saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == crate::upload_share::KEY {
+        // One field and no other.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 1);
+        let Some(share) = crate::upload_share::Share::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send percent from 1 to 100");
+        };
+        let mut value = json!(share);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %value, "how much of the free disk one person can fill saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "safety_rules_for_admins" {
@@ -3186,6 +3209,31 @@ async fn revoke_user(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
     Json(json!({ "success": true, "userId": input.user_id })).into_response()
+}
+
+/// Send a guest away: every sign-in of the visit ends, and with it the place that
+/// would wait for a day. A guest cannot be banned, because nobody is behind the
+/// account once it is gone. As for a ban, no password is asked for again.
+async fn end_guest_visit(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(guest): Path<i64>,
+) -> Response {
+    let actor_id = match admin_auth(&headers, &state).await {
+        Ok(actor_id) => actor_id,
+        Err(resp) => return resp,
+    };
+    match crate::guest_places::send_away(&state, guest).await {
+        Ok(true) => {
+            tracing::info!(actor_id, guest, "a guest was sent away");
+            Json(json!({ "success": true, "userId": guest })).into_response()
+        }
+        Ok(false) => json_error(StatusCode::CONFLICT, "This is not a guest any more"),
+        Err(error) => {
+            tracing::warn!(%error, guest, "a guest could not be sent away");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "The visit could not be ended")
+        }
+    }
 }
 
 /// Revoke ALL outstanding tokens at once (e.g. after a suspected breach).

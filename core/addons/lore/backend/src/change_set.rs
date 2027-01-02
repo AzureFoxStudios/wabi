@@ -147,7 +147,7 @@ impl LoreService {
         }
     }
 
-    async fn status_text(&self, repo: &LoreRepo) -> anyhow::Result<String> {
+    pub(super) async fn status_text(&self, repo: &LoreRepo) -> anyhow::Result<String> {
         let status = run_lore(&self.config.lore_binary_path, &repo.working_tree, &["status"], self.config.mode).await?;
         Ok(String::from_utf8_lossy(&status.stdout).into_owned())
     }

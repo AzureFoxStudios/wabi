@@ -195,6 +195,85 @@ beyond-localhost services, public-path integration.
 5. **Cross-NAT punch spot-check** — RECIPE BELOW; requires a physical second network, so it
    stays open until someone runs it.
 
+### An invitation with a key of its own (1 January 2027, server half)
+
+Private access wanted an account before it let a device in, so a new friend in another home could
+not join over it. Now an invitation can bring a key. Rules 11 and 12 of
+`.claude/skills/wabi-tailcat-access/SKILL.md` say how it works and what must stay true.
+
+Measured with the real program (0.4.0) between two homes, over a relay:
+
+- Without `--key` the listener's address changes at every start, so every new device and every
+  restart shut out whoever had the address. With a saved key it stays the same.
+- A running client never came back after the listener started again (watched for over 4 minutes);
+  a new one was in after 1.4 to 4.3 seconds. The app has to notice and dial anew.
+- Two listeners side by side work: each client key reaches its own listener and only its one port.
+- A listener takes about 25 MB of memory.
+- The whole way with the real server, host and friend in two homes: an invitation is made in 0.3 s, the
+  friend is in with their own device after 8.5 to 9.7 s. After another new device, or after the
+  server was off, a client that dials anew is back in about 6 s, with the same address.
+- A client contacts the server before it listens. Dialled in the first moments after the door opened, that
+  contact can get lost, and the program does not repeat it: dial again after a few seconds.
+
+After this update the address of an existing server changes once more. Then it stays as long as the
+saved key and the relay setting stay. The desktop app asks the server for the address, so it needs
+another way there to get the new one; somebody who only comes over private access gets it from the host.
+
+A server that stops says goodbye: it closes the members' connections and waits 150 ms before it ends
+the listener. In five short breaks between two homes the friend had the host's next line 1 to 7
+seconds after it was written. Without the goodbye it took 25 to 35, because their app only noticed
+after 27. A crash or a power cut still takes that long.
+
+Known limits:
+
+- On Windows a command line holds 32,767 characters, and the list of devices travels in it. So a server
+  takes 400 devices there and 1,600 elsewhere, ten for each account and five new ones an hour for each.
+- New devices go in together: two restarts for them are at least 20 seconds apart. Somebody who joins right
+  after somebody else waits up to that long before their own computer is let in. A device that is taken
+  away is out at once.
+- A member who has not signed in yet shares one request count with the others who have not.
+- The first start of each listener writes its key. A live backup that runs in that moment finds its
+  list of files changed, ends with an error and has to be started again. It happens twice in the life
+  of a server.
+
+### The app's half (1 January 2027)
+
+**The owner.** When somebody switched private access off in Admin, the page says before the press that an
+invitation switches it on again. `host_invite` with `anywhere` (`src-tauri/src/hosting/mod.rs`) makes a key pair, switches private
+access on and asks for an invitation with the public half. The private half goes into the message
+and nowhere else: `wabi://join#invite=…&door=…&at=…&key=…` (`frontend/src/lib/hostInvites.ts`). Without a way
+out of the house the invitation still works in the Wi-Fi, and the page says so. "Only me" holds
+private access shut too (`WABI_TAILCAT_HOLD`), so a place still starts shut.
+
+A place is open to nobody, to other houses only (`away`: the listener stays on 127.0.0.1, right for a
+café), or to the Wi-Fi and other houses (`lan`). Whoever ticks "Open by itself when Wabi starts" gets `away`
+with the next start of the app, never the Wi-Fi: a file `opens-by-itself` beside `host.json` names the
+place it was ticked for. Nothing starts the app itself when the computer starts.
+
+**The friend.** `/join` opens the way with the invitation's key (`tailcat_visit`), makes the account,
+registers a key this computer made for this place alone and changes over to it
+(`frontend/src/lib/hosting/fromAfar.ts`). The invitation's key stands in a file until the program listens,
+because the program takes it no other way. The place is written down (`tailcat_keep`) once it has named,
+over the new way, the address that stands in the invitation. Until then it is a visit, and the list of
+servers and every sign-in stay as they were. The page says that the place is new on this computer, or
+that another one with its name is in the list already.
+
+**Afterwards.** The place is kept under a local port (`tailcat_places.json`), because the app keeps
+sign-in, drafts and settings under the address. When the app opens with that address it connects
+first (`tailcat_open`). While it is connected, `keep` in `src-tauri/src/tailcat.rs` asks for the server after
+a connection broke off or after a silent minute, and dials anew when nobody answers.
+
+One tunnel at a time, and the newest wish wins (`TailcatState::change`): what is being opened makes way at
+once, and the program belongs to its tunnel from its first moment, so nothing is left running after a
+change, a stop or the end of the app, also when the app is killed. A place's port is taken for good, connected or not: no other place ever
+gets it. A list of places that is damaged is put aside (`tailcat_places.damaged.json`), not written over.
+
+An invitation's way in lasts as long as the page somebody joins on. Once the place has said the members' address, a try
+that fails is made again there, never over the invitation: that way ended with the change-over.
+
+Limits: one such place at a time in an app (the list of servers says that the others wait), computers only, and a second account of the same place
+on the same computer is refused (`DEVICE_KEY_HELD`).
+
 ### Cross-NAT punch results (2026-09-02, ironin → Tim — REAL second network)
 
 Throwaway allow-listed listener on Tim (v0.4.0, port 13001, no production exposure); client =

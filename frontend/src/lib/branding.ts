@@ -140,6 +140,8 @@ declare global {
 		__wabiWithWords?: <Module>(screen: Promise<Module>) => Promise<Module>;
 		/** The same for what plays a flow map, or also for the windows that make and send one. */
 		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
+		/** Everything that a piece of a page needs (lib/laterPart.ts), by the address of its script. */
+		__wabiFetchPart?: (address: string) => Promise<unknown>;
 		/** Done when the stylesheets of the page are here: the start screen does not wait for them. */
 		__wabiLook?: () => Promise<unknown>;
 		/** A file the start cannot do without got lost. Whether the start screen sees to it (src/app.html). */

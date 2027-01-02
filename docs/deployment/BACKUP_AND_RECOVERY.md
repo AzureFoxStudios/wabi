@@ -201,6 +201,7 @@ In `main` since 24 December 2026. The same `admin_policies.json` can hold two mo
 In `main` since 24 December 2026.
 
 - `admin_policies.json` can hold `bot_surface_limits`: how many forum posts AIs may write in a row, and how many forum, wiki and card writes one AI may make in a minute in one room. Nothing saved means 10 and 20. When it cannot be read each is 1. An older version of Wabi ignores the key and keeps it in the file; there AIs are not limited outside chat.
+- `admin_policies.json` can hold `upload_share` (`percent`, 1 to 100): how much of the disk's free room the files of one person can fill. Nothing saved, or a number that cannot be read, means 50. An older version of Wabi ignores the key and keeps it in the file.
 - `bot_ai_sponsors.json` in the data directory holds which member pays for which bot, and the Projects they shared it with. It holds account and room numbers, no names, keys or amounts.
   - **Missing:** no bot is marked, so everybody in a bot's Projects can use it. Removing the file therefore opens members' own bots: do not remove it to "repair" it.
   - **Cannot be read:** the server starts, and no Project Assistant request starts, resumes or goes on with any bot, and the server's bots answer nobody in chat. People's chat, cards and wiki work, and so do members' own AIs. Wabi never writes over the file. Damaged while the server runs, what was known holds and changes are refused.
@@ -487,7 +488,7 @@ The receipt is a workflow guard bound to the encrypted archive and its persisted
 
 ### Look into a backup without starting a server from it
 
-`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup, restore it again without `--inactive`.
+`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1`. From the backup of a stopped server it leaves the sign-in key (`data/jwt_secret`) out. **A live backup keeps the key in the copy**, with or without this option: whoever gets that folder can make valid sign-ins for the running server, so keep it as safe as the server itself. Use it to check that a backup can be decrypted and is complete. To run a server from the backup of a stopped server, restore it again without `--inactive`. A live backup can't be started as a server, no command does that yet.
 
 A retired machine that comes back does not catch up. Its data tree stays fenced, and every change after the move is only on the new Authority. Restore a new backup of the new Authority there, or remove the old tree.
 

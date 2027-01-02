@@ -348,6 +348,7 @@ async fn upload_whiteboard_image(
                 .wdb
                 .room_owner_precondition(&channel_id, "upload_whiteboard_image")?;
 
+            let _share = crate::upload_share::admit_bytes(&state, user_id, file_data.len() as u64).await?;
             state
                 .upload_registry
                 .publish_bytes(
@@ -468,6 +469,7 @@ async fn upload_whiteboard_font(
                 .wdb
                 .room_owner_precondition(&channel_id, "upload_whiteboard_font")?;
 
+            let _share = crate::upload_share::admit_bytes(&state, user_id, file_data.len() as u64).await?;
             state
                 .upload_registry
                 .publish_bytes(

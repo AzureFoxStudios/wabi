@@ -91,6 +91,15 @@ function paintIn({ kind, width, height, still }) {
 	}
 }
 
+/** Runs in the page before the app does, in Playwright's WebKit: that one has no microphone, and lets no sound start before somebody clicked. */
+function likeSafari() {
+	const media = window.__media = navigator.mediaDevices; // held, or WebKit makes a new one without what is written on it
+	const all = [], Real = window.AudioContext;
+	window.AudioContext = class extends Real { constructor(...how) { super(...how); all.push(this); } };
+	addEventListener('pointerdown', () => { for (const one of all) if (one.state !== 'running') void one.resume(); }, true);
+	media.enumerateDevices = async () => [{ kind: 'audioinput', label: 'Microphone', deviceId: 'made-up', groupId: 'made-up' }];
+}
+
 /** A sound file with somebody who talks: words of three syllables with a breath between them, over and over. */
 async function talking(folder) {
 	const rate = 48_000, file = join(folder, 'talking.wav'), sound = Buffer.alloc(44 + rate * 22 / 10);
@@ -113,8 +122,9 @@ async function talking(folder) {
  * `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import.
  * `hiding`: for a check in which somebody looks at another tab.
  * `talk`: everybody's microphone hears somebody who talks. The browser's own only ticks, twice a second for 20 ms.
+ * `webkit`: Playwright's, for people with `safari`.
  */
-export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hiding = false, talk = false } = {}) {
+export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hiding = false, talk = false, webkit } = {}) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
@@ -122,7 +132,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	const app = await serve();
 	const oldRoot = process.env.WABI_CALL_TEST_OLD_APP;
 	const lines = [];
-	let oldApp, registering = Promise.resolve();
+	let oldApp, safariBrowser, registering = Promise.resolve();
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
@@ -143,8 +153,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
 	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs.
 	 *  `voiceStays`: a browser that makes no voice smaller by itself on a weak line, as Safari.
-	 *  `touch`: a device for fingers, as a phone. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, voiceStays = false, viewport = { width: 1280, height: 800 }, touch = false } = {}) {
+	 *  `touch`: a device for fingers, as a phone.
+	 *  `safari`: in the engine of an iPhone and of the Linux app. It has to hear `tones`, and somebody has to click before the first sound. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, voiceStays = false, viewport = { width: 1280, height: 800 }, touch = false, safari = false } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -153,7 +164,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const own = line && await slowLine(server.origin, line);
 		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
-		const context = await browser.newContext({ viewport, isMobile: touch, hasTouch: touch, permissions: ['microphone', 'camera'] });
+		if (safari) safariBrowser ??= await webkit.launch({ headless: false });
+		const context = safari ? await safariBrowser.newContext({ viewport }) : await browser.newContext({ viewport, isMobile: touch, hasTouch: touch, permissions: ['microphone', 'camera'] });
+		if (safari) await context.addInitScript(likeSafari);
 		if (own) await context.exposeFunction('__door', own.candidate);
 		if (tones) await context.addInitScript(playTones, TONES);
 		await context.addInitScript(({ account, route, guest, relayOnly, direct, through, voiceStays }) => {
@@ -162,7 +175,6 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
 			if (guest) sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
-			if (guest) sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 3_600_000));
 			localStorage.setItem(`wabi_username:${scope}`, account.name);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.id));
 			if (!localStorage.getItem('wabi_call_transport_mode')) localStorage.setItem('wabi_call_transport_mode', route);
@@ -464,7 +476,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	}
 
 	return { server, api, browser, person, room, connect, ended,
-		stop: async () => { await browser.close(); for (const line of lines) await line.stop(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
+		stop: async () => { await browser.close(); await safariBrowser?.close(); for (const line of lines) await line.stop(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
 }
 
 /**

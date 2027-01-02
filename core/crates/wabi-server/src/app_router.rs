@@ -1295,7 +1295,7 @@ async fn json_body_budget_middleware(
         .unwrap_or("");
     let method = request.method();
     // These routes have a small body contract regardless of Content-Type.
-    let sign_in = method == Method::POST && path.starts_with("/api/auth/");
+    let sign_in = method == Method::POST && (path.starts_with("/api/auth/") || path == "/api/invites/look");
     let small_route = sign_in
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
     let ordinary_json = path.starts_with("/api/")
@@ -1359,8 +1359,8 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
 /// New live connections of one address. Far more than people need who all come
 /// back at once behind one address after a restart: their apps try again.
 /// The second is for all people behind a proxy that `WABI_TRUSTED_PROXIES` does not name.
-fn live_connection_limit() -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
-    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies();
+fn live_connection_limit(state: &AppState) -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
+    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies().with_private_access(&state.tailcat);
     (limit(20, 200), limit(200, 2000))
 }
 
@@ -1478,7 +1478,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret);
+    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret).with_private_access(&state.tailcat);
 
     Router::new()
         // Health checks (no rate limit)
@@ -1518,7 +1518,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(crate::socketio::create_socket_layer(state.clone()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::socketio::live_requests))
         .layer(axum::middleware::from_fn_with_state(
-            live_connection_limit(),
+            live_connection_limit(&state),
             crate::rate_limit::live_connection_middleware,
         ))
         // A live-connection request whose bytes do not come holds up no backup.

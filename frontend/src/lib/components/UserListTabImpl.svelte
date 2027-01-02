@@ -116,6 +116,7 @@
 		'nickname-clear': 'pencil',
 		'reset-member': 'shield',
 		'ban-user': 'shield',
+		'send-away': 'shield',
 		'unban-user': 'shield'
 	};
 
@@ -545,6 +546,19 @@
 		}
 	}
 
+	async function handleSendAwayContextUser() {
+		const target = contextMenuUser;
+		if (!target?.dbUserId) return;
+		closeContextMenu();
+		try {
+			const { sendGuestAway } = await import('$lib/guestVisit');
+			if (await sendGuestAway(target)) showToast($_('send_away.done', { values: { name: target.username } }), 'info');
+		} catch (error) {
+			console.warn('[People] Sending a guest away failed:', error);
+			showToast($_('send_away.failed'), 'error');
+		}
+	}
+
 	async function handleUnbanContextUser() {
 		const target = contextMenuUser;
 		if (!target?.dbUserId) return;
@@ -589,11 +603,12 @@
 			'nickname-clear': clearContextLocalNickname,
 			'reset-member': handleResetContextUserToMember,
 			'ban-user': handleBanContextUser,
+			'send-away': handleSendAwayContextUser,
 			'unban-user': handleUnbanContextUser
 		};
 		const isRoleRow = item.id.startsWith('make-role:') || item.id.startsWith('remove-role:');
 		// Moderation rows wear the seal glyph (spec §7.4); role names stay exactly as written.
-		const moderation = isRoleRow || item.id === 'reset-member' || item.id === 'ban-user' || item.id === 'unban-user';
+		const moderation = isRoleRow || item.id === 'reset-member' || item.id === 'ban-user' || item.id === 'send-away' || item.id === 'unban-user';
 		const entry: MenuEntry = {
 			...item,
 			label: item.label ? $_(item.label, { values: labelValues }) : undefined,

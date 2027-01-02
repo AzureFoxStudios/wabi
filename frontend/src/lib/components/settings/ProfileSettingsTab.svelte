@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	/**
 	 * Settings › Profile (design contract §8.9): a flat preview of how members see you, then one
 	 * form (display name, status message, About me) with one save. The sticky footer
@@ -556,7 +557,7 @@
 		const payload = await res.json().catch(() => ({}));
 		if (!res.ok) {
 			console.warn('[Profile] upload refused:', res.status, payload?.error);
-			throw new MediaProblem(res.status === 413 ? $_('profile_settings.file_too_large') : $_('profile_settings.upload_unfinished'));
+			throw new MediaProblem(res.status === 413 ? $_('profile_settings.file_too_large') : limitRefusalText(payload) ?? $_('profile_settings.upload_unfinished'));
 		}
 		const url = typeof payload?.fileUrl === 'string' ? payload.fileUrl : '';
 		if (!url) throw new MediaProblem($_('profile_settings.upload_unfinished'));

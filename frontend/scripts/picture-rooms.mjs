@@ -86,7 +86,6 @@ export async function pictureRooms(chromium, name, args = [], { shaders = false 
 				localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
 				if (!person.guest) return;
 				sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
-				sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 3_600_000));
 			}, { origin, person });
 			return context;
 		},

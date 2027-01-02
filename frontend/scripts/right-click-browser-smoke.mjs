@@ -40,7 +40,8 @@ const MENUS = {
 	game: ['Open', '-', 'View on Steam', 'Join'],
 	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete'],
 	spot: ['Open in a new tab', '-', 'Copy link', 'Put in chat', '-', 'Save for me', 'Measure from here', 'Home is here', 'Open in Google Maps', 'Open in OpenStreetMap'],
-	spot_list: ['Open', '-', 'Put in chat', '-', 'Rename', '-', 'Delete list']
+	spot_list: ['Open', '-', 'Put in chat', '-', 'Rename', '-', 'Delete list'],
+	invitation: ['Show link and code', '-', 'Copy again', '-', 'Change…', '-', 'Take back']
 };
 const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
 /**

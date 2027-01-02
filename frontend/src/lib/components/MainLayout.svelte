@@ -36,6 +36,7 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
+	import GuestPlace from '$lib/components/GuestPlace.svelte';
 	import { meetingBook } from '$lib/meetings/book';
 	import { meetingNews } from '$lib/meetings/later';
 	import OwnerReminder from '$lib/components/OwnerReminder.svelte';
@@ -1770,6 +1771,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			{#if !youPageShown && activeView !== 'server' && ((!$layoutStore.centerDmChannelId && activeView !== 'dm' && activeView !== 'following') || $activeWorkspaceView !== 'messages')}
 				<StageBar {activityBadge} onSelectView={handleWorkspaceViewSelect} />
 			{/if}
+			<GuestPlace />
 			<div class="chat-surface">
 				{#if youPageShown}
 					<YouPage onopensettings={openSettingsPage} onopenservers={openServerSwitcher} onsignout={signOutFromYou} />
@@ -1885,7 +1887,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
 	{#if $meetingNews}<svelte:component this={$meetingNews} />{/if}
-	<GuestClosingNotice onregister={signOutFromYou} />
+	<GuestClosingNotice />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button

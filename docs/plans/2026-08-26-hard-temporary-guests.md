@@ -1,5 +1,12 @@
 # 2026-08-26 — Hard-Temporary Guests (Tombstone Deletion)
 
+> **Changed on 2 January 2027.** A guest's account no longer ends with the last connection. It waits 24 hours for
+> the device that holds the guest's sign-in, and the guest can turn it into a member's with a password
+> (`POST /api/auth/keep-place`). It still ends at once when the guest signs out, is signed out or banned, or when guest access
+> closes. "Reap triggers" and "Consequence for refresh" below describe what was there before; how it is now stands in
+> [SECURITY-MODEL.md](../SECURITY-MODEL.md) and in `core/crates/wabi-server/src/guest_places.rs`. How an account is deleted
+> has not changed.
+
 ## Problem
 
 Every `POST /api/auth/guest` created a **permanent** user row in WabiDB

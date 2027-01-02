@@ -82,7 +82,8 @@ try {
 	// ---- Invite a friend ------------------------------------------------------------------------------
 	await invite(page).click();
 	const window = page.getByRole('dialog', { name: 'Invite a friend' });
-	await window.locator('.w-srow').waitFor();
+	// This address leads nobody in, and the window says so.
+	await window.getByText('An invite link needs an https address', { exact: false }).waitFor();
 	await app.picture(page, 'invite-desktop');
 	await page.keyboard.press('Escape');
 	await window.waitFor({ state: 'detached' });
@@ -97,13 +98,14 @@ try {
 	await app.picture(small, 'invite-phone-list');
 	await invite(small).click();
 	const sheet = small.getByRole('dialog', { name: 'Invite a friend' });
-	await sheet.locator('.w-srow').waitFor();
-	await sheet.getByRole('button', { name: /create|make/i }).click();
-	await sheet.locator('input[readonly]').waitFor();
-	const link = await sheet.locator('input[readonly]').inputValue();
+	await sheet.getByRole('button', { name: 'Make the link', exact: true }).click();
+	const ready = sheet.locator('#invite-result');
+	await ready.waitFor();
+	const link = await ready.inputValue();
 	assert.match(link, new RegExp(`^${HOME.replaceAll('.', '\\.')}/join#.*[0-9a-f]{64}`));
-	await inside(small, sheet.locator('.w-srow'), 'the invitation');
-	assert.ok((await sheet.locator('input[readonly]').boundingBox()).width > 180, 'the link is readable, not three letters of it');
+	await ready.scrollIntoViewIfNeeded();
+	await inside(small, ready, 'the invitation');
+	assert.ok((await ready.boundingBox()).width > 180, 'the link is readable, not three letters of it');
 	await app.picture(small, 'invite-phone');
 	await small.context().close();
 

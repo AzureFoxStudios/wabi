@@ -397,8 +397,11 @@ async fn guest_rest_directory_and_profiles_follow_shared_rooms() {
     assert_eq!(hidden.to_string().replace(&format!("User {}", s.bob), "User <id>"), unknown.to_string().replace("User 999999", "User <id>"));
     assert_eq!(profile(s.guest, s.ann).await.0, StatusCode::OK);
     assert_eq!(profile(s.guest, s.guest).await.0, StatusCode::OK);
-    let (_, list) = s.call(s.ann, Method::GET, "/users", json!(null)).await;
-    assert_eq!(ids(&list), set(&[s.owner, s.ann, s.bob, s.guest]));
+    // A guest is in the list while they are here; afterwards their place only waits.
+    let listed = || async { ids(&s.call(s.ann, Method::GET, "/users", json!(null)).await.1) };
+    assert_eq!(listed().await, set(&[s.owner, s.ann, s.bob]));
+    let _here = s.connect(s.guest).await;
+    assert_eq!(listed().await, set(&[s.owner, s.ann, s.bob, s.guest]));
     assert_eq!(profile(s.ann, s.bob).await.0, StatusCode::OK);
 }
 
@@ -452,6 +455,8 @@ async fn guest_hears_badges_roles_and_departures_only_for_shared_people() {
     }
     for person in [stranger, friend] {
         let client = Client::connect(&s.app, &guest_token(&s.state, person)).await;
+        // A lost line alone ends no visit.
+        s.state.revoke_user(person as i64).await.unwrap();
         leave(client).await;
         until(&mut owner, about("user-deleted", person)).await;
     }

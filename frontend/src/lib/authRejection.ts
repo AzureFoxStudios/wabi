@@ -17,12 +17,12 @@ export function authRejectionOutcome(state: {
 	replaced: boolean;
 	hasAccessToken: boolean;
 	hasRefreshToken: boolean;
-	/** This tab joined as a temporary guest. */
+	/** This tab is a guest's. */
 	temporaryGuest: boolean;
 }): AuthRejectionOutcome {
 	if (state.refreshed || (state.replaced && state.hasAccessToken)) return 'reconnect';
-	// A guest has no refresh token, so the refused access token was all there was. It stays in
-	// storage, which is why "no token stored" alone left guests in an app that could never connect.
+	// The server did not renew a guest's sign-in: their place has ended. An access token without a
+	// refresh token can still be stored, so "no token stored" alone would leave them in a dead app.
 	if (state.temporaryGuest && !state.hasRefreshToken) return 'guest_ended';
 	if (!state.hasAccessToken) return 'session_expired';
 	return state.hasRefreshToken ? 'retry' : 'keep';

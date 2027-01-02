@@ -1,3 +1,10 @@
+<script lang="ts" module>
+	import { laterPart } from '$lib/laterPart';
+	/** Not needed for the first look at the cards (laterPart.ts). */
+	const cardDialog = laterPart(() => import('./ProjectCardDialog.svelte'), import.meta.url);
+	const table = laterPart(() => import('./ProjectTable.svelte'), import.meta.url);
+</script>
+
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, type ComponentProps } from 'svelte';
@@ -26,7 +33,6 @@
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { toast } from '$lib/toast';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import ProjectTable from './ProjectTable.svelte';
 	import { archiving, cardText, cardThing, moveTo } from '$lib/business/plannerThings';
 	import ProjectColors from './ProjectColors.svelte';
 	import ProjectWeekNav from './ProjectWeekNav.svelte';
@@ -45,9 +51,10 @@
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import NewCardStack from './NewCardStack.svelte';
 	import ProjectBurndown from './ProjectBurndown.svelte';
-	import ProjectCardDialog from './ProjectCardDialog.svelte';
 	import ProjectMap from './ProjectMap.svelte';
 	import WholeCard from './WholeCard.svelte';
+	import BaseModal from '$lib/components/BaseModal.svelte';
+	import Later from '$lib/components/ui/Later.svelte';
 
 	export let channelId: string;
 	/** A card another page of the project asked for: it opens once the board is there. */
@@ -239,9 +246,12 @@
 			resetVisit();
 			error = $_('spb.sign_in_view');
 		});
-		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
+		return () => { clearTimeout(ahead); live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 	$: if (!saving && !modalOpen) live?.settled();
+	// Most people open a card next. Once the cards are there, its dialog comes too; if it gets lost, opening one asks again.
+	let ahead: ReturnType<typeof setTimeout> | undefined;
+	$: if (shown) ahead ??= setTimeout(() => void cardDialog.ask().catch(() => {}), 1500);
 	// A card pressed in the Discussion or in Activity, or named by a link, opens here once the board has
 	// it. A card that is gone by then says so, and cannot open by surprise later.
 	$: if (shown && !saving && !modalOpen && $pendingNav?.kind === 'project_card') {
@@ -328,7 +338,7 @@
 			notAllowed: $_('spb.no_edit_access')
 		});
 	}
-	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
+	type SendCard = Parameters<ComponentProps<typeof import('./ProjectCardDialog.svelte').default>['onsave']>[1];
 	/** `task` is the card as the window shows it. The list may know a newer one whose texts aren't here yet, and what was
 	 * typed over the older one must not be sent as a change of that. */
 	async function save(task: ProjectCard | null, fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
@@ -458,6 +468,7 @@
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
 		{#if overviewVisible}<ProjectMap {tasks} history={history as any} me={currentUserId} {nameOf} onOpen={(id) => handleCardClick({ id })} />{/if}
 		{#if view !== 'cards'}
+			<Later part={table}>{#snippet children(ProjectTable)}
 			<ProjectTable {rows} {query} {week} all={visibleTasks} {lens}
 				timeline={view === 'timeline'} who={nameOf}
 				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
@@ -469,6 +480,7 @@
 					archive: saving ? undefined : () => archiveTask(card.taskId)
 				})}
 				{saving} {searching} />
+			{/snippet}</Later>
 		{:else}
 		<div class="board-lanes">
 			<KanbanBoardColumns layout="grid" {channelId}
@@ -500,11 +512,19 @@
 {/key}
 </div>
 
+{#snippet dialogWaits(again: (() => void) | undefined)}
+	<BaseModal isOpen onClose={closeCard} size="lg" padded title={editing ? $_('spb.edit_card') : $_('spb.new_card')} panelClass="project-card-dialog">
+		{#if again}<Notice title={$_('project_calendar.open_failed')} onretry={again} retryLabel={$_('common.retry')} />
+		{:else}<LoadLine label={$_('common.loading')} />{/if}
+	</BaseModal>
+{/snippet}
 {#if modalOpen}
 	{#key editing?.taskId}
 		<WholeCard card={editing} onclose={closeCard}>
 			{#snippet children(card)}
+			<Later part={cardDialog} waiting={dialogWaits}>{#snippet children(ProjectCardDialog)}
 			<ProjectCardDialog {channelId} {card} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(card, fields, send)} onarchive={(fields, send) => void archive(card, fields, send)} onclose={closeCard} />
+			{/snippet}</Later>
 			{/snippet}
 		</WholeCard>
 	{/key}

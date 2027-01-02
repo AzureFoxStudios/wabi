@@ -5,7 +5,7 @@ import type { Reading } from './plan';
 import { LONGEST, readShader } from './readShader';
 import { shaderExtension } from './shaderFile';
 
-export { ShaderPlayer, type Picture } from './shaderPlayer';
+export { onePlays, ShaderPlayer, type Picture } from './shaderPlayer';
 export { ownMesh } from './things';
 export { firstLook } from './thingStage';
 

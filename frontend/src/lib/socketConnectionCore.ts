@@ -5,6 +5,7 @@
 
 import { aiListChanged } from './aiListNews';
 import { awayForUpdate, setDowntime } from './downtime';
+import { guestPlace, placeIsKept, readGuestPlace } from './guestPlace';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomOverKnown, roomsAfterAnswer } from './channelListAnswer';
 import { isLiveRoom, landingRoom } from './channelTypes';
@@ -17,9 +18,9 @@ import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
 import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
-import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
+import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared, setGuestLeavesForGood } from './authSession';
 import { authRejectionOutcome } from './authRejection';
-import { getRefreshToken, tryRefresh } from './api/authRefresh';
+import { getRefreshToken, placeWasKept, tryRefresh } from './api/authRefresh';
 import { VALID_TRANSITIONS, type ConnectionState, socket, connected, connectionState } from './socketConnectionState';
 import { callSessionManager, backfillCallSessionChannelNames } from './callSessionManager';
 import { callSocketDisconnected, callSocketInitialized, callsLoaded } from './callSocketLifecycle';
@@ -321,6 +322,7 @@ export class SocketManager {
 
 	private clearAccountRoster(): void {
 		clearServerEmotes();
+		guestPlace.set(null);
 		_setUsers([]);
 		_setServerMembers([]);
 		_setCurrentUser(null);
@@ -615,6 +617,15 @@ export class SocketManager {
 		setDowntime(null);
 	}
 
+	/** The same person goes on under another sign-in: a guest who became a member. Rooms, messages and a call stay. */
+	continueAs(token: string): void {
+		const { username } = this;
+		if (!username) return;
+		this.forceReset();
+		this.shouldSyncAfterReconnect = true;
+		this.connect(username, token);
+	}
+
 	private forceReset(): void {
 		console.warn('[SocketManager] Force resetting from state:', this.state);
 		this.reconnect.cancelReconnect();
@@ -745,11 +756,12 @@ export class SocketManager {
 		// The socket token is dead even if the TCP layer is fine: try one silent refresh (which rotates the
 		// access token), then reconnect with the fresh credential. If refresh
 		// fails there is no valid session left — surface session-expired so
-		// the app routes to login instead of retry-looping. A guest cannot refresh:
-		// the visit is over (authRejection.ts).
+		// the app routes to login instead of retry-looping. For a guest that is
+		// the end of the visit (authRejection.ts).
 		const handleAuthRejection = async (event: string, payload?: { reason?: string } | null) => {
 			console.warn(`[SocketManager] ${event}:`, payload?.reason || 'unknown reason');
 			try { sock.disconnect(); } catch { /* already down */ }
+			await placeIsKept();
 			const server = getServerUrl();
 			const generation = authSessionGeneration(server);
 			const refused = (sock.auth as { token?: string } | undefined)?.token;
@@ -770,7 +782,8 @@ export class SocketManager {
 				if (this.state === 'disconnected') this.transition('connecting');
 				if (this.canTransition('reconnecting')) this.scheduleReconnect();
 			} else if (outcome === 'guest_ended') {
-				authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
+				if (placeWasKept(server)) authStore.setAuthError('You kept this place. Sign in with your password.', 'guest_kept');
+				else authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
 			} else if (outcome === 'session_expired') {
 				authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			}
@@ -850,8 +863,11 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
 			downtime?: unknown;
+			guestPlace?: unknown;
 			knowsRepeats?: string;
 		}) => {
+			guestPlace.set(readGuestPlace(payload?.guestPlace));
+			setGuestLeavesForGood(isTemporaryGuestSession() && !readGuestPlace(payload?.guestPlace));
 			noteKnowsRepeats(sock, payload?.knowsRepeats);
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
@@ -1618,7 +1634,9 @@ export class SocketManager {
 			if (!payload?.id) return;
 			users.update((current) => current.filter((user) => user.id !== payload.id));
 			serverMembers.update((current) => current.map((user) =>
-				user.id === payload.id ? { ...user, status: 'offline' } : user
+				// A guest who left stays as a name on what they wrote, and out of the lists of people.
+				// Not isGuestAccount: that file brings words along, and the sign-in page loads this one.
+				user.id === payload.id ? { ...user, status: 'offline', ...((user.highestRole === 'guest' || user.isRegistered === false) && { nameOnly: true }) } : user
 			));
 		});
 

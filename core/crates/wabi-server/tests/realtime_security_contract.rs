@@ -2707,6 +2707,56 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
     received(&mut restricted, "durable-deafen-repair-recovers").await;
 }
 
+/// In Safari's engine older apps let sound out before the header of a voice. Players go by the
+/// number of a page alone, so these two have to come out with the numbers of a header.
+#[tokio::test(flavor = "current_thread")]
+async fn a_header_behind_the_sound_still_lets_who_is_there_and_who_comes_later_hear_the_voice() {
+    const SOUND: &str = "T2dnUwAAgAcAAAAAAAAHAAAAAAAAAAAAAAABA2FiYw==";
+    const HEAD: &str = "T2dnUwACAAAAAAAAAAAHAAAAAAAAAOYuMYABE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const TAGS: &str = "T2dnUwAAAAAAAAAAAAAHAAAAAQAAAN0NFAkBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+    const LATE_HEAD: &str = "T2dnUwACwBIAAAAAAAAHAAAAAgAAALeB4Y8BE09wdXNIZWFkAQEAD4C7AAAAAAA=";
+    const LATE_TAGS: &str = "T2dnUwAA//////////8HAAAAAwAAAJ/fHtcBGk9wdXNUYWdzCgAAAFJlY29yZGVySlMAAAAA";
+    async fn comes(client: &mut SocketClient, channel: &str) {
+        client.emit("voice-channel-join", json!({"channelId": channel})).await;
+        client.event("voice-channel-admitted").await;
+        client
+            .emit("join-wabidb-call", json!({"channelId": channel, "sessionId": format!("channel:{channel}"), "requestId": "late-header"}))
+            .await;
+        client.event("wabidb-call-joined").await;
+    }
+    async fn hears(client: &mut SocketClient, pieces: &[(u64, &str)]) {
+        client.barrier().await;
+        let came: Vec<Value> = client.events.iter().filter(|event| event[0] == "wabidb-media")
+            .map(|event| json!([event[1]["seq"], event[1]["payload"]])).collect();
+        assert_eq!(came, pieces.iter().map(|piece| json!(piece)).collect::<Vec<_>>());
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (speaker, owner, _) = accounts(&state).await;
+    let later = state.wdb.create_user("comes later", None, "registered-test-hash").await.unwrap();
+    let channel = unique_relay_channel(&state, "a late header", owner).await;
+    for uid in [owner, speaker, later] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut speaks = SocketClient::connect(&app, &jwt(&state, &claims(speaker, false))).await;
+    let mut there = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    comes(&mut speaks, &channel).await;
+    comes(&mut there, &channel).await;
+    let say = |seq: u64, source: Option<&str>, payload: &str| {
+        json!({"sessionId": format!("channel:{channel}"), "kind": "audio", "source": source, "seq": seq, "payload": payload})
+    };
+    for (seq, payload) in [(0, SOUND), (1, SOUND), (2, LATE_HEAD), (3, LATE_TAGS), (4, SOUND)] {
+        speaks.emit("wabidb-media", say(seq, None, payload)).await;
+    }
+    speaks.barrier().await;
+    hears(&mut there, &[(0, SOUND), (1, SOUND), (2, HEAD), (3, TAGS), (4, SOUND)]).await;
+
+    let mut late = SocketClient::connect(&app, &jwt(&state, &claims(later, false))).await;
+    comes(&mut late, &channel).await;
+    hears(&mut late, &[(0, HEAD), (1, TAGS)]).await;
+}
+
 // Each fixture owns a real Authority, namespace/socket layer, advertised helper
 // and active room. Deliberately repeated sequence IDs exercise ownership rather
 // than relying on random room names to hide a shared registry.

@@ -1,5 +1,9 @@
 import type { DraftShelf } from './draftShelf';
 
+const memories: Array<{ goAlong(): void }> = [];
+/** A guest became a member. Called right after the new sign-in is stored, before anything asks for a draft. */
+export function draftsGoAlong(): void { for (const memory of memories) memory.goAlong(); }
+
 /**
  * What the editors of one kind hold while it is not sent. It lives in the memory of this page: a message
  * can belong to an encrypted chat or to a room that keeps nothing, so its text, its reply and its files
@@ -9,12 +13,17 @@ import type { DraftShelf } from './draftShelf';
 export class ComposerDraftMemory<T> {
   private realm: string | null = null;
   private entries = new Map<string, {
-    value: T | undefined; owner: object; channel: string; send: object | null;
+    value: T | undefined; owner: object; channel: string; send: object | null; realm: string | null;
     /** What the open editor shows right now; undefined when it may not be taken over. */
     live: (() => T | undefined) | null;
     listeners: Set<(pending: boolean, update?: (draft: T) => T) => void>;
   }>();
-  constructor(private context: () => string | null, private shelf?: DraftShelf<T>) {}
+  constructor(private context: () => string | null, private shelf?: DraftShelf<T>) { memories.push(this); }
+  /** The same person under another realm: what is being written stays. */
+  goAlong() {
+    this.realm = this.context();
+    for (const entry of this.entries.values()) entry.realm = this.realm;
+  }
   private sync() {
     const realm = this.context();
     if (realm !== this.realm) { this.entries.clear(); this.realm = realm; }
@@ -55,7 +64,7 @@ export class ComposerDraftMemory<T> {
     const next = join(entry?.value ?? this.shelf?.read(this.realm, channel, surface));
     if (next === null) return false;
     if (entry) entry.value = next;
-    else this.entries.set(key, { value: next, owner: {}, channel, send: null, live: null, listeners: new Set() });
+    else this.entries.set(key, { value: next, owner: {}, channel, realm: this.realm, send: null, live: null, listeners: new Set() });
     this.shelf?.own(this.realm, channel, surface, next);
     this.rest(channel, surface);
     return true;
@@ -99,7 +108,7 @@ export class ComposerDraftMemory<T> {
     const realm = this.sync();
     const key = JSON.stringify([channel, surface]);
     const owner = {};
-    const entry = this.entries.get(key) ?? { value: undefined, owner, channel, send: null, live: null,
+    const entry = this.entries.get(key) ?? { value: undefined, owner, channel, realm, send: null, live: null,
       listeners: new Set<(pending: boolean, update?: (draft: T) => T) => void>() };
     // A panel that floats or docks opens its new editor before the old one is gone, so what is
     // typed there comes along now: the old one may not save once it is replaced.
@@ -109,9 +118,9 @@ export class ComposerDraftMemory<T> {
     entry.live = null;
     entry.owner = owner;
     this.entries.set(key, entry);
-    const slotCurrent = () => this.sync() === realm && realm !== null && this.entries.get(key) === entry && allowed();
+    const slotCurrent = () => this.sync() === entry.realm && entry.realm !== null && this.entries.get(key) === entry && allowed();
     const current = () => slotCurrent() && entry.owner === owner;
-    const keep = () => this.shelf?.put(realm, channel, surface, entry.value);
+    const keep = () => this.shelf?.put(entry.realm, channel, surface, entry.value);
     const notify = (update?: (draft: T) => T) => {
       for (const listener of entry.listeners) listener(entry.send !== null, update);
     };

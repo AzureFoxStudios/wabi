@@ -41,6 +41,8 @@ export const KNOWN: KnownAnswers = [
 	["This address is blocked by this server's operator", 'join_page.problem_blocked'],
 	['Invalid username or password', 'join_page.problem_password_wrong'],
 	['Too many wrong passwords were tried here.', 'password_wait.moment'],
+	// The way from another house (core/addons/tailcat/backend/src/lib.rs)
+	["This computer's key is already registered to another account", 'join_page.problem_other_account'],
 	// An invitation or an address (hostInvites.ts)
 	['Internet invitations require HTTPS', 'join_page.problem_needs_https'],
 	['This address cannot identify your computer to a guest', 'join_page.problem_own_address'],

@@ -37,6 +37,7 @@ const BROWSER_LOST_THE_QUESTION = /^(?:.*\s)?\S+: Resulting promise was garbage 
 // code it depends on can break it unseen.
 const EXCLUDED = {
 	'admin-panel-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
+	'call-webkit-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' }, // also needs WebKit and a sound server
 	'channel-access-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'channel-reorder-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'direct-dm-server-down-smoke.mjs': { workflow: 'core-browser-smokes.yml' },

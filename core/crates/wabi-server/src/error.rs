@@ -167,11 +167,14 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
-        if let Self::Io(error) = &self {
-            if error.kind() == std::io::ErrorKind::StorageFull {
-                tracing::error!(%error, "the disk is full");
-                return crate::upload_limits::NO_ROOM.into_response();
-            }
+        let full = match &self {
+            Self::Io(error) => Some(error),
+            Self::Anyhow(error) => error.chain().find_map(|cause| cause.downcast_ref()),
+            _ => None,
+        }.filter(|error: &&std::io::Error| error.kind() == std::io::ErrorKind::StorageFull);
+        if let Some(error) = full {
+            tracing::error!(%error, "the disk is full");
+            return crate::upload_limits::NO_ROOM.into_response();
         }
         if let Self::TooMuch { status, code, message } = self {
             let error_type = match status {
@@ -179,8 +182,9 @@ impl IntoResponse for AppError {
                 StatusCode::INSUFFICIENT_STORAGE => "ServerFull",
                 _ => "BadRequest",
             };
-            // An hour that is used up is in the log already, with the account (`WritingBudget`).
-            if status != StatusCode::TOO_MANY_REQUESTS {
+            // These are in the log already, with the account: an hour that is used up (`WritingBudget`)
+            // and a full share of the disk (`upload_share`).
+            if status != StatusCode::TOO_MANY_REQUESTS && !code.starts_with("own_files_full") {
                 crate::limit_log::reached(code, None);
             }
             return (status, Json(json!({ "error": message, "type": error_type, "code": code }))).into_response();

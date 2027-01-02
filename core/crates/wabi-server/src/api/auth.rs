@@ -111,6 +111,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/register", axum::routing::post(handle_register))
         .route("/login", axum::routing::post(handle_login))
         .route("/guest", axum::routing::post(handle_guest))
+        .route("/keep-place", axum::routing::post(handle_keep_place))
         .route("/logout", axum::routing::post(handle_logout))
         .route("/refresh", axum::routing::post(handle_refresh))
         .route("/recover", axum::routing::post(handle_recover))
@@ -284,6 +285,120 @@ pub(super) async fn refuse_taken_names_but(state: &AppState, renamed: Option<u64
     Ok(())
 }
 
+/// Whether somebody came through the door for invitations. It is for
+/// invitations only, also where anybody may sign up.
+fn came_through_the_invited_door(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    peer: &std::net::SocketAddr,
+    has_invitation: bool,
+) -> Result<bool> {
+    let invited = state.tailcat.came_invited(headers, peer);
+    if invited && !has_invitation {
+        return Err(AppError::Forbidden("An invite is required to register on this server".into()));
+    }
+    Ok(invited)
+}
+
+/// The join rules of this moment, for a new account and for a guest who stays.
+fn new_members_get_in(state: &AppState, has_invitation: bool) -> Result<()> {
+    let rule = sign_up_rule(state)?;
+    if state.seen_files.is_waiting() {
+        return Err(AppError::Forbidden(crate::seen_files::NOBODY_JOINS.into()));
+    }
+    if crate::api::server_center::raid_mode_active(&state.config.data_dir)? && !has_invitation {
+        return Err(AppError::Forbidden("New registrations temporarily require an invitation while raid mode is active".into()));
+    }
+    if rule.closed {
+        return Err(AppError::Forbidden(
+            "Registration is closed on this server".into(),
+        ));
+    }
+    if (rule.desktop || rule.invite) && !has_invitation {
+        return Err(AppError::Forbidden(
+            "An invite is required to register on this server".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Count one try to become a member. Returns the count to give back when the
+/// server was too busy to take it (`give_back_the_count`).
+async fn count_new_member(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    peer: std::net::SocketAddr,
+    invite_token: Option<&str>,
+    invited: bool,
+) -> Result<Option<String>> {
+    // A class or an office comes from one address, all within minutes. Who has
+    // a good link for a group is counted by that link instead, which lets in
+    // only so many people anyway.
+    let group = match invite_token {
+        Some(token) => {
+            let _grants_guard = super::invites::GRANTS.lock().await;
+            match super::invites::find(&state.config.data_dir, token)? {
+                // Through the door for invitations everybody seems to come from one place too.
+                Some(link) if (link.uses > 1 || invited) && state.is_owner(link.made_by).await => Some(link),
+                _ => None,
+            }
+        }
+        None => None,
+    };
+    let (key, most) = match &group {
+        Some(link) => (format!("link:{}", link.id), link.uses.min(super::invites::MAX_USES).saturating_mul(3).max(if invited { 10 } else { 0 })),
+        None => (crate::login_guard::Source::home(state, headers, peer), 10),
+    };
+    let now = chrono::Utc::now().timestamp();
+    let mut limiter = state.registration_rate_limiter.write().await;
+    limiter.retain(|_, (_, started)| now.saturating_sub(*started) < 3600);
+    if limiter.len() >= 10_000 { return Err(AppError::Forbidden("Registration is busy; try again later".into())); }
+    let (count, _) = limiter.entry(key.clone()).or_insert((0, now));
+    *count = count.saturating_add(1);
+    if *count > most { return Err(AppError::Forbidden("Too many registration attempts. Try again later".into())); }
+    Ok(group.map(|_| key))
+}
+
+/// A whole class at once can be more than the server takes at that moment. They
+/// are asked to try again, which must not use up the link's allowance.
+async fn give_back_the_count(state: &AppState, key: Option<String>) {
+    let Some(key) = key else { return };
+    if let Some((count, _)) = state.registration_rate_limiter.write().await.get_mut(&key) { *count = count.saturating_sub(1); }
+}
+
+/// The invitation's id and its role, if it lets somebody in now. Caller holds GRANTS.
+async fn usable_invitation(state: &Arc<AppState>, token: &str) -> Result<(String, Option<String>)> {
+    // Only the owner makes invitations, and one of a former owner is worth
+    // nothing. A handover ends them; this holds also when it could not.
+    let link = match super::invites::find(&state.config.data_dir, token)? {
+        Some(link) if state.is_owner(link.made_by).await => link,
+        _ => return Err(super::invites::not_usable()),
+    };
+    // Its role was deleted: what the link was for is gone.
+    if let Some(role) = &link.role_id {
+        if !super::server_center::community_role_exists(state, role).await { return Err(super::invites::not_usable()); }
+    }
+    Ok((link.id, link.role_id))
+}
+
+/// Redeem once before the account is written. A failure can burn this place;
+/// trying again must never reuse it after a crash. Caller holds GRANTS.
+fn redeem(state: &AppState, token: Option<&str>, invitation: Option<&str>) -> Result<()> {
+    let (Some(token), Some(invitation)) = (token, invitation) else { return Ok(()) };
+    let spent = super::invites::consume(&state.config.data_dir, token)?;
+    state.invite_door.used(invitation, spent);
+    state.tailcat.invitations_changed();
+    Ok(())
+}
+
+async fn give_the_role_of_an_invitation(state: &Arc<AppState>, user_id: i64, role: Option<String>) {
+    let Some(role) = role else { return };
+    // Without it they are a member like any other, whom staff can still give the role.
+    if let Err((_, reason)) = super::server_center::give_invited_role(state, user_id, &role).await {
+        tracing::warn!(user_id, reason, "the role of an invitation could not be given");
+    }
+}
+
 /// Register a new user
 async fn handle_register(
     State(state): State<Arc<AppState>>,
@@ -291,6 +406,7 @@ async fn handle_register(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<AuthResponse>> {
+    let invited = came_through_the_invited_door(&state, &headers, &peer, req.invite_token.is_some())?;
     // Fresh-server setup window: exactly one account (the owner) may be
     // created, serialized under the setup lock so concurrent first
     // registrations can't interleave with the claim. The claim ignores the
@@ -310,23 +426,7 @@ async fn handle_register(
         }
         Some(guard)
     } else {
-        let rule = sign_up_rule(&state)?;
-        if state.seen_files.is_waiting() {
-            return Err(AppError::Forbidden(crate::seen_files::NOBODY_JOINS.into()));
-        }
-        if crate::api::server_center::raid_mode_active(&state.config.data_dir)? && req.invite_token.is_none() {
-            return Err(AppError::Forbidden("New registrations temporarily require an invitation while raid mode is active".into()));
-        }
-        if rule.closed {
-            return Err(AppError::Forbidden(
-                "Registration is closed on this server".into(),
-            ));
-        }
-        if (rule.desktop || rule.invite) && req.invite_token.is_none() {
-            return Err(AppError::Forbidden(
-                "An invite is required to register on this server".into(),
-            ));
-        }
+        new_members_get_in(&state, req.invite_token.is_some())?;
         None
     };
     let username = crate::api::user::account_username(&req.username).map_err(AppError::BadRequest)?;
@@ -390,31 +490,7 @@ async fn handle_register(
 
     let mut group_key = None;
     if _setup_guard.is_none() {
-        // A class or an office comes from one address, all within minutes. Who has
-        // a good link for a group is counted by that link instead, which lets in
-        // only so many people anyway.
-        let group = match req.invite_token.as_deref() {
-            Some(token) => {
-                let _grants_guard = super::invites::GRANTS.lock().await;
-                match super::invites::find(&state.config.data_dir, token)? {
-                    Some(link) if link.uses > 1 && state.is_owner(link.made_by).await => Some(link),
-                    _ => None,
-                }
-            }
-            None => None,
-        };
-        let (key, most) = match &group {
-            Some(link) => (format!("link:{}", link.id), link.uses.saturating_mul(3)),
-            None => (crate::login_guard::Source::home(&state, &headers, peer), 10),
-        };
-        if group.is_some() { group_key = Some(key.clone()); }
-        let now = chrono::Utc::now().timestamp();
-        let mut limiter = state.registration_rate_limiter.write().await;
-        limiter.retain(|_, (_, started)| now.saturating_sub(*started) < 3600);
-        if limiter.len() >= 10_000 { return Err(AppError::Forbidden("Registration is busy; try again later".into())); }
-        let (count, _) = limiter.entry(key).or_insert((0, now));
-        *count = count.saturating_add(1);
-        if *count > most { return Err(AppError::Forbidden("Too many registration attempts. Try again later".into())); }
+        group_key = count_new_member(&state, &headers, peer, req.invite_token.as_deref(), invited).await?;
     }
 
     // Validate bootstrap defaults before creating/claiming the owner account.
@@ -434,11 +510,7 @@ async fn handle_register(
     let password_hash = match hash_password(&state, &state.login_guard.stranger(&source, &username), req.password).await {
         Ok(hash) => hash,
         Err(error) => {
-            // A whole class at once can be more than the server takes at that moment.
-            // They are asked to try again, which must not use up the link's allowance.
-            if let Some(key) = group_key {
-                if let Some((count, _)) = state.registration_rate_limiter.write().await.get_mut(&key) { *count = count.saturating_sub(1); }
-            }
+            give_back_the_count(&state, group_key).await;
             return Err(error);
         }
     };
@@ -451,19 +523,10 @@ async fn handle_register(
     let _grants_guard = super::invites::GRANTS.lock().await;
     // Asked before the names: where an invitation is needed, somebody without a
     // good one must not learn which names are taken.
-    let mut invited_role = None;
-    if let Some(token) = req.invite_token.as_deref() {
-        // Only the owner makes invitations, and one of a former owner is worth
-        // nothing. A handover ends them; this holds also when it could not.
-        match super::invites::find(&state.config.data_dir, token)? {
-            Some(link) if state.is_owner(link.made_by).await => invited_role = link.role_id,
-            _ => return Err(super::invites::not_usable()),
-        }
-        // Its role was deleted: what the link was for is gone.
-        if let Some(role) = &invited_role {
-            if !super::server_center::community_role_exists(&state, role).await { return Err(super::invites::not_usable()); }
-        }
-    }
+    let (invitation, invited_role) = match req.invite_token.as_deref() {
+        Some(token) => usable_invitation(&state, token).await.map(|(id, role)| (Some(id), role))?,
+        None => (None, None),
+    };
     let existing = state.wdb.get_user_by_username(&username).await?;
     if existing.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
@@ -473,11 +536,7 @@ async fn handle_register(
     // preflight stays the authoritative check against concurrent admission.
     refuse_taken_names(&state, &[(&username, "Username"), (&handle, "Handle")]).await?;
 
-    // Redeem once before durable account creation. A failure can burn this
-    // grant; retrying admission must never reuse it after a crash.
-    if let Some(token) = req.invite_token.as_deref() {
-        super::invites::consume(&state.config.data_dir, token)?;
-    }
+    redeem(&state, req.invite_token.as_deref(), invitation.as_deref())?;
 
     if let Some(policy) = &req.who_can_join {
         super::admin::save_first_auth_policy(&state.config.data_dir, policy)
@@ -499,6 +558,10 @@ async fn handle_register(
         .create_user(&username, Some(&handle), &password_hash)
         .await?;
     let user_id = user_id_u64 as i64;
+    if let Some(invitation) = &invitation {
+        state.invite_door.joined(invitation, user_id);
+        state.invite_notes.joined(invitation, user_id);
+    }
 
     // First registrant on a fresh server automatically becomes the owner.
     let was_first = state
@@ -560,12 +623,7 @@ async fn handle_register(
     }
     // The account is there: names and invitations are free again for others.
     drop(_grants_guard);
-    if let Some(role) = invited_role {
-        // Without it they are a member like any other, whom staff can still give the role.
-        if let Err((_, reason)) = super::server_center::give_invited_role(&state, user_id, &role).await {
-            tracing::warn!(user_id, reason, "the role of an invitation could not be given");
-        }
-    }
+    give_the_role_of_an_invitation(&state, user_id, invited_role).await;
 
     let (access_token, refresh_token) =
         generate_account_jwts(&state, user_id, &username, false, None, None).await?;
@@ -785,9 +843,12 @@ async fn handle_login(
     };
 
     // An unknown name, a guest, a bot and a switched-off account get the same
-    // answer, after the same work, as a wrong password.
+    // answer, after the same work, as a wrong password. So does staff at the door
+    // for invitations: a stranger with one must not try the owner's password.
+    let invited = state.tailcat.came_invited(&caller.headers, &caller.peer);
     let account = match account {
-        Some(account) if can_sign_in(&state, &account).await => Some(account),
+        Some(account) if can_sign_in(&state, &account).await
+            && (!invited || state.staff_rank(account.user_id as i64).await == Some(0)) => Some(account),
         _ => None,
     };
     let stored = account.as_ref().map(|account| account.password_hash.clone());
@@ -911,6 +972,10 @@ async fn handle_logout(
     // floor already refuses this token: a password change keeps the sign-in
     // going with newer tokens.
     state.end_sign_in(sign_in.clone()).await?;
+    // A guest has one sign-in, so this was the visit: the place does not wait.
+    if claims.is_guest {
+        if let Ok(guest) = claims.sub.parse::<i64>() { state.guest_places.visit_ended(guest); }
+    }
     // The device's own push unsubscribe is often refused at sign-out (its
     // access token has expired), so the sign-in's push devices go here too.
     if let Err(error) = state.push_store.remove_for_sign_in(&sign_in).await {
@@ -996,7 +1061,10 @@ async fn handle_refresh(
     // one starts a new sign-in.
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
     // Single-use burn and theft response share a durable write boundary.
-    let (authenticated_at, attempt) = state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await?;
+    let (authenticated_at, attempt) = match state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await {
+        Ok(renewed) => renewed,
+        Err(refused) => return Err(or_kept_already(&state, claims.is_guest, user_id, refused).await),
+    };
 
     // Load user profile for response
     let user_row = state
@@ -1024,7 +1092,11 @@ async fn handle_refresh(
 
     // Mint fresh access + refresh pair
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await?;
+        match generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await {
+            Ok(pair) => pair,
+            // Kept since the line above, so this pair would be one of the visit.
+            Err(refused) => return Err(or_kept_already(&state, claims.is_guest, user_id, refused).await),
+        };
     // In case this answer never arrives (see `lost_renewals`).
     let sent = (
         decode_token(&access_token, &state.config.jwt_secret).await?,
@@ -1248,6 +1320,106 @@ async fn handle_guest(
             is_registered: false,
         },
     )))
+}
+
+/// The page knows this sentence (`authRefresh.ts`).
+const KEPT_ALREADY: &str = "This place is kept already. Sign in with your password";
+
+/// Why a guest's sign-in is not renewed. When another window of theirs kept the
+/// place, nothing ended, and the password opens it.
+async fn or_kept_already(state: &AppState, guest: bool, user_id: i64, refused: AppError) -> AppError {
+    let kept = guest
+        && matches!(refused, AppError::Unauthorized(_))
+        && matches!(state.wdb.get_user(user_id as u64).await, Ok(Some(row)) if !row.password_hash.is_empty());
+    if kept { AppError::Unauthorized(KEPT_ALREADY.into()) } else { refused }
+}
+
+#[derive(Debug, Deserialize)]
+struct KeepPlaceRequest {
+    password: String,
+    #[serde(rename = "inviteToken")]
+    invite_token: Option<String>,
+}
+
+/// POST /api/auth/keep-place: a guest becomes a member. The account stays the
+/// same one, with its number, name, messages and rooms; it only gets a password.
+/// The join rules are those for a new account at this moment.
+async fn handle_keep_place(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    auth: AuthUser,
+    Json(req): Json<KeepPlaceRequest>,
+) -> Result<Json<AuthResponse>> {
+    if auth.is_bot {
+        return Err(AppError::Forbidden("Bots have no place to keep".into()));
+    }
+    let token = req.invite_token.as_deref();
+    let invited = came_through_the_invited_door(&state, &headers, &peer, token.is_some())?;
+    // The first account of a server is its owner's and is made on the set-up page.
+    if state.needs_setup().await {
+        return Err(AppError::Forbidden("This server has no owner yet".into()));
+    }
+    new_members_get_in(&state, token.is_some())?;
+    validate_new_password(&req.password)?;
+    // Also the answer to somebody whose first try worked and got lost on the way.
+    let already = || AppError::Conflict(KEPT_ALREADY.into());
+    let proof = state.guest_proof(&auth).await?.ok_or_else(already)?;
+
+    let counted = count_new_member(&state, &headers, peer, token, invited).await?;
+    let password_hash = match hash_password(&state, &own_lane(&state, &auth), req.password).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            give_back_the_count(&state, counted).await;
+            return Err(error);
+        }
+    };
+
+    // As in a registration. It also keeps the sweep that ends the visits of
+    // guests (`end_guest`) from taking an account that is just being kept.
+    let _grants_guard = super::invites::GRANTS.lock().await;
+    // The rules may have changed while the password was hashed.
+    new_members_get_in(&state, token.is_some())?;
+    // Asked before the invitation: another window may have kept the place with the
+    // same one, and a visit that ended uses none up.
+    if state.guest_proof(&auth).await?.ok_or_else(already)?.watermark != proof.watermark {
+        return Err(AppError::Unauthorized("Guest sign-in is no longer valid".into()));
+    }
+    let (invitation, invited_role) = match token {
+        Some(token) => usable_invitation(&state, token).await.map(|(id, role)| (Some(id), role))?,
+        None => (None, None),
+    };
+    redeem(&state, token, invitation.as_deref())?;
+    let user_id = auth.user_id;
+    let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti).map(str::to_owned);
+    let watermark = state.replace_password(auth, user_id, proof, password_hash, false).await?;
+    if let Some(invitation) = &invitation {
+        state.invite_door.joined(invitation, user_id);
+        state.invite_notes.joined(invitation, user_id);
+    }
+    if let Err(error) = super::server_center::mark_welcome_pending(&state, user_id).await {
+        tracing::warn!(%error, user_id, "new member welcome marker could not be saved");
+    }
+    drop(_grants_guard);
+    give_the_role_of_an_invitation(&state, user_id, invited_role).await;
+
+    let member = state.wdb.get_user(user_id as u64).await?
+        .ok_or_else(|| AppError::Unauthorized("user not found".into()))?;
+    let (access_token, refresh_token) =
+        generate_account_jwts(&state, user_id, &member.username, false, Some(watermark), sign_in.as_deref()).await?;
+    Ok(Json(AuthResponse::new(
+        access_token,
+        refresh_token,
+        false,
+        AuthUserProfile {
+            id: user_id,
+            username: member.username,
+            handle: member.handle,
+            color: member.color,
+            is_registered: true,
+        },
+    )
+    .for_known_device(&state)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1474,8 +1646,9 @@ async fn handle_stepup(
         (user, revocations.account_watermark(auth.user_id))
     };
 
-    // Guests (empty password hash) cannot perform step-up; they have no password.
-    if user_row.password_hash.is_empty() {
+    // Guests cannot perform step-up; they have no password. The sign-in of a visit stays
+    // a guest's until it runs out, also once the place was kept.
+    if auth.is_guest || user_row.password_hash.is_empty() {
         return Err(AppError::Unauthorized(
             "this account has no password; step-up unavailable".into(),
         ));

@@ -994,7 +994,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     // Held bodies of a socket that never finished connecting
                     // are discarded; cleanup itself runs ungated.
                     close_connect_gate(&socket);
-                    crate::instance_operations::scoped(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_disconnect(socket, s, io).await })
+                    crate::instance_operations::scoped(s.app.instance_operations.clone(), async move {
+                        let left = {
+                            let _membership = s.app.membership_gate.clone().read_owned().await;
+                            on_disconnect(socket, s.clone(), io.clone()).await
+                        };
+                        if let Some(left) = left { end_visit(left, &s, &io).await; }
+                    })
                 }
             });
             // A connect that fails after this point leaves the socket in the

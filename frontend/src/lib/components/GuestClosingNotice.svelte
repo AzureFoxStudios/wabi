@@ -3,12 +3,10 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser, socket } from '$lib/socket';
-	import { setGuestStaysUntil } from '$lib/authSession';
 	import { isGuestAccount } from '$lib/guestAccount';
-	import { readGuestClosing, requestRegister, type GuestClosing } from '$lib/guestClosing';
+	import { closingToGuests, readGuestClosing, type GuestClosing } from '$lib/guestClosing';
+	import { guestPlace, keepPlaceOpen } from '$lib/guestPlace';
 	import Notice from './ui/Notice.svelte';
-
-	let { onregister }: { onregister: () => void } = $props();
 
 	let closing = $state<GuestClosing | null>(null);
 	let dismissedAt = $state<number | null>(null);
@@ -27,24 +25,23 @@
 		if (!connection || !guest) return;
 		const told = (payload: unknown) => {
 			closing = readGuestClosing(payload);
-			setGuestStaysUntil(closing?.signOutAt ?? null);
+			const registration = closing?.registration;
+			if (registration) guestPlace.update((place) => place && { ...place, joining: registration });
 		};
 		connection.on('guest-access-closing', told);
 		return () => connection.off('guest-access-closing', told);
 	});
 
-	function register(): void {
-		requestRegister();
-		onregister();
-	}
+	$effect(() => { closingToGuests.set(guest ? closing : null); });
+	$effect(() => () => closingToGuests.set(null));
 </script>
 
 {#if guest && closing && dismissedAt !== closing.signOutAt}
 	<div class="guest-closing">
 		<Notice tone="warn" title={$_('guest_closing.title', { values: { time } })} text={$_(closing.nextStep)}>
 			{#snippet actions()}
-				{#if closing?.canRegister}
-					<button type="button" class="w-btn w-btn--sm" onclick={register}>{$_('guest_closing.register')}</button>
+				{#if $guestPlace && closing?.registration !== 'closed'}
+					<button type="button" class="w-btn w-btn--sm" onclick={() => keepPlaceOpen.set(true)}>{$_('guest_place.keep')}</button>
 				{/if}
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (dismissedAt = closing?.signOutAt ?? null)}>{$_('guest_closing.dismiss')}</button>
 			{/snippet}
