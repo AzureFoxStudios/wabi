@@ -770,7 +770,8 @@ async fn no_other_site_can_frame_the_allow_page() {
         assert_eq!(headers["x-frame-options"], "DENY", "{path}");
         assert_eq!(headers["content-security-policy"], "frame-ancestors 'none'", "{path}");
     }
-    assert!(w.send(Method::GET, "/channels/abc", &[], "text/plain", String::new()).await.1.get("x-frame-options").is_none());
+    // Every other page may stand in a frame of this server, and of nobody else.
+    assert_eq!(w.send(Method::GET, "/channels/abc", &[], "text/plain", String::new()).await.1["x-frame-options"], "SAMEORIGIN");
 }
 
 // ── A connection for the whole server ───────────────────────────────────────
