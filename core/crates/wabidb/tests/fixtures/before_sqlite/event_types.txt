@@ -56,6 +56,7 @@ lore_token_minted
 lore_token_revoked
 meeting_answered
 meeting_saved
+meetings_ended
 member_joined
 member_left
 message_created

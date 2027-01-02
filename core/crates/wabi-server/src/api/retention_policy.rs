@@ -131,7 +131,7 @@ async fn sweep_with<Fut: std::future::Future<Output = anyhow::Result<()>>>(
     }
 }
 
-fn can_save(state: &AppState) -> bool {
+pub(crate) fn can_save(state: &AppState) -> bool {
     state.wdb.engine().is_healthy() && !state.wdb.engine().disk_is_full()
 }
 

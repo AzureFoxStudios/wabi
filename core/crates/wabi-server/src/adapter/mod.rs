@@ -62,7 +62,7 @@ pub struct WdbAdapter {
     meeting_write: tokio::sync::Mutex<()>,
     /// Goes up with every saved meeting; `meetings_now` is what was read at one of its values.
     meetings_saved: AtomicU64,
-    meetings_now: std::sync::Mutex<Option<(u64, Arc<Vec<wabidb::projections::meetings::MeetingRecord>>)>>,
+    meetings_now: std::sync::Mutex<Option<meetings::Read>>,
     wiki_write: tokio::sync::Mutex<()>,
     /// A change of an incident reads its record and writes it back whole.
     incident_write: tokio::sync::Mutex<()>,
