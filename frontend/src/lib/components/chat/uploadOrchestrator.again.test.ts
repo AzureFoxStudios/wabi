@@ -524,6 +524,14 @@ describe('the album of pictures that did not get through at once', () => {
 		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png “By the lake” covered', '/uploads/2-boat.png “By the lake” covered', '/uploads/3-pier.png “By the lake” covered']]);
 	});
 
+	test('what a caption hides is not to be read in the album, and lies under the cover of the picture where there is one', async () => {
+		const secret = { ...summer, messageInput: 'By the lake with ||Rose||' };
+		const sentence = (await press(secret)).text;
+		expect([sentence, pictures(albums[0])[0]]).toEqual(['By the lake with ||Rose||', '/uploads/1-lake.png “By the lake with •••”']);
+		await press({ ...secret, markAsSpoiler: true });
+		expect(pictures(albums[0])[0]).toBe('/uploads/1-lake.png “By the lake with Rose” covered');
+	});
+
 	test('deleted meanwhile: a new one takes all of them, but one that somebody picked is not made again', async () => {
 		await press(summer);
 		albums = [];

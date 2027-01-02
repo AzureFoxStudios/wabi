@@ -26,6 +26,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
+	import { wholePlaces } from '$lib/hiddenWords';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
 	import { previewUnicodeEmojiConversion, unicodeEmojiSettingsStore } from '$lib/unicodeEmojis';
 	import { emoteToken, scanShortcodes } from '$lib/emojiShortcodes';
@@ -648,7 +649,7 @@ import type { MediaAlbum } from '$lib/api';
 		const payloads: Array<{ text: string; type: string; opts: Record<string, unknown> }> = [];
 		if (splitLargeMessagesEnabled && out.words.length > splitLargeMessagesChunkSize) {
 			// Split first and dressed part by part, or a cover would lose its end at the seam.
-			const chunks = splitMessageForSending(out.words, splitLargeMessagesChunkSize).map(out.dress);
+			const chunks = splitMessageForSending(out.words, splitLargeMessagesChunkSize, wholePlaces).map(out.dress);
 			if (chunks.length === 0) {
 				showToast($_('chat_composer.unable_split'), 'error');
 				return;

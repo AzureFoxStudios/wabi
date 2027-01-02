@@ -7,6 +7,7 @@ import { composerDraftRealm } from '$lib/composerDraftState';
 import { encryptAttachmentForChannel, getE2eeRoomStatus, storedE2eeRoomStatus, type E2eeAttachmentMeta, type E2eeRoomStatus, type SealedAttachment } from '$lib/e2ee';
 import { E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { shouldAttemptE2eeForChannelType } from '$lib/e2eeChannelPolicy';
+import { shownWords } from '$lib/hiddenWords';
 import {
 	untilAnswered,
 	uploadFileResumable,
@@ -306,6 +307,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		const album = targetAlbum ?? { id: made.id, name: made.name };
 		if (made && ctx.onAlbumMade?.(album) === true) made.shown = true;
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
+		// An album shows the caption as it was typed. What is hidden in it stays out, unless the picture's own cover lies over all of it.
+		const caption = shownWords(messageInput, captionEntities, () => markAsSpoiler, '•••').text;
 		const lies = (one: Up) => one.albums.get(album.id)?.wish === wish;
 		// When all of them lie there already, no other answer says that the album was deleted meanwhile. Only that
 		// keeps the message back: without an answer it goes, and waits for the connection if it has to.
@@ -317,7 +320,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			one.askedIn = one.albums.has(album.id) ? album.id : null;
 			const lying: InAlbum = { name: album.name, wish: null };
 			one.albums.set(album.id, lying);
-			lying.entry = (await intoAlbum.put(channelId, album.id, files[i], { arrived: one, caption: messageInput, spoiler: markAsSpoiler, isCurrent: ctx.isCurrent, signal: ctx.signal })).id;
+			lying.entry = (await intoAlbum.put(channelId, album.id, files[i], { arrived: one, caption, spoiler: markAsSpoiler, isCurrent: ctx.isCurrent, signal: ctx.signal })).id;
 			// It went up once more because the setting for its place changed: this copy takes the place of the earlier one.
 			for (let old = one.before; old; old = old.before) {
 				const copy = old.albums.get(album.id);

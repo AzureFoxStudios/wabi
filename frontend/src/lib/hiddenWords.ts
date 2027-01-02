@@ -392,6 +392,31 @@ function takeSigns(text: string, entities: MessageEntity[] = []): { plain: strin
 	return { plain, chips, asTyped: putBack([...chips, ...code, ...math]) };
 }
 
+/** Where a long text must not be cut in two, or hidden words would lie open: its hidden pieces, and its code and formulas beside them. */
+export function wholePlaces(text: string): [from: number, to: number][] {
+	const { plain, asTyped } = takeSigns(text);
+	const places: [number, number][] = [];
+	let at = 0;
+	let hides = false;
+	const pass = (words: string, whole: boolean): string => {
+		const from = at;
+		at += asTyped(words).length;
+		if (whole) places.push([from, at]);
+		return '';
+	};
+	mapPieces(plain, ({ typed }) => { hides = true; return pass(typed, true); }, (words) => {
+		let from = 0;
+		for (const { 0: sign, index } of words.matchAll(STAND_IN)) {
+			pass(words.slice(from, index), false);
+			pass(sign, true);
+			from = index + sign.length;
+		}
+		return pass(words.slice(from), false);
+	});
+	// Code that a command hid line by line was read without the marks of its lines.
+	return !hides ? [] : at === text.length ? places : [[0, text.length]];
+}
+
 /** How many hidden pieces a text has. */
 export function countPieces(text: string, entities: MessageEntity[] = []): number {
 	let count = 0;
