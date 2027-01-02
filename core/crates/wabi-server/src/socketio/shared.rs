@@ -3,7 +3,7 @@
 // Implements the wabi-protocol event surface expected by the Svelte frontend.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use socketioxide::{
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};
-use wabidb::projections::messages::MessagePageCursor;
+use wabidb::{projections::messages::{MessagePageCursor, MessagesProjection, SearchPart}, store::ProjectionState};
 
 use crate::{adapter::PAGE_BYTES, state::AppState};
 
@@ -1544,6 +1544,13 @@ fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate:
 fn answered(socket: &SocketRef, messages: &[Value]) {
     if let Some(budget) = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>() {
         budget.answered(messages.iter().map(crate::event_budget::Weight::bytes).sum());
+    }
+}
+
+/// So long a search looked for them: the next work of this account waits for that too.
+fn worked(socket: &SocketRef, time: Duration) {
+    if let Some(budget) = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>() {
+        budget.worked(time);
     }
 }
 

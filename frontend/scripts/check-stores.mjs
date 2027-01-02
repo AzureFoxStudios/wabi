@@ -2,7 +2,7 @@ import { pathToFileURL } from 'url';
 
 // Runtime check: import modules Chat uses and verify store-ness of $ candidates
 const checks = [
-	['$lib/socket', ['channelMessages', 'channels', 'currentChannel', 'typingUsers', 'currentUser', 'users', 'serverMembers', 'userLookup', 'lastReadMessageId', 'channelHasMoreHistory', 'channelHistoryLoading', 'channelLoadingOlder', 'dmPanelSignal', 'socket']],
+	['$lib/socket', ['channelMessages', 'channels', 'currentChannel', 'typingUsers', 'currentUser', 'users', 'serverMembers', 'userLookup', 'lastReadMessageId', 'channelHasMoreHistory', 'channelHistoryLoading', 'dmPanelSignal', 'socket']],
 	['$lib/business/store', ['todos', 'projects', 'calendarEvents', 'diaryEntries']],
 	['$lib/layoutStore', ['layoutStore']],
 	['$lib/calling', ['callMode', 'isInCall', 'outgoingCall']],

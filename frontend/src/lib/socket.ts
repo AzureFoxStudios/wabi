@@ -19,7 +19,6 @@ import { writable, get } from 'svelte/store';
 import type { Channel, Emoji, User } from './socket-types';
 import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
-import { loadOlderHistory } from './messagePagination';
 import { awaitDmCreation, awaitDmDeletion, normalizeCreateDmTargetId, type DeleteDmResult } from './dmEntry';
 
 // Re-export everything from the new socket manager
@@ -48,7 +47,6 @@ export async function leaveVoiceChannel(channelId?: string) {
 }
 
 export function retryDecryptLoadedDmMessages() { console.warn('[stub] retryDecryptLoadedDmMessages'); }
-export function loadOlderMessages(channelId: string) { return loadOlderHistory(channelId); }
 
 export async function updateProfile(...args: any[]) {
 	const sock = getSocket();
@@ -150,11 +148,6 @@ export {
 // emojis,
 	connectionState,
 
-	// Pagination stores (client-side)
-	channelLoadedArchives,
-	channelAvailableArchives,
-	channelLoadingOlder,
-
 	// Server-side history pagination stores
 	channelHistoryLoading,
 	channelHasMoreHistory,
@@ -188,7 +181,6 @@ export {
 	editMessage,
 	deleteMessage,
 	togglePinMessage,
-// loadOlderMessages,
 
 	// Server-side history loading
 	loadHistory,

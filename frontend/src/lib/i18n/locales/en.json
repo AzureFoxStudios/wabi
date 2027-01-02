@@ -324,16 +324,9 @@
       "placeholder": "Search messages",
       "results_one": "{count} result",
       "results_many": "{count} results",
-      "loading_older": "Loading older history…",
-      "full_history": "Search full history",
-      "stop": "Stop ({count})",
-      "status": {
-        "scanning": "Scanning full history…",
-        "stopped": "Stopped.",
-        "changed": "The search or channel changed.",
-        "loaded": "Full history loaded for this channel.",
-        "limit": "Stopped after many pages. Search again to go further back."
-      }
+      "results_newest": "{count, plural, one {Newest result} other {Newest # results}}",
+      "looking": "Searching the whole channel…",
+      "failed": "The whole channel could not be searched."
     },
     "compose": {
       "photo_preview_notice": "Whoever runs this server can tell which of these files are photos. The pictures get experimental encryption, which is not independently verified.",

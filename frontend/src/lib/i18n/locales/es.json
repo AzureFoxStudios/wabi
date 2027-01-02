@@ -324,16 +324,9 @@
       "placeholder": "Buscar mensajes",
       "results_one": "{count} resultado",
       "results_many": "{count} resultados",
-      "loading_older": "Cargando historial anterior…",
-      "full_history": "Buscar en todo el historial",
-      "stop": "Detener ({count})",
-      "status": {
-        "scanning": "Buscando en todo el historial…",
-        "stopped": "Detenido.",
-        "changed": "Cambió la búsqueda o el canal.",
-        "loaded": "Historial completo cargado para este canal.",
-        "limit": "Se detuvo tras muchas páginas. Busca de nuevo para seguir más atrás."
-      }
+      "results_newest": "{count, plural, one {El resultado más reciente} other {Los # resultados más recientes}}",
+      "looking": "Buscando en todo el canal…",
+      "failed": "No se pudo buscar en todo el canal."
     },
     "compose": {
       "photo_preview_notice": "Quien administra este servidor puede saber cuáles de estos archivos son fotos. Las imágenes llevan cifrado experimental, sin verificación independiente.",

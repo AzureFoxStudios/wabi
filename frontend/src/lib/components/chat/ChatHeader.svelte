@@ -34,6 +34,7 @@
 <script module lang="ts">
 	import { writable, type Readable } from 'svelte/store';
 	import type { StageAiNotice } from './composerPrivacy';
+	import type { SearchProgress } from '$lib/roomSearch';
 
 	/** The masthead search; Chat.svelte filters the stream by `query`. */
 	export type ChatSearchState = { query: string; expanded: boolean };
@@ -54,13 +55,9 @@
 		/** The stream filters by the query (text-like channels showing messages). */
 		searchable: boolean;
 		resultCount: number;
-		backfillBusy: boolean;
-		persistMessages: boolean;
-		fullHistoryRunning: boolean;
-		fullHistoryPages: number;
-		fullHistoryStatus: string;
+		search: SearchProgress;
 		onSearchWeb: () => void;
-		onToggleFullHistory: () => void;
+		onSearchAgain: () => void;
 	}
 	export const chatStageInfo = writable<ChatStageInfo | null>(null);
 
@@ -97,6 +94,7 @@
 <script lang="ts">
 	import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
 	import { searchCompletions } from '$lib/suggestions/providers';
+	import { resultWords } from './searchFilter';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
@@ -413,7 +411,7 @@
 		else searchRequest = undefined;
 	}
 	// With the better search page on, the drop only carries the operator help line; the count and
-	// the Search on Web / full-history actions live in the stream's results toolbar right under the
+	// the Search on Web action live in the stream's results toolbar right under the
 	// bar. So the help shows only while the field is focused and empty, and never covers that
 	// toolbar once a query is typed (on phones the drop spans the bar).
 	const dropVisible = $derived(
@@ -719,26 +717,20 @@
 					<div class="stage-search__drop" id={dropId}>
 						{#if query.trim() && info && !betterSearch}
 							<p class="stage-search__count" role="status" aria-live="polite">
-								{info.resultCount === 1
-									? $_('chat.search.results_one', { values: { count: info.resultCount } })
-									: $_('chat.search.results_many', { values: { count: info.resultCount } })}
-								{#if info.backfillBusy}<span class="stage-search__busy"> · {$_('chat.search.loading_older')}</span>{/if}
+								{info.resultCount || !info.search.looking ? $_(...resultWords(info.resultCount, info.search.more)) : ''}
+								{#if info.search.looking}<span class="stage-search__busy">{info.resultCount ? ' · ' : ''}{$_('chat.search.looking')}</span>{/if}
 							</p>
-							{#if info.persistMessages || $displayEnhancementSettingsStore.googleSearchReplaceEnabled}
+							{#if info.search.failed}<p class="stage-search__status">{$_('chat.search.failed')}</p>{/if}
+							{#if info.search.failed || $displayEnhancementSettingsStore.googleSearchReplaceEnabled}
 								<div class="stage-search__actions">
-									{#if info.persistMessages}
-										<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={info.onToggleFullHistory}>
-											{info.fullHistoryRunning
-												? $_('chat.search.stop', { values: { count: info.fullHistoryPages } })
-												: $_('chat.search.full_history')}
-										</button>
+									{#if info.search.failed}
+										<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={info.onSearchAgain}>{$_('messages.pagination.try_again')}</button>
 									{/if}
 									{#if $displayEnhancementSettingsStore.googleSearchReplaceEnabled}
 										<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={info.onSearchWeb}>{$_('chat_header.search_web')}</button>
 									{/if}
 								</div>
 							{/if}
-							{#if info.fullHistoryStatus}<p class="stage-search__status">{info.fullHistoryStatus}</p>{/if}
 						{/if}
 						<p class="stage-search__help">{$_('stage.search_help')}</p>
 					</div>

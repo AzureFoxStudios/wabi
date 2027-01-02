@@ -1199,7 +1199,7 @@ export class SocketManager {
 		});
 
 		on('history-loaded', (payload: {
-			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean; hasNewer?: boolean
+			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean; hasNewer?: boolean; found?: { below: number | null }
 		}) => {
 			const channelId = payload?.channelId;
 			if (!channelId || _messageOfEdit(payload) || !_awaitsHistory(channelId, payload.requestId)) return;

@@ -9,7 +9,8 @@ import { socketManager } from '../src/lib/socketConnection';
 import { socket, connected } from '../src/lib/socketConnectionState';
 import { setAuthToken, setStoredDbUserId, setStoredUsername } from '../src/lib/authSession';
 import { getServerUrl, setConfiguredServerUrl } from '../src/lib/serverUrl';
-import { channels, joinChannel, currentChannel, channelLoadingOlder } from '../src/lib/channelStore';
+import { channels, joinChannel, currentChannel } from '../src/lib/channelStore';
+import { channelHistoryLoading } from '../src/lib/messagePagination';
 import { channelMessages, unreadCount, channelUnreadCounts } from '../src/lib/messageStore';
 import { voiceChannelMembers, banUser, bannedUserIds } from '../src/lib/presenceStore';
 import { typingUsers } from '../src/lib/typingStore';
@@ -65,7 +66,7 @@ function init(value = group()) {
 }
 function state() {
   return { channels: get(channels), messages: get(channelMessages), unread: get(unreadCount), counts: get(channelUnreadCounts),
-    voice: get(voiceChannelMembers), typing: get(typingUsers), older: get(channelLoadingOlder),
+    voice: get(voiceChannelMembers), typing: get(typingUsers), older: get(channelHistoryLoading),
     selected: get(selectedDmChannelId), center: get(centerDmChannelId), current: get(currentChannel), ready: groupMembership.ready() };
 }
 function seedViews() {
@@ -73,7 +74,7 @@ function seedViews() {
   unreadCount.set(5); channelUnreadCounts.set({ 'group-test': 3, general: 2 });
   voiceChannelMembers.set({ 'group-test': [{ id: 'old-member' } as any], voice: [{ id: 'voice-canary' } as any] });
   typingUsers.set({ 'group-test': ['Second'], general: ['Public'] });
-  channelLoadingOlder.set({ 'group-test': true, general: false });
+  channelHistoryLoading.set({ 'group-test': true, general: false });
   selectedDmChannelId.set('group-test'); selectedGroupChannel.set(group() as any); centerDmChannelId.set('unrelated-dm');
   currentChannel.set('group-test');
 }

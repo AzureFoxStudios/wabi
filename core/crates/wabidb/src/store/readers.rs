@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 /// Connections that stay open although nobody needed them for a while.
 const KEPT: usize = 1;
 
+/// How many of them there can be.
+pub(super) fn most() -> usize {
+    std::thread::available_parallelism().map_or(2, usize::from).clamp(2, 8)
+}
+
 pub(super) struct Readers {
     path: PathBuf,
     open_one: fn(&Path) -> Result<Connection>,
@@ -38,11 +43,10 @@ impl Readers {
     /// `open_one` opens a connection to the file: one of `connection`'s two ways
     /// to read.
     pub(super) fn new(path: PathBuf, open_one: fn(&Path) -> Result<Connection>, shared: Arc<Shared>) -> Self {
-        let cores = std::thread::available_parallelism().map_or(2, usize::from);
         Self {
             path,
             open_one,
-            most: cores.clamp(2, 8),
+            most: most(),
             held: Mutex::new(Held { idle: Vec::new(), open: 0 }),
             freed: Condvar::new(),
             shared,

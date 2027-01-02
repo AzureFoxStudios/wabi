@@ -8,6 +8,9 @@
  * works, and a second view of the room stays where it is. The stores here are kept per view.
  * `channelHasNewerHistory` is true while its part does not reach the latest message; new messages
  * are then counted, not inserted, because a gap would stand before them.
+ *
+ * A search through a whole room (`openSearch`) has rows of its own too: what the server found, in
+ * parts from the newest on. Changes reach them like any others, and "Load older" finds the next ones.
  */
 
 import { writable, get, type Writable } from 'svelte/store';
@@ -15,7 +18,7 @@ import { tick } from 'svelte';
 import { getSocket } from './socketConnection';
 import { channelMessages, placeOwnMessages } from './messageStore';
 import { roomsNotOpened } from './roomsNotOpened';
-import { closeRun, inRuns, isRun, openRun, roomOf, rowsAt, runsOf } from './historyRuns';
+import { closeRun, historyRun, inRuns, isRun, openRun, roomOf, rowsAt, runsOf } from './historyRuns';
 import { cutWindow, FOLLOWING_ROWS, FOLLOWING_SLACK, HISTORY_PAGE, OPENING_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
 import type { Message } from './socket-types';
 
@@ -39,10 +42,19 @@ export const channelMissedMessages = writable<Record<string, number>>({});
 
 export type HistoryKind = 'latest' | 'before' | 'after' | 'around' | 'preview';
 
+/** What the server is to look for in a whole room; one of them is enough of `has`. `below`: where it stopped looking before. */
+export interface Finding {
+	text: string;
+	by?: string;
+	has?: string[];
+	below?: number;
+}
+
 interface HistoryOptions {
 	beforeMessageId?: string;
 	afterMessageId?: string;
 	aroundMessageId?: string;
+	find?: Finding;
 	limit?: number;
 }
 
@@ -105,6 +117,10 @@ const HISTORY_TIMEOUT_MS = 20_000;
 const pendingHistoryRequests = new Map<string, PendingHistoryRequest>();
 const newestMessageIds = new Map<string, string | null>();
 const historyViews = new Map<string, HistoryView>();
+/** Searches that are open, by the key of their rows, and where the server stopped looking: null at the beginning of the room. */
+const searches = new Map<string, { find: Finding; below: number | null }>();
+/** False for a server from before it could search a room. Asked again after every new connection. */
+export const serverSearches = writable(true);
 /** A message to show once a view of its room is there. */
 const waitingToShow = new Map<string, string>();
 const missingListeners = new Set<(reason: MissingReason, channelId: string, messageId: string) => void>();
@@ -119,6 +135,7 @@ function buildHistoryRequestKey(key: string, options?: HistoryOptions): string {
 	if (options?.beforeMessageId) parts.push(`before:${options.beforeMessageId}`);
 	if (options?.afterMessageId) parts.push(`after:${options.afterMessageId}`);
 	if (options?.aroundMessageId) parts.push(`around:${options.aroundMessageId}`);
+	if (options?.find) parts.push(`find:${JSON.stringify(options.find)}`);
 	if (options?.limit) parts.push(`limit:${options.limit}`);
 	return parts.join('|');
 }
@@ -233,11 +250,11 @@ function show(key: string, messageId: string | null): void {
 
 export function loadHistory(key: string, options?: HistoryOptions, purpose: HistoryPurpose = {}): void {
 	// The view closed meanwhile: nothing may be kept for it any more.
-	if (isRun(key) && !historyViews.has(key)) return;
+	if (isRun(key) && !historyViews.has(key) && !searches.has(key)) return;
 	const requestKey = buildHistoryRequestKey(key, options);
 	const same = pendingHistoryRequests.get(requestKey);
 	if (same) { Object.assign(same.purpose, purpose); return; }
-	const kind: HistoryKind = options?.beforeMessageId ? 'before' : options?.afterMessageId ? 'after'
+	const kind: HistoryKind = options?.beforeMessageId || options?.find?.below !== undefined ? 'before' : options?.afterMessageId ? 'after'
 		: options?.aroundMessageId ? 'around' : options?.limit === 1 ? 'preview' : 'latest';
 	if (kind === 'latest' && purpose.show === undefined) {
 		// The view is opening for one message; the latest ones are only wanted if that fails.
@@ -273,6 +290,8 @@ export function loadDmPreview(channelId: string): void {
 }
 
 export function loadOlderHistory(key: string): void {
+	const search = searches.get(key);
+	if (search) { if (!pendingOf(key).length) searchOn(key, HISTORY_PAGE); return; }
 	const oldest = cursorOf(key, 'oldest');
 	if (!oldest || pendingOf(key).some((request) => !request.preview)) return;
 	const view = historyViews.get(key);
@@ -294,8 +313,9 @@ export function loadLatestHistory(key: string): void {
 
 /** Ask again for the page that failed. */
 export function retryHistory(key: string): void {
-	const failed = get(channelHistoryFailed)[key];
+	const failed = get(channelHistoryFailed)[key], search = searches.get(key);
 	if (failed === 'before') loadOlderHistory(key);
+	else if (search) searchRoom(key, search.find);
 	else if (failed === 'after') loadNewerHistory(key);
 	else loadLatestHistory(key);
 }
@@ -323,7 +343,7 @@ function showInRoom(channelId: string, messageId: string): void {
 
 /** Bring a message on screen, from however far back: in one view, or, given a room, where the room is open or opening. */
 export function showMessage(key: string, messageId: string): void {
-	if (!isRun(key)) { showInRoom(key, messageId); return; }
+	if (!isRun(key) || searches.has(key)) { showInRoom(roomOf(key), messageId); return; }
 	const view = historyViews.get(key);
 	if (!view) return;
 	if (view.reveal?.()) { void tick().then(() => showMessage(key, messageId)); return; }
@@ -348,6 +368,7 @@ export function onMessageMissing(listener: (reason: MissingReason, channelId: st
 const perKey = [channelHistoryLoading, channelHasMoreHistory, channelOldestMessageId, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages] as unknown as Writable<Record<string, unknown>>[];
 
 function forget(key: string): void {
+	searches.delete(key);
 	for (const request of pendingOf(key)) drop(request);
 	for (const store of perKey) setFor(store, key, undefined);
 	newestMessageIds.delete(key);
@@ -386,6 +407,31 @@ export function registerHistoryView(key: string, view: HistoryView): () => void 
 	};
 }
 
+/** Search a room; what is found stands behind the key. Close it when nobody looks at it any more. */
+export function openSearch(channelId: string, find: Finding): string {
+	const key = historyRun(channelId);
+	openRun(key);
+	searchRoom(key, find);
+	return key;
+}
+
+export function closeSearch(key: string): void {
+	closeRun(key);
+	forget(key);
+}
+
+/** Look from the newest message on. What was found before stands there until the answer comes. */
+export function searchRoom(key: string, find: Finding, limit = HISTORY_PAGE): void {
+	searches.set(key, { find, below: null });
+	loadHistory(key, { find, limit });
+}
+
+/** Look on for so many more, from where the server stopped. */
+function searchOn(key: string, limit: number): void {
+	const search = searches.get(key);
+	if (search && search.below !== null) loadHistory(key, { find: { ...search.find, below: search.below }, limit });
+}
+
 /** After a search that gathered more than is kept: only the rows around one of them, or the latest. */
 export function keepAround(key: string, messageId: string | null): void {
 	const rows = rowsOf(key);
@@ -400,7 +446,7 @@ export function keepAround(key: string, messageId: string | null): void {
 export function boundHistory(channelId: string): void {
 	for (const key of runsOf(channelId)) {
 		const rows = get(channelMessages)[key] || [];
-		if (rows.length <= FOLLOWING_ROWS + FOLLOWING_SLACK) continue;
+		if (rows.length <= FOLLOWING_ROWS + FOLLOWING_SLACK || searches.has(key)) continue;
 		const view = historyViews.get(key);
 		const place = view?.place();
 		if (view && !place && !view.gathers?.()) {
@@ -449,7 +495,8 @@ type MergeRows = (existing: Message[], incoming: Message[], older?: boolean) => 
 
 /** Put an answered page among the rows of its room. */
 export function _applyHistoryPage(
-	request: PendingHistoryRequest, page: Message[], answer: { hasMore?: boolean; hasNewer?: boolean }, merge: MergeRows
+	request: PendingHistoryRequest, page: Message[],
+	answer: { hasMore?: boolean; hasNewer?: boolean; found?: { below: number | null } }, merge: MergeRows
 ): void {
 	const { key, kind, purpose, options } = request;
 	const attempt = purpose.attempt ?? 0;
@@ -459,6 +506,19 @@ export function _applyHistoryPage(
 		return;
 	}
 	const incoming = page.filter((message) => !request.gone.has(message.id));
+	const search = searches.get(key);
+	if (search) {
+		// A server from before this has sent the latest messages instead.
+		if (!answer.found) { serverSearches.set(false); return; }
+		search.below = answer.found.below;
+		// What was written while it looked is not in its answer; the view leaves out what does not fit.
+		const since = kind === 'before' ? [] : rowsOf(roomOf(key)).filter((row) => request.arrived.has(row.id));
+		withoutMoving(roomOf(key), () => setRows(key, kind === 'before' ? merge(rowsOf(key), incoming, true) : merge(incoming, since)));
+		setFor(channelHasMoreHistory, key, search.below !== null);
+		const left = (options.limit ?? 0) - incoming.length;
+		if (left > 0) searchOn(key, left);
+		return;
+	}
 	const rows = rowsOf(key);
 	const detached = get(channelHasNewerHistory)[key] === true;
 	if (request.preview) {
@@ -554,7 +614,7 @@ function fail(request: PendingHistoryRequest, gone = false): void {
 		return;
 	}
 	// The latest end of a room has no way to read on, so it must not stop taking new messages.
-	if (!historyViews.has(key)) return;
+	if (!historyViews.has(key) && !searches.has(key)) return;
 	if (purpose.fill || purpose.renew) {
 		// What came in meanwhile is not known. Say so instead of showing a room with a hole.
 		setFor(channelHasNewerHistory, key, true);
@@ -580,6 +640,7 @@ export function _refuseHistoryRequest(channelId: string, requestId: string | nul
  * false when somebody is reading further back: their rows are then renewed around that place.
  */
 export function _acceptsSnapshot(key: string): boolean {
+	if (searches.has(key)) return false;
 	const coming = pendingOf(key).find((request) => request.kind === 'around');
 	if (coming) { coming.purpose.owed = true; return false; }
 	if (historyViews.get(key)?.gathers?.()) {
@@ -645,6 +706,9 @@ export function _restartHistoryRequests(): void {
 	// Somebody may have written in an empty room while there was no connection.
 	for (const key of Object.keys(get(channelHasMoreHistory))) if (!rowsOf(key).length) setFor(channelHasMoreHistory, key, undefined);
 	for (const { key, options, purpose } of wanted) loadHistory(key, options, purpose);
+	// Nobody told this device what went or changed meanwhile among what was found. As many as there were: somebody may be reading the oldest.
+	serverSearches.set(true);
+	for (const [key, { find }] of searches) searchRoom(key, find, Math.max(HISTORY_PAGE, rowsOf(key).length));
 }
 
 export function _resetHistoryRequests(): void {
@@ -671,6 +735,7 @@ export const _showsSomething = (channelId: string): boolean =>
 export function _forgetHistory(channelId?: string): void {
 	if (channelId === undefined) {
 		_resetHistoryRequests();
+		searches.clear();
 		for (const store of perKey) store.set({});
 		newestMessageIds.clear();
 		waitingToShow.clear();

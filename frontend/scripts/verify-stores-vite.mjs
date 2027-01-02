@@ -52,7 +52,7 @@ async function check(mod, bindings, label) {
 const chatBindings = [
 	'channelMessages', 'channels', 'currentChannel', 'typingUsers', 'currentUser', 'users',
 	'serverMembers', 'userLookup', 'lastReadMessageId', 'channelHasMoreHistory',
-	'channelHistoryLoading', 'channelLoadingOlder', 'socket', 'dmPanelSignal',
+	'channelHistoryLoading', 'socket', 'dmPanelSignal',
 	'todos', 'projects', 'calendarEvents', 'diaryEntries', 'layoutStore',
 	'callMode', 'isInCall', 'outgoingCall', '_', 'currentLocale',
 	'animationPassStore', 'paymentAccessStore', 'displayEnhancementSettingsStore',
@@ -69,8 +69,7 @@ const composerBindings = [
 
 const messageListBindings = [
 	'users', 'currentUser', 'currentChannel', 'emojis', 'channels', 'themeStore',
-	'roleDefinitions', 'channelAvailableArchives', 'channelLoadedArchives',
-	'channelLoadingOlder', 'channelHistoryLoading', 'channelHasMoreHistory',
+	'roleDefinitions', 'channelHistoryLoading', 'channelHasMoreHistory',
 	'layoutStore', '_', 'chatFilterStore', 'gifCaptionerSettingsStore',
 	'quickReactionSettingsStore', 'localNicknamesStore', 'animationPassStore',
 	'displayEnhancementSettingsStore', 'personalPinsStore'

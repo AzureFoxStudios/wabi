@@ -125,6 +125,15 @@ Content surfaces: wiki pages + revisions (page tree via `parent_page_id`, `slug`
 
 **Messages**: ids are UUIDs end-to-end. Backend writes `msg_{seq}_{uuid}`; frontend keeps `clientMessageId` through optimistic → accepted (see AGENTS.md golden rule 3). `dedupeByIdKey` is still used for the init channel list — do not remove without a replacement.
 
+**Searching a channel** (`socketio/room_search.rs`, `frontend/src/lib/roomSearch.ts`):
+
+- The app asks with `load-history` and `find: {text, by, has, below}`. The server reads the stored messages from the newest down and answers with those that fit, 30 at a time. `found.below` in the answer says where it stopped; the app asks on from there. One answer looks for about 200 ms, then the next search has its turn. Searches never take more than half of the connections that read the database, and one that waited five seconds for its turn is refused.
+- There is no index: a second copy of every text would have to be erased with each message, and words are not cut the same way in every language. Neither the question nor the answer is stored or logged.
+- Whoever asks has to be able to read the room, before the search and again right before the answer. Messages from before a private chat was deleted end the search. What was found is read once more for the answer: a message that was deleted meanwhile is left out, an edited one is sent as it is now.
+- The time a search takes counts towards what one account may ask of the server (`event_budget.rs`).
+- Private chats: the app reads them back page by page on the device and sends the words nowhere. They have no search field yet.
+- A server from before does not know `find` and sends an ordinary page without `found`. The app then reads the room back itself, until the next connection.
+
 ## 6. Retention & privacy
 
 Three storage classes, resolved in the send path BEFORE any durable write:

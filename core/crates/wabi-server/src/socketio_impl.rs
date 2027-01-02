@@ -11,6 +11,7 @@ include!("socketio/ai_table.rs");
 include!("socketio/downtime.rs");
 include!("socketio/presence.rs");
 include!("socketio/messages.rs");
+include!("socketio/room_search.rs");
 include!("socketio/voice_channels.rs");
 include!("socketio/direct_calls.rs");
 include!("socketio/private_media_rooms.rs");

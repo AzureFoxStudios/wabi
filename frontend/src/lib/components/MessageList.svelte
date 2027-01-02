@@ -2019,8 +2019,8 @@
 			</button>
 		</div>
 	</div>
-{:else if messages.length > 0 && historyKey && $channelHasMoreHistory[historyKey] === undefined}
-	<!-- The server has not said yet whether the room begins here. -->
+{:else if messages.length > 0 && historyKey && ($channelHasMoreHistory[historyKey] === undefined || onShowResult)}
+	<!-- The server has not said yet whether the room begins here, or these are results of a search. -->
 	<div class="stream-older"></div>
 {:else if messages.length > 0}
 	<div class="stream-start" bind:this={streamStart} tabindex="-1">

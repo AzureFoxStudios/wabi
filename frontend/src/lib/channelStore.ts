@@ -70,10 +70,6 @@ export function moveOnTo(channelId: string): void {
 	if (!getChannelById(readLastChannel())) persistLastChannel(channelId);
 }
 
-export const channelLoadedArchives = writable<Record<string, Set<string>>>({});
-export const channelAvailableArchives = writable<Record<string, string[]>>({});
-export const channelLoadingOlder = writable<Record<string, boolean>>({});
-
 function getChannelById(channelId: string | null | undefined): Channel | undefined {
 	if (!channelId) return undefined;
 	return get(channels).find((c) => c.id === channelId);

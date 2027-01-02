@@ -1,8 +1,7 @@
 import { get, type Writable } from 'svelte/store';
 import { groupMembership } from './groupAccess';
 import { landingRoom } from './channelTypes';
-import { channels, currentChannel, channelLoadedArchives, channelAvailableArchives, channelLoadingOlder,
-  _updatePinnedChannels, moveOnTo } from './channelStore';
+import { channels, currentChannel, _updatePinnedChannels, moveOnTo } from './channelStore';
 import { _forgetUnread } from './messageStore';
 import { voiceChannelMembers } from './presenceStore';
 import { _clearTypingUsers } from './typingStore';
@@ -25,9 +24,6 @@ export function removeConversationView(id: string): void {
   _forgetHistory(id);
   _forgetPins(id);
   _forgetUnread(id);
-  omitChannel(channelLoadedArchives, id);
-  omitChannel(channelAvailableArchives, id);
-  omitChannel(channelLoadingOlder, id);
   omitChannel(voiceChannelMembers, id);
   _clearTypingUsers(id);
   if (get(incomingCall)?.channelId === id) incomingCall.set(null);

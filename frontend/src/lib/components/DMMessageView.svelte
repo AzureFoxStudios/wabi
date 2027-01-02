@@ -42,7 +42,7 @@
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
 	import { fileDropZone } from './chat/fileDropZone';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
-	import { filterMessages } from './chat/search';
+	import { filterMessages } from './chat/searchFilter';
 	import { createHistoryReader } from '$lib/historyView';
 	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
@@ -432,11 +432,6 @@
 					{pinnedMessages}
 					firstUnreadMessageId={null}
 					channelPaneAnimation={{ enabled: false, preset: 'slip', duration: 120, distance: 18 }}
-					searchBackfillBusy={false}
-					currentChannelPersistMessages={false}
-					isFullHistorySearchRunning={false}
-					fullHistorySearchPagesLoaded={0}
-					fullHistorySearchStatus=""
 					visibleTypingUsers={[]}
 					emptyStateIcon={isGroup ? '◎' : '@'}
 					emptyStateSubtitle={isGroup ? $_('dmconv.group_empty', { values: { names: activeChannel?.name || $_('dm.this_group') } }) : $_('dmconv.messaging', { values: { name: displayName } })}
@@ -445,8 +440,6 @@
 					{channelPaneInTransition}
 					{channelPaneOutTransition}
 					formatTypingUsers={(names: string[]) => formatTypingUsers(names)}
-					onSearchCurrentQueryInBrowser={() => {}}
-					onToggleFullHistorySearchBackfill={() => {}}
 					onReply={handleReply}
 					onQuickMention={handleQuickMention}
 					onOpenSettings={() => {}}

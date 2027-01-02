@@ -1,6 +1,6 @@
 //! The tables as the projections and the server see them.
 
-use super::readers::Readers;
+use super::readers::{self, Readers};
 use super::rows::{self, Table};
 use super::schema::{self, ReadSql, TableSql};
 use super::{connection, content, lock, sql_error, Shared};
@@ -150,6 +150,12 @@ impl ProjectionState {
 
     pub(super) fn writer(sql: Connection, shared: Arc<Shared>) -> Self {
         Self { side: Side::Writer(Mutex::new(Writing { sql, made: Vec::new(), erased: false, removed: None })), shared }
+    }
+
+    /// How many can read a running server's tables at the same time. The next one waits, so
+    /// whatever reads for long must leave some of them to everybody else.
+    pub fn most_readers() -> usize {
+        readers::most()
     }
 
     pub(super) fn readers(path: PathBuf, shared: Arc<Shared>) -> Self {

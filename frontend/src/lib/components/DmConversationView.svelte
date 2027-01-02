@@ -59,7 +59,7 @@
   import { hasPeerConnection } from '$lib/mediaCapabilities';
   import { formatTypingUsers } from './chat/typing';
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
-  import { filterMessages } from './chat/search';
+  import { filterMessages } from './chat/searchFilter';
   import { createHistoryReader } from '$lib/historyView';
   import { showNewest, stillFollows } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
@@ -803,11 +803,6 @@
         {pinnedMessages}
         firstUnreadMessageId={null}
         channelPaneAnimation={{ enabled: false, preset: 'slip', duration: 120, distance: 18 }}
-        searchBackfillBusy={false}
-        currentChannelPersistMessages={false}
-        isFullHistorySearchRunning={false}
-        fullHistorySearchPagesLoaded={0}
-        fullHistorySearchStatus=""
         visibleTypingUsers={[]}
         emptyStateIcon={isGroup ? '◎' : '@'}
         emptyStateSubtitle={isGroup ? $_('dmconv.group_empty', { values: { names: groupParticipants || $_('dm.this_group') } }) : $_('dmconv.messaging', { values: { name: channelDisplayName } })}
@@ -816,8 +811,6 @@
         {channelPaneInTransition}
         {channelPaneOutTransition}
         formatTypingUsers={(users: string[]) => formatTypingUsers(users)}
-        onSearchCurrentQueryInBrowser={() => {}}
-        onToggleFullHistorySearchBackfill={() => {}}
         onReply={handleReply}
         onQuickMention={(message: Message) => chatComposer?.insertQuickMention(message.user)}
         onOpenSettings={() => {}}

@@ -18,6 +18,8 @@
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
 	import type { Meeting } from '$lib/meetings/meeting';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
+	import { NO_SEARCH, type SearchProgress } from '$lib/roomSearch';
+	import { resultWords } from './searchFilter';
 	import AiSeenLine from './AiSeenLine.svelte';
 
 	type PaneTransition = (node: Element, params: ChannelPaneAnimation) => unknown;
@@ -39,11 +41,7 @@
 	export let projectNews: ProjectNews = NO_NEWS;
 	export let meetings: Meeting[] = [];
 	export let channelPaneAnimation: ChannelPaneAnimation;
-	export let searchBackfillBusy = false;
-	export let currentChannelPersistMessages = false;
-	export let isFullHistorySearchRunning = false;
-	export let fullHistorySearchPagesLoaded = 0;
-	export let fullHistorySearchStatus = '';
+	export let search: SearchProgress = NO_SEARCH;
 	export let visibleTypingUsers: string[] = [];
 	/** '#' for a channel; DM hosts pass another mark. Only read to tell a conversation from a
 	 *  channel: the empty room is named in words, never by a glyph (§2.6). */
@@ -58,8 +56,8 @@
 	/** The room before has faded and is taken out now, with the height it had above this one. */
 	export let onRoomBeforeGoes: () => void = () => {};
 	export let formatTypingUsers: (users: string[]) => string;
-	export let onSearchCurrentQueryInBrowser: () => void;
-	export let onToggleFullHistorySearchBackfill: () => void;
+	export let onSearchCurrentQueryInBrowser: () => void = () => {};
+	export let onSearchAgain: () => void = () => {};
 	export let onReply: (message: Message) => void;
 	export let onQuickMention: (message: Message) => void;
 	export let onOpenSettings: () => void;
@@ -129,15 +127,11 @@
 
 {#if $displayEnhancementSettingsStore.betterSearchPageEnabled && searchInput}
 	<!-- One live region per fact, holding only words: the count (ChatHeader shows none while this
-	     toolbar is on) and the full-history status. The buttons sit outside them. -->
+	     toolbar is on) and that the search failed. The buttons sit outside them. -->
 	<div class="search-results-toolbar">
-		<span class="search-toolbar-meta" role="status">
-			{filteredMessages.length === 1
-				? $_('chat.search.results_one', { values: { count: filteredMessages.length } })
-				: $_('chat.search.results_many', { values: { count: filteredMessages.length } })}
-		</span>
-		{#if searchBackfillBusy}
-			<span class="search-toolbar-meta">{$_('chat.search.loading_older')}</span>
+		<span class="search-toolbar-meta" role="status">{filteredMessages.length || !search.looking ? $_(...resultWords(filteredMessages.length, search.more)) : ''}</span>
+		{#if search.looking}
+			<span class="search-toolbar-meta">{$_('chat.search.looking')}</span>
 		{/if}
 		{#if $displayEnhancementSettingsStore.googleSearchReplaceEnabled}
 			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={onSearchCurrentQueryInBrowser}>
@@ -145,22 +139,11 @@
 				Search on the web
 			</button>
 		{/if}
-		{#if currentChannelPersistMessages}
-			<!-- The label says what a press does ("Search full history" / "Stop (3)"), so this is a
-			     plain button: a pressed toggle would need a name that never changes. -->
-			<button
-				type="button"
-				class="w-btn w-btn--sm w-btn--quiet"
-				on:click={onToggleFullHistorySearchBackfill}
-			>
-				{isFullHistorySearchRunning
-					? $_('chat.search.stop', { values: { count: fullHistorySearchPagesLoaded } })
-					: $_('chat.search.full_history')}
-			</button>
+		<!-- Present before it has anything to say, so that it is announced; out of the row's flow while empty. -->
+		<span class="search-toolbar-meta" class:sr-only={!search.failed} role="status">{search.failed ? $_('chat.search.failed') : ''}</span>
+		{#if search.failed}
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={onSearchAgain}>{$_('messages.pagination.try_again')}</button>
 		{/if}
-		<!-- Present before it has anything to say, so the first status is announced; out of the
-		     row's flow while empty. -->
-		<span class="search-toolbar-meta" class:sr-only={!fullHistorySearchStatus} role="status">{fullHistorySearchStatus}</span>
 	</div>
 {/if}
 
@@ -213,7 +196,7 @@
 				</div>{/if}
 				{/if}
 			</div>
-		{:else if filteredMessages.length === 0 && searchInput}
+		{:else if filteredMessages.length === 0 && searchInput && !search.looking}
 			<!-- The count is said (and announced) once, by the search toolbar or the masthead's
 			     search; this block says what to try next. -->
 			<div class="stream-start stream-start--empty stream-start--search">

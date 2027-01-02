@@ -15,6 +15,7 @@ use super::sql_error;
 use crate::error::{Result, WabiError};
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
+use std::time::Instant;
 
 /// `message_rooms`: the number of each room that ever had a message. `last` is
 /// at least the highest running number of a message that was deleted, so that it
@@ -106,6 +107,11 @@ impl Span {
 
     pub(crate) fn up_to(self, n: i64) -> Self {
         Self { to: n, ..self }
+    }
+
+    /// What of a room stands below this [`place`].
+    pub(crate) fn below(self, place: i64) -> Self {
+        Self { to: self.from + place.clamp(0, LAST_PLACE) - 1, ..self }
     }
 }
 
@@ -542,6 +548,55 @@ pub(crate) fn page<T>(
         message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n")
     };
     part(sql, text, span, most, read)
+}
+
+/// Where a search ends before it has looked at the whole span.
+pub(crate) struct Until {
+    pub most: Most,
+    pub over: Instant,
+    /// At a message from before this moment the span ends.
+    pub since: i64,
+}
+
+/// Look through a span from its newest message down. `may` sees the author and the text of
+/// each message; only of those it takes the rest is read, and `read` makes something of it or
+/// does not. With what was found comes the number of the last message that was looked at, when
+/// there are others below it. At least one is looked at.
+pub(crate) fn search<T>(
+    sql: &Connection,
+    span: Span,
+    until: Until,
+    may: impl Fn(u64, &str) -> bool,
+    mut read: impl FnMut(Stored) -> Option<T>,
+) -> Result<(Vec<T>, Option<i64>)> {
+    let Until { most, over, since } = until;
+    let look = |row: &Row<'_>| -> rusqlite::Result<(i64, i64, Option<Stored>)> {
+        let body = row.get_ref(6)?.as_bytes_or_null()?.unwrap_or_default();
+        let taken = may(row.get::<_, i64>(2)? as u64, &String::from_utf8_lossy(body));
+        Ok((row.get(0)?, row.get(3)?, taken.then(|| stored(row)).transpose()?))
+    };
+    let (mut found, mut bytes, mut looked, mut last, mut stopped) = (Vec::new(), 0, 0u32, 0, None);
+    let text = message!("WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC");
+    walk(sql, text, params![span.from, span.to], look, |(n, created, message)| {
+        if created < since {
+            return Ok(false);
+        }
+        let full = found.len() >= most.messages || bytes >= most.bytes;
+        if looked > 0 && (full || (looked % 64 == 0 && Instant::now() >= over)) {
+            stopped = Some(last);
+            return Ok(false);
+        }
+        (looked, last) = (looked + 1, n);
+        if let Some(message) = message {
+            let weight = message.weight();
+            if let Some(message) = read(message) {
+                bytes += weight;
+                found.push(message);
+            }
+        }
+        Ok(true)
+    })?;
+    Ok((found, stopped))
 }
 
 /// The pinned messages of a room, the newest first.

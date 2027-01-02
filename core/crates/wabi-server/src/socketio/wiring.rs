@@ -145,7 +145,12 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(req): Data<Value>| {
                     let s = s.clone();
-                    scoped_socket_event(Event::new(Kind::History, "load-history", &req), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_history(socket, req, s).await })
+                    scoped_socket_event(Event::new(Kind::History, "load-history", &req), s.app.instance_operations.clone(), socket.clone(), async move {
+                        // A search takes the gate only for its answer.
+                        if req.get("find").is_some_and(Value::is_object) { return on_find_in_room(socket, req, s).await; }
+                        let _membership = s.app.membership_gate.clone().read_owned().await;
+                        on_load_history(socket, req, s).await
+                    })
                 }
             });
 

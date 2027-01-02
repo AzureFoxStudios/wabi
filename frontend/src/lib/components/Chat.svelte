@@ -10,18 +10,13 @@
 		users,
 		getDMOtherUser,
 		userLookup,
-		loadOlderHistory,
 		loadHistory,
 		joinChannel,
 		markChannelAsRead,
 		channelHasMoreHistory,
-		channelHistoryLoading,
 		channelHasNewerHistory,
 		channelMissedMessages,
-		channelHistoryFailed,
 		loadLatestHistory,
-		loadOlderMessages,
-		channelLoadingOlder,
 		voiceChannelMembers,
 		type Message,
 		type User,
@@ -61,12 +56,13 @@
 	// this stream filters by its query and reports the result facts back.
 	import { chatSearch, chatStageInfo, resetChatSearch, setChatSearchQuery } from './chat/ChatHeader.svelte';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
-	import { filterMessages, getChannelHistoryFlags, waitForHistoryIdle } from './chat/search';
+	import { filterMessages } from './chat/searchFilter';
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
 	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
+	import { createRoomSearch } from '$lib/roomSearch';
 	import { latestStored } from '$lib/historyWindow';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
@@ -254,13 +250,6 @@
 	let filteredMessages: Message[] = [];
 	const MESSAGE_WORKING_SET_LIMIT_EPHEMERAL = 600;
 	const MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE = 1200;
-	const SEARCH_BACKFILL_THROTTLE_MS = 700;
-	let lastSearchBackfillAt = 0;
-	let isFullHistorySearchRunning = false;
-	let fullHistorySearchAbortRequested = false;
-	let fullHistorySearchPagesLoaded = 0;
-	let fullHistorySearchStatus = '';
-	const MAX_FULL_HISTORY_SEARCH_PAGES = 80;
 	let visibleTypingUsers: string[] = [];
 
 	function getWorkingSetLimit(live: boolean, room = currentChannelData): number {
@@ -289,22 +278,15 @@
 		setChatSearchQuery('');
 	}
 
-	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit(isLiveChannel, currentChannelData));
+	// What the server finds in the whole room has rows of its own. Until they are there, those on screen are searched.
+	const roomSearch = createRoomSearch(() => historyKey, () => filteredMessages.length);
+	onDestroy(() => roomSearch.stop());
+	$: searchable = channelUsesChatStream && !isLiveChannel && chatSurface === 'messages';
+	$: roomSearch.look(searchable && channelPages ? viewChannelId : '', searchInput.trim(), isDMChannel || isGroupChannel);
+	$: foundKey = $roomSearch.key;
+	$: foundMessages = channelMessagesStore(foundKey);
+	$: filteredMessages = filterMessages(foundKey ? $foundMessages : messages, searchInput, getWorkingSetLimit(isLiveChannel, currentChannelData));
 	$: visibleTypingUsers = getVisibleTypingUsers($typingUsers[viewChannelId] || [], $currentUser, $users as User[]);
-	$: if (!searchInput.trim()) fullHistorySearchStatus = '';
-	$: searchBackfillBusy =
-		Boolean(searchInput.trim()) && Boolean(currentChannelData?.persistMessages) &&
-		(($channelHistoryLoading[historyKey] || false) || ($channelLoadingOlder[viewChannelId] || false));
-	$: {
-		if (searchInput.trim() && canGatherHistory && viewChannelId && !isFullHistorySearchRunning) {
-			const now = Date.now();
-			if (now - lastSearchBackfillAt >= SEARCH_BACKFILL_THROTTLE_MS) {
-				const { hasMoreServer, serverLoading, hasMoreArchive, archiveLoading } = getChannelHistoryFlags(historyKey);
-				if (hasMoreServer && !serverLoading) { lastSearchBackfillAt = now; loadOlderHistory(historyKey); }
-				else if (hasMoreArchive && !archiveLoading) { lastSearchBackfillAt = now; void loadOlderMessages(viewChannelId); }
-			}
-		}
-	}
 
 	async function scrollToBottom(force = false) {
 		if (!force && !followLatestMessages) return;
@@ -343,43 +325,6 @@
 		const putBack = historyReader.hold();
 		await tick();
 		putBack();
-	}
-
-	async function runFullHistorySearchBackfill(): Promise<void> {
-		if (!searchInput.trim() || !canGatherHistory || !viewChannelId) return;
-		if (isFullHistorySearchRunning) return;
-		const channelId = viewChannelId;
-		const key = historyKey;
-		const querySnapshot = searchInput.trim();
-		isFullHistorySearchRunning = true;
-		fullHistorySearchAbortRequested = false;
-		fullHistorySearchPagesLoaded = 0;
-		fullHistorySearchStatus = get(_)('chat.search.status.scanning');
-		try {
-			// Somebody far back holds a part from the middle: a search begins at the latest message.
-			if ($channelHasNewerHistory[key]) { loadLatestHistory(key); await waitForHistoryIdle(key); }
-			for (let i = 0; i < MAX_FULL_HISTORY_SEARCH_PAGES; i += 1) {
-				if (fullHistorySearchAbortRequested) { fullHistorySearchStatus = get(_)('chat.search.status.stopped'); return; }
-				if (historyKey !== key || searchInput.trim() !== querySnapshot) { fullHistorySearchStatus = get(_)('chat.search.status.changed'); return; }
-				const flags = getChannelHistoryFlags(key);
-				if (flags.serverLoading || flags.archiveLoading) { await waitForHistoryIdle(key); continue; }
-				if ($channelHistoryFailed[key] && fullHistorySearchPagesLoaded > 0) { fullHistorySearchStatus = get(_)('messages.pagination.failed_older'); return; }
-				if (flags.hasMoreServer) { loadOlderHistory(key); fullHistorySearchPagesLoaded += 1; }
-				else if (flags.hasMoreArchive) { await loadOlderMessages(channelId); fullHistorySearchPagesLoaded += 1; }
-				else { fullHistorySearchStatus = get(_)('chat.search.status.loaded'); return; }
-				await waitForHistoryIdle(key);
-				await tick();
-			}
-			fullHistorySearchStatus = get(_)('chat.search.status.limit');
-		} finally { isFullHistorySearchRunning = false; }
-	}
-
-	/** There is more of this room to search than what is loaded. */
-	$: canGatherHistory = Boolean(currentChannelData?.persistMessages) || isFullHistorySearchRunning || ($channelHasMoreHistory[historyKey] ?? false);
-
-	function toggleFullHistorySearchBackfill(): void {
-		if (isFullHistorySearchRunning) { fullHistorySearchAbortRequested = true; return; }
-		void runFullHistorySearchBackfill();
 	}
 
 	function searchCurrentQueryInBrowser(): void {
@@ -428,19 +373,15 @@
 		dividerChannelId = viewChannelId;
 	}
 
-	// What the masthead search shows about this stream: the result count, history backfill and
-	// the full-history scan. Only text-like streams showing messages filter by the query.
+	// What the masthead search shows about this stream: how many results, and how far the search is.
+	// Only text-like streams showing messages filter by the query.
 	$: if (!companion) chatStageInfo.set({
 		channelId: viewChannelId,
-		searchable: channelUsesChatStream && !isLiveChannel && chatSurface === 'messages',
+		searchable,
 		resultCount: filteredMessages.length,
-		backfillBusy: searchBackfillBusy,
-		persistMessages: canGatherHistory,
-		fullHistoryRunning: isFullHistorySearchRunning,
-		fullHistoryPages: fullHistorySearchPagesLoaded,
-		fullHistoryStatus: fullHistorySearchStatus,
+		search: $roomSearch,
 		onSearchWeb: searchCurrentQueryInBrowser,
-		onToggleFullHistory: toggleFullHistorySearchBackfill
+		onSearchAgain: roomSearch.again
 	});
 	// Leaving the stream ends its search, as it always did when the header lived in here.
 	// A stream mounted meanwhile (a quick view switch) keeps what it published.
@@ -535,21 +476,17 @@
 				meetings={streamMeetings}
 				firstUnreadMessageId={companion ? null : ($channelFirstUnread[viewChannelId] ?? null)}
 				{channelPaneAnimation}
-				{searchBackfillBusy}
-				currentChannelPersistMessages={canGatherHistory}
-				historyKey={channelPages ? historyKey : ''}
+				search={$roomSearch}
+				historyKey={channelPages ? foundKey || historyKey : ''}
 				arriving={isLiveChannel && $channelHasMoreHistory[viewChannelId] === undefined}
 				onShowResult={searchInput.trim() ? showResult : null}
-				{isFullHistorySearchRunning}
-				{fullHistorySearchPagesLoaded}
-				{fullHistorySearchStatus}
 				{visibleTypingUsers}
 				{channelPaneInTransition}
 				{channelPaneOutTransition}
 				onRoomBeforeGoes={() => { void holdPlace(); void scrollToBottom(); }}
 				{formatTypingUsers}
 				onSearchCurrentQueryInBrowser={searchCurrentQueryInBrowser}
-				onToggleFullHistorySearchBackfill={toggleFullHistorySearchBackfill}
+				onSearchAgain={roomSearch.again}
 				onReply={handleReply}
 				onQuickMention={handleQuickMention}
 				onOpenSettings={() => dispatch('openSettings')}

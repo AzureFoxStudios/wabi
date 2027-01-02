@@ -17,11 +17,13 @@ export function parseSearchQuery(query: string): { text: string; byUser?: string
 	return { text, byUser, hasTypes };
 }
 
+/** What fits a question. The server looks for the same in a whole room (`room_search.rs`). */
 export function filterMessages(msgs: Message[], query: string, workingSetLimit: number): Message[] {
 	const workingSet = msgs.length > workingSetLimit ? msgs.slice(-workingSetLimit) : msgs;
 	if (!query.trim()) return workingSet;
 
 	const { text, byUser, hasTypes } = parseSearchQuery(query);
+	const hasFile = (msg: Message, ends: RegExp) => msg.type === 'file' && [msg, ...(msg.files ?? [])].some((file) => ends.test(file?.fileUrl ?? ''));
 
 	return workingSet.filter((msg) => {
 		if (byUser && msg.user.toLowerCase() !== byUser.toLowerCase()) {
@@ -30,8 +32,8 @@ export function filterMessages(msgs: Message[], query: string, workingSetLimit: 
 
 		if (hasTypes.length > 0) {
 			const hasMatch = hasTypes.some((type) => {
-				if (type === 'image' && msg.type === 'file' && msg.fileUrl?.match(/\.(jpg|jpeg|png|gif|webp)$/i)) return true;
-				if (type === 'video' && msg.type === 'file' && msg.fileUrl?.match(/\.(mp4|webm|mov)$/i)) return true;
+				if (type === 'image' && hasFile(msg, /\.(jpg|jpeg|png|gif|webp)$/i)) return true;
+				if (type === 'video' && hasFile(msg, /\.(mp4|webm|mov)$/i)) return true;
 				if (type === 'file' && msg.type === 'file') return true;
 				if (type === 'link' && msg.text.match(/https?:\/\//i)) return true;
 				if (type === 'gif' && msg.type === 'gif') return true;
@@ -49,3 +51,7 @@ export function filterMessages(msgs: Message[], query: string, workingSetLimit: 
 		return true;
 	});
 }
+
+/** How many results there are, in words. `more`: the room goes on below them. */
+export const resultWords = (count: number, more: boolean): [string, { values: { count: number } }] =>
+	[`chat.search.results_${more && count ? 'newest' : count === 1 ? 'one' : 'many'}`, { values: { count } }];

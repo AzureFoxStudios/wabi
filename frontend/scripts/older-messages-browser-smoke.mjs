@@ -339,25 +339,14 @@ try {
 		await view.toLatest(long);
 		await words(`about line 80, ${name}`);
 		await runInPage(page, async () => (await import('/src/lib/components/chat/ChatHeader.svelte')).setChatSearchQuery('line 123'));
-		await page.waitForTimeout(100);
-		await runInPage(page, async () => {
-			const { chatStageInfo } = await import('/src/lib/components/chat/ChatHeader.svelte');
-			let info; chatStageInfo.subscribe((now) => { info = now; })();
-			info.onToggleFullHistory();
-		});
+		await page.locator('.search-results-toolbar').getByText('1 result', { exact: true }).waitFor();
 		const result = page.locator('.messages').getByRole('button', { name: /Show in conversation/ });
-		await result.first().waitFor();
-		await waitForState(page, async () => {
-			const { chatStageInfo } = await import('/src/lib/components/chat/ChatHeader.svelte');
-			let info; chatStageInfo.subscribe((now) => { info = now; })();
-			return !info.fullHistoryRunning;
-		});
 		assert.equal(await result.count(), 1);
 		await app.picture(page, `${name}-search`);
 		await result.click();
 		const wanted = await page.evaluate(() => document.activeElement?.dataset?.messageId ?? '');
 		await standsAt(said[122], `the search result (focus on ${wanted})`);
-		assert.ok((await rows()).length <= 320, 'what the search gathered is let go');
+		assert.ok((await rows()).length <= 320, `${(await rows()).length} rows are held`);
 
 		// 8. The connection drops while somebody reads far back: they keep their place, and what
 		//    changed meanwhile is there.

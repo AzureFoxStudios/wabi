@@ -46,6 +46,9 @@ const ANSWER_BYTES_A_POINT: f64 = 64.0 * 1024.0;
 /// One answer costs no more than this: whoever opens a page of long messages can write again soon.
 const MOST_OF_AN_ANSWER: f64 = 400.0;
 
+/// What a second costs in which the server looks for something: twice what comes back in one.
+const POINTS_A_SECOND_OF_WORK: f64 = 2.0 * WORK.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
     /// Most events.
@@ -267,6 +270,11 @@ impl EventBudget {
     /// A page of this size was sent. The next work of this account waits for it.
     pub(crate) fn answered(&self, bytes: usize) {
         *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += (bytes as f64 / ANSWER_BYTES_A_POINT).min(MOST_OF_AN_ANSWER);
+    }
+
+    /// The server looked so long for an answer.
+    pub(crate) fn worked(&self, time: Duration) {
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += time.as_secs_f64() * POINTS_A_SECOND_OF_WORK;
     }
 
     /// Wait until there are points for this and for the answers that were sent.

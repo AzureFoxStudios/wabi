@@ -11,11 +11,12 @@ use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::{deleted_rooms, keep_times, reactions};
 use crate::projections::upload_uses::{address_ends_in, Names};
-use crate::store::messages::{self as rows, flag, Found, Most, Span, Stored};
+use crate::store::messages::{self as rows, flag, Found, Most, Span, Stored, Until};
 use crate::store::ProjectionState;
 use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::time::Instant;
 
 pub use crate::domain::MessageExtras;
 
@@ -509,6 +510,29 @@ pub struct Over {
     pub created_at_micros: i64,
 }
 
+/// Which part of a room one search looks at.
+#[derive(Clone, Copy, Debug)]
+pub struct SearchPart {
+    /// Where an earlier search of this room stopped ([`Searched::below`]); `None` begins at the
+    /// newest message.
+    pub below: Option<i64>,
+    /// It ends with so many found, or when those take so much of an answer.
+    pub messages: usize,
+    pub bytes: usize,
+    /// It also ends then, wherever it is.
+    pub over: Instant,
+    /// At a message from before this moment the room ends for the person who asks.
+    pub since: Option<i64>,
+}
+
+#[derive(Debug)]
+pub struct Searched<T> {
+    /// The newest first.
+    pub found: Vec<T>,
+    /// The room goes on below this place, and that part was not looked at.
+    pub below: Option<i64>,
+}
+
 /// A message for a list that people look at.
 fn listed(room: &str, message: Stored) -> Option<MessageRecord> {
     let key = message.n.to_be_bytes();
@@ -578,6 +602,27 @@ impl MessagesProjection {
             messages.reverse();
         }
         Ok(MessagePage { messages, has_more })
+    }
+
+    /// Look through a room from its newest message down, for as long as `part` says. `may` sees
+    /// the author and the text of each message, and `take` the whole one when that was not
+    /// enough to leave it out. What a large room takes is a microsecond or less for each
+    /// message, and nothing is kept for it between two searches.
+    pub fn search<T>(
+        state: &ProjectionState,
+        room: &str,
+        part: SearchPart,
+        may: impl Fn(u64, &str) -> bool,
+        mut take: impl FnMut(MessageRecord) -> Option<T>,
+    ) -> Result<Searched<T>> {
+        let SearchPart { below, messages, bytes, over, since } = part;
+        let until = Until { most: Most { messages, bytes }, over, since: since.unwrap_or(i64::MIN) };
+        let (found, stopped) = state.read(|sql| {
+            let Some(span) = rows::room(sql, room)? else { return Ok(Default::default()) };
+            let span = below.map_or(span, |place| span.below(place));
+            rows::search(sql, span, until, may, |message| listed(room, message).and_then(&mut take))
+        })?;
+        Ok(Searched { found, below: stopped.map(rows::place) })
     }
 
     /// The newest pinned messages of a room, in the order in which they were sent: as many
@@ -984,6 +1029,50 @@ mod tests {
             }
         }
         assert!(MessagesProjection::list_messages_tail(&state, "never", 2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_search_looks_at_part_after_part_from_the_newest_message_down() {
+        let state = ProjectionState::new();
+        for n in 1..=200 {
+            let text = if n % 50 == 0 { "needle" } else { "hay" };
+            let message = made("room", &format!("m{n}"), n as i64);
+            send(&state, n, &MessageRecord { encrypted_body_ref: text.into(), author_user_id: n % 100, ..message });
+        }
+        send(&state, 201, &record("other", "elsewhere"));
+        apply(&state, 202, deleted("room", &["m150".into()], 9, 1)).unwrap();
+        let (now, later) = (Instant::now(), Instant::now() + std::time::Duration::from_secs(600));
+        let look = |room: &str, below, messages, over, since| {
+            let part = SearchPart { below, messages, bytes: usize::MAX, over, since };
+            let may = |author, text: &str| text == "needle" && author < 51;
+            MessagesProjection::search(&state, room, part, may, |message| Some(message.message_id)).unwrap()
+        };
+        // Everything at once, and after the place where an earlier one stopped.
+        let all = look("room", None, 9, later, None);
+        assert_eq!((all.found.join(" "), all.below), ("m200 m100 m50".into(), None));
+        let on = |messages, over| {
+            let (mut found, mut below, mut asked) = (Vec::new(), None, 0);
+            loop {
+                let part = look("room", below, messages, over, None);
+                found.extend(part.found);
+                (below, asked) = (part.below, asked + 1);
+                if below.is_none() { return (found.join(" "), asked) }
+            }
+        };
+        assert_eq!(on(1, later), ("m200 m100 m50".into(), 4));
+        assert_eq!(on(9, now), ("m200 m100 m50".into(), 4), "it goes on even when there is no time at all");
+        // The person was not there before this moment.
+        let late = look("room", None, 9, later, Some(100));
+        assert_eq!((late.found.join(" "), late.below), ("m200 m100".into(), None));
+        // Whatever somebody sends as a place, and a room without a message.
+        for (below, found) in [(0, 0), (i64::MIN, 0), (i64::MAX, 3)] {
+            assert_eq!(look("room", Some(below), 9, later, None).found.len(), found, "{below}");
+        }
+        assert_eq!(look("never", None, 9, later, None).found.len(), 0);
+        // What `take` leaves out counts as looked at.
+        let part = SearchPart { below: None, messages: 1, bytes: usize::MAX, over: later, since: None };
+        let none = MessagesProjection::search(&state, "room", part, |_, _| true, |_| None::<()>).unwrap();
+        assert_eq!((none.found.len(), none.below), (0, None));
     }
 
     // Memory set aside for the number asked for ended in "capacity overflow" here.
