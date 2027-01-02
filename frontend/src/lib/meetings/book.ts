@@ -93,6 +93,7 @@ function keep(sent: Record<string, Pressed> = {}): void {
 
 function startOver(): void {
 	epoch++;
+	unsaid.length = 0;
 	fresh = new Map();
 	allFresh = 0;
 	looks = new Map();
@@ -274,11 +275,14 @@ export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
 
 let sending = false;
 let sendLater: ReturnType<typeof setTimeout> | undefined;
-/** Whoever has to be told that an answer did not count. */
-let refused: (meeting: Meeting | undefined, error: MeetingError) => void = () => {};
-export function onRefused(tell: typeof refused): () => void {
+/** Whoever has to be told that an answer did not count. What says so may come later than the refusal. */
+type Refused = (meeting: Meeting | undefined, error: MeetingError) => void;
+let refused: Refused | null = null;
+const unsaid: Parameters<Refused>[] = [];
+export function onRefused(tell: Refused): () => void {
 	refused = tell;
-	return () => { if (refused === tell) refused = () => {}; };
+	for (const one of unsaid.splice(0)) tell(...one);
+	return () => { if (refused === tell) refused = null; };
 }
 async function send(): Promise<void> {
 	if (sending || !settle()) return;
@@ -306,7 +310,8 @@ async function send(): Promise<void> {
 		} else if (book.pressed[id]) left = true;
 		keep({ [id]: one });
 		if (!done) {
-			refused(book.meetings.find((meeting) => meeting.meetingId === id), error as MeetingError);
+			const why: Parameters<Refused> = [book.meetings.find((meeting) => meeting.meetingId === id), error as MeetingError];
+			if (refused) refused(...why); else unsaid.push(why);
 			void look(one.channelId);
 		}
 	}

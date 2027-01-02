@@ -1,12 +1,10 @@
 /** What can be done with a meeting, the same from its card, its menu and the line on top of the room. */
 import { get } from 'svelte/store';
 import { _, currentLocale } from '$lib/i18n';
-import { activeVoiceChannel, channels, joinVoiceChannel, leaveVoiceChannel } from '$lib/socket';
-import { activeVoiceChannel as callVoiceChannel } from '$lib/callingStateStores';
+import { channels } from '$lib/socket';
 import { confirmAction } from '$lib/confirm';
 import { isAndroidApp } from '$lib/share/androidShare';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
-import { VoiceTimeoutError } from '$lib/voiceTimeout';
 import { isMobile } from '$lib/layoutStoreStates';
 import { triggerBrowserDownload } from '$lib/callRecordingUtils';
 import { showToast, toast } from '$lib/toast';
@@ -73,19 +71,6 @@ export async function askAndThrowAway(meeting: Meeting): Promise<void> {
 	const yes = await confirmAction({ title: words('meet.throw_question', { values: { title: meeting.title } }), body: words('meet.throw_body'), confirm: words('meet.throw_away'), cancel: words('meet.keep_it'), danger: true });
 	if (!yes) return;
 	try { await throwAway(meeting); } catch (error) { showToast(whyNot(error), 'error'); }
-}
-
-/** Into the voice room, to talk. Whoever is in another one leaves it: a second room is only for listening. */
-export async function hopIn(voiceRoom: string): Promise<void> {
-	try {
-		const before = get(callVoiceChannel)?.id ?? get(activeVoiceChannel);
-		if (before && before !== voiceRoom) await leaveVoiceChannel(before);
-		await joinVoiceChannel(voiceRoom);
-	} catch (error) {
-		// The first was said already, the second is somebody who changed their mind.
-		if (error instanceof VoiceTimeoutError || (error as Error | null)?.name === 'AbortError') return;
-		showToast(get(_)('chan_sidebar.err_join_voice'), 'error');
-	}
 }
 
 /** Why something did not work, in the reader's language. */

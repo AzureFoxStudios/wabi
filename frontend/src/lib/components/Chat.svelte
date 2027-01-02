@@ -73,6 +73,7 @@
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
 	import { lookBack, meetingBook, meetingsIn, onScreen } from '$lib/meetings/book';
 	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
+	import { meetingRow } from '$lib/meetings/later';
 	import { roomToHopInto } from '$lib/meetings/hopIn';
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
@@ -149,7 +150,9 @@
 	// Meetings of this room. The server cannot read a private chat, so there are none in it.
 	$: hasMeetings = channelUsesChatStream && !isLiveChannel && !isDMChannel && !isGroupChannel && $meetingBook.available !== false;
 	$: roomMeetings = hasMeetings ? meetingsIn($meetingBook, viewChannelId) : [];
-	$: streamMeetings = inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
+	// They come in together with what draws them, so that nothing jumps.
+	$: if (roomMeetings.length) meetingRow.bring();
+	$: streamMeetings = !$meetingRow ? [] : inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
 	// Whoever reads back past yesterday also sees the meetings of that time.
 	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId).catch(() => {});
 	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && Boolean($currentUser) && !isTemporaryGuestSession();

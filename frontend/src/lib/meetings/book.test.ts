@@ -108,6 +108,12 @@ test('an answer the server will never take goes away, and it is said', async () 
 	expect(get(meetingBook).pressed).toEqual({});
 	expect(mine()).toBeUndefined();
 	quiet();
+	// Nobody is there to say it yet: it is said once somebody is.
+	press(meetingsIn(get(meetingBook), 'room')[0], 'maybe');
+	await settled();
+	expect(said).toEqual([409]);
+	onRefused((_, error) => said.push(error.status))();
+	expect(said).toEqual([409, 409]);
 });
 
 test('news is told once, also when everything is read again', async () => {

@@ -67,7 +67,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { askPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { hopIn } from '$lib/meetings/actions';
+	import { hopIn } from '$lib/meetings/join';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerNoFiles, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon, rowsWithoutFiles } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';

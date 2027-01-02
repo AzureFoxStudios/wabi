@@ -6,7 +6,7 @@
 	import { _ } from '$lib/i18n';
 	import type { ProjectCardsState } from '$lib/projectCards';
 	import type { ProjectNews } from './news';
-	import MeetingRow from '$lib/meetings/MeetingRow.svelte';
+	import { meetingRow } from '$lib/meetings/later';
 	import Pictures from './Pictures.svelte';
 	import { lastDone, type StreamEntry } from './place';
 	import Written from './Written.svelte';
@@ -43,7 +43,8 @@
 	{#if entry.kind === 'cards'}
 		<StreamCards cards={entry.cards} state={cards} />
 	{:else if entry.kind === 'meeting'}
-		<MeetingRow meeting={entry.meeting} />
+		{@const MeetingRow = $meetingRow}
+		{#if MeetingRow}<MeetingRow meeting={entry.meeting} />{/if}
 	{:else if entry.kind === 'pictures'}
 		<Pictures pictures={entry.pictures} at={entry.at} changes={news.changes} {channelId} {nameOf} colorOf={$colorOf} />
 	{:else}

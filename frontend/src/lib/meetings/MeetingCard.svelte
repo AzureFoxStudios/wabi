@@ -7,7 +7,8 @@
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
-	import { askAndThrowAway, copyAsText, hopIn, keepFor, menuOf, saveAsFile } from './actions';
+	import { askAndThrowAway, copyAsText, keepFor, menuOf, saveAsFile } from './actions';
+	import { hopIn } from './join';
 	import { connected } from '$lib/socketConnectionState';
 	import { meetingBook, press } from './book';
 	import { answerOf, endOf, goneAt, isNow, isOver, keepLabelOf, whenOf, DAY, MINUTE, type Coming, type Meeting } from './meeting';

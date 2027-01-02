@@ -3,7 +3,7 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { channels } from '$lib/socket';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { hopIn } from './actions';
+	import { hopIn } from './join';
 	import { answerOf, isNow, isOver, nextOf, whenOf, type Meeting } from './meeting';
 	import { now } from './now';
 

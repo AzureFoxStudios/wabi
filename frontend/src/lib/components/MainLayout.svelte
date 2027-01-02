@@ -36,7 +36,8 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
-	import MeetingNews from '$lib/meetings/MeetingNews.svelte';
+	import { meetingBook } from '$lib/meetings/book';
+	import { meetingNews } from '$lib/meetings/later';
 	import OwnerReminder from '$lib/components/OwnerReminder.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
@@ -113,6 +114,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
 	// activation. Only .svelte components go lazy; utility-module imports
 	// above (stores and navigation) stay static.
+	$: if ($meetingBook.me !== null && $meetingBook.available !== false) meetingNews.bring();
 	let ModelViewportTabCmp: typeof import('./ModelViewportTab.svelte').default | null = null;
 	let ReaderTabCmp: typeof import('./ReaderTab.svelte').default | null = null;
 	let MapWorkspaceCmp: typeof import('./MapWorkspace.svelte').default | null = null;
@@ -1863,7 +1865,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
-	<MeetingNews />
+	{#if $meetingNews}<svelte:component this={$meetingNews} />{/if}
 	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
