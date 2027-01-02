@@ -29,6 +29,8 @@ const TOO_MUCH = 260, FOR_A_WHILE = 5000, GIVEN_UP = 8000;
 const ASIDE = 1500;
 /** Making the program takes this long at most. */
 const MAKING = 12000;
+/** A check on a machine without a graphics card waits longer before it gives up, so that it does not hang on how busy that is. */
+const patience = (): number => (globalThis as { __wabiShaderPatience?: number }).__wabiShaderPatience ?? 1;
 
 /** Only one shader of the page plays at a time. */
 let playing: ShaderPlayer | null = null;
@@ -128,7 +130,7 @@ export class ShaderPlayer {
 		CORNER_NAMES.forEach((name, at) => gl.bindAttribLocation(program, at, name));
 		gl.linkProgram(program);
 		for (const from = performance.now(); later && !gl.getProgramParameter(program, later.COMPLETION_STATUS_KHR); ) {
-			if (performance.now() - from > MAKING) return this.heavy('it was not made in time');
+			if (performance.now() - from > MAKING * patience()) return this.heavy('it was not made in time');
 			await new Promise((done) => setTimeout(done, 30));
 			if (this.over) return;
 		}
@@ -455,7 +457,7 @@ export class ShaderPlayer {
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.heavy('the card gave up');
 			// A page that stood still itself has to look a few times before it knows.
 			if (state === gl.TIMEOUT_EXPIRED) this.missed = performance.now();
-			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP && ++this.late > 20 ? this.heavy(`a frame did not come back for ${Math.round(took)} ms`) : this.wait();
+			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP * patience() && ++this.late > 20 ? this.heavy(`a frame did not come back for ${Math.round(took)} ms`) : this.wait();
 			this.late = 0;
 			gl.deleteSync(this.fence);
 			this.fence = null;
@@ -509,7 +511,7 @@ export class ShaderPlayer {
 				step(-1);
 			} else if (middle > TOO_MUCH) {
 				// One that takes seconds need not be asked as often.
-				if ((this.slow += middle < TOO_MUCH * 4 ? 1 : 2) > 2 && performance.now() - this.slowSince > FOR_A_WHILE) this.heavy(`its frames take ${Math.round(middle)} ms`);
+				if ((this.slow += middle < TOO_MUCH * 4 ? 1 : 2) > 2 && performance.now() - this.slowSince > FOR_A_WHILE * patience()) this.heavy(`its frames take ${Math.round(middle)} ms`);
 				else this.wanted = true;
 			}
 			return;
