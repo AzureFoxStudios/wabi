@@ -44,9 +44,17 @@ function normalizeSettings(raw: Partial<AnimationPassSettings> | null | undefine
 	};
 }
 
+/** What a browser that refuses storage didn't keep: it counts until the page is closed. */
+let notKept: AnimationPassSettings | null = null;
+
 function saveSettings(settings: AnimationPassSettings): void {
 	if (!browser) return;
-	localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+	try {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+		notKept = null;
+	} catch {
+		notKept = settings;
+	}
 }
 
 function applySettingsToRoot(settings: AnimationPassSettings): void {
@@ -61,6 +69,7 @@ function applySettingsToRoot(settings: AnimationPassSettings): void {
 
 export function getStoredAnimationPassSettings(): AnimationPassSettings {
 	if (!browser) return { ...DEFAULT_SETTINGS };
+	if (notKept) return { ...notKept };
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (!raw) return { ...DEFAULT_SETTINGS };

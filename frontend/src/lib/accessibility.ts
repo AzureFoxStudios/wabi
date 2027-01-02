@@ -55,6 +55,8 @@ function normalizeChatAvatarMode(value: string | undefined): ChatAvatarMode {
 }
 
 let currentSettings: AccessibilitySettings = { ...DEFAULT_SETTINGS };
+/** What a browser that refuses storage didn't keep: it counts until the page is closed. */
+let notKept: AccessibilitySettings | null = null;
 export const accessibilityReducedMotion = writable(getStoredAccessibilitySettings().reducedMotion);
 
 function clampInterfaceScale(value: number): number {
@@ -155,13 +157,19 @@ function applyAppChromeOpacity(root: HTMLElement, opacity: number): void {
 
 function saveSettings(settings: AccessibilitySettings): void {
 	if (!browser) return;
-	localStorage.setItem(ACCESSIBILITY_SETTINGS_KEY, JSON.stringify(settings));
-	// Keep legacy key for compatibility with older text-scale-only logic.
-	localStorage.setItem(INTERFACE_SCALE_STORAGE_KEY, String(settings.interfaceScale));
+	try {
+		localStorage.setItem(ACCESSIBILITY_SETTINGS_KEY, JSON.stringify(settings));
+		// Keep legacy key for compatibility with older text-scale-only logic.
+		localStorage.setItem(INTERFACE_SCALE_STORAGE_KEY, String(settings.interfaceScale));
+		notKept = null;
+	} catch {
+		notKept = settings;
+	}
 }
 
 export function getStoredAccessibilitySettings(): AccessibilitySettings {
 	if (!browser) return { ...DEFAULT_SETTINGS };
+	if (notKept) return { ...notKept };
 	try {
 		const raw = localStorage.getItem(ACCESSIBILITY_SETTINGS_KEY);
 		if (raw) {
@@ -178,9 +186,12 @@ export function getStoredAccessibilitySettings(): AccessibilitySettings {
 
 export function getStoredInterfaceScale(): number {
 	if (!browser) return DEFAULT_INTERFACE_SCALE;
-	const raw = localStorage.getItem(INTERFACE_SCALE_STORAGE_KEY);
-	if (!raw) return DEFAULT_INTERFACE_SCALE;
-	return clampInterfaceScale(parseFloat(raw));
+	try {
+		const raw = localStorage.getItem(INTERFACE_SCALE_STORAGE_KEY);
+		return raw ? clampInterfaceScale(parseFloat(raw)) : DEFAULT_INTERFACE_SCALE;
+	} catch {
+		return DEFAULT_INTERFACE_SCALE;
+	}
 }
 
 export function applyInterfaceScale(scale: number): void {

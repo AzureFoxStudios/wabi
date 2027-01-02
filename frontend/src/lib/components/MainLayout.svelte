@@ -16,6 +16,7 @@
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
+	import { keepClearOfServers } from '$lib/windowing/floatingPanelStore';
 	import { startMessageLinks } from '$lib/messageLinks';
 	import { startAskedPlaces } from '$lib/pwa/deepLink';
 	import { startUnsentMessages } from '$lib/unsentNotice';
@@ -307,6 +308,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		if (typeof document === 'undefined') return;
 		document.documentElement.style.setProperty('--w-servers-left', `${left}px`);
 		document.documentElement.style.setProperty('--w-servers-right', `${right}px`);
+		keepClearOfServers(left, right);
 	}
 	onDestroy(() => tellServersWidth(0, 0));
 

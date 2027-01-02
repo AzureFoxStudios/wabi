@@ -3578,7 +3578,7 @@
     "picture_uploading": "Subiendo tu foto…",
     "picture_choose": "Elige primero una foto.",
     "picture_offline": "Sin conexión. Tu foto no se cambió.",
-    "picture_updated": "Tu foto ya está cambiada.",
+    "picture_updated": "Tu foto ya se cambió.",
     "picture_failed": "No se pudo subir tu foto. Inténtalo de nuevo."
   },
   "jump_palette": {
@@ -10904,7 +10904,7 @@
     "people_desc": "Añade búsqueda, filtros y orden al panel Personas."
   },
   "addon_spoilers": {
-    "all_label": "Ocultar cada mensaje tras un spoiler",
+    "all_label": "Ocultar todos los mensajes tras un spoiler",
     "all_desc": "Cada mensaje de cada servidor espera tras un spoiler hasta que lo muestras. Solo cambia lo que ves tú.",
     "reveal_label": "Mostrar todos los spoilers a la vez",
     "reveal_desc": "Mantén pulsado Ctrl (⌘ en Mac) y haz clic en un spoiler para mostrar todos los de ese mensaje.",
@@ -10912,8 +10912,8 @@
     "server_label": "Ocultar este servidor tras spoilers",
     "server_desc": "Cada mensaje de este servidor espera tras un spoiler. Solo cambia lo que ves tú.",
     "show_label": "Mostrar todo en este servidor",
-    "show_desc": "Muestra todos los spoilers de este servidor, diga lo que diga el canal o el mensaje. Vale más que las opciones de arriba. Solo cambia lo que ves tú.",
-    "changed": "{server} · cambiado respecto a lo normal"
+    "show_desc": "Muestra todos los spoilers de este servidor, diga lo que diga el canal o el mensaje. Tiene prioridad sobre las opciones de arriba. Solo cambia lo que ves tú.",
+    "changed": "{server} · distinto del predeterminado"
   },
   "addon_alerts": {
     "label": "Avisos de estado",

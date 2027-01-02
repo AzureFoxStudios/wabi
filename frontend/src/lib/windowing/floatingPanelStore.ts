@@ -34,8 +34,22 @@ export function getViewportRect(): Rect {
 	return { x: 0, y: top, width: window.innerWidth, height: window.innerHeight - top };
 }
 
-/** Where panels may go: the viewport up to the stub rail, which is how a panel gets back. */
+let servers = { left: 0, right: 0 };
+/** The width of the server rail at either edge of the window, 0 where it isn't. What fills a part of the window fits itself again. */
+export function keepClearOfServers(left: number, right: number): void {
+	servers = { left, right };
+	refitFloating();
+}
+
+/** Where a panel goes by itself: between the stub rail and the server rail, so every server can still be clicked. */
 export function getWorkArea(): Rect {
+	const reach = getReach();
+	const from = Math.max(reach.x, servers.left);
+	return { ...reach, x: from, width: Math.min(reach.x + reach.width, getViewportRect().width - servers.right) - from };
+}
+
+/** Where a hand may put one: also over the server rail, but not over the stub rail, which is how a panel gets back. */
+export function getReach(): Rect {
 	const viewport = getViewportRect();
 	const rail = browser ? document.querySelector?.('.rail')?.getBoundingClientRect() : undefined;
 	if (!rail?.width) return viewport;
@@ -106,9 +120,10 @@ export function restoreFloating(id: string): void {
  */
 export function refitFloating(): void {
 	const area = getWorkArea();
+	const reach = getReach();
 	if (getViewportRect().width <= PHONE_WIDTH || area.height < 1) return;
 	panels.update((list) =>
-		list.map((panel) => ({ ...panel, rect: panel.snapped ? getSnapRect(panel.snapped, area) : fitRect(panel.rect, area) }))
+		list.map((panel) => ({ ...panel, rect: panel.snapped ? getSnapRect(panel.snapped, area) : fitRect(panel.rect, reach) }))
 	);
 }
 

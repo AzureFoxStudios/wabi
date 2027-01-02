@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
@@ -28,17 +28,57 @@ beforeEach(() => {
 	(globalThis.window as { innerWidth: number }).innerWidth = 1400;
 });
 
+const strip = (left: number) => Object.assign(globalThis.document, { querySelector: () => ({ getBoundingClientRect: () => ({ left, width: 44 }) }) });
+const across = () => { const { x, width } = floats.getWorkArea(); return [x, width]; };
+const noStrip = () => { delete (globalThis.document as { querySelector?: unknown }).querySelector; };
+
 test('a panel may go up to the strip of stubs, also where the server rail stands behind it', () => {
-	const strip = (left: number) => Object.assign(globalThis.document, { querySelector: () => ({ getBoundingClientRect: () => ({ left, width: 44 }) }) });
-	const across = () => { const { x, width } = floats.getWorkArea(); return [x, width]; };
 	strip(1356);
 	expect(across()).toEqual([0, 1356]);
 	strip(1356 - 84);
 	expect(across()).toEqual([0, 1272]);
 	strip(84);
 	expect(across()).toEqual([128, 1272]);
-	delete (globalThis.document as { querySelector?: unknown }).querySelector;
+	noStrip();
 	expect(across()).toEqual([0, 1400]);
+});
+
+describe('servers on the left, tabs on the right', () => {
+	const at = (id: string) => { const { x, width } = floats.floatingPanel(id)!.rect; return [x, width]; };
+	beforeEach(() => { strip(1356); floats.keepClearOfServers(84, 0); });
+	afterEach(() => { noStrip(); floats.keepClearOfServers(0, 0); });
+
+	test('a panel that fills a part of the window leaves the servers free', () => {
+		expect(across()).toEqual([84, 1272]);
+		floats.openFloating('users', rect);
+		for (const [zone, place] of [['left', [84, 636]], ['top-left', [84, 636]], ['maximize', [84, 1272]], ['right', [720, 636]]] as const) {
+			floats.snapFloating('users', zone);
+			expect(at('users')).toEqual([...place]);
+		}
+	});
+
+	test('a hand may pull one over the servers, and there it stays until it is sent somewhere', () => {
+		floats.openFloating('users', rect);
+		floats.moveFloating('users', { ...rect, x: 10 });
+		floats.refitFloating();
+		expect(at('users')).toEqual([10, 400]);
+		floats.snapFloating('users', 'right');
+		floats.restoreFloating('users');
+		expect(at('users')).toEqual([84, 400]);
+	});
+
+	test('the servers come, go or change sides: what fills a part of the window goes along', () => {
+		floats.openFloating('users', rect);
+		floats.snapFloating('users', 'left');
+		floats.keepClearOfServers(0, 0);
+		expect(at('users')).toEqual([0, 678]);
+		// On the side of the tabs they stand behind them.
+		strip(1272);
+		floats.keepClearOfServers(0, 84);
+		expect(at('users')).toEqual([0, 636]);
+		strip(0);
+		expect(across()).toEqual([44, 1272]);
+	});
 });
 
 describe('a panel is in one place', () => {

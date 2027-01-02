@@ -255,6 +255,32 @@ try {
 		const at = await frame(page), panel = await box(page, '.right-panel-zone.pinned');
 		assert.ok(near(panel.right, at.strip.left) && near(at.rail.right, WIDTH), JSON.stringify({ ...at, panel }));
 	}, async () => { if (await page.locator('.right-panel-zone.pinned').count()) await page.locator('.stub[data-panel-id="media"]').click(); });
+	await check('a panel sent to the side leaves the servers free, and a hand may still pull it over them', async () => {
+		await choose(page, 'Server rail side', 'Left');
+		await page.locator('.stub[data-panel-id="media"]').click();
+		await page.waitForTimeout(500);
+		const pull = async (head, ...way) => {
+			const from = await box(page, head);
+			await page.mouse.move(from.left + 60, from.top + 18);
+			await page.mouse.down();
+			for (const [x, y] of way) await page.mouse.move(x, y, { steps: 8 });
+			await page.waitForTimeout(150);
+			await page.mouse.up();
+			await page.waitForTimeout(400);
+			return box(page, '.float');
+		};
+		const rail = await box(page, '.server-rail');
+		const side = await pull('.right-panel .w-panel__a', [700, 300], [4, 430]);
+		await picture(page, 'panel-at-the-side');
+		assert.ok(near(side.left, rail.right) && side.width > 500, JSON.stringify({ side, rail }));
+		assert.ok(await free(page), 'every server can be clicked');
+		await page.locator('.float__head').dblclick({ position: { x: 200, y: 8 } });
+		await page.waitForTimeout(400);
+		const back = await box(page, '.float');
+		assert.ok(back.left >= rail.right - 1 && back.width < side.width, JSON.stringify({ back, rail }));
+		const over = await pull('.float__head', [400, 400], [60, 430]);
+		assert.ok(over.left < rail.right - 20, JSON.stringify({ over, rail }));
+	}, async () => { await page.locator('.float').getByRole('button', { name: 'Close Media' }).click(); await choose(page, 'Server rail side', 'Right'); });
 	await check('on the left it is the same: rail, tabs, panel, page', async () => {
 		await choose(page, 'Server rail side', 'Left');
 		await choose(page, 'Navigation side', 'Right');

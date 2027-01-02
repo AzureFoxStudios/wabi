@@ -6,7 +6,7 @@
 import { get } from 'svelte/store';
 import { stubSide } from '$lib/layoutStoreStates';
 import { dockPanel, floatPanel } from '$lib/layoutStoreRightPanel';
-import { dropTarget, floatingPanel, getViewportRect, getWorkArea, moveFloating, raiseFloating, snapFloating } from './floatingPanelStore';
+import { dropTarget, floatingPanel, getReach, getViewportRect, getWorkArea, moveFloating, raiseFloating, snapFloating } from './floatingPanelStore';
 import { clampRectToViewport, getSnapRect, getSnapZone, resizeRect, type ResizeEdge } from './snapMath';
 import type { Rect, SnapZone } from './types';
 
@@ -68,7 +68,7 @@ function dockRect(width: number): Rect {
 
 function overRail(event: PointerEvent): boolean {
 	const viewport = getViewportRect();
-	const area = getWorkArea();
+	const area = getReach();
 	if (area.width === viewport.width) return false;
 	return get(stubSide) === 'left' ? event.clientX <= area.x + DOCK_REACH : event.clientX >= area.x + area.width - DOCK_REACH;
 }
@@ -111,9 +111,8 @@ export function startPanelDrag(id: string, event: PointerEvent, from: Rect | nul
 			if (!floatPanel(id, rect)) return;
 		} else moveFloating(id, rect);
 		docking = overRail(next);
-		const area = getWorkArea();
-		zone = docking ? null : getSnapZone(next.clientX, next.clientY, area);
-		dropTarget.set(docking ? { kind: 'dock', rect: dockRect(from?.width ?? 304) } : zone ? { kind: 'snap', rect: getSnapRect(zone, area) } : null);
+		zone = docking ? null : getSnapZone(next.clientX, next.clientY, getReach());
+		dropTarget.set(docking ? { kind: 'dock', rect: dockRect(from?.width ?? 304) } : zone ? { kind: 'snap', rect: getSnapRect(zone, getWorkArea()) } : null);
 	}, (kept) => {
 		release?.();
 		dropTarget.set(null);
