@@ -88,7 +88,11 @@ export function watchServer({ event, meant = () => true, wanted = () => true, bu
 	let slow: ReturnType<typeof setTimeout> | undefined;
 	function lookLater(ms: number) {
 		clearTimeout(slow);
-		if (!stopped && fallbackMs) slow = setTimeout(() => { request(); lookLater(fallbackMs); }, Math.min(ms, fallbackMs));
+		if (!stopped && fallbackMs) slow = setTimeout(() => {
+			const waited = due; // for somebody's own work: soon again, in case nobody says that it is done
+			request();
+			lookLater(waited ? AGAIN_MS : fallbackMs);
+		}, Math.min(ms, fallbackMs));
 	}
 	function occasion() {
 		request();

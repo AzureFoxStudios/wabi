@@ -22,7 +22,9 @@ const made = await api('/api/channels', token, { name: 'Market stall', channel_t
 const room = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.channelId ?? made.channel?.id;
 await api(`/api/projects/${room}/tasks`, token, { operationId: randomUUID(), title: 'Pack the van', status: 'todo', priority: 'medium', description: 'Heavy things first' });
 
-const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
+// On 127.0.0.1 the app keeps no offline copy, so the last part uses a made-up name that the browser treats as secure.
+const secure = `http://wabi.test:${new URL(base).port}`;
+const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined, args: ['--no-proxy-server', '--host-resolver-rules=MAP wabi.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${secure}`] });
 // Without the offline copy, which has every piece already.
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
 const page = await context.newPage();
@@ -121,6 +123,32 @@ try {
 	await page.locator('.project-content .pcal').waitFor();
 	assert.deepEqual(files, []);
 	ok('a page somebody has seen is not fetched again');
+
+	// With the offline copy a piece nobody has opened yet comes without any line.
+	const second = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+	const away = await second.newPage();
+	away.setDefaultTimeout(15_000);
+	await away.goto(secure);
+	await away.locator('input[autocomplete="username"]').first().fill('Mina', { timeout: 60_000 });
+	await away.locator('input[type="password"]').first().fill(password);
+	await away.keyboard.press('Enter');
+	await waitForAppShell(away);
+	const copied = () => away.evaluate(async () => {
+		const list = await fetch('/precache-manifest.json').then((response) => response.json());
+		const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
+		return Boolean(navigator.serviceWorker?.controller && name && (await (await caches.open(name)).keys()).length >= list.assets.length);
+	});
+	for (const end = Date.now() + 120_000; !(await copied()); await away.waitForTimeout(500)) assert(Date.now() < end, 'the offline copy did not get ready');
+	for (let tries = 0; tries < 6 && !(await away.locator('.project-tabs').isVisible()); tries++) {
+		await away.locator('.channel-sidebar-container').getByText('Market stall', { exact: true }).filter({ visible: true }).first().click();
+		await away.locator('.project-tabs').waitFor({ timeout: 3000 }).catch(() => {});
+	}
+	await away.locator('.kanban-card').first().waitFor();
+	await second.setOffline(true);
+	await away.locator('.project-tabs').getByRole('button', { name: 'Calendar', exact: true }).click();
+	await away.locator('.project-content .pcal').waitFor();
+	await second.close();
+	ok('offline, a page nobody has opened yet comes from the offline copy');
 	assert.deepEqual(errors, []);
 } catch (error) {
 	if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/on-demand-failed.png` }).catch(() => {});

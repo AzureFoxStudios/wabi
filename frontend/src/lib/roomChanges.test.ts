@@ -129,6 +129,17 @@ test('after something happened a page looks once more, in case the answer got lo
 	} finally { watch?.stop(); globalThis.setTimeout = real; }
 });
 
+test('a look that waited for somebody\'s own work comes by itself when nobody says that it is done', async () => {
+	let busy = true;
+	const { wire, looks } = open({ busy: () => busy, fallbackMs: GATHER * 6 });
+	wire.say('here', 'forum');
+	await settledTime();
+	expect(looks.count).toBe(0);
+	busy = false;
+	await wait(GATHER * 12);
+	expect(looks.count).toBeGreaterThan(0);
+});
+
 test('a new connection is listened to, the old one is let go, and a closed page stops', async () => {
 	const { wire, looks } = open();
 	const next = fakeSocket();
