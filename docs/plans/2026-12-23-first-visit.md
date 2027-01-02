@@ -124,11 +124,42 @@ Times from one run each on a made line (100 kbit/s down, 50 up, 600 ms there and
 
 What still weighs the most: the Svelte and SvelteKit runtime, the reader for plural forms in texts, the colours of the themes and the icons.
 
+## The small room, 1 January 2027
+
+Whoever joins on a weak signal had to wait for the whole app before the first word. Now they are in the room right away: its last thirty messages and a field to write in (`src/lib/firstRoom`). The app loads behind it and takes over.
+
+- It is a part of the invitation page and not a second Wabi: signing in, the choice of the room, the addresses and the words are the same ones. It reads and sends over plain requests; the live connection, files, reactions and everything else come with the app.
+- **The takeover is not a reload.** The app starts behind the small room, and the small one goes when the app shows the same room with the same messages, nothing is on its way and nobody has touched a key for a second and a half. Half a sentence goes along into the field of the app, the cursor too.
+- **Nothing twice, nothing lost.** Every message has a name (`client_message_id`) that stays the same, and the server knows it when it comes twice (`message_repeats.rs`). It says so beside the messages of a room (`knows_repeats`), as `init` does on the live connection, and only then is one sent again by itself. That is needed in any case: Chrome itself repeats a request when a connection it used before breaks off, and the page never hears of it (counted: sent once, three times on the line within 7 ms).
+- **Until the server has answered, a message stands in the app's own outbox** (`src/lib/firstRoom/outbox.ts`, `src/lib/wabidb`). Whoever closes the page in the middle finds it in the app, which goes on with it. What a server that does not say that word did not answer is left to the app too: it finds out whether it arrived, and says so.
+- **What somebody waits for goes first.** While they type, one file of the app comes at a time; from "Join" until the room can be read, none does, and a large one on its way begins again later; after that, two at a time.
+- If a script of the app is lost for good, only a new start brings it, and that would forget what stands in the field. So the page asks to send it or clear it first.
+- A Welcome page with something to say, rules to agree to and a room that hides everything behind a tap come first, as before, in the app. So does a room that keeps nothing: nobody could ask it whether a message arrived.
+- Below the field stands who can read along and how long it is kept, in the words of the app (`privacyState.ts`). What is still missing there until the app comes: the note that AIs may read along.
+- An encrypted message is named as one and never sent in a readable way. The room an invitation leads to is an open one.
+- Words the server did not take stay in the small room with the reason until somebody touches them, also when the app is ready. The reasons are the server's own and in English, as in the app.
+- On a good line the app is there as soon as the account is: then it opens, and nobody sees the small room.
+- Known: a message that is deleted or changed meanwhile stands there as it was until the app comes.
+- What is read or only typed is not written to the device. A room that keeps nothing never opens here, so nothing said there is written down.
+- The desktop and the Android app have all files with them and go straight to the app.
+
+One bar of signal on a phone, plain http, three runs on the made line of above. The app used to be the first place to write in, after 153 s.
+
+| | name typed in no time | with 15 s of typing (two runs) |
+|---|---|---|
+| The form is there | 24 s | 24 and 25 s |
+| The account is made | 37 s | 51 and 49 s |
+| **They can write** | 54 s | 63 and 64 s |
+| The app takes over | 157 s | 160 and 164 s |
+
+What would come next, for the time until the form: the fields for name and password in `index.html` itself, and letters and mark after the scripts instead of beside them.
+
 ## What guards it
 
 - `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app, an invitation and pages of their own. The app's limit went from 720 to 620 kB with its words on 2 January 2027. It fails when a text is in no part, when the app says one that only comes later, and when an `import()` of a screen does not wait for its words. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update. It also holds the second part of the words back, and loses it, while it opens the message menu, the search and the settings.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
+- `frontend/scripts/first-room-browser-smoke.mjs`, with the other browser checks: the small room while no file of the app is there, an answer that gets lost, words the server does not take, a takeover while somebody types, one on a line that breaks, and one with a lost script. It also takes the picture of the change note.
 - A server test for the compressed files and their headers.
 
 ## What the second agent proved, and what was done

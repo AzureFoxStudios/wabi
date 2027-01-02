@@ -129,6 +129,10 @@ declare global {
 		 * in a static build that comes from a server). `tell` hears how many of the bytes have arrived.
 		 */
 		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
+		/** The small room somebody writes in right after an invitation (lib/firstRoom). */
+		__wabiFetchRoom?: () => Promise<unknown>;
+		/** How many files of the app may come at the same time; 0 lets what somebody waits for go first. */
+		__wabiFetchAtOnce?: (files?: number) => void;
 		__wabiFetchText?: () => Promise<unknown>;
 		/** What the app does not say itself, in this language. */
 		__wabiFetchLaterText?: (code: string) => Promise<unknown>;

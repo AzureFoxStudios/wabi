@@ -17,6 +17,8 @@ const LIMITS = {
 	'app after sign-in, on top': { files: 14, kB: 620 },
 	// A person with one bar of signal waits for every one of these before they can type their name.
 	'invitation': { files: 16, kB: 140 },
+	// They write here while the app is still on its way (src/lib/firstRoom).
+	'small room, on top': { files: 8, kB: 25 },
 	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
@@ -46,7 +48,8 @@ const holding = (module) => [...chunks.values()].filter((chunk) => chunk.modules
 const door = withImports([...named, ...visit.door.map(plain)]);
 const app = new Set([...withImports([...visit.app, ...visit.languages.en.app].map(plain))].filter((file) => !door.has(file)));
 const invitation = withImports([...named, ...visit.join.map(plain)]);
-const groups = { 'sign-in page': door, 'app after sign-in, on top': app, invitation };
+const room = new Set([...withImports(visit.room.map(plain))].filter((file) => !invitation.has(file)));
+const groups = { 'sign-in page': door, 'app after sign-in, on top': app, invitation, 'small room, on top': room };
 const frame = withImports(named), layout = withImports([...named, ...holding(/\/src\/routes\/\(app\)\/\+(?:layout|error)\.svelte$/)]);
 for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
 	const files = withImports([chunk.file]);
@@ -67,7 +70,7 @@ for (const [name, limit] of Object.entries(LIMITS)) {
 	}
 	if (files.length > limit.files || kB > limit.kB) problems.push(`${name}: ${files.length} files and ${kB.toFixed(0)} kB are over the limit of ${limit.files} files and ${limit.kB} kB.`);
 }
-if (!door.size || !app.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
+if (!door.size || !app.size || !room.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
 // Signing in asks for the push client by itself, once. A browser never asks again for a file of a page
 // that it lost that way, so if the app needed the same file, it would stay shut (first-visit-browser-smoke.mjs).
 const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));
@@ -140,6 +143,7 @@ for (const [code, files] of Object.entries(visit.languages)) {
 	for (const lack of missing([...app])) problems.push(`The app opens without a text that it says: ${lack}`);
 	const needs = new Map();
 	const waits = (file) => { if (!needs.has(file)) needs.set(file, missing([...withImports([file])].filter((one) => !app.has(one) && !door.has(one)), ofOnePage).length > 0); return needs.get(file); };
+	if (visit.room.map(plain).some(waits)) problems.push('The small room after an invitation waits for the words of every other screen.');
 	let gated = 0;
 	for (const file of chunks.keys()) for (const [, before, path] of readFileSync(`${root}build/${file}`, 'utf8').matchAll(/(.{0,20})\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
 		const target = [...chunks.keys()].find((one) => one.split('/').at(-1) === path.split('/').at(-1));
