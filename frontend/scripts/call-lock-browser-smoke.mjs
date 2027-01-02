@@ -41,10 +41,14 @@ async function listensIn(one) {
 const pieces = ({ wire }) => wire.said.filter(({ way, event }) => way === 'out' && event === MEDIA).map(({ data }) => data);
 /** A full VP8 picture has these three bytes after the first three: whoever can read a picture finds them there (RFC 6386, 9.1). */
 const readable = (piece) => Boolean(piece.payload) && Buffer.from(piece.payload, 'base64').subarray(3, 6).equals(Buffer.from([0x9d, 0x01, 0x2a]));
+const sealed = (one) => pieces(one).filter(({ lock, payload }) => lock === 1 && payload).length;
+/** With fewer under lock on the line it says little that nothing could be read there. */
+const ENOUGH = 20;
+const enough = (...people) => Promise.all(people.map((one) => until(`${one.name}: enough has gone over the line`, () => sealed(one) > ENOUGH || sealed(one))));
 function nothingReadable(...people) {
 	for (const one of people) {
 		const all = pieces(one), open = all.filter((piece) => !piece.lock && piece.here !== 'gone');
-		assert.ok(all.filter(({ lock, payload }) => lock === 1 && payload).length > 20, `${one.name}: only ${all.length} pieces went over the line`);
+		assert.ok(sealed(one) > ENOUGH, `${one.name}: only ${sealed(one)} of ${all.length} pieces went over the line under lock`);
 		assert.deepEqual(open.slice(0, 3), [], `${one.name}: ${open.length} of ${all.length} pieces went over the line in the open`);
 		assert.equal(all.filter(readable).length, 0, `${one.name}: a picture could be read on the line`);
 	}
@@ -78,6 +82,8 @@ const calls = async (one, other, video = true) => {
 };
 const closes = async (one) => { await one.context.close(); walk.everybody.splice(walk.everybody.indexOf(one), 1); };
 const over = async (one, other) => { await one.hangUp(); await lab.ended(one, other); onTheWay(null, ...[one, other].filter(({ wire }) => wire)); };
+/** They hang up once enough has gone over the line, and nothing of it could be read. */
+const overUnread = async (one, other) => { await enough(one, other); await over(one, other); nothingReadable(one, other); };
 
 /** The messages in which the two devices say something about themselves before the call. An older server leaves it out. */
 const CARDS = ['call-incoming', 'call-accepted'];
@@ -119,8 +125,7 @@ try {
 		await picture(ann, 'locked-small');
 		await ann.page.evaluate(async () => (await import('/src/lib/workspaceNavigationState.ts')).selectWorkspaceView('voice'));
 		await picture(ann, 'locked-calls-page');
-		await over(ann, bob);
-		nothingReadable(ann, bob);
+		await overUnread(ann, bob);
 	});
 	await step('directly: locked as well, and a screen with it', async () => {
 		await route('p2p-only', ann, bob);
@@ -140,8 +145,7 @@ try {
 		await until('ann gets there over the server', async () => (await ann.state()).route === 'wabidb', 60_000);
 		await locked('after the change', ann, bob);
 		await hear('after the change', ann, bob);
-		await over(ann, bob);
-		nothingReadable(ann, bob);
+		await overUnread(ann, bob);
 		for (const one of [ann, bob]) await one.apart(false);
 		await route('wabidb', ann, bob);
 	});
@@ -153,8 +157,7 @@ try {
 		await reconnects(bob);
 		await hear('after it', ann, bob);
 		await locked('after it', ann, bob);
-		await over(ann, bob);
-		nothingReadable(ann, bob);
+		await overUnread(ann, bob);
 		await closes(tab);
 	});
 	await step('what was changed on the way is neither heard nor seen, and the call goes on', async () => {
@@ -223,8 +226,7 @@ try {
 		await press(ann, 'Try again');
 		await locked('after trying again', ann, bob);
 		await hear('after trying again', ann, bob);
-		await over(ann, bob);
-		nothingReadable(ann, bob);
+		await overUnread(ann, bob);
 	});
 	await step('somebody who wants to be asked about new devices: nothing is heard until they say yes', async () => {
 		await ann.page.evaluate(async () => (await import('/src/lib/dm/dmSendPreferences.ts')).setDmAutoUpdateKeys(false));
@@ -237,8 +239,7 @@ try {
 		await press(ann, 'Accept');
 		await locked('after she said yes', ann, phone);
 		await hear('after she said yes', ann, phone);
-		await over(ann, phone);
-		nothingReadable(ann, phone);
+		await overUnread(ann, phone);
 		await calls(ann, phone);
 		await locked('the next time nobody asks', ann, phone);
 		await over(ann, phone);
