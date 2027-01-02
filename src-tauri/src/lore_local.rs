@@ -61,10 +61,11 @@ fn internal(path: &str) -> bool {
     path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", ".godot", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
         || p.starts_with(".env") || p.contains(".wabi-conflict-"))
 }
-fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> Result<Grant> {
+fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> Result<Grant> { open_for(state, window.label(), handle) }
+fn open_for(state: &LocalWorkspaceState, window: &str, handle: &str) -> Result<Grant> {
     let grants = state.0.lock().map_err(|_| anyhow!("Workspace registry unavailable"))?;
     let g = grants.get(handle).context("Reconnect this local folder")?;
-    if g.window != window.label() { bail!("This window has no access to that local folder"); }
+    if g.window != window { bail!("This window has no access to that local folder"); }
     if let Some(address) = &g.linked_at { bail!("This folder is still linked to {address}"); }
     Ok(g.clone())
 }
@@ -120,21 +121,21 @@ fn other_address(stored: &str, wanted: &str) -> Option<String> {
     let ((stored, account, project), (wanted, this_account, this_project)) = (parts(stored)?, parts(wanted)?);
     (stored != wanted && account == this_account && project == this_project).then_some(stored)
 }
-/// The index as it lies in the folder, whoever it belongs to.
-fn stored_index(root: &Path) -> Result<Value> {
+/// The index as it lies in the folder, whoever it belongs to. `None` only when there is no file:
+/// a broken one is never taken for an empty one, or the next save would write over it.
+fn stored_index(root: &Path) -> Result<Option<Value>> {
     let mut path = checked(root, &format!("{META}/state.json"), true)?;
     if !path.exists() {
         let previous = checked(root, &format!("{META}/state.previous.json"), true)?;
-        if previous.exists() { path = previous; } else { return Ok(Value::Null); }
+        if previous.exists() { path = previous; } else { return Ok(None); }
     }
     let metadata = fs::metadata(&path)?;
     if !metadata.is_file() || metadata.len() > MAX_INDEX { bail!("Workspace index must be a regular file under 8 MiB"); }
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    Ok(Some(serde_json::from_slice(&fs::read(path)?)?))
 }
 /// The folder's index, and the other address when it is linked to this account and project there.
 fn read_index(root: &Path, identity: &str) -> Result<(Value, Option<String>)> {
-    let value = stored_index(root)?;
-    if value.is_null() { return Ok((value, None)); }
+    let Some(value) = stored_index(root)? else { return Ok((Value::Null, None)); };
     let stored = value["identity"].as_str().unwrap_or_default();
     if value["version"] == 1 {
         if stored == identity { return Ok((value, None)); }
@@ -798,7 +799,9 @@ mod tests {
         let asked = open(&state, &root).unwrap();
         assert_eq!(asked.linked_at.as_deref(), Some("https://old.example.org/"));
         assert_eq!(asked.state, ticked);
-        assert!(state.0.lock().unwrap()[&asked.handle].linked_at.is_some());
+        // Every command that reads, writes or sends goes through this check.
+        assert!(open_for(&state, "main", &asked.handle).err().unwrap().to_string().contains("still linked to https://old.example.org/"));
+        assert_eq!(open_for(&state, "main", &held.handle).unwrap().server.as_str(), "https://old.example.org/");
         // Asking twice leaves one question, and nothing was written.
         let again = open(&state, &root).unwrap();
         assert_eq!(state.0.lock().unwrap().len(), 2);
@@ -809,6 +812,8 @@ mod tests {
         let mine = adopt_grant(&state, "main", &again.handle).await.unwrap();
         let mut wanted = ticked.clone(); wanted["identity"] = json!(now().1);
         assert_eq!(mine.state, wanted);
+        assert_eq!(open_for(&state, "main", &mine.handle).unwrap().server.as_str(), "https://wabi.example.org/");
+        assert!(open_for(&state, "main", &held.handle).is_err());
         assert_eq!(serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(), wanted);
         assert_eq!(fs::read(root.join("b.txt")).unwrap(), b"mine");
         // The index from before lies in the backups, and the old address holds nothing any more.
@@ -825,6 +830,17 @@ mod tests {
             let before = everything(&root);
             let error = open(&LocalWorkspaceState::default(), &root).err().unwrap();
             assert!(error.contains(place), "{error}");
+            assert_eq!(everything(&root), before);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test] fn a_broken_index_is_refused_and_not_taken_for_a_new_folder() {
+        for broken in ["null", "", "[]", "{}", "7", r#"{"version":1}"#, r#"{"version":1,"identity":null}"#] {
+            let root = linked_folder(BEFORE);
+            fs::write(root.join(META).join("state.json"), broken).unwrap();
+            fs::write(root.join(META).join("state.previous.json"), b"the one before").unwrap();
+            let before = everything(&root);
+            assert!(open(&LocalWorkspaceState::default(), &root).is_err(), "{broken}");
             assert_eq!(everything(&root), before);
             fs::remove_dir_all(root).unwrap();
         }

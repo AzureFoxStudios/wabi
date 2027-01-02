@@ -86,9 +86,10 @@ export class LocalWorkspace {
 		const connection = await native<Connection | null>('lore_local_restore', { serverUrl: base, channelId: channel, accountId: account });
 		if (!active()) throw new Error('Account or project changed while reconnecting the folder.');
 		if (!connection?.linkedAt) return connection ? LocalWorkspace.open(connection, base, channel, active, token) : null;
-		// Nobody chose this one just now: it is only offered when the server has its files.
-		const found = await LocalWorkspace.open(connection, base, channel, active, token).catch(() => null);
-		if (!found || found instanceof LocalWorkspace || found.verdict === 'same') return found;
+		// Nobody chose this one just now: it is only offered when the server has its files. A server
+		// that doesn't answer is said, or people would start a second folder.
+		const found = await LocalWorkspace.open(connection, base, channel, active, token);
+		if (found instanceof LocalWorkspace || found.verdict === 'same') return found;
 		await found.leave();
 		return null;
 	}

@@ -1031,6 +1031,8 @@ signed-in person:
 | At least half of the files are there in the version the folder knows | It asks whether both addresses are one server. The page offers the folder by itself. |
 | The folder knows no files yet | It asks, and says that it can't check. Only after somebody chose the folder. |
 | Fewer, or another account or project | It is refused, and the folder stays as it is. |
+| The new address doesn't answer | The page says so, and the folder stays as it is. |
+| The link in the folder is broken | It is refused, never taken for a new folder. |
 
 Until somebody says yes, the app opens the folder for nothing but that question.
 Yes keeps what was changed and ticked, writes the new address into

@@ -129,7 +129,7 @@ try {
 	{
 		const { page, panel, calls, choose } = await opened({ there: { 'scenes/arena.tscn': 'x', 'readme.md': 'y' } });
 		await choose();
-		await panel.getByRole('alert').getByText('has other files').waitFor();
+		await panel.getByRole('alert').getByText('have the files it knows from there').waitFor();
 		assert.equal(await yes(panel).count(), 0);
 		assert.match(await panel.getByRole('alert').innerText(), /everything you changed in it/);
 		assert.deepEqual(wrote(await calls()), []);

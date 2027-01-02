@@ -135,5 +135,5 @@ test('a folder nobody chose is offered only when the server has its files', asyn
 		assert.equal(await f.open(), null); assert.deepEqual(names(f), ['lore_local_restore', 'lore_local_forget']);
 	}
 	const away = await fixture({ linkedAt: OLD, how: 'restore' }); away.failRemote = true;
-	assert.equal(await away.open(), null); assert.deepEqual(names(away), ['lore_local_restore', 'lore_local_forget']);
+	await assert.rejects(away.open(), /offline/); assert.deepEqual(names(away), ['lore_local_restore', 'lore_local_forget']);
 });
