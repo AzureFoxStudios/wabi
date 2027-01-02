@@ -283,7 +283,7 @@ describe('the call of a group over the server', () => {
 		await calls(socket);
 		await comes(group, SAM);
 		const meanwhile = listening();
-		endGroupLock();
+		endChannelLocks();
 		expect([meanwhile, listening()]).toEqual([before.map((count) => count + 1), before]);
 	});
 

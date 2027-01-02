@@ -280,6 +280,18 @@ describe('a voice room', () => {
 		expect([view(), view('other')]).toEqual([{ state: 'locked' }, undefined]);
 	});
 
+	test('when this page has left, nothing of the room listens at the connection any more', async () => {
+		const { room, socket } = app(), events = ['call-keys', 'voice-channel-state', 'voice-channel-joined', 'voice-channel-user-left', 'voice-channel-cards', 'wabidb-pong'];
+		const listening = (): number[] => events.map((event) => (socket as any).listeners.get(event)?.size ?? 0), before = listening();
+		await joins(socket);
+		await comes(room, SAM);
+		const meanwhile = listening();
+		await calling.leaveVoiceChannel(socket as never, ROOM);
+		await quiet();
+		expect([meanwhile.slice(0, 5), listening().slice(0, 5)]).toEqual([before.slice(0, 5).map((count) => count + 1), before.slice(0, 5)]);
+		expect(meanwhile[5]).toBeGreaterThan(before[5]);
+	});
+
 	test('what the server says without a name, without a connection or about this one does nothing', async () => {
 		const { room, me, socket } = app(), sam = await comes(room, SAM);
 		await joins(socket);

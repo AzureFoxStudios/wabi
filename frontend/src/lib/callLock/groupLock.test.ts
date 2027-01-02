@@ -32,6 +32,12 @@ async function all(people: Person[], text: string): Promise<void> {
 	await settled();
 }
 const heard = (one: Person, text: string) => one.words.filter((word) => word.startsWith(text)).sort();
+/** Somebody who has left is told who spoke, and is handed all of it. Then they get a moment: a piece waits until it is clear whose it is. */
+async function stillListens(call: Group, one: Person, speaker: Person): Promise<void> {
+	one.lock!.joined(speaker.user, speaker.socket, speaker.card);
+	for (const piece of from(call, speaker)) one.hears(piece);
+	await call.wait(500);
+}
 
 afterEach(() => {
 	// Two pieces under the same number open each other, so this holds whatever a test has done.
@@ -186,11 +192,9 @@ describe('the call of a group', () => {
 		await a.enters();
 		await call.wait(5_500);
 		await all([a, b], 'now');
-		c.lock!.joined('user-1', a.socket, a.card);
-		for (const piece of from(call, a)) c.hears(piece);
-		await settled();
-		expect([heard(c, 'now'), heard(b, 'now')]).toEqual([[], ['now user-1']]);
-		expect(generationOf(kidOf(call, a))).toBe(1);
+		const spoke = generationOf(kidOf(call, a));
+		await stillListens(call, c, a);
+		expect([heard(c, 'now'), heard(b, 'now'), spoke]).toEqual([[], ['now user-1'], 1]);
 	});
 
 	test('somebody stays away while the own line is gone as well: nothing that is said after that is for them', async () => {
@@ -201,9 +205,7 @@ describe('the call of a group', () => {
 		await call.wait(10_000);
 		await a.enters();
 		await all([a], 'now'); // before the clock has moved
-		c.lock!.joined('user-1', a.socket, a.card);
-		for (const piece of from(call, a)) c.hears(piece);
-		await settled();
+		await stillListens(call, c, a);
 		expect([heard(c, 'now'), heard(b, 'now')]).toEqual([[], ['now user-1']]);
 	});
 
@@ -230,9 +232,7 @@ describe('the call of a group', () => {
 		await a.enters();
 		await call.wait(1_000);
 		await all([a, b], 'now');
-		for (const one of [c, d]) one.lock!.joined('user-1', a.socket, a.card);
-		for (const piece of from(call, a)) for (const one of [c, d]) one.hears(piece);
-		await settled();
+		for (const one of [c, d]) await stillListens(call, one, a);
 		expect([b, c, d].map((one) => heard(one, 'now'))).toEqual([['now user-1'], [], []]);
 	});
 
