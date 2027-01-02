@@ -6,7 +6,7 @@ Fifteen were repaired now, wholly or in part, eleven had already been done under
 Every one of the 29 places has a test, and a new table asks some 90 staff functions as eleven kinds of wrong account: guests, members, bots, members' AIs and banned people among them.
 That table found one thing nobody had seen: a guest sign-in carrying the number of an admin or the owner would have passed in several places; no such sign-in is known to be given out, and it is refused now.
 
-Everything here is on the audit branch's side branch `claude/small-leftovers`. It is AI work without a human review. The same list for programs: `docs/audits/evidence/2026-12-authz/results/small-leftovers.json`. The old `findings.json` is unchanged.
+Everything here is on the audit branch's side branch `claude/small-leftovers`. It is AI work without a human review. The same list for programs: `docs/audits/evidence/2026-12-authz/results/small-leftovers.json`, in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive/docs/audits/evidence/2026-12-authz/results) now. The old `findings.json` is unchanged.
 
 ## Small choices, made by the agent
 
