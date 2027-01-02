@@ -1492,7 +1492,21 @@
     "some_away": "Your connection is weak. Some of what the others show is off for you, so that the voices get through.",
     "pictures_back": "Show them again",
     "all_back": "Bring it all back",
-    "no_signal": "No signal right now"
+    "no_signal": "No signal right now",
+    "lock_older": "{name}’s Wabi is older. A reload or the newest app on that side changes it.",
+    "lock_no_key_there": "{name}’s device can’t keep a key.",
+    "lock_no_key_here": "This device can’t keep a key.",
+    "lock_waiting": "Waiting for {name}’s key…",
+    "lock_ask": "Your calls with {name} were encrypted before, and this one wouldn’t be. Nobody hears anything yet.",
+    "lock_talk": "Talk anyway",
+    "lock_missing": "{name}’s key isn’t coming.",
+    "lock_missing_why": "Until it does, nobody hears anything.",
+    "lock_again": "Try again",
+    "lock_new_device": "{name} is on a device you haven’t talked to before.",
+    "lock_new_device_why": "Until you accept it, nobody hears anything.",
+    "lock_accept": "Accept",
+    "lock_needs_you": "Needs your answer",
+    "lock_wrong": "Wabi ended the call: the key from the other side didn’t check out, so it may not be them. If it happens again, ask them another way."
   },
   "recording": {
     "record": "Record",

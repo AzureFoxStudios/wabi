@@ -11,7 +11,8 @@
  * An app from before the lock takes the first for a sound without a beginning or a picture that never gets full, and passes over
  * the second: it hears nothing, and no noise. So whoever sends to such an app has to send in the open, and say so (callLock.ts).
  *
- * Inside: one byte that says what follows, when it was sent (4 bytes), the words (2 bytes for their length, then JSON), the rest.
+ * Inside: one byte that says what follows and whether this device records the call, when it was sent (4 bytes), the words (2 bytes
+ * for their length, then JSON), the rest. That they record stands in every piece, so nobody on the way can keep it from the others.
  */
 
 import { bigEndian, fromBase64, joined, toBase64, utf8, type Bytes } from './bytes';
@@ -36,19 +37,19 @@ export interface Sender { readonly session: string; readonly user: string; reado
 /** A key for sending, with the next number under it. No number may ever come twice. */
 export interface SendingKey { readonly key: FrameKey; next: number }
 
-const WITH_TIME = 1, WITH_WORDS = 2;
+const WITH_TIME = 1, WITH_WORDS = 2, RECORDS = 4;
 const NOTHING = new Uint8Array(0);
 const reader = new TextDecoder('utf-8', { fatal: true });
 
-function packed(words: object, at: number | undefined, media: Bytes): Bytes {
+function packed(words: object, at: number | undefined, records: boolean, media: Bytes): Bytes {
 	const text = Object.keys(words).length ? utf8(JSON.stringify(words)) : NOTHING;
-	return joined(Uint8Array.of((at === undefined ? 0 : WITH_TIME) | (text.length ? WITH_WORDS : 0)),
+	return joined(Uint8Array.of((at === undefined ? 0 : WITH_TIME) | (text.length ? WITH_WORDS : 0) | (records ? RECORDS : 0)),
 		at === undefined ? NOTHING : bigEndian(at, 4), text.length ? bigEndian(text.length, 2) : NOTHING, text, media);
 }
 
 /** null: a newer app has put something in that this one does not know. */
-function unpacked(inside: Bytes): { at?: number; words: Record<string, unknown>; media: Bytes } | null {
-	if (!inside.length || inside[0] > (WITH_TIME | WITH_WORDS)) return null;
+function unpacked(inside: Bytes): { at?: number; words: Record<string, unknown>; records: boolean; media: Bytes } | null {
+	if (!inside.length || inside[0] > (WITH_TIME | WITH_WORDS | RECORDS)) return null;
 	const view = new DataView(inside.buffer, inside.byteOffset, inside.byteLength);
 	let from = 1, at: number | undefined, words: Record<string, unknown> = {};
 	try {
@@ -60,14 +61,14 @@ function unpacked(inside: Bytes): { at?: number; words: Record<string, unknown>;
 			from = end;
 		}
 	} catch { return null; }
-	return words && typeof words === 'object' ? { at, words, media: inside.slice(from) } : null;
+	return words && typeof words === 'object' ? { at, words, records: (inside[0] & RECORDS) > 0, media: inside.slice(from) } : null;
 }
 
 const inTheOpen = ({ session, user, device }: Sender, kind: string, source: string | undefined, seq: number): Bytes =>
 	utf8(JSON.stringify(['wabi-call-piece-v1', session, user, device, kind, source ?? '', seq]));
 
 /** The same piece under lock. It takes its number at once, before it waits for anything. */
-export async function sealPiece(piece: Piece, sender: Sender, sending: SendingKey): Promise<Piece> {
+export async function sealPiece(piece: Piece, sender: Sender, sending: SendingKey, records = false): Promise<Piece> {
 	const number = sending.next++;
 	const { sessionId, userId: _user, kind = 'audio', source, seq = 0, payload, at, ended, ...words } = piece;
 	// The clock of the page fits in there for 49 days.
@@ -76,10 +77,10 @@ export async function sealPiece(piece: Piece, sender: Sender, sending: SendingKe
 	if (payload) {
 		const media = fromBase64(payload);
 		if (!media) throw new Error('This piece of a call is no base64');
-		const frame = await sealFrame(sending.key, number, inTheOpen(sender, kind, source, seq), packed(words, time, media));
+		const frame = await sealFrame(sending.key, number, inTheOpen(sender, kind, source, seq), packed(words, time, records, media));
 		return { sessionId, kind, ...(source && { source }), seq, payload: toBase64(frame), lock: 1 };
 	}
-	const frame = await sealFrame(sending.key, number, inTheOpen(sender, 'words', '', 0), packed({ ...words, ...(source && { source }) }, time, NOTHING));
+	const frame = await sealFrame(sending.key, number, inTheOpen(sender, 'words', '', 0), packed({ ...words, ...(source && { source }) }, time, records, NOTHING));
 	return { sessionId, kind: 'video', seq: 0, payload: '', ended: true, lock: toBase64(frame) };
 }
 
@@ -114,7 +115,8 @@ export class ReceivingKey {
 const WAITS_MS = 2_000;
 const MOST_WAIT = 400;
 
-interface Waiting { piece: Piece; header: FrameHeader; frame: Bytes; until: number; begun?: true; done?: true; clear?: Piece }
+interface Opened { piece: Piece; records: boolean }
+interface Waiting { piece: Piece; header: FrameHeader; frame: Bytes; until: number; begun?: true; done?: true; clear?: Opened }
 
 /** The first two pieces of a sound say how it is to be read. Without them nothing of it can be heard. */
 export const isBeginning = ({ kind, seq, payload }: Piece): boolean => kind !== 'video' && (seq ?? 0) <= 1 && !!payload;
@@ -127,9 +129,11 @@ export class Arriving {
 	private readonly unread = new Map<string, Waiting[]>();
 	private readonly begun = new Map<string, Piece[]>();
 
-	/** `sender` is asked only once there is a key: until then nobody may know which device it is. */
+	/** `sender` is asked only once there is a key: until then nobody may know which device it is. `recording`: what each piece says
+	 *  about that. */
 	constructor(private readonly sender: () => Sender, private readonly keyOf: (kid: number) => ReceivingKey | undefined,
-		private readonly pass: (piece: Piece) => void, private readonly now: () => number = () => performance.now()) {}
+		private readonly pass: (piece: Piece) => void, private readonly recording: (on: boolean) => void = () => {},
+		private readonly now: () => number = () => performance.now()) {}
 
 	/** Since when something waits for a key that is not here, or null. */
 	get waitsSince(): number | null {
@@ -180,11 +184,13 @@ export class Arriving {
 			this.line.shift();
 			if (!first.done) this.giveUp(first);
 			else if (first.clear) {
-				if (isBeginning(first.clear)) {
-					const sound = soundOf(first.clear), before = first.clear.seq ? this.begun.get(sound) ?? [] : [];
-					this.begun.set(sound, [...before.slice(0, 1), first.clear]);
+				const { piece, records } = first.clear;
+				if (isBeginning(piece)) {
+					const sound = soundOf(piece), before = piece.seq ? this.begun.get(sound) ?? [] : [];
+					this.begun.set(sound, [...before.slice(0, 1), piece]);
 				}
-				this.pass(first.clear);
+				this.recording(records);
+				this.pass(piece);
 			}
 		}
 	}
@@ -195,15 +201,16 @@ export class Arriving {
 		this.unread.set(sound, [...(one.piece.seq ? (this.unread.get(sound) ?? []).slice(0, 1) : []), one]);
 	}
 
-	private async opened({ piece, header, frame }: Waiting, key: ReceivingKey): Promise<Piece | undefined> {
+	private async opened({ piece, header, frame }: Waiting, key: ReceivingKey): Promise<Opened | undefined> {
 		const { sessionId, userId, senderSocket, source, seq = 0 } = piece, kind = piece.kind === 'video' ? 'video' : 'audio', words = typeof piece.lock === 'string';
 		const sender = this.sender();
 		const inside = await key.open(header, words ? inTheOpen(sender, 'words', '', 0) : inTheOpen(sender, kind, source, seq), frame);
 		const clear = inside && unpacked(inside);
 		if (!clear) return undefined;
 		const from = { sessionId, userId, senderSocket, ...(clear.at !== undefined && { at: clear.at }) };
-		return words
+		const open: Piece = words
 			? { ...clear.words, ...from, kind: 'video', seq: 0, payload: '', ended: true }
 			: { ...clear.words, ...from, kind, source, seq, payload: toBase64(clear.media) };
+		return { piece: open, records: clear.records };
 	}
 }

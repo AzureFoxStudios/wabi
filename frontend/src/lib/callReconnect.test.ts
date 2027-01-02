@@ -125,7 +125,7 @@ test('an answer goes out over the connection that works by then', async () => {
 	lose(before);
 	const socket = connect();
 	await answer;
-	expect(socket.all('call-answer')).toEqual([{ callerId: 'user-2', isVideoCall: false, route: 'p2p', fallback: null }]);
+	expect(socket.all('call-answer')).toEqual([{ callerId: 'user-2', isVideoCall: false, route: 'p2p', fallback: null, lock: expect.any(String) }]);
 });
 
 test('an answer that nothing can carry ends here, with the microphone off', async () => {

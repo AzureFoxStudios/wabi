@@ -10,6 +10,7 @@ import { confirmAction } from './confirm';
 import { toast } from './toast';
 import { getSocket, connected } from './socketConnection';
 import { currentUser } from './presenceIdentity';
+import { recordsHere } from './callRecordingPresence';
 import { isGuestAccount } from './guestAccount';
 import { getServerUrl } from './serverUrl';
 import { isMobileTauri } from './tauri-platform';
@@ -40,6 +41,7 @@ class OldServer extends Error {}
 
 /** Everybody in the call sees who records. Counts only when the server has said so. */
 function sign(on: RecordedCall | null, recordingId: string): Promise<string[] | void> {
+	recordsHere(on?.key ?? null, recordingId); // a locked call says it by itself too, also when the server hears nothing
 	return new Promise((resolve, reject) => {
 		const socket = getSocket();
 		// Without a connection it would wait in line and go out at some later time.

@@ -65,7 +65,11 @@ const quickestOf = (answers: Answer[]): number => Math.min(...answers.map(({ tri
 
 export class CallLine {
 	private handed = 0;
+	/** Of these, what has really gone out: in a locked call each piece has to be locked first. */
+	private out = 0;
 	private arrived = 0;
+	/** Which connection it is: a piece of the one before does not count for the next. */
+	private row = 0;
 	private window = FIRST;
 	private perSecond = Infinity;
 	private marks: Mark[] = [];
@@ -131,12 +135,20 @@ export class CallLine {
 	/** So many bytes of pictures go out in a second at most. */
 	carriesAtMost(perSecond: number): void { this.perSecond = perSecond; }
 
-	/** A piece of a picture went out. */
-	took(bytes: number): void {
+	/** A piece of a picture was handed over. `gone`: done when it has gone out, if that takes a moment. A mark that overtakes it
+	 *  would say that it has arrived. */
+	took(bytes: number, gone?: Promise<unknown>): void {
 		if (!this.listens) return;
 		this.handed += bytes;
-		if (this.blind) this.arrived = this.handed;
-		else if (this.handed - this.marked.handed >= this.window / 3 || this.now() - this.marked.at >= MARK_EVERY_MS) this.mark();
+		if (!gone) { this.went(bytes); return; }
+		const { row } = this;
+		void gone.then(() => { if (row === this.row) this.went(bytes); });
+	}
+
+	private went(bytes: number): void {
+		this.out += bytes;
+		if (this.blind) this.arrived = this.out;
+		else if (this.out - this.marked.handed >= this.window / 3 || this.now() - this.marked.at >= MARK_EVERY_MS) this.mark();
 	}
 
 	/** How much longer than on its quiet moments the line takes now, in ms. */
@@ -191,7 +203,7 @@ export class CallLine {
 	/** Also called by a timer, every 200 ms while anybody listens. */
 	tick(): void {
 		if (!this.listens || this.socket.connected === false) return;
-		if (this.now() - this.marked.at >= (this.handed > this.marked.handed || this.full ? MARK_EVERY_MS : QUIET_MARK_EVERY_MS)) this.mark();
+		if (this.now() - this.marked.at >= (this.out > this.marked.handed || this.full ? MARK_EVERY_MS : QUIET_MARK_EVERY_MS)) this.mark();
 		this.look(this.now());
 		this.tell();
 	}
@@ -209,7 +221,7 @@ export class CallLine {
 		// that it cannot send, so the ones under way may never come.
 		if (this.marks.length >= MOST_MARKS) this.marks.splice(1, 1);
 		const at = this.now();
-		const mark = { id: nextMark++, at, handed: this.handed, ahead: this.underWay, tried };
+		const mark = { id: nextMark++, at, handed: this.out, ahead: this.out - this.arrived, tried };
 		this.marks.push(mark);
 		this.marked = mark;
 		if (this.firstMarkAt === Infinity) this.firstMarkAt = at;
@@ -286,7 +298,7 @@ export class CallLine {
 
 	/** A new connection knows nothing of the one before. */
 	private readonly reset = (): void => {
-		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], moments: [],
+		Object.assign(this, { row: this.row + 1, handed: 0, out: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], moments: [],
 			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, othersLateAt: -Infinity, behind: 0,
 			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, readUntil: -Infinity, heardAt: -Infinity });
 	};

@@ -81,6 +81,7 @@
 	import { stampInitial } from './userPopoutModel';
 	import VideoSink from './VideoSink.svelte';
 	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
+	import CallLockLine from './CallLockLine.svelte';
 	import WeakLineNote from './WeakLineNote.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
@@ -498,6 +499,7 @@
 						</header>
 
 						{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
+						{#if session.kind === 'direct'}<CallLockLine callId={session.id} name={room} onleave={() => leaveCall(session, room)} />{/if}
 						<WeakLineNote callId={session.id} />
 
 						{#if recorders.length > 0}

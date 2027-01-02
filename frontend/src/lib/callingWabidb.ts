@@ -30,6 +30,8 @@ import {
 	resumeCallAudioGraph
 } from './callAudioGraph';
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
+import { LockedWire } from './callLock/lockedWire';
+import { lockFor } from './callLocks';
 import { hasWebCodecs } from './mediaCapabilities';
 import { joinRelayRoom } from './relayRoom';
 import { voiceRoom } from './thinVoice';
@@ -568,14 +570,20 @@ async function doConnectWabidbCall(
 		}
 
 		const isDirectCall = Boolean(peerUserId);
-		const { wabidbDmSessionKey: dmKey, wabidbChannelSessionKey: channelKey } = await import('./wabidbMediaRelay');
+		const { wabidbChannelSessionKey: channelKey } = await import('./wabidbMediaRelay');
 		check();
+		// A call of two is locked from device to device (callLocks.ts). What its relay and its lane send and get goes through this
+		// line; everything else of the connection is as it was. When another key counts, both begin anew.
+		const lock = peerUserId ? lockFor(peerUserId) : null;
+		let lane: WabidbVideoLane | undefined;
+		const line = lock ? new LockedWire(socket, lock, () => {
+			relay?.beginAnew().catch((error: Error) => console.error('[Wabidb] the sound could not begin anew:', error));
+			lane?.beginAnew();
+		}) : socket;
 		// DM: deterministic key from both peers. Channel/group: deterministic key
 		// from the channel id — ALL participants must derive the SAME key or they
 		// end up in separate wabidb sessions and audio never crosses.
-		const newSessionId = isDirectCall
-			? dmKey(String(userId), peerUserId)
-			: channelKey(targetChannelId);
+		const newSessionId = lock ? lock.session : channelKey(targetChannelId);
 		sessionId = newSessionId;
 		channelId = targetChannelId;
 
@@ -656,7 +664,7 @@ async function doConnectWabidbCall(
 				sessionId: newSessionId,
 				audioSessionId,
 				userId: String(userId),
-				socket,
+				socket: line,
 				onError: (err: Error) => console.error('[WabidbMediaRelay]', err),
 				onRemoteAudioActivity: (fromUserId: string) => {
 					void import('./callingAudioMonitors').then(({ notifyRelayAudioActivity }) =>
@@ -735,6 +743,7 @@ async function doConnectWabidbCall(
 		check();
 		await relay.setCapture(shouldSendAudioToChannel(relayTransmitTargets.get(relay)));
 		check();
+		lock?.ready(); // the key first, then what it is for
 		await relay.setRoomReady(true);
 		check();
 
@@ -746,8 +755,8 @@ async function doConnectWabidbCall(
 		let lastVideoErrorNotice = 0;
 		const videoSession: VideoSession = {
 			channelId: targetChannelId, relay, socket, access,
-			lane: new Lane({
-				sessionId: newSessionId, userId: String(userId), socket,
+			lane: lane = new Lane({
+				sessionId: newSessionId, userId: String(userId), socket: line,
 				viewSessionId: audioSessionId,
 				// A room has its people from the server, a group knows the others it has met.
 				shared: () => !isDirectCall && (get(voiceChannelMembers)[targetChannelId]?.length ?? 1 + (callSessionManager.get(audioSessionId)?.participants.length ?? 2)) > 2,

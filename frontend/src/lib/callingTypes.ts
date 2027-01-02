@@ -36,6 +36,8 @@ export interface IncomingCall {
 	channelName?: string;
 	/** Direct calls: the routes the caller's app permits. Absent from an older app or server. */
 	routes?: DirectCallRoute[];
+	/** Direct calls: what their device says about itself, so that the call can be locked (callLocks.ts). null: an older app. Absent from an older server. */
+	lock?: string | null;
 }
 
 export interface OutgoingCall {

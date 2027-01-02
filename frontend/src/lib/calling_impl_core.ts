@@ -122,7 +122,8 @@ import {
 	markExperimentalWabidbCallAttempt,
 	type ExperimentalWabidbCallScope
 } from './experimentalWabidbCalls';
-import { clearAllRecordingPresence, removeDirectRecordingParticipant } from './callRecordingPresence';
+import { clearAllRecordingPresence, recordedHere, removeDirectRecordingParticipant } from './callRecordingPresence';
+import { beginLock, endLock, lockFor, whenForged } from './callLocks';
 import {
 	PERFORMANCE_GUARD_SAMPLE_MS,
 	PERFORMANCE_GUARD_LAG_THRESHOLD_MS,
@@ -333,6 +334,7 @@ function endDirectRoute(): void {
 	directRoutes.end();
 	directRouteContext = null;
 	stopRelayWait();
+	endLock();
 }
 
 /**
@@ -419,13 +421,18 @@ function resumeDirectRelay(socket: Socket): void {
 	else void joinDirectRelay(wait.peerId, socket);
 }
 
-/** The microphone and the camera are off after this, and the other side hears of it. */
 function endLostDirectCall(peerId: string, reason: string): void {
-	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
+	if (!directWayOpen(peerId)) breakOffDirectCall(peerId, reason);
+}
+
+/** The microphone and the camera are off after this, and the other side hears of it. */
+function breakOffDirectCall(peerId: string, reason: string): void {
+	if (!directCallCurrent(peerId)) return;
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
 	if (socket) sayItIsOver(socket, 'call-end', { participants: [peerId] });
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
+whenForged((peerId) => breakOffDirectCall(peerId, 'calls.lock_wrong'));
 
 /** The relay hears nothing of the other side any more, or that they hang up (`said`). */
 export function handleDirectPeerGone(peerId: string, said: boolean): void {
@@ -1230,7 +1237,9 @@ async function tellPeer(
 		message = word(state, wantsOffer, options.iceRestart);
 	} else message = await makeOffer(state, options);
 	if (!message || !current()) return;
-	socket.emit('call-offer', { offer: message, targetId: state.targetId, channelId: state.channelId });
+	const offer = await signed(state.channelId, state.targetId, 'call-offer', message);
+	if (!current()) return;
+	socket.emit('call-offer', { offer, targetId: state.targetId, channelId: state.channelId });
 	if (repeats < 1 || !wantsOffer) return;
 	clearTimeout(state.answerTimer);
 	state.answerTimer = setTimeout(() => void workOn(key, state, async () => {
@@ -1239,6 +1248,22 @@ async function tellPeer(
 		}
 	}).catch(error => console.warn('[WebRTC] Could not repeat the offer:', error)), ANSWER_WAIT_MS);
 }
+
+/** In a call of two this device signs for its end of a connection. Groups and rooms have no lock yet. */
+const signed = async <Description extends object>(channelId: string | undefined, peerId: string, what: string, description: Description): Promise<Description> =>
+	channelId ? description : lockFor(peerId).signed(what, description);
+
+/** That this device records goes out with the next signed word, where nothing else would say it (callLocks.ts). */
+recordedHere.subscribe(() => {
+	for (const [key, state] of peerConnections) {
+		const socket = getSocket();
+		if (!socket || state.type !== 'call' || state.channelId) continue;
+		void workOn(key, state, async () => {
+			state.saidCamera = undefined;
+			await tellPeer(key, state, socket);
+		}).catch(error => console.warn('[WebRTC] Could not say who records:', error));
+	}
+});
 
 /** After an exchange: what changed meanwhile. Runs inside `callSignals`. */
 async function tellWhatWaited(key: string, state: PeerConnectionState, socket: Socket): Promise<void> {
@@ -2574,6 +2599,7 @@ export async function startCall(
 		}
 		activeGroupCall.set(null);
 		activeCallSessionId.set(directCallSessionKey(targetUserId));
+		const lock = beginLock(targetUserId, 'caller');
 		giveCameraToCall(isVideoCall); // first, because the next step makes the picture black when the button says off
 		giveMicrophoneToCall();
 		connectionState.set('signaling');
@@ -2598,27 +2624,25 @@ export async function startCall(
 		sayWhatIsOver(socket); // an earlier call to the same person, before this one rings
 		const scope = options.scope ?? 'unknown';
 		const fallbackToP2P = getStoredCallTransportMode() === 'p2p-only';
-		if (!fallbackToP2P) {
-			await markExperimentalWabidbCallAttempt({ targetUserId, isVideoCall, scope });
-			socket.emit('call-initiate', {
-				targetUserId,
-				isVideoCall,
-				requestId,
-				routes,
+		// With this the other device can lock the call before the first word.
+		const card = await lock.card();
+		if (!fallbackToP2P) await markExperimentalWabidbCallAttempt({ targetUserId, isVideoCall, scope });
+		// Given up meanwhile: it must not ring over there now, with nobody here.
+		if (get(outgoingCall)?.requestId !== requestId) return stream;
+		socket.emit('call-initiate', {
+			targetUserId,
+			isVideoCall,
+			requestId,
+			routes,
+			lock: card,
+			...(!fallbackToP2P && {
 				experimental: {
 					label: 'experimental-wabidb-call',
 					route: 'desktop-wabidb',
 					scope
 				}
-			});
-		} else {
-			socket.emit('call-initiate', {
-				targetUserId,
-				isVideoCall,
-				requestId,
-				routes
-			});
-		}
+			})
+		});
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
@@ -2654,6 +2678,7 @@ export async function startCall(
 			localStream.set(null);
 		}
 		handleMediaError(error as DOMException, 'starting');
+		endLock();
 		activeCallSessionId.set(null);
 		outgoingCall.set(null);
 		if (!inVoiceRoom()) {
@@ -2955,6 +2980,15 @@ export async function answerCall(
 		callOfflineNotice.set(DIRECT_ROUTE_MISMATCH_NOTICE);
 		return null;
 	}
+	const lock = beginLock(callerId, 'called');
+	await lock.met(ringing?.userId === callerId ? ringing.lock : undefined);
+	if (lock.view.state === 'wrong') {
+		decline(socket, ringing, callerId, { reason: 'could_not_answer' });
+		endLock();
+		incomingCall.set(null);
+		callOfflineNotice.set(get(_)('calls.lock_wrong'));
+		return null;
+	}
 	answersUnderWay++;
 	try {
 		await prefetchTurnCredentials().catch((err) => {
@@ -3057,11 +3091,12 @@ export async function answerCall(
 			callSessionManager.setFocus(directCallSessionKey(callerId));
 		}
 
-		const out = liveSocket(socket);
+		const card = await lock.card(), out = liveSocket(socket);
 		if (!out.connected) throw new Error('The connection to the server was lost');
 		out.emit('call-answer', {
 			callerId,
 			isVideoCall,
+			lock: card,
 			// The agreed plan travels back to the caller, who follows it too.
 			...(plan ? { route: plan.primary, fallback: plan.fallback } : {})
 		});
@@ -3718,7 +3753,7 @@ export async function createCallOffer(
 	socket: Socket,
 	targetId: string,
 	username: string = '',
-	options?: { channelId?: string; forceTransport?: 'p2p'; stillWanted?: () => boolean; plan?: DirectRoutePlan }
+	options?: { channelId?: string; forceTransport?: 'p2p'; stillWanted?: () => boolean; plan?: DirectRoutePlan; lock?: string | null }
 ) {
 	const access = options?.channelId ? captureGroupAccess(options.channelId) : () => true;
 	const socketId = socket.id;
@@ -3733,6 +3768,9 @@ export async function createCallOffer(
 	// offers are never negotiated here.
 	const plan = options?.channelId ? undefined : options?.plan;
 	if (plan) beginDirectRoute(socket, targetId, plan, username || `${brandName} User`);
+	// What their device said with the answer. Before anything goes out, so that it goes out locked, or openly and the screen says so.
+	if (!options?.channelId) await lockFor(targetId).met(options?.lock);
+	check();
 	// Check if wabidb relay is the active transport — if so, skip P2P/WebRTC
 	// offer creation entirely and connect the wabidb media relay with the
 	// peer's stable user ID for a deterministic shared session.
@@ -3818,7 +3856,7 @@ export async function createCallOffer(
 				if (track.kind === 'video') state.camera = track;
 			}
 			gateVoice(state);
-			const offer = await makeOffer(state);
+			const made = await makeOffer(state), offer = made && await signed(options?.channelId, targetId, 'call-offer', made);
 			if (!offer || peerConnections.get(key) !== state || !wanted()) throw new DOMException('P2P offer superseded or call ended', 'AbortError');
 			socket.emit('call-offer', { offer, targetId, channelId: options?.channelId });
 		});
@@ -3895,6 +3933,7 @@ export async function handleCallOffer(
 	await callSignals.run(key, async () => {
 		// The call may have ended, or moved to the server, while the offer waited for its turn.
 		if (!wanted() || (!channelId && !answersDirectCallOffer(senderId))) return;
+		if (!channelId && (!await lockFor(senderId).takes('call-offer', offer) || !wanted() || !answersDirectCallOffer(senderId))) return;
 		const existing = peerConnections.get(key);
 		const open = existing && existing.pc.connectionState !== 'closed';
 		if (open && existing.channelId !== channelId) return;
@@ -3921,7 +3960,7 @@ export async function handleCallOffer(
 				const answer = await whileOpen(existing, async () => {
 					await acceptOffer(existing, offer);
 					if (existing.camera) await putCamera(existing, existing.camera, get(localStream) ?? new MediaStream([existing.camera]));
-					return makeAnswer(existing);
+					return signed(channelId, senderId, 'call-answer-sdp', await makeAnswer(existing));
 				});
 				if (peerConnections.get(key) !== existing || !wanted()) return;
 				heed(senderId);
@@ -3963,7 +4002,7 @@ async function answerWithNewConnection(
 			heed(senderId);
 			state.hasRemoteDescription = true;
 			await flushIceCandidateQueue(key);
-			const answer = await makeAnswer(state);
+			const answer = await signed(channelId, senderId, 'call-answer-sdp', await makeAnswer(state));
 			check();
 			socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
 		});
@@ -3983,6 +4022,7 @@ export async function handleCallAnswer(senderId: string, answer: CallDescription
 			console.warn(`[WebRTC] No peer connection for call answer from ${senderId}`);
 			return;
 		}
+		if (!channelId && !await lockFor(senderId).takes('call-answer-sdp', answer)) return;
 		try {
 			await whileOpen(state, async () => {
 				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;

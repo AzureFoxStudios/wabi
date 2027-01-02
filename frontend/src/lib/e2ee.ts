@@ -15,6 +15,7 @@ import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/s
 import { E2EE_MESSAGE_PREFIX, forgetE2eeRead, markE2eeObserved, rememberE2eeRead, sealedFields } from './e2eeEnvelope';
 import { describeDevice } from './e2eeDevices';
 import { autoUpdateKeysChosen } from './dm/dmSendPreferences';
+import type { CallIdentity, Device } from './callLock/callKeys';
 export { E2EE_MESSAGE_PREFIX };
 const DEVICE_VERSION = 1;
 const FILE_CHUNK_SIZE = 1024 * 1024;
@@ -459,8 +460,9 @@ export async function fingerprintDevice(device: Pick<E2eeDeviceBundle, 'encrypti
 
 /**
  * Every direct-link signature covers this prefix and then the exact payload string. The
- * other formats signed in this file start `wabi-e2ee-v1|` and `wabi-room-key-v1|`, so a
- * direct-link signature can never pass as a message or room-key signature, or the reverse.
+ * other formats signed in this file start `wabi-e2ee-v1|`, `wabi-room-key-v1|` and
+ * `wabi-call-v1|`, so a direct-link signature can never pass as a message, room-key or call
+ * signature, or the reverse.
  * The device key is deliberately not offered as a sign-anything helper.
  */
 const DIRECT_LINK_DOMAIN = 'wabi-direct-link-v1|';
@@ -515,6 +517,38 @@ export async function verifyDirectLinkPayload(userId: number, deviceId: string, 
 export async function pinnedDeviceFingerprint(userId: number, deviceId: string): Promise<string | null> {
 	const device = pinnedDeviceKeys(userId, deviceId);
 	return device ? fingerprintDevice(device) : null;
+}
+
+/** A call that is locked from device to device (callLock/). Its signatures have a prefix of their own, for the same reason. */
+const CALL_DOMAIN = 'wabi-call-v1|';
+/** A device that only a call has met. In a call the other app says by itself which device it is and with which keys, while a chat has
+ *  that from the server's list. So a call reads what the chats have pinned and never adds to it, and the chats never read this. */
+const callKnownKey = (userId: number, deviceId: string): string => `wabi:e2ee-call-known:v1:${realm().key}:${userId}:${deviceId}`;
+
+/** This device, for the calls of the account that is signed in now: as the chats know it, and made if there was none yet. Null where
+ *  the browser keeps no key. */
+export async function callDevice(): Promise<CallIdentity | null> {
+	if (!browser || !canKeepKeys()) return null;
+	const account = realm().key, identity = await loadLocalIdentity();
+	const numberOf = (user: string) => Number(user.replace(/^user-/, ''));
+	/** What is written down about others belongs to one account. */
+	const mine = () => { if (realm().key !== account) throw new Error('Another account is signed in.'); };
+	const metInACall = (key: string) => { try { return JSON.parse(safeLocalGet(key) ?? 'null'); } catch { return null; } };
+	return {
+		device: { id: identity.deviceId, enc: identity.encryptionPublicKey, sign: identity.signingPublicKey },
+		sign: (text) => sign(identity.signingPrivateKey, CALL_DOMAIN + text),
+		verify: (key, text, signature) => verify(key, CALL_DOMAIN + text, signature).catch(() => false),
+		knows(user, { id, enc, sign: signs }: Device) {
+			mine();
+			const before = pinnedDeviceKeys(numberOf(user), id) ?? metInACall(callKnownKey(numberOf(user), id));
+			return !before ? 'no' : before.encryptionPublicKey === enc && before.signingPublicKey === signs ? 'yes' : 'changed';
+		},
+		takesNew: autoUpdateKeysChosen,
+		async keep(user, { id, enc, sign: signs }: Device) {
+			mine();
+			safeLocalSet(callKnownKey(numberOf(user), id), JSON.stringify({ encryptionPublicKey: enc, signingPublicKey: signs }));
+		},
+	};
 }
 
 async function pinDevice(device: E2eeDeviceBundle, allowNew: boolean): Promise<void> {

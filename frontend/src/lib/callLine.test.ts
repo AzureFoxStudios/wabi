@@ -219,3 +219,22 @@ test('a server from before the marks still gets the pictures', () => {
 	expect([calls.measured, calls.tight, calls.hasRoom(100_000), calls.silent()]).toEqual([false, false, true, 0]);
 	stop();
 });
+
+test('a piece counts from when it goes out: what is still being locked is not behind a mark that overtakes it', async () => {
+	let now = 0;
+	const marks: number[] = [];
+	const socket = { connected: true, on: () => {}, off: () => {}, emit: (event: string) => { if (event === 'wabidb-ping') marks.push(now); } };
+	const line = new CallLine(socket, () => now), stop = line.listen(() => {});
+	now = 1_000;
+	line.tick();
+	const before = marks.length;
+	let locked = () => {};
+	line.took(50_000, new Promise<void>((done) => { locked = done; }));
+	now = 1_010;
+	expect(marks.length).toBe(before); // a mark now would say how long the line takes for a piece that is not on it yet
+	expect(line.hasRoom(1)).toBe(false); // but it is on its way, so there is no room for another one
+	locked();
+	await Promise.resolve();
+	expect(marks.length).toBe(before + 1);
+	stop();
+});

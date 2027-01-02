@@ -168,6 +168,13 @@
 	font: var(--w-t-caption);
 }
 
+/* Whether the call is locked (CallLockLine.svelte): close under the name, as in the open call. */
+.call-card .call-lock {
+	min-height: 0;
+	margin: -8px 0 0;
+	padding: 0;
+}
+
 /* Camera and screen tiles inside a card. */
 .call-card__videos {
 	display: grid;

@@ -9,6 +9,7 @@ import {
 	namedRecorders,
 	namesRecorders,
 	recordersIn,
+	recordsUnderLock,
 	removeDirectRecordingParticipant,
 	signIsHere,
 	voiceCallRecordingParticipants,
@@ -138,4 +139,23 @@ describe('the sign outside the call', () => {
 		await new Promise((later) => setTimeout(later, 5));
 		expect(up).toBe(false);
 	});
+});
+
+test('who says through the lock of a call that they record: the server cannot take that back', () => {
+	const names = () => get(directCallRecordingParticipants).map((one) => one.username);
+	applyRemoteRecordingPresence({ active: true, scope: 'direct', recorder: { userId: 'user-2', username: 'alice' } });
+	recordsUnderLock({ userId: 'user-2', username: 'al' }, true);
+	expect(names()).toEqual(['alice']);
+	applyRemoteRecordingPresence({ active: false, scope: 'direct', recorder: { userId: 'user-2' } });
+	expect(names()).toEqual(['alice']);
+	recordsUnderLock({ userId: 'user-2' }, false);
+	expect(names()).toEqual([]);
+	// The server says nothing at all about it.
+	recordsUnderLock({ userId: 'user-2', username: 'al' }, true);
+	expect(names()).toEqual(['al']);
+	// The call is over: in the next one the server's word counts again.
+	removeDirectRecordingParticipant('user-2');
+	applyRemoteRecordingPresence({ active: true, scope: 'direct', recorder: { userId: 'user-2', username: 'alice' } });
+	applyRemoteRecordingPresence({ active: false, scope: 'direct', recorder: { userId: 'user-2' } });
+	expect(names()).toEqual([]);
 });

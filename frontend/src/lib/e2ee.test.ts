@@ -753,3 +753,40 @@ test('a file opens with its own bytes only: one changed byte is refused', async 
 	changed[0] ^= 1;
 	await expect(decryptAttachmentBlob(channel, new Blob([changed]), sent.metadata)).rejects.toThrow();
 });
+
+// ---- calls ---------------------------------------------------------------------------------
+
+test('a call gets this device as the chats know it, and signs under a name of its own', async () => {
+	const { callDevice, signDirectLinkPayload } = await import('./e2ee');
+	const me = (await callDevice())!, stored = JSON.parse(store.get(`wabi:e2ee-device:v1:${REALM}`)!);
+	expect(me.device).toEqual({ id: stored.deviceId, enc: stored.encryptionPublicKey, sign: stored.signingPublicKey });
+	// A signature counts for a call and for nothing else that this device signs.
+	expect(await me.verify(me.device.sign, 'hello', await me.sign('hello'))).toBe(true);
+	expect(await me.verify(me.device.sign, 'hallo', await me.sign('hello'))).toBe(false);
+	expect(await me.verify(me.device.sign, 'hello', await signDirectLinkPayload('hello'))).toBe(false);
+	expect(await me.verify('no key', 'hello', 'no signature')).toBe(false);
+	expect(me.takesNew()).toBe(true);
+	// Somebody else signs in: what is written down about others belongs to the one before.
+	token = jwt(ME + 1);
+	const one = { id: SENDER_DEVICE, enc: senderEncryptionPublic, sign: senderSigningPublic };
+	expect(() => me.knows(`user-${SENDER_USER}`, one)).toThrow();
+	await expect(me.keep(`user-${SENDER_USER}`, one)).rejects.toThrow();
+	token = null;
+	await expect(callDevice()).rejects.toThrow();
+});
+
+test('a call learns from the chats which devices there are, and the chats learn nothing from a call', async () => {
+	const { callDevice, verifyDirectLinkPayload } = await import('./e2ee');
+	const me = (await callDevice())!, them = `user-${SENDER_USER}`, pins = () => [...store.keys()].filter((key) => key.startsWith('wabi:e2ee-pin:'));
+	const real = { id: SENDER_DEVICE, enc: senderEncryptionPublic, sign: senderSigningPublic }, madeUp = { ...real, enc: me.device.enc, sign: me.device.sign };
+	// Their app says in a call that a device of theirs, which no chat has met yet, has these keys.
+	expect(me.knows(them, madeUp)).toBe('no');
+	await me.keep(them, madeUp);
+	expect([me.knows(them, madeUp), me.knows(them, real), me.knows('user-9', madeUp)]).toEqual(['yes', 'changed', 'no']);
+	expect(pins()).toEqual([]);
+	expect(await verifyDirectLinkPayload(SENDER_USER, SENDER_DEVICE, 'x', await me.sign('x'))).toBe('unknown-device');
+	// A chat meets the real one. From then on a call believes the chat.
+	await prepareIncomingE2eeMessage(channel, message(await envelopeText()));
+	expect(pins().length).toBe(1);
+	expect([me.knows(them, real), me.knows(them, madeUp)]).toEqual(['yes', 'changed']);
+});

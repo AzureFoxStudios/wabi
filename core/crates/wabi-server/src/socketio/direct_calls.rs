@@ -58,6 +58,17 @@ fn direct_call_route_plan(data: &Value) -> Option<(&'static str, Option<&'static
     Some((primary, fallback))
 }
 
+/// What the device that rings, or the one that answers, says about itself, so
+/// that the two can lock the call from device to device. It is meant for the
+/// other app alone: nothing is read out of it here, and only its length is
+/// bounded. It always stands in the ring and in the answer. `null` says that
+/// this app gave none, and an app that hears nothing knows that the server is
+/// the one that is older.
+const LONGEST_CALL_CARD: usize = 4_096;
+fn direct_call_card(data: &Value) -> Value {
+    data.get("lock").filter(|card| card.as_str().is_some_and(|card| card.len() <= LONGEST_CALL_CARD)).cloned().unwrap_or(Value::Null)
+}
+
 /// One side of a live direct call tells the other that it left the agreed
 /// route (direct could not connect, so it moved to the relay). Without this a
 /// one-sided fallback leaves the two clients on different routes in silence.
@@ -364,7 +375,8 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             "ringId": uuid::Uuid::new_v4(),
             "userId": my_stable_id,
             "username": my_username,
-            "isVideoCall": is_video_call
+            "isVideoCall": is_video_call,
+            "lock": direct_call_card(&data)
         });
         if let Some(routes) = direct_call_route_offer(data.get("routes")) {
             call["routes"] = json!(routes);
@@ -585,7 +597,8 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
         let mut accepted = json!({
             "userId": my_stable_id,
             "username": my_username,
-            "isVideoCall": is_video_call
+            "isVideoCall": is_video_call,
+            "lock": direct_call_card(&data)
         });
         if let Some((route, fallback)) = direct_call_route_plan(&data) {
             accepted["route"] = json!(route);

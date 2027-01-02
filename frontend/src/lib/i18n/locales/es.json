@@ -1492,7 +1492,21 @@
     "some_away": "Tu conexión es débil. Te falta parte de lo que muestran los demás, para que lleguen las voces.",
     "pictures_back": "Mostrarlas otra vez",
     "all_back": "Recuperarlo todo",
-    "no_signal": "Sin señal ahora mismo"
+    "no_signal": "Sin señal ahora mismo",
+    "lock_older": "El Wabi de {name} es más antiguo. Cambia si recarga la página o instala la app más nueva.",
+    "lock_no_key_there": "El dispositivo de {name} no puede guardar una clave.",
+    "lock_no_key_here": "Este dispositivo no puede guardar una clave.",
+    "lock_waiting": "Esperando la clave de {name}…",
+    "lock_ask": "Tus llamadas con {name} estaban cifradas antes, y esta no lo estaría. Nadie oye nada todavía.",
+    "lock_talk": "Hablar igualmente",
+    "lock_missing": "La clave de {name} no llega.",
+    "lock_missing_why": "Hasta que llegue, nadie oye nada.",
+    "lock_again": "Intentar de nuevo",
+    "lock_new_device": "{name} está en un dispositivo con el que no has hablado antes.",
+    "lock_new_device_why": "Hasta que lo aceptes, nadie oye nada.",
+    "lock_accept": "Aceptar",
+    "lock_needs_you": "Falta tu respuesta",
+    "lock_wrong": "Wabi terminó la llamada: la clave del otro lado no es correcta, así que puede que no sea esa persona. Si vuelve a pasar, pregúntale por otro medio."
   },
   "recording": {
     "record": "Grabar",

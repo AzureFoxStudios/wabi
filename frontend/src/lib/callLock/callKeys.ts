@@ -99,9 +99,10 @@ export async function takeOver(session: string, from: End, me: End, mine: Crypto
 }
 
 /** A call that goes from device to device is locked by the connection itself. What ties that to the two people is who signed for its
- *  fingerprint, which stands in this text. `what`: the message it is in, so an answer cannot pass for an offer. */
-export const descriptionText = (session: string, { user, hello }: End, what: string, description: object): string =>
-	JSON.stringify(['wabi-call-sdp-v1', session, user, hello.device, hello.call, what, inOrder(JSON.parse(JSON.stringify(description)))]);
+ *  fingerprint, which stands in this text. `what`: the message it is in, so an answer cannot pass for an offer. `records`: this
+ *  device records the call. */
+export const descriptionText = (session: string, { user, hello }: End, what: string, description: object, records: boolean): string =>
+	JSON.stringify(['wabi-call-sdp-v1', session, user, hello.device, hello.call, what, records, inOrder(description)]);
 
 /** The server may write the words of an object in another order than they came. */
 function inOrder(value: unknown): unknown {

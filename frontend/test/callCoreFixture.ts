@@ -4,6 +4,7 @@
  */
 import { jest, mock } from 'bun:test';
 import { readable, writable } from 'svelte/store';
+import type { CallIdentity } from '../src/lib/callLock/callKeys';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false, version: '' }));
 mock.module('../src/lib/callSounds', () => ({ playCallActionSound: () => {} }));
@@ -228,6 +229,11 @@ export function signIn(account = ME, server = SERVER): void {
 }
 signIn();
 setAudioProcessingMode('studio');
+/** What this device signs and opens with in a call of two (callLocks.ts). Most tests are about something else: without one a call is
+ *  open, and says so. With one it is locked, and what goes out takes a moment. */
+export const keys: { device: CallIdentity | null } = { device: null };
+const e2ee = { ...await import('../src/lib/e2ee') };
+mock.module('../src/lib/e2ee', () => ({ ...e2ee, callDevice: async () => keys.device }));
 const { addMessages, init } = await import('svelte-i18n');
 addMessages('en', (await import('../src/lib/i18n/locales/en.json')).default);
 init({ fallbackLocale: 'en', initialLocale: 'en' });

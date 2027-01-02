@@ -109,6 +109,7 @@ export {
 	spatialAudioDiagnostics,
 	spatialSeatDebugState,
 	sfuMediaActive,
+	callLockViews,
 	callOfflineNotice
 } from './callingStateStores';
 
@@ -206,6 +207,7 @@ import {
 export { captureIncomingMediaScope, screenShareTargetsCurrent, rejectScreenShare } from './calling_impl_core';
 // Direct-call route handshake (callRouteHandshake.ts)
 export { handleDirectRouteChange, DIRECT_ROUTE_MISMATCH_NOTICE } from './calling_impl_core';
+export { answerLock } from './callLocks';
 export {
 	applySpatialSeat,
 	applySpatialSeatToAudio,

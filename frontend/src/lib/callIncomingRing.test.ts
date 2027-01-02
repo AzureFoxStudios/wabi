@@ -72,8 +72,8 @@ describe('a call rings here', () => {
 	});
 
 	test('an app that is opened while it rings joins in, with the whole call', async () => {
-		await connection([{ ...ann, isVideoCall: true, routes: ['wabidb', 'p2p'] }]);
-		expect(get(incomingCall)).toEqual({ userId: 'user-2', username: 'Ann', isVideoCall: true, channelId: undefined, channelName: undefined, routes: ['wabidb', 'p2p'] });
+		await connection([{ ...ann, isVideoCall: true, routes: ['wabidb', 'p2p'], lock: 'a card' }]);
+		expect(get(incomingCall)).toEqual({ userId: 'user-2', username: 'Ann', isVideoCall: true, channelId: undefined, channelName: undefined, routes: ['wabidb', 'p2p'], lock: 'a card' });
 		await pass(46);
 		expect(rings()).toBeNull();
 		await connection([{ ...ann, channelId: 'ch_trip', channelName: 'Trip' }]);

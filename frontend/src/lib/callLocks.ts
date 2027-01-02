@@ -1,0 +1,75 @@
+/**
+ * callLocks.ts: which call has which lock (callLock/callLock.ts), what the screens hear of it, and what becomes of a call that is
+ * not who it says it is. Calls of two have one. Groups and voice rooms have none yet.
+ */
+
+import { get } from 'svelte/store';
+import { tick } from 'svelte';
+import { keyOfAccount } from './authSession';
+import { callAccountId } from './callIdentity';
+import { CallLock, type WhyWrong } from './callLock/callLock';
+import { recordedHere, recordsUnderLock } from './callRecordingPresence';
+import { callSessionManager } from './callSessionManager';
+import { directCallSessionId, wabidbDmSessionKey } from './callSessionTypes';
+import { callLockViews } from './callingStateStores';
+import { callDevice } from './e2ee';
+import { stableUserPrefix } from './pictureStreams';
+
+const LOOK_MS = 500;
+const locks = new Map<string, { lock: CallLock; clock: ReturnType<typeof setInterval> }>();
+
+let forged: (peer: string, why: WhyWrong) => void = () => {};
+/** The one thing to do about a call that is not with whom it says: to end it. */
+export function whenForged(then: typeof forged): void { forged = then; }
+
+/** With whom a call of this account was locked on this device before. An open one with them asks first. */
+const LOCKED_WITH = 'wabi.calls.locked', MOST_KEPT = 300;
+function lockedWith(): string[] {
+	const key = keyOfAccount(LOCKED_WITH);
+	try {
+		const list: unknown = JSON.parse((key && localStorage.getItem(key)) || '[]');
+		return Array.isArray(list) ? list.filter((one): one is string => typeof one === 'string') : [];
+	} catch { return []; }
+}
+function rememberLocked(user: string): void {
+	const key = keyOfAccount(LOCKED_WITH), before = lockedWith();
+	if (!key || before.includes(user)) return;
+	try { localStorage.setItem(key, JSON.stringify([...before, user].slice(-MOST_KEPT))); } catch { /* then the next open call does not ask */ }
+}
+
+/** A call of two begins on this side. */
+export function beginLock(peer: string, part: 'caller' | 'called'): CallLock {
+	endLock(); // one at a time
+	const id = directCallSessionId(peer), me = stableUserPrefix(String(callAccountId())), other = stableUserPrefix(peer);
+	const lock = new CallLock(wabidbDmSessionKey(me, other), me, other, part, {
+		identity: callDevice(),
+		lockedBefore: lockedWith().includes(other),
+		show(view) {
+			callLockViews.update((views) => ({ ...views, [id]: view }));
+			if (view.state === 'locked') rememberLocked(other);
+			if (view.state === 'wrong') forged(peer, view.why as WhyWrong);
+			return tick();
+		},
+		recording(on) {
+			recordsUnderLock({ userId: other, username: callSessionManager.get(id)?.participants.find(({ userId }) => userId === peer)?.username }, on);
+		}
+	});
+	if (get(recordedHere) === id) lock.recordsNow(true);
+	locks.set(id, { lock, clock: setInterval(() => lock.tick(), LOOK_MS) });
+	return lock;
+}
+
+/** The lock of the call with this person that goes on now. None can go on without one: then it says on the screen how it is. */
+export const lockFor = (peer: string): CallLock => locks.get(directCallSessionId(peer))?.lock ?? beginLock(peer, 'called');
+
+/** The call of two is over. */
+export function endLock(): void {
+	for (const { lock, clock } of locks.values()) { clearInterval(clock); lock.end(); }
+	locks.clear();
+	if (Object.keys(get(callLockViews)).length) callLockViews.set({});
+}
+
+recordedHere.subscribe((call) => { for (const [id, { lock }] of locks) lock.recordsNow(call === id); });
+
+/** What the person says to a call that waits for them. `callId` as in callSessionManager. */
+export function answerLock(callId: string, what: 'talkAnyway' | 'tryAgain' | 'accept'): void { locks.get(callId)?.lock[what](); }

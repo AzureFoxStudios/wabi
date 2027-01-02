@@ -49,7 +49,7 @@ export const settled = async (): Promise<void> => {
 };
 
 export interface Side {
-	lock: CallLock; line: Line; wire: LockedWire; heard: Piece[]; views: LockView[]; begun: number;
+	lock: CallLock; line: Line; wire: LockedWire; heard: Piece[]; views: LockView[]; records: boolean[]; begun: number;
 	/** A piece of voice, or anything else that goes out. */
 	send(piece: Partial<Piece>): void;
 }
@@ -62,10 +62,10 @@ export class Call {
 
 	/** `who`: 0 rings, 1 is called. null as a device: it can keep no key. An app from before the lock takes no part in here. */
 	add(who: 0 | 1, identity: CallIdentity | null, { lockedBefore = false } = {}): Side {
-		const views: LockView[] = [], heard: Piece[] = [];
+		const views: LockView[] = [], heard: Piece[] = [], records: boolean[] = [];
 		const lock = new CallLock(SESSION, `user-${who + 1}`, `user-${2 - who}`, who ? 'called' : 'caller',
-			{ identity: Promise.resolve(identity), lockedBefore, show: (view) => { views.push(view); }, now: () => this.now });
-		const side: Side = { lock, heard, views, begun: 0, line: null as any, wire: null as any, send: (piece) => side.wire.emit('wabidb-media', { sessionId: SESSION, userId: `${who + 1}`, kind: 'audio', seq: 0, ...piece }) };
+			{ identity: Promise.resolve(identity), lockedBefore, show: (view) => { views.push(view); }, recording: (on) => { records.push(on); }, now: () => this.now });
+		const side: Side = { lock, heard, views, records, begun: 0, line: null as any, wire: null as any, send: (piece) => side.wire.emit('wabidb-media', { sessionId: SESSION, userId: `${who + 1}`, kind: 'audio', seq: 0, ...piece }) };
 		this.sides[who] = side;
 		this.join(who);
 		return side;

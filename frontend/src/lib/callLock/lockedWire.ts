@@ -22,7 +22,7 @@ export class LockedWire implements LockWire {
 	get id(): string | undefined { return this.under.id; }
 	get connected(): boolean { return this.under.connected; }
 	get io(): unknown { return this.under.io; }
-	timeout(ms: number): any { return this.under.timeout(ms); }
+	get timeout(): any { return this.under.timeout?.bind(this.under); }
 
 	on(event: string, listener: any): void {
 		if (event !== MEDIA) { this.under.on(event, listener); return; }
@@ -39,7 +39,7 @@ export class LockedWire implements LockWire {
 	}
 
 	emit(event: string, ...words: any[]): void {
-		if (event === MEDIA) this.send(this.lock.outgoing(words[0])); else this.under.emit(event, ...words);
+		if (event === MEDIA) this.send(words[0]); else this.under.emit(event, ...words);
 	}
 
 	/** Done when everything that was handed over until now has gone out, or never will. Locking takes a moment. */
@@ -50,12 +50,13 @@ export class LockedWire implements LockWire {
 	};
 
 	/** One after the other, in the order in which they were handed over, and only over the connection that they were meant for. */
-	private send(piece: Piece | Promise<Piece | null> | null): void {
-		if (!piece) return;
-		if (!this.queued && !(piece instanceof Promise)) { this.under.emit(MEDIA, piece); return; }
+	send(piece: Piece): void {
+		const locked = this.lock.outgoing(piece);
+		if (!locked) return;
+		if (!(locked instanceof Promise) && (!this.queued || piece.here === 'gone')) { this.under.emit(MEDIA, locked); return; }
 		const { id } = this.under;
 		this.queued++;
-		this.tail = this.tail.then(() => piece).then((ready) => {
+		this.tail = this.tail.then(() => locked).then((ready) => {
 			if (ready && this.under.id === id && this.under.connected !== false) this.under.emit(MEDIA, ready);
 		}).catch(() => undefined).finally(() => { this.queued--; });
 	}

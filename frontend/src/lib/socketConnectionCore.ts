@@ -825,7 +825,7 @@ export class SocketManager {
 			if (!controls.has(event) && typeof id === 'string' && !groupMembership.acceptsContent(id)) return;
 			listener(...args);
 		});
-		type Ring = { ringId?: string; userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown };
+		type Ring = { ringId?: string; userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown; lock?: string | null };
 		const sameCall = (one: Ring, other: Ring) => one.channelId === other.channelId && (Boolean(one.channelId) || one.userId === other.userId);
 		const startRinging = (call: Ring) => {
 			const ring = {
@@ -836,7 +836,8 @@ export class SocketManager {
 				channelId: call.channelId,
 				channelName: call.channelName,
 				// Direct calls only: the caller's route offer for the handshake.
-				routes: call.channelId ? undefined : parseDirectRoutes(call.routes) ?? undefined
+				routes: call.channelId ? undefined : parseDirectRoutes(call.routes) ?? undefined,
+				lock: call.channelId ? undefined : call.lock
 			};
 			incomingCall.set(ring);
 			// The word that the caller has given up may never get here.
@@ -1874,7 +1875,7 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to update call status:', error));
 		});
 
-		on('call-accepted', (payload: { userId?: string; username?: string; isVideoCall?: boolean; route?: unknown; fallback?: unknown }) => {
+		on('call-accepted', (payload: { userId?: string; username?: string; isVideoCall?: boolean; route?: unknown; fallback?: unknown; lock?: string | null }) => {
 			if (!payload?.userId) return;
 			const pending = get(outgoingCall);
 			const targetId = pending?.targetUserId || payload.userId;
@@ -1895,7 +1896,7 @@ export class SocketManager {
 						sock,
 						targetId,
 						payload.username || 'User',
-						pending?.channelId ? { channelId: pending.channelId } : plan ? { plan } : {}
+						pending?.channelId ? { channelId: pending.channelId } : { ...(plan && { plan }), lock: payload.lock }
 						);
 				} catch (error) {
 					// The call ended meanwhile, and perhaps another one has begun: nothing to end here.

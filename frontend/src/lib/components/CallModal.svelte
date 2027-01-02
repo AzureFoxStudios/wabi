@@ -47,6 +47,7 @@
 		speakingUsers,
 		spatialSeatDebugState,
 		toggleSpatialAudioEnabled,
+		callLockViews,
 		callOfflineNotice,
 		screenShares as allScreenShares
 	} from '$lib/calling';
@@ -107,6 +108,8 @@
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import CallParticipantGrid from './CallParticipantGrid.svelte';
 	import { followStreamBottom, streamScrollerFor } from './chat/composerGeometry';
+	import CallLockLine from './CallLockLine.svelte';
+	import { callLockWords } from '$lib/callLockWords';
 	import WeakLineNote from './WeakLineNote.svelte';
 	import CallStage from './CallStage.svelte';
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
@@ -236,6 +239,10 @@
 	$: callPeopleLabel = peopleCountLabel(callPeopleCount);
 	$: dockedRegionLabel = minimizedCallLabel(callTitle);
 	$: callStatusWords = connectionWords(shownConnectionState(stageSession, $connectionState, $isInCall)) ?? ($wabidbPictureTrouble.get(stageChannelId ?? $mediaViewSessionId ?? '')?.has('own:voice') ? $_('calls.no_signal') : null);
+	// Small, it says so in a word. The sentence and the question are in the open call (CallLockLine.svelte).
+	$: shownCallId = stageSession?.id ?? $mediaViewSessionId ?? '';
+	$: lockWords = callLockWords($callLockViews[shownCallId]);
+	$: dockedLock = lockWords && !lockWords.soonOver ? { icon: lockWords.icon, words: $_(lockWords.answer ? 'calls.lock_needs_you' : lockWords.state) } : null;
 	$: compactDock = $layoutStore.isMobile;
 	// The camera store defaults to "on" outside a call; a listen-only room has no camera to show.
 	$: cameraOn = $isInCall && !$isVideoOff;
@@ -1160,7 +1167,7 @@
 			<span class="docked-live" aria-hidden="true"></span>
 			<div class="docked-info">
 				<span class="docked-channel">{callTitle}</span>
-				<span class="docked-meta">{callPeopleLabel}{#if callStatusWords} · {callStatusWords}{/if}</span>
+				<span class="docked-meta">{#if dockedLock}<span class="docked-lock" title={dockedLock.words}><Icon name={dockedLock.icon} size={12} /><span class:sr-only={dockedLock.icon === 'lock'}>{dockedLock.words}</span></span>{/if}{callPeopleLabel}{#if callStatusWords} · {callStatusWords}{/if}</span>
 			</div>
 			{#if recordingPillText}
 				<span class="recording-pill" class:is-saving={$callRecordingState.status === 'saving'}>
@@ -1259,6 +1266,8 @@
 				</div>
 			</header>
 
+			<div class="call-lock-line"><CallLockLine callId={shownCallId} name={others[0]?.label ?? shownCall?.name ?? callTitle} onleave={handleEndCall} /></div>
+
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
 				<p class="call-recording-note" role="status" use:namesRecorders={activeScopeRecordingParticipants.map((one) => one.userId)}>{recordingPresenceCopy}</p>
 			{/if}
@@ -1284,7 +1293,7 @@
 				</div>
 			{/if}
 
-			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} straight={hasChannelStage ? [] : straightCameras} /></div>
+			<div class="call-weak-line"><WeakLineNote callId={shownCallId} straight={hasChannelStage ? [] : straightCameras} /></div>
 
 			<div class="call-stage" class:call-stage--grid={!hasChannelStage} bind:this={callStageElement}>
 				{#if hasChannelStage && stageSession}

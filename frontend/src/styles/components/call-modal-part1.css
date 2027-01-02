@@ -317,6 +317,17 @@
 	white-space: nowrap;
 }
 
+.docked-lock {
+	margin-right: 8px;
+	color: var(--w-mute);
+}
+
+.docked-lock svg {
+	margin-right: 4px;
+	color: var(--w-seal);
+	vertical-align: -2px;
+}
+
 .docked-actions {
 	flex: none;
 	display: flex;
@@ -512,7 +523,9 @@
 	align-self: center;
 }
 
-/* This person's own line has no room for pictures: why, and a button (WeakLineNote.svelte). */
+/* Whether the call is locked (CallLockLine.svelte). This person's own line has no room for pictures: why, and a button
+   (WeakLineNote.svelte). */
+.call-lock-line,
 .call-weak-line {
 	flex: none;
 	padding-inline: var(--w-gutter);
@@ -593,6 +606,7 @@
 	}
 
 	.call-recording-note,
+	.call-lock-line,
 	.call-weak-line {
 		padding-inline: 16px;
 	}

@@ -7,6 +7,8 @@
  * focus/volume/mute (the 3-call FOCUSED/BACKGROUND/SILENCED controller).
  */
 
+import { stableUserPrefix } from './pictureStreams';
+
 export type CallSessionKind = 'channel' | 'direct' | 'group';
 
 /** 'transmit' = we send audio there; 'listen' = receive-only (multi-listen). */
@@ -306,6 +308,11 @@ export interface RegisterCallSessionInput {
  */
 export function directCallSessionId(peerStableUserId: string): string {
 	return `direct:${peerStableUserId}`;
+}
+
+/** What a direct call is called on the server, the same for both of them. */
+export function wabidbDmSessionKey(peerA: string, peerB: string): string {
+	return `dm:${[peerA.trim(), peerB.trim()].map(stableUserPrefix).sort().join(':')}`;
 }
 
 /** The caller's name from the ringing call, for a direct call being answered. Undefined when unknown. */

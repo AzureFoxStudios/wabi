@@ -19,6 +19,7 @@ import decoderWasmUrl from 'opus-recorder/dist/decoderWorker.min.wasm?url';
 import { parseWabidbMediaEnvelope, type WabidbMediaEnvelope, type WabidbVideoLane } from './wabidbVideoLane';
 import { attachSessionSource, ensureCallAudioGraph, resumeCallAudioGraph } from './callAudioGraph';
 import { SPEAKING_RMS_THRESHOLD } from './callingTypes';
+import { wabidbDmSessionKey } from './callSessionTypes';
 
 // Blob URL for the decoder worker. opus-recorder's decoderWorker.min.js is an
 // Emscripten module whose FIRST line is `var Module=typeof Module!=="undefined"?Module:{}`.
@@ -201,11 +202,6 @@ export interface WabidbMediaRelayConfig {
    * address the SAME chain.
    */
   audioSessionId?: string;
-}
-
-export function wabidbDmSessionKey(peerA: string, peerB: string): string {
-  const [first, second] = [normalizeStableUserId(peerA), normalizeStableUserId(peerB)].sort();
-  return `dm:${first}:${second}`;
 }
 
 // Deterministic session key for a voice CHANNEL / group call. All participants
@@ -650,6 +646,14 @@ export class WabidbMediaRelay {
       this.startCapture(),
       this.screenStream ? this.startScreenAudioCapture(this.screenStream) : Promise.resolve()
     ]);
+  }
+
+  /** What goes out from now on is locked with another key, or in the open: every sound begins again, with how it is to be read. */
+  async beginAnew(): Promise<void> {
+    if (!this.roomReady) return; // then it has not begun yet
+    this.micCapture.stop();
+    this.screenCapture.stop();
+    await Promise.all([this.startCapture(), this.screenStream && this.startScreenAudioCapture(this.screenStream)]);
   }
 
   /**

@@ -18,6 +18,7 @@ import type {
 } from './callingTypes';
 import type { AudioProcessingMode, EffectiveCallTransport, CallTransportMode, SpatialAudioMode } from './mediaRuntime';
 import type { SpatialPosition } from './audio/spatialEngine';
+import type { LockView } from './callLock/callLock';
 
 // ============================================================================
 // Call State Stores
@@ -64,6 +65,9 @@ export const callConnectionDiagnostics = writable<CallConnectionDiagnostics>({
 
 export const activeVoiceChannel = writable<ActiveVoiceChannel | null>(null);
 export const activeGroupCall = writable<ActiveGroupCall | null>(null);
+
+/** Whether a call is locked from device to device, by its id (callLocks.ts). Calls of two say it; groups and voice rooms have no lock yet. */
+export const callLockViews = writable<Readonly<Record<string, LockView>>>({});
 
 // Identifies the current DM/group call session. Unlike the legacy single-call
 // model this can be non-null at the same time as `activeVoiceChannel` — a DM or

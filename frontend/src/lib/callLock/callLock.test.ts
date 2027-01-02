@@ -79,6 +79,34 @@ describe('a call of two over the server', () => {
 		expect(a.views.filter((view) => view.state === 'open')).toEqual([]);
 	});
 
+	test('that one of them records goes along with everything, and stands in the open nowhere', async () => {
+		const { call, a, b } = await locked();
+		a.lock.recordsNow(true);
+		await settled();
+		expect(b.records).toEqual([true]);
+		// It is in every piece: to hide it, the server has to keep them all.
+		a.lock.recordsNow(false);
+		await settled();
+		call.passes = (data) => (data.payload ? data : null);
+		a.lock.recordsNow(true);
+		await settled();
+		expect(b.records).toEqual([true, false]);
+		a.send({ seq: 2, payload: spoken('hello') });
+		a.send({ seq: 3, payload: spoken('there') });
+		await settled();
+		expect([b.records, words(b)]).toEqual([[true, false, true], ['hello', 'there']]);
+		expect(a.records).toEqual([]);
+		for (const piece of seen(a)) expect(Object.keys(piece).filter((word) => !['sessionId', 'kind', 'seq', 'payload', 'lock', 'ended'].includes(word))).toEqual([]);
+	});
+
+	test('hanging up gets through at once, before the call is over here', async () => {
+		const { a, b } = await locked();
+		a.send({ seq: 2, payload: spoken('bye') });
+		a.send({ kind: 'video', payload: '', ended: true, here: 'gone' });
+		a.lock.end();
+		expect(b.heard.filter(({ here }) => here === 'gone').length).toBe(1);
+	});
+
 	test('a piece that a dropped line was meant for does not go over the next one', async () => {
 		const { a } = await locked(), { line } = a, before = line.sent.length;
 		a.send({ seq: 9, payload: spoken('late') });
@@ -126,7 +154,7 @@ describe('a server that cheats', () => {
 		const { a, b } = await locked();
 		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'audio', seq: 0, payload: spoken('head') });
 		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'audio', seq: 20, payload: spoken('I am her') });
-		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'video', seq: 0, payload: '', ended: true, here: 'gone' });
+		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'video', seq: 0, payload: '', ended: true, room: 1, without: ['camera'] });
 		b.line.down({ sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'video', seq: 0, payload: '', ended: true, lock: { none: 1 } });
 		b.lock.met(null);
 		await settled();
@@ -268,6 +296,11 @@ describe('an older app, or a device without a key', () => {
 		await settled();
 		expect(b.lock.view).toEqual({ state: 'ask', why: 'older-app' });
 		expect([words(b), seen(b).filter(({ payload }) => payload)]).toEqual([[], []]);
+		// Nothing of it is heard, but the call knows that they are there, and when they hang up.
+		const empty = { sessionId: SESSION, userId: '1', senderSocket: 'x', kind: 'video', seq: 0, payload: '', ended: true };
+		expect(b.heard.at(-1)).toMatchObject({ payload: '', ended: true });
+		b.line.down({ ...empty, here: 'gone' });
+		expect(b.heard.at(-1)).toMatchObject({ here: 'gone' });
 		b.lock.talkAnyway();
 		await settled();
 		b.send({ seq: 2, payload: spoken('hello') });
@@ -353,6 +386,17 @@ describe('from device to device', () => {
 		expect(await b.lock.takes('call-offer', { ...others, lock, type })).toBe(true);
 		expect(await a.lock.takes('call-answer-sdp', await b.lock.signed('call-answer-sdp', answer))).toBe(true);
 		expect([state(a), state(b)]).toEqual(['locked', 'locked']);
+	});
+
+	test('it says who records as well, and a browser may write its description down in its own way', async () => {
+		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
+		a.lock.recordsNow(true);
+		const ofTheBrowser = { toJSON: () => offer }, sent = JSON.parse(JSON.stringify(await a.lock.signed('call-offer', ofTheBrowser)));
+		expect(sent).toMatchObject(offer);
+		expect(await b.lock.takes('call-offer', sent)).toBe(true);
+		expect(b.records).toEqual([true]);
+		expect(await b.lock.takes('call-offer', { ...sent, lock: { ...sent.lock, records: undefined } })).toBe(false);
+		expect(b.lock.view).toEqual({ state: 'wrong', why: 'signature' });
 	});
 
 	test('a fingerprint that somebody has changed ends the call; so does an answer that is no answer', async () => {

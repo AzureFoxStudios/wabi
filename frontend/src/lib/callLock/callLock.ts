@@ -41,6 +41,8 @@ export interface LockView { readonly state: LockState; readonly why?: WhyOpen | 
 export interface LockWire {
 	/** These words go out in the open. */
 	say(words: KeyWords): void;
+	/** This goes out like everything else of the call: under lock. */
+	send(piece: Piece): void;
 	/** This may be heard and seen. */
 	pass(piece: Piece): void;
 	/** What goes out is locked with another key from now on, or in the open: every sound and picture has to begin anew. */
@@ -54,6 +56,8 @@ export interface LockHost {
 	readonly lockedBefore: boolean;
 	/** Done when it can be seen. */
 	show(view: LockView): unknown;
+	/** They record the call, or have stopped. It came through the lock, so nobody on the way has made it up or left it out. */
+	recording?(on: boolean): void;
 	now?(): number;
 }
 
@@ -82,6 +86,8 @@ async function ownKey(number: number): Promise<OwnKey> {
 }
 
 export class CallLock {
+	private records = false;
+	private theyRecord = false;
 	private readonly start: Promise<Mine | null>;
 	private sending: Promise<OwnKey | null>;
 	private made = 0;
@@ -116,12 +122,18 @@ export class CallLock {
 		this.mayOpen = !host.lockedBefore;
 		this.start = this.begin().catch(() => null);
 		this.sending = this.start.then((mine) => mine && ownKey(this.made));
-		this.arriving = new Arriving(() => this.sender(this.theirs!.end), (kid) => this.theirs?.keys.get(kid), (piece) => this.wire?.pass(piece), () => this.now());
-		void this.start.then((mine) => mine || this.opens('no-key-here'));
+		this.arriving = new Arriving(() => this.sender(this.theirs!.end), (kid) => this.theirs?.keys.get(kid), (piece) => this.wire?.pass(piece),
+			(on) => this.theySay(on), () => this.now());
+		void this.start.then((mine) => { if (!mine) void this.opens('no-key-here'); });
 	}
 
 	private now(): number { return this.host.now?.() ?? performance.now(); }
 	private sender({ user, hello }: End) { return { session: this.session, user, device: hello.device }; }
+	private theySay(records: boolean): void {
+		if (records === this.theyRecord || this.over) return;
+		this.theyRecord = records;
+		this.host.recording?.(records);
+	}
 
 	private async begin(): Promise<Mine | null> {
 		const identity = await this.host.identity;
@@ -164,6 +176,13 @@ export class CallLock {
 		void this.changed();
 	}
 
+	/** This device records the call, or has stopped. It stands in everything that goes out from now on, and is said at once. */
+	recordsNow(on: boolean): void {
+		if (on === this.records) return;
+		this.records = on;
+		this.wire?.send({ sessionId: this.session, kind: 'video', seq: 0, payload: '', ended: true, here: 'yes' });
+	}
+
 	/** Their new device counts from now on. */
 	accept(): void {
 		if (!this.theirs || this.theirs.accepted) return;
@@ -174,6 +193,7 @@ export class CallLock {
 	}
 
 	end(): void {
+		this.theySay(false); // where a page breaks off, nobody says that it has stopped
 		this.over = true;
 		this.wire = null;
 		this.settle();
@@ -191,13 +211,13 @@ export class CallLock {
 	}
 
 	/** What the other one said. null: the server asked for it, and that app knows nothing of it. undefined: the server is older, so
-	 *  nobody knows. */
-	met(card: string | null | undefined): void {
+	 *  nobody knows. Done when it has been looked at. */
+	async met(card: string | null | undefined): Promise<void> {
 		if (card === undefined) return;
-		if (card === null) { void this.opens('older-app'); return; }
+		if (card === null) return this.opens('older-app');
 		let words: unknown;
 		try { words = JSON.parse(card); } catch { return; }
-		void this.heed(readWords(words));
+		await this.heed(readWords(words));
 	}
 
 	// ---------------------------------------------------------------------------
@@ -220,16 +240,17 @@ export class CallLock {
 		void this.tell();
 	}
 
-	/** What may go out of this: the piece under lock, as it is, or nothing. */
+	/** What may go out of this: the piece under lock, as it is, or nothing. That this side hangs up goes out as it is: the server
+	 *  hears that anyway, and locking would take until after the call. */
 	outgoing(piece: Piece): Piece | Promise<Piece | null> | null {
-		if (this.openly) return piece;
+		if (this.openly || piece.here === 'gone') return piece;
 		return this.wrong || this.why ? null : this.sealed(piece);
 	}
 
 	private async sealed(piece: Piece): Promise<Piece | null> {
 		try {
 			const sending = await this.sending, mine = await this.start;
-			return sending && mine && await sealPiece(piece, this.sender(mine.end), sending);
+			return sending && mine && await sealPiece(piece, this.sender(mine.end), sending, this.records);
 		} catch { return null; }
 	}
 
@@ -238,8 +259,7 @@ export class CallLock {
 		if (this.over || this.wrong || stableUserPrefix(String(piece.userId)) !== this.other) return;
 		if (piece.lock && typeof piece.lock === 'object') {
 			void this.heed(readWords(piece.lock), true);
-			// Whoever says this is there, although nothing else of them can be read yet.
-			this.wire?.pass({ ...piece, lock: undefined, kind: 'video', seq: 0, payload: '', ended: true, here: 'yes' });
+			this.theyAreHere(piece, 'yes');
 			return;
 		}
 		if (piece.lock) {
@@ -247,12 +267,18 @@ export class CallLock {
 			this.arriving.came(piece);
 			return;
 		}
-		if (this.openly) { this.wire?.pass(piece); return; }
+		if (this.openly || piece.here === 'gone') { this.wire?.pass(piece); return; }
 		// It can lock: then this does not come from there.
 		if (this.theirs || this.since !== null) return;
 		// The server keeps how a sound began for whoever comes later, so it may be from before.
-		if (isBeginning(piece)) this.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece);
-		else void this.opens('older-app');
+		if (isBeginning(piece)) { this.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece); return; }
+		this.theyAreHere(piece, piece.here);
+		void this.opens('older-app');
+	}
+
+	/** Nothing of this can be read, or may be. But they are in the call, so it goes on; or they say that they hang up. */
+	private theyAreHere({ sessionId, userId, senderSocket }: Piece, here: unknown): void {
+		this.wire?.pass({ sessionId, userId, senderSocket, kind: 'video', seq: 0, payload: '', ended: true, here });
 	}
 
 	/** Every half a second. */
@@ -357,14 +383,16 @@ export class CallLock {
 
 	/** A description of this end of the connection, signed. An older app passes over the signature. `what`: the message it goes in. */
 	async signed<Description extends object>(what: string, description: Description): Promise<Description> {
-		const mine = await this.start;
-		if (!mine) return { ...description, lock: { none: 1 } };
-		return { ...description, lock: { hello: mine.end.hello, sig: await mine.identity.sign(descriptionText(this.session, mine.end, what, description)) } };
+		const mine = await this.start, { records } = this, plain: Description = JSON.parse(JSON.stringify(description)); // as the other end gets it
+		if (!mine) return { ...plain, lock: { none: 1 } };
+		const sig = await mine.identity.sign(descriptionText(this.session, mine.end, what, plain, records));
+		return { ...plain, lock: { hello: mine.end.hello, ...(records && { records: 1 }), sig } };
 	}
 
 	/** Whether this description of the other end may be used: it is theirs, or the call is open and may be. Waits while the person is asked. */
 	async takes(what: string, description: object): Promise<boolean> {
-		const { lock, ...plain } = description as { lock?: unknown }, words = readWords(lock), sig = (lock as { sig?: unknown } | null | undefined)?.sig;
+		const { lock, ...plain } = description as { lock?: unknown }, words = readWords(lock);
+		const { sig, records } = (lock ?? {}) as { sig?: unknown; records?: unknown };
 		const mine = await this.start;
 		if (mine && words.hello) await this.heed({ hello: words.hello });
 		else await this.work;
@@ -375,13 +403,14 @@ export class CallLock {
 		}
 		// Another device of theirs, or somebody who puts himself in between.
 		if (words.hello && words.hello.call !== theirs.end.hello.call) return false;
-		const text = descriptionText(this.session, theirs.end, what, plain);
+		const text = descriptionText(this.session, theirs.end, what, plain, Boolean(records));
 		if (!mine || typeof sig !== 'string' || !await mine.identity.verify(theirs.end.hello.sign, text, sig)) {
 			this.breaks('signature');
 			return false;
 		}
 		if (!await this.mayTalk()) return false;
 		theirs.signed = true;
+		this.theySay(Boolean(records));
 		await this.keep(mine, theirs);
 		await this.changed();
 		return true;

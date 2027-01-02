@@ -369,12 +369,12 @@ async fn arrives(s: &Server, person: u64) -> (Socket, Value) {
 async fn a_device_that_connects_hears_which_direct_call_still_rings() {
     let s = apart().await;
     let (mut ben, phone, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
-    let ring = json!({"targetUserId": user(s.anna), "requestId": "c", "isVideoCall": true, "routes": ["wabidb", "p2p"]});
+    let ring = json!({"targetUserId": user(s.anna), "requestId": "c", "isVideoCall": true, "routes": ["wabidb", "p2p"], "lock": "a card"});
     let (take, cancel) = (json!({"callerId": user(s.ben)}), json!({"targetUserId": user(s.anna)}));
 
     ben.emit("call-initiate", ring.clone()).await;
     let said = computer.first(&["call-incoming"]).await.1;
-    assert_eq!(said, json!({"ringId": said["ringId"], "userId": user(s.ben), "username": "ben", "isVideoCall": true, "routes": ["wabidb", "p2p"]}));
+    assert_eq!(said, json!({"ringId": said["ringId"], "userId": user(s.ben), "username": "ben", "isVideoCall": true, "routes": ["wabidb", "p2p"], "lock": "a card"}));
     // The new connection of the phone is there before the old one is gone.
     let (mut phone_again, ringing) = arrives(&s, s.anna).await;
     assert_eq!(ringing, json!([said]));
@@ -410,6 +410,35 @@ async fn a_device_that_connects_hears_which_direct_call_still_rings() {
     ben.close().await;
     computer.first(&["call-ended"]).await;
     assert_eq!(arrives(&s, s.anna).await.1, json!([]), "the caller is gone");
+}
+
+/// What a device says about itself when it rings, and when it answers, is for the other app alone: it goes through word for word.
+#[tokio::test]
+async fn what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is() {
+    let s = apart().await;
+    let (mut ben, mut anna) = (s.socket(s.ben).await, s.socket(s.anna).await);
+    let (card, longest) = ("{\"b\": 1,  \"a\": \"\u{e4}\"}", "x".repeat(4_096));
+    for (said, heard) in [
+        (json!(card), json!(card)),
+        (json!(longest), json!(longest)),
+        // No card, or nothing that could be one: the other app hears that there is none.
+        (Value::Null, Value::Null),
+        (json!({"hello": {}}), Value::Null),
+        (json!(format!("{longest}x")), Value::Null),
+    ] {
+        let mut ring = json!({"targetUserId": user(s.anna), "requestId": "c"});
+        let mut take = json!({"callerId": user(s.ben)});
+        if !said.is_null() {
+            ring["lock"] = said.clone();
+            take["lock"] = said;
+        }
+        ben.emit("call-initiate", ring).await;
+        assert_eq!(anna.first(&["call-incoming"]).await.1.get("lock"), Some(&heard));
+        anna.emit("call-answer", take).await;
+        assert_eq!(ben.first(&["call-accepted"]).await.1.get("lock"), Some(&heard));
+        ben.emit("call-end", json!({"participants": [user(s.anna)]})).await;
+        anna.first(&["call-ended"]).await;
+    }
 }
 
 /// The same for the call of a group.

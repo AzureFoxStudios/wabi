@@ -226,7 +226,7 @@ export class WabidbVideoLane {
     this.viewSessionId = cfg.viewSessionId ?? cfg.sessionId;
     this.userId = cfg.userId;
     this.socket = cfg.socket;
-    this.line = lineOf(cfg.socket);
+    this.line = lineOf(cfg.socket.under ?? cfg.socket); // a locked call stands before the connection (lockedWire.ts)
     this.viewer = new PictureViewer();
     this.voices = cfg.voices ?? voiceRoom;
   }
@@ -256,6 +256,9 @@ export class WabidbVideoLane {
       for (const sender of this.senders.values()) sender.askedForFull(NEWCOMER_MS - 500);
     }, NEWCOMER_MS);
   }
+
+  /** What goes out from now on is locked with another key, or in the open: nobody can build on what was before. */
+  beginAnew(): void { for (const sender of this.senders.values()) sender.askedForFull(); }
 
   /** In the middle of a call this lane took the place of one that could not say any more that it ends. Without this the others would keep the last picture of whatever did not come along. */
   sayWhatIsOff(): void {
@@ -403,7 +406,7 @@ export class WabidbVideoLane {
       this.pictureAt = now;
       if (this.shared) this.arrival.forget(); else this.arrival.went(piece.at);
       this.socket.emit('wabidb-media', piece);
-      this.line.took(bytes);
+      this.line.took(bytes, this.socket.gone);
       this.purse -= bytes;
       this.countersOf(sender.source).envelopesSent++;
       waiting = waiting.filter(one => one.waiting.length);
@@ -414,7 +417,7 @@ export class WabidbVideoLane {
   soundWent(payload: string): void {
     this.hasSound = true;
     this.pictureAt = performance.now();
-    this.line.took(payload.length + VOICE_WORDS);
+    this.line.took(payload.length + VOICE_WORDS, this.socket.gone);
   }
 
   /** It goes on as long as there is room for a picture beside it. */
