@@ -69,7 +69,8 @@ void fragment() {
 }`), { middle: GREEN }],
 	['whole numbers that are worked out, named, or written another way', 'w2.gdshader', canvasItem(`#define ROWS 4
 #define HALF_ROWS (ROWS / 2)
-#define ZERO 0
+#define ZERO NOTHING
+#define NOTHING 0
 struct Edge { float max; float clamp; };
 float pick(int n) { return 0.0; }
 float pick(float x) { return 9.0; }
