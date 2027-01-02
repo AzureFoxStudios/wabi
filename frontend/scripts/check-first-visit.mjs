@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
-import { DOOR_SECTIONS, lightPart, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections.ts';
+import { DOOR_SECTIONS, FIRST_SECTIONS, lightPart, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections.ts';
 import { textKeys } from './text-keys.mjs';
 
 const LIMITS = {
@@ -149,11 +149,17 @@ for (const [code, files] of Object.entries(visit.languages)) {
 	const missing = (files, except = () => false) => files.flatMap((file) => chunks.get(file)?.modules ?? []).filter((id) => /\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id) && !/\/src\/lib\/i18n\//.test(id)).flatMap((id) => textKeys(readFileSync(id, 'utf8'), catalog).filter((key) => !has(key) && !except(key)).map((key) => `${key} (${id.replace(/.*\/frontend\//, '')})`));
 	for (const lack of missing([...app])) problems.push(`The app opens without a text that it says: ${lack}`);
 	const needs = new Map();
-	const waits = (file) => { if (!needs.has(file)) needs.set(file, missing([...withImports([file])].filter((one) => !app.has(one) && !door.has(one)), ofOnePage).length > 0); return needs.get(file); };
+	const opensSetUp = holding(/\/src\/lib\/firstSteps\/FirstSteps\.svelte$/);
+	const comesAlong = (file) => (key) => ofOnePage(key) || (opensSetUp.includes(file) && FIRST_SECTIONS.includes(key.split('.')[0]));
+	const waitsFor = (file) => { if (!needs.has(file)) needs.set(file, missing([...withImports([file])].filter((one) => !app.has(one) && !door.has(one)), comesAlong(file))); return needs.get(file); };
+	const waits = (file) => waitsFor(file).length > 0;
+	// Somebody sets up a new server on one bar: these words were a quarter of a minute of looking at nothing.
+	for (const word of setUp.flatMap(waitsFor)) problems.push(`The set-up of a new server waits for the words of every other screen, because of ${word}.`);
 	if (visit.room.map(plain).some(waits)) problems.push('The small room after an invitation waits for the words of every other screen.');
 	let gated = 0;
 	for (const file of chunks.keys()) for (const [, before, path] of readFileSync(`${root}build/${file}`, 'utf8').matchAll(/(.{0,20})\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
 		const target = [...chunks.keys()].find((one) => one.split('/').at(-1) === path.split('/').at(-1));
+		if (target && opensSetUp.includes(target) && before.endsWith('__wabiWithWords(')) problems.push('The set-up of a new server waits for words that it brings itself (`appMessages` in scripts/first-visit-build.ts).');
 		if (!target || /\/nodes\//.test(target) || !waits(target)) continue;
 		gated++;
 		if (!before.endsWith('__wabiWithWords(')) problems.push(`${file} opens ${path} without waiting for its words.`);
