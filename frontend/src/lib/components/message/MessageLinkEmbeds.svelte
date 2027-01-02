@@ -29,8 +29,7 @@
 
 	$: embedContext = {
 		keepOnDevice: contentOnDevice,
-		spotifyControlsEnabled: Boolean(displayEnhancementSettingsStore?.spotifyControlsEnabled),
-		youtubeQueueChannel: false
+		spotifyControlsEnabled: Boolean(displayEnhancementSettingsStore?.spotifyControlsEnabled)
 	} satisfies LinkEmbedContext;
 	$: plans = planLinkEmbeds(messageText, embedContext);
 	// One note per message, not per link; the links themselves are already in the message text.

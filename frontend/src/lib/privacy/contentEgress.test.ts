@@ -206,7 +206,7 @@ describe('the locality rule for media', () => {
 });
 
 describe('link plans', () => {
-	const context = (keepOnDevice: boolean) => ({ keepOnDevice, spotifyControlsEnabled: true, youtubeQueueChannel: false });
+	const context = (keepOnDevice: boolean) => ({ keepOnDevice, spotifyControlsEnabled: true });
 
 	test('kept content never plans a server preview', () => {
 		const text = 'see https://example.org/a and https://www.youtube.com/watch?v=abc';

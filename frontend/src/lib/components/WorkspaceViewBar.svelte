@@ -127,7 +127,7 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { hydrateWorkspaceAddons, workspaceAddonEnabled } from '$lib/workspaces/addonState';
-	import { watchTogetherKnown } from '$lib/watchPresence';
+	import { watchKind, watchTogetherKnown } from '$lib/watchPresence';
 	import { businessSyncAvailable } from '$lib/business/sync';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
 	import { activeTransfers, incomingFileOffers, isOpen, showFullList, transferHistory } from '$lib/fileTransfers';
@@ -248,7 +248,7 @@
 	});
 
 	const addons = $derived($workspaceAddonEnabled);
-	const watchHere = $derived($watchTogetherKnown && (channelKind === 'text' || channelKind === 'voice'));
+	const watchHere = $derived($watchTogetherKnown === true && watchKind(channelKind));
 	const barIds = $derived(folioBarIds(choices, addons).filter((id) => id !== 'watch' || watchHere));
 	const barViews = $derived(FOLIO_VIEWS.filter((view) => barIds.includes(view.id)));
 	const barGroups = $derived(
@@ -388,7 +388,7 @@
 	}
 
 	// ---------------------------------------------------------------- right-click menu
-	const COMPANION: Partial<Record<WorkspaceViewKey, WorkspacePanelId>> = { notes: 'notes', notifications: 'activity' };
+	const COMPANION: Partial<Record<WorkspaceViewKey, WorkspacePanelId>> = { notes: 'notes', notifications: 'activity', watch: 'watch' };
 	function companionOf(id: WorkspaceViewKey): WorkspacePanelId | null {
 		if (id === 'messages' && (channelKind === 'wiki' || channelKind === 'forum')) return channelKind;
 		return COMPANION[id] ?? null;

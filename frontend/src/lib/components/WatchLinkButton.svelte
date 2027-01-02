@@ -1,34 +1,23 @@
+<!-- At a YouTube link in the chat: watch it with everybody here. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { currentWatchNotice, watchOfferedFor, watchTogetherKnown } from '$lib/watchPresence';
+	import { channels } from '$lib/channelStore';
+	import { watchKind, watchNotices, watchTogetherKnown } from '$lib/watchPresence';
 	import { youtubeIdFrom } from '$lib/watchId';
-	import { channels } from '$lib/socket';
+	import Icon from './ui/Icon.svelte';
 
 	let { url, channelId }: { url: string; channelId: string } = $props();
+
 	const videoId = $derived(youtubeIdFrom(url));
-	const channel = $derived($channels.find((entry) => entry.id === channelId));
-	const offered = $derived($watchTogetherKnown && watchOfferedFor(channel?.type) && Boolean(videoId));
-	const playing = $derived(Boolean($currentWatchNotice?.running));
-	let busy = $state(false);
+	const offered = $derived($watchTogetherKnown === true && videoId !== null && watchKind($channels.find((one) => one.id === channelId)?.type));
+	const runs = $derived(Boolean($watchNotices[channelId]?.running));
 
 	async function go(): Promise<void> {
-		if (!videoId || busy) return;
-		busy = true;
-		try {
-			const watch = await import('$lib/watchTogether');
-			const view = await import('$lib/watchView');
-			const nav = await import('$lib/workspaceNavigationState');
-			await watch.watchTogetherFromLink(channelId, url);
-			view.watchViewOpen.set(true);
-			nav.selectWorkspaceView('watch');
-		} finally {
-			busy = false;
-		}
+		const watch = await import('$lib/watchTogether');
+		if (videoId) void watch.openWatch(channelId, videoId);
 	}
 </script>
 
 {#if offered}
-	<button type="button" class="w-btn w-btn--sm w-btn--quiet watch-link-btn" disabled={busy} onclick={() => void go()}>
-		{playing ? $_('watch.add_to_queue') : $_('watch.watch_together')}
-	</button>
+	<button type="button" class="w-btn w-btn--sm w-btn--quiet watch-link" onclick={() => void go()}><Icon name="watch" />{runs ? $_('watch.add_to_queue') : $_('watch.watch_together')}</button>
 {/if}

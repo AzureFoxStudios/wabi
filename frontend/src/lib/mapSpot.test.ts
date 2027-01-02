@@ -50,7 +50,7 @@ test('what is no spot on earth opens nothing', () => {
 });
 
 test('no server is asked what a spot looks like', () => {
-	const context = { keepOnDevice: false, spotifyControlsEnabled: false, youtubeQueueChannel: false };
+	const context = { keepOnDevice: false, spotifyControlsEnabled: false };
 	expect(planLinkEmbeds(spotMessage('Som Tam Nua', spotLink(shop, SERVER)), context)).toEqual([]);
 	expect(planLinkEmbeds('https://example.org/a', context)).toHaveLength(1);
 });

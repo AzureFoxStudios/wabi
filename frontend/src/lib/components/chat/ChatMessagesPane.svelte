@@ -10,7 +10,7 @@
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
 	import MessageList from '../MessageList.svelte';
-	import { currentWatchNotice } from '$lib/watchPresence';
+	import { watchNotices } from '$lib/watchPresence';
 	import PinnedMessages from '../PinnedMessages.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
@@ -22,7 +22,8 @@
 	import AiSeenLine from './AiSeenLine.svelte';
 
 	let WatchNoticeLineCmp: typeof import('../WatchNoticeLine.svelte').default | null = null;
-	$: if ($currentWatchNotice?.running && !WatchNoticeLineCmp) void import('../WatchNoticeLine.svelte').then((m) => (WatchNoticeLineCmp = m.default));
+	$: watchRuns = Boolean($watchNotices[currentChannel]?.running);
+	$: if (watchRuns && !WatchNoticeLineCmp) void import('../WatchNoticeLine.svelte').then((m) => (WatchNoticeLineCmp = m.default));
 
 	type PaneTransition = (node: Element, params: ChannelPaneAnimation) => unknown;
 
@@ -178,8 +179,8 @@
 		{#if !searchInput}
 			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
 		{/if}
-		{#if WatchNoticeLineCmp && $currentWatchNotice?.running}
-			<svelte:component this={WatchNoticeLineCmp} />
+		{#if WatchNoticeLineCmp && watchRuns}
+			<svelte:component this={WatchNoticeLineCmp} channelId={currentChannel} />
 		{/if}
 		{#if roomEmpty && noSignal}
 			<div class="stream-start stream-start--empty">

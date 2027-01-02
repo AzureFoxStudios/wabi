@@ -8,6 +8,7 @@ import { channels, currentChannel } from '$lib/channelStore';
 import { channelUnreadCounts } from '$lib/socket';
 import { selectedDmChannelId } from '$lib/layoutStoreStates';
 import { openNotesSurface } from '$lib/notesWorkspace';
+import { watchingChannel } from '$lib/watchPresence';
 import {
 	panelChannelChoice,
 	panelChannelPicking,
@@ -42,9 +43,10 @@ export const stageChannelFor = derived(
 		}
 );
 
-export const canOpenInStage = derived(stageChannelFor, ($stageChannelFor) =>
+export const canOpenInStage = derived([stageChannelFor, watchingChannel], ([$stageChannelFor, $watchingChannel]) =>
 	(panel: WorkspacePanelManifest): boolean => {
 		if (!panel.opensInStage) return false;
+		if (panel.component === 'watch') return Boolean($watchingChannel);
 		if (panel.component === 'wiki' || panel.component === 'forum') return Boolean($stageChannelFor(panel));
 		return true;
 	}
@@ -67,6 +69,10 @@ export function sendPanelToStage(panel: WorkspacePanelManifest): boolean {
 		const channelId = get(selectedDmChannelId);
 		const detail = channelId ? { view: 'dm', channelId, preserveRightPanel: true } : { view: 'dm', preserveRightPanel: true };
 		window.dispatchEvent(new CustomEvent('wabi:navigate', { detail }));
+		return true;
+	}
+	if (panel.component === 'watch') {
+		void import('$lib/watchTogether').then((watch) => watch.onStage());
 		return true;
 	}
 	const channelId = get(stageChannelFor)(panel);

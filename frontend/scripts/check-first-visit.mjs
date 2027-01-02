@@ -103,7 +103,7 @@ const calls = holding(/\/src\/lib\/calling_impl_core\.ts$/);
 if (!calls.length || calls.some((file) => door.has(file))) problems.push('The sign-in page loads what carries a call (src/lib/calling_impl_core.ts), or that file is gone. What the first page needs too, like src/lib/socket.ts, imports it where it is used.');
 for (const [what, module] of [
 	['the Watch view', /\/src\/lib\/components\/WatchView\.svelte$/],
-	['the Watch player clock', /\/src\/lib\/watchClock\.ts$/],
+	['the Watch player', /\/src\/lib\/watchPlayer\.ts$/],
 	['the Watch room', /\/src\/lib\/watchTogether\.ts$/]
 ]) {
 	const files = holding(module);

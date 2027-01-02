@@ -27,7 +27,7 @@ const WAYS: { way: string; find: RegExp }[] = [
 ];
 const EXPLAINED: Record<string, string> = {
 	'src/app.html: a script element': "Asks early for this build's own files (scripts/build.mjs writes their names into the page). Never an address of another host.",
-	'src/lib/components/WatchView.svelte: a script element': "YouTube's own remote control for its player, only after somebody presses Join. Still a program of another host.",
+	'src/lib/watchPlayer.ts: a script element': "YouTube's own remote control for its player, only after somebody presses Join. Still a program of another host.",
 	'src/lib/wabidbMediaRelay.ts: a worker or worklet by address': 'The sound decoder of this build, put together as a blob: address.',
 	'src/lib/myAi.ts: WebAssembly by address': "The line a member pastes into a terminal to connect their computer. The page only shows it. The file is this server's own (static/computer/).",
 	'src/lib/loadLater.ts: import of something worked out': 'The address this build gave one of its own scripts (KaTeX, the colors of code), with a number behind it, because a browser does not ask twice for a script it lost.',

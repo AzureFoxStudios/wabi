@@ -232,6 +232,8 @@ export interface JumpIndexInput {
 	currentChannelName?: string | null;
 	/** Whiteboard needs a channel. */
 	canOpenWhiteboard?: boolean;
+	/** Not on an older server, and not in a private chat. */
+	canWatch?: boolean;
 	/** Channels with unread messages (Mark all read's subtitle). */
 	unreadChannels?: number;
 	/** For "edited 09:42"; defaults to Date.now(). */
@@ -260,7 +262,7 @@ const WORKSPACES: readonly WorkspaceDef[] = [
 	{ key: 'files', title: 'Files', subtitle: 'This channel · files and transfers', icon: 'folder', keywords: ['uploads', 'attachments', 'transfers'], rank: 0 },
 	{ key: 'whiteboard', title: 'Whiteboard', subtitle: 'This channel · a shared canvas', icon: 'whiteboard', keywords: ['canvas', 'draw', 'sketch'], rank: 0 },
 	{ key: 'voice', title: 'Calls', subtitle: 'Community · voice rooms and calls', icon: 'voice', keywords: ['voice', 'call', 'audio', 'video', 'rooms'], rank: 4 },
-	{ key: 'watch', title: 'Watch', subtitle: 'Community · one video together', icon: 'video', keywords: ['youtube', 'watch', 'video', 'together'], rank: 4 },
+	{ key: 'watch', title: 'Watch', subtitle: 'This channel · one video together', icon: 'watch', keywords: ['youtube', 'watch', 'video', 'together'], rank: 4 },
 	{ key: 'notifications', title: 'Activity', subtitle: 'Community · mentions, follows and requests', icon: 'bell', keywords: ['notifications', 'mentions', 'inbox', 'alerts'], rank: 4 },
 	{ key: 'lore', title: 'Project', subtitle: 'Community · shared plan, wiki and files', icon: 'layers', keywords: ['lore', 'plan', 'repository'], rank: 0 },
 	{ key: 'dms', title: 'DMs', subtitle: 'Direct messages and friends', icon: 'dm', keywords: ['direct', 'messages', 'friends', 'conversations'], rank: 3 },
@@ -356,6 +358,7 @@ export function buildJumpIndex(input: JumpIndexInput = {}): JumpItem[] {
 	// Workspaces.
 	for (const def of WORKSPACES) {
 		if (def.key === 'whiteboard' && input.canOpenWhiteboard === false) continue;
+		if (def.key === 'watch' && !input.canWatch) continue;
 		const current = def.key !== 'dms' && input.activeView === def.key;
 		const addon = def.office ? office(def.office) : 'on';
 		if (addon === 'unavailable') continue;

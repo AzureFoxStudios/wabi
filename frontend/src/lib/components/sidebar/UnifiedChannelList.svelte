@@ -513,7 +513,7 @@
 						<span class="row-mark" title={$_('ucl.whiteboard_live')} aria-hidden="true"><Icon name="whiteboard" size={14} /></span>
 					{/if}
 					{#if watchLive}
-						<span class="row-mark" title={$_('watch.live')} aria-hidden="true"><Icon name="video" size={14} /></span>
+						<span class="row-mark" title={$_('watch.live')} aria-hidden="true"><Icon name="watch" size={14} /></span>
 					{/if}
 					{#if isVoice && row && row.recordingCount > 0}
 						<span class="row-tag row-tag--rec" title={$_('ucl.recording_count', { values: { n: row.recordingCount } })}><span class="w-dot w-dot--danger" aria-hidden="true"></span>{$_('ucl.rec')}</span>

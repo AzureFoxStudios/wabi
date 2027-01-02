@@ -1,56 +1,47 @@
 /**
- * First-load Watch: whether the server knows it, and which channels are running
- * something. The view, player, queue and most words load later.
+ * Watch together at the first load: whether this server knows it, which channels are watching
+ * something, and where this device watches. The room, the player and the view load later.
  */
 import { derived, get, writable } from 'svelte/store';
-import { getSocket } from '$lib/socketConnection';
-import { currentChannel } from '$lib/channelStore';
+import { channels, currentChannel } from '$lib/channelStore';
 
 export type WatchNotice = {
 	channelId: string;
-	title: string;
-	videoId?: string | null;
-	startedBy: string;
-	startedById?: string | null;
-	viewerCount: number;
-	playing: boolean;
 	running: boolean;
+	/** Empty until somebody's browser knew it. */
+	title: string;
+	name: string;
+	userId: string | null;
+	viewerCount: number;
 };
 
-export const watchTogetherKnown = writable(false);
+/** Null until the server has said it. An older one never heard of it, and then nothing of it shows. */
+export const watchTogetherKnown = writable<boolean | null>(null);
 export const watchNotices = writable<Record<string, WatchNotice>>({});
-export const currentWatchNotice = derived([watchNotices, currentChannel], ([notices, channel]) =>
-	channel ? notices[channel] ?? null : null
+/** The channel whose video plays on this device. It stays the same while somebody reads elsewhere. */
+export const watchingChannel = writable<string | null>(null);
+
+/** Where the player is: in the middle, or in the panel beside the chat. Never in both. */
+export type WatchPlace = 'stage' | 'panel';
+export const watchPlace = writable<WatchPlace | null>(null);
+
+/** Text and voice channels. A private chat never: the server would learn what people watch there. */
+export const watchKind = (channelType: string | null | undefined): boolean => channelType === 'text' || channelType === 'voice';
+
+/** Whether Watch has a place in the channel that is open. */
+export const watchOffered = derived([watchTogetherKnown, channels, currentChannel], ([$known, $channels, $channel]) =>
+	$known === true && watchKind($channels.find((one) => one.id === $channel)?.type)
 );
 
-let listening: object | null = null;
-
 export function noteWatchInit(payload: { watchTogether?: unknown; watchNotices?: unknown }): void {
-	watchTogetherKnown.set(payload?.watchTogether === true);
-	if (payload?.watchNotices && typeof payload.watchNotices === 'object') {
-		watchNotices.set(payload.watchNotices as Record<string, WatchNotice>);
-	} else if (payload?.watchTogether !== true) {
-		watchNotices.set({});
-	}
-	void import('./watchTogether').then((watch) => watch.afterWatchInit());
+	const known = payload.watchTogether === true;
+	watchTogetherKnown.set(known);
+	watchNotices.set(known && payload.watchNotices && typeof payload.watchNotices === 'object' ? (payload.watchNotices as Record<string, WatchNotice>) : {});
+	// The line was gone: the server has forgotten this connection, so it asks to be let in again.
+	if (get(watchingChannel)) void import('./watchTogether').then((watch) => watch.comeBack(known));
 }
 
-export function watchOfferedFor(channelType: string | null | undefined): boolean {
-	if (!get(watchTogetherKnown)) return false;
-	return channelType === 'text' || channelType === 'voice';
-}
-
-export function listenWatchNotices(): void {
-	const socket = getSocket();
-	if (!socket || listening === socket) return;
-	listening = socket;
-	socket.on('watch-notice', (notice: WatchNotice) => {
-		if (!notice?.channelId) return;
-		watchNotices.update((all) => {
-			const next = { ...all };
-			if (notice.running) next[notice.channelId] = notice;
-			else delete next[notice.channelId];
-			return next;
-		});
-	});
+export function noteWatchNotice(notice: WatchNotice): void {
+	if (!notice?.channelId) return;
+	watchNotices.update(({ [notice.channelId]: _old, ...rest }) => (notice.running ? { ...rest, [notice.channelId]: notice } : rest));
 }

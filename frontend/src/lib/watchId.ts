@@ -1,24 +1,21 @@
-/** A YouTube video id from a pasted link or the id itself. */
+const ID = /^[\w-]{11}$/;
+
+/** The id of a YouTube video, from a pasted link or the id itself. Nothing else of a link goes on. */
 export function youtubeIdFrom(input: string): string | null {
 	const raw = input.trim();
-	if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+	if (ID.test(raw)) return raw;
+	let link: URL;
 	try {
-		const parsed = new URL(raw);
-		const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-		if (host === 'youtu.be') {
-			const id = parsed.pathname.replace(/^\//, '').split('/')[0] ?? '';
-			return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-		}
-		if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com')) {
-			const v = parsed.searchParams.get('v') ?? '';
-			if (/^[A-Za-z0-9_-]{11}$/.test(v)) return v;
-			const parts = parsed.pathname.split('/').filter(Boolean);
-			const at = parts.findIndex((part) => part === 'embed' || part === 'shorts' || part === 'live');
-			const id = at >= 0 ? parts[at + 1] ?? '' : '';
-			return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-		}
+		link = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
 	} catch {
 		return null;
 	}
-	return null;
+	const host = link.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+	const parts = link.pathname.split('/').filter(Boolean);
+	let id = '';
+	if (host === 'youtu.be') id = parts[0] ?? '';
+	else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+		id = ['embed', 'shorts', 'live', 'v'].includes(parts[0]) ? (parts[1] ?? '') : (link.searchParams.get('v') ?? '');
+	}
+	return ID.test(id) ? id : null;
 }

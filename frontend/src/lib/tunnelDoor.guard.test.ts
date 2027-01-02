@@ -43,7 +43,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/components/LinkPreview.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/ModelViewportTab.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/SpotifyControlsEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
-	{ where: 'lib/components/WatchView.svelte: frame', why: "YouTube's player script, loaded only after Join. The desktop app lets in no frame of another site." },
+	{ where: 'lib/watchPlayer.ts: frame', why: "YouTube's own script, after somebody joined. The desktop app lets in no program of another site, and there this is never called." },
 	{ where: 'lib/components/LoreChannel.svelte: frame', why: 'A blob: address; the file was fetched before.' },
 	{ where: 'lib/components/plugins/ModelViewer3D.svelte: worker', why: 'It gives the worker the bytes of the model, not an address.' },
 	{ where: 'lib/components/plugins/OcctCadViewer.svelte: worker', why: 'It gives the worker the bytes of the drawing, not an address.' },

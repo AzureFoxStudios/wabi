@@ -44,6 +44,7 @@ import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _r
 import { _chatAnswered } from './dm/deletedLater';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
+import { noteWatchInit, noteWatchNotice } from './watchPresence';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _didNotOpen, _isDeleting, _keepTyped, _saidLive, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
@@ -842,6 +843,7 @@ export class SocketManager {
 			// The word that the caller has given up may never get here.
 			setTimeout(() => { if (get(incomingCall) === ring) incomingCall.set(null); }, INCOMING_RING_LIMIT_MS);
 		};
+		on('watch-notice', noteWatchNotice);
 		on('init', (payload: {
 			channels?: Channel[];
 			users?: User[] | Record<string, User>;
@@ -855,7 +857,7 @@ export class SocketManager {
 			knowsRepeats?: string;
 		}) => {
 			noteKnowsRepeats(sock, payload?.knowsRepeats);
-			void import('./watchPresence').then((watch) => { watch.noteWatchInit(payload ?? {}); watch.listenWatchNotices(); });
+			noteWatchInit(payload ?? {});
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();

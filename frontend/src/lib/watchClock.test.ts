@@ -1,55 +1,55 @@
 import { expect, test } from 'bun:test';
-import { betterGuess, needsCatchUp, nextJumpWaitMs, playbackRateFor, positionAt } from './watchClock';
+import { readFileSync } from 'node:fs';
+import { afterPress, betterGuess, clockText, controls, positionAt, type WatchRoom } from './watchClock';
 import { youtubeIdFrom } from './watchId';
 
-test('a paused clock stays at the stored second', () => {
-	const clock = { positionSec: 12, atMs: 1_000, playing: false, serverTimeMs: 1_000 };
-	expect(positionAt(clock, 5_000, 1_000)).toBe(12);
+/** What the server really writes: `the_state_is_what_the_page_reads` in watch_together.rs compares it with its own. */
+const room = JSON.parse(
+	readFileSync(new URL('../../../core/crates/wabi-server/tests/fixtures/watch_state.json', import.meta.url), 'utf8')
+) as WatchRoom;
+
+test('who joins a minute in lands a minute in, not two', () => {
+	expect([room.positionSec, room.serverTimeMs - room.atMs, room.playing]).toEqual([12.5, 60_000, true]);
+	// The state has just come, and this device's clock is a year off.
+	expect(positionAt(room, 5_000, 5_000)).toBe(72.5);
+	expect(positionAt(room, 6_500, 5_000)).toBe(74);
+	// The server's clock is known: the 80 ms the state was on its way count too.
+	expect(positionAt(room, 5_000, 5_000, { offsetMs: 1_060_080 - 5_000, rttMs: 160 })).toBeCloseTo(72.58, 5);
 });
 
-test('a playing clock advances with the server time', () => {
-	const clock = { positionSec: 10, atMs: 10_000, playing: true, serverTimeMs: 10_000 };
-	expect(positionAt(clock, 12_500, 10_000)).toBe(12.5);
+test('paused is paused, and nothing is before the start', () => {
+	expect(positionAt({ ...room, playing: false }, 90_000, 5_000)).toBe(12.5);
+	expect(positionAt({ ...room, positionSec: 0, atMs: room.serverTimeMs + 800 }, 5_000, 5_000)).toBe(0);
 });
 
-test('a late joiner uses the offset from when the state arrived', () => {
-	const clock = { positionSec: 4, atMs: 20_000, playing: true, serverTimeMs: 21_000 };
-	// Local clock is 500 ms behind the server; 1.5 s later the shared second is 6.5.
-	expect(positionAt(clock, 2_500, 1_000)).toBe(6.5);
+test('the quickest answer counts, until a clock was set', () => {
+	// The server is 1000 ms ahead; the way there took longer than the way back.
+	const first = betterGuess(null, 0, 1_150, 200);
+	expect(first).toEqual({ offsetMs: 1_050, rttMs: 200 });
+	const quick = betterGuess(first, 1_000, 2_020, 1_040);
+	expect(quick).toEqual({ offsetMs: 1_000, rttMs: 40 });
+	expect(betterGuess(quick, 2_000, 3_250, 2_400)).toBe(quick);
+	// An hour later somebody set this device's clock back by 5 seconds. Both can't be true.
+	expect(betterGuess(quick, 3_000, 9_100, 3_200).offsetMs).toBe(6_000);
 });
 
-test('the server JSON keeps position and moment together', () => {
-	// The server sent position 60 at atMs 1_000, and serverTime 61_000.
-	// Adding serverNow - atMs on top of a live position would land at 120.
-	const clock = { positionSec: 60, atMs: 1_000, playing: true, serverTimeMs: 61_000 };
-	expect(positionAt(clock, 5_000, 5_000)).toBe(120);
-	expect(positionAt(clock, 5_000, 5_000)).not.toBe(180);
+test('a press shows at once, and only where it counts at once', () => {
+	expect(afterPress(room, 'pause', 30, 1_070_000)).toMatchObject({ playing: false, positionSec: 30, atMs: 1_070_000 });
+	expect(afterPress(room, 'seek', 90, 1_070_000)).toMatchObject({ playing: true, positionSec: 90 });
+	expect(afterPress(room, 'skip', 90, 1_070_000)).toBe(room);
+	expect([controls(room, 'user-2'), controls({ ...room, control: 'starter' }, 'user-2'), controls({ ...room, control: 'starter' }, 'user-1'), controls({ ...room, control: 'vote' }, 'user-1')])
+		.toEqual([true, false, true, false]);
 });
 
-test('the shortest round trip wins the clock guess', () => {
-	const first = betterGuess(null, 1_000, 1_080, 1_100);
-	const slower = betterGuess(first, 2_000, 2_200, 2_400);
-	const faster = betterGuess(slower, 3_000, 3_040, 3_050);
-	expect(faster.rttMs).toBe(50);
-	expect(faster.offsetMs).toBe(3_040 + 25 - 3_050);
+test('the time reads as on any player', () => {
+	expect([0, 9.9, 754, 3_754, Infinity].map(clockText)).toEqual(['0:00', '0:09', '12:34', '1:02:34', '0:00']);
 });
 
-test('small drift is left alone, larger drift changes the rate, a jump waits', () => {
-	expect(needsCatchUp(10, 10.2)).toBe(false);
-	expect(needsCatchUp(10, 10.4)).toBe(true);
-	expect(playbackRateFor(10, 10.05)).toBe(1);
-	expect(playbackRateFor(10, 11)).toBe(1.25);
-	expect(playbackRateFor(11, 10)).toBe(0.75);
-	expect(nextJumpWaitMs(1)).toBe(3_000);
-	expect(nextJumpWaitMs(2)).toBe(6_000);
-	expect(nextJumpWaitMs(3)).toBe(12_000);
-});
-
-test('only a YouTube id of eleven characters is taken from a link', () => {
-	expect(youtubeIdFrom('dQw4w9wgGcQ')).toBe('dQw4w9wgGcQ');
-	expect(youtubeIdFrom('https://youtu.be/dQw4w9wgGcQ')).toBe('dQw4w9wgGcQ');
-	expect(youtubeIdFrom('https://www.youtube.com/watch?v=dQw4w9wgGcQ')).toBe('dQw4w9wgGcQ');
-	expect(youtubeIdFrom('https://www.youtube-nocookie.com/embed/dQw4w9wgGcQ')).toBe('dQw4w9wgGcQ');
-	expect(youtubeIdFrom('https://example.com/watch?v=dQw4w9wgGcQ')).toBe(null);
-	expect(youtubeIdFrom('https://www.youtube.com/watch?v=short')).toBe(null);
+test('only the id of a YouTube video is taken from a link', () => {
+	for (const link of ['dQw4w9wgGcQ', ' https://youtu.be/dQw4w9wgGcQ?t=40 ', 'https://www.youtube.com/watch?list=x&v=dQw4w9wgGcQ', 'https://m.youtube.com/shorts/dQw4w9wgGcQ', 'https://www.youtube-nocookie.com/embed/dQw4w9wgGcQ', 'youtube.com/watch?v=dQw4w9wgGcQ']) {
+		expect([link, youtubeIdFrom(link)]).toEqual([link, 'dQw4w9wgGcQ']);
+	}
+	for (const link of ['', 'https://example.com/watch?v=dQw4w9wgGcQ', 'https://www.youtube.com/watch?v=short', 'https://notyoutube.com/watch?v=dQw4w9wgGcQ', 'https://www.youtube.com/@somebody']) {
+		expect([link, youtubeIdFrom(link)]).toEqual([link, null]);
+	}
 });

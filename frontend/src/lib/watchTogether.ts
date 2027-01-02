@@ -1,228 +1,282 @@
 /**
- * Watch together after somebody opens it or something is running.
- * First load uses watchPresence.ts.
+ * The room this device watches in: what the server says about it, and what people press. It loads
+ * when somebody opens Watch or is let back in; what the first load needs is in watchPresence.ts.
  */
-import { derived, get, writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { getSocket } from '$lib/socketConnection';
 import { currentChannel } from '$lib/channelStore';
-import { youtubeIdFrom } from './watchId';
-import { betterGuess, type ClockGuess } from './watchClock';
-import { watchViewOpen } from './watchView';
-export { youtubeIdFrom as youtubeIdFromLink };
-export {
-	watchTogetherKnown,
-	watchNotices,
-	currentWatchNotice,
-	noteWatchInit,
-	watchOfferedFor,
-	listenWatchNotices,
-	type WatchNotice
-} from './watchPresence';
+import { currentUser } from '$lib/presenceIdentity';
+import { dockCanPin, floatPanel, liftPanel, openRightPanel } from '$lib/layoutStoreRightPanel';
+import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
+import { afterPress, betterGuess, controls, positionAt, type ClockGuess, type WatchAction, type WatchControl, type WatchItem, type WatchRoom } from './watchClock';
+import type { RoomNow } from './watchSteer';
+import { watchingChannel, watchPlace, type WatchPlace } from './watchPresence';
 
-export type WatchQueueItem = {
-	id: string;
-	videoId: string;
-	title: string;
-	addedBy: string;
-	addedByName: string;
-};
+/** Null until the server let this device in. */
+export const watchRoom = writable<WatchRoom | null>(null);
+/** What went wrong, as a short code (`watch.err_…`). It goes away by itself. */
+export const watchSaid = writable<{ channelId: string; code: string } | null>(null);
 
-export type WatchViewer = { userId: string; username: string };
+const ASK_CLOCK_MS = 60_000;
+const ANSWER_MS = 10_000;
+const SAID_MS = 7_000;
+/** A panel that is moved is gone for a moment. Only somebody who stays away has left. */
+const GONE_MS = 1_500;
 
-export type WatchVote = { action: string; positionSec?: number | null; yes: number; no: number; needed: number };
-
-export type WatchState = {
-	channelId: string;
-	videoId?: string | null;
-	title: string;
-	itemId?: string | null;
-	addedBy?: string | null;
-	addedByName: string;
-	positionSec: number;
-	atMs: number;
-	playing: boolean;
-	serverTimeMs: number;
-	control: 'everybody' | 'starter' | 'vote';
-	starterUserId?: string | null;
-	starterName: string;
-	queue: WatchQueueItem[];
-	viewers: WatchViewer[];
-	vote?: WatchVote | null;
-};
-
-export const watchRooms = writable<Record<string, WatchState>>({});
-export const watchJoined = writable<Record<string, boolean>>({});
-export const watchError = writable<{ channelId: string; code: string } | null>(null);
-export const watchReceivedAt = writable<Record<string, number>>({});
-export const watchClockGuess = writable<ClockGuess | null>(null);
-export const watchPlayerOwner = writable<'stage' | 'panel' | null>(null);
-
-export const currentWatchRoom = derived([watchRooms, currentChannel], ([rooms, channel]) =>
-	channel ? rooms[channel] ?? null : null
-);
-
+let receivedAt = 0;
+let guess: ClockGuess | null = null;
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+let saidTimer: ReturnType<typeof setTimeout> | undefined;
 let listening: object | null = null;
-let clockTimer: ReturnType<typeof setInterval> | null = null;
+/** What the server said last, without what was pressed here since. */
+let confirmed: WatchRoom | null = null;
+/** Whoever joined. Another account on this page doesn't come back in by itself. */
+let joinedAs = '';
+let waiting: ((joined: boolean) => void)[] = [];
+const views = new Set<WatchPlace>();
 
-function emit(event: string, payload: Record<string, unknown>): void {
-	getSocket()?.emit(event, payload);
+export const me = (): string => {
+	const user = get(currentUser);
+	return typeof user?.dbUserId === 'number' ? `user-${user.dbUserId}` : (user?.id ?? '');
+};
+
+/** The second everybody is at, and whether it plays. */
+export function roomNow(): RoomNow {
+	const room = get(watchRoom);
+	return room ? { at: positionAt(room, Date.now(), receivedAt, guess), playing: room.playing } : { at: 0, playing: false };
+}
+
+/** Nothing is kept for later: what somebody pressed without a line is old news when it is back. */
+function emit(event: string, more: Record<string, unknown> = {}): boolean {
+	const channelId = get(watchingChannel);
+	const socket = getSocket();
+	if (!channelId || !socket?.connected) return false;
+	socket.emit(event, { channelId, ...more });
+	return true;
+}
+/** The same for a press: whoever pressed hears that it didn't go out. */
+function ask(event: string, more: Record<string, unknown> = {}): boolean {
+	const sent = emit(event, more);
+	const channelId = get(watchingChannel);
+	if (!sent && channelId) say(channelId, 'no_answer');
+	return sent;
+}
+
+export function say(channelId: string, code: string): void {
+	clearTimeout(saidTimer);
+	watchSaid.set({ channelId, code });
+	saidTimer = setTimeout(() => watchSaid.set(null), SAID_MS);
+}
+
+function answered(joined: boolean): void {
+	for (const tell of waiting.splice(0)) tell(joined);
+}
+
+/** This device doesn't watch any more, whoever decided it. */
+function forget(): void {
+	clearInterval(clockTimer);
+	clockTimer = undefined;
+	watchingChannel.set(null);
+	watchRoom.set((confirmed = null));
+	answered(false);
 }
 
 function askClock(): void {
-	const socket = getSocket();
-	if (!socket) return;
 	const sentAt = Date.now();
-	socket.timeout(4_000).emit('watch-time', { t0: sentAt }, (error: unknown, answer?: { serverTimeMs?: number }) => {
+	getSocket()?.timeout(5_000).emit('watch-time', { t0: sentAt }, (error: unknown, answer?: { serverTimeMs?: number }) => {
 		if (error || typeof answer?.serverTimeMs !== 'number') return;
-		watchClockGuess.update((guess) => betterGuess(guess, sentAt, answer.serverTimeMs!, Date.now()));
+		guess = betterGuess(guess, sentAt, answer.serverTimeMs, Date.now());
 	});
 }
 
 function startClock(): void {
-	askClock();
-	askClock();
-	askClock();
-	if (clockTimer) return;
-	clockTimer = setInterval(askClock, 60_000);
+	clearInterval(clockTimer);
+	clockTimer = setInterval(askClock, ASK_CLOCK_MS);
+	for (let i = 0; i < 3; i++) askClock();
 }
 
-export function listenWatch(): void {
+/** No longer let in: the room is closed to this person, not only one button. */
+const SHUT = new Set(['no_access', 'private', 'wrong_kind', 'timed_out']);
+
+function listen(): void {
 	const socket = getSocket();
 	if (!socket || listening === socket) return;
 	listening = socket;
-	socket.on('watch-state', (state: WatchState) => {
-		if (!state?.channelId) return;
-		watchRooms.update((all) => ({ ...all, [state.channelId]: state }));
-		watchReceivedAt.update((all) => ({ ...all, [state.channelId]: Date.now() }));
-		watchJoined.update((all) => ({ ...all, [state.channelId]: true }));
-		watchError.set(null);
+	socket.on('watch-state', (room: WatchRoom) => {
+		if (!room?.channelId || room.channelId !== get(watchingChannel)) return;
+		if (confirmed && room.rev < confirmed.rev) return;
+		receivedAt = Date.now();
+		watchRoom.set((confirmed = room));
+		answered(true);
+		findTitles(room);
 	});
-	socket.on('watch-error', (payload: { channelId?: string; code?: string; error?: string }) => {
-		const channelId = payload?.channelId || get(currentChannel) || '';
-		const code = payload?.code || (payload?.error ? 'cannot_write' : 'cannot_write');
-		watchError.set({ channelId, code });
+	socket.on('watch-error', ({ channelId, code }: { channelId: string; code: string }) => {
+		const here = channelId === get(watchingChannel);
+		// Pressed while the line was coming back; it is being let in right now.
+		if (here && code === 'join_first') return;
+		say(channelId, code);
+		if (here && SHUT.has(code)) forget();
+		// It was shown already as if it had gone through.
+		else if (here) watchRoom.set(confirmed);
 	});
-	socket.on('watch-left', (payload: { channelId?: string }) => {
-		if (!payload?.channelId) return;
-		watchJoined.update((all) => ({ ...all, [payload.channelId!]: false }));
+	socket.on('watch-gone', ({ channelId }: { channelId: string }) => {
+		if (channelId !== get(watchingChannel)) return;
+		forget();
+		say(channelId, 'gone');
 	});
-	socket.on('watch-gone', (payload: { channelId?: string }) => {
-		if (!payload?.channelId) return;
-		watchJoined.update((all) => ({ ...all, [payload.channelId!]: false }));
-		watchRooms.update((all) => {
-			const next = { ...all };
-			delete next[payload.channelId!];
-			return next;
+}
+
+/** The line was away and is back: in again, if it is still the same person and a server that knows it. */
+export function comeBack(known: boolean): void {
+	if (!known || joinedAs !== me()) return forget();
+	listen();
+	startClock();
+	emit('watch-join');
+}
+
+/** True once the server let us in. One video at a time: joining here leaves the other channel's. */
+export function joinWatch(channelId: string): Promise<boolean> {
+	listen();
+	if (get(watchingChannel) === channelId && get(watchRoom)) return Promise.resolve(true);
+	if (get(watchingChannel) !== channelId) {
+		leaveWatch();
+		watchingChannel.set(channelId);
+		joinedAs = me();
+		startClock();
+		emit('watch-join');
+		setTimeout(() => {
+			if (get(watchingChannel) !== channelId || get(watchRoom)) return;
+			leaveWatch();
+			say(channelId, 'no_answer');
+		}, ANSWER_MS);
+	}
+	return new Promise((resolve) => waiting.push(resolve));
+}
+
+export function leaveWatch(): void {
+	emit('watch-leave');
+	forget();
+}
+
+/**
+ * Each view says that it is there. The player belongs to one of them; when that one closes, the
+ * other takes it over, and when none is left this person has left.
+ */
+export function viewOpened(place: WatchPlace): () => void {
+	views.add(place);
+	const owner = get(watchPlace);
+	if (!owner || !views.has(owner)) watchPlace.set(place);
+	return () => {
+		views.delete(place);
+		setTimeout(() => {
+			const now = get(watchPlace);
+			if (now && views.has(now)) return;
+			const [other] = views;
+			watchPlace.set(other ?? null);
+			if (!other && get(watchingChannel)) leaveWatch();
+		}, GONE_MS);
+	};
+}
+
+/** Beside the chat. Where there is no room for a panel, it becomes a small window over the page. */
+export function besideChat(): void {
+	watchPlace.set('panel');
+	if (get(dockCanPin)) openRightPanel('watch');
+	else floatPanel('watch');
+	if (get(activeWorkspaceView) === 'watch') selectWorkspaceView('messages');
+}
+
+/** In the middle. The panel goes: there is one player. */
+export function onStage(): void {
+	watchPlace.set('stage');
+	liftPanel('watch');
+	const channelId = get(watchingChannel);
+	if (!channelId || channelId === get(currentChannel)) return selectWorkspaceView('watch');
+	// Going to another channel closes what is open in the middle, so Watch opens after that.
+	const stop = currentChannel.subscribe((now) => {
+		if (now !== channelId) return;
+		setTimeout(() => {
+			stop();
+			selectWorkspaceView('watch');
 		});
 	});
+	window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', channelId, preserveRightPanel: true } }));
 }
 
-export function afterWatchInit(): void {
-	listenWatch();
-	const channelId = get(currentChannel);
-	if (!channelId) return;
-	if (get(watchViewOpen) || get(watchJoined)[channelId]) {
-		watchJoined.update((all) => ({ ...all, [channelId]: false }));
-		joinWatch(channelId);
+/** From the chat: join, with this video if there is one, and show it where it already is. */
+export async function openWatch(channelId: string, videoId?: string): Promise<void> {
+	const joined = joinWatch(channelId);
+	if (views.has('panel')) watchPlace.set('panel');
+	else if (channelId === get(currentChannel)) selectWorkspaceView('watch');
+	else besideChat();
+	if ((await joined) && videoId) addWatch(videoId);
+}
+
+export function addWatch(videoId: string): void {
+	ask('watch-add', { videoId, title: '' });
+}
+export function removeWatch(itemId: string): void {
+	ask('watch-remove', { itemId });
+}
+export function moveWatch(itemId: string, to: number): void {
+	ask('watch-move', { itemId, to });
+}
+export function endedWatch(itemId: string): void {
+	emit('watch-ended', { itemId });
+}
+export function voteWatch(vote: number, yes: boolean): void {
+	ask('watch-vote', { vote, yes });
+}
+
+export function pressWatch(action: WatchAction, more: { positionSec?: number; mode?: WatchControl } = {}): void {
+	const room = get(watchRoom);
+	if (!room || !ask('watch-press', { action, ...more })) return;
+	if (controls(room, me())) {
+		const serverNow = guess ? Date.now() + guess.offsetMs : room.serverTimeMs + (Date.now() - receivedAt);
+		watchRoom.set(afterPress(room, action, more.positionSec ?? roomNow().at, serverNow));
 	}
 }
 
-export function joinWatch(channelId: string): void {
-	listenWatch();
-	startClock();
-	emit('watch-join', { channelId });
+/** What YouTube calls it. Asked by the browser of whoever added it, once, and only after they did. */
+const titles = new Map<string, Promise<string>>();
+function askTitle(videoId: string): Promise<string> {
+	const known = titles.get(videoId);
+	if (known) return known;
+	const page = encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`);
+	const asked = fetch(`https://www.youtube.com/oembed?format=json&url=${page}`, { credentials: 'omit', signal: AbortSignal.timeout(8_000) })
+		.then((answer) => (answer.ok ? answer.json() : null))
+		.then((found: { title?: unknown } | null) => (typeof found?.title === 'string' ? found.title.trim().slice(0, 200) : ''))
+		.catch(() => '');
+	titles.set(videoId, asked);
+	return asked;
 }
 
-export function leaveWatch(channelId: string): void {
-	emit('watch-leave', { channelId });
-	watchJoined.update((all) => ({ ...all, [channelId]: false }));
+/** The title of an entry of one's own. The player knows it too, as soon as it has loaded. */
+export function nameWatch(item: Pick<WatchItem, 'id'>, title: string): void {
+	const room = get(watchRoom);
+	const entry = [room?.current, ...(room?.queue ?? [])].find((one) => one?.id === item.id);
+	if (title && entry && !entry.title && entry.addedBy === me()) emit('watch-title', { itemId: entry.id, title: title.slice(0, 200) });
 }
 
-export function addWatch(channelId: string, videoId: string, title: string): void {
-	listenWatch();
-	emit('watch-add', { channelId, videoId, title: title.slice(0, 200) });
-}
-
-export function removeWatch(channelId: string, itemId: string): void {
-	emit('watch-remove', { channelId, itemId });
-}
-
-export function moveWatch(channelId: string, itemId: string, toIndex: number): void {
-	emit('watch-move', { channelId, itemId, to: toIndex });
-}
-
-export function playWatch(channelId: string, positionSec?: number): void {
-	emit('watch-play', { channelId, positionSec });
-}
-
-export function pauseWatch(channelId: string, positionSec?: number): void {
-	emit('watch-pause', { channelId, positionSec });
-}
-
-export function seekWatch(channelId: string, positionSec: number): void {
-	emit('watch-seek', { channelId, positionSec });
-}
-
-export function skipWatch(channelId: string): void {
-	emit('watch-skip', { channelId });
-}
-
-export function endedWatch(channelId: string, itemId: string): void {
-	emit('watch-ended', { channelId, itemId });
-}
-
-export function modeWatch(channelId: string, mode: 'everybody' | 'starter' | 'vote'): void {
-	emit('watch-mode', { channelId, mode });
-}
-
-export function voteWatch(channelId: string, yes: boolean): void {
-	emit('watch-vote', { channelId, yes });
-}
-
-/** Ask YouTube for the title only after the person pressed Watch together. */
-export async function titleForWatch(videoId: string): Promise<string> {
-	try {
-		const target = `https://www.youtube.com/watch?v=${videoId}`;
-		const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(target)}&format=json`;
-		const res = await fetch(endpoint);
-		if (!res.ok) return videoId;
-		const data = await res.json();
-		const title = typeof data?.title === 'string' ? data.title.trim() : '';
-		return title.slice(0, 200) || videoId;
-	} catch {
-		return videoId;
+function findTitles(room: WatchRoom): void {
+	for (const item of [room.current, ...room.queue]) {
+		if (item && !item.title && item.addedBy === me()) void askTitle(item.videoId).then((title) => nameWatch(item, title));
 	}
 }
 
-export async function watchTogetherFromLink(channelId: string, url: string): Promise<void> {
-	const videoId = youtubeIdFrom(url);
-	if (!videoId) return;
-	const title = await titleForWatch(videoId);
-	joinWatch(channelId);
-	for (let i = 0; i < 40 && !get(watchJoined)[channelId]; i++) {
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-	addWatch(channelId, videoId, title);
-}
-
-export function watchVolumeKey(): string {
-	return 'wabi:watch-volume';
-}
-
+const VOLUME = 'wabi:watch-volume';
 export function readWatchVolume(): number {
 	try {
-		const raw = localStorage.getItem(watchVolumeKey());
-		const value = raw == null ? 80 : Number(raw);
-		return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 80;
+		const kept = Number(localStorage.getItem(VOLUME) ?? 80);
+		return kept >= 0 && kept <= 100 ? Math.round(kept) : 80;
 	} catch {
 		return 80;
 	}
 }
-
-export function writeWatchVolume(value: number): void {
+export function keepWatchVolume(volume: number): void {
 	try {
-		localStorage.setItem(watchVolumeKey(), String(Math.min(100, Math.max(0, Math.round(value)))));
+		localStorage.setItem(VOLUME, String(Math.round(volume)));
 	} catch {
-		// Volume lasts for this session only.
+		// It lasts until the page closes.
 	}
 }

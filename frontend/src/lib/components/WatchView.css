@@ -1,221 +1,298 @@
+/*
+	Watch together. `.watch` is measured itself, not the window: with People open the middle is
+	narrow on a wide screen too. Below 960px everything stands under the video; from there on the
+	queue stands beside it.
+*/
 .watch {
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
+	container: watch / size;
+	box-sizing: border-box;
+	width: 100%;
 	height: 100%;
+	min-height: 0;
+	overflow: hidden;
 	background: var(--w-bg);
 	color: var(--w-text);
 }
-.watch-join,
-.watch-idle,
-.watch-empty {
-	margin: auto;
-	max-width: 28rem;
-	padding: var(--space-6, 1.5rem);
-	text-align: center;
+/* A panel can be one of several under each other: it is as high as what is in it. */
+.watch--panel {
+	container-type: inline-size;
+	height: auto;
+	min-height: 100%;
+	overflow: visible;
 }
-.watch-kicker {
-	margin: 0 0 0.35rem;
-	color: var(--w-mute);
-	font: var(--w-t-micro);
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+.watch-page {
+	display: grid;
+	grid-template: 'box' auto 'about' auto 'side' 1fr / minmax(0, 1fr);
+	box-sizing: border-box;
+	height: 100%;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 }
-.watch-title {
-	margin: 0 0 0.5rem;
-	font: var(--w-t-title, 600 1.25rem/1.3 var(--w-sans, inherit));
+.watch--panel .watch-page {
+	height: auto;
+	overflow: visible;
 }
-.watch-lead,
-.watch-meta,
-.watch-queue__who {
-	color: var(--w-mute);
-	font: var(--w-t-small);
-}
-.watch-stage {
-	display: flex;
-	flex-direction: row;
-	min-height: 0;
-	flex: 1;
-}
-.watch-main {
+.watch-box {
+	grid-area: box;
 	display: flex;
 	flex-direction: column;
-	min-width: 0;
-	flex: 1;
-}
-.watch-player {
-	position: relative;
-	min-height: 200px;
-	flex: 1;
-	background: var(--w-sink);
-	display: flex;
-	align-items: stretch;
-	overflow: hidden;
-}
-.watch-bar {
-	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.4rem;
-	padding: 0.5rem 0.75rem;
-	border-top: var(--w-bw, 1px) solid var(--w-line);
-	background: var(--w-bg);
+	min-width: 0;
 }
-.watch-side {
-	display: flex;
-	flex-direction: column;
-	gap: 0.75rem;
-	width: 18rem;
-	min-height: 0;
-	padding: 1rem;
-	border-left: var(--w-bw, 1px) solid var(--w-line);
-	overflow: auto;
+/* Always 16:9, and as large as it gets with the bar still in sight. */
+.watch-video {
+	position: relative;
+	flex: none;
+	width: min(100%, max(calc((100cqh - 7rem) * 16 / 9), 356px));
+	aspect-ratio: 16 / 9;
+	background: var(--w-sink);
 }
-.watch--compact .watch-stage {
-	flex-direction: column;
+.watch--panel .watch-video {
+	width: min(100%, calc((100dvh - 14rem) * 16 / 9));
 }
-.watch--compact .watch-side {
-	width: auto;
-	border-left: 0;
-	border-top: var(--w-bw, 1px) solid var(--w-line);
-}
-@container stage (max-width: 699px) {
-	.watch-stage {
-		flex-direction: column;
-	}
-	.watch-side {
-		width: auto;
-		border-left: 0;
-		border-top: var(--w-bw, 1px) solid var(--w-line);
-	}
-}
-.watch-host,
-.watch-host iframe,
-.watch-host > div {
+.watch-video__seat,
+.watch-video__seat > iframe {
+	position: absolute;
+	inset: 0;
 	width: 100%;
 	height: 100%;
-	min-height: 200px;
 	border: 0;
 }
-.watch-sound {
-	position: absolute;
-	left: 50%;
-	bottom: 1rem;
-	transform: translateX(-50%);
-}
-.watch-seek {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: 0.5rem;
-	min-width: 8rem;
-}
-.watch-seek input {
-	flex: 1;
-}
-.watch-seek__time {
-	font: var(--w-t-small);
-	color: var(--w-mute);
-	white-space: nowrap;
-}
-.watch-controls,
-.watch-vote,
-.watch-add {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.4rem;
-	align-items: center;
-}
-.watch-volume {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	font: var(--w-t-small);
-	color: var(--w-mute);
-	min-width: 5rem;
-}
-.watch-volume input {
-	width: 5.5rem;
-}
-.watch-who {
+.watch-video__word {
 	position: relative;
-}
-.watch-who__body {
-	position: absolute;
-	right: 0;
-	bottom: 2rem;
-	z-index: 2;
 	display: flex;
 	flex-direction: column;
-	gap: 0.35rem;
-	padding: 0.6rem;
-	min-width: 12rem;
-	background: var(--w-bg);
-	border: var(--w-bw, 1px) solid var(--w-line);
-	font: var(--w-t-small);
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	box-sizing: border-box;
+	min-height: 100%;
+	padding: 16px;
+	background: var(--w-sink);
+	text-align: center;
 }
-.watch-faces {
+.watch-video__word > p {
+	margin: 0;
+	font: var(--w-t-ui);
+}
+.watch-row {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.3rem;
-	margin-top: 0.4rem;
+	align-items: center;
+	gap: 8px;
 }
-.watch-face {
-	width: 1.6rem;
-	height: 1.6rem;
-	border-radius: 999px;
-	display: grid;
-	place-items: center;
-	background: var(--w-sink);
-	font: var(--w-t-micro);
+.watch-video__word .watch-row {
+	justify-content: center;
 }
-.watch-queue {
-	list-style: none;
+.watch-box:fullscreen {
+	justify-content: center;
+	width: 100vw;
+	height: 100vh;
+	background: black;
+}
+.watch-box:fullscreen .watch-video {
+	width: min(100vw, calc((100vh - 6rem) * 16 / 9));
+	margin: auto;
+	background: black;
+}
+.watch-box:fullscreen > :not(.watch-video) {
+	background: var(--w-bg);
+}
+
+/* A word under the bar: somebody asks, something went wrong, somebody else controls it. */
+.watch-word {
+	box-sizing: border-box;
+	width: 100%;
 	margin: 0;
-	padding: 0;
+	padding: 2px 16px 8px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.watch-word--wrong {
+	color: var(--w-danger);
+}
+.watch-vote {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 8px 16px;
+	border-block: var(--w-bw) solid var(--w-line);
+	font: var(--w-t-ui);
+}
+.watch-vote > p {
+	margin: 0;
+}
+.watch-vote__count {
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+
+.watch-about {
+	grid-area: about;
 	display: flex;
 	flex-direction: column;
-	gap: 0.35rem;
+	gap: 8px;
+	min-width: 0;
+	padding: 8px 16px 16px;
 }
-.watch-queue li {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	gap: 0.15rem 0.5rem;
-	padding: 0.4rem 0;
-	border-top: var(--w-bw, 1px) solid var(--w-line);
-}
-.watch-queue__title {
-	font: var(--w-t-small);
-}
-.watch-queue__acts {
-	grid-row: span 2;
-	display: flex;
-	align-items: center;
-}
-.watch-error {
-	margin: 0;
-	color: var(--w-danger);
-	font: var(--w-t-small);
-}
-.sr-only {
-	position: absolute;
-	width: 1px;
-	height: 1px;
+.watch-title {
+	display: -webkit-box;
 	overflow: hidden;
-	clip: rect(0 0 0 0);
+	margin: 0;
+	font: 600 calc(20px * var(--w-fs)) / calc(26px * var(--w-fs)) var(--w-serif);
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
-@media (prefers-reduced-motion: reduce) {
-	.watch-sound {
-		transition: none;
+.watch-meta {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.watch-side {
+	grid-area: side;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+	padding: 0 16px 24px;
+}
+.watch-side > .w-kicker {
+	margin: 4px 0 -4px;
+}
+
+@container watch (min-width: 960px) {
+	.watch-page {
+		grid-template: 'box side' auto 'about side' 1fr / minmax(0, 1fr) 20rem;
+		column-gap: 24px;
+		padding: 16px 24px 0 16px;
 	}
-}
-@media (max-width: 699px) {
-	.watch-stage {
-		flex-direction: column;
+	.watch-video {
+		width: min(100%, max(calc((100cqh - 15rem) * 16 / 9), 356px));
 	}
 	.watch-side {
-		width: auto;
-		border-left: 0;
-		border-top: var(--w-bw, 1px) solid var(--w-line);
+		padding: 0 0 24px;
+	}
+	.watch-about {
+		padding-inline: 8px;
+	}
+}
+
+/* Nothing plays yet, or not for this person: one block in the middle of the room there is. */
+.watch-middle {
+	display: grid;
+	place-items: center;
+	box-sizing: border-box;
+	height: 100%;
+	min-height: 100%;
+	overflow-y: auto;
+	padding: 24px 16px;
+}
+.watch--panel .watch-middle {
+	height: auto;
+}
+.watch-middle > .w-empty {
+	width: min(100%, 440px);
+	padding: 0;
+}
+.watch-middle .w-empty__actions {
+	width: 100%;
+}
+
+/* ---------- the bar below the video ---------- */
+.watch-bar {
+	container: watch-bar / inline-size;
+	flex: none;
+	width: 100%;
+	padding: 6px 8px 8px;
+	box-sizing: border-box;
+}
+:root input[type='range'].w-range.watch-bar__line {
+	display: block;
+}
+/* Somebody else has it in hand: the line shows where it is, and offers no handle. */
+:root input[type='range'].w-range.watch-bar__line--fixed {
+	opacity: 1;
+	cursor: default;
+}
+:root input[type='range'].w-range.watch-bar__line--fixed::-webkit-slider-thumb {
+	background: transparent;
+	box-shadow: none;
+}
+:root input[type='range'].w-range.watch-bar__line--fixed::-moz-range-thumb {
+	background: transparent;
+	box-shadow: none;
+}
+.watch-bar__live {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.watch-bar__keys {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-top: 2px;
+}
+:root input[type='range'].w-range.watch-bar__volume {
+	flex: none;
+	width: 84px;
+	margin: 0 6px 0 2px;
+}
+.watch-bar__time {
+	padding-inline: 6px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.watch-bar__gap {
+	flex: 1;
+}
+.watch-bar__beside {
+	flex: none;
+}
+@container watch-bar (max-width: 560px) {
+	.watch-bar__beside {
+		width: 32px;
+		padding: 0;
+	}
+	.watch-bar__beside > span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+@container watch-bar (max-width: 430px) {
+	:root input[type='range'].w-range.watch-bar__volume {
+		display: none;
+	}
+}
+@container watch-bar (max-width: 340px) {
+	.watch-bar__all {
+		display: none;
+	}
+	.watch-bar__keys {
+		gap: 0;
+	}
+}
+@media (pointer: coarse) {
+	.watch-bar__beside {
+		min-width: 44px;
+	}
+	@container watch-bar (max-width: 400px) {
+		.watch-bar__all {
+			display: none;
+		}
 	}
 }

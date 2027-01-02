@@ -1,5 +1,6 @@
 import { derived, get, writable } from 'svelte/store';
 import { brandName } from '$lib/branding';
+import { watchTogetherKnown } from '$lib/watchPresence';
 import { retentionLabel } from '$lib/privacy/privacyState';
 import type { User } from '$lib/socket-types';
 import type { IconName } from '$lib/components/ui/icons';
@@ -157,9 +158,10 @@ export const BUILTIN_WORKSPACE_PANELS: WorkspacePanelManifest[] = [
 	{
 		id: 'watch',
 		label: 'Watch',
-		icon: 'media',
+		icon: 'watch',
 		description: 'One video, everybody at the same second',
 		component: 'watch',
+		opensInStage: true,
 		capabilities: ['watch-together'],
 		defaultDock: 'right',
 		mobileMode: 'sheet',
@@ -382,8 +384,6 @@ const KNOWN_COMPONENT_KEYS = new Set<WorkspacePanelComponentKey>([
 	'transfers',
 	'code',
 	'planner-tasks',
-	'calls',
-	'watch',
 	'wiki',
 	'forum',
 	'game-sync',
@@ -393,8 +393,9 @@ const KNOWN_COMPONENT_KEYS = new Set<WorkspacePanelComponentKey>([
 
 export const workspacePanelRegistry = { subscribe: panelRegistry.subscribe };
 
-export const workspacePanelList = derived(panelRegistry, ($panelRegistry) =>
-	Object.values($panelRegistry).sort((a, b) => (a.sortOrder ?? 500) - (b.sortOrder ?? 500) || a.label.localeCompare(b.label))
+export const workspacePanelList = derived([panelRegistry, watchTogetherKnown], ([$panelRegistry, $watchTogetherKnown]) =>
+	// An older server doesn't know Watch. Until it has spoken the panel stays: it may be pinned.
+	Object.values($panelRegistry).filter((panel) => panel.component !== 'watch' || $watchTogetherKnown !== false).sort((a, b) => (a.sortOrder ?? 500) - (b.sortOrder ?? 500) || a.label.localeCompare(b.label))
 );
 
 export function getWorkspacePanelManifest(panelId: WorkspacePanelId): WorkspacePanelManifest | null {

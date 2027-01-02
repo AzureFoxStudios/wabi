@@ -71,11 +71,6 @@
 	border-radius: var(--radius-md);
 	background: var(--w-sink);
 }
-.youtube-queue-section {
-	margin: 10px 0 4px;
-	padding-top: 8px;
-	border-top: var(--w-bw) solid var(--w-line);
-}
 .embedded-image {
 	cursor: pointer;
 }

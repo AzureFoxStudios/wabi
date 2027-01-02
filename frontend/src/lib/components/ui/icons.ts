@@ -17,7 +17,7 @@
  * Meanings fixed by the contract (§6) and the reference mockups: `book` Wiki · `forum` Forum ·
  * `voice` voice room · `megaphone` Announcements · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
  * `note` Notes and Scratchpad · `pages` Documents · `sheet` Sheets · `present` Present ·
- * `calendarCheck` My Planner · `bell` Activity and notifications · `feed` following a channel · `lockOpen` Server-readable · `hourglass`
+ * `watch` Watch together · `calendarCheck` My Planner · `bell` Activity and notifications · `feed` following a channel · `lockOpen` Server-readable · `hourglass`
  * Encryption pending · `lock` Experimental encryption · `clock` retention · `headphones`
  * listening · `micOff` muted · `shield` Privacy & security · `key` Admin. A text channel is a
  * typeset `#`, not an icon; `hash` exists only for places that cannot typeset it (menus, the
@@ -75,6 +75,7 @@ export const ICONS = {
 	headphonesOff: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 1.17-4.43M7.57 4.17A9 9 0 0 1 21 12v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3M2 2l12 12"/>',
 	mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/>',
 	micOff: '<path d="M2 2l20 20M18.89 13.23A7 7 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12M12 19v3"/>',
+	watch: '<rect x="2.5" y="4" width="19" height="13.5" rx="2.5"/><path d="m10 7.9 5.2 2.85L10 13.6zM7.5 21h9"/>',
 	video: '<path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
 	videoOff: '<path d="M2 2l20 20M10.7 6H14a2 2 0 0 1 2 2v3.3l1 1L22 8v8M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/>',
 	cameraTurn: '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3M6 2l3 3-3 3"/>',
@@ -177,6 +178,11 @@ export const ICONS = {
 	speaker: '<path d="M11 4 6 9H3v6h3l5 5zM15 8.5a5 5 0 0 1 0 7M18 5a10 10 0 0 1 0 14"/>',
 	play: '<path d="M7 4.5v15l12-7.5z"/>',
 	pause: '<path d="M9 5v14M15 5v14"/>',
+	skip: '<path d="M6 5v14l10-7zM19 5v14"/>',
+	speakerOff: '<path d="M11 4 6 9H3v6h3l5 5zM16 9.5l5 5M21 9.5l-5 5"/>',
+	subtitles: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M6.5 11h5M14.5 11h3M6.5 15h3M12.5 15h5"/>',
+	fullscreen: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+	fullscreenExit: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
 	shapeRect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',
 	shapeEllipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
 	shapeLine: '<path d="M5 19 19 5"/>',
