@@ -41,6 +41,7 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
+	import ProfileMedia from './ProfileMedia.svelte';
 	import CardRow from './message/CardRow.svelte';
 	import ActivityStageHeader, { type ActivityFilter } from './ActivityStageHeader.svelte';
 
@@ -255,7 +256,7 @@
 					{#each rows as row (row.key)}
 						<li class="activity-row" class:activity-row--cards={!!row.project} class:activity-row--unread={row.unread} class:activity-row--open={!!row.open}>
 							<span class="activity-row__stamp" class:activity-row__stamp--glyph={!!row.glyph} style={row.color ? $inkFor(row.color) : ''} aria-hidden="true">
-								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else if row.picture}<img src={mediaUrl(row.picture)} alt="" />{:else}{initial(row.name)}{/if}
+								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else if row.picture}<ProfileMedia src={mediaUrl(row.picture)} decorative />{:else}{initial(row.name)}{/if}
 							</span>
 							<span class="activity-row__text">
 								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where}{' '}<strong class="activity-row__where">{row.where}</strong>{/if}</span>
@@ -316,7 +317,7 @@
 	.activity-row__hit:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
 	.activity-row__actions { position: relative; z-index: 1; display: inline-flex; gap: 6px; }
 	.activity-row__stamp { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(12px * var(--w-fs)) / 1 var(--w-serif); user-select: none; }
-	.activity-row__stamp img { width: 28px; height: 28px; border-radius: inherit; object-fit: cover; }
+	.activity-row__stamp :global(:is(img, canvas)) { width: 28px; height: 28px; border-radius: inherit; object-fit: cover; }
 	.activity-row__stamp--glyph { background: var(--w-raise); color: var(--w-mute); }
 	.activity-row__text { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 	/* Unread: a 6px accent dot at the text's left edge, never a bar. */

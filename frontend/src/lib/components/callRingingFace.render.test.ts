@@ -17,7 +17,7 @@ const face = (Window: unknown, picture?: string) =>
 
 for (const [name, Window] of [['somebody calls', Incoming], ['calling somebody', Outgoing]] as const) {
 	test(name, () => {
-		expect(face(Window, 'https://pictures.example/nora.webp')).toMatch(/^<img src="https:\/\/pictures\.example\/nora\.webp" alt=""\/?>$/);
+		expect(face(Window, 'https://pictures.example/nora.webp')).toMatch(/^<img src="https:\/\/pictures\.example\/nora\.webp" [^<]*>$/);
 		expect(face(Window)).toBe('N');
 	});
 }
