@@ -25,7 +25,7 @@ mock.module('$lib/e2ee', () => ({
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, keyIsNewHere, prepareNewConversationEncryption, timesToLook, refreshE2eeStatus, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 const { dmEncryptionError } = await import('./dmConversationCopy');
 
 let heard: Array<E2eeRoomStatus | null> = [];
@@ -131,6 +131,30 @@ test('once another device was removed, one that was refused asks again and every
 	expect([asked, heard.length, whyNoKeyHere()]).toEqual([3, 1, null]);
 	await askForKeyAgain();
 	expect(asked).toBe(3);
+});
+
+test('after a refusal a room stays shut until its status was asked for with the new key', async () => {
+	device = async () => { throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	expect(keyIsNewHere('dm-1')).toBe(false); // the refusal itself keeps it shut
+	// This question goes out before the key is there, and its answer comes after.
+	answers = [encrypted];
+	const early = refreshE2eeStatus('dm-1');
+	device = async () => {};
+	await askForKeyAgain();
+	await early;
+	expect([whyNoKeyHere(), keyIsNewHere('dm-1'), keyIsNewHere('dm-2')]).toEqual([null, true, true]);
+	// A look that gets no answer opens nothing.
+	answers = [new TypeError('Failed to fetch')];
+	await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('fetch');
+	expect(keyIsNewHere('dm-1')).toBe(true);
+	const needsNewKeys = { ...encrypted, needsRekey: true };
+	answers = [needsNewKeys];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(needsNewKeys);
+	expect([keyIsNewHere('dm-1'), keyIsNewHere('dm-2')]).toEqual([false, true]);
+	clearE2eeCache();
+	expect(keyIsNewHere('dm-2')).toBe(false);
 });
 
 test('looked at again by itself: what nobody knows yet, and what still waits for somebody', () => {

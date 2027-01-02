@@ -332,6 +332,7 @@ async function postDevice(identity: LocalIdentity): Promise<Response> {
 }
 
 async function registerCurrentDevice(): Promise<LocalIdentity> {
+	const account = e2eeClientRealmKey(); // the window may have moved on to another one when the answer is in
 	let identity = await loadLocalIdentity();
 	let response = await postDevice(identity);
 	if (response.status === 409) {
@@ -349,7 +350,7 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 	const device = (await responseJson(response))?.device;
 	// New here: whoever takes one of the last places hears it. An older device was seen later than it was added.
 	if (device?.createdAt && device.createdAt === device.lastSeenAt) {
-		void import('./e2eePlaces').then(({ sayPlaceOnce }) => sayPlaceOnce(identity.deviceId)).catch(() => {});
+		void import('./e2eePlaces').then(({ sayPlaceOnce }) => sayPlaceOnce(identity.deviceId, account)).catch(() => {});
 	}
 	return identity;
 }

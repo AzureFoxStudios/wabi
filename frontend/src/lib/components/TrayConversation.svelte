@@ -16,7 +16,7 @@
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
-	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, keyIsNewHere, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { inFewWords, type FewWords } from '$lib/inFewWords';
@@ -43,7 +43,7 @@
 	// Who can read this conversation, and whether it can take a message now: the same rules as in the
 	// conversation itself. Until that is known, sending waits.
 	let policy = $derived.by(() => { void $e2eeStatusRevision; return cachedE2eeStatus(id); });
-	let canSend = $derived(!dmSendGate(policy) && !(policy?.enabled && whyNoKeyHere($e2eeStatusRevision)));
+	let canSend = $derived(!dmSendGate(policy) && !(policy?.enabled && (whyNoKeyHere($e2eeStatusRevision) || keyIsNewHere(id, $e2eeStatusRevision))));
 	let channelType = $derived($channels.find((channel) => channel.id === id)?.type || 'dm');
 	// Asked again each time this opens, so a conversation that became ready is not held.
 	onMount(() => { if (policy) void refreshE2eeStatus(id).catch((error) => console.warn('[tray] conversation status unavailable', error)); });

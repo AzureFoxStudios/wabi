@@ -21,6 +21,9 @@ import { writable } from 'svelte/store';
 const statusCache = new Map<string, E2eeRoomStatus>();
 /** Why this device gets no key, by account: it has as many devices as it may, or this browser keeps none. */
 const refusals = new Map<string, unknown>();
+/** By account whose device was refused a key and has one now: the rooms looked at since. What was known before says nothing about this key. */
+const lookedSinceKey = new Map<string, Set<string>>();
+const looked = (): Set<string> | undefined => lookedSinceKey.get(cacheKey('') ?? '');
 
 /**
  * Bumps whenever the cache above changes, so components that gate on a room's status
@@ -33,10 +36,12 @@ function cacheKey(channelId: string): string | null {
 	catch { return null; }
 }
 
-function remember(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
+/** `since`: what counted as looked at when the question went out. An answer from before the key opens nothing. */
+function remember(channelId: string, status: E2eeRoomStatus, since = looked()): E2eeRoomStatus {
 	const key = cacheKey(channelId);
 	if (key) {
 		statusCache.set(key, status);
+		since?.add(key);
 		freshStatus.add(key);
 		e2eeStatusRevision.update((value) => value + 1);
 	}
@@ -155,7 +160,8 @@ export function ensureE2eeStatus(channelId: string): void {
 
 /** Fetch fresh status and update the cache (fail-closed: errors leave the cache as-is). */
 export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStatus> {
-	return remember(channelId, await getE2eeRoomStatus(channelId, false));
+	const since = looked() ?? new Set<string>();
+	return remember(channelId, await getE2eeRoomStatus(channelId, false), since);
 }
 
 /** What stands in the way of a key on this device, or null. `_revision` is `$e2eeStatusRevision`. */
@@ -163,8 +169,15 @@ export function whyNoKeyHere(_revision?: number): unknown {
 	return refusals.get(cacheKey('') ?? '') ?? null;
 }
 
+/** This device just got the key it was refused, and nobody has asked since how this room stands: an encrypted one stays shut until then. */
+export function keyIsNewHere(channelId: string, _revision?: number): boolean {
+	const since = looked(), key = cacheKey(channelId);
+	return Boolean(since && key && !since.has(key));
+}
+
 /** Asks for this device's key. False where it gets none; a line that dropped throws, and what was known stays. */
 async function deviceHasKey(): Promise<boolean> {
+	const key = cacheKey('');
 	let refusal: unknown = null;
 	try { await ensureE2eeDeviceRegistered(); }
 	catch (error) {
@@ -172,9 +185,9 @@ async function deviceHasKey(): Promise<boolean> {
 		console.warn('[E2EE] This device gets no key:', error);
 		refusal = error;
 	}
-	const key = cacheKey('');
 	if (key && Boolean(refusal) !== refusals.has(key)) {
-		if (refusal) refusals.set(key, refusal); else refusals.delete(key);
+		if (refusal) { refusals.set(key, refusal); lookedSinceKey.delete(key); }
+		else { refusals.delete(key); lookedSinceKey.set(key, new Set()); }
 		e2eeStatusRevision.update((value) => value + 1);
 	}
 	return !refusal;
@@ -304,6 +317,7 @@ export function clearE2eeCache(): void {
 	statusCache.clear();
 	freshStatus.clear();
 	refusals.clear();
+	lookedSinceKey.clear();
 	for (const state of statusRequests.values()) if (state.timer) clearTimeout(state.timer);
 	statusRequests.clear();
 	e2eeStatusRevision.update((value) => value + 1);

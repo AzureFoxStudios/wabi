@@ -13,7 +13,7 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, keyIsNewHere, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
 	import { canKeepKeys } from '$lib/canKeepKeys';
 	import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
@@ -128,12 +128,14 @@
 	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
 	// It cannot turn encryption on either, so it is not asked what that does to an AI.
 	$: noKey = whyNoKeyHere($e2eeStatusRevision);
+	// Its key came after a refusal: what was known about this chat is from before it, so the message box waits for the next answer.
+	$: keyIsNew = Boolean(channelId) && keyIsNewHere(channelId, $e2eeStatusRevision);
 	// It got one after all, because another device was removed: this conversation looks again at once.
 	let wasRefused = false;
 	$: if (noKey) wasRefused = true;
 	else if (wasRefused) { wasRefused = false; looks.again(); if (channelId) void loadE2eeStatus(channelId); }
 	$: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-	$: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
+	$: sendGate = $_ && ((noKey || keyIsNew) && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
 	// The pause itself says that the check failed, so there is no second notice for it.
 	$: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
@@ -365,7 +367,7 @@
 		bindSocket();
 		const poll = window.setInterval(() => {
 			bindSocket();
-			if (channelId && worthAnotherLook(e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
+			if (channelId && worthAnotherLook(keyIsNew ? null : e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
 		}, 5000);
 		return () => {
 			document.removeEventListener('visibilitychange', markVisibleMessagesRead);

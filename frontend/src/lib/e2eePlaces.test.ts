@@ -25,20 +25,23 @@ const said: { message: string; action?: string; onAction?: () => void }[] = [];
 mock.module('./toast', () => ({ toast: (message: string, options = {}) => { said.push({ message, ...options }); } }));
 
 /** What the server has: the others, and when this one was seen. */
-let others = 0, seen = 'now', asked: string[] = [];
+let others = 0, seen = 'now', asked: string[] = [], onPost: (() => void) | null = null, onList: (() => void) | null = null, listFails = false;
 globalThis.fetch = (async (url: string, options?: RequestInit) => {
 	asked.push(`${options?.method ?? 'GET'} ${new URL(url).pathname}`);
 	if (options?.method === 'POST') {
 		const { deviceId } = JSON.parse(String(options.body));
+		onPost?.();
 		return Response.json({ device: { deviceId, createdAt: 'now', lastSeenAt: seen } });
 	}
+	onList?.();
+	if (listFails) return new Response('{}', { status: 500 });
 	return Response.json({ devices: Array.from({ length: others + 1 }, (_, n) => ({ deviceId: `d_${n}`, encryptionPublicKey: 'AA==', signingPublicKey: 'AA==', revokedAt: null, lastSeenAt: 'now' })) });
 }) as typeof fetch;
 
 const { ensureE2eeDeviceRegistered, renameThisE2eeDevice } = await import('./e2ee');
 const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
 const added = async (beside: number) => { account += 1; others = beside; await ensureE2eeDeviceRegistered(); await settled(); };
-beforeEach(() => { said.length = 0; asked = []; seen = 'now'; });
+beforeEach(() => { said.length = 0; asked = []; seen = 'now'; onPost = onList = null; listFails = false; });
 
 test('only the last places are worth a word, and the very last one says so', async () => {
 	await added(5);
@@ -61,6 +64,29 @@ test('it is said once, and an older device neither says it nor asks for the list
 	seen = 'later';
 	await added(7);
 	expect([said.length, asked]).toEqual([1, ['POST /api/e2ee/devices']]);
+});
+
+test('it belongs to the account that got the place: nothing is said or written down for another one', async () => {
+	onPost = () => { account += 1; };
+	await added(7);
+	expect([said, asked.filter((one) => one.startsWith('GET'))]).toEqual([[], []]);
+	onPost = null;
+	onList = () => { account += 1; };
+	await added(7);
+	expect(said).toEqual([]);
+	expect([...store.keys()].filter((key) => key.startsWith('wabi:e2ee-place-told') && Number(key.split('|')[1]) >= account - 3)).toEqual([]);
+});
+
+test('a second tab stays quiet while the first one asks, and a list that fails is asked for again', async () => {
+	let marked = 0;
+	onList = () => { marked = [...store.keys()].filter((key) => key === `wabi:e2ee-place-told:v1:${SERVER}|${account}`).length; };
+	listFails = true;
+	await added(7);
+	expect([marked, said.length]).toEqual([1, 0]);
+	listFails = false;
+	await renameThisE2eeDevice('Laptop');
+	await settled();
+	expect(said).toHaveLength(1);
 });
 
 test('its button opens Settings at the list; a window without Settings says where they are', async () => {

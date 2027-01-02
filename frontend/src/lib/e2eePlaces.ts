@@ -15,16 +15,21 @@ export function openDeviceList(): void {
 /** From this place on a new device hears how many are left. */
 const LAST_PLACES = MAX_DEVICES - 1;
 
-/** A device that just got one of the account's last places says so, once: the next one may get none. */
-export async function sayPlaceOnce(deviceId: string): Promise<void> {
-	const realm = e2eeClientRealmKey(), told = `wabi:e2ee-place-told:v1:${realm}`;
-	try { if (localStorage.getItem(told) === deviceId) return; } catch { return; } // nowhere to write it down: it would come again and again
-	const place = (await listMyE2eeDevices()).length;
+/** A device that just got one of the account's last places says so, once: the next one may get none. `realm`: the account and server it got it from. */
+export async function sayPlaceOnce(deviceId: string, realm: string): Promise<void> {
 	if (e2eeClientRealmKey() !== realm) return;
+	const told = `wabi:e2ee-place-told:v1:${realm}`;
+	// Written down before the list is asked for, so a second tab stays quiet.
 	try {
 		if (localStorage.getItem(told) === deviceId) return;
 		localStorage.setItem(told, deviceId);
-	} catch { return; }
+	} catch { return; } // nowhere to write it down: it would come again and again
+	let place = 0;
+	try { place = (await listMyE2eeDevices()).length; } catch { /* no answer: the next start asks again */ }
+	if (!place || e2eeClientRealmKey() !== realm) {
+		try { localStorage.removeItem(told); } catch { /* then it stays quiet */ }
+		return;
+	}
 	if (place < LAST_PLACES) return;
 	toast(get(_)(place < MAX_DEVICES ? 'device_keys.place_near_end' : 'device_keys.place_last', { values: { place, count: MAX_DEVICES } }), {
 		action: get(_)('device_keys.see_devices'), onAction: openDeviceList, timeout: 15_000
