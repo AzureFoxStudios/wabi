@@ -95,7 +95,9 @@ async fn refused(client: &mut Client, code: &str) {
 async fn state_where(client: &mut Client, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
     let mut last = Value::Null;
     for _ in 0..30 {
-        let (name, state) = client.one_of(&["watch-state", "watch-error"]).await;
+        // `one_of` alone may wait for many quarters of a minute when nothing comes.
+        let Ok((name, state)) = tokio::time::timeout(Duration::from_secs(15), client.one_of(&["watch-state", "watch-error"])).await
+        else { panic!("{what}: nothing came; the last was {last}") };
         assert_eq!(name, "watch-state", "{what}: {state}, before it {last}");
         if ok(&state) { return state; }
         last = state;
@@ -236,6 +238,7 @@ async fn everybody_hears_when_a_vote_runs_out() {
     owen.count_for("watch-state", wabi_server::watch_together::VOTE_LIFE).await;
     let over = state_where(&mut owen, "it is over", |state| state["vote"].is_null()).await;
     assert_eq!(over["current"]["videoId"], ONE);
+    assert_eq!(people(&over), 2, "the vote itself ended, not somebody's connection: {over}");
 }
 
 #[tokio::test]
@@ -336,6 +339,12 @@ async fn two_windows_are_one_person() {
     assert_eq!(people(&join(&mut mira, &w.text).await), 2, "the other window still watches");
     window.emit("watch-leave", json!({ "channelId": w.text })).await;
     state_where(&mut mira, "now Owen left", |state| people(state) == 1).await;
+
+    // And once more, without a goodbye to the video: the window is closed.
+    join(&mut window, &w.text).await;
+    state_where(&mut mira, "Owen is back", |state| people(state) == 2).await;
+    window.close().await;
+    state_where(&mut mira, "Owen closed Wabi", |state| people(state) == 1).await;
 }
 
 /// Ban, role, timeout, a deleted channel: the player goes away, the others see one
