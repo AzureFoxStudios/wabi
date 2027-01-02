@@ -370,6 +370,8 @@ try {
 		await pause(3000);
 		await recorder(ann, 'startCallRecording', { mode: 'audio' });
 		const path = await untilSaved(ann, bob, 'group-drop', async () => {
+			// Every change of it, however short.
+			await bob.page.evaluate(async () => { const { groupCallRecordingParticipants } = await import('/src/lib/callRecordingPresence.ts'); window.__named = []; groupCallRecordingParticipants.subscribe((all) => window.__named.push(Object.values(all).flat().length)); });
 			await reconnects(ann);
 			for (let n = 0; n < 8; n++) {
 				await pause(1000);
@@ -377,6 +379,7 @@ try {
 				assert.ok(now.status === 'recording' && !now.paused, `after ${n + 1} s: ${JSON.stringify(now)}`);
 				assert.deepEqual(await signs(bob), [ann.name], 'the sign stays the whole time');
 			}
+			assert.ok(!(await bob.page.evaluate(() => window.__named)).includes(0), 'also while the line was away');
 			await recorder(ann, 'stopCallRecording');
 		}, 4, 'in Band');
 		const about = await look(path, false);
