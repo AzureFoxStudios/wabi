@@ -263,16 +263,10 @@ async fn deleted_text_is_in_no_file() {
 #[tokio::test]
 async fn a_meeting_that_is_thrown_away_is_in_no_file() {
     use crate::projections::meetings::{encode_answer, encode_event, tests, MeetingState, ANSWER_EVENT, EVENT};
-    use crate::projections::workspace_writes::tests::{guard, placement};
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     let gone = |text: &str| files_with(dir.path(), text).is_empty();
-    engine.run_command(command(vec![placement("ch_a", "site-a", 1)])).await.unwrap();
-    let save = |kind: &str, payload: Vec<u8>| {
-        let mut change = command(vec![event(kind, "ch_a", payload)]);
-        change.room_owner_precondition = Some(guard("ch_a"));
-        engine.run_command(change)
-    };
+    let save = |kind: &str, payload: Vec<u8>| engine.run_command(command(vec![event(kind, "ch_a", payload)]));
     let (mut stays, mut goes, mut comes) = (tests::saved("ch_a"), tests::saved("ch_a"), tests::answered("ch_a"));
     (stays.meeting.meeting_id, stays.meeting.title) = ("meeting_b".into(), "turnip fair".into());
     (goes.meeting.title, goes.meeting.note) = ("turnip harvest".into(), "bring the wheelbarrow".into());
