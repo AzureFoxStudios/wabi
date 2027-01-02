@@ -493,6 +493,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                     .instance_operations
                     .run(crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, true))
                     .await;
+                crate::lost_uploads::look_again(&state).await;
             }
         });
     }

@@ -1,6 +1,7 @@
 //! Frozen core-instance archive lane. All file I/O is owned by the checkpoint
 //! blocking task. This is not a promotion certificate or external-store backup.
 use super::*;
+use crate::upload_registry::Lost;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -132,6 +133,10 @@ pub struct LiveArchiveReceipt {
     pub inventory_sha256: String,
     pub encrypted_archive_sha256: String,
     pub full_instance_ready: bool,
+    /// Uploads whose bytes are not in the archive, and why. Only for whoever makes the backup:
+    /// older versions refuse a receipt with a field they do not know.
+    #[serde(skip)]
+    pub without: Vec<(String, Lost)>,
 }
 
 pub(crate) struct FrozenExport<'a> {
@@ -144,6 +149,10 @@ pub(crate) struct FrozenExport<'a> {
     pub metadata: LiveCheckpointMetadata,
     /// The server goes on: what is read from now on does not belong to the rest.
     pub went_on: &'a Arc<AtomicBool>,
+    /// Which uploads are gone. Asked when the archive is written and before the disk is looked at
+    /// again: one that is put back in between is no longer gone, and then there is no backup. Nor
+    /// is there one with an error.
+    pub gone: &'a dyn Fn() -> Result<Vec<(String, Lost)>>,
 }
 
 struct Budget {
@@ -391,9 +400,21 @@ fn collect(
 
 fn file_digest(
     entry: &Entry,
-    mut output: Option<&mut dyn Write>,
+    output: Option<&mut dyn Write>,
     budget: &Budget,
 ) -> Result<[u8; 32]> {
+    Ok(read_file(entry, output, budget, false)?.0)
+}
+
+/// Hand a file over, and say what its digest is and whether all of it could be read.
+/// `or_zeros`: what cannot be read is no error, and zeros go out for it. So the archive has a
+/// file that is as long as it says, and other bytes than its fingerprint.
+fn read_file(
+    entry: &Entry,
+    mut output: Option<&mut dyn Write>,
+    budget: &Budget,
+    or_zeros: bool,
+) -> Result<([u8; 32], bool)> {
     budget.check()?;
     let before = fs::symlink_metadata(&entry.source_path)?;
     if !before.is_file()
@@ -403,14 +424,30 @@ fn file_digest(
     {
         bail!("live checkpoint source changed before reading");
     }
-    let mut file = File::open(&entry.source_path)?;
+    // One bad spot on the disk is enough, and then the host has to know which file it is.
+    let unreadable = || format!("{} cannot be read", entry.archive_path);
+    let may_be_zeros = |error: &std::io::Error| or_zeros && error.kind() != std::io::ErrorKind::NotFound;
+    let mut file = match File::open(&entry.source_path) {
+        Ok(file) => Some(file),
+        Err(error) if may_be_zeros(&error) => None,
+        Err(error) => return Err(error).with_context(unreadable),
+    };
     let mut remaining = entry.size;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     while remaining > 0 {
         budget.check()?;
         let want = remaining.min(buffer.len() as u64) as usize;
-        let count = file.read(&mut buffer[..want])?;
+        let count = match file.as_mut().map(|file| file.read(&mut buffer[..want])) {
+            Some(Ok(count)) => count,
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Some(Err(error)) if !may_be_zeros(&error) => return Err(error).with_context(unreadable),
+            None | Some(Err(_)) => {
+                file = None;
+                buffer[..want].fill(0);
+                want
+            }
+        };
         if count == 0 {
             bail!("live checkpoint source ended early");
         }
@@ -429,7 +466,7 @@ fn file_digest(
         bail!("live checkpoint source changed during reading");
     }
     budget.check()?;
-    Ok(hash.finalize().into())
+    Ok((hash.finalize().into(), file.is_some()))
 }
 
 pub(crate) fn export_frozen(
@@ -530,6 +567,10 @@ pub(crate) fn export_frozen(
     owned.created = true;
     let mut inventory = Inventory::default();
     let mut transmitted = Vec::with_capacity(entries.len());
+    // Nothing else stands on an uploaded file, so one of them does not keep the rest from being
+    // saved. On a disk that begins to fail that is when it matters most.
+    let uploaded = if embedded { format!("data/{embedded_name}/") } else { "uploads/".to_owned() };
+    let (mut without, mut patience) = (Vec::new(), 10);
     let (ciphertext_hash, ciphertext_bytes) = {
         let mut sink = CiphertextWriter {
             file: &mut file,
@@ -552,7 +593,16 @@ pub(crate) fn export_frozen(
                 [0u8; 32]
             } else {
                 writer.write_all(&entry.size.to_le_bytes())?;
-                let digest = file_digest(entry, Some(&mut writer), &budget)?;
+                let upload = entry.archive_path.strip_prefix(&uploaded);
+                // Another program can hold it for a moment, as an antivirus does on Windows.
+                if upload.is_some() && patience > 0 && File::open(&entry.source_path).is_err() {
+                    patience -= 1;
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                let (digest, whole) = read_file(entry, Some(&mut writer), &budget, upload.is_some())?;
+                if let Some(name) = upload.filter(|_| !whole) {
+                    without.push((name.to_owned(), Lost::Unreadable));
+                }
                 writer.write_all(&digest)?;
                 digest
             };
@@ -574,16 +624,21 @@ pub(crate) fn export_frozen(
         (hex::encode(sink.hash.finalize()), sink.bytes)
     };
     file.sync_all()?;
+    let gone = (input.gone)()?;
     // Re-enumerate and hash every copied file before publishing. Changes to
     // excluded runtime files or stale key files do not affect this inventory.
     if collect(&data, &uploads, Some(input.database), embedded, &budget)? != entries {
         bail!("source inventory changed during live checkpoint");
     }
+    let has_zeros = |entry: &Entry| {
+        entry.archive_path.strip_prefix(&uploaded).is_some_and(|name| without.iter().any(|(zeros, _)| zeros == name))
+    };
     for (entry, sent) in entries.iter().zip(&transmitted) {
-        if !entry.is_dir && file_digest(entry, None, &budget)? != *sent {
+        if !entry.is_dir && !has_zeros(entry) && file_digest(entry, None, &budget)? != *sent {
             bail!("source bytes changed during live checkpoint");
         }
     }
+    without.extend(gone);
     budget.check()?;
     fs::hard_link(&owned.temporary, &owned.output)?;
     owned.published = true;
@@ -601,6 +656,7 @@ pub(crate) fn export_frozen(
         inventory_sha256: hex::encode(inventory.hash.finalize()),
         encrypted_archive_sha256: ciphertext_hash,
         full_instance_ready: false,
+        without,
     })
 }
 

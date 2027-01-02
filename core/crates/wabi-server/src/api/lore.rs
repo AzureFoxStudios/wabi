@@ -1640,6 +1640,7 @@ async fn promote_from_message(
     if filename.contains('/')
         || filename.contains('\\')
         || state.upload_registry.is_revoked(&filename).await
+        || state.upload_registry.is_lost(&filename).await
     {
         return Err(AppError::NotFound(format!(
             "Attachment {} is no longer available",

@@ -1167,6 +1167,19 @@ fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<
     if let Some(user) = released_by {
         line["reportClosedByUserId"] = user.into();
     }
+    add_to_the_erase_log(data_dir, &line)?;
+    tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
+    Ok(())
+}
+
+/// The same for one that was not there when it should have gone, and came back. Who deleted it
+/// is not known any more.
+pub(crate) fn log_late_erase(data_dir: &str, name: &str) -> std::io::Result<()> {
+    let at = chrono::Utc::now().timestamp_micros();
+    add_to_the_erase_log(data_dir, &serde_json::json!({ "atMicros": at, "filename": name, "cameBack": true }))
+}
+
+fn add_to_the_erase_log(data_dir: &str, line: &serde_json::Value) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).read(true).append(true);
     #[cfg(unix)]
@@ -1183,9 +1196,7 @@ fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<
     }
     let start = if last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}{line}\n").as_bytes())?;
-    file.sync_data()?;
-    tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
-    Ok(())
+    file.sync_data()
 }
 
 #[cfg(test)]

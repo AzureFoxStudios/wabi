@@ -121,7 +121,7 @@
 			</div>
 		</section>
 
-		<ServerHealthSection health={stats.extra?.health} {stale} />
+		<ServerHealthSection health={stats.extra?.health} {stale} onOpenStorage={() => onNavigate('storage')} />
 
 		<section class="admin-home-card" aria-labelledby="admin-live-heading">
 			<header class="admin-home-card-header"><div><span class="card-kicker">{$_('overview.right_now')}</span><h2 id="admin-live-heading">{$_('overview.connection_activity')}</h2></div></header>
