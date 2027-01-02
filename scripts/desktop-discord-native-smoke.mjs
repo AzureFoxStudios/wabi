@@ -62,8 +62,10 @@ try {
 	await until(async () => (await invoke('discord_news')).ready, 'Discord is up, Chromium fetched', 300_000);
 	assert.ok(helpers().length, 'Chromium is the one that was fetched');
 	const wabi = tool('xdotool', 'search', '--name', 'Wabi').split('\n').at(-1);
-	assert.match(tool('xwininfo', '-id', wabi, '-tree').split(/child(?:ren)?:\n/)[1] ?? '', /"[^"\n]*Discord/, 'its window is inside Wabi’s');
 	await sleep(6000);
+	// The first lines are about Wabi's own window; a window inside it stands further in.
+	const inside = tool('xwininfo', '-id', wabi, '-tree');
+	assert.match(inside, /^\s+0x\w+ "[^"\n]*Discord/m, `its window is inside Wabi’s: ${inside}`);
 
 	const place = await run('return document.querySelector(".discord-stage").getBoundingClientRect().toJSON()');
 	const { X, Y } = Object.fromEntries(tool('xdotool', 'getwindowgeometry', '--shell', wabi).split('\n').map((line) => line.split('=')));
@@ -84,7 +86,8 @@ try {
 } finally {
 	if (session) await ask('DELETE', `/session/${session}`).catch(() => {});
 	driver.kill();
-	await sleep(1500);
+	await until(async () => helpers().length === 0, 'everything has ended', 10_000).catch(() => {});
+	await sleep(1000);
 	rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failed ? 1 : 0);

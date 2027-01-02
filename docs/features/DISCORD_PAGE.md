@@ -21,7 +21,7 @@ Linux only for now. A browser and a phone show no button: Discord forbids being 
 | Pasting pictures | yes | depends on its version |
 | Calls | Chromium can do them | no |
 
-**Chromium** is Electron as its makers publish it, about 120 MB. Wabi fetches it once, at the first press, and runs it only if the checksum in `src-tauri/src/discord_engine.rs` fits. It is a program of its own (`src-tauri/discord-page/main.js`), and its window is put into Wabi's.
+**Chromium** is Electron as its makers publish it, about 120 MB. Wabi fetches it once, at the first press, and runs it only if the checksum in `src-tauri/src/discord_engine.rs` fits. It needs what most desktops have anyway: NSS, GBM, CUPS, and libnotify for notifications. The `.deb` recommends them. It is a program of its own (`src-tauri/discord-page/main.js`), and its window is put into Wabi's.
 
 **On Wayland** no program can put its window into another one's. Wabi asks whether it may start once more and draw its window through X11. If you never press into that window, the next start is the usual one again, so a window that stays black locks nobody out. The way back is in the right-click menu.
 
