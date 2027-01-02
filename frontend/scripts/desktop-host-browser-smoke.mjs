@@ -119,7 +119,8 @@ try {
       const asked=route.request().method()+' '+url.pathname, answer={
         'GET /api/public/launch-page':{brandName:'Joined friends',logoUrl:'/uploads/face.webp'},'GET /uploads/face.webp':{},
         'GET /api/server-center/reception':{roles:[],rooms:[],waitingForRole:false},'GET /api/server-center/rules':{rules:{text:''}},'GET /api/public/frontend-app-metadata':{},
-        'GET /api/channels':{channels:[{id:'talk',name:'general',channel_type:'text',position:0}]},'POST /api/server-center/reception/complete':{ok:true}
+        'GET /api/channels':{channels:[{id:'talk',name:'general',channel_type:'text',position:0}]},'POST /api/server-center/reception/complete':{ok:true},
+        'POST /api/channels/talk/join':{ok:true},'GET /api/channels/talk/retention':{epochs:[{label:'24h'}]}
       }[asked];
       if(answer)return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(answer)});
     }
