@@ -855,6 +855,9 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 					const rect = { x: px + nx * away - size.w / 2, y: py + ny * away - size.h / 2, w: size.w, h: size.h, align: !standing ? ('center' as const) : nx * s > 0 ? ('start' as const) : ('end' as const) };
 					// Beside a line that runs up or down, narrow words stay closer to it.
 					let cost = Math.abs(t - 0.5) * 16 + (s === 0 || Math.abs(s) > 2 ? 14 : Math.abs(s) > 1 ? 9 : 0) + (most === 130 ? (standing ? 6 : 0) : most === 84 ? (standing ? 0 : 5) : standing ? 3 : 12);
+					// Wide words pushed far off belong to nothing any more.
+					const off = Math.abs(away) - Math.abs(nx) * (size.w / 2) - Math.abs(ny) * (size.h / 2);
+					if (off > 24) cost += (off - 24) * 1.5;
 					if (rect.x < 0 || rect.x + rect.w > placed.width || rect.y < 0) cost += 400;
 					for (const other of all) cost += overlap(rect, { x: other.x - other.w - 2, y: other.y - other.h - 2, w: 2 * other.w + 4, h: 2 * other.h + 4 }) * (form.get(other.id) === 'diamond' ? 0.5 : 1);
 					for (const text of texts) cost += overlap(rect, { x: text.x - 3, y: text.y - airTo(text), w: text.w + 6, h: text.h + 2 * airTo(text) }) * 1.2;
