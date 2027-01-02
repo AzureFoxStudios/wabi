@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { BotRoomDeps } from './botRoomAccess';
-import { makeAddress, makeBot, newAddress, newKey, tryAddress } from './ordinaryBots';
+import { isHere, makeAddress, makeBot, newAddress, newKey, tryAddress } from './ordinaryBots';
 
 const text = { password: 'WRONG_PASSWORD', signIn: 'SIGN_IN_AGAIN', setup: 'FAILED' };
 const place = { origin: 'https://w.example', isCurrent: () => true };
@@ -65,4 +65,12 @@ test('an address comes back whole, and trying it needs no password', async () =>
 	expect(proofs()).toBe(3);
 	await tryAddress(place, 8, deps, text);
 	expect([proofs(), sent.at(-1)]).toEqual([3, { path: 'addresses/try', body: { botUserId: 8 }, proof: undefined }]);
+});
+
+test('the page says that a bot is here only when its new key was used', () => {
+	const made = { id: 7, missed: [], humanLeftOut: false, key: 'KEY' };
+	expect([isHere({ keyMadeAt: 5, keyUsed: false }, made), isHere({ keyMadeAt: 5, keyUsed: true }, made)]).toEqual([false, true]);
+	// The list is still the one from before the new key: it speaks of the old one.
+	const again = { ...made, key: 'KEY2', replaced: 5 };
+	expect([isHere({ keyMadeAt: 5, keyUsed: true }, again), isHere({ keyMadeAt: 9, keyUsed: false }, again), isHere({ keyMadeAt: 9, keyUsed: true }, again)]).toEqual([false, false, true]);
 });

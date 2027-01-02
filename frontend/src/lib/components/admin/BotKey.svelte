@@ -3,27 +3,24 @@
 	 * The key of a bot, right after it was made, and a program that is ready to run with this server's
 	 * address and the key in it (`examples/bots`). Below it a line that says when the program is here.
 	 */
-	import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { exampleFile, exampleRun, filledExample, type BotLanguage } from '$lib/botExamples';
 	import { copyToClipboard } from '$lib/clipboard';
 
-	let { key, name, server, used, onlook }: {
+	let { key, name, server, here, onlook }: {
 		key: string;
 		name: string;
 		server: string;
-		/** When the bot was last here; null while that is not known. */
-		used: number | null;
-		/** Read the list again: it says when the bot was last here. */
+		/** A program has used this key. */
+		here: boolean;
+		/** Read the list again: it says whether one has. */
 		onlook: () => void;
 	} = $props();
 
 	const uid = $props.id();
 	let language = $state<BotLanguage>('js');
 	let copied = $state(''), problem = $state('');
-	/** What was used before this key was made does not count. */
-	const before = untrack(() => used);
-	const here = $derived(used !== null && used !== before);
 	const program = $derived(filledExample(language, server, key));
 
 	onMount(() => {

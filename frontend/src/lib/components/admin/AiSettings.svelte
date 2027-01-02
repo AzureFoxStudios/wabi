@@ -14,7 +14,7 @@
 	import { copyToClipboard } from '$lib/clipboard';
 	import { promptPassword } from '$lib/confirm';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { newAddress, newKey, setPicture, tryAddress, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { isHere, newAddress, newKey, setPicture, tryAddress, type JustMade, type Place } from '$lib/ordinaryBots';
 	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
 	import { channels, currentUser, serverMembers } from '$lib/socket';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
@@ -29,7 +29,7 @@
 		/** Just made: what is shown only now, and what was chosen and not saved. */
 		fresh?: JustMade | null;
 		/** There is a new key or a new address to show. */
-		onfresh: (made: Pick<JustMade, 'key' | 'address'>) => void;
+		onfresh: (made: Pick<JustMade, 'key' | 'replaced' | 'address'>) => void;
 		/** Read the list again without a word. */
 		onlook: () => void;
 		onchanged: () => Promise<void>;
@@ -178,9 +178,9 @@
 	/** A new key for a bot, or a new address: what was there before is dead at once. */
 	async function renew() {
 		if (saving) return;
-		const { id, kind } = ai, what = kind === 'address' ? 'new_address' : 'new_key', values = { name: ai.shown };
+		const { id, kind, keyMadeAt: replaced } = ai, what = kind === 'address' ? 'new_address' : 'new_key', values = { name: ai.shown };
 		await withPassword({ title: $_(`bots.${what}_title`, { values }), body: $_(`bots.${what}_body`), confirm: $_(`bots.${what}`) }, $_(`bots.${what}_done`, { values }), async (mine, password, words) => {
-			const made = kind === 'address' ? { address: await newAddress(mine, id, password, deps, words) } : { key: await newKey(mine, id, password, deps, words) };
+			const made = kind === 'address' ? { address: await newAddress(mine, id, password, deps, words) } : { key: await newKey(mine, id, password, deps, words), replaced };
 			if (mine.isCurrent()) onfresh(made);
 		});
 	}
@@ -239,7 +239,7 @@
 		{#if fresh.humanLeftOut && !note}<p role="status">{$_('server_ai.human_left_out')}</p>{/if}
 	{/if}
 
-	{#if fresh?.key}{#key fresh.key}<BotKey key={fresh.key} name={ai.name} server={work().origin} used={ai.lastUsedAt} {onlook} />{/key}{/if}
+	{#if fresh?.key}{#key fresh.key}<BotKey key={fresh.key} name={ai.name} server={work().origin} here={isHere(ai, fresh)} {onlook} />{/key}{/if}
 	{#if fresh?.address}
 		<section>
 			<h3 class="part">{$_('bots.address_ready')}</h3>

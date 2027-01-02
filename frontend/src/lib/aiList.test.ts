@@ -8,7 +8,7 @@ import en from './i18n/locales/en.json';
 const row = (over: Record<string, unknown> = {}) => ({
 	botUserId: 7, name: 'claude', firstName: null, kind: 'server', project: null, keeper: null,
 	connections: [{ id: 'a1', app: 'claude', url: 'https://wabi.example/mcp/a1', botUserId: 7, createdAt: 1 }],
-	people: [{ name: 'rosa', app: 'Claude', since: 1_700_000_000 }], lastUsedAt: 1_700_000_100, rooms: 5, readOnlyRooms: 2, ...over
+	people: [{ name: 'rosa', app: 'Claude', since: 1_700_000_000 }], lastUsedAt: 1_700_000_100, keyMadeAt: 1_700_000_000_000_001, keyUsed: true, rooms: 5, readOnlyRooms: 2, ...over
 });
 const one = (over: Record<string, unknown> = {}): Ai => readAis({ ais: [row(over)] })![0];
 

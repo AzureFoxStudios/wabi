@@ -320,8 +320,12 @@ async fn an_open_question_ends_with_the_server_and_with_its_key() {
     let (status, renewed) = w.proven(Method::POST, "/bot/rotate", json!({"botUserId": bot.id})).await;
     assert_eq!(status, 200);
     assert_eq!(waiting.await.unwrap().0, 401, "a key that is no longer good gets no answer");
+    // The page waits for the new program, and the end of the old one is not it.
+    let key_used = async || w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await.1["ais"][0]["keyUsed"].clone();
+    assert_eq!(key_used().await, false);
     let bot = Bot { id: bot.id, key: format!("Bot {}", renewed["botToken"].as_str().unwrap()) };
     let cursor = begin(&w, &bot).await;
+    assert_eq!(key_used().await, true);
     let waiting = open_question(&w, &bot, &cursor, 25);
     tokio::time::sleep(Duration::from_millis(200)).await;
     w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot.id})).await;

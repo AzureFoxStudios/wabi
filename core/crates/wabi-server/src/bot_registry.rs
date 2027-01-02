@@ -317,6 +317,12 @@ impl BotRegistry {
         self.healthy.load(Ordering::Acquire).then(|| record.token_hash.clone())
     }
 
+    /// When the key this bot has now was made, for what a page shows and nothing else.
+    pub(crate) async fn key_made_at(&self, bot_user_id: u64) -> Option<i64> {
+        let guard = self.inner.read().await;
+        guard.bots.get(&bot_user_id).map(|record| record.rotated_at_micros.unwrap_or(record.created_at_micros))
+    }
+
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
     /// Returns None for unknown, rotated-out, or disabled tokens. Waits on the
     /// registry lock: never call it under a held `BotCredentialGuard`.

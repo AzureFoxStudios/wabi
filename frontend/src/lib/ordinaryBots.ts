@@ -18,6 +18,8 @@ export type JustMade = {
 	humanLeftOut: boolean;
 	pictureMissed?: boolean;
 	key?: string;
+	/** `keyMadeAt` of the key this one replaced: a list that still has it says nothing about the new one. */
+	replaced?: number | null;
 	address?: NewAddress;
 };
 
@@ -66,6 +68,10 @@ export async function makeAddress(place: Place, wanted: Wanted & { room: string 
 	const made = await ask(place.origin, 'addresses', { username: wanted.name, channelId: wanted.room, ...(wanted.picture ? { picture: wanted.picture } : {}) }, proven, deps, text);
 	return { id: Number(made.botUserId), address: whole(place.origin, made) };
 }
+
+/** Whether the program with the key that was made just now is here. */
+export const isHere = (bot: { keyMadeAt: number | null; keyUsed: boolean }, made: JustMade): boolean =>
+	bot.keyUsed && bot.keyMadeAt !== (made.replaced ?? null);
 
 /** The old key is dead at once. */
 export async function newKey(place: Place, id: number, password: string, deps: BotRoomDeps, text: AiSetupText): Promise<string> {

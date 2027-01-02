@@ -26,6 +26,8 @@ export type Ai = {
 	people: { name: string | null; app: string; since: number }[];
 	/** Seconds. */
 	lastUsedAt: number | null;
+	/** Tells two keys of one bot apart, and whether a program has used the one it has now. */
+	keyMadeAt: number | null; keyUsed: boolean;
 	rooms: number; readOnlyRooms: number;
 	/** The one channel of an address; null when it is gone. */
 	posts: { id: string; name: string } | null;
@@ -59,6 +61,7 @@ export function readAis(body: unknown): Ai[] | null {
 			connections: rows(row.connections).flatMap((entry) => (text(entry.id) && text(entry.url) ? [{ id: String(entry.id), app: (text(entry.app) ?? 'other') as AiApp, url: String(entry.url) }] : [])),
 			people: rows(row.people).map((entry) => ({ name: text(entry.name), app: text(entry.app) ?? '', since: count(entry.since) })),
 			lastUsedAt: typeof row.lastUsedAt === 'number' ? row.lastUsedAt : null,
+			keyMadeAt: typeof row.keyMadeAt === 'number' ? row.keyMadeAt : null, keyUsed: row.keyUsed === true,
 			rooms: count(row.rooms), readOnlyRooms: count(row.readOnlyRooms),
 			posts: text(posts.id) ? { id: String(posts.id), name: text(posts.name) ?? String(posts.id) } : null
 		});

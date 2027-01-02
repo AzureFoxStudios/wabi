@@ -259,7 +259,8 @@ async fn row(state: &AppState, user: &User, connections: Vec<(Connection, Vec<Se
         }),
         None => Value::Null,
     };
-    let (mut people, mut used) = (vec![], state.member_ai_use.last(bot).map(|micros| micros / 1_000_000));
+    let (last, key_made_at) = (state.member_ai_use.last(bot), state.bot_registry.key_made_at(bot).await);
+    let (mut people, mut used) = (vec![], last.map(|micros| micros / 1_000_000));
     for session in connections.iter().flat_map(|(_, sessions)| sessions) {
         // An app renews its sign-in when it is used, and that outlives a restart.
         used = used.max(Some(session.access_expires - ACCESS_SECONDS));
@@ -290,6 +291,10 @@ async fn row(state: &AppState, user: &User, connections: Vec<(Connection, Vec<Se
         "people": people,
         // Seconds. Null: nobody knows, as for a key that was not used since the server started.
         "lastUsedAt": used,
+        // Which key this is about (microseconds), and whether anything has used it, or the
+        // address, since the server started.
+        "keyMadeAt": key_made_at,
+        "keyUsed": last.is_some() && last > key_made_at,
         "rooms": rooms,
         "readOnlyRooms": read_only,
     }))

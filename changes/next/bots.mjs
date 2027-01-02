@@ -26,6 +26,8 @@ export default async ({ page, open, world }) => {
 	await as(owner, '/bot/channel-access', { botUserId, channelId: room, allow: true });
 	const dice = { headers: { Authorization: `Bot ${botToken}` } };
 	await as(dice, '/bot/commands', { commands: [{ name: 'roll', description: 'roll some dice, like 2d6' }] }, 'PUT');
+	// As its program does: from then on it is a bot, and no AI of the server.
+	await as(dice, '/bot/inbox?wait=0', undefined, 'GET');
 
 	await open.room('game-night');
 	for (const [who, text, thrown] of [['nora', '/roll 2d6', '🎲 5 + 3 = 8'], ['jun', '/roll 2d6 for the last seat', '🎲 6 + 5 = 11']]) {
