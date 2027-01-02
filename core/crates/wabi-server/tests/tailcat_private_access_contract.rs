@@ -148,6 +148,7 @@ async fn enable_disable_lifecycle_and_allow_list() {
     assert!(!args_log.exists(), "no subprocess before enabling");
 
     // Zero allowed keys must never launch an unrestricted listener.
+    state.tailcat.set_gather_time_for_tests(Duration::from_millis(100));
     state.tailcat.set_enabled(true, owner).await.unwrap();
     assert!(!state.tailcat.status().await.running);
     let initial = state

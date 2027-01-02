@@ -157,18 +157,23 @@ pub(crate) fn standing(data: &str) -> Result<std::collections::HashMap<String, S
 }
 /// End every unused invitation of this person: they no longer own the server.
 /// Caller holds GRANTS. A damaged list lets nobody in, so there is nothing to
-/// end in it.
-pub(crate) fn end_all_of(data: &str, maker: i64) -> Result<()> {
+/// end in it. An error says that the door of private access could not note it.
+pub(crate) fn end_all_of(data: &str, door: &crate::invite_door::InviteDoor, maker: i64) -> Result<()> {
     let Ok(mut registry) = load(data) else {
         tracing::error!("the list of invitations cannot be read; nobody gets in with one until it is repaired");
         return Ok(());
     };
-    let mut ended = false;
-    for grant in registry.grants.iter_mut().filter(|grant| grant.created_by == maker && !grant.consumed && !grant.revoked) {
-        grant.revoked = true;
-        ended = true;
+    let unused = |grant: &Grant| grant.created_by == maker && !grant.consumed && !grant.revoked;
+    let ended: Vec<&str> = registry.grants.iter().filter(|grant| unused(grant)).map(|grant| grant.id.as_str()).collect();
+    if ended.is_empty() {
+        return Ok(());
     }
-    if ended { save(data, &registry) } else { Ok(()) }
+    let noted = door.end(&ended);
+    for grant in registry.grants.iter_mut().filter(|grant| unused(grant)) {
+        grant.revoked = true;
+    }
+    save(data, &registry)?;
+    noted.map(|_| ())
 }
 /// Caller holds GRANTS through policy evaluation and this commit.
 pub(crate) fn consume(data: &str, token: &str) -> Result<()> {
@@ -323,18 +328,21 @@ async fn revoke(
     take_back(&state, &id)?;
     Ok(Json(json!({"revoked":id})))
 }
-/// Caller holds GRANTS.
+/// For good: the door of private access notes it for itself, because this list forgets an
+/// invitation whose time is up. Caller holds GRANTS.
 fn take_back(state: &AppState, id: &str) -> Result<()> {
     let mut registry = load(&state.config.data_dir)?;
-    let grant = registry
-        .grants
-        .iter_mut()
-        .find(|g| g.id == id)
-        .ok_or_else(|| AppError::BadRequest("Unknown invitation".into()))?;
-    grant.revoked = true;
-    save(&state.config.data_dir, &registry)?;
+    let noted = state.invite_door.end(&[id]);
+    match registry.grants.iter_mut().find(|g| g.id == id) {
+        Some(grant) => {
+            grant.revoked = true;
+            save(&state.config.data_dir, &registry)?;
+        }
+        None if !matches!(noted, Ok(false)) => {}
+        None => return Err(AppError::BadRequest("Unknown invitation".into())),
+    }
     state.tailcat.invitations_changed();
-    Ok(())
+    noted.map(|_| ())
 }
 #[cfg(test)]
 mod tests {

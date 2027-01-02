@@ -226,8 +226,12 @@ after 27. A crash or a power cut still takes that long.
 
 Known limits:
 
-- On Windows a command line holds 32,767 characters, and the list of devices travels in it: about 440
-  devices. More than that and the listener does not start; Server Center shows the system's message.
+- On Windows a command line holds 32,767 characters, and the list of devices travels in it. So a server
+  takes 400 devices there and 1,600 elsewhere, ten for each account and five new ones an hour for each.
+- New devices go in together: two restarts for them are at least 20 seconds apart. Somebody who joins right
+  after somebody else waits up to that long before their own computer is let in. A device that is taken
+  away is out at once.
+- A member who has not signed in yet shares one request count with the others who have not.
 - The first start of each listener writes its key. A live backup that runs in that moment finds its
   list of files changed, ends with an error and has to be started again. It happens twice in the life
   of a server.

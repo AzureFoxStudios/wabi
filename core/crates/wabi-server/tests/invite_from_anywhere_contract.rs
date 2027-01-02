@@ -200,6 +200,7 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(at["address"], "tcMOCKADDRESS1234567890", "{at}");
+    assert_eq!(at["invitedAddress"], "tcINVITED1234567890", "the friend compares it with the one in the message");
     assert!(home.starts("").last().unwrap().contains(&key('c')), "the friend's device is on the members' list");
     assert!(!home.starts("").iter().any(|args| args.contains(&key('b'))), "the members' door knows no invitation");
     // The answer with the address may have been lost on the way: then this key is the only way to ask again.
@@ -254,6 +255,21 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     home.shuts(door, "every invitation was taken back").await;
     let answer = home.get(home.server, "/api/addons/tailcat/status", owner).await.1;
     assert_eq!((answer["invitedRunning"].clone(), answer["invitedError"].clone()), (json!(false), Value::Null));
+
+    // A link for a group, taken back after somebody joined and its time was up: the list of
+    // invitations has forgotten it by then, and the door has to end it all the same.
+    let (status, group) = home.post(home.server, "/api/invites", owner, json!({"expiresInHours": 24, "uses": 5, "doorKey": key('f')})).await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let guest = json!({"username": "guest-of-many", "password": PASSWORD, "inviteToken": group["token"]});
+    assert_eq!(home.post(door, "/api/auth/register", None, guest).await.0, StatusCode::OK);
+    std::fs::write(&invitations, r#"{"version": 1, "grants": []}"#).unwrap();
+    state.tailcat.invitations_changed();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(home.is_open(door).await, "whoever has just joined can come back");
+    let path = format!("/api/invites/{}", group["id"].as_str().unwrap());
+    assert_eq!(home.ask(home.server, Method::DELETE, &path, owner, None).await.0, StatusCode::OK);
+    home.shuts(door, "the link was taken back").await;
+    assert_eq!(home.ask(home.server, Method::DELETE, "/api/invites/unknown", owner, None).await.0, StatusCode::BAD_REQUEST);
 
     // A server that stops takes this door with it: the next one needs the port.
     assert_eq!(home.post(home.server, "/api/invites", owner, invite('e')).await.0, StatusCode::OK);
