@@ -98,6 +98,7 @@ pub mod state;
 pub mod lost_uploads;
 pub mod unsent_answers;
 pub mod upload_limits;
+pub mod upload_share;
 pub mod upload_links;
 pub mod upload_registry;
 pub mod upload_uses;

@@ -146,6 +146,7 @@ pub async fn upload_emoji(
             let final_name = format!("{}{}", Uuid::new_v4(), ext);
             let final_path = uploads_dir.join(&final_name);
 
+            let _share = crate::upload_share::admit_bytes(&state, auth.user_id, file_data.len() as u64).await?;
             state
                 .upload_registry
                 .publish_bytes(

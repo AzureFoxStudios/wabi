@@ -1,5 +1,6 @@
 import { fetchUpload } from '../fileLinks/fetchSigned';
 import { writable } from 'svelte/store';
+import { limitRefusalText } from '$lib/limitRefusal';
 import { getServerUrl } from '$lib/serverUrl';
 import { boardFile, signIn } from './boardFiles';
 
@@ -187,9 +188,9 @@ export async function uploadWhiteboardFont(boardId: string, file: File): Promise
 	const payload = await response.json().catch(() => ({}));
 	if (!response.ok || !payload?.success) {
 		throw new Error(
-			typeof payload?.error === 'string' && payload.error.trim().length > 0
+			limitRefusalText(payload) ?? (typeof payload?.error === 'string' && payload.error.trim().length > 0
 				? payload.error
-				: `Font upload failed (${response.status})`
+				: `Font upload failed (${response.status})`)
 		);
 	}
 	const font: WhiteboardFont = {

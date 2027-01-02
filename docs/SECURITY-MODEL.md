@@ -1037,6 +1037,7 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
 | Albums, galleries, incidents and new groups | They count with those 20 MB. A caption, comment or description has 20,000 characters, a link 4,000 | the owner and admins, from the 20 MB |
 | Messages, edits, pins and keys for a room | 50 MB an hour for each account, all rooms together | the owner and admins |
 | Shared documents, sheets and presentations | 100 MB an hour go in, and 2 GB an hour are stored whole again, also when a presentation starts in a channel. Taking access back goes on after that, and on a full disk, for 200 MB more | the owner and admins |
+| Files on the disk | The files of one person, with those of their AIs, fill at most half of what is free: Admin › Storage has the number (`upload_share`). Asked when a new file begins; what is stored stays, and an upload goes on | the owner and admins |
 | Layout, theme and profile | 256 KB, and 50 MB an hour | nobody |
 | Signals in calls | 20 MB an hour | the owner and admins |
 | Encryption keys | 20 new devices an hour, and the keys of all rooms of an account grow by 2 MB an hour | nobody |
@@ -1052,12 +1053,25 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
   `limit reached: messages and keys in an hour (account 12)`. If that happens to people who do nothing unusual, the limit is
   too low. A text that is too long, full notes, too many uploads and a full disk are there without the account. What ends
   before somebody signs in is not in it, and neither are new devices or a shorter page of messages.
+- A file counts for its share while it lies on the disk, so also after its message was deleted, unless the owner lets the
+  files of deleted messages be erased (`erase_deleted_message_files`). Whoever reaches the share reads which of the two holds.
+  Free is what lies above the reserve for the database. A second account of somebody is a share of its own, and so is each AI
+  of the owner and of admins.
+- Messages, documents and pages do not count with the files, and neither do the files of Lore projects: those have their
+  own longest size. What is uploaded to a project, imported, mirrored or brought back leaves the reserve free as every
+  other file does, asked before and while it arrives. A file counts three times there: in the project, in Lore's store and
+  in the folder of its version (`core/crates/wabi-server/src/api/lore_room.rs`). On a full disk a project can still be
+  read, and a change that only takes files away goes in; "Download project" needs room for its archive. After a restart
+  the parts of unfinished uploads count for nobody until they are cleared, a day later.
+- Whoever is at their limit and begins a new file gives up their own uploads for which nothing came in ten minutes, the longest
+  ones first and only as many as it takes.
 - A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
 - The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
   again, and a damaged one still stops messages.
 
 Contracts: `tests/one_account_limits_contract.rs`, `entry_limits_contract.rs`, `latest_messages_contract.rs`,
-`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
+`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`, and for Lore
+`lore_room_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
 `live_accounts.rs`, `unsent_answers.rs` and `api/server_center.rs`.
 
 ### The desktop app's door to private access
@@ -1541,6 +1555,7 @@ in memory for tests) returns `Ok(None)`: it knows no roles.
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |
 | GET/POST | `/api/admin/policies/bot_surface_limits` | admin read; owner write | how much AIs write outside chat; no step-up; unreadable means 1 and 1 |
+| GET/POST | `/api/admin/policies/upload_share` | admin read; owner write | how much of the free disk one person's files can fill, 1 to 100 percent; no step-up; unreadable means 50 |
 | POST | `/api/bot/member-ai/connect`, `/disconnect`; GET `/connections` | the AI's keeper; 404 for everybody else | an address for an AI app; no password, because Allow asks for it (`/api/ai-connections/{id}/allow` with **step-up** minted within 120 s, for a member's own AI only) |
 | POST | `/api/bot/member-ai/withdraw` | the member who asked; 404 for everybody else | only while the request is open |
 | POST | `/api/bot/member-ai/wake` | the keeper; the owner only to turn off | who may call the AI in chat |

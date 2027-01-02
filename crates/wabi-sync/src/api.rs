@@ -299,13 +299,14 @@ impl WabiClient {
         }
         // Answers that leave the rest of the round possible: 403 is a member
         // or a token that may read and not write, 400 a name the server does
-        // not accept, 413 a file over its size limit, and 422 a path its own
-        // `.wabiignore` excludes (the body says so). 500 is kept for servers
+        // not accept, 413 a file over its size limit, 422 a path its own
+        // `.wabiignore` excludes (the body says so), and 507 a file its disk
+        // has no room for, where a smaller one may still fit. 500 is kept for servers
         // that predate the 422 and gave no reason. Everything else (401, 404, 501, a gateway
         // error) means the round cannot work and is an error. Someone with
         // no access at all gets their 403 from the manifest, and that one
         // still ends the round.
-        if matches!(resp.status().as_u16(), 400 | 403 | 413 | 422 | 500) {
+        if matches!(resp.status().as_u16(), 400 | 403 | 413 | 422 | 500 | 507) {
             let status = resp.status().as_u16();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let reason = body["error"].as_str().unwrap_or_default().to_string();

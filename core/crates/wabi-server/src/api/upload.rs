@@ -77,6 +77,15 @@ pub struct UploadSession {
 }
 
 impl UploadSession {
+    /// Whether this is `other` from before: the same file for the same place, and nothing of it has come.
+    /// A file an AI prepares is one of its own, even when it announces the same name again.
+    pub(crate) fn is_first_try_of(&self, other: &Self) -> bool {
+        self.prepared_for.is_none()
+            && other.prepared_for.is_none()
+            && self.uploaded_bytes == 0
+            && (&self.file_name, self.file_size, &self.channel_id, self.for_album) == (&other.file_name, other.file_size, &other.channel_id, other.for_album)
+            && self.uploader_id == other.uploader_id
+    }
     /// What it is called once it is in its place.
     pub(crate) fn final_name(&self) -> String {
         format!("{}{}", self.upload_id, self.extension)
@@ -87,6 +96,8 @@ impl UploadSession {
 pub struct UploadState {
     pub sessions: RwLock<HashMap<String, UploadSession>>,
     places: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
+    /// Files that come in one piece and are not stored yet (`crate::upload_share`).
+    pub(crate) coming: crate::upload_share::Coming,
 }
 
 /// Chunks of one account that are in memory at a time. The app sends a few, and the next one waits.
@@ -352,6 +363,7 @@ pub(super) async fn start_upload(
         write_gate: Arc::new(Mutex::new(())),
     };
 
+    let share = crate::upload_share::turn(state, auth.user_id).await;
     {
         // Counted and added in one step, so many at once cannot share the last place.
         let mut sessions = state.upload_state.sessions.write().await;
@@ -362,6 +374,13 @@ pub(super) async fn start_upload(
             upload_limits::check_waiting(waiting.map(|open| open.file_size), req.file_size)?;
         }
         sessions.insert(upload_id.clone(), session);
+    }
+    // It counts with its whole size from here, so many at once cannot share the last room.
+    if let Some(share) = share {
+        if let Err(refused) = share.admit_upload(state, &upload_id).await {
+            state.upload_state.sessions.write().await.remove(&upload_id);
+            return Err(refused);
+        }
     }
     if let Err(error) = File::create(&temp_path).await {
         state.upload_state.sessions.write().await.remove(&upload_id);
@@ -942,6 +961,7 @@ async fn add_small_copy(
         .ok_or_else(|| AppError::BadRequest("A small copy needs its width and height".into()))?;
 
     upload_limits::require_room(std::path::Path::new(&state.config.uploads_dir), bytes.len() as u64).await?;
+    let _share = crate::upload_share::admit_bytes(&state, auth.user_id, bytes.len() as u64).await?;
     let changing = state.small_copies.changing().await;
     if state.upload_registry.is_revoked(&photo.filename).await {
         return Err(not_yours());
@@ -1026,6 +1046,7 @@ async fn upload_simple(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    let _share = crate::upload_share::admit_bytes(&state, auth.user_id, file_data.len() as u64).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -1105,6 +1126,7 @@ pub async fn upload_background_image(
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
+    let _share = crate::upload_share::admit_bytes(&state, auth.user_id, file_data.len() as u64).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -1206,6 +1228,7 @@ pub async fn upload_profile_media(
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
+    let _share = crate::upload_share::admit_bytes(&state, auth.user_id, file_data.len() as u64).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -1271,6 +1294,7 @@ pub async fn upload_profile_picture(
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
+    let _share = crate::upload_share::admit_bytes(&state, auth.user_id, file_data.len() as u64).await?;
     state
         .upload_registry
         .publish_bytes(

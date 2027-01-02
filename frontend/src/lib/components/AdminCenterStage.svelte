@@ -30,6 +30,7 @@
 	import PrivacyCenter from './admin/PrivacyCenter.svelte';
 	import BotActivityLogRow from './admin/BotActivityLogRow.svelte';
 	import BotBlobDownloadsRow from './admin/BotBlobDownloadsRow.svelte';
+	import DiskShareRow from './admin/DiskShareRow.svelte';
 	import EraseDeletedFilesRow from './admin/EraseDeletedFilesRow.svelte';
 	import { showToast } from '$lib/toast';
 	import StorageCenter from './admin/StorageCenter.svelte';
@@ -212,7 +213,7 @@
 				{:else if section === 'privacy'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter /><BotActivityLogRow />{/key}
 				{:else if section === 'storage'}
-					{#key JSON.stringify([$activeServerUrl, accountId, role])}<EraseDeletedFilesRow /><BotBlobDownloadsRow />{/key}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<DiskShareRow /><EraseDeletedFilesRow /><BotBlobDownloadsRow />{/key}
 					<StorageCenter />
 					{:else if section === 'infrastructure'}
 						{#key JSON.stringify([$activeServerUrl, accountId, role])}<InfrastructureCenter owner={role === 'owner'} />{/key}

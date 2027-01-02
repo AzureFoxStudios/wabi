@@ -75,6 +75,13 @@ impl UploadMeta {
     }
 }
 
+/// What a file takes on the disk. A `closed` one can have been erased, and so can one that is lost.
+pub(crate) struct FileSize {
+    pub name: String,
+    pub size: u64,
+    pub closed: bool,
+}
+
 /// Why nobody gets a file that is not closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -366,6 +373,21 @@ impl UploadRegistry {
         let mut all: Vec<UploadMeta> = guard.files.values().map(UploadMeta::without_note).collect();
         all.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         all
+    }
+
+    /// Every file these accounts uploaded, also closed and erased ones.
+    pub(crate) async fn sizes_of(&self, whose: impl Fn(i64) -> bool) -> Vec<FileSize> {
+        let guard = self.inner.read().await;
+        guard.files.values()
+            .filter(|meta| meta.uploader_id.is_some_and(&whose))
+            .map(|meta| FileSize {
+                closed: guard.revoked.contains(&meta.filename)
+                    || guard.lost.contains_key(&meta.filename)
+                    || guard.away.contains_key(&meta.filename),
+                name: meta.filename.clone(),
+                size: meta.size,
+            })
+            .collect()
     }
 
     /// List all recorded files belonging to a channel.
