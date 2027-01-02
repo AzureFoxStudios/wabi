@@ -222,6 +222,11 @@ impl InstanceCheckpointBoundary {
                         root_key: state.wdb.engine().bootstrap_key(),
                         metadata,
                         went_on: frozen.went_on,
+                        gone: &|| {
+                            let uploads = std::path::Path::new(&state.config.uploads_dir);
+                            let look = state.upload_registry.gone_since_the_last_look(uploads, state.wdb.engine());
+                            Ok(tokio::runtime::Handle::current().block_on(look)?)
+                        },
                     },
                     &recipient,
                     &output,

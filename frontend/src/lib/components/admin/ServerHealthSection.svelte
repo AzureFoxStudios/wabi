@@ -2,8 +2,9 @@
 	import { _ } from '$lib/i18n';
 	import { formatDashboardBytes, formatDashboardUptime, type AdminServerHealth } from '$lib/adminDashboard';
 
-	let { health, loading = false, stale = false, expanded = false }: {
+	let { health, loading = false, stale = false, expanded = false, onOpenStorage }: {
 		health?: AdminServerHealth;
+		onOpenStorage?: () => void;
 		loading?: boolean;
 		stale?: boolean;
 		expanded?: boolean;
@@ -23,6 +24,10 @@
 			: ready ? $_('server_health.ready_note')
 			: health.diskFull && health.writerRunning ? $_('server_health.disk_full_note')
 			: $_('server_health.unhealthy_note')}</p>
+		{#if health.lostUploads}
+			<p class="admin-home-description" role="status">{$_('server_health.lost_uploads', { values: { count: health.lostUploads } })}</p>
+			{#if onOpenStorage}<button type="button" class="w-btn w-btn--sm" onclick={onOpenStorage}>{$_('server_health.open_storage')}</button>{/if}
+		{/if}
 		{#if health.olderFilesStay}<p class="admin-home-description">{$_('server_health.older_files_note')} <span lang="en">{health.olderFilesStay}</span></p>{/if}
 		<dl class="admin-health-metrics">
 			<div><dt>{$_('server_health.uptime')}</dt><dd>{formatDashboardUptime(health.uptimeSeconds)}</dd></div>

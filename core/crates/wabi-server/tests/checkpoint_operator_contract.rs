@@ -390,6 +390,38 @@ async fn accepted_owned_job_drains_without_deadlock_restores_state_and_retains_s
     );
 }
 
+/// A backup without most of the files would be taken for one. Without a single one it is good, and
+/// the server says what it is without.
+#[tokio::test]
+async fn a_live_backup_says_which_uploads_it_misses_and_is_none_without_most_of_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = AppState::new(config(temp.path())).await.unwrap();
+    let policy = policy(temp.path(), age::x25519::Identity::generate().to_public().to_string());
+    let records = policy.directory.clone();
+    state.checkpoint_jobs = CheckpointJobs::open(Some(policy), &state.config).unwrap();
+    let uploads = temp.path().join("uploads");
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        let kind = wabi_server::upload_registry::UploadKind::Avatar;
+        state.upload_registry.publish_bytes(&uploads, state.wdb.engine(), name, name, None, None, Some(1), kind, b"right").await.unwrap();
+    }
+    let state = Arc::new(state);
+    let app = build_operator_router(state.clone());
+    let lost = async || call(&app, "GET", "127.0.0.1:33001", Some(SECRET)).await.1["lostUploads"].clone();
+
+    std::fs::rename(&uploads, temp.path().join("unplugged")).unwrap();
+    state.checkpoint_jobs.start(state.clone()).unwrap();
+    assert_eq!(finished(&state).await.failure_code.as_deref(), Some("checkpoint_uploads_missing"));
+    assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0, "a disk that is away does not fill the folder with records");
+    std::fs::rename(temp.path().join("unplugged"), &uploads).unwrap();
+    assert_eq!(lost().await, 0);
+
+    std::fs::remove_file(uploads.join("b.bin")).unwrap();
+    state.checkpoint_jobs.start(state.clone()).unwrap();
+    let job = finished(&state).await;
+    assert_eq!((job.phase, job.failure_code.as_deref()), (CheckpointPhase::Ready, None));
+    assert_eq!((lost().await, state.upload_registry.all_lost().await), (json!(1), vec!["b.bin".to_owned()]));
+}
+
 #[tokio::test]
 async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without_promotion() {
     let temp = tempfile::tempdir().unwrap();

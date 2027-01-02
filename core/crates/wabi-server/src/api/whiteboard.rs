@@ -578,6 +578,11 @@ async fn list_whiteboard_fonts(
                     Some(v) => v,
                     None => continue,
                 };
+                // Nobody could load it.
+                let registry = &state.upload_registry;
+                if registry.is_revoked(&file_name_str).await || registry.is_lost(&file_name_str).await {
+                    continue;
+                }
                 let family = font_family_from_filename(&recovered);
                 let mime_type = std::path::Path::new(&recovered)
                     .extension()
@@ -666,6 +671,12 @@ async fn serve_whiteboard_file(
         return Ok(Response::builder()
             .status(StatusCode::GONE)
             .body(Body::from("File has been revoked"))
+            .unwrap());
+    }
+    if state.upload_registry.is_lost(&file_id).await {
+        return Ok(Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("This file is not on the server any more"))
             .unwrap());
     }
 

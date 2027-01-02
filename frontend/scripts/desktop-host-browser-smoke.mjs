@@ -14,14 +14,25 @@ const report = { boundary: 'Real Svelte host/join routes + server/account stores
 let vite, browser, page, origin;
 let failStart = false, joinSetup = false;
 let lanAddresses = ['http://192.168.1.25:43129'];
+/** The way in from another house: the address and the key an invitation brings, and whether there is one right now. */
+const DOOR={address:'tc'+'Ab1_-'.repeat(20),port:3003,key:'cd'.repeat(32)};
+const FAR=`wabi://join#invite=${'ab'.repeat(32)}&door=${DOOR.address}&at=3003&key=${DOOR.key}`;
+let farWorks=true;
+/** The tunnels the app's native part opened, newest last, and what went wrong on the way. */
+const tunnels=[];
+let addressTries=0, deafOwnDoor=0, deafVisit=0, deadWays=0;
+/** Whether an owner has private access on, which is a choice of its own in Admin. */
+let privateAccess=true;
 let invitationGate;
 let inviteExpiresAtOverride;
-const fresh = () => ({ running:false, ready:false, setupRequired:null, localUrl:null, sharing:'local', error:null, dataDirectory:'/synthetic/Wabi/community', logDirectory:'/synthetic/Wabi/logs', backupIds:[], binaryAvailable:true, buildRevision:'synthetic-ui-fixture', testBuild:true, communityName:null, hasCommunity:false, serverId:null });
+const fresh = () => ({ running:false, ready:false, setupRequired:null, localUrl:null, sharing:'local', byItself:false, error:null, dataDirectory:'/synthetic/Wabi/community', logDirectory:'/synthetic/Wabi/logs', backupIds:[], binaryAvailable:true, buildRevision:'synthetic-ui-fixture', testBuild:true, communityName:null, hasCommunity:false, serverId:null });
 let host = fresh();
 let lastAccount;
 let owned = false;
 /** A start that goes on until somebody stops it, as the first one after an update can. */
 let slowStart = null;
+/** The place is opening by itself at the start of the app, and goes on until somebody stops it. */
+let slowBegin = null;
 /** A stop waits until a backup is copied. */
 let stopWaitsFor = null;
 let stopArrives = () => {};
@@ -35,6 +46,10 @@ let firstQr;
 let accounts=[{userId:42,username:'fixture-owner'}];
 const bots=new Set();
 const keychain = new Map();
+/** The ports that were kept for a place, and whose invitation the place behind the computer's own way knows. */
+const keptPlaces=[];let knowsInvitation=true;
+/** What the place in the other house says about itself. */
+let farFace={brandName:'Far friends'};
 const account = { accessToken:'synthetic-access-not-a-credential', refreshToken:'synthetic-refresh-not-a-credential', user:{id:42,username:'fixture-owner'} };
 async function native(name, args) {
   // Do not write owner passwords or invitation secrets into the report.
@@ -43,7 +58,7 @@ async function native(name, args) {
   if(name === 'secure_auth_get') return keychain.get(args.serverScope) ?? null;
   if(name === 'secure_auth_set') { keychain.set(args.serverScope,{accessToken:args.accessToken,refreshToken:args.refreshToken});return null; }
   if(name === 'secure_auth_delete') { keychain.delete(args.serverScope);return null; }
-  if(name === 'host_status') return {...host};
+  if(name === 'host_status') { if(slowBegin){await new Promise(stopped=>{slowBegin=stopped;});slowBegin=null;} return {...host}; }
   if(name === 'host_lan_addresses') return [...lanAddresses];
   if(slowStart && ['host_start','host_restart','host_sharing','host_backup'].includes(name)) { await new Promise(stopped=>{slowStart=stopped;});slowStart=null;
     // The copy is done by then: the app answers with it, and the community stays closed.
@@ -56,15 +71,21 @@ async function native(name, args) {
     if(wrongPassword) throw new Error('Invalid username or password');
     if(args.register) { lastAccount=args;assert.equal(owned,false); owned=true;host.setupRequired=false;host.communityName=args.communityName; }
     return account;
-  } else if(name === 'host_stop') { if(refuseStop){refuseStop=false;throw new Error('not now');}stopArrives();await stopWaitsFor;slowStart?.();host.running=false;host.ready=false;host.setupRequired=null; }
-  else if(name === 'host_sharing') { assert.equal(owned,true);assert.equal(args.confirm,true);host.sharing=args.lan?'lan':'local'; }
-  else if(name === 'host_invite') { assert.equal(owned,true); if(refuseOwner)throw new Error('Owner access required to manage invitations'); if(invitationGate){invitationGate.started();await invitationGate.wait;} return {token:'ab'.repeat(32),expiresAt:inviteExpiresAtOverride ?? Math.floor(Date.now()/1000)+86400}; }
+  } else if(name === 'host_stop') { if(refuseStop){refuseStop=false;throw new Error('not now');}stopArrives();await stopWaitsFor;slowStart?.();slowBegin?.();host.running=false;host.ready=false;host.setupRequired=null; }
+  else if(name === 'host_sharing') { assert.equal(owned,true);assert.equal(args.confirm,true);host.sharing=args.lan?'lan':args.away?'away':'local';host.awayOff=host.sharing==='away'&&!privateAccess; }
+  else if(name === 'host_by_itself') host.byItself=args.on;
+  else if(name === 'host_invite') { assert.equal(owned,true); if(refuseOwner)throw new Error('Owner access required to manage invitations'); if(invitationGate){invitationGate.started();await invitationGate.wait;} if(args.anywhere&&farWorks){privateAccess=true;host.awayOff=host.accessOff=false;} if(args.anywhere&&!farWorks&&host.sharing==='away')throw new Error('No way out of this house right now: no relay answered'); return {token:'ab'.repeat(32),expiresAt:inviteExpiresAtOverride ?? Math.floor(Date.now()/1000)+86400,...(!args.anywhere?{}:farWorks?{door:DOOR}:{doorProblem:'no relay answered'})}; }
+  else if(name === 'tailcat_connect'&&deadWays-->0) { tunnels.push({name:'nothing'}); throw 'tailcat socks exited immediately (bad address or no network)'; }
+  else if(name === 'tailcat_visit' || name === 'tailcat_connect') { tunnels.push({name,...args}); const visit=name==='tailcat_visit'; return {proxyPort:visit?20111:20222,tunnelKey:(visit?'11':'22').repeat(32),sameAddress:false,openToLocalPrograms:false}; }
+  else if(name === 'tailcat_register_key') { assert.equal(args.invited,DOOR.address,'a key of its own for this place'); return 'nodekey:'+'ef'.repeat(32); }
+  else if(name === 'tailcat_keep') { assert.equal(args.port,20222); keptPlaces.push(args.port); return null; }
+  else if(name === 'tailcat_disconnect') { tunnels.push({name}); return null; }
   else if(name === 'host_backup') { assert.equal(args.confirm,true);host.backupIds=['snapshot-fixture']; }
   else if(name === 'host_restore') { assert.equal(args.id,'snapshot-fixture');assert.equal(args.confirm,true);host.sharing='local'; }
   else if(name !== 'host_open_folder' && name !== 'host_quit') throw new Error('Unexpected native command '+name);
   return {...host};
 }
-const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/(app)/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
+const entry = `import '${appPage}'; import {mount,unmount} from 'svelte'; import Host from '/src/routes/(app)/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; const shown=mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureLeave=()=>{history.pushState({},'','/host');unmount(shown)}; window.fixtureReady=true;`;
 const plugin = {
   name:'desktop-host-synthetic-boundaries',enforce:'pre',
   resolveId(id, importer) {
@@ -110,6 +131,8 @@ async function signInAfterRestore() {
   await page.getByLabel('Your name',{exact:true}).fill('fixture-owner');await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
   await button('Sign in').click();await page.getByLabel('Password',{exact:true}).waitFor({state:'hidden'});assert.equal(calls('host_invite'),issued);
 }
+/** Words nobody should have to know to let a friend in, or to come. */
+const plainWords = async () => assert.doesNotMatch(await page.locator('main').innerText(),/\b(key|tunnel|relay|port|proxy|Tailcat)\b/i);
 const calls = name => report.commands.filter(command=>command.name===name).length;
 try {
   vite=await createServer({root,configFile:false,cacheDir:`${scratch}/vite-cache`,resolve:{alias:{$lib:root+'src/lib'}},plugins:[plugin,svelte({configFile:false})],server:{host:'127.0.0.1',port:0,open:false}});
@@ -142,6 +165,23 @@ try {
       const answer=id?{userId:id,isBot:bots.has(id)}:{'/api/users':accounts,'/api/public/frontend-app-metadata':{},'/api/public/launch-page':{},'/api/auth/logout':{ok:true},'/api/channels':{channels:[{id:'v',name:'general',channel_type:'voice',position:0},{id:'talk',name:'general',channel_type:'text',position:1}]}}[url.pathname];
       if(answer)return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(answer)});
     }
+    // Another house: every request carries the tunnel's key, and only the last tunnel answers.
+    if(['http://127.0.0.1:20111','http://127.0.0.1:20222'].includes(url.origin)){
+      const visiting=url.port==='20111', key=`/_wabi-tunnel/${(visiting?'11':'22').repeat(32)}`;
+      assert.ok(url.pathname.startsWith(key),'the key of this tunnel');assert.equal(tunnels.at(-1).name,visiting?'tailcat_visit':'tailcat_connect');
+      const asked=route.request().method()+' '+url.pathname.slice(key.length);report.requests.at(-1).path=asked;
+      if(visiting&&asked==='GET /api/setup/status'&&deafVisit-->0)return route.fulfill({status:502});
+      if(!visiting&&asked==='GET /api/setup/status'&&deafOwnDoor-->0)return route.fulfill({status:502});
+      if(asked==='POST /api/auth/login'){const {username,password}=route.request().postDataJSON();return username==='mia'&&password==='mia-password'?route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...account,user:{id:74,username:'Mia'},staffPasswordReset:{at:1766000000000}})}):route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Invalid username or password'})});}
+      if(asked==='POST /api/auth/register')assert.equal(route.request().postDataJSON().inviteToken,'ab'.repeat(32));
+      const open={'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':farFace,
+        'POST /api/auth/register':{...account,user:{id:74,username:'Mia'}},'POST /api/addons/tailcat/keys':{id:'k'},'GET /api/addons/tailcat/connect':{address:addressTries++<1?null:'tcMembers',pipePort:3002}};
+      const inside={'GET /api/addons/tailcat/connect':{address:'tcMembers',pipePort:3002,invitedAddress:knowsInvitation?DOOR.address:'tcSomebodyElse'},'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':{brandName:'Far friends'},'GET /api/server-center/reception':{roles:[],rooms:[],waitingForRole:false},'GET /api/server-center/rules':{rules:{text:''}},
+        'GET /api/public/frontend-app-metadata':{},'GET /api/channels':{channels:[{id:'far-talk',name:'general',channel_type:'text',position:0}]},'POST /api/server-center/reception/complete':{ok:true},'POST /api/auth/logout':{ok:true}};
+      const answer=(visiting?open:inside)[asked];
+      if(answer)return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(answer)});
+      return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'not through this door: '+asked})});
+    }
     throw new Error('Unexpected external request '+url.origin+url.pathname);
   });
   await check('The first screen has two ways, and an address never starts hosting',async()=>{
@@ -151,11 +191,11 @@ try {
     assert.notEqual(headingColor,'rgb(0, 0, 0)','standalone hosting must initialize the existing theme');
     await shot('01-start');
     await page.locator('.choice',{hasText:'I have an invitation'}).click();await title('Paste your invitation');
-    await page.getByLabel('Invitation link or server address').fill('https://joined.example');
+    await page.getByLabel('Your friend\'s message, a link or a server address').fill('https://joined.example');
     joinSetup=true;await button('Go on').click();
     await page.getByRole('alert').filter({hasText:'hasn\'t finished setting it up'}).waitFor();
     assert.equal(calls('host_start'),0);assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),null);
-    await page.getByLabel('Invitation link or server address').fill('hello');await button('Go on').click();
+    await page.getByLabel('Your friend\'s message, a link or a server address').fill('hello');await button('Go on').click();
     await page.getByRole('alert').filter({hasText:'isn\'t an invitation from Wabi'}).waitFor();assert.doesNotMatch(await page.locator('main').innerText(),/Error|undefined|TypeError/);
     await shot('02-join');await button('Back').click();await title('What do you want to do?');
   });
@@ -184,14 +224,25 @@ try {
     assert.equal(host.sharing,'local');assert.equal(calls('host_invite'),0);await shot('04-ready');
   });
   await check('Inviting asks before it opens to the Wi-Fi, then shows a code and a link without anybody typing an address',async()=>{
-    await button('Invite a friend').click();await title('Open it to your Wi-Fi?');await shot('05-wifi');
+    await button('Invite a friend').click();await title('Let your friends in?');await plainWords();await shot('05-wifi');
     await button('Back').click();await title('My communities');
     assert.equal(calls('host_sharing'),0);assert.equal(calls('host_invite'),0);
-    await button('Invite a friend').click();await button('Let friends in').click();await title('Show this to your friend');
+    await button('Invite a friend').click();await button('Let friends in').click();await title('Send this to your friend');
     await page.locator('#invite-result').waitFor();assert.equal(host.sharing,'lan');
     assert.equal(await page.locator('#invite-result').inputValue(),LINK);
     const picture=page.getByRole('img',{name:'One-use invitation QR code'});await picture.waitFor();
-    firstQr=await picture.getAttribute('src');assert.match(firstQr,/^data:image\/png;base64,/);await shot('06-code');
+    // The message works from another house, and nobody has to add a word to it.
+    const letter=await page.locator('#invite-message').inputValue();assert.ok(letter.endsWith(FAR));assert.match(letter,/Synthetic friends[^]*releases\/tag\/dev[^]*“I have an invitation”/);assert.doesNotMatch(letter.replace(FAR,''),/\b(key|tunnel|relay|port)\b/i);
+    firstQr=await picture.getAttribute('src');assert.match(firstQr,/^data:image\/png;base64,/);await plainWords();await shot('06-code');
+  });
+  await check('Without a way out of this house it says so, and the code for the Wi-Fi still works',async()=>{
+    farWorks=false;await loadHost('#invite');await title('Show this to your friend');await page.getByText("From another house it doesn't work right now.",{exact:false}).waitFor();
+    assert.equal(await page.locator('#invite-message').count(),0);assert.equal(await page.locator('#invite-result').inputValue(),LINK);await shot('06-code-wifi-only');
+    farWorks=true;await button('Try again').click();await title('Send this to your friend');await page.locator('#invite-message').waitFor();
+  });
+  await check('Whoever said yes only to the Wi-Fi is asked again before other houses get in',async()=>{
+    const issued=calls('host_invite');await page.evaluate(()=>localStorage.removeItem('wabi.host.anywhere.v1'));
+    await loadHost('#invite');await title('Let your friends in?');assert.equal(calls('host_invite'),issued);await button('Let friends in').click();await page.locator('#invite-message').waitFor();
   });
   await check('Another address redraws the same invitation; without a network none is used up',async()=>{
     lanAddresses.push('http://10.0.0.2:43129');const issued=calls('host_invite');
@@ -206,7 +257,7 @@ try {
     lanAddresses=['http://192.168.1.25:43129'];await button('Try again').click();await page.locator('#invite-result').waitFor();
   });
   await check('It notices a friend, not an AI, and leads into the room with the cursor asked for',async()=>{
-    bots.add(50);accounts=[...accounts,{userId:50,username:'claude'}];await page.waitForTimeout(3500);await title('Show this to your friend');
+    bots.add(50);accounts=[...accounts,{userId:50,username:'claude'}];await page.waitForTimeout(3500);await title('Send this to your friend');
     accounts=[...accounts,{userId:51,username:'Mia'}];await title('Mia is here');await shot('08-here');
     await button('Say hi').click();await opened();
     assert.equal(await pendingRoom(),'talk');assert.ok(await page.evaluate(()=>sessionStorage.getItem('wabi.cursorInRoom.v1')));
@@ -221,7 +272,26 @@ try {
     switchedOff();await loadHost();await title("Your friends can't get in yet");
     Object.assign(host,{running:true,ready:true,setupRequired:false,sharing:'lan'});
     await page.evaluate(()=>{window.kept=true;dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
-    await page.waitForFunction(()=>!window.kept);await title('My communities');await page.getByText('Open to your Wi-Fi',{exact:true}).waitFor();
+    await page.waitForFunction(()=>!window.kept);await title('My communities');await page.getByText('Open to your friends',{exact:true}).waitFor();
+  });
+  await check('In a café: only friends in other houses, and the Wi-Fi stays shut in every way',async()=>{
+    host.sharing='local';const keptAddresses=lanAddresses;lanAddresses=[];
+    await loadHost('#invite');await title('Let your friends in?');await button('Only friends in other houses').click();await title('Send this to your friend');
+    await page.locator('#invite-message').waitFor();assert.equal(host.sharing,'away');
+    assert.equal(await page.locator('#invite-result').count(),0);assert.equal(await page.locator('.invitation-qr').count(),0);await page.getByText('Your Wi-Fi is shut right now.',{exact:false}).waitFor();await plainWords();await shot('06-code-away');
+    const issued=calls('host_invite');await loadHost('#invite');await page.locator('#invite-message').waitFor();assert.equal(calls('host_invite'),issued+1,'it is not asked again');
+    farWorks=false;await button("It doesn't open?").click();await button('Make a new link').click();await page.getByRole('alert').filter({hasText:'nobody gets in right now'}).waitFor();assert.equal(await page.locator('#invite-message').count(),0);
+    farWorks=true;await button('Try again').click();await page.locator('#invite-message').waitFor();
+    lanAddresses=keptAddresses;await button('Open it to the Wi-Fi').click();await title('Let your friends in?');await button('Let friends in').click();await page.locator('#invite-result').waitFor();assert.equal(host.sharing,'lan');
+  });
+  await check('After a restart the tick is for the next time; pressing nothing opens nothing',async()=>{
+    switchedOff();await loadHost();await title("Your friends can't get in yet");const sharing=calls('host_sharing');
+    const tick=page.getByRole('checkbox',{name:/Open by itself when Wabi starts/});assert.equal(await tick.isChecked(),false);await tick.check();await page.waitForFunction(()=>!document.querySelector('main button:disabled'));
+    assert.equal(host.byItself,true);assert.equal(await tick.isChecked(),true);assert.equal(host.running,false);assert.equal(calls('host_sharing'),sharing);await plainWords();await shot('09-closed-tick');
+    await button('Only friends in other houses').click();await opened();assert.equal(host.sharing,'away');
+    await loadHost();await page.getByText('Open to friends in other houses',{exact:true}).waitFor();
+    await button('Hosting settings').click();await title('Hosting settings');await tick.uncheck();await page.waitForFunction(()=>!document.querySelector('main button:disabled'));assert.equal(host.byItself,false);
+    await button('Only me').click();await button('Continue').click();await button('Only me').waitFor({state:'detached'});assert.equal(host.sharing,'local');
   });
   await check('Without a network nothing opens, and "stay out" shuts what was open',async()=>{
     lanAddresses=[];switchedOff();const sharing=calls('host_sharing');
@@ -229,13 +299,13 @@ try {
     assert.equal(calls('host_sharing'),sharing,'no address, so it was never opened');assert.equal(host.sharing,'local');
     host.sharing='lan'; // as after a try that broke off halfway
     await page.waitForTimeout(3000);await button('I know, get on with it').click();await opened();assert.equal(host.sharing,'local');
-    lanAddresses=['http://192.168.1.25:43129'];await loadHost('#invite');await title('Open it to your Wi-Fi?');
+    lanAddresses=['http://192.168.1.25:43129'];await loadHost('#invite');await title('Let your friends in?');
     lanAddresses=[];await button('Let friends in').click();await page.getByRole('alert').filter({hasText:'find your home network'}).waitFor();assert.equal(host.sharing,'local');
     lanAddresses=['http://192.168.1.25:43129'];await button('Let friends in').click();await page.locator('#invite-result').waitFor();
   });
   await check('A changed address is shown to pass on, once',async()=>{
     switchedOff();lanAddresses=['http://192.168.1.77:43129','http://192.168.7.7:43129'];const issued=calls('host_invite');
-    await loadHost();await button('Let them in again').click();await title('Your friends need a new link');
+    await loadHost();await button('Let them in again').click();await title('Friends in your Wi-Fi need a new link');
     assert.equal(await page.locator('#invite-result').inputValue(),lanAddresses[0]);assert.equal(calls('host_invite'),issued);await shot('10-moved');
     await page.locator('#lan-address').selectOption(lanAddresses[1]);assert.equal(await page.locator('#invite-result').inputValue(),lanAddresses[1]);
     await button('Go in').click();await opened();
@@ -285,6 +355,12 @@ try {
     assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);assert.equal(await page.getByText('can take several minutes').count(),0);
     await title("Your friends can't get in yet");await button('I know, get on with it').click();await opened();
   });
+  await check('The place opens by itself at the start, that takes long, and there is a way out of it',async()=>{
+    switchedOff();slowBegin=()=>{};const stops=calls('host_stop');await page.goto('about:blank');await page.goto(origin+'/host');
+    const slow=page.getByRole('status').filter({hasText:'can take several minutes'});await slow.waitFor();await shot('22-begins-slowly');
+    await slow.getByRole('button',{name:'Stop',exact:true}).click();await title("Your friends can't get in yet");assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
+    Object.assign(host,{running:true,ready:true,setupRequired:false});
+  });
   await check('The Wi-Fi and a backup start the server again too, and that can be stopped as well',async()=>{
     const stopIt=async()=>{
       const stops=calls('host_stop'),slow=page.getByRole('status').filter({hasText:'can take several minutes'});
@@ -292,7 +368,7 @@ try {
       assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
       Object.assign(host,{running:true,ready:true,setupRequired:false,error:null});
     };
-    await settings();await button('Open it to the Wi-Fi').click();await title('Open it to your Wi-Fi?');
+    await settings();await button('Open it to the Wi-Fi').click();await title('Let your friends in?');
     slowStart=()=>{};await button('Let friends in').click();await stopIt();assert.equal(host.sharing,'local');
     await settings();await button('Backup').first().click();slowStart=()=>{};await button('Continue').click();
     let stops=calls('host_stop');const line=page.locator('.community-busy');let copied;stopWaitsFor=new Promise(done=>{copied=done;});const stopArrived=new Promise(done=>{stopArrives=done;});
@@ -318,7 +394,7 @@ try {
   await check('An address for the Wi-Fi is refused before anything is issued while it is shut; opening it asks first',async()=>{
     const issued=calls('host_invite'), sharing=calls('host_sharing');
     await page.locator('#share-address').fill('http://192.168.1.25:43129');await button('Create one-use invitation').click();await page.getByRole('alert').filter({hasText:'needs the Wi-Fi to be open'}).waitFor();assert.equal(calls('host_invite'),issued);
-    await button('Open it to the Wi-Fi').click();await title('Open it to your Wi-Fi?');assert.equal(calls('host_sharing'),sharing);
+    await button('Open it to the Wi-Fi').click();await title('Let your friends in?');assert.equal(calls('host_sharing'),sharing);
     await button('Let friends in').click();await title('Hosting settings');await button('Close it to the Wi-Fi').waitFor();assert.equal(calls('host_sharing'),sharing+1);
     await page.locator('#share-address').fill('http://127.0.0.1:43129');await button('Create one-use invitation').click();await page.getByRole('alert').filter({hasText:'only works on this computer'}).waitFor();assert.equal(calls('host_invite'),issued);
     await page.locator('#share-address').fill('http://192.168.1.25:43129');await button('Create one-use invitation').click();await page.locator('#invite-result').waitFor();assert.equal(await page.locator('#invite-result').inputValue(),LINK);
@@ -350,12 +426,12 @@ try {
   });
   const forgetTokens=()=>page.evaluate(()=>{for(const store of [localStorage,sessionStorage])for(const key of Object.keys(store))if(/token|auth/i.test(key))store.removeItem(key)});
   await check('A sign-in that only the system keeps is found, and nobody is asked again',async()=>{
-    assert.ok(keychain.has(host.localUrl));await forgetTokens();await loadHost('#invite');await title('Open it to your Wi-Fi?');
+    assert.ok(keychain.has(host.localUrl));await forgetTokens();await loadHost('#invite');await title('Let your friends in?');
   });
   await check('Whoever is not signed in is asked for the owner first, then gets the code',async()=>{
     await forgetTokens();keychain.clear();
     await loadHost('#invite');await title('Is it you?');await page.getByLabel('Your name',{exact:true}).fill('Alex');await page.getByLabel('Password',{exact:true}).fill('synthetic-password');await button('Sign in').click();
-    await title('Open it to your Wi-Fi?');await button('Let friends in').click();await page.locator('#invite-result').waitFor();
+    await title('Let your friends in?');await button('Let friends in').click();await page.locator('#invite-result').waitFor();
   });
   await check('Invite join clears fragment, creates only remote member, preserves local account scope',async()=>{
     joinSetup=true;const starts=calls('host_start'),accounts=calls('host_account');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Your name',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
@@ -367,9 +443,77 @@ try {
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('wabi.savedServers.v1')));
     assert.equal(saved.entries.length,2);assert.equal(saved.entries.find(x=>x.url===host.localUrl).lastDbUserId,42);assert.equal(saved.entries.find(x=>x.url==='https://joined.example').lastDbUserId,73);
   });
+  const paste=async(text,title='Far friends')=>{await loadHost();await page.locator('.choice',{hasText:'I have an invitation'}).click();await page.locator('#join-address').fill(text);await button('Go on').click();await page.getByRole('heading',{name:title,exact:true}).waitFor();};
+  await check('From another house: paste the message, a name, a password, and in; the invitation\'s key is gone afterwards',async()=>{
+    addressTries=0;deafOwnDoor=2;deafVisit=2;const started=Date.now();
+    await paste(`Come to "Far friends" on Wabi! 1. Get Wabi: https://github.com/AzureFoxStudios/wabi/releases/tag/dev 2. Open it${FAR}`);
+    assert.equal(await page.getByRole('alert').count(),0,'a first silence is no answer');
+    assert.equal(new URL(page.url()).hash,'');assert.deepEqual(tunnels.at(-1),{name:'tailcat_visit',address:DOOR.address,pipePort:3003,key:DOOR.key});
+    await page.getByText('This place is new on this computer.',{exact:true}).waitFor();assert.doesNotMatch(await page.locator('main').innerText(),/127\.0\.0\.1|this Wi-Fi|tunnel|relay/i);await plainWords();await page.getByText('Already have an account here? Sign in').waitFor();await shot('15-far-join');
+    await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();await opened();
+    assert.deepEqual(tunnels.at(-1),{name:'tailcat_connect',address:'tcMembers',pipePort:3002,invited:DOOR.address});assert.deepEqual(keptPlaces,[20222]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),'http://127.0.0.1:20222');assert.equal(await pendingRoom(),'far-talk');
+    const kept=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}));assert.ok(!kept.includes(DOOR.key)&&!kept.includes('22'.repeat(32)),'no key is kept');
+    const saved=JSON.parse(JSON.parse(kept)['wabi.savedServers.v1']).entries.find(({url})=>url==='http://127.0.0.1:20222');assert.equal(saved.localAlias,'Far friends');assert.equal(saved.lastDbUserId,74);
+    console.log(`far join: ${Date.now()-started} ms`);
+  });
+  await check('From another house with an account already: sign in on the same page',async()=>{
+    await paste(FAR);await button('Sign in').click();await page.getByLabel('Your name',{exact:true}).fill('@mia');await page.getByLabel('Password',{exact:true}).fill('wrong');await shot('16-far-sign-in');
+    await button('Sign in').click();await page.getByRole('alert').filter({hasText:'Name or password is wrong'}).waitFor();
+    await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Sign in').click();await opened();
+    assert.equal(tunnels.at(-1).name,'tailcat_connect');
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.staffReset.signedIn'))),{server:'http://127.0.0.1:20222',user:74,at:1766000000000},'the app that opens says that staff set the password');await page.evaluate(()=>sessionStorage.clear());
+  });
+  await check('From another house: the change-over fails, the account stands, and the next press gets in',async()=>{
+    await page.evaluate(()=>{localStorage.removeItem('wabi.join.name')});deadWays=1;await paste(FAR);
+    await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();
+    await page.getByRole('alert').filter({hasText:'Your account is made. Only the last step is missing'}).waitFor();await plainWords();
+    // Another name would be another account, and the invitation is used up: both stand as they are.
+    for(const label of ['Your name','Password'])assert.equal(await page.getByLabel(label,{exact:true}).isDisabled(),true,label);
+    assert.equal(await page.getByText('Already have an account here?').count(),0);await shot('17-far-almost');
+    const registered=report.requests.filter(({path})=>path==='POST /api/auth/register').length;await button('Join').click();await opened();
+    assert.equal(report.requests.filter(({path})=>path==='POST /api/auth/register').length,registered,'one account');assert.equal(tunnels.at(-1).name,'tailcat_connect');
+  });
+  await check('From another house: a place without a name is new too, and one that says a known name late gets nothing yet',async()=>{
+    await page.evaluate(()=>localStorage.removeItem('wabi.join.name'));const list=await page.evaluate(()=>localStorage.getItem('wabi.savedServers.v1'));
+    farFace={};await paste(FAR,"You're invited");await page.getByText('This place is new on this computer.',{exact:true}).waitFor();await plainWords();await shot('20-far-no-name');
+    const sent=()=>report.requests.filter(({path})=>/^POST \/api\/auth\//.test(path)).length,before=sent();
+    farFace={brandName:'F\u0430r friends'};await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();
+    await page.getByText('is in your list already',{exact:false}).waitFor();await button('Join').waitFor();assert.equal(sent(),before,'neither the name nor the password went out');await shot('21-far-late-name');
+    await button('Join').click();await opened();assert.equal(sent(),before+1,'who has seen it can go on');
+    farFace={brandName:'Far friends'};await page.evaluate((list)=>localStorage.setItem('wabi.savedServers.v1',list),list);
+  });
+  await check('From another house: another place answers, so nothing is kept and the page says so',async()=>{
+    await page.evaluate(()=>localStorage.removeItem('wabi.join.name'));await paste(FAR);await page.getByText('“Far friends” is in your list already',{exact:false}).waitFor();await plainWords();await shot('19-far-same-name');
+    const before=keptPlaces.length,list=()=>page.evaluate(()=>JSON.stringify(Object.entries(localStorage).filter(([key])=>/savedServers|token|auth|serverUrl/i.test(key)).sort())),was=await list();
+    knowsInvitation=false;await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();
+    await page.getByRole('alert').filter({hasText:'a different place answered'}).waitFor();await plainWords();assert.equal(keptPlaces.length,before);assert.equal(tunnels.at(-1).name,'tailcat_disconnect');
+    assert.equal(await list(),was,'the list, the sign-ins and the place that opens next are as before');
+    knowsInvitation=true;await button('Join').click();await opened();assert.equal(keptPlaces.length,before+1);
+  });
+  await check('From another house: who leaves the page in the middle of joining stays where they went',async()=>{
+    await page.evaluate(()=>localStorage.removeItem('wabi.join.name'));await paste(FAR);const server=await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl'));
+    await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');const before=tunnels.length;deadWays=0;addressTries=-3;
+    await button('Join').click();await page.waitForRequest(request=>request.url().endsWith('/api/addons/tailcat/connect'));await page.evaluate(()=>window.fixtureLeave());
+    await title('My communities');await page.waitForTimeout(6000);assert.equal(new URL(page.url()).pathname,'/host');await title('My communities');
+    assert.equal(await page.locator('.community-list li',{hasText:'Far friends'}).locator('p').innerText(),'@Mia','an address on this computer says nothing');
+    assert.equal(tunnels.length,before,'nothing is connected behind the next page');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),server);addressTries=0;
+  });
+  await check('Open for other houses only, with private access switched off in Admin: the page says that nobody gets in',async()=>{
+    const before={...host},was=privateAccess;Object.assign(host,{running:true,ready:true,setupRequired:false,sharing:'away',awayOff:true});
+    await loadHost();await page.getByText('Nobody gets in: private access is off',{exact:true}).waitFor();assert.equal(await page.getByText('Open to friends in other houses',{exact:true}).count(),0);await shot('18-away-off');
+    await settings();await page.getByText("private access is switched off. “Invite a friend” switches it on again.",{exact:false}).waitFor();
+    host.awayOff=false;await loadHost();await page.getByText('Open to friends in other houses',{exact:true}).waitFor();Object.assign(host,before);privateAccess=was;
+  });
+  await check('Private access is switched off in Admin: “Invite a friend” says beforehand that it switches it on',async()=>{
+    const before={...host},was=privateAccess,line=()=>page.getByText('Private access is switched off. “Invite a friend” switches it on again.',{exact:true});
+    for(const [sharing,running] of [['lan',true],['local',true],['away',true],['local',false]]){Object.assign(host,{running,ready:running,setupRequired:running?false:null,sharing,awayOff:sharing==='away',accessOff:true});await loadHost();await line().waitFor();if(sharing==='lan'){await shot('20-invite-switches-on');await settings();await line().waitFor();}}
+    Object.assign(host,{running:true,ready:true,setupRequired:false,sharing:'lan',awayOff:false,accessOff:false});await loadHost();await page.getByRole('button',{name:'Invite a friend',exact:true}).first().waitFor();assert.equal(await line().count(),0);
+    Object.assign(host,before);privateAccess=was;
+  });
   await check('Narrow layout has no horizontal overflow and keeps primary actions reachable',async()=>{
     await page.setViewportSize({width:390,height:844});
-    for(const [hash,name] of [['','My communities'],['#invite','Show this to your friend'],['#settings','Hosting settings']]){
+    for(const [hash,name] of [['','My communities'],['#invite','Send this to your friend'],['#settings','Hosting settings']]){
       await loadHost(hash);await title(name);if(hash==='#invite')await page.locator('#invite-result').waitFor();
       assert.equal(await page.locator('main').evaluate(main=>main.scrollWidth<=main.clientWidth&&document.documentElement.scrollWidth<=innerWidth),true,name);
     }

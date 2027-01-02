@@ -41,6 +41,7 @@ test('the place on this computer is only spoken of from somewhere else, and when
 	expect(ownPlaceShut(kept, host(), THERE)).toBe('closed');
 	expect(ownPlaceShut(kept, host({ running: true, ready: true, setupRequired: false }), THERE)).toBe('alone');
 	expect(ownPlaceShut(kept, host({ running: true, ready: true, setupRequired: false, sharing: 'lan' }), THERE)).toBeNull();
+	expect(ownPlaceShut(kept, host({ running: true, ready: true, setupRequired: false, sharing: 'away' }), THERE)).toBeNull();
 	expect(ownPlaceShut(kept, host(), HERE)).toBeNull();
 	expect(ownPlaceShut(kept, host({ hasCommunity: false }), THERE)).toBeNull();
 	expect(ownPlaceShut(kept, host({ serverId: 'another' }), THERE)).toBeNull();

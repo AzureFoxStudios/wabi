@@ -298,6 +298,8 @@ pub struct AppState {
     /// gated — disabled = no subprocess, zero footprint). See
     /// core/addons/tailcat/backend and docs/plans/2026-09-01-tailcat-private-access.md.
     pub tailcat: Arc<wabi_tailcat::TailcatManager>,
+    /// The invitations that open private access for somebody without an account.
+    pub(crate) invite_door: Arc<crate::invite_door::InviteDoor>,
     /// Parsed profile_media per user (t_55544bc2). The init payload builds a
     /// UserView for every registered user on every socket connect; each used
     /// to serde_json-parse that user's whole layout_json. Cache maps
@@ -706,7 +708,7 @@ impl AppState {
         #[cfg(feature = "wabi-lore")]
         let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
-        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
+        let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -780,9 +782,15 @@ impl AppState {
         // Not earlier: only now is this data directory certainly ours.
         blob_registry.forget_unfinished().await;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
-        upload_registry
-            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
-            .await?;
+        let looked_for = upload_registry
+            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine(), crate::upload_registry::accepted_losses())
+            .await;
+        if let Err(error) = looked_for {
+            if let Some(most) = error.get_ref().and_then(|why| why.downcast_ref::<crate::upload_registry::MostAreLost>()) {
+                anyhow::bail!(most.refuses_to_start(desktop_bootstrap_token.is_some()));
+            }
+            return Err(error.into());
+        }
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies
             .forget_erased(Path::new(&config.uploads_dir), |name| {
@@ -828,6 +836,7 @@ impl AppState {
             config.port,
             std::path::Path::new(config.data_dir.as_str()),
         );
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, invite_door.clone(), node_registry.clone(), bot_registry.clone(), tailcat.clone()));
         // Owner's answer 13: only registered members' device keys reach the
         // private-access listener, including keys registered before the rule.
         // Owner's answer P1 (a): a member banned from the server or switched
@@ -857,6 +866,16 @@ impl AppState {
             tailcat.set_server_owner_check(Arc::new(move |user_id| {
                 let owner = owner.clone();
                 Box::pin(async move { *owner.read().await == Some(user_id) })
+            }));
+        }
+        {
+            let (door, owner) = (invite_door.clone(), owner_user_id.clone());
+            tailcat.set_invited_keys(Arc::new(move || {
+                let (door, owner) = (door.clone(), owner.clone());
+                Box::pin(async move {
+                    let owner = *owner.read().await;
+                    door.open_keys(owner)
+                })
             }));
         }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
@@ -973,6 +992,7 @@ impl AppState {
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,
+            invite_door,
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
