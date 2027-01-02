@@ -23,7 +23,7 @@ the old checkout to the new one keeps parts of the old version.
 
 ```bash
 # The rehearsal: about 25 minutes with 100,000 messages, 12 with --messages 2000.
-node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD
+node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD --new-tool ../wabi-snapshot-NEW
 
 # The speed check. Let nothing else run beside it. --long 600 adds ten minutes of use for each version.
 node scripts/update-rehearsal/speed.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --long 600
@@ -34,7 +34,7 @@ Two more, for once in a while:
 ```bash
 # The first visit in a browser on a slowed line.
 node scripts/update-rehearsal/first-visit.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW
-# Would the rehearsal notice a loss? Damages copies on purpose and wants each to be reported.
+# Would the rehearsal notice a loss? Damages copies on purpose: NEW has to put it right, or the rehearsal has to report it.
 node scripts/update-rehearsal/spoil-all.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --keep FOLDER
 ```
 
@@ -61,20 +61,30 @@ Do not measure how long a start takes that way, and never the speed.
 
 ## What the rehearsal does
 
-1. **Fills** three servers of OLD through their real doors: `full` (everything,
-   every setting changed), `plain` (nothing changed), `large` (many messages).
+1. **Fills** servers of OLD through their real doors: `full` (everything,
+   every setting changed), `used` (after that also everything in `use-new.mjs`), `plain`
+   (nothing changed), `large` (many messages).
 2. **Looks** as 18 kinds of person: every reading door of
    `docs/audits/authz-routes.json`, every room over the live connection, every
    file. First it checks that what was put in is really shown.
 3. **Updates** a copy and compares every answer, every row of the database,
    every upload byte for byte and every side file value by value. Then again
    after a second start, after a hard kill, and without the snapshot file. Each
-   time the database is also built again from its log alone, which is what a
-   later start may have to do.
-4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again;
-   once as it was left, once after people used OLD for a while. Only what those
-   people wrote may be new.
-5. **Restores** the backup with the commands of the runbook, read out of the runbook.
+   time NEW also reads everything from the log alone, which is what a damaged
+   file beside the log needs.
+4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again:
+   once with the old files that still stand beside the new one (the commands are read
+   out of the runbook), and with `--write-older-files` at once, after use, and after a
+   hard kill. OLD has to leave the one file alone. Then people use OLD for a while, and
+   only what they wrote may be new. Both ways are also **stopped after each single
+   move**, and both programs are started on what is there then: that is this community
+   or a refusal, never an empty server. And a copy **without a file of the index** has to
+   be refused with advice that works, also after OLD went on with it. When the file is put
+   back after that, everything has to be there. A file of the index that a power cut left
+   empty is no loss, and the move must not take it for one.
+5. **Restores** the backup with the commands of the runbook, read out of the runbook. Then
+   the **encrypted backups**, stopped and live, and a planned move: made by one version,
+   unpacked and started by the other. OLD has to refuse what NEW made.
 6. **Takes away** each side file and each key, one by one, and cuts each in half.
 7. **Changes the owner**: recovery codes, used and unused, and a handover, before the update, after it, and back.
 
@@ -86,16 +96,38 @@ A difference that a document announces has a rule in `announced.mjs` with the
 name of that document. Every other difference is a finding, and the program
 ends with an error.
 
+## With your own data
+
+`own-data.mjs` does the same with a COPY of a real data folder: the old version, the move,
+a second start, the move from the log alone, whether the old version leaves the new data
+alone, and the way back. The accounts that look are the real ones of that server, signed in
+with a key made for the run. It prints names of tables and doors, counts, sizes and times,
+never a name or a text of somebody, and deletes its copies at the end.
+
+```bash
+unshare -rn bash -c 'ip link set lo up && node scripts/update-rehearsal/own-data.mjs \
+  --old OLD_SERVER --new NEW_SERVER --check WABIDB_CLI --data COPY_OF_THE_DATA_FOLDER'
+```
+
+It refuses to run with a network: a server with real data sends notifications to real phones.
+The copy must come from a stopped server. What differs between two starts of the old version
+is only counted; everything else that differs is named.
+
 ## Before every update
 
-The rules in `announced.mjs`, the list of new settings and the use of new things
-in `use-new.mjs`, the counts in `expect.mjs`, and the ways to do damage in `spoil.mjs` belong to one pair of
-versions. For the next update: move what is in `use-new.mjs` into `fill.mjs`
-(OLD can do it now), empty the rules `update` and `back`, run, and write a rule
-only for what a document announces.
+What is here now belongs to one pair of versions: OLD is the last one with a log (Git tag
+`before-sqlite`), NEW the first one with a single SQLite file. Both can do the same, so
+nothing may look different.
+
+For the next update: put the use of new things and settings into `use-new.mjs` (and when OLD
+cannot do them, take `used` out of the part `update`), empty the rules `update` and `back` in
+`announced.mjs`, run, and write a rule only for what a document announces. Between two
+versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and the ways
+`kept` and `halfway` out of the part `back`, and the parts `snapshot` and `index` as well.
 
 ## What it cannot tell
 
 It looks through the doors a client uses, not at a screen. It does not use a
-real phone, a real AI, a real call between two networks, Docker, or real data.
+real phone, a real AI, a real call between two networks, or Docker. Real data has a program
+of its own, above.
 A person's own data on their device is not looked at.

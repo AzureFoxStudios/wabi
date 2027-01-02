@@ -249,7 +249,7 @@ pub(crate) async fn apply_channel_retention(
     for room in breakouts.iter().filter(|room| inside.contains(room)) {
         let guard = state.retention_policy_lock.write().await;
         // Somebody may have given it its own time just now.
-        if retention_label(state, room).await? != label && followers(dir, channel_id)?.contains(room) {
+        if retention_label(state, room).await != label && followers(dir, channel_id)?.contains(room) {
             apply_to_one_channel(state, &guard, room, &label).await?;
             followed.push(room.as_str());
         }
@@ -269,17 +269,46 @@ pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) 
     apply_to_one_channel(state, &guard, room, label).await
 }
 
-/// How long this channel keeps its chat now. Rooms from before exact labels have
-/// only a number of days, or nothing, which means a day.
-pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Result<String> {
-    if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
-        return Ok(current);
+/// How long this channel keeps its chat now.
+pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> String {
+    let chosen = state.channel_auto_delete_label.read().await.get(channel_id).cloned();
+    chosen.unwrap_or_else(|| crate::api::retention_policy::WITHOUT_A_CHOICE.into())
+}
+
+/// How long a room keeps its chat from now on, chosen by `by`, with a line for admins.
+pub(crate) async fn change_room_retention(state: &AppState, channel_id: &str, raw_label: &str, by: i64) -> Result<String> {
+    let before = retention_label(state, channel_id).await;
+    let label = apply_channel_retention(state, channel_id, raw_label).await?;
+    if label != before {
+        note_settings_change(state, channel_id, &["auto_delete"], by).await;
     }
-    Ok(match state.wdb.get_channel_retention(channel_id).await? {
-        Some(policy) if policy.days == 0 => "forever".to_string(),
-        Some(policy) => format!("{}d", policy.days),
-        None => "24h".to_string(),
-    })
+    Ok(label)
+}
+
+/// Leaves a line for admins: who changed which settings of a room, but not what they wrote.
+pub(crate) async fn note_settings_change(state: &AppState, channel_id: &str, changed: &[&str], by: i64) {
+    if changed.is_empty() {
+        return;
+    }
+    let line = serde_json::json!({ "channelId": channel_id, "changed": changed, "changedBy": by });
+    if let Err(error) = state.wdb.ingest_event("channel", "update_settings", &line).await {
+        tracing::warn!(channel_id, %error, "a change of a room's settings is not in the list of what staff did");
+    }
+}
+
+/// What `patch` says differently from the room as it is. The settings form sends every
+/// field, also those nobody touched.
+pub(crate) fn changed_fields<'a>(
+    room: &wabidb::domain::Channel,
+    patch: &'a serde_json::Map<String, serde_json::Value>,
+) -> Vec<&'a str> {
+    let now = serde_json::json!(room);
+    let differs = |field: &str, value: &serde_json::Value| match now.get(field) {
+        Some(kept) => kept != value,
+        // Without a folder, or without a description.
+        None => !value.is_null() && *value != "",
+    };
+    patch.iter().filter(|(field, value)| differs(field, value)).map(|(field, _)| field.as_str()).collect()
 }
 
 /// Kinds of rooms without a chat. A new one gets the server's usual time too, but nothing in it
@@ -299,13 +328,7 @@ pub(crate) async fn told_retention(state: &AppState, channel_id: &str, kind: &st
     if !exact && state.seen_files.waits_for("channel_retention.json") {
         return None;
     }
-    match retention_label(state, channel_id).await {
-        Ok(label) => Some(retention_to_tell(&label)),
-        Err(error) => {
-            tracing::warn!(channel_id, %error, "how long a room keeps its messages could not be read");
-            None
-        }
-    }
+    Some(retention_to_tell(&retention_label(state, channel_id).await))
 }
 
 pub(crate) fn retention_to_tell(label: &str) -> serde_json::Value {
@@ -338,14 +361,13 @@ async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWrit
             .filter(|ms| *ms > 0 && *ms <= 365 * 86_400_000)
             .ok_or_else(|| AppError::BadRequest("Unsupported retention duration".into()))?)
     };
-    let previous_label = retention_label(state, channel_id).await?;
+    let previous_label = retention_label(state, channel_id).await;
     crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
         Ok(!wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
             &state.wdb.engine().projection_state(), channel_id, from, through, 1,
         )?.is_empty())
     }).map_err(|e| AppError::Internal(format!("compact retention history: {e}")))?;
-    // The exact file is authoritative. Failed writes must not change runtime
-    // behavior or the database's legacy whole-day compatibility record.
+    // The file is what counts. When it cannot be written, nothing changes.
     crate::api::retention_policy::set_with_previous(&state.config.data_dir, channel_id, &label, &previous_label)
         .map_err(|e| AppError::Internal(format!("persist exact retention: {e}")))?;
     {
@@ -381,14 +403,10 @@ async fn get_channel_retention_epochs(
     let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     let mut epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
         Some(epochs) => epochs,
-        None => {
-            let label = match state.wdb.get_channel_retention(&id).await? {
-                Some(policy) if policy.days == 0 => "forever".to_string(),
-                Some(policy) => format!("{}d", policy.days),
-                None => "24h".to_string(),
-            };
-            vec![crate::api::retention_policy::RetentionEpoch { from_micros: 0, label }]
-        }
+        None => vec![crate::api::retention_policy::RetentionEpoch {
+            from_micros: 0,
+            label: crate::api::retention_policy::WITHOUT_A_CHOICE.into(),
+        }],
     };
     if let Some(cutoff) = crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)? {
         // For somebody who deleted this DM once, the choice that held then is
@@ -437,7 +455,11 @@ async fn set_channel_retention(
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
 
-    let retention = apply_channel_retention(&state, &id, &req.retention).await?;
+    // What people choose for their private chat is not for admins to read.
+    let retention = match crate::channel_access::is_conversation(channel.channel_kind) {
+        true => apply_channel_retention(&state, &id, &req.retention).await?,
+        false => change_room_retention(&state, &id, &req.retention, auth.user_id).await?,
+    };
     if let Some(io) = state.socket_io() {
         let payload = serde_json::json!({
             "channelId": &id,
@@ -689,7 +711,11 @@ async fn update_channel(
     if let Some(desc) = req.description { patch.insert("description".to_string(), serde_json::Value::String(desc)); }
     if let Some(pos) = req.position { patch.insert("position".to_string(), serde_json::Value::Number(pos.into())); }
     if let Some(force) = req.force_spoiler { patch.insert("force_spoiler".to_string(), serde_json::Value::Bool(force)); }
-    state.wdb.update_channel(&id, &serde_json::Value::Object(patch), auth.user_id as u64).await?;
+    let changed = changed_fields(&channel, &patch);
+    if !changed.is_empty() {
+        state.wdb.update_channel(&id, &serde_json::Value::Object(patch.clone()), auth.user_id as u64).await?;
+        note_settings_change(&state, &id, &changed, auth.user_id).await;
+    }
     let channel = state.wdb.get_channel(&id).await?.ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
     Ok(Json(response_for(&state, auth.user_id, channel).await))
 }

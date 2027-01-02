@@ -58,12 +58,21 @@ fn digest(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn runtime_coordination_file(path: &Path) -> bool {
+/// The locks of a server that runs, and what stands beside the database without
+/// being part of it: copies, a move that was cut off, SQLite's index of its log,
+/// and the files from which the database was made. The server deletes those ten
+/// days of use after the move, and with them what was deleted since; a backup
+/// would keep it.
+fn not_in_a_backup(path: &Path) -> bool {
     [
         ".lock",
         "wabidb/.lock",
         ".wabi-secret-publication.lock",
         "wabidb/.wabi-secret-publication.lock",
+        "wabidb/before-sqlite",
+        "wabidb/copies",
+        "wabidb/wabi.sqlite3.new",
+        "wabidb/wabi.sqlite3-shm",
     ]
     .iter()
     .any(|candidate| path == Path::new(candidate))
@@ -88,13 +97,13 @@ fn walk(
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         let child = relative.join(entry.file_name());
+        // These places exactly; an uploaded file of the same name is data.
+        if not_in_a_backup(&child) {
+            continue;
+        }
         if kind.is_dir() {
             walk(root, &child, files, target)?;
         } else if kind.is_file() {
-            // Exact canonical coordination paths only; uploaded names remain data.
-            if runtime_coordination_file(&child) {
-                continue;
-            }
             if files.len() >= MAX_FILES {
                 return Err("Snapshot exceeds supported file count".into());
             }
@@ -315,6 +324,9 @@ pub fn snapshot(data: &Path, destination: &Path) -> Result<()> {
                 ));
             }
         }
+        if !has_a_database(data) {
+            return Err("Cannot snapshot: the database (wabidb/wabi.sqlite3) is missing or empty. Keep the snapshots you have".into());
+        }
         lease.verify()?;
         let manifest = Manifest { version: 1, files };
         write_private(
@@ -327,6 +339,13 @@ pub fn snapshot(data: &Path, destination: &Path) -> Result<()> {
         let _ = fs::remove_dir_all(destination);
     }
     result
+}
+/// The manifest is what versions from before the database had. For them
+/// `projections` is a folder; a file with this name says that there was a database.
+fn has_a_database(data: &Path) -> bool {
+    let folder = data.join("wabidb");
+    let length = |name: &str| fs::metadata(folder.join(name)).map_or(0, |found| found.len());
+    length("wabi.sqlite3") > 0 || (length("storage-manifest.json") > 0 && !folder.join("projections").is_file())
 }
 fn verified_manifest(snapshot: &Path) -> Result<Manifest> {
     let metadata =
@@ -343,10 +362,9 @@ fn verified_manifest(snapshot: &Path) -> Result<Manifest> {
     }
     // Earlier version-1 snapshots may list secret-publication coordination
     // files. They contain no community data and must not be restored as leases.
-    // Normalize only the same four exact runtime paths excluded from the walk.
     manifest
         .files
-        .retain(|path, _| !runtime_coordination_file(Path::new(path)));
+        .retain(|path, _| !not_in_a_backup(Path::new(path)));
     let mut actual = BTreeMap::new();
     walk(&snapshot.join("data"), Path::new(""), &mut actual, None)?;
     if actual != manifest.files {
@@ -667,6 +685,7 @@ mod tests {
             private_dir(&data.join("wabidb")).unwrap();
             write_private(&data.join("jwt_secret"), b"jwt-identity").unwrap();
             write_private(&data.join("wabidb/root_key"), b"root-identity").unwrap();
+            write_private(&data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
             data
         }
     }
@@ -927,6 +946,49 @@ mod tests {
             .exists());
         assert!(data.join(".wabi-secret-publication.lock").is_file());
         assert!(data.join("wabidb/.wabi-secret-publication.lock").is_file());
+    }
+    /// What was deleted since the move would come back with them.
+    #[test]
+    fn a_backup_has_the_database_and_not_what_stands_beside_it() {
+        let t = Temporary::new();
+        let (data, backup) = (t.data(), t.0.join("1"));
+        let left_out = ["before-sqlite/streams/log", "copies/a.sqlite3", "wabi.sqlite3.new", "wabi.sqlite3-shm"];
+        let taken = ["wabi.sqlite3", "wabi.sqlite3-wal", "uploads/copies/a.sqlite3"];
+        for name in left_out.iter().chain(&taken) {
+            let path = data.join("wabidb").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            write_private(&path, b"fixture").unwrap();
+        }
+        snapshot(&data, &backup).unwrap();
+        restore_copy(&backup, &t.0.join("restore")).unwrap();
+        for (names, there) in [(&left_out[..], false), (&taken[..], true)] {
+            for name in names {
+                assert_eq!(t.0.join("restore/wabidb").join(name).exists(), there, "{name}");
+            }
+        }
+        assert!(!t.0.join("restore/wabidb/before-sqlite").exists());
+    }
+    /// It would look like every other snapshot, and one of the good ones would be
+    /// deleted for it.
+    #[test]
+    fn there_is_no_backup_of_a_server_without_its_database() {
+        let t = Temporary::new();
+        let data = t.data();
+        for name in ["storage-manifest.json", "wabi.sqlite3"] {
+            let _ = fs::remove_file(data.join("wabidb").join(name));
+        }
+        for empty in [false, true] {
+            if empty {
+                fs::write(data.join("wabidb/wabi.sqlite3"), b"").unwrap();
+            }
+            let backup = t.0.join("1");
+            assert!(snapshot(&data, &backup).unwrap_err().contains("wabi.sqlite3"));
+            assert!(!backup.exists());
+        }
+        // An older version was started there by mistake.
+        fs::write(data.join("wabidb/projections"), b"the data is in wabi.sqlite3").unwrap();
+        fs::write(data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
+        assert!(snapshot(&data, &t.0.join("1")).unwrap_err().contains("wabi.sqlite3"));
     }
     #[test]
     fn older_v1_publication_lock_entries_are_readable_but_not_restored() {

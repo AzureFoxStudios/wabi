@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { Meeting } from '../meetings/meeting';
 import type { ProjectCard } from '../projectCards';
 import type { NewsPage, NewsPicture, NewsPost } from './news';
 import { placeEntries, splitAtDay, type StreamEntry } from './place';
@@ -53,4 +54,11 @@ test('a new day begins a new row, under its own rule', () => {
 	expect(short([split.above, split.under])).toEqual(['a 1 pictures', 'b 1 pictures']);
 	expect(splitAtDay(slot, undefined)).toEqual({ above: slot, under: [] });
 	expect(splitAtDay(slot, '2027-01-20')).toEqual({ above: slot, under: [] });
+});
+
+test('a meeting stands where it was made, in a room without any project too', () => {
+	const meeting = (meetingId: string, seconds: number) => ({ meetingId, createdAtMicros: micros(seconds) }) as Meeting;
+	expect(short(placeEntries([], news(), [at(10), at(20)], false, false, [meeting('a', 15), meeting('b', 40)]))).toEqual(['', 'meeting:a', 'meeting:b']);
+	// Made before the oldest message that is loaded: it shows once somebody reads back that far.
+	expect(short(placeEntries([], news(), [at(10)], true, false, [meeting('a', 5)]))).toEqual(['', '']);
 });

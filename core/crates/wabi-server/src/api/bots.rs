@@ -382,19 +382,24 @@ async fn handle_list_channel_access(
 async fn rooms_open_to(state: &AppState, bot: i64) -> Result<Vec<(String, String, String)>> {
     let mut rooms = Vec::new();
     for channel in state.wdb.list_channels(Some(bot as u64)).await? {
-        if crate::channel_access::is_conversation(channel.channel_kind) {
-            continue;
-        }
-        match crate::channel_access::require_access(state, bot, &channel.channel_id).await {
-            Ok(room) => {
-                let kind = super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage);
-                rooms.push((room.channel_id, room.name, kind));
-            }
-            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
+        rooms.extend(if_open_to(state, bot, &channel).await?);
     }
     Ok(rooms)
+}
+
+/// One room of `rooms_open_to`, of which the bot is a member.
+async fn if_open_to(state: &AppState, bot: i64, channel: &wabidb::domain::Channel) -> Result<Option<(String, String, String)>> {
+    if crate::channel_access::is_conversation(channel.channel_kind) {
+        return Ok(None);
+    }
+    match crate::channel_access::require_access(state, bot, &channel.channel_id).await {
+        Ok(room) => {
+            let kind = super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage);
+            Ok(Some((room.channel_id, room.name, kind)))
+        }
+        Err(AppError::Forbidden(_) | AppError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// A room as an AI is told of it: also that it can only read there, so that it does not try.
@@ -406,6 +411,15 @@ async fn own_room(state: &AppState, bot: i64, id: &str, name: &str, kind: &str) 
     Ok(room)
 }
 
+/// `own_room`, if the member can open it too.
+async fn if_shared(state: &AppState, bot: i64, member: i64, (id, name, kind): (String, String, String)) -> Result<Option<serde_json::Value>> {
+    match crate::channel_access::require_access(state, member, &id).await {
+        Ok(_) => own_room(state, bot, &id, &name, &kind).await.map(Some),
+        Err(AppError::Forbidden(_) | AppError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The rooms an AI connection for the whole server reaches for one member: those
 /// open to its bot that the member can open too. Nothing here is remembered.
 /// Says nothing about the bot's key or a pause; `rooms_shared_with` does.
@@ -415,24 +429,54 @@ pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> 
     // A fixed order: people read this list, and an AI reads it in pages.
     rooms.sort_by_cached_key(|(id, name, _)| (name.to_lowercase(), id.clone()));
     let mut shared = Vec::new();
-    for (id, name, kind) in rooms {
-        match crate::channel_access::require_access(state, member, &id).await {
-            Ok(_) => shared.push(own_room(state, bot, &id, &name, &kind).await?),
-            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
+    for room in rooms {
+        shared.extend(if_shared(state, bot, member, room).await?);
     }
     Ok(shared)
 }
 
-/// `rooms_shared_by` for a tool call: the bot's key must still be good and bots
-/// not paused, asked last as in `handle_list_own_rooms`. The member must still
-/// be allowed after the wait for the gate.
+/// `rooms_shared_by` for a tool call.
 pub(super) async fn rooms_shared_with(state: &AppState, bot: &AuthUser, member: &Member) -> Result<Vec<serde_json::Value>> {
     let rooms = rooms_shared_by(state, bot.user_id, member.id).await?;
+    still_allowed(state, bot, member).await?;
+    Ok(rooms)
+}
+
+/// The one room with this id out of `rooms_shared_with`, and no look at any other: an AI
+/// that listens asks about a room every few seconds. `None` if it is not among them.
+pub(super) async fn room_shared_with(state: &AppState, bot: &AuthUser, member: &Member, id: &str) -> Result<Option<serde_json::Value>> {
+    let room = {
+        let _membership = state.membership_gate.read().await;
+        // Asked first, so a room the bot is not in takes as long as one that does not exist.
+        let channel = match crate::channel_access::is_member(state, bot.user_id, id).await? {
+            true => state.wdb.get_channel(id).await?,
+            false => None,
+        };
+        let open = match channel {
+            Some(channel) => if_open_to(state, bot.user_id, &channel).await?,
+            None => None,
+        };
+        match open {
+            Some(room) => if_shared(state, bot.user_id, member.id, room).await?,
+            None => None,
+        }
+    };
+    still_allowed(state, bot, member).await?;
+    Ok(room)
+}
+
+/// The same questions for a tool call that needs to know of no room.
+pub(super) async fn may_ask(state: &AppState, bot: &AuthUser, member: &Member) -> Result<()> {
+    drop(state.membership_gate.read().await);
+    still_allowed(state, bot, member).await
+}
+
+/// The bot's key must still be good and bots not paused, asked last as in
+/// `handle_list_own_rooms`. The member must still be allowed after the wait for the gate.
+async fn still_allowed(state: &AppState, bot: &AuthUser, member: &Member) -> Result<()> {
     member.require_allowed(state).await?;
     let _current = bot.admit_current(state).await?;
-    Ok(rooms)
+    Ok(())
 }
 
 /// GET /api/bot/rooms, so an AI connector can offer a choice without guessing ids.

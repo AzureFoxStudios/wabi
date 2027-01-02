@@ -196,8 +196,12 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
     // that would re-attribute it and let it be lifted without its placer.
     if !state.app.is_owner(my_user_id).await && !state.app.outranks(my_user_id, target_user_id).await {
         use wabidb::projections::voice_restrictions;
-        let existing = state.app.wdb.engine().projection_state()
-            .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64));
+        let Ok(existing) = state.app.wdb.engine().projection_state()
+            .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+        else {
+            let _ = socket.emit("voice-mute-error", &json!({ "channelId": channel_id, "error": "The mute could not be checked" }));
+            return;
+        };
         if let Some(bytes) = existing {
             let placed_by = voice_restrictions::decode_mute(&bytes).ok().map(|record| record.muted_by_user_id);
             if let Some(error) = voice_restriction_replace_refusal(my_user_id, target_user_id, placed_by, *state.app.owner_user_id.read().await) {
@@ -286,6 +290,8 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
         if let Some(error) = voice_peer_lift_refusal(
             state.app.wdb.engine().projection_state()
                 .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                .ok()
+                .flatten()
                 .and_then(|bytes| voice_restrictions::decode_mute(&bytes).ok())
                 .map(|record| record.muted_by_user_id),
             *state.app.owner_user_id.read().await,
@@ -304,8 +310,9 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
             Ok(false) => Ok(false),
             Ok(true) => state.app.wdb.engine().projection_state()
                 .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, my_user_id as u64))
-                .map(|bytes| voice_restrictions::decode_mute(&bytes).map(|record| record.muted_by_user_id != my_user_id as u64).map_err(|_| ()))
-                .unwrap_or(Ok(false)),
+                .and_then(|row| row.map(|bytes| voice_restrictions::decode_mute(&bytes)).transpose())
+                .map(|row| row.is_some_and(|record| record.muted_by_user_id != my_user_id as u64))
+                .map_err(|_| ()),
             Err(_) => Err(()),
         };
         match placed_by_other {
@@ -375,8 +382,12 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
     // that would re-attribute it and let it be lifted without its placer.
     if !state.app.is_owner(my_user_id).await && !state.app.outranks(my_user_id, target_user_id).await {
         use wabidb::projections::voice_restrictions;
-        let existing = state.app.wdb.engine().projection_state()
-            .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64));
+        let Ok(existing) = state.app.wdb.engine().projection_state()
+            .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+        else {
+            let _ = socket.emit("voice-deafen-error", &json!({ "channelId": channel_id, "error": "The deafen could not be checked" }));
+            return;
+        };
         if let Some(bytes) = existing {
             let placed_by = voice_restrictions::decode_deafen(&bytes).ok().map(|record| record.deafened_by_user_id);
             if let Some(error) = voice_restriction_replace_refusal(my_user_id, target_user_id, placed_by, *state.app.owner_user_id.read().await) {
@@ -466,6 +477,8 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
         if let Some(error) = voice_peer_lift_refusal(
             state.app.wdb.engine().projection_state()
                 .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                .ok()
+                .flatten()
                 .and_then(|bytes| voice_restrictions::decode_deafen(&bytes).ok())
                 .map(|record| record.deafened_by_user_id),
             *state.app.owner_user_id.read().await,
@@ -484,8 +497,9 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
             Ok(false) => Ok(false),
             Ok(true) => state.app.wdb.engine().projection_state()
                 .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, my_user_id as u64))
-                .map(|bytes| voice_restrictions::decode_deafen(&bytes).map(|record| record.deafened_by_user_id != my_user_id as u64).map_err(|_| ()))
-                .unwrap_or(Ok(false)),
+                .and_then(|row| row.map(|bytes| voice_restrictions::decode_deafen(&bytes)).transpose())
+                .map(|row| row.is_some_and(|record| record.deafened_by_user_id != my_user_id as u64))
+                .map_err(|_| ()),
             Err(_) => Err(()),
         };
         match placed_by_other {

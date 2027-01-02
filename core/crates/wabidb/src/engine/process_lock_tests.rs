@@ -1,5 +1,4 @@
-use super::{locks::try_acquire_process_lock, WabiDbConfig, WabiDbEngine};
-use crate::crypto::bootstrap::BootstrapSource;
+use super::{process_lock::try_take, WabiDbConfig, WabiDbEngine};
 use crate::error::WabiError;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -7,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 fn config(path: &Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.to_owned(), BootstrapSource::Provided([0x8a; 32]));
+    let mut config = WabiDbConfig::new(path.to_owned(), [0x8a; 32]);
     config.allow_init = true;
     config
 }
@@ -28,7 +27,7 @@ fn process_lock_subprocess_child() {
     std::io::stdout().flush().unwrap();
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
-    runtime.block_on(engine.close_for_tests()).unwrap();
+    drop(engine);
 }
 
 struct ChildGuard(Child);
@@ -94,21 +93,7 @@ async fn process_lock_excludes_another_engine_and_releases_after_kill() {
 }
 
 #[tokio::test]
-async fn process_lock_lives_until_cloned_writer_sender_finishes() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    let sender = engine.sequencer().unwrap().sender().clone();
-    drop(engine);
-    let error = WabiDbEngine::open(config(dir.path())).await.unwrap_err();
-    assert!(matches!(error, WabiError::AlreadyRunning));
-    drop(sender);
-    crate::tests::reopen_after_drop(config(dir.path()), None)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn process_lock_releases_after_normal_subprocess_shutdown() {
+async fn process_lock_releases_after_a_normal_end() {
     let dir = tempfile::tempdir().unwrap();
     let mut child = locked_child(dir.path());
     drop(child.0.stdin.take());
@@ -120,13 +105,12 @@ async fn process_lock_releases_after_normal_subprocess_shutdown() {
 #[tokio::test]
 async fn process_lock_releases_after_failed_open() {
     let dir = tempfile::tempdir().unwrap();
-    let mut failed = config(dir.path());
-    failed.bootstrap_source = BootstrapSource::Keychain;
-    assert!(matches!(
-        WabiDbEngine::open(failed).await.unwrap_err(),
-        WabiError::KeychainUnavailable
-    ));
+    // A file that is no database, where the database belongs.
+    let database = dir.path().join(crate::store::FILE_NAME);
+    std::fs::write(&database, b"something else entirely, and long enough to look at").unwrap();
+    WabiDbEngine::open(config(dir.path())).await.unwrap_err();
     assert!(dir.path().join(".lock").exists());
+    std::fs::remove_file(&database).unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
     assert_eq!(engine.data_dir(), dir.path());
 }
@@ -135,9 +119,9 @@ async fn process_lock_releases_after_failed_open() {
 fn process_lock_rejects_aliases_and_preserves_the_inode() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(".lock");
-    let held = try_acquire_process_lock(&path).unwrap().unwrap();
+    let held = try_take(&path).unwrap().unwrap();
     assert!(
-        try_acquire_process_lock(&dir.path().join(".").join(".lock"))
+        try_take(&dir.path().join(".").join(".lock"))
             .unwrap()
             .is_none()
     );
@@ -147,7 +131,7 @@ fn process_lock_rejects_aliases_and_preserves_the_inode() {
         std::fs::metadata(&path).unwrap().ino()
     };
     drop(held);
-    let _next = try_acquire_process_lock(&path).unwrap().unwrap();
+    let _next = try_take(&path).unwrap().unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -162,6 +146,6 @@ fn process_lock_rejects_a_symlink_without_mutating_its_target() {
     let target = dir.path().join("outside");
     std::fs::write(&target, b"unchanged").unwrap();
     std::os::unix::fs::symlink(&target, dir.path().join(".lock")).unwrap();
-    assert!(try_acquire_process_lock(&dir.path().join(".lock")).is_err());
+    assert!(try_take(&dir.path().join(".lock")).is_err());
     assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
 }

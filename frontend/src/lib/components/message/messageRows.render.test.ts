@@ -66,18 +66,20 @@ describe('a covered picture', () => {
 	const picture = { fileUrl: '/uploads/1.png', fileName: 'who-did-it.png', fileSize: 1 }, other = { fileUrl: '/uploads/2.png', fileName: 'lake.png', fileSize: 1 };
 	const film = { fileUrl: '/uploads/3.mp4', fileName: 'who-did-it.mp4', fileSize: 1 };
 
-	test('says no name anywhere until somebody opens it, and then only its own', async () => {
+	test('is not in the page until somebody opens it, no name of it either, and then only that one', async () => {
 		const { uncover } = await import('$lib/spoilers');
 		const messages = [{ ...picture }, { files: [picture, other] }, { ...film }, { files: [film, other] }, { ...sealed }];
 		for (const [at, files] of messages.entries()) {
 			const message = { id: `covered-${at}`, type: 'file', isSpoiler: true, ...files };
 			const closed = row(message);
 			expect({ at, name: /who-did-it|lake/.exec(closed)?.[0] }).toEqual({ at, name: undefined });
-			// An encrypted one is not there yet. What stands in its place says no name either.
-			if (at === 4) continue;
-			if (at < 2) expect(closed).toContain('alt="Spoiler"');
+			// Nothing that could load: no picture, no film, and no encrypted one on its way.
+			expect(closed).not.toMatch(/<img|<video|<source|e2ee-loading/);
+			expect(closed).toContain('aria-label="Spoiler. Click to show it"');
 			uncover(/data-covers="([^"]*)"/.exec(closed)![1]);
 			const open = row(message);
+			if (at === 4) { expect(open).toContain('e2ee-loading'); continue; }
+			expect(open.match(/<(?:img|video)/g)?.length).toBe(1);
 			expect(open).toContain('spoiler revealed');
 			expect(open.includes('lake')).toBe(false);
 			if (at !== 3) expect(open).toContain('who-did-it');
@@ -89,7 +91,53 @@ describe('a covered picture', () => {
 		const emoji = { type: 'emoji', emojiName: 'butler', emojiUrl: '/uploads/b.png' };
 		expect(row(emoji)).toContain('alt="butler"');
 		expect(row(emoji, SPOILER_ROOM)).not.toContain('butler');
-		expect(row(emoji, SPOILER_ROOM)).toContain('alt="Spoiler"');
+		expect(row(emoji, SPOILER_ROOM)).not.toContain('<img');
+	});
+
+	test('one on another server, in a message that stays on the device, does not show its address either', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const { markE2eeObserved } = await import('$lib/e2eeEnvelope');
+		const far = { ...markE2eeObserved({ encrypted: true, e2ee: true, e2eeVerified: true }), id: 'far', type: 'file', isSpoiler: true, fileUrl: 'https://pictures.example/butler.png', fileName: 'butler.png', fileSize: 1 };
+		expect(row(far)).not.toMatch(/>[^<]*butler|(?:href|src)="[^"]*butler/);
+		expect(row(far)).not.toContain('remote-media-gate');
+		uncover(`far/${far.fileUrl}`);
+		expect(row(far)).toContain('remote-media-gate');
+	});
+
+	test('no mixture of fields and covers brings a picture from another server past the question', async () => {
+		const { coverOfAll, uncover } = await import('$lib/spoilers');
+		const { markE2eeObserved } = await import('$lib/e2eeEnvelope');
+		const kept = { ...markE2eeObserved({ encrypted: true, e2ee: true, e2eeVerified: true }), type: 'file' };
+		const far = { fileUrl: 'https://pictures.example/a.png', fileName: 'a.png', fileSize: 1 };
+		const loads = (html: string) => /<(?:img|video|source)[^>]*pictures\.example/.test(html);
+		// Both the file of the message and a list, of which only one is drawn.
+		const both = row({ ...kept, id: 'both', ...far, files: [picture] });
+		expect([loads(both), both.includes('remote-media-gate')]).toEqual([false, true]);
+		// Its own file is no picture: it says its name, so the cover takes the place of all of it.
+		const paper = { fileUrl: 'https://pictures.example/plan.pdf', fileName: 'the plan.pdf', fileSize: 1 };
+		for (const message of [{ ...paper, files: [picture] }, { ...paper, files: [picture, { ...picture, fileUrl: '/uploads/two.png' }] }, { ...picture, files: [paper] }, { ...paper, files: [{ ...paper, fileName: 'a.png' }] }])
+			expect(row({ ...kept, id: 'paper', isSpoiler: true, ...message })).not.toMatch(/the plan|pictures\.example/);
+		// An opened album draws its files without covers of their own.
+		const album = { ...kept, id: 'album', isSpoiler: true, text: 'Shared 2 photos in album "Trip"', files: [far, { ...far, fileUrl: 'https://pictures.example/b.png' }] };
+		expect(row(album)).not.toContain('pictures.example');
+		uncover(coverOfAll(album));
+		expect([loads(row(album)), row(album).includes('remote-media-gate')]).toEqual([false, true]);
+	});
+
+	test('no card of a link tells what a cover holds that was typed as HTML', () => {
+		const text = (typed: string) => row({ id: 'typed', type: 'text', text: typed });
+		const lake = 'https://pictures.example/lake.png';
+		expect(text(lake)).toContain('embedded-image');
+		for (const tag of ['<span class="spoiler">', '<span title="a > b < c" class="spoiler">'])
+			expect(text(`who was it: ${tag}![x](${lake})</span>`)).not.toContain('embedded-image');
+	});
+
+	test('a GIF, here or on another server, waits without its address', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const gif = { id: 'gif', type: 'gif', gifUrl: '/uploads/butler.gif', isSpoiler: true };
+		expect(row(gif)).not.toMatch(/butler|<img/);
+		uncover('gif/gif');
+		expect(row(gif)).toMatch(/<img[^>]* src="[^"]*\/uploads\/butler\.gif/);
 	});
 });
 

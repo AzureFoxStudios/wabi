@@ -54,6 +54,9 @@ pub struct PushPreferences {
     pub direct_messages: bool,
     #[serde(default = "enabled")]
     pub calls: bool,
+    /// Asked to a meeting, one moved or cancelled, and ten minutes before.
+    #[serde(default = "enabled")]
+    pub meetings: bool,
 }
 
 fn enabled() -> bool {
@@ -62,7 +65,7 @@ fn enabled() -> bool {
 
 impl Default for PushPreferences {
     fn default() -> Self {
-        Self { direct_messages: true, calls: true }
+        Self { direct_messages: true, calls: true, meetings: true }
     }
 }
 
@@ -704,9 +707,9 @@ mod tests {
     async fn preferences_default_on_persist_and_collapse_back_to_default() {
         let dir = test_dir("prefs");
         let store = WebPushStore::new_persistent(&dir);
-        assert_eq!(store.preferences_for(5).await, PushPreferences { direct_messages: true, calls: true });
+        assert_eq!(store.preferences_for(5).await, PushPreferences { direct_messages: true, calls: true, meetings: true });
         store
-            .set_preferences(5, PushPreferences { direct_messages: false, calls: true })
+            .set_preferences(5, PushPreferences { direct_messages: false, calls: true, meetings: true })
             .await
             .unwrap();
         let reopened = WebPushStore::new_persistent(&dir);

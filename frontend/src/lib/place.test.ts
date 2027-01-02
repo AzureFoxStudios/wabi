@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { readDestination } from './destination';
 import { homePath, pageAt, sameAddress, showPlaceInAddress } from './place';
-import { load as loadOpening } from '../routes/opening/+page';
+import { load as loadOpening } from '../routes/(app)/opening/+page';
 
 /** The rule itself is in the page: it has to know what it shows before the first file of the app is here. */
 const script = /<script>\s*(\/\/ The address of this server's community[\s\S]*?)<\/script>/.exec(readFileSync(new URL('../app.html', import.meta.url), 'utf8'))![1];

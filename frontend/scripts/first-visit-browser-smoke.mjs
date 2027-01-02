@@ -24,7 +24,11 @@ const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const SIGN_IN = '.login-auth-panel input[autocomplete="username"]', WRITE = '.composer__input';
 const built = (url) => new URL(url).pathname.startsWith('/_app/immutable/');
 /** A text key that reached the screen, like "settings.sections.display_name". */
-const rawKeys = (page) => page.evaluate(() => document.body.innerText.match(/\b[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\b/g)?.filter((word) => !/^(?:wabi\.test|e\.g|i\.e)$/.test(word)) ?? []);
+const rawKeys = async (page) => {
+	const named = await page.evaluate(() => document.body.innerText.match(/\b[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)+/g) ?? []);
+	const inFile = (word) => word.split('.').reduce((node, part) => node?.[part], words) !== undefined;
+	return named.filter((word) => inFile(word) || (/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(word) && !/^(?:wabi\.test|e\.g|i\.e)$/.test(word)));
+};
 
 async function visitor(viewport, { language } = {}) {
 	const context = await browser.newContext({ viewport });
@@ -151,9 +155,10 @@ try {
 	}
 
 	{ // A stylesheet or the text gets lost once: the screen waits for it and never opens bare or in text keys.
-		const losing = async (lost, address) => {
+		const losing = async (lost, address, justJoined = false) => {
 			const { context, page } = await visitor(WIDE);
 			await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+			if (justJoined) await context.addInitScript(() => sessionStorage.setItem('wabi.join.joined', '1'));
 			const left = new Set(lost);
 			await page.route((url) => left.has(url.pathname), (route) => left.delete(new URL(route.request().url()).pathname) ? route.abort('connectionreset') : route.continue());
 			await page.goto(origin + address);
@@ -168,27 +173,34 @@ try {
 		assert.equal(left.size, 0, 'the styles were lost');
 		assert.deepEqual(await page.evaluate((styles) => styles.filter((path) => ![...document.styleSheets].some((sheet) => sheet.href?.endsWith(path))), styles), []);
 		await context.close();
-		const privacy = await losing(list.languages.en.app, '/privacy');
+		const privacy = await losing([...list.languages.en.app, ...list.languages.en.later], '/privacy');
 		await privacy.page.locator('h1').first().waitFor();
 		assert.equal(privacy.left.size, 0, 'the text was lost');
 		assert.deepEqual(await rawKeys(privacy.page), [], '/privacy after a lost file');
 		await privacy.context.close();
 		// A file of the start itself. No browser asks for a lost script again by itself: the start screen stayed, or an
 		// error page came, and the button did nothing. So the page fetches the file and starts over.
-		for (const kind of ['entry/start', 'nodes/0', 'nodes/2', 'assets/door']) {
-			const path = new RegExp(`/_app/immutable/${kind}\\.[\\w-]+\\.\\w+`).exec(html)[0], start = await losing([path], '/');
+		const own = list.door.filter((path) => /\/(?:nodes|assets)\/(?:\d+|shell|door)\.[^/]+\.js$|\/(?:shell|door)\.[^/]+\.js$/.test(path));
+		assert.ok(own.length > 3, own.join());
+		for (const path of [/\/_app\/immutable\/entry\/start\.[\w-]+\.js/.exec(html)[0], ...own]) {
+			const start = await losing([path], '/');
 			await start.page.locator(SIGN_IN).waitFor();
 			assert.equal(start.left.size, 0, `${path} was lost`);
 			await start.context.close();
 		}
+		const joined = await losing([own[0]], '/', true); // right after joining, with the words for that
+		await joined.page.locator(SIGN_IN).waitFor();
+		assert.equal(joined.left.size, 0, 'lost after joining');
+		await joined.context.close();
 	}
 
 	{ // One that stays away although the server answers: three more starts, then the page stands still, says why, and its button works.
 		const { context, page } = await visitor(PHONE);
 		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		const signIn = list.door.find((path) => path.includes('/nodes/') && !list.opening.includes(path));
 		let gone = true, starts = 0;
 		page.on('domcontentloaded', () => starts++);
-		await page.route((url) => /\/nodes\/2\./.test(url.pathname), (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
+		await page.route((url) => url.pathname === signIn, (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
 		await page.goto(origin);
 		const why = page.getByText('Part of this page got lost on the way.', { exact: true });
 		for (let wait = 0; !(starts === 4 && await why.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
@@ -197,6 +209,54 @@ try {
 		gone = false;
 		await page.getByRole('button', { name: 'Try again', exact: true }).click();
 		await page.locator(SIGN_IN).waitFor();
+		await context.close();
+	}
+
+	for (const language of ['en', 'th']) { // What the app does not say itself comes behind it: nothing on the screen needs it, and what does waits for it.
+		const { context, page, broken } = await visitor(WIDE, { language });
+		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		const later = new Set([...list.languages.en.later, ...list.languages[language].later]);
+		assert.ok(later.size, 'the page names the second part of a language');
+		let on, lose = false; const line = new Promise((go) => { on = go; });
+		await page.route((url) => later.has(url.pathname), async (route) => { await line; return lose ? route.abort('connectionreset') : route.continue(); });
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).fill('sent before the rest was here');
+		await page.keyboard.press('Enter');
+		const sent = page.locator('.chat-container .message').getByText('sent before the rest was here').first();
+		await sent.waitFor();
+		assert.deepEqual(await rawKeys(page), [], `the room, ${language}`);
+		await sent.click({ button: 'right' });
+		await page.locator('[role="menu"]').first().waitFor();
+		assert.deepEqual(await rawKeys(page), [], `the menu of a message, ${language}`);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('Control+k');
+		await page.locator('[role="dialog"]').first().waitFor();
+		assert.deepEqual(await rawKeys(page), [], `search, ${language}`);
+		await page.keyboard.press('Escape');
+		const settings = page.locator('.settings-nav__list [role="tab"]').first();
+		const gear = page.locator('.sb-foot-settings:visible').first();
+		await gear.click();
+		await page.waitForTimeout(2500);
+		const sign = page.locator('.screen-on-its-way');
+		assert.ok(await sign.isVisible(), 'nothing says that settings are on their way');
+		assert.deepEqual(await rawKeys(page), [], `settings on their way, ${language}`);
+		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-on-their-way-${language}.png` });
+		lose = language === 'en'; // and once they get lost altogether
+		on();
+		if (lose) {
+			await page.getByText(words.main_layout.screen_load_failed).first().waitFor();
+			assert.equal(await settings.count(), 0);
+			assert.deepEqual(await rawKeys(page), [], 'settings without their words');
+			lose = false; // then they open by themselves
+		}
+		await settings.waitFor();
+		assert.equal(await sign.count(), 0, 'the line stays');
+		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-here-${language}.png` });
+		assert.deepEqual(await rawKeys(page), [], `settings, ${language}`);
+		assert.deepEqual(broken, []);
 		await context.close();
 	}
 

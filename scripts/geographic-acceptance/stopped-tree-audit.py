@@ -24,8 +24,7 @@ LIVE_GUARDS = {
     "wabidb/live-checkpoint-v1":
         b"inactive live checkpoint; promotion requires a separate verified protocol\n",
 }
-SNAPSHOT = "wabidb/projections/snapshot.json"
-JSON_LIMIT = 4 * 1024 * 1024
+DATABASE = "wabidb/wabi.sqlite3"
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -78,57 +77,6 @@ def stable(info):
             info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
-def no_duplicate_keys(pairs):
-    record = {}
-    for key, value in pairs:
-        if key in record:
-            raise Refused("INVALID_PROJECTION")
-        record[key] = value
-    return record
-
-
-def projection(payload):
-    try:
-        record = json.loads(payload, object_pairs_hook=no_duplicate_keys)
-        if not isinstance(record, dict) or set(record) != {"watermark", "indexes"}:
-            raise Refused("INVALID_PROJECTION")
-        seq, indexes = record["watermark"], record["indexes"]
-        if type(seq) is not int or not 0 <= seq < 2**64 or not isinstance(indexes, list):
-            raise Refused("INVALID_PROJECTION")
-        names, normalized, count = set(), [], 0
-        for pair in indexes:
-            if not isinstance(pair, list) or len(pair) != 2:
-                raise Refused("INVALID_PROJECTION")
-            name, entries = pair
-            if not isinstance(name, str) or not name or name in names or not isinstance(entries, list):
-                raise Refused("INVALID_PROJECTION")
-            names.add(name)
-            keys, decoded = set(), []
-            for entry in entries:
-                if not isinstance(entry, dict) or set(entry) != {"key", "value"}:
-                    raise Refused("INVALID_PROJECTION")
-                values = []
-                for field in ("key", "value"):
-                    value = entry[field]
-                    if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", value):
-                        raise Refused("INVALID_PROJECTION")
-                    values.append(value.lower())
-                if values[0] in keys:
-                    raise Refused("INVALID_PROJECTION")
-                keys.add(values[0])
-                decoded.append(values)
-                count += 1
-                if count > 50000:
-                    raise Refused("PROJECTION_LIMIT")
-            normalized.append([name, sorted(decoded)])
-        canonical = json.dumps([seq, sorted(normalized)], separators=(",", ":"),
-                               ensure_ascii=True).encode()
-        return {"watermark": seq, "indexes": len(names), "entries": count,
-                "sha256": hashlib.sha256(canonical).hexdigest()}
-    except (ValueError, TypeError, RecursionError):
-        raise Refused("INVALID_PROJECTION") from None
-
-
 def checked_root(value):
     path = Path(os.path.abspath(value))
     # Refuse symlinks in every component, not just the last component.
@@ -167,12 +115,12 @@ def lock_engine(stack, data):
 
 
 def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
-    items, snapshot, key_valid, jwt_payload = {}, None, False, None
+    items, key_valid, jwt_payload = {}, False, None
     root_fd = open_directory(stack, data)
     upload_relative = uploads.relative_to(data).as_posix() if descendant(uploads, data) else None
 
     def walk(fd, prefix, data_tree, depth=0):
-        nonlocal snapshot, key_valid, jwt_payload
+        nonlocal key_valid, jwt_payload
         budget.check()
         if depth > 64:
             raise Refused("DEPTH_LIMIT")
@@ -207,13 +155,13 @@ def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
                     if data_tree and relative in RUNTIME:
                         continue
                     guard = inactive and data_tree and relative in LIVE_GUARDS
-                    collect = data_tree and relative in {SNAPSHOT, "wabidb/root_key"}
+                    collect = data_tree and relative == "wabidb/root_key"
                     jwt_collect = want_jwt and data_tree and relative == "jwt_secret"
-                    limit = JSON_LIMIT if relative == SNAPSHOT else 256
+                    limit = 256
                     if jwt_collect and seen.st_size > limit:
                         raise Refused("INVALID_ROTATED_KEY")
-                    if (collect and seen.st_size > limit) or (guard and seen.st_size > 256):
-                        raise Refused("PROJECTION_LIMIT" if relative == SNAPSHOT else "INVALID_KEY_OR_GUARD")
+                    if (collect or guard) and seen.st_size > limit:
+                        raise Refused("INVALID_KEY_OR_GUARD")
                     digest, payload, size = hashlib.sha256(), bytearray(), 0
                     while True:
                         chunk = os.read(handle, 65536)
@@ -234,8 +182,6 @@ def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
                         continue
                     items[("data" if data_tree else "uploads", relative)] = (
                         "file", size, digest.hexdigest())
-                    if data_tree and relative == SNAPSHOT:
-                        snapshot = projection(payload)
                     if data_tree and relative == "wabidb/root_key":
                         key_valid = bool(re.fullmatch(rb"[0-9a-fA-F]{64}", payload.strip()))
                     if jwt_collect:
@@ -250,8 +196,12 @@ def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
     walk(root_fd, "", True)
     if upload_relative is None:
         walk(open_directory(stack, uploads), "", False)
-    jwt = items.get(("data", "jwt_secret"))
-    if snapshot is None or not key_valid or not jwt or jwt[0] != "file" or jwt[1] == 0:
+    # The database and the sign-in key are files with something in them.
+    for needed in (DATABASE, "jwt_secret"):
+        kind, *rest = items.get(("data", needed), ("missing",))
+        if kind != "file" or rest[0] == 0:
+            raise Refused("MISSING_CORE_MATERIAL")
+    if not key_valid:
         raise Refused("MISSING_CORE_MATERIAL")
     if inactive:
         # The walk validates content; this additionally requires both guards.
@@ -259,8 +209,8 @@ def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
             if not (data / relative).is_file():
                 raise Refused("MISSING_INACTIVE_GUARD")
     if want_jwt:
-        return items, snapshot, jwt_payload
-    return items, snapshot
+        return items, jwt_payload
+    return items
 
 
 def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=False,
@@ -290,11 +240,11 @@ def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=Fals
                         or (info.st_dev, info.st_ino) != inode or os.fstat(fd).st_nlink != 1):
                     raise Refused("LOCK_CHANGED")
         verify_locks()
-        li, lp = inventory(stack, ld, lu, budget, False)
+        li = inventory(stack, ld, lu, budget, False)
         if rotated_signing_key:
-            ri, rp, right_jwt = inventory(stack, rd, ru, budget, inactive, want_jwt=True)
+            ri, right_jwt = inventory(stack, rd, ru, budget, inactive, want_jwt=True)
         else:
-            ri, rp = inventory(stack, rd, ru, budget, inactive)
+            ri = inventory(stack, rd, ru, budget, inactive)
         verify_locks()
         if root_inodes != [(p.stat().st_dev, p.stat().st_ino) for p in roots]:
             raise Refused("TREE_CHANGED")
@@ -308,15 +258,14 @@ def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=Fals
             del li[key], ri[key]
         left_only, right_only = li.keys() - ri.keys(), ri.keys() - li.keys()
         changed = sum(li[key] != ri[key] for key in li.keys() & ri.keys())
-        equal = not left_only and not right_only and not changed and lp == rp
+        equal = not left_only and not right_only and not changed
         return {"schemaVersion": 1, "result": "PASS" if equal else "FAIL",
                 "scope": "stopped core filesystem comparison only",
                 "leftOnlyEntries": len(left_only), "rightOnlyEntries": len(right_only),
                 "changedEntries": changed, "leftEntries": len(li), "rightEntries": len(ri),
-                "projectionMatch": lp == rp, "projection": lp if lp == rp else None,
                 "inactiveGuardsChecked": inactive, "signingKeyRotated": rotated_signing_key,
                 "scannedFileBytes": budget.file_bytes,
-                "engineReplayTested": False, "externalStateVerified": False,
+                "databaseOpened": False, "externalStateVerified": False,
                 "fullInstanceReady": False, "authorityRecoveryTested": False}
 
 

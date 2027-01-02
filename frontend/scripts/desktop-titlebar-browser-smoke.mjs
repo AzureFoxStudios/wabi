@@ -48,6 +48,8 @@ function nativeBridge() {
 			if (command === 'desktop_close_behavior') return typeof args?.quitOnClose === 'boolean' ? (quitOnClose = args.quitOnClose) : quitOnClose;
 			if (command === 'desktop_update') return args.action === 'check' ? { version: '9.9.9' } : false;
 			if (command === 'plugin:app|version') return '0.8.0';
+			if (command === 'get_platform') return 'linux';
+			if (command === 'host_status') return { hasCommunity: location.search === '?hosts' };
 			if (command === 'plugin:window|is_focused') return true;
 			if (command.startsWith('plugin:window|is_')) return false;
 			if (command === 'plugin:event|listen') return ++id;
@@ -117,12 +119,32 @@ try {
 	await list.waitFor();
 	const [bar, panel] = await Promise.all([page.locator('.desktop-titlebar').boundingBox(), list.boundingBox()]);
 	assert.ok(panel.y >= bar.y + bar.height - 1, 'the list hangs below the titlebar');
+	// The row says "Join or create", so both are there at once, above the servers.
+	const address = list.getByLabel('Address or invitation link');
+	await page.waitForFunction(() => document.activeElement?.matches('.switcher-start input'));
+	const make = list.getByRole('link', { name: 'Make a place for your friends' });
+	await make.waitFor();
+	assert.equal(await make.getAttribute('href'), '/host');
+	const first = await list.locator('.switcher-row').first().boundingBox();
+	for (const part of [address, make]) { const box = await part.boundingBox(); assert.ok(box.y + box.height <= first.y, 'above the servers'); }
+	assert.equal(await list.getByRole('button', { name: 'Add server' }).count(), 0, 'one way to add, not two');
+	if (process.env.WABI_SMOKE_SHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SHOTS}/all-servers-alone.png` });
+	await address.fill('that is no address');
+	await address.press('Enter');
+	await list.getByRole('alert').waitFor();
 	await page.keyboard.press('Escape');
 	await list.waitFor({ state: 'detached' });
 	await press(menuButton);
 	await press(row('All servers'));
 	await list.waitFor();
 	await page.mouse.click(900, 500);
+	await list.waitFor({ state: 'detached' });
+	// Whoever has a place on this computer already gets that one.
+	await open('/?hosts');
+	await press(menuButton);
+	await press(row('All servers'));
+	await list.getByRole('link', { name: 'My communities' }).waitFor();
+	await page.keyboard.press('Escape');
 	await list.waitFor({ state: 'detached' });
 
 	// 3. Every other kind of row answers a real press too.
@@ -161,8 +183,7 @@ try {
 	await page.evaluate(() => { window.firstInvitation = true; });
 	await press(menuButton);
 	await press(row('All servers'));
-	await list.getByRole('button', { name: 'Add server', exact: true }).click();
-	await list.getByLabel('Open another server').fill(invitation('2').replace('https://', ''));
+	await list.getByLabel('Address or invitation link').fill(invitation('2').replace('https://', ''));
 	await page.keyboard.press('Enter');
 	await page.waitForFunction(() => window.fixtureReady && !window.firstInvitation);
 	assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('ticket'), invitation('2'));

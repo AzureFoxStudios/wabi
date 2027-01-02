@@ -367,7 +367,9 @@ async fn build_files_are_small_and_the_same_for_every_request() {
     let (_, _, page) = get(&app, "/").await;
     let start = page.find("/_app/immutable/entry/start.").expect("the page names its first script");
     let path = &page[start..start + page[start..].find(".js").unwrap() + 3];
-    let style = page.find("/_app/immutable/assets/frame.").expect("the page names its styles");
+    // The first of them is the app's own, whatever the build calls that file.
+    let styles = page.find("\"styles\":").expect("the page names its styles");
+    let style = styles + page[styles..].find("/_app/immutable/assets/").expect("a style with an address");
     let style = &page[style..style + page[style..].find(".css").unwrap() + 4];
 
     let ask = |path: String, encoding: &'static str| {
@@ -446,6 +448,34 @@ async fn an_unchanged_page_or_worker_is_not_sent_again() {
     let (status, headers, _) = ask("/", Some(before.to_str().unwrap().into())).await;
     assert_eq!(status, StatusCode::OK, "a new name of the server is a new page");
     assert_ne!(headers["etag"], before);
+}
+
+/// Most servers have no Caddy in front that would add these, so the server says them itself.
+#[tokio::test]
+async fn every_page_says_that_no_other_site_may_frame_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = fresh_server(tmp.path()).await;
+    for path in ["/", "/join", "/c/general", "/privacy"] {
+        let (status, headers, _) = get(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "GET {path}");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
+        assert_eq!(headers["x-frame-options"], "SAMEORIGIN", "{path}");
+        assert_eq!(headers["content-security-policy"], "frame-ancestors 'self'; base-uri 'self'", "{path}");
+    }
+    // The Allow page was stricter before, and stays so, with one rule and not two.
+    let (_, headers, _) = get(&app, "/connect-ai/x").await;
+    assert_eq!(headers.get_all("x-frame-options").iter().collect::<Vec<_>>(), ["DENY"]);
+    assert_eq!(headers.get_all("content-security-policy").iter().collect::<Vec<_>>(), ["frame-ancestors 'none'"]);
+    // Everything else keeps its kind, and gets no rules that are meant for pages.
+    for path in ["/api/setup/status", "/sw.js", "/api/nothing-here"] {
+        let (_, headers, _) = get(&app, path).await;
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
+        assert!(!headers.contains_key("x-frame-options"), "{path}");
+    }
+    // A player in an app at another address has to hear that a file was refused, or it never asks for a new link.
+    let (status, headers, _) = get(&app, "/uploads/never-was.webm").await;
+    assert!(!status.is_success());
+    assert!(!headers.contains_key("x-content-type-options"));
 }
 
 /// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.

@@ -11,12 +11,10 @@ use room_placement::place;
 use wabi_server::adapter::{ProjectTaskFields, WdbAdapter};
 use wabi_server::upload_registry::{UploadKind, UploadRegistry};
 use wabidb::{
-    crypto::bootstrap::BootstrapSource,
     domain::{ChannelKind, MemberRole},
     engine::{wabi_store::WabiStore, WabiDbConfig},
-    format::record::RecordKind,
     projections::room_placement::{decode, stream_id, RoomPlacementRecord, EVENT, INDEX},
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 #[tokio::test]
@@ -61,7 +59,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
     let config = || {
         let mut config = WabiDbConfig::new(
             dir.path().to_path_buf(),
-            BootstrapSource::Provided([0xD1; 32]),
+            [0xD1; 32],
         );
         config.allow_init = true;
         config
@@ -91,7 +89,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         &store
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -114,7 +112,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
     let before = store.get_call_session(scope).await.unwrap();
     let participants = store.get_call_participants(scope).await.unwrap();
     place(&store, &room_id, "site-b").await;
-    let position = store.engine().barrier().current();
+    let position = store.engine().applied_commit_seq();
     assert!(store
         .create_call_session(
             scope.into(),
@@ -147,11 +145,10 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         1,
         stale,
         engine,
-        engine.sequencer().unwrap(),
     )
     .await
     .is_err());
-    assert_eq!(engine.barrier().current(), position);
+    assert_eq!(engine.applied_commit_seq(), position);
     assert_eq!(store.get_call_session(scope).await.unwrap(), before);
     assert_eq!(
         store.get_call_participants(scope).await.unwrap(),
@@ -165,8 +162,6 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         .unwrap()
         .into_owned();
     let stream = format!("call_session:{unplaced}");
-    engine.get_or_create_stream_key(&stream).await.unwrap();
-    let (response_tx, _) = tokio::sync::oneshot::channel();
     assert!(engine
         .run_command(CommandCommit {
             room_owner_precondition: Some(RoomOwnerPrecondition {
@@ -175,15 +170,12 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
                 expected_epoch: None,
             }),
             caller_user_id: 1,
-            caller_device_id: "missing-direct-init-test".into(),
             command_name: "create_call_session".into(),
             idempotency_key: None,
             events: vec![EventToWrite {
                 stream_id: stream,
                 event_type: "call_session_created".into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&wabidb::domain::CallSession::new(
+                payload: serde_json::to_vec(&wabidb::domain::CallSession::new(
                     unplaced,
                     unplaced,
                     "audio-call",
@@ -194,20 +186,16 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
                 .unwrap(),
             }],
             essential: true,
-            response_tx,
         })
         .await
         .is_err());
-    assert_eq!(engine.barrier().current(), position);
+    assert_eq!(engine.applied_commit_seq(), position);
     assert!(store.get_call_session(unplaced).await.unwrap().is_none());
     assert!(engine
         .projection_state()
-        .get(INDEX, unplaced_room.as_bytes())
+        .get(INDEX, unplaced_room.as_bytes()).unwrap()
         .is_none());
     drop(store);
-    let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
-    std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
-    drop(stopped);
     let store = writer_drain::retry(
         || WdbAdapter::open_with_config_and_node_id(config(), "site-a".into()),
         |error| matches!(error, wabidb::error::WabiError::AlreadyRunning),
@@ -220,7 +208,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
             &store
                 .engine()
                 .projection_state()
-                .get(INDEX, room_id.as_bytes())
+                .get(INDEX, room_id.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -245,7 +233,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         &store
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -281,7 +269,7 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xC3; 32]),
+        [0xC3; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -329,7 +317,7 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
         expected_epoch: Some(1),
     };
     place(&store, &room, "site-b").await;
-    let position = store.engine().barrier().current();
+    let position = store.engine().applied_commit_seq();
 
     rejected(
         store
@@ -357,9 +345,8 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
     );
 
     // Bypass the adapter's early check with the previously observed condition.
-    // Each low-level builder must carry it to the sequencer's durability gate.
+    // Each low-level builder must carry it to the engine.
     let engine = store.engine();
-    let sequencer = engine.sequencer().unwrap();
     rejected(
         call_session_create::create_call_session(
             "stale-create".into(),
@@ -370,7 +357,6 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             "webrtc".into(),
             stale.clone(),
             engine,
-            sequencer,
         )
         .await,
     );
@@ -382,16 +368,15 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             false,
             stale.clone(),
             engine,
-            sequencer,
         )
         .await,
     );
     rejected(
-        call_session_leave::leave_call_session(session.into(), 1, stale.clone(), engine, sequencer)
+        call_session_leave::leave_call_session(session.into(), 1, stale.clone(), engine)
             .await,
     );
     rejected(
-        call_session_end::end_call_session(session.into(), 1, stale.clone(), engine, sequencer)
+        call_session_end::end_call_session(session.into(), 1, stale.clone(), engine)
             .await,
     );
     rejected(
@@ -404,7 +389,6 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             2,
             stale,
             engine,
-            sequencer,
         )
         .await,
     );
@@ -418,7 +402,6 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             "webrtc".into(),
             wrong.clone(),
             engine,
-            sequencer,
         )
         .await,
     );
@@ -430,16 +413,15 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             false,
             wrong.clone(),
             engine,
-            sequencer,
         )
         .await,
     );
     rejected(
-        call_session_leave::leave_call_session(session.into(), 1, wrong.clone(), engine, sequencer)
+        call_session_leave::leave_call_session(session.into(), 1, wrong.clone(), engine)
             .await,
     );
     rejected(
-        call_session_end::end_call_session(session.into(), 1, wrong.clone(), engine, sequencer)
+        call_session_end::end_call_session(session.into(), 1, wrong.clone(), engine)
             .await,
     );
     rejected(
@@ -452,34 +434,28 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             2,
             wrong,
             engine,
-            sequencer,
         )
         .await,
     );
-    let (response_tx, _) = tokio::sync::oneshot::channel();
     rejected(
         engine
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 1,
-                caller_device_id: "unguarded-call-test".into(),
                 command_name: "unguarded_end".into(),
                 idempotency_key: None,
                 essential: true,
-                response_tx,
                 events: vec![EventToWrite {
                     stream_id: format!("call_session:{session}"),
                     event_type: "call_session_ended".into(),
-                    stream_kind: 6,
-                    record_kind: RecordKind::Event,
-                    plaintext: serde_json::to_vec(&serde_json::json!({"session_id": session,
+                    payload: serde_json::to_vec(&serde_json::json!({"session_id": session,
                 "active": false, "ended_at_micros": 1, "last_updated_at_micros": 1}))
                     .unwrap(),
                 }],
             })
             .await,
     );
-    assert_eq!(engine.barrier().current(), position);
+    assert_eq!(engine.applied_commit_seq(), position);
     assert!(store
         .get_call_session("remote-create")
         .await
@@ -534,7 +510,7 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
         .create_channel("Other room", ChannelKind::Voice, 1, false)
         .await
         .unwrap();
-    let position = engine.barrier().current();
+    let position = engine.applied_commit_seq();
     assert!(store
         .create_call_session(
             session.into(),
@@ -576,7 +552,7 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             .await,
         Err(WabiError::NotFound { .. })
     ));
-    assert_eq!(engine.barrier().current(), position);
+    assert_eq!(engine.applied_commit_seq(), position);
 }
 
 #[tokio::test]
@@ -708,20 +684,20 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
             .wdb
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
     assert_eq!(first.owner_node_id, "site-a");
     assert_eq!(first.epoch, 1);
-    let position = state.wdb.engine().barrier().current();
+    let position = state.wdb.engine().applied_commit_seq();
     assert_eq!(
         post(&app, &token(outsider), "/calls/sessions", creation.clone())
             .await
             .0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(state.wdb.engine().barrier().current(), position);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), position);
     let joined = post(
         &app,
         &host_token,
@@ -731,7 +707,7 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
     .await;
     assert_eq!(joined.0, StatusCode::OK, "{:?}", joined.1);
     place(&state.wdb, &room_id, "site-b").await;
-    let position = state.wdb.engine().barrier().current();
+    let position = state.wdb.engine().applied_commit_seq();
     let mut pushes = state.call_session_push.subscribe();
     for (token, path, payload) in [
         (
@@ -757,14 +733,14 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
     ] {
         let result = post(&app, token, &path, payload).await;
         assert_eq!(result.0, StatusCode::CONFLICT, "{path}: {:?}", result.1);
-        assert_eq!(state.wdb.engine().barrier().current(), position);
+        assert_eq!(state.wdb.engine().applied_commit_seq(), position);
     }
     // An authorized duplicate create is an honest no-op, even on a remote
     // owner; it must not create another durable receipt or publish an event.
     let duplicate = post(&app, &host_token, "/calls/sessions", creation.clone()).await;
     assert_eq!(duplicate.0, StatusCode::OK);
     assert!(duplicate.1["commit_seq"].is_null());
-    assert_eq!(state.wdb.engine().barrier().current(), position);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), position);
     assert!(matches!(
         pushes.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
@@ -790,7 +766,7 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
                 .wdb
                 .engine()
                 .projection_state()
-                .get(INDEX, room_id.as_bytes())
+                .get(INDEX, room_id.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -891,7 +867,7 @@ async fn rest_live_chat_and_call_writes_do_not_bypass_remote_room_owner() {
     let mut push = state.call_session_push.subscribe();
     place(&state.wdb, &channel, "site-b").await;
     place(&state.wdb, &call_room, "site-b").await;
-    let position = state.wdb.engine().barrier().current();
+    let position = state.wdb.engine().applied_commit_seq();
 
     let now = chrono::Utc::now().timestamp();
     let token = jsonwebtoken::encode(
@@ -935,7 +911,7 @@ async fn rest_live_chat_and_call_writes_do_not_bypass_remote_room_owner() {
         String::from_utf8_lossy(&body)
     );
     assert!(state.session_messages.read().await.get(&channel).is_none());
-    assert_eq!(state.wdb.engine().barrier().current(), position);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), position);
     for (path, payload) in [
         (
             "/calls/sessions".into(),
@@ -980,7 +956,7 @@ async fn rest_live_chat_and_call_writes_do_not_bypass_remote_room_owner() {
             "{path}: {}",
             String::from_utf8_lossy(&body)
         );
-        assert_eq!(state.wdb.engine().barrier().current(), position);
+        assert_eq!(state.wdb.engine().applied_commit_seq(), position);
     }
     assert!(state
         .wdb
@@ -1013,7 +989,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB8; 32]),
+        [0xB8; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -1032,7 +1008,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, dm_id.as_bytes())
+            .get(INDEX, dm_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1048,7 +1024,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, dm_id.as_bytes())
+            .get(INDEX, dm_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1063,7 +1039,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, group_id.as_bytes())
+            .get(INDEX, group_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1076,7 +1052,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB7; 32]),
+        [0xB7; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -1091,7 +1067,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, remote_room.as_bytes())
+            .get(INDEX, remote_room.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1116,7 +1092,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         .await
         .unwrap();
     place(&store, &remote_room, "site-b").await;
-    let position = store.engine().barrier().current();
+    let position = store.engine().applied_commit_seq();
 
     assert!(store
         .send_message(&remote_room, 1, "must refuse", false, &[])
@@ -1145,20 +1121,10 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         .await
         .is_err());
     assert!(store.remove_channel_member(&remote_room, 1).await.is_err());
-    assert!(store.ban_user(&remote_room, 1, 2, "test").await.is_err());
-    assert!(store.unban_user(&remote_room, 1, 2).await.is_err());
     assert!(store.mute_user(&remote_room, 1, 2, 0).await.is_err());
     assert!(store.unmute_user(&remote_room, 1, 2).await.is_err());
     assert!(store.deafen_user(&remote_room, 1, 2).await.is_err());
     assert!(store.undeafen_user(&remote_room, 1, 2).await.is_err());
-    assert!(store
-        .upsert_channel_retention(&remote_room, 1, 1)
-        .await
-        .is_err());
-    assert!(store
-        .upsert_member_role(&remote_room, 2, MemberRole::Member)
-        .await
-        .is_err());
     assert!(store
         .upsert_webhook(&remote_room, "test", "https://example.invalid/hook")
         .await
@@ -1191,7 +1157,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     let task_fields = ProjectTaskFields {
         notes: None, checklist: None, related_task_ids: None, human_estimate_minutes: Default::default(), blocked_reason: Default::default(), decision: Default::default(), waits_on_task_ids: None,
         title: "Task".into(),
-        description: String::new(),
+        description: None,
         status: "todo".into(),
         priority: "normal".into(),
         due_date_millis: None,
@@ -1267,7 +1233,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     assert!(!uploads.join("remote-stale.bin").exists());
     assert!(store.delete_channel(&remote_room, 1).await.is_err());
     assert!(store.get_channel(&remote_room).await.unwrap().is_some());
-    assert_eq!(store.engine().barrier().current(), position);
+    assert_eq!(store.engine().applied_commit_seq(), position);
 
     let local_room = store
         .create_channel("Local owner", ChannelKind::Text, 1, false)
@@ -1278,7 +1244,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
             &store
                 .engine()
                 .projection_state()
-                .get(INDEX, local_room.as_bytes())
+                .get(INDEX, local_room.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -1291,11 +1257,6 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         .is_ok());
     store
         .add_channel_member(&local_room, 1, MemberRole::Member)
-        .await
-        .unwrap();
-    store.ban_user(&local_room, 1, 2, "test").await.unwrap();
-    store
-        .upsert_channel_retention(&local_room, 1, 1)
         .await
         .unwrap();
     store
@@ -1356,15 +1317,9 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     );
 
     drop(store);
-    let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
-    let snapshot = dir.path().join("projections/snapshot.json");
-    if snapshot.exists() {
-        std::fs::remove_file(snapshot).unwrap();
-    }
-    drop(stopped);
     let mut reopened_config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB7; 32]),
+        [0xB7; 32],
     );
     reopened_config.allow_init = true;
     let reopened = writer_drain::retry(
@@ -1377,7 +1332,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         &reopened
             .engine()
             .projection_state()
-            .get(INDEX, remote_room.as_bytes())
+            .get(INDEX, remote_room.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1388,7 +1343,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
             &reopened
                 .engine()
                 .projection_state()
-                .get(INDEX, local_room.as_bytes())
+                .get(INDEX, local_room.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()

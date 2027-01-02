@@ -27,8 +27,9 @@
 	let menuButton = $state<HTMLButtonElement>();
 	let menu = $state<HTMLDivElement>();
 	/** The saved-server list for pages that have no community shell of their own to show it in. */
-	let ServerList = $state<Component<{ dockSide?: 'left' | 'right' }, any> | null>(null);
+	let ServerList = $state<Component<{ dockSide?: 'left' | 'right'; joinOrCreate?: number }, any> | null>(null);
 	let serverListOpen = $state(false);
+	let serverListAsked = $state(0);
 	const recentServers = $derived(recentSavedServers($savedServers));
 	const update = $derived($desktopShell.update);
 	const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
@@ -75,6 +76,7 @@
 		if (!window.dispatchEvent(new Event('wabi:open-server-switcher', { cancelable: true }))) return;
 		try {
 			ServerList ??= (await import('./ServerSwitcherPanel.svelte')).default as unknown as typeof ServerList;
+			serverListAsked += 1;
 			serverListOpen = true;
 		} catch (error) { reportDesktopError(error); }
 	}
@@ -146,7 +148,10 @@
 			document.removeEventListener('pointerdown', outside);
 			window.removeEventListener('keydown', shortcuts);
 			delete document.documentElement.dataset.desktopShell;
-			if (native?.label === 'main') void native.setDecorations(true).catch(() => {});
+			// Between the app and an invitation the next title bar is there in a moment. Without the wait the
+			// window would get the system's bar for that moment and jump.
+			const left = native;
+			if (left?.label === 'main') setTimeout(() => { if (!document.documentElement.dataset.desktopShell) void left.setDecorations(true).catch(() => {}); }, 2000);
 		};
 	});
 </script>
@@ -220,7 +225,7 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 		<div class="desktop-server-scrim" onclick={() => (serverListOpen = false)}></div>
 		<div class="server-switcher-overlay desktop-server-list">
-			<ServerList dockSide="left" on:close={() => (serverListOpen = false)} />
+			<ServerList dockSide="left" joinOrCreate={serverListAsked} on:close={() => (serverListOpen = false)} />
 		</div>
 	{/if}
 	{#if $desktopShell.error}

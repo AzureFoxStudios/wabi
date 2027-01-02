@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +59,7 @@ impl GalleryWorkProjection {
     /// Look up a single gallery work.
     pub fn get_work(state: &ProjectionState, channel_id: &str, work_id: &str) -> Result<Option<GalleryWorkRecord>> {
         let key = encode_key(channel_id, work_id);
-        match state.get("gallery_works", &key) {
+        match state.get("gallery_works", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -72,23 +72,14 @@ impl GalleryWorkProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("gallery_works", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("gallery_works", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_works", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
-    }
-
-    /// Remove all soft-deleted records from the `gallery_works` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("gallery_works", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })
     }
 }
 
@@ -119,7 +110,7 @@ impl GalleryWorkProjection {
         record.work_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 
@@ -127,7 +118,7 @@ impl GalleryWorkProjection {
         let record: GalleryWorkRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 
@@ -135,7 +126,7 @@ impl GalleryWorkProjection {
         let record: GalleryWorkRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 }
@@ -191,16 +182,20 @@ pub fn encode_feedback_key(channel_id: &str, work_id: &str, feedback_id: &str) -
 
 impl GalleryFeedbackProjection {
     /// Visits every comment still in a channel's gallery, in one pass.
-    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(GalleryFeedbackRecord)) {
+    pub fn each_live(
+        state: &ProjectionState,
+        channel_id: &str,
+        mut visit: impl FnMut(GalleryFeedbackRecord),
+    ) -> Result<()> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
-        state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
-            if let Ok(record) = decode_feedback_record(value) {
+        state.prefix_scan("gallery_feedback", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_feedback", key, decode_feedback_record(value)) {
                 if !record.is_deleted {
                     visit(record);
                 }
             }
-        });
+        })
     }
 
     /// List feedback for a specific work. When `include_deleted` is false (the
@@ -212,13 +207,13 @@ impl GalleryFeedbackProjection {
         prefix.extend_from_slice(&(work_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(work_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
-            if let Ok(record) = decode_feedback_record(value) {
+        state.prefix_scan("gallery_feedback", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_feedback", key, decode_feedback_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -249,7 +244,7 @@ impl GalleryFeedbackProjection {
         record.feedback_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key(&record.channel_id, &record.work_id, &record.feedback_id);
         let value = encode_feedback_record(&record);
-        state.insert("gallery_feedback", key, value, event.commit_seq);
+        state.insert("gallery_feedback", key, value)?;
         Ok(())
     }
 
@@ -257,7 +252,7 @@ impl GalleryFeedbackProjection {
         let record: GalleryFeedbackRecord = decode_feedback_record(&event.payload)?;
         let key = encode_feedback_key(&record.channel_id, &record.work_id, &record.feedback_id);
         let value = encode_feedback_record(&record);
-        state.insert("gallery_feedback", key, value, event.commit_seq);
+        state.insert("gallery_feedback", key, value)?;
         Ok(())
     }
 }
@@ -341,7 +336,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.work_id, expected_id);
         assert_eq!(decoded.title, "Sunset Landscape");
@@ -356,7 +351,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.title = "Updated Title".into();
         stored_record.caption = "Updated caption".into();
@@ -368,7 +363,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("gallery_works", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("gallery_works", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.title, "Updated Title");
         assert_eq!(decoded.caption, "Updated caption");
         assert_eq!(decoded.category, "character");
@@ -383,7 +378,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -393,7 +388,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("gallery_works", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("gallery_works", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -432,7 +427,7 @@ mod tests {
         }
         // Delete work 2.
         let key = encode_key("ch_gallery", &format!("work_{:x}", 2));
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_work_event(4, "gallery_work_deleted", &deleted), &state).unwrap();
@@ -447,40 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_removes_deleted_works() {
-        let state = ProjectionState::new();
-        let proj = GalleryWorkProjection;
-        for seq in 1..=3 {
-            let r = GalleryWorkRecord {
-                work_id: String::new(),
-                channel_id: "ch_gallery".into(),
-                author_user_id: seq,
-                title: format!("Work {seq}"),
-                caption: "content".into(),
-                attachment_url: "https://cdn.example.com/works/img.png".into(),
-                mime_type: "image/png".into(),
-                category: "".into(),
-                is_wip: false,
-                created_at_micros: (seq * 1_000_000) as i64,
-                updated_at_micros: (seq * 1_000_000) as i64,
-                is_deleted: false,
-            };
-            proj.apply(&make_work_event(seq, "gallery_work_uploaded", &r), &state).unwrap();
-        }
-        // Delete work 2.
-        let key = encode_key("ch_gallery", &format!("work_{:x}", 2));
-        let stored = state.get("gallery_works", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_work_event(4, "gallery_work_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(GalleryWorkProjection::list_works(&state, "ch_gallery", true).unwrap().len(), 3);
-        let removed = GalleryWorkProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(GalleryWorkProjection::list_works(&state, "ch_gallery", true).unwrap().len(), 2);
-    }
-
-    #[test]
     fn feedback_add_and_list() {
         let state = ProjectionState::new();
         let proj = GalleryFeedbackProjection;
@@ -489,7 +450,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key("ch_gallery", "work_01", &expected_id);
-        let stored = state.get("gallery_feedback", &key).unwrap();
+        let stored = state.get("gallery_feedback", &key).unwrap().unwrap();
         let decoded = decode_feedback_record(&stored).unwrap();
         assert_eq!(decoded.feedback_id, expected_id);
         assert_eq!(decoded.comment, "Great lighting!");
@@ -515,7 +476,7 @@ mod tests {
         }
         // Delete feedback 2.
         let key = encode_feedback_key("ch_gallery", "work_01", &format!("feedback_{:x}", 2));
-        let stored = state.get("gallery_feedback", &key).unwrap();
+        let stored = state.get("gallery_feedback", &key).unwrap().unwrap();
         let mut deleted = decode_feedback_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_feedback_event(4, "gallery_feedback_deleted", &deleted), &state).unwrap();
@@ -565,7 +526,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        assert!(state.get("gallery_works", &key).is_some());
+        assert!(state.get("gallery_works", &key).unwrap().is_some());
     }
 
     #[test]
@@ -578,6 +539,6 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key("ch_gallery", "work_01", &expected_id);
-        assert!(state.get("gallery_feedback", &key).is_some());
+        assert!(state.get("gallery_feedback", &key).unwrap().is_some());
     }
 }

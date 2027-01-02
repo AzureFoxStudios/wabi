@@ -113,6 +113,18 @@
 	font: var(--w-t-small);
 }
 
+/* "Join or create", on top when the desktop menu asked for it. */
+.server-switcher .switcher-start {
+	display: grid;
+	gap: 12px;
+	padding-bottom: 16px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+	animation: w-enter var(--w-dur-3) var(--w-ease) both;
+}
+.server-switcher .switcher-start .switcher-editor-actions > .w-btn {
+	flex: 1;
+}
+
 /* ---------- body: the list, the move notice, shortcuts ---------- */
 .server-switcher .switcher-body {
 	display: flex;

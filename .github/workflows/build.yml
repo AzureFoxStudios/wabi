@@ -24,6 +24,7 @@ on:
       - 'frontend/src/app.html'
       - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/src/lib/galleryFilter.ts'
+      - 'frontend/src/lib/shaders/shaderFile.ts'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
@@ -31,6 +32,7 @@ on:
       - 'frontend/scripts/build.mjs'
       - 'frontend/scripts/on-demand-assets.mjs'
       - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/text-keys.mjs'
       - 'frontend/scripts/ui-size-css.ts'
   workflow_dispatch:
 

@@ -124,8 +124,8 @@
 		});
 	}
 
-	function projectName(projectId: string | undefined): string {
-		return projectId ? ($projects.find((p) => p.id === projectId)?.name ?? '') : '';
+	function projectName(projectId: string | undefined, list = $projects): string {
+		return projectId ? (list.find((p) => p.id === projectId)?.name ?? '') : '';
 	}
 	function assigneeId(todo: Todo): number | undefined {
 		const id = todo.assignedTo ? Number.parseInt(String(todo.assignedTo), 10) : NaN;
@@ -167,7 +167,7 @@
 					{@const due = dueLabel(todo, now)}
 					{@const mark = priorityMark(todo.priority)}
 					{@const person = assigneeId(todo)}
-					{@const project = isProjectTask(todo) ? todo.projectName : showProjects ? projectName(todo.projectId) : ''}
+					{@const project = isProjectTask(todo) ? todo.projectName : showProjects ? projectName(todo.projectId, $projects) : ''}
 					<li class="tp-row" use:thing={taskThing(todo, { open: () => openTask(todo) })}>
 						<input type="checkbox" class="w-check tp-row__check" aria-label={$_('tasks_panel.mark_done', { values: { title: todo.title } })} checked={false} on:change={(event) => complete(todo, event.currentTarget)} />
 						<div class="tp-row__text">

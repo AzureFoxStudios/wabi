@@ -1,8 +1,9 @@
 import { browser } from '$app/environment';
 import { init, locale, addMessages, _ } from 'svelte-i18n';
 import { derived, writable } from 'svelte/store';
-import enDoor from './door/en';
-import { BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
+import enLight from './light/en';
+import { type LanguagePack, BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
+import { pauseOrOnline, withRetries } from '$lib/withRetries';
 
 export { registerLanguagePack } from './packs';
 export type { LanguagePack } from './packs';
@@ -23,8 +24,14 @@ let initialized = false;
 let switchGeneration = 0;
 /** Set once the app behind the sign-in page, or a page of its own, is wanted. */
 let wantsAll = false;
+/** An invitation, which says little: the words of the sign-in page are not wanted yet. */
+let light = false;
 let chosen: string | null = null;
-const whole = new Map<string, Promise<void>>();
+/** The language on the screen. It stays there until all of the chosen one is here. */
+let shown: string = BASE_LOCALE;
+/** Each part of a language that is here or on its way, like `en app`. */
+const parts = new Map<string, Promise<void>>();
+const here = new Set<string>();
 
 const appLocaleStore = writable<string>(BASE_LOCALE);
 
@@ -37,10 +44,11 @@ function getInitialLocale(): string {
 	return localStorage.getItem(LOCALE_STORAGE_KEY) ?? BASE_LOCALE;
 }
 
-export function initI18n(): void {
+export function initI18n(forInvitation = false): void {
 	if (initialized) return;
 	initialized = true;
-	addMessages(BASE_LOCALE, enDoor);
+	light = forInvitation;
+	addMessages(BASE_LOCALE, enLight);
 	// English renders immediately; a stored language replaces it as soon as its pack arrives.
 	init({ fallbackLocale: BASE_LOCALE, initialLocale: BASE_LOCALE });
 	appLocaleStore.set(BASE_LOCALE);
@@ -67,31 +75,128 @@ function rememberNativeLanguage(code: string): void {
 		.catch(() => { /* an older desktop build without the command: nothing to remember */ });
 }
 
-/** The whole text of one language, once. A failed download is forgotten, so asking again tries again. */
-function loadWhole(code: string, load: () => Promise<Parameters<typeof addMessages>[1]>): Promise<void> {
-	let loading = whole.get(code);
+/** The layout of every page but an invitation brings these in English (door/en.ts). The language in use follows. */
+export function addDoorWords(english: Parameters<typeof addMessages>[1]): void {
+	addMessages(BASE_LOCALE, english);
+	if (!light) return;
+	light = false;
+	if (!wantsAll && chosen && chosen !== BASE_LOCALE) void setAppLocale(chosen);
+}
+
+/** One part of a language, once. A failed download is forgotten, so asking again tries again. */
+function loadPart(code: string, part: 'door' | 'app' | 'later', load: () => Promise<Parameters<typeof addMessages>[1]>): Promise<void> {
+	const name = `${code} ${part}`;
+	let loading = parts.get(name);
 	if (!loading) {
-		loading = load().then((messages) => addMessages(code, messages));
-		loading.catch(() => whole.delete(code));
-		whole.set(code, loading);
+		loading = load().then((messages) => { addMessages(code, messages); here.add(name); });
+		loading.catch(() => parts.delete(name));
+		parts.set(name, loading);
 	}
 	return loading;
 }
 
-const loadWholeEnglish = () => loadWhole(BASE_LOCALE, async () => (await import('./locales/en.json')).default);
+const ENGLISH = { app: async () => (await import('./app/en')).default, later: async () => (await import('./later/en')).default };
+/** The app's part leaves out what the sign-in page brought, and a page of its own may not have that in this language. */
+const loadPack = async (pack: LanguagePack, part: 'app' | 'later'): Promise<void> => {
+	const { load, loadDoor, loadLater } = pack;
+	if (part === 'app') await Promise.all([loadPart(pack.code, 'app', load), loadLater && loadDoor && loadPart(pack.code, 'door', loadDoor)]);
+	else if (loadLater) await loadPart(pack.code, 'later', loadLater);
+};
 
 /**
- * Everything the app says, in the language in use. The sign-in page starts with its own few parts
- * (door/sections.ts), so whatever shows more than that page waits for this first.
+ * Everything Wabi says, in the language in use. For a page of its own, which opens without the app. Each part
+ * is there as soon as its own files are: one that got lost keeps no other from the screen, and is told only when
+ * the other is through, so that the page doesn't open while words are still arriving.
  */
 export async function loadAllMessages(): Promise<void> {
-	wantsAll = true;
-	const pack = getLanguagePack(chosen ?? getInitialLocale());
-	if (!pack) return loadWholeEnglish();
-	const english = loadWholeEnglish();
+	const first = async () => { await script()?.__wabiFetchText?.(); await loadMessages('app'); };
+	const lost = (await Promise.allSettled([first(), laterOf(inUse())])).find((part) => part.status === 'rejected');
+	if (lost) throw lost.reason;
+}
+/** What src/app.html offers. Nothing in a test without a page. */
+const script = () => (typeof window === 'undefined' ? undefined : window);
+const inUse = () => normalizeLocale(chosen ?? getInitialLocale());
+
+/**
+ * What the app says when it opens, in the language in use. The sign-in page starts with its own few parts
+ * (door/sections.ts), so whatever shows more than that page waits for this first. Most of a language file is
+ * about screens nobody opens in the first minute: see `loadLaterMessages`.
+ */
+export const loadAppMessages = (): Promise<void> => loadMessages('app');
+
+/**
+ * The other words, once the first messages have had the line to themselves. Nobody has to wait for this: a
+ * screen that says them asks for them by itself (`withLaterWords`), now or when they got lost here.
+ */
+export function loadLaterMessages(): void {
+	void laterWords().catch(() => {});
+}
+
+/** For each language: its other words, on their way or here. */
+const later = new Map<string, Promise<void>>();
+function laterOf(code: string): Promise<void> {
+	let words = later.get(code);
+	if (!words) {
+		words = withRetries(async () => { await script()?.__wabiFetchLaterText?.(code); await loadMessages('later', code); })
+			.catch((cause) => {
+				later.delete(code); // whoever opens the next screen asks again
+				// English stands in, as it does for a whole language that got lost: it may be on the device already.
+				if (code !== BASE_LOCALE) return laterOf(BASE_LOCALE);
+				// Said like a lost file of the screen itself, so that whoever opens one tells it the same way (failedScreenLoad.ts).
+				throw new Error('error loading dynamically imported module: its words', { cause });
+			});
+		words.catch(() => {});
+		later.set(code, words);
+	}
+	return words;
+}
+/** In the language on the screen, and in the one that is about to take its place. */
+const laterWords = () => Promise.all([...new Set([shown, inUse()])].map(laterOf));
+
+/** After the words got lost for good. Two and a half minutes together, sooner when the connection is back. */
+const AGAIN_AFTER_MS = [5000, 10_000, 15_000, 30_000, 30_000, 60_000];
+
+/** Somebody has waited for a screen for a moment: the layout draws a line at the top until it is here. */
+export const screenOnItsWay = writable(false);
+let onTheirWay = 0, sign: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * A screen fetched on demand opens once its words are here too. A production build puts this around the
+ * import of everything that says more than the app (`appMessages` in scripts/first-visit-build.ts), so
+ * nobody has to think of it, and no screen ever shows the name of a text in place of the text.
+ *
+ * When the words get lost, the notice about a lost part says so (failedScreenLoad.ts), and the screen still
+ * opens by itself once they arrive: most places that open one ask for it a single time.
+ */
+export async function withLaterWords<Module>(screen: Promise<Module>, pause = pauseOrOnline): Promise<Module> {
+	if (!onTheirWay++) sign = setTimeout(() => screenOnItsWay.set(true), 400);
+	const words = (async () => {
+		for (const ms of AGAIN_AFTER_MS) {
+			try { return await laterWords(); } catch (error) {
+				if (ms === AGAIN_AFTER_MS[0]) window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: error }));
+				await pause(ms);
+			}
+		}
+		return laterWords();
+	})();
 	try {
-		await loadWhole(pack.code, pack.load);
+		const [module] = await Promise.all([screen, words]);
+		return module;
+	} finally {
+		if (!--onTheirWay) { clearTimeout(sign); screenOnItsWay.set(false); }
+	}
+}
+if (typeof window !== 'undefined') window.__wabiWithWords = withLaterWords;
+
+async function loadMessages(part: 'app' | 'later', code = chosen ?? getInitialLocale()): Promise<void> {
+	wantsAll = true;
+	const pack = getLanguagePack(code);
+	const english = loadPart(BASE_LOCALE, part, ENGLISH[part]);
+	if (!pack) return english;
+	try {
+		await loadPack(pack, part);
 	} catch (error) {
+		if (part === 'later') throw error; // laterOf asks again, lets English stand in and remembers that this one is missing
 		// As before: a language that cannot be fetched leaves English.
 		console.warn(`[i18n] could not load language pack "${pack.code}"`, error);
 		return english;
@@ -117,39 +222,40 @@ function applyDocumentLanguage(code: string, script: string): void {
 	document.documentElement.setAttribute('data-script', script);
 }
 
+function show(code: string): void {
+	shown = code;
+	locale.set(code);
+	appLocaleStore.set(code);
+	applyDocumentLanguage(code, getLanguagePack(code)?.script ?? 'latin');
+}
+
 /**
  * Switch language. Downloads the pack and its fonts first, so the UI never flashes
- * untranslated keys or the wrong typeface. An unknown or failing pack falls back to English.
+ * untranslated keys or the wrong typeface. An unknown pack means English; when one cannot be
+ * fetched, the language on the screen stays.
  */
 export async function setAppLocale(nextLocale: string): Promise<void> {
 	const generation = ++switchGeneration;
 	chosen = normalizeLocale(nextLocale);
 	const pack = getLanguagePack(nextLocale);
-	if (!pack) {
-		// A stored language whose pack is not here (yet) stays stored.
-		if (nextLocale === BASE_LOCALE) keepChoice(BASE_LOCALE);
-		locale.set(BASE_LOCALE);
-		appLocaleStore.set(BASE_LOCALE);
-		applyDocumentLanguage(BASE_LOCALE, 'latin');
-		return;
-	}
 	try {
-		const messages = wantsAll || !pack.loadDoor
-			? loadWhole(pack.code, pack.load)
-			: pack.loadDoor().then((door) => addMessages(pack.code, door));
-		await Promise.all([messages, pack.loadFonts?.()]);
+		if (pack) {
+			const part = (light && pack.loadLight) || pack.loadDoor;
+			const messages = wantsAll || !part ? Promise.all([loadPack(pack, 'app'), loadPack(pack, 'later')]) : part().then((words) => addMessages(pack.code, words));
+			await Promise.all([messages, pack.loadFonts?.()]);
+		} else if (wantsAll && !(here.has('en app') && here.has('en later'))) {
+			// Behind another language English may still be on its way.
+			await Promise.all([loadPart(BASE_LOCALE, 'app', ENGLISH.app), loadPart(BASE_LOCALE, 'later', ENGLISH.later)]);
+		}
 		if (generation !== switchGeneration) return; // a newer choice won
-		keepChoice(pack.code);
-		locale.set(pack.code);
-		appLocaleStore.set(pack.code);
-		applyDocumentLanguage(pack.code, pack.script);
+		// A stored language whose pack is not here (yet) stays stored.
+		if (pack || nextLocale === BASE_LOCALE) keepChoice(chosen);
+		show(chosen);
 	} catch (error) {
 		console.warn(`[i18n] could not load language pack "${nextLocale}"`, error);
 		if (generation !== switchGeneration) return;
-		chosen = BASE_LOCALE;
-		locale.set(BASE_LOCALE);
-		appLocaleStore.set(BASE_LOCALE);
-		applyDocumentLanguage(BASE_LOCALE, 'latin');
+		chosen = shown;
+		show(shown);
 	}
 }
 

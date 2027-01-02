@@ -16,7 +16,7 @@ Windows PE and macOS Mach-O/universal CPU headers; it does not certify signing,
 ABI compatibility or provenance by inspecting a header.
 
 A fresh desktop app asks one question: make a place, or go into somebody else's.
-`frontend/src/routes/host/+page.svelte` shows one screen at a time; the screens are
+`frontend/src/routes/(app)/host/+page.svelte` shows one screen at a time; the screens are
 `HostStep` in `frontend/src/lib/hosting/status.ts`. Making a place takes a community
 name, the owner's name and one password, starts the Authority on loopback, waits for
 real readiness and creates the owner (`frontend/src/lib/desktopHostFlow.ts`). The
@@ -106,8 +106,10 @@ in place; PID text and file presence do not establish ownership. A legacy root
 legacy file is explicitly resolved. Hash manifests reject altered or extra
 data files, symlinks and incomplete identity. Four exact runtime coordination
 paths are excluded: `.lock`, `wabidb/.lock`, `.wabi-secret-publication.lock` and
-`wabidb/.wabi-secret-publication.lock`. Uploaded files with those names remain
-data. Older version-1 snapshots listing publication locks remain readable;
+`wabidb/.wabi-secret-publication.lock`. So is what stands beside the database without
+being part of it: `wabidb/before-sqlite`, `wabidb/copies`, `wabidb/wabi.sqlite3.new` and
+`wabidb/wabi.sqlite3-shm`. Uploaded files with those names remain data. A folder whose
+database is missing or empty gives no snapshot. Older version-1 snapshots listing publication locks remain readable;
 these runtime entries are not installed. Failed/forced stop is not a backup
 boundary.
 
@@ -363,8 +365,8 @@ left untouched. This change edits/adds:
 - `frontend/src/lib/desktopHosting.ts`
 - `frontend/src/lib/hostInvites.ts`
 - `frontend/src/lib/serverUrl.ts`
-- `frontend/src/routes/+page.svelte`
-- `frontend/src/routes/host/+page.svelte`
+- `frontend/src/routes/(app)/+page.svelte`
+- `frontend/src/routes/(app)/host/+page.svelte`
 - `frontend/src/routes/join/+page.svelte`
 - `frontend/src/styles/components/desktop-hosting.css`
 - `scripts/build-desktop-host.mjs`
