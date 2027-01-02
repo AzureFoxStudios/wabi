@@ -13,8 +13,15 @@ const FIRST = { timeout: 45_000 };
 const named = (name) => ({ name, exact: true });
 const texts = (locator) => locator.evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()).filter(Boolean));
 
-/** A request that fails, or is still open when the window closes, fails on the page and doesn't end the tour. */
-const orGiveUp = (answer) => (route) => answer(route).catch(() => route.abort().catch(() => {}));
+/** A request that fails, or is still open when the window closes, fails on the page and doesn't end the tour. The list says what is missing. */
+const orGiveUp = (answer) => (route) => answer(route).catch((problem) => {
+	let over = true;
+	try { over = route.request().frame().page().isClosed(); } catch { /* its page is on the way out */ }
+	if (!over) console.log(`        did not arrive: ${route.request().url().split('#')[0]} (${String(problem.message).split('\n')[0]})`);
+	return route.abort().catch(() => {});
+});
+/** Small enough to read on a phone. */
+const RAIN = ['```flow', 'title: The rain barrel', 'length: 60 rounds', '', 'source Rain: 2 every 3 rounds', 'store Barrel: limit 12', 'goal Tomatoes', '', 'Rain -> Barrel', 'Barrel -> Watering can: 4 water', 'Watering can -> Tomatoes', '```'].join('\n');
 
 /** A server nobody has an account on yet. */
 export async function nobodyYet({ page, stop, address }) {
@@ -184,6 +191,14 @@ export async function member(tools) {
 		await page.locator('.sb-search').filter({ visible: true }).click();
 		await page.locator('.jump__input').fill('dr');
 	});
+	// In a room that is gone again afterwards, so no other picture changes.
+	await stop('Chat', 'A flow map in a message', async () => {
+		({ id: world.rooms['rain-barrel'] } = await world.ask('/channels', 'mira', { name: 'rain-barrel', channel_type: 'text' }));
+		for (const who of ['jun', 'theo']) await world.ask(`/channels/${world.rooms['rain-barrel']}/join`, who, {});
+		await world.say('jun', 'rain-barrel', RAIN);
+		await open.room('rain-barrel');
+		await page.locator('.chat-container .flow-place .flow').waitFor(FIRST);
+	}, async () => { await open.room('general'); await world.ask(`/channels/${world.rooms['rain-barrel']}`, 'mira', undefined, 'DELETE'); delete world.rooms['rain-barrel']; });
 	await stop('Chat', 'House rules', async () => {
 		await open.room('general');
 		await runInPage(page, () => import('/src/lib/communityRulesUi.ts').then(({ communityRulesOpen }) => communityRulesOpen.set(true)));
@@ -279,6 +294,13 @@ export async function member(tools) {
 	await stop('Other rooms', 'Wiki, writing a page', async () => { await wikiPage(); await button('Edit page').click(); await page.getByRole('textbox', named('Page text')).waitFor(FIRST); }, () => button('Cancel').click());
 	await stop('Other rooms', 'Gallery', () => open.room('sketches'));
 	await stop('Other rooms', 'Gallery, a picture', async () => { await open.room('sketches'); await page.locator('.gallery-card').first().click(); await viewer.waitFor(FIRST); });
+
+	const cover = async (spoiler) => {
+		const { albums } = await world.ask(`/albums?scopeType=channel&scopeId=${world.rooms.sketches}`, 'mira');
+		const { items } = await world.ask(`/albums/${albums[0].id}/items`, 'mira');
+		for (const item of items.slice(1, 3)) await world.ask(`/albums/${albums[0].id}/items/${item.id}/spoiler`, 'mira', { spoiler }, 'PUT');
+	};
+	await stop('Other rooms', 'Gallery, covered pictures', async () => { await cover(true); await open.room('sketches'); await page.locator('.gallery-card .cover').nth(1).waitFor(FIRST); await page.locator('.gallery-card .cover').last().scrollIntoViewIfNeeded(); }, () => cover(false));
 
 	await stop('Project', 'Board', () => open.project('Board'));
 	await stop('Project', 'Board, as a table', async () => { await open.project('Board'); await button('Table').click(); await page.locator('.planner-table').waitFor(FIRST); }, () => button('Cards').click());
@@ -409,7 +431,13 @@ export async function owner({ page, open, stop, phone, world }) {
 
 /** Somebody who only looks in, without an account. */
 export async function guest({ page, open, stop, phone }) {
-	await stop('Arriving', 'As a guest', () => open.room('general'));
+	// Whoever is new gets the rules first. They come when the server has answered, so nobody can press past them before.
+	await stop('Arriving', 'As a guest', async () => {
+		const read = page.getByRole('button', { name: /read these rules/ });
+		await read.click(FIRST);
+		await read.waitFor({ state: 'hidden' });
+		await open.room('general');
+	});
 	await stop('Arriving', 'As a guest, You', async () => {
 		await open.room('general');
 		await page.locator(phone ? '.mnav-tab[data-nav="you"]' : '.sb-foot-avatar').click();
