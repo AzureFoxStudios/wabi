@@ -19,6 +19,7 @@
 import { get } from 'svelte/store';
 import { addressIsToBlame, canKeepKeys } from '../canKeepKeys';
 import type { E2eeRoomStatus } from '../e2ee';
+import { MAX_DEVICES } from '../e2eeDevices';
 import { E2eeUnansweredError } from '../e2eeSendFailure';
 import { _ } from '../i18n';
 import type { Translate } from '../i18n/translate';
@@ -176,6 +177,8 @@ export interface DmActionError {
 	title: string;
 	/** What stayed unchanged and what to do next. */
 	text: string;
+	/** All places for device keys are taken: a button leads to their list. */
+	devicesFull?: boolean;
 }
 
 const UNCHANGED: Record<DmEncryptionAction, string> = {
@@ -215,7 +218,7 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 		};
 	}
 	if (message.includes('active devices')) {
-		return { action, title: 'This device has no key yet', text: 'Eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security, then check again. Nothing was sent.' };
+		return { action, title: get(_)('device_keys.full_title'), text: get(_)('device_keys.full_text', { values: { count: MAX_DEVICES } }), devicesFull: true };
 	}
 	if (message.includes('session expired') || message.includes('sign in again')) {
 		return { action, title: 'Your session ended', text: `Sign in again, then try once more. ${action === 'check' ? 'Nothing was sent.' : 'Nothing changed.'}` };
