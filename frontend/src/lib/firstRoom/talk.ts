@@ -23,8 +23,9 @@ export interface Line {
 }
 /** Where a message stands until the server has answered (outbox.ts). None of these fails. */
 export interface Outbox {
-	/** It was written, and has not left yet: others may be before it, or nobody has said yet how the room stands. */
-	waits(name: string, text: string): Promise<void>;
+	/** It was written, and has not left yet: others may be before it, or nobody has said yet how the room stands.
+	 * `forApp`: this page is going, and the app is to send it. */
+	waits(name: string, text: string, forApp: boolean): Promise<void>;
 	/** It leaves now. `knows`: what the server said about messages that come twice. */
 	note(name: string, text: string, knows?: string): Promise<void>;
 	/** The server has it, and calls it that. */
@@ -167,7 +168,7 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 			const line: Line = { key: name(), name: me.name, mine: true, at: now(), text, waiting: 'sending' };
 			here.push(line);
 			queue.push(line);
-			void outbox.waits(line.key, text);
+			void outbox.waits(line.key, text, stopped);
 			show();
 			sending ??= empty().finally(() => { sending = null; });
 		},

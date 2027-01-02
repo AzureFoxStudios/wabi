@@ -3,6 +3,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { arrive, kept, load, openPage, rows, server, settle } from '../../../test/lineFixture';
 import { sentFromElsewhere } from '$lib/wabidb';
 import { outboxOf } from './outbox';
+import { talkIn } from './talk';
 
 const NAME = 'optimistic:1-2-3-4', hall = outboxOf('hall');
 const accepted = { channelId: 'hall', clientMessageId: NAME, messageId: 'm1', timestamp: Date.now() };
@@ -22,7 +23,7 @@ test('the page closes while a message is on its way: the app sends the same one 
 });
 
 test('the page closes before a message could leave: the app sends it, and not while the small room is still at it', async () => {
-	await hall.waits(NAME, 'hello');
+	await hall.waits(NAME, 'hello', false);
 	expect(kept.size).toBe(1);
 	await load();
 	const line = await arrive();
@@ -37,6 +38,17 @@ test('the page closes before a message could leave: the app sends it, and not wh
 	await settle();
 	expect(rows().map(({ id, text }) => [id, text])).toEqual([['m1', 'hello']]);
 	expect(kept.size).toBe(0);
+});
+
+test('what somebody sends in the moment the small room goes, the app sends', async () => {
+	await load();
+	const line = await arrive();
+	line.receive('channel-messages', { channelId: 'hall', messages: [] });
+	const going = talkIn('hall', { id: 'me', name: 'Me' }, async () => { throw new TypeError('offline'); }, hall, { name: () => NAME });
+	going.stop();
+	going.send('hello');
+	await settle();
+	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello', clientMessageId: NAME }]);
 });
 
 test('without the word of the server the app does not send it again by itself, and shows it', async () => {

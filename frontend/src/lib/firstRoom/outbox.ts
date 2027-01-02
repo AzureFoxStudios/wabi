@@ -22,8 +22,8 @@ export function outboxOf(channelId: string): Outbox {
 	const inTurn = (work: () => Promise<unknown>) => atMost(last = last.then(work, work));
 	return {
 		// The app may start behind this page meanwhile. What waits here leaves from here, in the order it was written in.
-		waits: (clientMessageId, text) => {
-			sentFromElsewhere.add(clientMessageId);
+		waits: (clientMessageId, text, forApp) => {
+			if (!forApp) sentFromElsewhere.add(clientMessageId);
 			return inTurn(() => queue().then((db) => db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: { channelId, text, type: 'text', clientMessageId } })));
 		},
 		note: (clientMessageId, text, knows) => inTurn(() => queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))
