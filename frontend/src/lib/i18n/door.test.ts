@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import en from './locales/en.json';
 import es from './locales/es.json';
 import th from './locales/th.json';
-import { DOOR_SECTIONS, doorPart } from './door/sections';
+import { DOOR_SECTIONS, doorPart, OPENING_SECTIONS } from './door/sections';
 import { listLanguagePacks } from './packs';
 
 describe('the text that comes with the sign-in page', () => {
@@ -25,6 +25,11 @@ describe('the text that comes with the sign-in page', () => {
 		const named = [...text.matchAll(/'([a-z_]+)\.[a-z_.]+'/g)].map((match) => match[1]).filter((section) => section in en);
 		expect(new Set(named).size).toBeGreaterThan(2);
 		for (const section of named) expect(DOOR_SECTIONS as readonly string[]).toContain(section);
+	});
+
+	test('what the opening page tells comes with that page alone', () => {
+		for (const catalog of [en, es, th]) expect(Object.keys(doorPart(catalog, OPENING_SECTIONS)).sort()).toEqual([...OPENING_SECTIONS].sort());
+		for (const section of OPENING_SECTIONS) expect(DOOR_SECTIONS as readonly string[]).not.toContain(section);
 	});
 
 	test('a language of our own has both forms and is known to be complete', () => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { accept, callAt, signatureParts, suggest, typedName } from './autocomplete';
-import { FUNCTION_CATALOG } from './functionCatalog';
+import { FUNCTION_CATALOG, summariesIn } from './functionCatalog';
 import { FORMULA_FUNCTIONS } from './formula';
 
 const names = (text: string) => suggest(text, text.length, FUNCTION_CATALOG).map((item) => item.name);
@@ -13,6 +13,15 @@ test('the catalog and the calculator offer exactly the same functions', () => {
 	}
 });
 
+test('every function is explained in Spanish and Thai too', async () => {
+	for (const language of ['es', 'th']) {
+		const summaries = await summariesIn(language);
+		expect(Object.keys(summaries).sort()).toEqual([...FORMULA_FUNCTIONS].sort());
+		for (const summary of Object.values(summaries)) expect(summary.length).toBeGreaterThan(5);
+	}
+	expect(await summariesIn('en')).toEqual({});
+});
+
 // Asserts what must hold however many functions exist, so adding one never breaks this test:
 // every result starts with the typed letters, the list is alphabetical and capped, and the
 // functions people reach for first are in it.
@@ -21,14 +30,16 @@ function expectOffers(text: string, prefix: string, mustInclude: string[]) {
 	expect(found.length).toBeGreaterThan(0);
 	expect(found.length).toBeLessThanOrEqual(8);
 	for (const name of found) expect(name.startsWith(prefix)).toBe(true);
-	expect(found).toEqual([...found].sort());
+	const common = found.filter((name) => ['SUM', 'AVERAGE', 'COUNT', 'IF', 'MAX', 'MIN', 'ROUND', 'TODAY', 'VLOOKUP', 'XLOOKUP', 'COUNTIF', 'SUMIF'].includes(name));
+	expect(found.slice(0, common.length)).toEqual(common);
+	expect(found.slice(common.length)).toEqual(found.slice(common.length).sort());
 	for (const name of mustInclude) expect(found).toContain(name);
 }
 
-test('typing a letter after = offers matching functions, alphabetically', () => {
+test('typing a letter after = offers matching functions, the everyday ones first', () => {
 	expectOffers('=S', 'S', ['SUM']);
 	expectOffers('=su', 'SU', ['SUM', 'SUMIF']);
-	expectOffers('=CO', 'CO', ['CONCAT', 'COUNT', 'COUNTA', 'COUNTIF']);
+	expectOffers('=CO', 'CO', ['CONCAT', 'COUNT', 'COUNTIF']);
 	expectOffers('=SUM(1,a', 'A', ['ABS', 'AND', 'AVERAGE']);
 	expectOffers('=1+m', 'M', ['MAX', 'MIN']);
 });
@@ -54,6 +65,10 @@ test('nothing is offered where a function cannot start', () => {
 	expect(names('=ZZZ')).toEqual([]);
 });
 
+test('nothing is offered for the other end of a whole column', () => {
+	expect(names('=SUM(A:A')).toEqual([]);
+	expect(names('=SUM($B:C')).toEqual([]);
+});
 test('no suggestion while the caret is inside a longer name', () => {
 	expect(suggest('=SUM', 3, FUNCTION_CATALOG)).toEqual([]);
 	expect(typedName('=SUM', 4)).toEqual({ start: 1, prefix: 'SUM' });

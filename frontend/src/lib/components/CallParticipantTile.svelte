@@ -6,10 +6,14 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
-	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { cameraFacing } from '$lib/callingStateStores';
+	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { callThing } from '$lib/context-menu/callThing';
+	import { thing } from '$lib/context-menu/thing';
 	import Icon from './ui/Icon.svelte';
 
 	interface Props {
@@ -22,6 +26,7 @@
 		isMuted: boolean;
 		isAway: boolean;
 		trouble: PictureTrouble | null;
+		straight: 'open' | 'down' | null;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -33,7 +38,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, straight, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -48,9 +53,9 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
-	/** One picture now and then looks as if none came: that one stays. */
-	const blank = $derived(nothingToSee(trouble) || (still && trouble !== 'still'));
+	const { said, blank } = $derived(cameraShows(trouble, still, straight));
 
+	const menu = $derived(callThing({ title: name, userId: tile.isLocal ? 'local' : tile.participantId, pin: { pinned: isPinned, run: () => onPin(tile.id) } }));
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
 </script>
 
@@ -60,6 +65,7 @@
 	class:speaking={isSpeaking}
 	class:drawing={presenterOverlayVisible && tile.kind === 'screen' && activePresenterOverlayTileId === tile.id}
 	data-tile-id={tile.id}
+	use:thing={presenterOverlayVisible && tile.kind === 'screen' ? null : menu}
 >
 	{#if tile.kind !== 'avatar' && tile.stream}
 		<video
@@ -67,7 +73,7 @@
 			hidden={blank}
 			class="tile-video"
 			class:contain={tile.kind === 'screen'}
-			class:mirror={tile.isLocal && tile.kind === 'video'}
+			class:mirror={tile.isLocal && tile.kind === 'video' && $cameraFacing !== 'environment'}
 			autoplay
 			playsinline
 			muted
@@ -97,10 +103,13 @@
 		{#if tile.kind === 'screen'}<Icon name="monitor" size={12} />{/if}
 		{#if isMuted}<Icon name="micOff" size={12} label={$_('calls.muted')} />{/if}
 		<span>{name}</span>
-		{#if trouble}<span class="away">{$_(PICTURE_WORDS[trouble])}</span>
+		{#if said}<span class="away">{$_(PICTURE_WORDS[said])}</span>
 		{:else if isAway}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 	</span>
-	<button type="button" class="w-ibtn w-ibtn--sm pin" aria-pressed={isPinned} aria-label={pinWords} title={pinWords} onclick={() => onPin(tile.id)}><Icon name="pin" /></button>
+	<span class="corner">
+		<ThingDots thing={menu} always class="w-ibtn w-ibtn--sm" />
+		<button type="button" class="w-ibtn w-ibtn--sm pin" aria-pressed={isPinned} aria-label={pinWords} title={pinWords} onclick={() => onPin(tile.id)}><Icon name="pin" /></button>
+	</span>
 </article>
 
 <style>
@@ -144,9 +153,10 @@
 	.hero .tile-video {
 		object-fit: contain;
 	}
+	/* Clear, not `visibility: hidden`: Firefox stops a picture nobody can see, and then nobody learns when the camera is back. */
 	.tile-video[hidden] {
 		display: block;
-		visibility: hidden;
+		opacity: 0;
 	}
 	.mirror {
 		transform: scaleX(-1);
@@ -196,18 +206,22 @@
 		color: var(--w-mute);
 		white-space: normal;
 	}
-	.pin {
+	.corner {
 		position: absolute;
 		z-index: 3;
 		top: 8px;
 		right: 8px;
+		display: flex;
+		gap: 4px;
+	}
+	.corner > :global(button) {
 		background: color-mix(in srgb, var(--w-bg) 78%, transparent);
 	}
 	.pin[aria-pressed='true'] {
 		color: var(--w-sig);
 	}
 	@media (hover: hover) {
-		.media-tile:not(:hover, :focus-within) .pin[aria-pressed='false'] {
+		.media-tile:not(:hover, :focus-within) .corner > :global(:is([aria-pressed='false'], .thing-dots:not(.thing-dots--open))) {
 			opacity: 0;
 		}
 	}

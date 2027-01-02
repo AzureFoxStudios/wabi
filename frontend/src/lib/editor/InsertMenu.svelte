@@ -16,6 +16,7 @@
 	import { onMount, untrack } from 'svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { _ } from '$lib/i18n';
 	import type { IconName } from '$lib/components/ui/icons';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { clearSlash, formatSelection, insertAtSelection, insertAtSlash, linkAtSelection } from './writingSurface';
@@ -31,10 +32,12 @@
 		phone?: boolean;
 		/** Upload an image and insert its Markdown (the host's own picker). */
 		onimage?: () => void;
+		/** Write a flow map (the host knows whether its page shows them). */
+		onflow?: () => void;
 		imageBusy?: boolean;
 	}
 
-	let { controller, host, hang = false, phone = false, onimage, imageBusy = false }: Props = $props();
+	let { controller, host, hang = false, phone = false, onimage, onflow, imageBusy = false }: Props = $props();
 
 	let handle = $state<HTMLButtonElement | null>(null);
 	let open = $state(false);
@@ -54,6 +57,7 @@
 
 	const items = $derived<MenuEntry[]>([
 		...INSERT_KINDS.map(({ kind, label, icon }) => ({ id: `insert-${kind}`, label, icon, onSelect: () => choose(kind) })),
+		...(onflow ? [{ id: 'insert-flow', label: $_('flow.map_dots'), icon: 'flow', onSelect: () => { chose = true; if (fromSlash && controller.view) clearSlash(controller.view); onflow?.(); } } satisfies MenuEntry] : []),
 		...(onimage
 			? [
 					{ id: 'insert-sep', type: 'separator', label: '' } satisfies MenuEntry,

@@ -177,8 +177,7 @@ export {
 	MediaAlbumApiError,
 	type MediaAlbumScopeType,
 	type MediaAlbum,
-	type MediaAlbumItem,
-	type MediaAlbumErrorCode
+	type MediaAlbumItem
 } from './albums';
 
 // ============================================================================

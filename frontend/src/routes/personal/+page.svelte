@@ -6,10 +6,11 @@
 	import { flushBusinessStorage, plannerStorage } from '$lib/business/deviceStorage';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { homePath } from '$lib/place';
 	let desktop = $state(false);
 	onMount(() => { desktop = isDesktopTauri(); void initializeTheme(false); });
 	async function leave() {
-		if (!get(plannerStorage).dirty || await flushBusinessStorage()) window.location.assign('/');
+		if (!get(plannerStorage).dirty || await flushBusinessStorage()) window.location.assign(homePath());
 	}
 </script>
 

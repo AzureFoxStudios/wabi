@@ -3,9 +3,10 @@
  * Utility functions for MIME types, file naming, defaults, and audio inputs
  */
 
-import { isDesktopTauri } from './tauri-platform';
+import { isDesktopTauri, isTauriRuntime } from './tauri-platform';
 import { callAudioRecordStream } from './callAudioGraph';
 import type { CallRecordingMode, CallRecordingPreset, CallRecordingSnapshot, FinishedRecording, RecordingAudioInput } from './callRecordingTypes';
+import { isWebKitGtk } from './mediaCapabilities';
 
 export function extensionFromMimeType(mode: CallRecordingMode, mimeType: string): string {
 	if (mimeType.includes('mp4')) return mode === 'audio' ? 'm4a' : 'mp4';
@@ -188,4 +189,13 @@ export function buildShareStemInputs(shareId: string, isLocal: boolean) {
 			}
 		];
 	};
+}
+
+/**
+ * Why this browser or app can't record, as a key of the words. The engine of the Linux app has a
+ * MediaRecorder, but it refuses every kind of file or writes an empty one.
+ */
+export function noRecorderHere(linuxEngine = isWebKitGtk(), app = isTauriRuntime()): string | null {
+	if (linuxEngine) return app ? 'recording.cant_linux_app' : 'recording.cant_browser';
+	return typeof MediaRecorder !== 'undefined' && typeof AudioContext !== 'undefined' ? null : 'recording.cant_browser';
 }

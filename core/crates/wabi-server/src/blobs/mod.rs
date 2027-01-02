@@ -64,10 +64,22 @@ pub struct IncomingBlob {
     writer: tokio::fs::File,
     hasher: Sha256,
     size: u64,
+    folder: PathBuf,
+    /// So many more bytes may come before the free room is asked for again.
+    room: u64,
 }
+
+/// How much is written between two looks at the free room.
+const BETWEEN_LOOKS: u64 = 8 * 1024 * 1024;
 
 impl IncomingBlob {
     pub async fn write(&mut self, part: &[u8]) -> Result<(), BlobRegistryError> {
+        let coming = part.len() as u64;
+        if coming > self.room {
+            crate::upload_limits::require_room(&self.folder, coming).await?;
+            self.room = BETWEEN_LOOKS.max(coming);
+        }
+        self.room -= coming;
         self.hasher.update(part);
         self.size += part.len() as u64;
         self.writer.write_all(part).await?;
@@ -77,7 +89,10 @@ impl IncomingBlob {
 
 impl From<std::io::Error> for BlobRegistryError {
     fn from(error: std::io::Error) -> Self {
-        Self::Io(error.to_string())
+        match error.kind() {
+            std::io::ErrorKind::StorageFull => Self::Full,
+            _ => Self::Io(error.to_string()),
+        }
     }
 }
 
@@ -88,6 +103,8 @@ pub enum BlobRegistryError {
     NotFound,
     #[error("io error: {0}")]
     Io(String),
+    #[error("the disk is nearly full")]
+    Full,
     #[error("hash mismatch")]
     HashMismatch,
     #[error("already exists")]
@@ -170,7 +187,7 @@ impl BlobRegistry {
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
         let temporary = builder.prefix("part-").tempfile_in(&directory)?;
         let writer = tokio::fs::File::from_std(temporary.as_file().try_clone()?);
-        Ok(IncomingBlob { temporary, writer, hasher: Sha256::new(), size: 0 })
+        Ok(IncomingBlob { temporary, writer, hasher: Sha256::new(), size: 0, folder: directory, room: 0 })
     }
 
     /// Put a received file in its place under the hash of its bytes. Returns
@@ -185,7 +202,7 @@ impl BlobRegistry {
         message_id: Option<String>,
     ) -> Result<BlobMeta, BlobRegistryError> {
         incoming.writer.flush().await?;
-        let IncomingBlob { temporary, writer, hasher, size } = incoming;
+        let IncomingBlob { temporary, writer, hasher, size, .. } = incoming;
         drop(writer);
         let hash = hex::encode(hasher.finalize());
         {

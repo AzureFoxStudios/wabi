@@ -3,6 +3,7 @@ import { getServerUrl } from '$lib/serverUrl';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { captureGroupAccess } from '$lib/groupAccess';
 import { whenServerHasTime } from '$lib/api/busyServer';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 
 export type UploadVideoCompressionMetadata = {
 	scheme: 'wabi-video-compression-v1';
@@ -31,6 +32,9 @@ export type UploadFileResumableResult = {
 	fileSize: number;
 	attachmentStorage?: AttachmentStorageMetadata;
 };
+
+/** There is no room left on the disk of the server. */
+const FULL = 507;
 
 const KIB = 1024;
 const FIRST_PIECE = 64 * KIB;
@@ -90,11 +94,15 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
-/** A refusal in the server's own words (guests, room rules). Every failure keeps its status. */
+/** A refusal in the reader's language (limits) or in the server's own words (guests, room rules). Every failure keeps its status. */
 async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
-	const payload = response.status === 403 ? await response.json().catch(() => null) : null;
-	const words = typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback;
-	return Object.assign(new Error(words), { status: response.status });
+	const payload = await response.json().catch(() => null);
+	// Without this part of the app the server's English says it too.
+	const limit = typeof payload?.code === 'string' ? await import('$lib/limitRefusal').then((known) => known.limitRefusalText(payload), () => null) : null;
+	const spoken = response.status === 403 || payload?.code;
+	const words = limit || (spoken && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
+	// `said`: the words are for the person who uploads, not for the console. `limit`: without the file it would go through.
+	return Object.assign(new Error(words), { status: response.status, said: words !== fallback, limit: !!limit });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
@@ -134,6 +142,7 @@ export async function uploadFileResumable(
 		return response;
 	}, signal);
 	assertCurrent();
+	file = await withoutPlace(file);
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
 	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
 
@@ -167,8 +176,8 @@ export async function uploadFileResumable(
 				response = await ask();
 				// Read here, because an answer can also break off in the middle.
 				if (response.ok) return { response, answer: await response.json() };
-				// From 502 on it is the proxy or the host that speaks, not Wabi.
-				if (![408, 429].includes(response.status) && response.status < 502 && !renewLater && !noAnswer(response.status)) return { response };
+				// From 502 on it is the proxy or the host that speaks, not Wabi, except about its full disk.
+				if (![408, 429].includes(response.status) && (response.status < 502 || response.status === FULL) && !renewLater && !noAnswer(response.status)) return { response };
 			} catch (error) {
 				failure = error;
 			}

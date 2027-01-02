@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
-	import { setConfiguredServerUrl } from '$lib/serverUrl';
+	import { setConfiguredServerUrlFromEntry } from '$lib/serverUrl';
 	import { forgetTunnelAddress } from '$lib/tunnelDoor';
 	import { clearAuthSession, clearStoredIdentity } from '$lib/authSession';
 	import { brandConfig, brandName } from '$lib/branding';
@@ -15,13 +15,16 @@
 
 	const dispatch = createEventDispatcher<{ applied: { serverDomain: string }; cancel: void }>();
 	let connectionError = '';
+	let applying = false;
 
 	function focusOnMount(node: HTMLInputElement) { node.focus(); return {}; }
 
-	function apply() {
+	async function apply() {
+		if (applying) return;
 		connectionError = '';
+		applying = true;
 		try {
-			const normalized = setConfiguredServerUrl(serverDomain, rememberServer);
+			const normalized = await setConfiguredServerUrlFromEntry(serverDomain, rememberServer);
 			// An old address of the private tunnel, typed for another server: its sign-in is not for that one.
 			if (forgetTunnelAddress(normalized)) { clearAuthSession(normalized); clearStoredIdentity(normalized); }
 			serverDomain = normalized;
@@ -29,11 +32,13 @@
 		} catch (err) {
 			console.warn('[login] server address rejected', err);
 			connectionError = $_('login_connection.invalid');
+		} finally {
+			applying = false;
 		}
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && cancellable && !loading) {
+		if (event.key === 'Escape' && cancellable && !loading && !applying) {
 			event.preventDefault();
 			dispatch('cancel');
 		}
@@ -57,7 +62,7 @@
 		aria-describedby={connectionError ? 'login-connection-error' : undefined}
 		use:focusOnMount
 		on:keydown={handleKeydown}
-		disabled={loading}
+		disabled={loading || applying}
 	/>
 	{#if connectionError}
 		<p class="w-field-error connection-error" id="login-connection-error" role="alert"><Icon name="alert" size={14} />{connectionError}</p>
@@ -68,9 +73,9 @@
 	</label>
 	<div class="connection-actions">
 		{#if cancellable}
-			<button type="button" class="w-btn w-btn--quiet w-btn--lg" on:click={() => dispatch('cancel')} disabled={loading}>{$_('login_connection.back')}</button>
+			<button type="button" class="w-btn w-btn--quiet w-btn--lg" on:click={() => dispatch('cancel')} disabled={loading || applying}>{$_('login_connection.back')}</button>
 		{/if}
-		<button type="submit" class="w-btn w-btn--primary w-btn--lg connection-submit" disabled={loading}>{$_('login_connection.continue')}</button>
+		<button type="submit" class="w-btn w-btn--primary w-btn--lg connection-submit" disabled={loading || applying}>{$_('login_connection.continue')}</button>
 	</div>
 </form>
 

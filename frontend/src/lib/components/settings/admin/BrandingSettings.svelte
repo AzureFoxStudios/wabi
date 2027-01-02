@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import { brandConfig, applyBranding } from '$lib/branding';
 	import { updateProfile } from '$lib/socket';
 	import { styleSheet } from '$lib/styleNonce';
@@ -50,6 +51,7 @@
 	}
 
 	async function uploadAsset(file: File, _field: string): Promise<string> {
+		file = await withoutPlace(file);
 		const fd = new FormData();
 		fd.append('file', file, file.name);
 		const res = await fetch(`${getServerUrl()}/api/upload`, {

@@ -6,12 +6,26 @@ import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 registerSvelteServerPlugin();
 // The whole call engine, for one flag.
 mock.module('$lib/calling', () => ({ isMuted: readable(false) }));
-const troubles = writable(new Map<string, string>());
+const troubles = writable(new Map<string, string>()), overServer = writable(new Map<string, MediaStream>());
 const state = { ...await import('$lib/callingVideoState') };
-mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble: troubles }));
+mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble: troubles, selectedRemoteVideo: overServer }));
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
 const { default: Grid } = await import('./CallParticipantGrid.svelte');
+const { activeGroupCall } = await import('$lib/callingStateStores');
+
+test('a picture that stands still, whichever way it comes', () => {
+	const shows = (...[trouble, still, straight]: Parameters<typeof state.cameraShows>) => { const { said, blank } = state.cameraShows(trouble, still, straight); return `${said ?? 'nothing'}, ${blank ? 'a face' : 'the picture'}`; };
+	const ways = (trouble: Parameters<typeof shows>[0]) => [shows(trouble, false, null), shows(trouble, true, null), shows(trouble, false, 'open'), shows(trouble, true, 'open')];
+	// Through the server while it moves and while it stands, straight while it moves and while it stands.
+	expect(ways(null)).toEqual(['nothing, the picture', 'nothing, a face', 'nothing, the picture', 'nothing, a face']);
+	expect(ways('small')).toEqual(['small, the picture', 'small, a face', 'nothing, the picture', 'small, a face']);
+	expect(ways('still')).toEqual(['still, the picture', 'still, the picture', 'nothing, the picture', 'still, a face']);
+	expect(ways('off')).toEqual(['off, a face', 'off, a face', 'nothing, the picture', 'off, a face']);
+	expect(ways('gone')).toEqual(['gone, a face', 'gone, a face', 'nothing, the picture', 'gone, a face']);
+	// The straight way is down, and the first picture through the server is still to come: it is not there to be looked at.
+	expect([shows('still', false, 'down'), shows('still', true, 'down')]).toEqual(['still, the picture', 'still, a face']);
+});
 
 const stream = {} as MediaStream;
 const tile = (id: string, extra: object = {}) => ({ id: `avatar:${id}`, participantId: id, label: id, kind: 'avatar', stream, isLocal: false, isMuted: false, ...extra });
@@ -52,4 +66,27 @@ test('a picture that a weak line made small, still or took away says so, one\'s 
 	expect(four).toContain('Weak connection: no picture');
 	expect(screen).toContain('Weak connection<');
 	expect(own).toContain('Weak connection<');
+});
+
+test('in a group: a camera that comes straight from the other computer stays, however weak the way through the server is', () => {
+	const bob = [tile('user-2', { id: 'video:user-2', kind: 'video' })];
+	const good = (html: string) => /<video(?![^>]* hidden)/.test(html) && !html.includes('class="stamp') && !html.includes('class="away');
+	activeGroupCall.set({ id: 'team', name: 'Team' });
+	for (const trouble of ['small', 'still', 'off', 'gone']) {
+		troubles.set(new Map([['user-2:camera', trouble]]));
+		overServer.set(new Map([['user-2:camera', {} as MediaStream]]));
+		expect(good(stage(bob, 'grid'))).toBe(true);
+		overServer.set(new Map([['user-2:camera', stream]])); // the one on the screen is the one over the server
+		expect(good(stage(bob, 'grid'))).toBe(false);
+	}
+	overServer.set(new Map());
+	// The way between the two computers is down and nothing came over the server yet: what is known is said at once.
+	expect(stage([{ ...bob[0], isDown: true }], 'grid')).toContain('No picture is coming');
+	// What stands at one's own camera is about its way to the server, too.
+	troubles.set(new Map([['own:camera', 'off']]));
+	expect(stage([tile('local', { id: 'video:local', kind: 'video', isLocal: true })], 'grid')).toContain('Weak connection: no picture');
+	troubles.set(new Map([['user-2:camera', 'gone']]));
+	activeGroupCall.set(null); // two people have one way, and what is said is about that one
+	expect(good(stage(bob, 'grid'))).toBe(false);
+	troubles.set(new Map());
 });

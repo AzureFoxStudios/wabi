@@ -46,6 +46,22 @@ describe('^ suggestions', () => {
 		expect(ask('^b/').suggestions.map((item) => item.value)).toEqual(['^c/#app/books/Garden.pdf', 'g/garden-epub']);
 		expect(referenceSectionsNeeded('^b/')).toEqual(['c', 'g']);
 	});
+	test('a covered work goes into a message by its number, and its name finds nothing', () => {
+		registerObjectRef({ kind: 'gallery_work', id: 'album-1-item-9', title: 'Spoiler', slug: 'the-butler-did-it', channelId: 'ch_g', covered: true });
+		expect(ask('^g/spoi').suggestions.map((item) => item.value)).toEqual(['g/album-1-item-9']);
+		expect(labels('^g/butler')).toEqual([]);
+	});
+	test('whoever uncovered a work finds it by its name, and what they send does not say it', () => {
+		registerObjectRef({ kind: 'gallery_work', id: 'album-1-item-8', title: 'The Butler.png', sentAs: 'Spoiler', slug: 'the-butler-png', channelId: 'ch_g', covered: true });
+		const { suggestions, tokenStart } = ask('^g/butler');
+		expect(suggestions.map((item) => item.label)).toEqual(['The Butler.png']);
+		const applied = applyMentionToInput('^g/butler', [], suggestions[0], tokenStart, 9);
+		expect(applied.input).toBe('^g/album-1-item-8 ');
+		expect(JSON.stringify(applied.entities)).not.toMatch(/butler/i);
+		expect(applied.entities[0].label).toBe('Spoiler');
+		registerObjectRef({ kind: 'gallery_work', id: 'album-1-item-8b', title: 'Another', slug: 'album-1-item-8', channelId: 'ch_g' });
+		expect(referenceText(suggestions[0], 'https://wabi.test')).toMatch(/^\[Spoiler\]\(/);
+	});
 	test('signs inside a path do not start another list', () => {
 		expect(labels('^c/#app/src/#1/@m')).toEqual(['@main.ts']);
 	});

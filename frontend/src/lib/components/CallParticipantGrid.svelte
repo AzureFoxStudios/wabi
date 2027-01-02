@@ -6,11 +6,12 @@
 	 */
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import type { RenderTile } from '$lib/callRenderModel';
+	import { straightWay, type RenderTile } from '$lib/callRenderModel';
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
-	import { PICTURE_WORDS, selectedPictureTrouble } from '$lib/callingVideoState';
+	import { activeGroupCall } from '$lib/callingStateStores';
+	import { PICTURE_WORDS, selectedPictureTrouble, selectedRemoteVideo } from '$lib/callingVideoState';
 	import { videoStreamKey } from '$lib/pictureStreams';
 	import { inkFor } from '$lib/theme/identity';
 	import CallParticipantTile from './CallParticipantTile.svelte';
@@ -44,11 +45,13 @@
 	const nameOf = (tile: RenderTile) => (tile.isLocal && tile.kind !== 'screen' ? $_('call_stage.you') : tile.label);
 	/** In the call, but nothing comes from them. */
 	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream && !tile.listed;
-	/** Why this picture is not what it should be. */
-	const troubleOf = (tile: RenderTile) => {
+	const keyOf = (tile: RenderTile) => {
 		const source = tile.kind === 'screen' ? 'screen' : 'camera';
-		return $selectedPictureTrouble.get(tile.isLocal ? `own:${source}` : videoStreamKey(tile.participantId, source)) ?? null;
+		return tile.isLocal ? `own:${source}` : videoStreamKey(tile.participantId, source);
 	};
+	/** Why this picture is not what it should be. */
+	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
+	const straightOf = (tile: RenderTile) => ($activeGroupCall ? straightWay(tile, $selectedRemoteVideo) : null);
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -64,6 +67,7 @@
 			isMuted={mutedOf(tile)}
 			isAway={awayOf(tile)}
 			trouble={troubleOf(tile)}
+			straight={straightOf(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}
@@ -137,6 +141,29 @@
 	}
 	.strip > :global(*) {
 		flex: 0 0 clamp(132px, 20%, 220px);
+	}
+	/* On a tile this small the name would cover the lower half of the face, and words under the name all of it. */
+	.strip :global(.stamp) {
+		margin-bottom: 26px;
+	}
+	.strip :global(.media-tile:has(.away) .stamp) {
+		visibility: hidden;
+	}
+	/* Under a finger two keys of 44 px would cover half of such a picture, and the name. The pin stays and is
+	   drawn smaller than it can be pressed; the menu is on the long press. */
+	@media (hover: none) and (pointer: coarse) {
+		.strip :global(.corner) {
+			top: 0;
+			right: 0;
+		}
+		.strip :global(.thing-dots) {
+			display: none;
+		}
+		.strip :global(.pin) {
+			padding: 8px;
+			border-radius: calc(8px + var(--radius-inner));
+			background-clip: content-box;
+		}
 	}
 	.even {
 		display: grid;

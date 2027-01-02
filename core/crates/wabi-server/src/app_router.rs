@@ -7,6 +7,7 @@
 //! docs/plans/2026-08-26-boot-optimization.md.
 
 use crate::auth_extractor::OptionalAuthUser;
+use crate::link_preview::{self, LeadsTo};
 use crate::state::{AppState, ComposedIndexCache};
 use axum::{
     body::{Body, Bytes},
@@ -745,7 +746,7 @@ async fn metrics_middleware(
 }
 
 /// Escape admin-entered strings before they are placed into HTML attributes.
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -815,30 +816,42 @@ mod theme_color_tests {
 ///
 /// Fail-open by design: a missing token (stale embedded build) or unreadable
 /// policy serves the raw embedded shell with default Wabi branding.
-async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
+///
+/// The title, icon and colour of the opening page stay Wabi's. The lines other apps read (`link_preview`)
+/// depend on the address that was asked for, so they are written for each request and never kept.
+async fn composed_index_html(state: &Arc<AppState>, leads_to: LeadsTo, headers: &HeaderMap) -> String {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TOKEN_WARNED: AtomicBool = AtomicBool::new(false);
 
     let policy = crate::api::public::load_frontend_metadata_policy(&state.config.data_dir);
     let brand_json = crate::api::public::build_boot_brand_json(&policy);
     let has_custom_brand = brand_json.is_some();
+    let name = policy.get("displayName").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+    let answer = |opening: &Option<String>, body: &String| {
+        let page = opening.as_ref().filter(|_| leads_to == LeadsTo::Opening).unwrap_or(body);
+        link_preview::write_into(page, leads_to, name.as_deref(), headers)
+    };
 
     // Fast path: unchanged policy → reuse the composed body.
     {
         let cached = state.composed_index.read().await;
         if let Some(cache) = cached.as_ref() {
             if cache.policy == policy && cache.has_custom_brand == has_custom_brand {
-                return cache.body.clone();
+                return answer(&cache.opening, &cache.body);
             }
         }
     }
 
     let raw = match StaticAssets::get("index.html") {
         Some(content) => String::from_utf8_lossy(&content.data).into_owned(),
-        None => return Vec::new(),
+        None => return String::new(),
     };
 
     let mut html = raw;
+    if let Some(path) = &state.community_path {
+        html = html.replacen("/*__WABI_PLACE__*/null", &format!("\"{path}\""), 1);
+    }
+    let mut opening = None;
     if let Some(brand_json) = brand_json {
         const TOKEN: &str = "/*__WABI_SERVER_BRAND__*/null";
         if html.contains(TOKEN) {
@@ -849,10 +862,8 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
             );
         }
 
-        let name = policy
-            .get("displayName")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        opening = state.community_path.is_some().then(|| html.clone());
+
         let icon = policy
             .get("iconUrl")
             .and_then(Value::as_str)
@@ -862,7 +873,7 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
 
-        if let Some(name) = name {
+        if let Some(name) = &name {
             html = html.replace(
                 "<title data-wabi-brand-title>Wabi</title>",
                 &format!("<title>{}</title>", html_escape(name)),
@@ -883,13 +894,14 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
         }
     }
 
-    let body = html.into_bytes();
+    let page = answer(&opening, &html);
     *state.composed_index.write().await = Some(ComposedIndexCache {
         policy,
         has_custom_brand,
-        body: body.clone(),
+        body: html,
+        opening,
     });
-    body
+    page
 }
 
 /// Where the build puts files whose name changes with their content.
@@ -983,11 +995,13 @@ async fn serve_static(
     request_headers: HeaderMap,
 ) -> axum::response::Response {
     let path = uri.0.path().trim_start_matches('/');
-    let path = if path.is_empty() || path == "/" {
-        "index.html"
-    } else {
-        path
-    };
+    // The community's own address is as much its first page as "/": asked for at every start, and mostly
+    // the one the browser has.
+    let community = state
+        .community_path
+        .as_deref()
+        .is_some_and(|home| uri.0.path().trim_end_matches('/').eq_ignore_ascii_case(home));
+    let path = if path.is_empty() || community { "index.html" } else { path };
 
     // Cache policy: the SPA entry (index.html) must be revalidated on every
     // load so rapid redeploys never strand a client on a stale chunk graph.
@@ -1026,7 +1040,11 @@ async fn serve_static(
                     .into_response();
             }
             let body = if path == "index.html" {
-                Bytes::from(composed_index_html(&state).await)
+                // `/` is the opening page where the community has an address of its own. With something behind
+                // it (`/?invite=…`), it leads into the community. A bare `?` is nothing, as in app.html.
+                let opening = state.community_path.is_some() && !community && uri.0.query().is_none_or(str::is_empty);
+                let leads_to = if opening { LeadsTo::Opening } else { LeadsTo::Community };
+                Bytes::from(composed_index_html(&state, leads_to, &request_headers).await)
             } else {
                 embedded_bytes(content)
             };
@@ -1075,9 +1093,10 @@ async fn serve_static(
             // SPA fallback — deep links (e.g. /channels/x) get the SAME
             // composed shell as "/", so branding never flickers on
             // non-root navigations.
+            let leads_to = if path == "join" { LeadsTo::Invitation } else { LeadsTo::Community };
             let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
-                composed_index_html(&state).await,
+                composed_index_html(&state, leads_to, &request_headers).await,
             )
                 .into_response();
             // The Allow page grants access with one press: no other site may
@@ -1113,6 +1132,25 @@ async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -
 }
 
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// A shared document, sheet or presentation holds 12 MB, pictures included. Written as
+/// text in JSON that is a third more.
+const MAX_OFFICE_BODY_BYTES: usize = 17 * 1024 * 1024;
+
+/// The routes that take work into a shared file: a new file, changes to one, a suggested wording.
+fn office_work_route(method: &Method, path: &str) -> bool {
+    matches!(
+        (method, path),
+        (
+            &Method::POST,
+            "/api/workspace/artifacts"
+                | "/api/workspace/artifacts/{id}/sync"
+                | "/api/workspace/artifacts/{id}/reviews"
+        )
+    )
+}
+
+/// Anybody can ask here, also without an account. Names and a password are short.
+const MAX_SIGN_IN_BODY_BYTES: usize = 64 * 1024;
 
 /// Raw file routes must accept JSON files under the file/transport budget.
 /// Match registered route templates and methods, never attacker-selected paths.
@@ -1153,20 +1191,27 @@ async fn json_body_budget_middleware(
         .unwrap_or("");
     let method = request.method();
     // These routes have a small body contract regardless of Content-Type.
-    let small_route = (method == Method::POST && path.starts_with("/api/auth/"))
+    let sign_in = method == Method::POST && path.starts_with("/api/auth/");
+    let small_route = sign_in
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
     let ordinary_json = path.starts_with("/api/")
         && !raw_file_body_route(method, path)
         && json_content_type(request.headers());
     if small_route || ordinary_json {
+        let (most, refusal) = if sign_in {
+            (MAX_SIGN_IN_BODY_BYTES, "Request body exceeds 64 KiB limit")
+        } else if office_work_route(method, path) {
+            (MAX_OFFICE_BODY_BYTES, "Request body exceeds 17 MiB limit")
+        } else {
+            (MAX_JSON_BODY_BYTES, "Request body exceeds 2 MiB limit")
+        };
         if request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-            .is_some_and(|length| length > MAX_JSON_BODY_BYTES)
+            .is_some_and(|length| length > most)
         {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "Request body exceeds 2 MiB limit")
-                .into_response();
+            return (StatusCode::PAYLOAD_TOO_LARGE, refusal).into_response();
         }
         // Wrap now: a later route-local DefaultBodyLimit must not increase
         // this budget. The outer transport limit remains wrapped underneath,
@@ -1176,7 +1221,7 @@ async fn json_body_budget_middleware(
             // wrappers. Flatten existing wrappers before making one fresh
             // Body, preserving the original limit or transport error and all
             // frames. A later route-local limit can add the second wrapper.
-            Body::new(Limited::new(body, MAX_JSON_BODY_BYTES).map_err(|mut error| {
+            Body::new(Limited::new(body, most).map_err(|mut error| {
                 loop {
                     match error.downcast::<axum::Error>() {
                         Ok(inner) => error = inner.into_inner(),
@@ -1283,11 +1328,15 @@ async fn api_time_limit_middleware(
     }
 }
 
-/// Whether the body is a file, or a form with one.
+/// Whether the body is a file, a form with one, or as large as one: pictures in a shared presentation.
 pub(crate) fn carries_a_file(request: &Request) -> bool {
     let raw = request.extensions().get::<MatchedPath>()
         .is_some_and(|path| raw_file_body_route(request.method(), path.as_str()));
-    raw || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+    let large_work = request.extensions().get::<MatchedPath>()
+        .is_some_and(|path| office_work_route(request.method(), path.as_str()))
+        && request.headers().get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+            .is_some_and(|length| length > TimeLimit::PACE);
+    raw || large_work || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 
@@ -1363,6 +1412,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::socketio::live_requests))
         .layer(axum::middleware::from_fn_with_state(
             live_connection_limit(),
             crate::rate_limit::live_connection_middleware,
@@ -1385,9 +1435,10 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
         .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
-        // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
-        // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
-        .layer(CompressionLayer::new())
+        // Answers and files are packed while they go out. With gzip: Brotli makes them hardly
+        // smaller at this speed and holds several MB for each until the last byte is taken. The
+        // build's own files are there in Brotli already (`embedded_immutable_asset`).
+        .layer(CompressionLayer::new().no_br())
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)

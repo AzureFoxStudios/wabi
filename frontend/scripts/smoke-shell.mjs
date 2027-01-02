@@ -13,15 +13,10 @@
 /**
  * Wait until the signed-in shell (MainLayout) has mounted. `.main-content` only exists once
  * `+page.svelte` has a signed-in session and has finished its initial load, which is what the
- * old `.workspace-trigger` wait proved. The StageBar is not used here: a fresh owner lands on
+ * old `.workspace-trigger` wait proved. The StageBar is not used here: a new member lands on
  * the server Welcome hub, which has its own header and no StageBar.
  */
 export async function waitForAppShell(page, { timeout = 60000 } = {}) {
-	await page.locator('.main-content .chat-surface, .owner-setup').first().waitFor({ state: 'visible', timeout });
-	await skipOwnerSetup(page);
-	// On a busy machine the set-up can come later still: whichever is there, then on.
-	await page.locator('.main-content .chat-surface, .owner-setup').first().waitFor({ state: 'visible', timeout });
-	if (await page.locator('.owner-setup').isVisible()) await skipOwnerSetup(page);
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
 
@@ -42,38 +37,6 @@ export async function runInPage(page, step, argument, { timeout = 15_000 } = {})
 		if (state !== 'running') throw new Error(`A step in the page ${state}`);
 		if (Date.now() > end) throw new Error(`A step in the page did not end within ${timeout} ms`);
 	}
-}
-
-/** Pages where the set-up was waited for once. It opens at most once by itself, soon after loading. */
-const waitedForSetup = new WeakMap();
-
-/**
- * The owner of a new server is taken to the first-time set-up. A check that is about something else
- * skips it with its button, as a person would. For everybody else this does nothing. A person who
- * already did something is not taken there, so waiting for it ends after a while.
- * A check may hold this answer back on purpose; then nobody is taken there yet, and it goes on.
- */
-export async function skipOwnerSetup(page) {
-	const pending = await page.evaluate(async () => {
-		for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) {
-			if (!key.startsWith('wabi_auth_token:')) continue;
-			const server = decodeURIComponent(key.slice('wabi_auth_token:'.length));
-			const answer = await fetch(`${server}/api/server-center/reception`, { headers: { Authorization: `Bearer ${store.getItem(key)}` }, signal: AbortSignal.timeout(5000) }).then((response) => response.json(), () => null).catch(() => null);
-			if (answer?.ownerSetupPending === true) return true;
-		}
-		return false;
-	}).catch(() => false);
-	const setup = page.locator('.owner-setup');
-	if (!pending) return;
-	// The owner's rank arrives with the live connection, which can take long next to other checks.
-	const loaded = await page.evaluate(() => performance.timeOrigin);
-	const patience = waitedForSetup.get(page) === loaded ? 1 : 20_000;
-	waitedForSetup.set(page, loaded);
-	if (!(await setup.waitFor({ timeout: patience }).then(() => true, () => false))) return;
-	const noted = page.waitForResponse((response) => response.url().endsWith('/owner-setup/done'), { timeout: 10000 });
-	await setup.locator('.leave button').last().click();
-	await noted;
-	await setup.waitFor({ state: 'detached' });
 }
 
 /**
@@ -115,6 +78,20 @@ export const WORKSPACES = {
 	model: { view: 'model', label: '3D viewer' }
 };
 
+/**
+ * Nothing opens by itself for the owner of a new server any more, so there is nothing to skip. Checks
+ * written before that still call this; it can go once none of them does.
+ */
+export async function skipOwnerSetup() {}
+
+/** Go to a room by the channel list. */
+export async function openRoom(page, channel) {
+	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+	if (await channels.isVisible()) await channels.click();
+	await page.getByRole('button', { name: new RegExp(escape(channel)) }).first().click();
+	await page.locator('.stage-bar').waitFor({ state: 'visible' });
+}
+
 /** The control that opens workspace navigation in the current viewport. */
 export function workspaceNavigation(page) {
 	return page.locator('.stage-bar .w-folio-trigger:visible, .stage-bar .w-folio:visible').first();
@@ -123,30 +100,33 @@ export function workspaceNavigation(page) {
 /**
  * Open a center-stage workspace the way a person would.
  * @param {import('playwright').Page} page
- * @param {{ view: string, label: string }} target  view id (data-view) and its visible label
+ * @param {{ view: string, label: string, channel?: string, patience?: number }} target  view id (data-view) and its
+ *   visible label; `patience` in ms for a page that is busy with something large
  */
-export async function openWorkspace(page, { view, label, channel = 'general' }) {
+export async function openWorkspace(page, { view, label, channel = 'general', patience = 5000 }) {
 	await waitForAppShell(page);
 	// Just after a sign-in the masthead shows for a moment and then gives way to the server
 	// Welcome hub. A try that loses it that way starts over; any other failure is final.
 	for (let tries = 1; ; tries++) {
 		try {
-			return await switchWorkspace(page, view, label, channel, tries < 3 ? 5000 : 15000);
+			return await switchWorkspace(page, view, label, channel, tries < 3 ? patience : Math.max(patience, 15000));
 		} catch (error) {
 			if (tries === 3 || await page.locator('.stage-bar').isVisible()) throw error;
 		}
 	}
 }
 
+/** Page loads in which a check already went to its room. */
+const wentToRoom = new WeakMap();
+
 async function switchWorkspace(page, view, label, channel, timeout) {
-	// A fresh owner lands on the server Welcome hub, which has no StageBar; open a text channel
-	// first, as a person would, so the workspace masthead is there to navigate from.
-	if (!(await page.locator('.stage-bar').isVisible())) {
-		const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
-		if (await channels.isVisible()) await channels.click();
-		await page.getByRole('button', { name: new RegExp(escape(channel)) }).first().click();
-		await page.locator('.stage-bar').waitFor({ state: 'visible' });
-	}
+	// A new member lands on the server Welcome hub, which has no StageBar; open a text channel
+	// first, as a person would, so the workspace masthead is there to navigate from. The owner of a
+	// new server already stands in its first room: a check that names another one is taken there once.
+	const loaded = await page.evaluate(() => performance.timeOrigin);
+	const elsewhere = channel !== 'general' && wentToRoom.get(page) !== loaded;
+	if (elsewhere || !(await page.locator('.stage-bar').isVisible())) await openRoom(page, channel);
+	wentToRoom.set(page, loaded);
 	const phoneTrigger = page.locator('.stage-bar .w-folio-trigger');
 	if (await phoneTrigger.isVisible()) {
 		await phoneTrigger.click({ timeout });

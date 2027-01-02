@@ -6,9 +6,9 @@ servers from the same app; their accounts and data remain separate.
 
 ## Desktop hosting
 
-The current source includes a desktop hosting flow. This is a **release
-candidate implementation**, not a claim that existing downloads contain it or
-that installers have passed clean-machine acceptance. See
+The [current downloads](https://github.com/AzureFoxStudios/wabi/releases/tag/dev)
+can host a place of your own. It was tried on Linux; nobody has told us yet how
+it goes on a real Windows PC or a Mac. See
 [desktop hosting](DESKTOP_HOSTING.md) for packaging and validation details.
 
 A desktop package built from this source includes the server. Its users do not
@@ -95,10 +95,11 @@ In `main` since 24 December 2026 (built 23 December 2026):
   turn guest access on" in the same place. It is off by default. In versions before
   that an admin can do both. After that update an admin who switches guests off
   cannot switch them back on without the owner.
-- The owner of a new server is taken to **First-time set-up** right after the first
-  sign-in: six short parts about admins, moderators, guests, bots, the rules for
-  members and roles. Everything can be skipped, and what is not saved stays as it
-  is. It opens by itself until it is finished or skipped. Later it is under
+- **First-time set-up** waits for the owner of a new server on Settings › Admin ›
+  Overview: eight short parts about rooms, admins, moderators, guests, bots, the rules
+  for members, roles and recovery codes. Everything can be skipped, and what is not
+  saved stays as it is. It does not open by itself, except after "Plan them first"
+  on the page that makes the owner's account. Once it is finished or skipped it is under
   Settings › Admin › Rules overview, "Review set-up choices". A server that was
   set up before the update is not interrupted by it.
 
@@ -220,3 +221,27 @@ In chats with experimental encryption your server stores scrambled messages and
 files, but you can still see who writes to whom and when. With photo previews
 you can also tell which files are photos and how large each preview is. The app tells your members so. See
 [what each of these means](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).
+
+## An address of its own
+
+A community normally opens at the first page of its address, `https://wabi.example.org/`. With one line in
+the server's environment (`.env` for Docker) it moves behind a word of your choice:
+
+```bash
+WABI_COMMUNITY_PATH=test
+```
+
+After a restart the community is at `https://wabi.example.org/test`. The first page then belongs to no
+server in particular: it asks where somebody wants to go, lists the places this browser has been to, and
+says how to get a place of one's own. It does not say that there is a community at `/test`, but it does not
+hide it either: the name is in the page's source, and who may come in is decided by your settings as before.
+
+- **Only the page moves.** The API, the live connection, uploads, invitations (`/join`) and copied links
+  keep their addresses. Nobody is signed out, and what a browser keeps for this address stays: keys, drafts,
+  the Planner.
+- **Old links go on working.** `/?invite=…`, links to a message and notifications open the community, which
+  then shows its own address. The installed web app also starts there.
+- **In the apps** type the domain. The desktop app from this version on also takes `wabi.example.org/test`.
+- **The word** may have letters, digits and hyphens, 32 at most. One that Wabi uses itself (`join`, `api`,
+  `privacy` …) is not taken: the community stays at `/`, and the server's log says why.
+- **Back again:** take the line out and restart. `/test` then says that there is no such page.

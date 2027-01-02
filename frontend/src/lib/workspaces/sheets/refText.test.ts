@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cycleAbsolute, findRefs, shiftFormulaText } from './refText';
+import { cycleAbsolute, findRefs, fromSheet, shiftFormulaText } from './refText';
 
 test('finds references, ranges, sheet prefixes and $ markers', () => {
 	const refs = findRefs("=SUM(A1:B2)+Data!$C3+'My Sheet'!D$4");
@@ -69,4 +69,14 @@ test('F4 works with the caret just after a reference, and finds nothing elsewher
 
 test('F4 keeps a sheet prefix', () => {
 	expect(cycleAbsolute('=Data!B2', 8, 8)!.text).toBe('=Data!$B$2');
+});
+
+test('a formula that goes to another sheet names the one it came from, once for each range', () => {
+	expect(fromSheet('=SUM(A1:B2)+C3', 'Data')).toBe("=SUM('Data'!A1:B2)+'Data'!C3");
+	expect(fromSheet('=SUM(A:B)+SUM($1:2)+Other!C:C+"A:A"', "Tom's")).toBe(`=SUM('Tom''s'!A:B)+SUM('Tom''s'!$1:2)+Other!C:C+"A:A"`);
+});
+
+test('a sheet name in any script needs no quotes', () => {
+	expect(findRefs('=ชีต 2!A1+Año!B2').map((ref) => ref.sheet)).toEqual(['ชีต 2!', 'Año!']);
+	expect(fromSheet('=ชีต 2!A1', 'Data')).toBe('=ชีต 2!A1');
 });

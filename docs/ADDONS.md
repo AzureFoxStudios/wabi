@@ -1,6 +1,6 @@
 # Wabi Addons and Plugins
 
-**Updated:** 2026-09-14
+**Updated:** 2026-12-31
 
 Wabi has accumulated several extension mechanisms over time. The important distinction is **how trusted and how integrated the code is**, not what folder happens to contain it.
 
@@ -28,9 +28,9 @@ A curated frontend-only addon may legitimately declare `"backend": null` in its 
 
 ### 3. Runtime plugins
 
-`plugins/` is the operator-installed runtime plugin surface. The framework supports package manifests and security controls, but plugin mode is still being hardened and is intentionally opt-in.
+**They cannot be used today.** `plugins/` holds packages from the time of the old server, which is gone. The Rust server has no loader for them and no `/api/plugins/runtime` routes; `PLUGINS_ENABLED` changes nothing in it. The scripts that check and sign packages are still there.
 
-A backend plugin should currently be treated as **trusted operator-installed code**, not as hostile code that Wabi has proven it can fully sandbox.
+What this page says below about runtime plugins is the bar a future loader has to clear, not a description of something that runs.
 
 ## Runtime plugin security controls
 

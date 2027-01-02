@@ -66,9 +66,13 @@ async fn add_connect_info(
 }
 
 async fn fresh_server(data_dir: &Path) -> axum::Router {
-    let config = test_config(data_dir);
-    let state = Arc::new(AppState::new(config).await.unwrap());
-    build_app_router(state.clone()).layer(axum::middleware::from_fn(add_connect_info))
+    server_with_community_at(data_dir, None).await
+}
+
+async fn server_with_community_at(data_dir: &Path, path: Option<&str>) -> axum::Router {
+    let mut state = AppState::new(test_config(data_dir)).await.unwrap();
+    state.community_path = path.map(str::to_owned);
+    build_app_router(Arc::new(state)).layer(axum::middleware::from_fn(add_connect_info))
 }
 
 fn write_policies(data_dir: &Path, frontend_app_metadata: serde_json::Value) {
@@ -156,7 +160,7 @@ async fn sw_and_manifest_revalidate() {
     let tmp = tempfile::TempDir::new().unwrap();
     let app = fresh_server(tmp.path()).await;
 
-    for path in ["/sw.js", "/manifest.webmanifest", "/computer/connect.mjs", "/computer/wabi-t3.mjs", "/computer/dispatch.mjs"] {
+    for path in ["/sw.js", "/manifest.webmanifest", "/computer/connect.mjs", "/computer/wabi-t3.mjs", "/computer/dispatch.mjs", "/computer/chats.mjs", "/computer/words.mjs"] {
         let (status, headers, _body) = get(&app, path).await;
         assert_eq!(status, StatusCode::OK, "GET {path}");
         assert_eq!(
@@ -250,6 +254,87 @@ async fn publication_with_unchanged_mtime_cannot_pin_stale_branding() {
     let (_, _, after) = get(&app, "/channels/deep-link").await;
     assert!(after.contains("<title>Second identity</title>"));
     assert!(!after.contains("<title>First identity</title>"));
+}
+
+/// Other apps show a link with a name, a line and a picture. They run no scripts, so the page has to come with them,
+/// for the community it belongs to and with the whole address somebody asked at.
+#[tokio::test]
+async fn a_link_shows_what_it_leads_to() {
+    type Headers = &'static [(&'static str, &'static str)];
+    /// The head of the page, which is all that other apps read, and the mark a browser sends with its next request.
+    async fn ask(app: &axum::Router, path: &str, headers: Headers) -> (String, String) {
+        let mut request = Request::get(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let mark = response.headers().get("etag").map(|mark| mark.to_str().unwrap().to_owned()).unwrap_or_default();
+        let page = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let page = String::from_utf8_lossy(&page).into_owned();
+        assert!(!page.contains("wabi-link-preview"), "the place for the lines is filled");
+        for what in ["og:title", "og:description", "og:image"] {
+            assert!(page.matches(&format!("\"{what}\"")).count() <= 1, "{path}: one {what}, or an app picks the wrong one");
+        }
+        (page.split("</head>").next().unwrap().to_owned(), mark)
+    }
+    let says = |head: &str, what: &str, words: &str| head.contains(&format!(r#"<meta property="{what}" content="{words}" />"#));
+    let named = "Tom &amp; &quot;Jerry&quot;";
+    let public: Headers = &[("host", "wabi.example.org"), ("x-forwarded-proto", "https"), ("x-forwarded-for", "203.0.113.7")];
+    let at_home: Headers = &[("host", "192.168.1.20:3001")];
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_policies(tmp.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
+    let app = server_with_community_at(tmp.path(), Some("/den")).await;
+    for path in ["/den", "/c/some-room", "/?invite=old"] {
+        let (head, _) = ask(&app, path, public).await;
+        assert!(says(&head, "og:title", named), "{path}");
+        assert!(says(&head, "og:image", "https://wabi.example.org/link-preview.jpg"), "{path}");
+    }
+    let (head, _) = ask(&app, "/join", public).await;
+    assert!(says(&head, "og:title", &format!("You&#39;re invited to {named}")));
+    // The opening page belongs to nobody, also right after the community's own page was asked for.
+    for path in ["/", "/?"] {
+        let (head, _) = ask(&app, path, public).await;
+        assert!(says(&head, "og:title", "Wabi: your group, under its own roof"), "{path}");
+        assert!(!head.contains(&format!("content=\"{named}")), "{path}");
+    }
+    let (status, headers, _) = get(&app, "/link-preview.jpg").await;
+    assert_eq!((status, headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/jpeg"));
+
+    // One server asked at two addresses in turns: everybody gets their own. At home it is plain http, with a port.
+    let (_, mark) = ask(&app, "/den", public).await;
+    for (headers, picture) in [(at_home, "http://192.168.1.20:3001/link-preview.jpg"), (public, "https://wabi.example.org/link-preview.jpg")] {
+        assert!(says(&ask(&app, "/den", headers).await.0, "og:image", picture));
+    }
+    for (headers, answer) in [(at_home, StatusCode::OK), (public, StatusCode::NOT_MODIFIED)] {
+        let mut request = Request::get("/den").header("if-none-match", &mark);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        assert_eq!(app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status(), answer);
+    }
+
+    // What is no address never gets into the page. Then there is only no picture.
+    for host in ["a\"><script>", "example.org:abc", "[broken", "example.org:99999"] {
+        let request = Request::get("/den").header("host", host).body(Body::empty()).unwrap();
+        let page = axum::body::to_bytes(app.clone().oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+        let page = String::from_utf8_lossy(&page).into_owned();
+        assert!(says(&page, "og:title", named), "{host}");
+        assert!(!page.contains("og:image") && !page.contains(host), "{host}");
+    }
+    let (head, _) = ask(&app, "/den", &[("host", "wabi.example.org"), ("x-forwarded-proto", "javascript")]).await;
+    assert!(says(&head, "og:image", "http://wabi.example.org/link-preview.jpg"));
+    // An Anchor asks at the address inside, and nobody outside gets to read that.
+    let (head, _) = ask(&app, "/den", &[("host", "10.0.0.5:3001"), ("x-forwarded-for", "203.0.113.7")]).await;
+    assert!(says(&head, "og:title", named));
+    assert!(!head.contains("og:image") && !head.contains("10.0.0.5"));
+
+    // Without an address of its own, `/` is the community, and without a name it is Wabi.
+    let bare = tempfile::TempDir::new().unwrap();
+    let app = fresh_server(bare.path()).await;
+    assert!(says(&ask(&app, "/", public).await.0, "og:title", "Wabi"));
+    assert!(says(&ask(&app, "/join", public).await.0, "og:title", "You&#39;re invited"));
 }
 
 /// A script or style this build does not hold is a 404, never the page shell:
@@ -361,4 +446,42 @@ async fn an_unchanged_page_or_worker_is_not_sent_again() {
     let (status, headers, _) = ask("/", Some(before.to_str().unwrap().into())).await;
     assert_eq!(status, StatusCode::OK, "a new name of the server is a new page");
     assert_ne!(headers["etag"], before);
+}
+
+/// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.
+#[tokio::test]
+async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name() {
+    let brand = serde_json::json!({ "displayName": "Fort Night", "iconUrl": "/uploads/x.png", "accentColor": "#ff0055" });
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_policies(tmp.path(), brand.clone());
+    let app = server_with_community_at(tmp.path(), Some("/test")).await;
+    // Twice: the second answer comes out of the memory of the first.
+    for _ in 0..2 {
+        for (path, named) in [("/", false), ("/test", true), ("/?invite=abc", true), ("/join", true), ("/c/general", true)] {
+            let (status, headers, body) = get(&app, path).await;
+            assert_eq!(status, StatusCode::OK, "GET {path}");
+            if ["/", "/test"].contains(&path) {
+                assert!(headers.contains_key("etag"), "{path}: a browser that has it gets a line, not the page");
+                assert_eq!(headers["referrer-policy"], "no-referrer", "{path}");
+            }
+            assert!(body.contains(r#"window.__WABI_PLACE__ = "/test";"#), "{path}: the page does not know the address");
+            // The copy a device keeps is the one of "/", and the community opens from it as well.
+            assert!(body.contains(r#""brandName":"Fort Night""#), "{path}: the brand for the community's page");
+            assert_eq!(body.contains("<title>Fort Night</title>"), named, "{path}: title");
+            assert_eq!(body.contains(r#"href="/uploads/x.png" data-wabi-favicon"#), named, "{path}: icon");
+            assert_eq!(body.contains(r##"content="#ff0055""##), named, "{path}: colour");
+        }
+    }
+    let (status, _, setup) = get(&app, "/api/setup/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup.contains(r#""communityPath":"/test""#), "the server tells where its community is: {setup}");
+    let without = tempfile::TempDir::new().unwrap();
+    write_policies(without.path(), brand);
+    let without_app = fresh_server(without.path()).await;
+    let (status, _, setup) = get(&without_app, "/api/setup/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup.contains(r#""communityPath":null"#), "without the setting there is no community path: {setup}");
+    let (_, _, body) = get(&without_app, "/").await;
+    assert!(body.contains("window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;"), "without the setting nothing changes");
+    assert!(body.contains("<title>Fort Night</title>"));
 }

@@ -12,6 +12,7 @@
  */
 import { derived, writable, type Readable } from 'svelte/store';
 import type { IconName } from './components/ui/icons';
+import type { CallSession } from './callSessionTypes';
 import type { ConnectionLifecycleState } from './callingTypes';
 
 /** "1 person" / "8 people" (the header count, §8.5). */
@@ -51,6 +52,21 @@ export function sessionConnectionState(
 		default:
 			return 'connected';
 	}
+}
+
+/**
+ * How the call in the window is connected. A room that is only listened to, and a group whose
+ * voices go over the server, have that in their own session. The shared state also hears every
+ * direct connection in a group: between two homes none of them ever stands, and nobody misses it.
+ */
+export function shownConnectionState(
+	session: Pick<CallSession, 'kind' | 'lifecycle' | 'transport'> | null | undefined,
+	shared: ConnectionLifecycleState,
+	isInCall: boolean
+): ConnectionLifecycleState {
+	const own = session?.kind === 'channel' ? !isInCall
+		: session?.kind === 'group' && (session.transport === 'wabidb' || session.transport === 'sfu');
+	return own ? sessionConnectionState(session?.lifecycle) : shared;
 }
 
 export type VoiceStateWord = 'Speaking' | 'Muted' | 'Listening';
@@ -252,12 +268,13 @@ export function cornerBar(node: HTMLElement) {
  */
 export const DOCK_MENU_GAP = 14;
 
-export type DockControl = 'mic' | 'sound' | 'camera' | 'screen' | 'record';
+export type DockControl = 'mic' | 'sound' | 'camera' | 'turn' | 'screen' | 'record';
 
-/** The toggles on the dock bar itself; the rest live in More. Phones keep only Mic and Sound. */
-export function dockBarControls(compact: boolean, canScreenShare: boolean): DockControl[] {
-	if (compact) return ['mic', 'sound'];
-	return canScreenShare ? ['mic', 'sound', 'camera', 'screen', 'record'] : ['mic', 'sound', 'camera', 'record'];
+/** The toggles on the dock bar itself; the rest live in More. Phones keep only Mic and Sound, and the key that turns a running camera around. */
+export function dockBarControls(compact: boolean, canScreenShare: boolean, canTurnCamera = false): DockControl[] {
+	const turn: DockControl[] = canTurnCamera ? ['turn'] : [];
+	if (compact) return ['mic', 'sound', ...turn];
+	return ['mic', 'sound', 'camera', ...turn, ...(canScreenShare ? ['screen' as const] : []), 'record'];
 }
 
 /** A row of the dock's More menu (structurally a ContextMenu `MenuEntry`). */
@@ -344,7 +361,7 @@ export function dockMoreItems(state: DockMenuState, actions: DockMenuActions): D
 	}
 	items.push({ id: 'whiteboard', label: 'Open whiteboard', icon: 'whiteboard', onSelect: actions.onOpenWhiteboard });
 	items.push({ id: 'sep-devices', type: 'separator' });
-	items.push({ id: 'devices', label: 'Microphone and speakers…', icon: 'sliders', onSelect: actions.onOpenDevices });
+	items.push({ id: 'devices', label: 'Camera and sound…', icon: 'sliders', onSelect: actions.onOpenDevices });
 	return items;
 }
 

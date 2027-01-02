@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
 const { callRoute, currentCallRoute, lastCallRoute } = await import('./callRoute');
+const { groupMembership } = await import('./groupAccess');
 // The first call through the server loads these. Nothing can be loaded while the clock below stands still.
 await Promise.all([import('./wabidbMediaRelay'), import('./wabidbVideoLane')]);
 
@@ -92,6 +93,37 @@ describe('which way a call goes', () => {
 		calling.endCall(socket as never);
 		await pass(2);
 		expect([get(currentCallRoute), get(lastCallRoute)]).toEqual([null, 'helper']);
+	});
+
+	test('what comes straight from the other computer counts only while that way stands', async () => {
+		const peer = await answered(connect()), camera = new FixtureTrack('video') as unknown as MediaStreamTrack;
+		(peer as unknown as RTCPeerConnection).ontrack!({ track: camera, streams: [new MediaStream([camera])] } as unknown as RTCTrackEvent);
+		const isDown = () => get(calling.activeCalls).map((call) => call.isDown);
+		expect(isDown()).toEqual([true]); // the picture is agreed on, nothing has arrived
+		peer.becomes('connected');
+		expect(isDown()).toEqual([false]);
+		peer.becomes('disconnected');
+		expect(isDown()).toEqual([true]);
+		peer.becomes('connected');
+		expect(isDown()).toEqual([false]);
+	});
+
+	test('somebody of a group comes back before the server noticed that they were gone: their old way no longer counts', async () => {
+		const socket = connect(), camera = new FixtureTrack('video') as unknown as MediaStreamTrack;
+		groupMembership.beginConnection();
+		const realm = groupMembership.realm()!;
+		groupMembership.apply({ id: 'team', name: 'Team', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
+		groupMembership.finishInit(realm);
+		const joins = () => calling.createCallOffer(socket as never, 'user-2', 'Ann', { channelId: 'team', forceTransport: 'p2p' });
+		const isDown = () => get(calling.activeCalls).map((call) => call.isDown);
+		await joins();
+		const first = FixturePeer.all.at(-1)!;
+		(first as unknown as RTCPeerConnection).ontrack!({ track: camera, streams: [new MediaStream([camera])] } as unknown as RTCTrackEvent);
+		first.becomes('connected');
+		expect(isDown()).toEqual([false]);
+		await joins(); // nothing has come over the new one, and nothing comes over the old one any more
+		expect(FixturePeer.all.at(-1)).not.toBe(first);
+		expect(isDown()).toEqual([true]);
 	});
 
 	test('a media server is named whatever a direct connection beside it says', () => {

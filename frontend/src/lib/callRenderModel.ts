@@ -1,5 +1,6 @@
 import type { Call, ScreenShare } from './calling';
 import type { CallSessionParticipant } from './callSessionTypes';
+import { videoStreamKey } from './pictureStreams';
 
 export { stampInitial as getInitial } from './components/userPopoutModel';
 
@@ -11,6 +12,8 @@ export interface ParticipantMedia {
 	isLocal: boolean;
 	hasVideo: boolean;
 	stream: MediaStream | null;
+	/** `stream` comes straight from their computer, and that way is not there now. */
+	isDown?: boolean;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
 	/** The call knows this person, but no connection of their own: the voice comes over the server, or is still on its way. */
@@ -32,6 +35,8 @@ export interface RenderTile {
 	kind: RenderTileKind;
 	stream: MediaStream | null;
 	isLocal: boolean;
+	/** As in ParticipantMedia. */
+	isDown?: boolean;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
 	listed?: boolean;
@@ -65,6 +70,7 @@ export function buildParticipants(
 			isLocal: false,
 			hasVideo: Boolean(call.isVideoEnabled && call.stream?.getVideoTracks().length),
 			stream: call.stream,
+			isDown: call.isDown,
 			isMuted: !call.isAudioEnabled,
 			isScreenSharing: false
 		});
@@ -127,10 +133,11 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	const tiles: RenderTile[] = [];
 
 	const screenSharingIds = new Set(shareList.map((share) => share.participantId));
-	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isMuted' | 'isScreenSharing' | 'listed'> {
+	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isDown' | 'isMuted' | 'isScreenSharing' | 'listed'> {
 		return {
 			isMuted: participant?.isMuted,
 			isScreenSharing: screenSharingIds.has(participantId),
+			...(participant?.isDown ? { isDown: true } : {}),
 			...(participant?.listed ? { listed: true } : {})
 		};
 	}
@@ -186,6 +193,13 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	}
 
 	return tiles.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** In a group a camera can come straight from the other computer as well as through the server (`overServer`). Whether this tile
+ *  shows the straight one, and whether that way is open; null for the one through the server. */
+export function straightWay(tile: RenderTile, overServer: ReadonlyMap<string, MediaStream>): 'open' | 'down' | null {
+	if (tile.kind !== 'video' || tile.isLocal || !tile.stream || tile.stream === overServer.get(videoStreamKey(tile.participantId))) return null;
+	return tile.isDown ? 'down' : 'open';
 }
 
 export function buildActiveSpeakerLevels(
@@ -270,7 +284,9 @@ export function buildWabidbAwareParticipants(
 			.find((m) => m.userId === participant.id);
 
 		let next: ParticipantMedia = { ...participant };
-		if (cameraStream && !next.stream?.getVideoTracks().length) {
+		// Somebody of a group may have a connection of their own to this device as well. It has the first word, but only while
+		// it stands and their camera comes over it: between two homes it often never comes about.
+		if (cameraStream && (next.isDown || !(next.hasVideo && next.stream?.getVideoTracks().length))) {
 			next.hasVideo = true;
 			next.stream = cameraStream;
 		}

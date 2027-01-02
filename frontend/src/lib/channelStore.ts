@@ -12,8 +12,8 @@ import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
-import { API_TIMEOUT_MS, RequestTimeoutError } from './apiRequest';
-import { RoomNotReachedError } from './channelMembership';
+import { API_TIMEOUT_MS } from './apiRequest';
+import { lineFailed } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
@@ -152,8 +152,6 @@ const JOIN_AGAIN_MS = [2_000, 4_000, 8_000];
 /** The newest wish to open each room: an older one that is still waiting stops. */
 const joinWishes = new Map<string, number>();
 let joinWish = 0;
-/** Nobody refused anything. */
-const lineFailed = (error: unknown) => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
 
 export function joinChannel(channelId: string): void {
 	const sock = getSocket();

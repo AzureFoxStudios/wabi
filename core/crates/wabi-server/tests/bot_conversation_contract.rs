@@ -750,3 +750,17 @@ async fn a_person_posts_without_waiting_while_ais_are_busy() {
     assert_eq!(status, StatusCode::OK);
     assert!(took < Duration::from_secs(5), "{took:?}");
 }
+
+#[tokio::test]
+async fn what_an_ai_posts_counts_with_what_its_account_writes_in_an_hour() {
+    let w = world().await;
+    let called = w.say(w.member, "@ai-one @ai-two please").await;
+    w.state.message_budget.write_for_tests(w.one.id, 50_000_000);
+    let post = async |bot: &Bot| w.send(Method::POST, "/bot/send-message", &bot.key, json!({"channel_id": w.room, "content": "Hello", "replyTo": called})).await;
+    let (status, answer) = post(&w.one).await;
+    assert_eq!((status, &answer["code"]), (StatusCode::TOO_MANY_REQUESTS, &json!("too_much_written")), "{answer}");
+    assert_eq!(post(&w.two).await.0, StatusCode::OK);
+    // The refused answer did not use up its turn.
+    w.state.message_budget.pass_an_hour_for_tests();
+    assert_eq!(post(&w.one).await.0, StatusCode::OK);
+}

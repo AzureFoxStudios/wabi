@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, createEventDispatcher } from 'svelte';
+  import { onDestroy, createEventDispatcher } from 'svelte';
   import { get } from 'svelte/store';
   import { _ } from '$lib/i18n';
   import {
@@ -11,6 +11,7 @@
     formatTime,
     type RecordingState
   } from './audioRecorderEngine';
+  import type { SoundRecorder } from './oggRecorder';
   import BaseModal from './BaseModal.svelte';
   import Notice from './ui/Notice.svelte';
   import Select from './ui/Select.svelte';
@@ -23,7 +24,7 @@
 
   let state: RecordingState = 'idle';
   let stream: MediaStream | null = null;
-  let recorder: MediaRecorder | null = null;
+  let recorder: SoundRecorder | null = null;
   let duration = 0;
   let audioBlob: Blob | null = null;
   let audioUrl: string | null = null;
@@ -36,9 +37,15 @@
   const BARS = 64;
   let levels: number[] = Array(BARS).fill(0);
 
+  let search = 0;
   async function loadDevices() {
-    availableDevices = await engineLoadDevices();
-    if (availableDevices.length > 0 && !selectedDeviceId) selectedDeviceId = availableDevices[0].deviceId;
+    const mine = ++search;
+    const found = await engineLoadDevices();
+    // Closed or asked again meanwhile: that answer is old.
+    if (mine !== search) return;
+    availableDevices = found;
+    // One that was pulled out can't record any more.
+    if (!found.some((device) => device.deviceId === selectedDeviceId)) selectedDeviceId = found[0]?.deviceId ?? '';
     devicesLoaded = true;
   }
 
@@ -47,13 +54,16 @@
   }
 
   let starting = false;
+  /** The room was left with the recorder open. `isOpen` keeps saying yes then. */
+  let gone = false;
   async function startRecording() {
-    if (starting) return;
+    if (starting || gone) return;
     starting = true;
     error = null;
     permissionDenied = false;
     const result = await engineStart({
       deviceId: selectedDeviceId,
+      onStream: (s) => { stream = s; if (!isOpen || gone) cleanup(); },
       onStateChange: (s) => { state = s; },
       onDurationTick: (d) => { duration = d; },
       onLevelTick: (level) => { levels = [...levels.slice(1), level]; },
@@ -65,7 +75,7 @@
     recorder = result.recorder;
     starting = false;
     // Closed while the browser was still asking: the microphone goes straight back off.
-    if (!isOpen) cleanup();
+    if (!isOpen || gone) cleanup();
   }
 
   function stopRecording() {
@@ -102,14 +112,23 @@
 
   $: if (isOpen && !devicesLoaded) loadDevices();
   $: if (isOpen && state === 'idle' && !permissionDenied && !error) setTimeout(() => { if (isOpen && state === 'idle') void startRecording(); }, 100);
-  $: if (!isOpen) cleanup();
+  // Nobody told it about a microphone that came meanwhile: it looks again when it opens.
+  $: if (!isOpen) { cleanup(); forgetDevices(); }
 
-  onMount(() => {
-    const handler = () => loadDevices();
-    navigator.mediaDevices?.addEventListener('devicechange', handler);
-    return () => { navigator.mediaDevices?.removeEventListener('devicechange', handler); };
-  });
-  onDestroy(cleanup);
+  function forgetDevices() { search += 1; devicesLoaded = false; }
+
+  // Only while it is open. This makes the browser look at the sound system, and in the Linux app the whole
+  // window stands still until that answers. The recorder hides behind every text field of a room.
+  let listening = false;
+  const devicesChanged = () => void loadDevices();
+  function listen(on: boolean) {
+    if (on === listening || typeof navigator === 'undefined') return;
+    listening = on;
+    if (on) navigator.mediaDevices?.addEventListener('devicechange', devicesChanged);
+    else navigator.mediaDevices?.removeEventListener('devicechange', devicesChanged);
+  }
+  $: listen(isOpen);
+  onDestroy(() => { gone = true; listen(false); cleanup(); });
 </script>
 
 <svelte:window on:keydown={handleKeydown} />

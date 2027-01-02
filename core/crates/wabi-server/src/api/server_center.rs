@@ -284,6 +284,8 @@ impl ServerCenterStore {
     }
 
     fn persist(&mut self) -> anyhow::Result<()> {
+        // The start asks the same of this file, so nothing else is ever written.
+        validate_server_center_data(&self.data)?;
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
         crate::seen_files::before_a_save(&self.path)?;
@@ -1915,6 +1917,9 @@ async fn commit_member_roles(
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
     let next = decide(&guard.data, &held)?;
+    if next.len() > MAX_ROLES_HELD.max(held.len()) {
+        return Err((StatusCode::BAD_REQUEST, "One person can hold at most 64 roles"));
+    }
     if next == held { return Ok(next); }
     let before = guard.data.clone();
     if next.is_empty() { guard.data.member_community_roles.remove(&user_id); }
@@ -2586,20 +2591,35 @@ async fn list_reports(
     drop(guard);
     for report in &mut reports { hide_private_chat(&state, user_id, report).await; }
     let may_handle = may_handle_reports(&state, user_id).await;
-    // A staff member sees nothing of a report (or safety flag) about their
-    // own message: not that it exists, nor its room, reason or reporter. The
-    // owner is exempt. Status and comment routes refuse such a case by id.
-    // Nor of one about an AI they keep, or while it cannot be read whose it is.
-    let bots = state.bot_registry.ids();
-    reports.retain(|report| !is_own_case(report, user_id, is_owner)
-        && (is_owner || !bots.contains(&report.author_user_id) || match state.member_ais.of(report.author_user_id) {
-            Ok(ai) => ai.is_none_or(|ai| ai.keeper as i64 != user_id),
-            Err(_) => false,
-        }));
+    let sees = sees_reports_about(&state, user_id, is_owner);
+    reports.retain(|report| sees(report.author_user_id));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     // The app goes by this and not by the caller's role word, which says
     // nothing of an admin named in the server's configuration.
     Json(json!({ "reports": reports, "youMayHandleReports": may_handle })).into_response()
+}
+
+/// Whose messages this member of staff sees reports about. They see nothing of a report (or safety flag) about
+/// their own: not that it exists, nor its room, reason or reporter. The owner is exempt. Status and comment routes
+/// refuse such a case by id. Nor of one about an AI they keep, or while it cannot be read whose it is.
+fn sees_reports_about(state: &AppState, reader: i64, is_owner: bool) -> impl Fn(u64) -> bool + '_ {
+    let bots = state.bot_registry.ids();
+    move |author| is_owner || (author as i64 != reader && (!bots.contains(&author) || match state.member_ais.of(author) {
+        Ok(ai) => ai.is_none_or(|ai| ai.keeper as i64 != reader),
+        Err(_) => false,
+    }))
+}
+
+/// For the overview: how many reports staff have not closed yet, of those this member of staff sees in the list.
+pub(crate) async fn open_reports_for(state: &AppState, reader: i64) -> u64 {
+    let is_owner = state.is_owner(reader).await;
+    // By author, so that many reports about one AI ask once whose it is.
+    let mut about = std::collections::HashMap::<u64, u64>::new();
+    for report in state.server_center.read().await.data.reports.iter().filter(|report| matches!(report.status, ReportStatus::Open | ReportStatus::Reviewing)) {
+        *about.entry(report.author_user_id).or_default() += 1;
+    }
+    let sees = sees_reports_about(state, reader, is_owner);
+    about.into_iter().filter(|(author, _)| sees(*author)).map(|(_, reports)| reports).sum()
 }
 
 /// A flag that a word filter raised in a private chat: the number of a DM names

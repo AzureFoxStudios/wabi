@@ -8,7 +8,7 @@
 // WABI_SMOKE_SERVER_BINARY, WABI_SMOKE_CHROMIUM_PATH; WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -65,6 +65,16 @@ function gltf(where) {
 	text = text.padEnd(Math.ceil(text.length / 4) * 4);
 	const words = (...values) => Buffer.from(new Uint32Array(values).buffer);
 	return Buffer.concat([words(0x46546c67, 2, 28 + text.length + all.length, text.length, 0x4e4f534a), Buffer.from(text), words(all.length, 0x004e4942), all]);
+}
+/** The same box, going up and down once a second, for 20 seconds: a clip that began again would hide how far it has come. */
+function moving() {
+	const times = Array.from({ length: 41 }, (_, i) => i / 2), places = times.flatMap((_, i) => [0, i % 2 * 0.4, 0]);
+	const json = JSON.parse(gltf({}).toString()), bin = Buffer.from(new Float32Array([...times, ...places]).buffer);
+	json.buffers.push({ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` });
+	json.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: 164 }, { buffer: 1, byteOffset: 164, byteLength: 492 });
+	json.accessors.push({ bufferView: 4, componentType: 5126, count: 41, type: 'SCALAR', min: [0], max: [20] }, { bufferView: 5, componentType: 5126, count: 41, type: 'VEC3' });
+	json.animations = [{ name: 'Up and down', channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }], samplers: [{ input: 4, output: 5, interpolation: 'LINEAR' }] }];
+	return Buffer.from(JSON.stringify(json));
 }
 /** `copies` boxes in a grid, 12 triangles of 50 bytes each. */
 function stl(copies) {
@@ -184,6 +194,22 @@ try {
 			localStorage.setItem(`wabi_username:${scope}`, account.user.username);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
 			localStorage.setItem('notificationsEnabled', 'false');
+			// How often a model was drawn.
+			window.__drawn = 0;
+			for (const name of ['drawElements', 'drawArrays']) {
+				const own = WebGL2RenderingContext.prototype[name];
+				WebGL2RenderingContext.prototype[name] = function (...given) {
+					if (this.canvas.closest?.('.models')) window.__drawn++;
+					return own.apply(this, given);
+				};
+			}
+			/** The points of a picture, each as four numbers. */
+			window.__points = async (image) => {
+				const picture = new Image(); picture.src = `data:image/png;base64,${image}`; await picture.decode();
+				const canvas = document.createElement('canvas'); canvas.width = picture.width; canvas.height = picture.height;
+				const draw = canvas.getContext('2d'); draw.drawImage(picture, 0, 0);
+				return draw.getImageData(0, 0, picture.width, picture.height);
+			};
 		}, { origin, account });
 		await page.goto(origin);
 		await waitForAppShell(page);
@@ -208,7 +234,8 @@ try {
 				const recent = models.locator('li button', { hasText: name });
 				if (await recent.isVisible()) return await recent.click();
 			}
-			await openWorkspace(page, { ...WORKSPACES.chat, channel: 'models-fixture' });
+			// Closed while 23 MB of triangles load, the page is busy for seconds on a slow machine.
+			await openWorkspace(page, { ...WORKSPACES.chat, channel: 'models-fixture', patience: 30_000 });
 			await page.locator('.model-bar', { has: page.getByTitle(name, { exact: true }) }).getByRole('button', { name: /^Open (?:model|CAD) workspace$/ }).click();
 			await models.waitFor();
 		};
@@ -217,11 +244,9 @@ try {
 		const colours = async () => {
 			const image = (await models.locator('canvas').screenshot()).toString('base64');
 			return await page.evaluate(async (image) => {
-				const picture = new Image(); picture.src = `data:image/png;base64,${image}`; await picture.decode();
-				const canvas = document.createElement('canvas'); canvas.width = picture.width; canvas.height = picture.height;
-				const draw = canvas.getContext('2d'); draw.drawImage(picture, 0, 0);
-				const middle = [...draw.getImageData(picture.width / 2, picture.height / 2, 1, 1).data].slice(0, 3);
-				return { middle, corner: [...draw.getImageData(4, 4, 1, 1).data].slice(0, 3) };
+				const { data, width, height } = await window.__points(image);
+				const at = (x, y) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)];
+				return { middle: at(width >> 1, height >> 1), corner: at(4, 4) };
 			}, image);
 		};
 		const shows = async (meshes, triangles, colour, label) => {
@@ -247,6 +272,62 @@ try {
 			assert.fail(`${label}: gone after the panel was open ${JSON.stringify({ seen, after })}`);
 		};
 		const quiet = (label) => { assert.deepEqual({ elsewhere, refused, errors }, { elsewhere: [], refused: [], errors: [] }, label); };
+		const drawn = () => page.evaluate(() => window.__drawn);
+		/** Nothing is drawn for half a second and ten frames, once the view has come to a stop. Both, because a busy machine can take longer than that for one frame. */
+		const rests = async (label) => assert.ok(await page.evaluate(() => new Promise((tell) => {
+			const end = performance.now() + 30_000;
+			let last = window.__drawn, since = performance.now(), frames = 0;
+			const look = () => {
+				if (window.__drawn !== last) [last, since, frames] = [window.__drawn, performance.now(), 0];
+				else if (++frames >= 10 && performance.now() - since >= 500) return tell(true);
+				if (performance.now() < end) requestAnimationFrame(look);
+				else tell(false);
+			};
+			requestAnimationFrame(look);
+		})), `${label}: drawn over and over although nothing moves`);
+		/** The model itself, without the buttons that lie on it. */
+		const look = async () => {
+			const buttons = (visibility) => page.evaluate((visibility) => { for (const node of document.querySelectorAll('.models .mv-stage > :not(canvas)')) node.style.visibility = visibility; }, visibility);
+			await buttons('hidden');
+			const seen = await models.locator('canvas').screenshot({ animations: 'disabled' });
+			await buttons('');
+			return seen;
+		};
+		/** Nobody can tell them apart. Drawn once more, a point can be one step of 255 lighter or darker. */
+		const alike = (one, other) => page.evaluate(async (both) => {
+			const [a, b] = await Promise.all(both.map(async (image) => (await window.__points(image)).data));
+			return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) < 4);
+		}, [one, other].map((picture) => picture.toString('base64')));
+		/** Both have to be the same picture. When they are not, both lie in the folder for pictures. */
+		const same = async (one, other, words) => {
+			if (await alike(one, other)) return;
+			if (pictures) for (const [at, picture] of [one, other].entries()) writeFileSync(join(pictures, `${width}-not-the-same-${at + 1}.png`), picture);
+			assert.fail(words);
+		};
+		const goesOn = async (label) => {
+			for (let i = 0, seen = await look(); i < 3; i++) {
+				const end = Date.now() + 10_000;
+				let next = await look();
+				while (await alike(seen, next) && Date.now() < end) next = await look();
+				assert.ok(!await alike(seen, next), `${label}: it stands still`);
+				seen = next;
+			}
+		};
+		/** The change is seen, and then the viewer rests again. */
+		const shown = async (label, change) => {
+			await rests(`before ${label}`);
+			const [old, before] = [await look(), await drawn()];
+			await change();
+			await rests(label);
+			assert.ok(await drawn() > before, `${label}: not drawn`);
+			assert.ok(!await alike(old, await look()), `${label}: the picture is the one from before`);
+		};
+		/** Pulls the model by so much, and lets go while the mouse still moves. */
+		const pull = async (right, down) => {
+			const { x, y, width, height } = await models.locator('canvas').boundingBox();
+			await page.mouse.move(x + width / 2, y + height / 2); await page.mouse.down();
+			await page.mouse.move(x + width / 2 + right, y + height / 2 + down, { steps: 6 }); await page.mouse.up();
+		};
 
 		if (part !== 'trouble') {
 		for (const [name, , meshes, triangles, colour] of GOOD) {
@@ -276,6 +357,77 @@ try {
 		await shot('sample');
 		quiet('a model from this device and the sample');
 		done(`${width}: a model from this device, the sample`);
+
+		// A model nobody touches is not drawn: that would empty a phone, and a large one holds up the page.
+		await close();
+		await models.locator('input[type=file]').setInputFiles({ name: 'moving.gltf', mimeType: 'model/gltf+json', buffer: moving() });
+		await shows(1, 12, 'red', 'a model with a clip');
+		const press = (name) => models.getByRole('button', { name, exact: true }).click();
+		const turn = (name) => models.getByRole('switch', { name, exact: true }).click();
+		const slider = models.locator('.mv-transport input[type=range]');
+		await goesOn('a clip that plays');
+		await press('Pause animation');
+		await rests('a clip that is stopped');
+		await slider.fill('0');
+		await shown('another time of the clip', () => slider.fill('0.5'));
+		await page.waitForTimeout(1300);
+		const [further, since] = await models.locator('.mv-transport').evaluate((bar) => new Promise((tell) => {
+			const slider = bar.querySelector('input[type=range]'), old = slider.valueAsNumber, pressed = performance.now();
+			bar.querySelector('button').click();
+			const look = () => slider.valueAsNumber === old ? requestAnimationFrame(look) : tell([slider.valueAsNumber - old, (performance.now() - pressed) / 1000]);
+			look();
+		}));
+		// The time it rested is no part of the clip. However slow the machine is, it can't be further than the time since the press.
+		assert.ok(further > 0 && further < since + 0.1, `a clip that rested goes on where it stood: it is ${further} s further, ${since} s after the press`);
+		await goesOn('a clip that is played again');
+		await press('Pause animation');
+		await slider.fill('0');
+		for (const [name, label] of [['Top', 'from above'], ['Front', 'from the front'], ['Wireframe', 'lines only'], ['Shaded', 'shaded again']]) await shown(label, () => press(name));
+		await shown('a turn of the wheel', async () => { await models.locator('canvas').hover(); await page.mouse.wheel(0, 400); });
+		await shown('a pull with the mouse', () => pull(70, 20));
+		const inTime = await models.locator('.mv-stage').evaluate((stage) => new Promise((tell) => requestAnimationFrame(() => {
+			const before = window.__drawn;
+			stage.style.width = '80%';
+			// Asked for before the viewer hears of its new size, so this is the first thing in the next frame.
+			requestAnimationFrame(() => { tell(window.__drawn > before); stage.style.width = ''; });
+		})));
+		assert.ok(inTime, 'a new size is drawn before anybody sees it empty');
+
+		// The view glides on after a pull, and it does so to the end: what is left of it would come with the next press.
+		const glidesOut = async (label, right, down) => {
+			await pull(right, down);
+			await rests(label);
+			const end = await look(), { x, y, height } = await models.locator('canvas').boundingBox();
+			await page.mouse.move(x + 6, y + height / 2); await page.mouse.down(); await page.waitForTimeout(400); await page.mouse.up();
+			await rests(`${label}, then a press beside the model`);
+			await same(end, await look(), `${label}: the rest of it came with the next press`);
+		};
+		await glidesOut('a pull', -60, 30);
+		await press('Top'); // from there the view only turns, it doesn't move
+		await glidesOut('a pull from above', 120, 0);
+		// Over the top nothing moves any more. What is left of such a pull must not hold back the next one.
+		const fromTop = async (...pulls) => {
+			await press('Top');
+			for (const down of pulls) { await rests('from above'); await pull(0, down); }
+			await rests('a pull from above');
+			return look();
+		};
+		await same(await fromTop(-60), await fromTop(300, -60), 'a pull over the top: the rest of it came with the next one');
+		await press('Display');
+		const reset = async () => { await press('Reset camera'); await rests('Reset camera'); return await look(); };
+		const home = await reset();
+		await pull(-120, 0);
+		await same(home, await reset(), 'Reset camera goes back to the same place in the middle of a glide');
+
+		await shown('without the grid', () => turn('Ground grid'));
+		await shown('with the grid', () => turn('Ground grid'));
+		await shown('other colours', () => page.evaluate(() => { for (const role of ['--w-line-strong', '--w-line']) document.documentElement.style.setProperty(role, 'red'); }));
+		await turn('Auto-rotate');
+		await goesOn('a model that turns by itself');
+		await turn('Auto-rotate');
+		await rests('a model that no longer turns');
+		quiet('a model nobody touches');
+		done(`${width}: a model nobody touches is not drawn again, every change is`);
 
 		await openFile('spy.gltf');
 		await shows(1, 12, undefined, 'spy.gltf');

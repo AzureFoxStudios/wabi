@@ -1,4 +1,7 @@
 import {test,expect} from 'bun:test';
+import en from '../i18n/locales/en.json';
+import es from '../i18n/locales/es.json';
+import th from '../i18n/locales/th.json';
 import {createFileExporter,exportFileName,MAX_NATIVE_EXPORT_BYTES,type ExportPorts,type ExportState,type NativeExportInput} from './fileExportCore';
 
 async function digest(bytes:ArrayBuffer){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
@@ -24,7 +27,7 @@ test('native cancellation is terminal and never starts a fallback download',asyn
 });
 test('uncertain IPC failure does not expose paths, retry or create another file',async()=>{
     let calls=0;const f=fixture({native:async()=>{calls++;throw new Error('C:\\private\\user-name\\report.xlsx');}});
-    const result=await f.exporter.save('sheet.xlsx','data');expect(result.phase).toBe('uncertain');expect(result.message).not.toContain('user-name');expect(calls).toBe(1);expect(f.downloads).toHaveLength(0);
+    const result=await f.exporter.save('sheet.xlsx','data');expect(result.phase).toBe('uncertain');expect(result.message).toBe('unsure');expect(calls).toBe(1);expect(f.downloads).toHaveLength(0);
 });
 test('malformed, stale or mismatched receipts cannot claim a verified save',async()=>{
     for(const reply of [null,{}, {status:'saved',bytesWritten:99,directorySynced:true,sha256:'wrong'}, {status:'saved',bytesWritten:4,directorySynced:true,sha256:'wrong'}]){
@@ -33,11 +36,11 @@ test('malformed, stale or mismatched receipts cannot claim a verified save',asyn
 });
 test('directory durability warning is a committed save, not a failed write',async()=>{
     const f=fixture({native:async input=>({status:'saved',bytesWritten:input.byteLength,directorySynced:false,sha256:await digest(new TextEncoder().encode('data').buffer)})});
-    const result=await f.exporter.save('x.txt','data');expect(result.phase).toBe('saved');expect(result.message).toContain('durability could not be confirmed');
+    const result=await f.exporter.save('x.txt','data');expect(result.phase).toBe('saved');expect(result.message).toBe('saved_loosely');
 });
 test('oversized native export is rejected before allocating an IPC payload or opening a dialog',async()=>{
     const f=fixture();const blob=new Blob();Object.defineProperty(blob,'size',{value:MAX_NATIVE_EXPORT_BYTES+1});
-    const result=await f.exporter.save('large.json',blob);expect(result.phase).toBe('error');expect(f.inputs).toHaveLength(0);expect(f.exporter.busy).toBe(false);
+    const result=await f.exporter.save('large.json',blob);expect(result).toEqual({phase:'error',message:'too_big'});expect(f.inputs).toHaveLength(0);expect(f.exporter.busy).toBe(false);
 });
 test('one export at a time without dropping or retaining an unbounded queue',async()=>{
     let release!:(value:unknown)=>void,entered!:(value:void)=>void;const ready=new Promise<void>(resolve=>entered=resolve);
@@ -51,4 +54,9 @@ test('encoding failure clears busy state before another explicit attempt',async(
 });
 test('suggested filenames do not include traversal, ADS or display-direction controls',()=>{
     expect(exportFileName('../evil:name\n.txt')).toBe('.._evil_name_.txt');expect(exportFileName('คน 🙂.xlsx')).toBe('คน 🙂.xlsx');expect(exportFileName('')).toBe('Wabi-export.bin');expect(exportFileName('a\u202eb.txt')).toBe('a_b.txt');
+});
+test('every way it can end has its sentence, in every language',async()=>{
+    const source=await Bun.file(new URL('./fileExportCore.ts',import.meta.url)).text(),keys=[.../type Exported = (.*);/.exec(source)![1].matchAll(/'(\w+)'/g)].map(one=>one[1]);
+    expect(keys.length).toBe(8);
+    for(const file of [en,es,th])expect(Object.keys(file.office.exported).sort()).toEqual([...keys].sort());
 });

@@ -9,6 +9,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { get, writable } from 'svelte/store';
 import { addMediaAlbumItem } from '$lib/api';
+import { RequestTimeoutError } from '$lib/apiRequest';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { uploadAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
 import { confirmAlbumsAgreed } from '$lib/dm/dmE2eeState';
@@ -159,7 +160,10 @@ async function send(target: ScreenshotTarget, picture: Screenshot, isCurrent: ()
 		attachmentSize: uploaded.fileSize,
 		attachmentMime: uploaded.mimeType,
 		caption: null
-	}, { isCurrent });
+	}, { isCurrent }).catch((error) => {
+		// It is in the album, only the answer broke off. Another try would put it there twice.
+		if (!(error instanceof RequestTimeoutError && error.begun)) throw error;
+	});
 	screenshotState.update((state) => ({ ...state, sent: state.sent + 1, problem: null }));
 }
 

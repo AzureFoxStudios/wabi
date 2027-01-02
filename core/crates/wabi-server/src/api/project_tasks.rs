@@ -1,7 +1,7 @@
 //! Shared Project Kanban API. Human and bot credentials use the same channel guard.
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -322,27 +322,79 @@ pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
     }
 }
 
-pub(super) async fn list_tasks(
+/// The newest `updatedAtMicros` among the cards a page has already.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Since {
+    changed_since: Option<i64>,
+}
+
+async fn list_tasks(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
+    Query(query): Query<Since>,
 ) -> Result<Json<Value>> {
-    let _membership = state.membership_gate.read().await;
-    let _authorization = auth.admit_current(&state).await?;
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    require_project(&state, &channel_id).await?;
-    let tasks = state.wdb.list_project_tasks(&channel_id)?;
+    match query.changed_since {
+        Some(since) => changed_tasks(&state, &auth, &channel_id, since).await,
+        None => all_tasks(&state, &auth, &channel_id).await,
+    }
+    .map(Json)
+}
+
+/// This account may read the cards of this Project now, and until the answer is dropped.
+pub(super) async fn admit_reader<'a>(
+    state: &'a AppState, auth: &AuthUser, channel_id: &str,
+) -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+    let membership = state.membership_gate.read().await;
+    let authorization = auth.admit_current(state).await?;
+    crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
+    require_project(state, channel_id).await?;
+    Ok((membership, authorization))
+}
+
+pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Value> {
+    let _admitted = admit_reader(state, auth, channel_id).await?;
+    let tasks = state.wdb.list_project_tasks(channel_id)?;
     let links = super::project_briefing::Links::of(&tasks);
     if auth.is_guest {
-        crate::socketio::name_authors_for_guest(&state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
+        crate::socketio::name_authors_for_guest(state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
     }
-    Ok(Json(
-        json!({ "tasks": tasks.iter().map(|task| {
-            let mut value = task_json(task.clone(), auth.is_bot);
-            links.add_to(&mut value, task);
-            value
-        }).collect::<Vec<_>>() }),
-    ))
+    Ok(json!({ "tasks": tasks.iter().map(|task| {
+        let mut value = task_json(task.clone(), auth.is_bot);
+        links.add_to(&mut value, task);
+        value
+    }).collect::<Vec<_>>() }))
+}
+
+/// Only the cards that changed since. A page looks again after every change and once a
+/// minute, and the whole list of a big Project has megabytes of text.
+///
+/// `revisions` and `times` are sums over all cards of the Project. A page whose cards add
+/// up to something else has missed one and reads the whole list (`cardReads.ts`). The
+/// revisions alone can add up by chance after a backup was put back.
+async fn changed_tasks(state: &AppState, auth: &AuthUser, channel_id: &str, since: i64) -> Result<Value> {
+    let _admitted = admit_reader(state, auth, channel_id).await?;
+    let all = state.wdb.list_project_task_steps(channel_id)?;
+    let links = super::project_briefing::Links::of(&all);
+    let (mut changed, mut revisions, mut times) = (Vec::new(), 0, 0);
+    for step in &all {
+        let (mut revision, mut at) = (step.revision, step.updated_at_micros);
+        if at > since {
+            let Some(card) = state.wdb.get_project_task(channel_id, &step.task_id)? else { continue };
+            // It can have changed once more since the list was read.
+            (revision, at) = (card.revision, card.updated_at_micros);
+            let mut value = task_json(card.clone(), auth.is_bot);
+            links.add_to(&mut value, &card);
+            changed.push(value);
+        }
+        revisions += revision;
+        times += at.rem_euclid(1_000_000_000);
+    }
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(state, auth.user_id, all.iter().filter_map(|card| card.assignee_user_id).map(|id| id as i64)).await;
+    }
+    Ok(json!({ "onlyChanged": true, "tasks": changed, "revisions": revisions, "times": times }))
 }
 
 async fn list_members(
@@ -396,6 +448,14 @@ pub(super) async fn get_task(
     Ok(Json(card_json(&state, task, auth.is_bot)?))
 }
 
+/// Ask right before a card is stored. What the fields leave out stays as it was `before`.
+pub(super) async fn admit_card(
+    state: &AppState, auth: &AuthUser, before: Option<&ProjectTaskRecord>, fields: &ProjectTaskFields,
+) -> Result<()> {
+    fn bytes(part: &impl serde::Serialize) -> usize { serde_json::to_vec(part).map_or(0, |json| json.len()) }
+    crate::writing_limits::admit_card(state, auth.user_id, before.map_or(0, bytes) + bytes(fields)).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateTaskPayload {
@@ -423,6 +483,7 @@ pub(super) async fn create_task(
             .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
         let task_id = format!("task_{}", operation_id.simple());
         admit_write(&state, &auth, &channel_id).await?;
+        admit_card(&state, &auth, None, &payload.fields).await?;
         let task = state
             .wdb
             .create_project_task(&channel_id, &task_id, payload.fields, auth.user_id as u64)
@@ -459,6 +520,11 @@ pub(super) async fn update_task(
             require_card_left_to_people(&state, &channel_id, &task_id, payload.expected_revision, &payload.fields, auth.user_id as u64)?;
         }
         admit_write(&state, &auth, &channel_id).await?;
+        let before = state.wdb.get_project_task(&channel_id, &task_id)?;
+        // Another revision is refused below, and nothing is written.
+        if before.as_ref().is_some_and(|card| card.revision == payload.expected_revision) {
+            admit_card(&state, &auth, before.as_ref(), &payload.fields).await?;
+        }
         let task = state
             .wdb
             .update_project_task(
@@ -533,10 +599,10 @@ pub(crate) async fn claim_task_internal(
         require_unblocked_for_bot(state, &task)?;
     }
     let fields = ProjectTaskFields {
-        title: task.title,
-        description: task.description,
+        title: task.title.clone(),
+        description: task.description.clone(),
         status: "in_progress".into(),
-        priority: task.priority,
+        priority: task.priority.clone(),
         due_date_millis: task.due_date_millis,
         assignee_user_id: Some(auth.user_id as u64),
         notes: None,
@@ -547,6 +613,7 @@ pub(crate) async fn claim_task_internal(
         decision: FieldChange::Keep,
         waits_on_task_ids: None,
     };
+    admit_card(state, auth, Some(&task), &fields).await?;
     state
         .wdb
         .update_project_task(channel, id, expected, fields, auth.user_id as u64)

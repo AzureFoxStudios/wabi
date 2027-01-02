@@ -160,6 +160,9 @@
 .sheet-formula__protected {
 	flex: none;
 }
+.sheet-formula__end + .sheet-formula__end {
+	margin-left: -4px;
+}
 
 /* ---------- notices and panels (in view, under the bars) ---------- */
 .sheet-notice {
@@ -231,7 +234,8 @@
 	outline: none;
 }
 .sheet-grid:focus-visible {
-	box-shadow: inset 0 0 0 2px var(--w-accent);
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
 }
 .sheet-grid table {
 	border-collapse: separate;
@@ -260,7 +264,7 @@
 	overflow-wrap: anywhere;
 	text-overflow: ellipsis;
 }
-.sheet-grid td.num {
+.sheet-grid :is(td, .sheet-joined).num {
 	font-family: var(--w-mono);
 	font-variant-numeric: tabular-nums;
 }
@@ -296,31 +300,59 @@
 	z-index: 4;
 }
 /* The selection: an accent wash over any fill, with a 1px accent perimeter. */
-.sheet-grid td.selected {
+.sheet-grid :is(td, .sheet-joined).selected {
 	box-shadow: var(--edge-t, 0 0 transparent), var(--edge-b, 0 0 transparent), var(--edge-l, 0 0 transparent), var(--edge-r, 0 0 transparent), inset 0 0 0 999px var(--w-accent-soft);
 }
-.sheet-grid td.selected.edge-t {
+.sheet-grid :is(td, .sheet-joined).selected.edge-t {
 	--edge-t: inset 0 1px 0 var(--w-accent);
 }
-.sheet-grid td.selected.edge-b {
+.sheet-grid :is(td, .sheet-joined).selected.edge-b {
 	--edge-b: inset 0 -1px 0 var(--w-accent);
 }
-.sheet-grid td.selected.edge-l {
+.sheet-grid :is(td, .sheet-joined).selected.edge-l {
 	--edge-l: inset 1px 0 0 var(--w-accent);
 }
-.sheet-grid td.selected.edge-r {
+.sheet-grid :is(td, .sheet-joined).selected.edge-r {
 	--edge-r: inset -1px 0 0 var(--w-accent);
 }
-.sheet-grid td.bordered {
+.sheet-grid :is(td, .sheet-joined).bordered {
 	outline: var(--w-bw) solid var(--w-mute);
 	outline-offset: -1px;
 }
-.sheet-grid td.active {
+.sheet-grid :is(td, .sheet-joined).active {
 	outline: 2px solid var(--w-accent);
 	outline-offset: -2px;
 }
-.sheet-grid td.protected {
+/* Shows, or counts with, a result from an Excel file that may have changed since. The formula bar says it in words. */
+.sheet-grid :is(td, .sheet-joined).old > span {
+	text-decoration: underline dotted var(--w-warn) 2px;
+	text-underline-offset: 3px;
+}
+.sheet-grid :is(td, .sheet-joined).protected {
 	background-image: repeating-linear-gradient(135deg, transparent 0 7px, var(--w-seal-soft) 7px 9px);
+}
+/* Cells joined into one, drawn over the cells they stand for. */
+.sheet-joined {
+	position: absolute;
+	z-index: 1;
+	display: grid;
+	align-content: center;
+	box-sizing: border-box;
+	padding: 0 8px;
+	overflow: hidden;
+	border-right: var(--w-bw) solid var(--w-line);
+	border-bottom: var(--w-bw) solid var(--w-line);
+	background-color: var(--w-bg);
+	color: var(--w-text);
+	font: 400 calc(13px * var(--w-fs)) / calc(18px * var(--w-fs)) var(--w-sans);
+	white-space: nowrap;
+	pointer-events: none;
+}
+.sheet-joined > span {
+	display: block;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	text-overflow: ellipsis;
 }
 .sheet-grid .spacer {
 	padding: 0;
@@ -330,10 +362,15 @@
 	text-align: center;
 }
 
-/* ---------- the chart card ---------- */
-.sheet-chart {
+/* ---------- the chart cards ---------- */
+.sheet-charts {
 	flex: none;
-	margin: 8px 12px;
+	max-height: min(300px, 45%);
+	overflow-y: auto;
+	padding: 0 12px;
+}
+.sheet-chart {
+	margin: 8px 0;
 	border: var(--w-bw) solid var(--w-line);
 	border-radius: var(--radius-md);
 	background: var(--w-lift);
@@ -341,14 +378,12 @@
 .sheet-chart__head {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	height: 36px;
+	gap: 6px;
+	min-height: 36px;
 	padding: 0 6px 0 4px;
 }
-.sheet-chart.collapsed .sheet-chart__head {
-	border-bottom: 0;
-}
 .sheet-chart__toggle {
+	flex: none;
 	gap: 4px;
 }
 .sheet-chart__note {
@@ -361,37 +396,72 @@
 	white-space: nowrap;
 }
 .sheet-chart__body {
-	display: flex;
-	gap: 16px;
-	height: 200px;
-	padding: 4px 12px 12px;
+	padding: 8px 12px;
 	border-top: var(--w-bw) solid var(--w-line);
+	overflow: hidden;
 }
-.sheet-chart__body svg {
-	flex: 0 1 auto;
-	height: 100%;
-	min-width: 280px;
+.sheet-chart__body > svg {
+	display: block;
+}
+.sheet-chart__body text {
+	fill: var(--w-mute);
+	font: var(--w-t-small);
+	font-variant-numeric: tabular-nums;
 }
 .sheet-chart__axis {
-	stroke: var(--w-line-strong);
+	stroke: var(--w-line);
 	stroke-width: 1;
+}
+.sheet-chart__axis.zero {
+	stroke: var(--w-line-strong);
+}
+.sheet-chart__slice {
+	stroke: var(--w-lift);
+	stroke-width: 1;
+}
+.sheet-chart__body--pie {
+	display: flex;
+	align-items: center;
+	gap: 20px;
+}
+.sheet-chart__body--pie > svg {
+	flex: none;
+	width: 180px;
+	height: 180px;
+}
+.sheet-chart__names,
+.sheet-chart__legend {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--w-text);
+	font: var(--w-t-small);
+}
+.sheet-chart__names {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	padding-bottom: 6px;
 }
 .sheet-chart__legend {
 	display: grid;
-	align-content: start;
-	gap: 4px;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+	gap: 4px 12px;
 	min-width: 0;
-	margin: 8px 0 0;
-	padding: 0;
+	max-width: 420px;
+	max-height: 184px;
 	overflow-y: auto;
-	list-style: none;
-	color: var(--w-mute);
-	font: var(--w-t-small);
 }
-.sheet-chart__legend li {
+.sheet-chart__names li {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
+}
+.sheet-chart__legend li {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	align-items: center;
 }
 .sheet-chart__key {
 	flex: none;
@@ -399,21 +469,29 @@
 	height: 10px;
 	border-radius: 2px;
 }
-.sheet-chart__value {
-	margin-left: auto;
-	color: var(--w-text);
-	font: var(--w-t-mono);
+.sheet-chart__name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sheet-chart__value,
+.sheet-chart__share {
+	text-align: right;
 	font-variant-numeric: tabular-nums;
 }
-.sheet-chart__hint,
-.sheet-chart__empty {
-	color: var(--w-faint);
-	font: var(--w-t-small);
+.sheet-chart__share {
+	color: var(--w-mute);
+}
+.sheet-chart__legend .sheet-chart__hint {
+	display: block;
+	color: var(--w-mute);
 }
 .sheet-chart__empty {
 	margin: 0;
 	padding: 8px 14px 14px;
 	border-top: var(--w-bw) solid var(--w-line);
+	color: var(--w-mute);
+	font: var(--w-t-small);
 }
 
 /* ---------- the footer: sheet tabs and the readout ---------- */
@@ -503,7 +581,7 @@
 :root[data-char='contrast'] .sheet-grid :is(th, td) {
 	border-color: var(--w-line-strong);
 }
-:root[data-char='contrast'] .sheet-grid td.active {
+:root[data-char='contrast'] .sheet-grid :is(td, .sheet-joined).active {
 	outline-width: 3px;
 	outline-offset: -3px;
 }
@@ -519,26 +597,24 @@
 	.sheet-toolbar__filter {
 		width: 150px;
 	}
-	/* A narrow stage keeps the grid in charge: a short chart, the legend in columns. */
-	.sheet-chart__body {
-		flex-direction: column;
-		gap: 8px;
-		height: auto;
-		max-height: 200px;
-		overflow-y: auto;
+	/* A narrow stage keeps the grid in charge. */
+	.sheet-charts {
+		padding: 0 8px;
 	}
-	.sheet-chart__body svg {
-		flex: none;
-		height: 110px;
-		min-width: 0;
+	.sheet-chart__body--pie {
+		gap: 12px;
 	}
-	.sheet-chart__legend {
-		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-		gap: 4px 16px;
-		margin: 0;
+	.sheet-chart__body--pie > svg {
+		width: 120px;
+		height: 120px;
 	}
 }
 @media (pointer: coarse) {
+	.sheet-chart__head .w-btn,
+	.sheet-chart__head .w-ibtn {
+		min-width: 44px;
+		height: 44px;
+	}
 	.sheet-toolbar {
 		height: 52px;
 	}
@@ -548,6 +624,19 @@
 	}
 	.sheet-footer {
 		height: 44px;
+	}
+	/* A thumb corrects a number here. Below 16px an iPhone zooms the page in. */
+	.sheet-formula {
+		height: 52px;
+		padding-right: 4px;
+	}
+	.sheet-formula__input {
+		height: 44px;
+	}
+	.sheet-formula__input,
+	.sheet-formula__name,
+	.sheet-grid td .sheet-cell-editor {
+		font-size: calc(16px * max(1, var(--w-fs)));
 	}
 }
 @media (prefers-reduced-motion: reduce) {
@@ -588,11 +677,6 @@
 	display: grid;
 	gap: 14px;
 }
-.sheet-import__truth {
-	margin: 0;
-	color: var(--w-mute);
-	font: var(--w-t-ui);
-}
 .sheet-import__field {
 	display: grid;
 	gap: 6px;
@@ -601,12 +685,14 @@
 .sheet-import__select {
 	width: 180px;
 }
-.sheet-import__warning {
+.sheet-import__left {
+	display: grid;
+	gap: 6px;
 	margin: 0;
-	padding-left: 10px;
-	border-left: 2px solid var(--w-warn);
+	padding-left: 18px;
 	color: var(--w-text);
-	font: var(--w-t-small);
+	font: var(--w-t-ui);
+	overflow-wrap: anywhere;
 }
 .sheet-import__sheet {
 	display: grid;
@@ -623,10 +709,13 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
+/* Three buttons: in a long language they take a second line instead of leaving the window. */
+.sheet-save__foot { flex-wrap: wrap; }
 .sheet-import__limits {
 	color: var(--w-faint);
 }
 .sheet-import__preview {
+	width: fit-content;
 	max-width: 100%;
 	overflow-x: auto;
 	border: var(--w-bw) solid var(--w-line);
@@ -674,7 +763,7 @@
 	box-shadow: none;
 }
 /* Cells a click, drag or arrow key has written into the formula being typed. */
-.sheet-grid td.pointed {
+.sheet-grid :is(td, .sheet-joined).pointed {
 	background-image: linear-gradient(var(--w-accent-soft), var(--w-accent-soft));
 	outline: 1px dashed var(--w-accent);
 	outline-offset: -2px;
@@ -702,7 +791,7 @@
 	color: var(--w-text);
 }
 /* The cells just copied or cut, until the next paste or Esc. */
-.sheet-grid td.copied {
+.sheet-grid :is(td, .sheet-joined).copied {
 	outline: 1px dashed var(--w-text);
 	outline-offset: -2px;
 }
@@ -759,7 +848,7 @@ input.sheet-formula__name:focus {
 	color: var(--w-mute);
 	font: var(--w-t-micro);
 }
-.sheet-grid td.found {
+.sheet-grid :is(td, .sheet-joined).found {
 	background-image: linear-gradient(color-mix(in srgb, var(--w-accent) 22%, transparent), color-mix(in srgb, var(--w-accent) 22%, transparent));
 }
 .sheet-grid td.fillpreview {
@@ -845,4 +934,95 @@ input.sheet-formula__name:focus {
 }
 .sheet-cf-pick input[type='checkbox'] {
     width: auto;
+}
+
+/* ---------- on paper: only the copy that print.ts puts next to the page, dark on white ---------- */
+.sheet-print {
+    display: none;
+}
+@media print {
+    html:has(> body > .sheet-print) {
+        color-scheme: light !important;
+    }
+    html:has(> body > .sheet-print),
+    body:has(> .sheet-print) {
+        position: static !important;
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: Canvas !important;
+    }
+    body:has(> .sheet-print) > :not(.sheet-print),
+    body:has(> .sheet-print)::before,
+    body:has(> .sheet-print)::after {
+        display: none !important;
+    }
+    .sheet-print {
+        display: block;
+        color: CanvasText;
+        font-family: var(--w-font, sans-serif);
+        /* Paper is light whatever the theme. */
+        --w-text: CanvasText;
+        --w-mute: color-mix(in srgb, CanvasText 72%, Canvas);
+        --w-line: color-mix(in srgb, CanvasText 24%, Canvas);
+        --w-line-strong: color-mix(in srgb, CanvasText 60%, Canvas);
+        --w-bg: Canvas;
+        --w-lift: Canvas;
+    }
+    .sheet-print,
+    .sheet-print * {
+        color-scheme: light;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    .sheet-print table {
+        table-layout: fixed;
+        border-collapse: collapse;
+        line-height: 1.35;
+    }
+    .sheet-print table + table {
+        break-before: page;
+    }
+    .sheet-print thead {
+        display: table-header-group;
+    }
+    .sheet-print tr {
+        break-inside: avoid;
+    }
+    .sheet-print td,
+    .sheet-print th {
+        border: 1px solid var(--w-line);
+        vertical-align: bottom;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+    .sheet-print .num {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+    .sheet-print .bordered {
+        border-color: var(--w-line-strong);
+    }
+    .sheet-print .old {
+        text-decoration: underline dotted;
+    }
+    .sheet-print .sheet-chart {
+        margin: 16px 0 0;
+        break-inside: avoid;
+    }
+    .sheet-print .sheet-chart__body > svg {
+        max-width: 100%;
+        height: auto;
+    }
+    .sheet-print__caption {
+        margin: 0;
+        padding: 6px 12px 0;
+        color: var(--w-mute);
+        font: var(--w-t-small);
+    }
 }

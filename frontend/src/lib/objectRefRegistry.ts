@@ -14,6 +14,10 @@ export interface ObjectRefRecord {
 	subtitle?: string;
 	status?: string;
 	thumbUrl?: string;
+	/** Under a spoiler cover: its slug still says what it is called, so nothing new may be written with it. */
+	covered?: boolean;
+	/** Its title for others, where this person sees more than they do. */
+	sentAs?: string;
 	updatedAt?: number;
 }
 
@@ -86,7 +90,7 @@ export function searchObjectRefs(query: string, limit = 8, kind?: ObjectRefKind)
 
 	for (const record of current.values()) {
 		if (kind && record.kind !== kind) continue;
-		const slugLower = String(record.slug || '').toLowerCase();
+		const slugLower = String(record.covered ? '' : record.slug || '').toLowerCase();
 		const titleLower = String(record.title || '').toLowerCase();
 		const subtitleLower = (record.subtitle ?? '').toLowerCase();
 
@@ -137,7 +141,7 @@ export function resolveObjectRef(
 		const slug = nsMatch[2].toLowerCase();
 
 		for (const record of current.values()) {
-			if (record.kind === kind && record.slug.toLowerCase() === slug) {
+			if (record.kind === kind && (record.slug.toLowerCase() === slug || (kind === 'gallery_work' && record.id.toLowerCase() === slug))) {
 				candidates.push(record);
 			}
 		}

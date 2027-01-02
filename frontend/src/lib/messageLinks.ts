@@ -12,6 +12,7 @@ import { isTextLikeChannelType } from './channelTypes';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { onMessageMissing, showMessage } from './messagePagination';
 import { noteAskedPlace, whenRoomsAreHere } from './askedPlace';
+import { sameAddress } from './place';
 
 export function messageLink(page: { origin: string; pathname: string }, channelId: string, messageId: string): string {
 	return `${page.origin}${page.pathname}#channel/${encodeURIComponent(channelId)}/message/${encodeURIComponent(messageId)}`;
@@ -53,7 +54,7 @@ export function startMessageLinks(): () => void {
 	const onClick = (event: MouseEvent) => {
 		if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 		const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-		if (!link || link.origin !== window.location.origin || link.pathname !== window.location.pathname) return;
+		if (!link || link.origin !== window.location.origin || !sameAddress(link.pathname, window.location.pathname)) return;
 		const target = readMessageLink(link.hash);
 		if (!target) return;
 		event.preventDefault();

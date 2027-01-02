@@ -3,7 +3,14 @@ export interface Problem { text: string; detail?: string }
 
 /** Thrown where the reason is already known. */
 export class PlainProblem extends Error {
-	constructor(readonly text: string, readonly detail?: string) { super(detail ?? text); }
+	readonly text: string;
+	readonly detail?: string;
+
+	constructor(text: string, detail?: string) {
+		super(detail ?? text);
+		this.text = text;
+		this.detail = detail;
+	}
 }
 
 export type KnownAnswers = ReadonlyArray<readonly [said: string, text: string]>;

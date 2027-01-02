@@ -10,8 +10,11 @@ export function openAdminSection(section: AdminSection = 'overview'): void {
 	layoutStore.showAdminCenterStage();
 }
 
-/** The owner's first-time set-up, shown in place of the Admin pages. `first`: it opened by itself on a
- *  new server; `again`: the owner opened it from the Rules overview. Not a saved layout. */
+/** The server whose owner has neither done nor skipped the first-time set-up. Admin offers it; it never opens by itself. */
+export const setupWaits = writable<string | null>(null);
+
+/** The owner's first-time set-up, shown in place of the Admin pages. `first`: from the line that offers it
+ *  on a new server; `again`: from the Rules overview. Not a saved layout. */
 export const ownerSetup = writable<'closed' | 'first' | 'again'>('closed');
 
 export function openOwnerSetup(why: 'first' | 'again'): void {

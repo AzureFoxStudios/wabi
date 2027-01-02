@@ -21,7 +21,7 @@
 	import { channels, currentChannel } from '$lib/socket';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import { projectChannelBar, projectHidesBar } from '$lib/projectChrome';
-	import { OFFICE_TAB_LABEL, workspaceToolFromTab } from '$lib/workspaces/bridge';
+	import { workspaceToolFromTab } from '$lib/workspaces/bridge';
 	import { readerSelection } from '$lib/readerWorkspace';
 	import { modelViewportSelection } from '$lib/modelViewportTab';
 	import { focusedMapPlace } from '$lib/mapWorkspace';
@@ -80,7 +80,7 @@
 			case 'present': {
 				// A joined presentation is part of Present; its crumb is "Presentation".
 				const tool = workspaceToolFromTab($activeTabId);
-				return { title: tool ? OFFICE_TAB_LABEL[tool] : $_(`places.${view}`), preview: true };
+				return { title: $_(tool === 'audience' ? 'places.presentation' : `places.${tool ?? view}`), preview: true };
 			}
 			default: return { title: '' };
 		}

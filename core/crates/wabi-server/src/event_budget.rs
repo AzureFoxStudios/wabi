@@ -41,6 +41,10 @@ const WAITING_BYTES_OF_ALL: usize = 256 * 1024 * 1024;
 /// Otherwise a few accounts that keep the common queue full stop everybody's messages.
 const OWN_SHARE: usize = 256 * 1024;
 static BYTES_OF_ALL: AtomicUsize = AtomicUsize::new(0);
+/// So much of an answer costs one point.
+const ANSWER_BYTES_A_POINT: f64 = 64.0 * 1024.0;
+/// One answer costs no more than this: whoever opens a page of long messages can write again soon.
+const MOST_OF_AN_ANSWER: f64 = 400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
@@ -50,7 +54,8 @@ pub(crate) enum Kind {
     Told,
     /// A message: as `Told`, and one after the other.
     Message,
-    /// Reads old messages. Nobody needs it once the connection is gone.
+    /// Reads old messages or a whole board, one after the other. How long the answer is
+    /// counts too (`EventBudget::answered`). Nobody needs it once the connection is gone.
     History,
     /// Everything the app shows at the start.
     Start,
@@ -123,8 +128,8 @@ pub(crate) struct Event {
 impl Event {
     pub(crate) fn new(kind: Kind, name: &'static str, data: &impl Weight) -> Self {
         let bytes = data.bytes();
-        let ids = ["channelId", "clientMessageId", "messageId", "boardId", "requestId"].into_iter()
-            .filter(|_| !matches!(kind, Kind::Live | Kind::Media))
+        let ids = ["channelId", "clientMessageId", "messageId", "boardId", "requestId", "saveId"].into_iter()
+            .filter(|_| !matches!(kind, Kind::Live | Kind::Media) || name == "whiteboard:patch")
             .filter_map(|id| Some((id.to_owned(), json!(data.field(id)?))))
             .collect();
         Self { kind, name, bytes, ids }
@@ -142,10 +147,15 @@ impl Event {
         let mut answers = vec![("rate-limited", with(json!({ "event": self.name, "error": TEXT })))];
         match self.name {
             "message" => answers.push(("message-error", with(json!({ "code": "rate_limited", "outcome": "rejected", "error": TEXT })))),
-            "whiteboard:snapshot" => answers.push(("whiteboard:error", with(json!({ "code": "RATE_LIMITED", "message": TEXT })))),
+            "whiteboard:snapshot" | "whiteboard:save" => answers.push(("whiteboard:error", with(json!({ "code": "RATE_LIMITED", "message": TEXT })))),
             _ => {}
         }
         answers
+    }
+
+    /// What the sender hears when it was left out: only for a change on a board. An older app does not listen for it.
+    pub(crate) fn left_out(&self) -> Option<(&'static str, Value)> {
+        (self.name == "whiteboard:patch").then(|| ("whiteboard:left-out", Value::Object(self.ids.clone())))
     }
 }
 
@@ -155,9 +165,13 @@ pub(crate) struct EventBudget {
     work: tokio::sync::Mutex<(f64, Instant)>,
     live: Mutex<(f64, Instant)>,
     waiting: Mutex<(usize, usize)>,
-    /// The last one in line for a turn, and the last message that is being done.
+    /// What answers cost since the last turn.
+    owed: Mutex<f64>,
+    /// The last one in line for a turn, and the last message and the last page of old
+    /// ones or board that is being done.
     turns: Line,
     messages: Line,
+    pages: Line,
 }
 
 fn refilled((points, since): (f64, Instant), (rate, most): (f64, f64)) -> f64 {
@@ -190,7 +204,9 @@ pub(crate) struct Ticket {
     place: Place,
     cost: f64,
     turn: (Option<oneshot::Receiver<()>>, oneshot::Sender<()>),
-    message: Option<(Option<oneshot::Receiver<()>>, oneshot::Sender<()>)>,
+    /// Its place among the messages or the pages.
+    alone: Option<(Option<oneshot::Receiver<()>>, oneshot::Sender<()>)>,
+    page: bool,
 }
 
 impl EventBudget {
@@ -201,7 +217,9 @@ impl EventBudget {
             live: Mutex::new((LIVE.1, now)),
             waiting: Mutex::default(),
             turns: Line::default(),
+            owed: Mutex::default(),
             messages: Line::default(),
+            pages: Line::default(),
         }
     }
 
@@ -237,12 +255,35 @@ impl EventBudget {
             place: Place(self.clone(), event.bytes),
             cost,
             turn: step_in_line(&self.turns),
-            message: (event.kind == Kind::Message).then(|| step_in_line(&self.messages)),
+            alone: match event.kind {
+                Kind::Message => Some(step_in_line(&self.messages)),
+                Kind::History => Some(step_in_line(&self.pages)),
+                _ => None,
+            },
+            page: event.kind == Kind::History,
         }))
     }
 
+    /// A page of this size was sent. The next work of this account waits for it.
+    pub(crate) fn answered(&self, bytes: usize) {
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += (bytes as f64 / ANSWER_BYTES_A_POINT).min(MOST_OF_AN_ANSWER);
+    }
+
+    /// Wait until there are points for this and for the answers that were sent.
+    async fn pay(&self, cost: f64) {
+        let mut work = self.work.lock().await;
+        let owed = std::mem::take(&mut *self.owed.lock().unwrap_or_else(PoisonError::into_inner));
+        let points = refilled(*work, WORK) - owed;
+        *work = (points, Instant::now());
+        if points < cost {
+            tokio::time::sleep(Duration::from_secs_f64((cost - points) / WORK.0)).await;
+        }
+        *work = (refilled(*work, WORK).max(cost) - cost, Instant::now());
+    }
+
     fn at_rest(&self) -> bool {
-        self.work.try_lock().is_ok_and(|work| refilled(*work, WORK) >= WORK.1)
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) <= 0.0
+            && self.work.try_lock().is_ok_and(|work| refilled(*work, WORK) >= WORK.1)
             && refilled(*self.live.lock().unwrap_or_else(PoisonError::into_inner), LIVE) >= LIVE.1
     }
 }
@@ -251,24 +292,21 @@ impl Ticket {
     /// Wait for the turn. Keep what comes back until the event is done: the next
     /// message of this account starts after it.
     pub(crate) async fn turn(self) -> impl Send {
-        let Self { place, cost, turn: (before, next), message } = self;
+        let Self { place, cost, turn: (before, next), alone, page } = self;
         // An error means that whoever stood before is gone.
         if let Some(before) = before {
             let _ = before.await;
         }
-        {
-            let mut work = place.0.work.lock().await;
-            let points = refilled(*work, WORK);
-            if points < cost {
-                tokio::time::sleep(Duration::from_secs_f64((cost - points) / WORK.0)).await;
-            }
-            *work = (refilled(*work, WORK).max(cost) - cost, Instant::now());
-        }
+        place.0.pay(cost).await;
         drop(next);
-        let done = match message {
+        let done = match alone {
             Some((before, done)) => {
                 if let Some(before) = before {
                     let _ = before.await;
+                }
+                if page {
+                    // The one before was answered after this one had its turn.
+                    place.0.pay(0.0).await;
                 }
                 Some(done)
             }
@@ -331,6 +369,61 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn old_messages_come_one_page_after_the_other_and_long_ones_cost_more() {
+        let budget = EventBudgets::default().of(7);
+        let page = || match budget.enter(&Event::new(Kind::History, "load-history", &json!({}))) {
+            Entry::Goes(Some(ticket)) => ticket.turn(),
+            _ => panic!("refused"),
+        };
+        let (first, second) = (page(), page());
+        let first = first.await;
+        let mut second = std::pin::pin!(second);
+        assert!(tokio::time::timeout(Duration::from_secs(5), &mut second).await.is_err(), "two pages at once");
+        // Other work goes on meanwhile.
+        assert!(take(&budget, Kind::Message).await);
+        budget.answered(50 * 1024);
+        drop(first);
+        drop(second.await);
+
+        let began = Instant::now();
+        for _ in 0..100 {
+            drop(page().await);
+            budget.answered(50 * 1024);
+        }
+        assert_eq!(began.elapsed(), Duration::ZERO, "usual pages waited");
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let began = Instant::now();
+        for _ in 0..30 {
+            drop(page().await);
+            budget.answered(6 * 1024 * 1024);
+        }
+        assert!(began.elapsed() > Duration::from_secs(20), "{:?}", began.elapsed());
+
+        // Asked for all at once they cost the same.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let began = Instant::now();
+        let mut pages = tokio::task::JoinSet::new();
+        for page in (0..30).map(|_| page()) {
+            let budget = budget.clone();
+            pages.spawn(async move {
+                let _page = page.await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                budget.answered(6 * 1024 * 1024);
+            });
+        }
+        pages.join_all().await;
+        assert!(began.elapsed() > Duration::from_secs(20), "{:?}", began.elapsed());
+
+        // One very long page does not keep this person from writing for long.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(page().await);
+        budget.answered(200 * 1024 * 1024);
+        let began = Instant::now();
+        assert!(take(&budget, Kind::Message).await);
+        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn connecting_again_brings_no_full_bucket_and_others_have_their_own() {
         let budgets = EventBudgets::default();
         for _ in 0..20 {
@@ -368,6 +461,12 @@ mod tests {
         assert_eq!(told[1].0, "whiteboard:error");
         assert_eq!((&told[1].1["boardId"], &told[1].1["code"]), (&json!("channel:a"), &json!("RATE_LIMITED")));
         assert!(!told[0].1.to_string().contains("xxx"));
+        // One that says only what changed names itself, so the app knows which of its saves it was.
+        let change = Event::new(Kind::Told, "whiteboard:save", &json!({"boardId": "channel:a", "saveId": "s1", "change": {}}));
+        let told = change.refusals();
+        assert_eq!((told[1].0, &told[1].1["saveId"], &told[1].1["code"]), ("whiteboard:error", &json!("s1"), &json!("RATE_LIMITED")));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:patch", &json!({"boardId": "channel:a", "patch": {}})).left_out(), Some(("whiteboard:left-out", json!({"boardId": "channel:a"}))));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:cursor", &json!({"boardId": "channel:a"})).left_out(), None);
         kept.remove(0).turn().await;
         assert!(matches!(budget.enter(&save), Entry::Goes(Some(_))));
 

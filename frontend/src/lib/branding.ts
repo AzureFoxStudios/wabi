@@ -1,8 +1,11 @@
+import { isOpeningPage } from './place';
+
 export interface BrandConfig {
 	name: string;
 	shortName: string;
 	tagline: string;
 	description: string;
+	/** An address as it stands in empty fields, as an example. Nobody's real server. */
 	domain: string;
 	logoUrl: string;
 	logoSmallUrl: string;
@@ -24,7 +27,7 @@ export const brandConfig: BrandConfig = {
 	shortName: 'Wabi',
 	tagline: 'A place to talk, create, and work together.',
 	description: 'Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review.',
-	domain: 'wabi.chat',
+	domain: 'wabi.example.org',
 	logoUrl: '/wabi-logo.png',
 	logoSmallUrl: '/wabi-logo-small.webp',
 	bootLogoUrl: '/wabi-logo-boot.webp',
@@ -127,6 +130,8 @@ declare global {
 		 */
 		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
+		/** The same for what plays a flow map, or also for the windows that make and send one. */
+		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
 		/** Done when the stylesheets of the page are here: the start screen does not wait for them. */
 		__wabiLook?: () => Promise<unknown>;
 		__enterReconnectMode?: () => void;
@@ -138,7 +143,8 @@ declare global {
 
 /** Push brand into the pre-app boot shell (if still mounted). */
 export function applyBootShellBrand(snapshot: BootBrandSnapshot): void {
-	if (typeof window === 'undefined') return;
+	// The opening page belongs to no server, and its start screen says Wabi.
+	if (typeof window === 'undefined' || isOpeningPage()) return;
 	// Keep the last committed snapshot for late readers, but the shell lock
 	// inside __applyWabiBootBrand is the real anti-flicker guard.
 	if (snapshot.force || !window.__WABI_BOOT_BRAND__) {

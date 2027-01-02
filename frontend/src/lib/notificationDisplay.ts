@@ -5,6 +5,7 @@
 
 import { browser } from '$app/environment';
 import { brandName } from '$lib/branding';
+import { flowsAsWords } from '$lib/flow/fences';
 import type { Message } from '$lib/socket-types';
 import { isTauriRuntime } from '$lib/tauri-platform';
 import { sendTauriNotification } from '$lib/tauri-notifications';
@@ -193,7 +194,7 @@ export function showNotification(
 	switch (msg.type) {
 		case 'text':
 			title = isMention ? `Mention from ${userPrefix}` : userPrefix;
-			body = showMessagePreview && !shouldHidePreview ? msg.text : 'New message';
+			body = showMessagePreview && !shouldHidePreview ? flowsAsWords(msg.text) : 'New message';
 			break;
 		case 'gif':
 			title = userPrefix;

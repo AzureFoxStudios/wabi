@@ -94,10 +94,9 @@ account's active direct-call peers. The client also checks the peer identity
 before ending its current direct call. Unrelated account departures must not
 tear down a call. Group member departure remains scoped to its group session.
 Disposable two-account browser checks exercised direct P2P video tracks and
-both direct and group camera encode/decode on the default WabiDB relay. Group
-P2P remains audio-only. These checks and the socket contract tests do not
-establish physical-device audio/video acceptance; a phone and desktop call is
-still required.
+both direct and group camera encode/decode on the default WabiDB relay. These
+checks and the socket contract tests do not establish physical-device
+audio/video acceptance; a phone and desktop call is still required.
 
 ## Persisted call-state authorization (2026-09-07)
 
@@ -299,6 +298,11 @@ place; it is not built anew when a camera goes on or off. The rules are in
   descriptions on unread; its consent check is the same for all of them.
 - The lane of the camera stays open after the first use. Most changes are only
   a word.
+- A description also names the pictures that are on and held back for a weak line
+  (`heldBack`), and says when the words from the other side come in pieces
+  (`tooMuch`). See "The pictures of a direct call give way". In a group it says
+  whether the other one is heard through the Authority as well (`hearsYou`). See
+  "In a group each voice goes out once".
 - An app that does not send `keepsConnection` is an older one and never gets a
   word. If it answered the call, it gets a real offer for each change, for which
   it builds its connection anew. If it placed the call, it takes no offers and
@@ -309,13 +313,29 @@ place; it is not built anew when a camera goes on or off. The rules are in
 - After 1.5 seconds without a path the placing side makes an offer with an ICE
   restart, the other side asks for one a second later. A plan with a server
   fallback still moves to the relay after five seconds.
-- Each direction of a screen share has its own connection.
+- Each direction of a screen share has its own connection. Nobody looks for another
+  way for it, and one that has `failed` (measured: about 17 seconds without a path)
+  does not come back, while the call itself goes on over the relay. So both sides
+  give it up at `failed`: the watcher takes the picture away, the sharer's app stops
+  the share and offers "Share again". In a group only the watcher does, because the
+  others may still see it. Shorter gaps heal by themselves. Only the connection of
+  the call itself sets `connectionState`, never the one of a screen.
+- A share ends with the Socket.IO connection it began on. In a direct call the
+  sharer's app says `stop-screen-share` over its next connection (`sayItIsOver`, kept
+  for a minute), because nobody else tells the other side. In a group or voice room
+  the word on the relay does it (`sayWhatIsOff`, below).
 - Known limit: offers are addressed to an account, not a device. In a group call
   set to direct-only, two devices of one account cannot both take part.
 
 On the relay a camera or screen that stops sends one `wabidb-media` envelope
 with `ended: true` and no payload. Older receivers pass it over and keep the
-last picture.
+last picture. A call whose way through the relay is built anew sends one for the
+camera and the screen that did not come along (`sayWhatIsOff`): the old way could not
+say any more that they ended, and the Authority does not say it either. When
+somebody's network changes (Wi-Fi to cable, a VPN, the phone's own network), nothing
+tells the Authority that the old connection is dead. It notices when its pings get no
+answer, up to 45 seconds later, and by then this person has long been there with a
+new one: in a group the others never hear that they were gone.
 
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.
@@ -345,14 +365,70 @@ In that half minute the one on the good line hears words 2.5 to 3 seconds late w
 it, too: they pile up before the voice gets smaller, and the browser that plays
 them keeps the longer reserve for a while.
 
-What this does not do:
+Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
+153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
+the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
+For the others the app does it, see below.
 
-- Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
-  153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
-  the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
-- A camera on that line takes the room of the voice. The browser makes the picture
-  smaller, but never gives it up: with both cameras on, voices came 3 to 4 seconds
-  late and with holes for as long as the line was weak.
+### The pictures of a direct call give way (2026-12-31)
+
+A browser makes a picture smaller when there is little room, but it never gives it
+up. On one bar what is left of it takes the room of the voice: with both cameras on,
+voices came 3 to 4 seconds late and with holes for as long as the line was weak. So
+each side holds back what it sends. `directLineWatch.ts` asks the browser every
+second how the connection does, and `directLine.ts` decides:
+
+- The words of the other one come in pieces, which means that the browser had to
+  make up more than half of what was heard since the last look: all pictures go at
+  once. That shows after one or two seconds, how much room there is only after 6 to
+  20. Which of the two lines is weak nobody can say then, so the other side is asked
+  to do the same (`tooMuch` in a description, see "Changing a running call"). Only
+  seconds in which packets came count: a microphone that gives nothing any more is
+  no weak line.
+- Less than 70 kbit/s of room with the camera on; or less than 150, and answers 0.7
+  seconds later than on the quiet moments of this line or 15 % lost. Each for two
+  seconds: first the camera goes, then the shared screen. The screen has a connection
+  of its own, so the room is no reason to take it away: what the browser says about
+  the connection of the call it learned from the voice alone.
+- They come back one after the other: ten seconds later when there is room for one,
+  otherwise after half a minute, and after up to five minutes when the last try did
+  not hold. While the browser makes the own voice smaller than it may be nothing is
+  tried: a camera on one bar costs twenty seconds of words that are 2.5 to 3 seconds
+  late. A browser learns from what is sent how much fits, so for somebody who is
+  muted or says nothing the voice stays small also on a good line. Their words cannot
+  be late, so after a minute of silence a picture is tried all the same.
+- A browser that keeps its voice as it is gets a limit for it once the pictures are
+  gone: 16 kbit/s, then 32, then the whole voice again, and only then a picture is
+  tried. Firefox obeys that. Whether Safari does is not known.
+
+A camera that is only switched off goes on for up to forty seconds: the browser
+repeats what got lost of its last pictures. It stops when the description of the
+connection has no picture in it. So `holdPictures` (`callNegotiation.ts`) plays both
+parts of a negotiation without a word to the other side, and before the two really
+negotiate everything is put back. This works in Chromium and Firefox, also between
+the two and after a new path. WebKit gave no answer to it, so Safari only switches
+the camera off.
+
+`heldBack` in a description names the pictures that are on and held back. The other
+side takes the camera away and says why, and keeps the last picture of a screen. An
+older app passes that over and shows the last picture of the camera; it sends no
+`tooMuch`, so only what this side measures counts. When the call moves to the server
+a screen that is held back is let go: it stays on its own connection, and nobody looks
+after that one any more.
+
+One of the two on one bar of signal, the other on a good line, both cameras on, as
+they heard each other (`direct-line-browser-smoke.mjs`, Chromium 151; the way itself
+takes 0.3 s):
+
+| | before | now |
+|---|---|---|
+| Half a minute after the line got weak | 3 to 4 s late, with holes | 0.7 and 0.8 s late |
+| Another half a minute later | the same | 0.7 and 0.7 s late |
+| Voices only, from a browser that keeps its voice as it is | 3.7 s late | 1.5 to 1.7 s late |
+
+In the first half minute words are 2 to 3 seconds late: they pile up before anybody
+can know, and the browser that plays them keeps the longer reserve for a while.
+Nothing in the app can shorten that.
 
 ## Leaving pictures out (2026-12-30)
 
@@ -467,6 +543,39 @@ that sends them back to whoever speaks when a whole screen is shared with sound.
 
 Check in real pages: `call-devices-browser-smoke.mjs`.
 
+### Another camera during a call (2026-12-31)
+
+On a phone or a tablet the bar of the call has a key that turns the camera around
+(`turnCamera`). It is there on a screen for fingers, while the camera is on and says
+which way it looks (`facingMode`; the camera of a laptop may say that too). What this
+key chose holds for the call; the next one begins with the camera of the settings.
+The list "Camera and sound" offers the cameras too, and a choice there is the one of
+the settings, once that camera has started.
+
+A phone opens only one camera at a time. So the running one is stopped first, with
+the copy that goes to the server, and then the other one is opened. When it does
+not start, the one from before is opened again, then any other, and the person reads
+it. When none starts, the camera is off for everybody. A press on "camera off" counts
+at once, also while another camera is on its way.
+
+Nobody is told that the camera is off in between. A direct connection gets the new
+track in the place of the old one, and on the way through the server
+`wabidbStartVideo` leaves out the word that the picture has ended. Whoever watches
+keeps the last picture until the first one of the new camera is there: a camera that
+was let go gives black, so `PictureSender` repeats what it has until then.
+
+In a group call some people get the picture over a connection of their own and the
+others over the server. Another camera goes both ways, and so does one that was off and
+comes back. Whoever watches sees the picture from the server when their own connection
+shows none.
+
+The own picture is mirrored, but not while the camera looks away from the person.
+The others never see it mirrored. In a LiveKit room LiveKit has the camera, and
+neither the key nor the list changes it.
+
+The same check does this with two made-up cameras of which only one opens at a
+time. No real phone has tried it yet.
+
 ## Receiving and handover
 
 Relay decoders are keyed by account, sender socket, and microphone/screen
@@ -475,6 +584,14 @@ PCM outputs. Bounded PCM queues feed the playback AudioWorklet, then the shared
 per-session audio graph. `playedChunks` counts render acknowledgments, not
 successful decode calls or queued messages.
 
+All calls of a page share one audio graph that lives as long as the page, and a
+player there runs until it is told to end: `stop()` tells every one of them, or
+each voice ever heard would go on taking processor time. Each time somebody's
+voice begins over a new connection, the players of their earlier ones end, if
+nothing has come over those for a minute (`endOldVoices`). Their decoders stay, the
+newest three: one takes only some memory, and without it a voice that goes on after
+all could not be read any more. Its player comes again by itself.
+
 After 500 ms of microphone PCM has rendered for a participant, that participant's
 redundant P2P **receive track** is suppressed. Screen audio and another peer's
 audio cannot satisfy this gate. Room loss, stopped/suspended playback, or two
@@ -482,9 +599,80 @@ seconds without render acknowledgments restores the existing P2P receive path.
 Stale relay teardown cannot override a replacement relay's selection.
 
 Crucially, receive proof does not prove the outgoing direction. Handover does
-not close a bidirectional P2P connection or its camera/sender. This intentionally
-retains backup transport bandwidth; retiring it safely would require additional
-bidirectional coordination, not a decode counter.
+not close a bidirectional P2P connection or its camera/sender.
+
+### In a group each voice goes out once (2027-01-01)
+
+In a group everybody has two ways to everybody: through the Authority, and straight
+where two computers reach each other. Each voice went over both and one of the two was
+thrown away. One bar of signal has room for one.
+
+So each side says whether it hears the other one through the Authority (`hearsYou` in a
+description), and whoever is heard there keeps their voice off the straight connection
+(`voiceRests` in `calling_impl_core.ts`, `restPeerMicrophone`). The connection stands:
+it carries pictures, and it is the way back. What counts as heard (`serverWay` in
+`callingWabidb.ts`, `WabidbMediaRelay.hears`):
+
+- Something of that voice has come out of the audio graph here. Silence after that
+  changes nothing: somebody who is muted and a line that has just got weak sound the
+  same.
+- Not while the relay's room is gone or the sound of the page stands still, and not when
+  pieces have come for two seconds and none was played.
+- On a line with room for thin voices only nobody waits for the proof, once anything at
+  all has come from that person there.
+
+Whoever is muted sends nothing over a straight connection of a group, not even silence:
+with its headers that is 17 kbit/s. The track is taken out of the sender
+(`replaceTrack(null)`), because Firefox goes on sending when an encoding is only marked
+as not active.
+
+The Authority keeps 128 packets for somebody whose line is full and loses what comes after
+that, such a word as well. So a word that the other side does not act on is said again
+every six seconds, the one that they are heard and the one that they no longer are.
+
+**When the way through the Authority fails** the voices go straight again, the silence of
+somebody who is muted too, because that is how the others notice:
+
+- The Authority has said nothing at all for four seconds, not even the answer to a mark
+  (`VoiceRoom.gone`). A weak line is as quiet for two now and then. Where the line was weak
+  before it fell silent this does not count: what goes straight goes over the same line and
+  keeps the way to the Authority shut.
+- Somebody has lost that way and cannot say so, because that word goes there as well. But
+  something of theirs comes straight again, and nothing has come through the Authority for
+  four seconds (`cutOff`).
+- No pieces of the own voice go out to the Authority (`WabidbMediaRelay.speaks`). A phone
+  can take the sound away from a page, for example while somebody rings.
+
+An older app does not say what it hears. It gets the voice both ways, except from somebody
+whose own line has room for thin voices only, once it has been there through the Authority
+as well. When somebody leaves the group all of this is forgotten (`forget`).
+
+How late the words of the others are, one person on one bar, no cameras, half a minute and a
+minute after the line got weak (Chromium 151 in the test box, the way itself takes 0.3 s):
+
+| | without | with it |
+|---|---|---|
+| Three people, all talking: what the one on that line hears | 9.5 and 8.9 s | 1.3 and 1.0 s |
+| what somebody else hears of them | 3.3 and 3.2 s | 0.9 and 0.9 s |
+| Four people, two of them quiet: what the one on that line hears | 1.4 and 5.2 s, a quarter to a third missing | 1.3 and 1.0 s |
+| what somebody else hears of them | 3.2 and 3.1 s, up to half missing | 0.9 and 0.9 s |
+
+What this does not do:
+
+- Three others who talk at the same time do not fit into one bar: a thin voice without pauses takes
+  35 kbit/s. They come 4 to 10 seconds late and the connection can be lost.
+- With cameras on, a line that suddenly gets weak still falls silent for a minute or more: by
+  the time the app has asked for no pictures, so many of them are on the way that nothing
+  else gets through. That has to be repaired in the Authority.
+- When the Authority stands still while somebody's line is weak, that voice does not go
+  straight.
+- The first call on a device still has to load what packs and unpacks a voice. On a line
+  with room for thin voices only nobody waits for the proof, so up to two seconds of the
+  first words can be missing there.
+- An older app makes its camera worse when the voice that it gets straight is late. That
+  voice rests, so its camera stays as it was.
+- Whether two people sit behind the same weak line nobody knows. They lose the straight
+  pictures between them as well.
 
 Manual channel switches can only target the relay; a switch to P2P is refused
 with its reason (community voice, above). DM/group manual switching and multiple
@@ -521,7 +709,8 @@ removal must not stop an unrelated microphone/receive relay. Newly negotiated
 background peers cannot inherit a foreground group's camera from localStream.
 A call taken from a voice room has the camera for itself, like the microphone:
 the feed into the room ends when the call begins. In a call without pictures the
-camera goes off, and it is off after the call.
+camera goes off, and it is off after the call. The room itself goes on, also one this
+person only listens to, with the mute it had before the call.
 
 Screen start/stop carry `requestId`, plus `channelId` (group/voice) or
 `targetUserId` (direct). Groups include decimal `membershipRevision`. The client
@@ -564,13 +753,26 @@ The list of people the Authority stores for a call is not used here: it keeps
 somebody whose app crashed. A voice room has a list of its own from the server
 (`voiceChannelMembers`).
 
+The Authority lists connections there, not people. Somebody with two devices is in it
+twice, and so is somebody whose network changed, until their old connection is given
+up. The lists on the screen are keyed by person, and Svelte stops drawing when a key
+comes twice. So `voiceRoster.ts` makes people out of connections: everybody is there
+once and goes with their last connection. Of the two words for a leave only
+`voice-channel-user-left` names the connection, so the app goes by that one and passes
+over `voice-channel-left`. Whoever left while this app had no connection is in no such
+word: `init` names every room with somebody in it, and its list takes the place of the
+old one (`_setVoiceRooms`). A picture belongs to the connection it comes over
+(`cameOver` in `wabidbVideoLane.ts`): it goes with that one, and those over another one
+stay.
+
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
 `user-<number>`, also for a voice from the relay, which names people by number. In a
-group one voice comes twice, over the relay and over a direct connection, and only
+group one voice can come twice, over the relay and over a direct connection, and only
 one of the two is played. So each side says when it hears somebody and neither that
 it does not: the mark goes 0.7 seconds after the last sound (`heard` in
 `callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
-direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
+direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it, and in a group
+a voice that stops there is no mute: it may rest because it comes through the Authority.
 
 Three limits. The mark belongs to a person, not to a call: somebody who talks in a
 group call is also marked in a voice room where they only listen. LiveKit keeps who
@@ -579,7 +781,8 @@ the Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) marks people at a quiet
 sound (`AUDIBLE` in `crates/wabi-voice`).
 
 `frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
-without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app, and another
+one changes networks in the middle of a voice room, a call of two and a group.
 
 ## Pictures over the relay, and a weak line (2026-12-30)
 
@@ -708,6 +911,24 @@ although the camera is on. The tile of a picture shows it in a few words. A scre
 that was left out from its beginning has no tile yet: then only the line above the
 pictures says what is missing (`own:pictures`, `own:cameras`, `own:sound`).
 
+**In a group a camera has two ways.** One that is on when two people meet in the call
+goes through the Authority and straight from computer to computer as well. The
+straight one is shown while that connection stands and brings pictures (`isDown` of a
+`Call`, `buildWabidbAwareParticipants`). Between two homes without a call relay
+(TURN) it comes about only when both have addresses that can be reached from outside,
+as with IPv6. A camera that was off when they met goes only through the Authority. All
+the words here are about the Authority's way, so they are not said at a picture that
+comes straight, and the line above the pictures counts it as there (`straightWay`,
+`cameraShows`).
+
+The straight one gives way when the words of the others are late. In a group they come
+through the Authority, so that way says when they are (`weak` of `serverWay`), and then
+all straight pictures of this person give way at once. Two things are no reason: pictures
+that the Authority's way has no room for, because the straight ones are the better ones,
+and a slow answer at the beginning of the call, which a slow computer gives as well. There
+two tries have to fail first. Nobody tries a picture on the line of somebody whose app asks
+for thin voices. Somebody who is heard only straight is measured as in a direct call.
+
 Checks: `madeUpCall.test.ts` holds whole calls over many lines in made-up time
 (`frontend/test/madeUpCall.ts`), with the real lane, line, brakes and thin voice.
 In real browser pages: `picture-holds-browser-smoke.mjs` and
@@ -741,7 +962,10 @@ in the same row: its own, and those of the others.
   have come later. Who hears that sends thin for 8 seconds from then on.
 - As soon as words are on time one larger mark (3 kB) tries whether the line takes
   more. When it comes back about as fast as a small one, all voices are full again.
-  When it does not, the next try comes a minute later, then two, four and eight.
+  When it does not, the next try comes a minute later, then two, four and eight. It comes
+  at once when answers are back in well under the time they took at that try: that is
+  another line. And a line on which nothing came at all for half a second only stood still,
+  which is no reason to wait longer.
 - The own words are not kept while nothing at all has come for 1.5 seconds, or while
   they would wait that long on the way out. The call then says "No signal right now",
   after three seconds when nothing comes and at once when nothing gets out. Whoever
@@ -862,7 +1086,14 @@ The embedded channel panel has independent **view** and **transmit** targets.
 Second-click toggles the viewed session without focusing its microphone. Hang up
 leaves the displayed session, including cancellation of retained voice/group
 intent while offline; closing the panel leaves the call running. A stale ended
-panel target falls back to the displayed live session for toggle behavior.
+panel target falls back to the displayed live session for toggle behavior. What was
+viewed is forgotten when the panel closes or a direct or group call begins: the bar at
+the bottom, and its Leave, stand for the call this person speaks in.
+
+Between the end of one Socket.IO object and the next one the app has none at all, for a
+second or more. Leave, hang up, cancel and decline work there too: the media go at once,
+and what the other side of a direct call has to hear waits for the next connection of
+the same account on the same server (`sayItIsOver`).
 Roster camera/screen badges use session-indexed feeds, never a global union by
 account: one person can send different media to different calls. `/__call_panel`
 mounts the production panel and roster to verify these boundaries, including

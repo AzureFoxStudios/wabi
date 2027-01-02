@@ -2,7 +2,8 @@
  * Find and replace across a sheet, as pure functions over cell inputs (what was typed, so a
  * formula is searched as its text, like Excel's default "look in formulas").
  */
-export interface FindCell { r: number; c: number; input: string }
+/** `shown`: what the cell shows, where that is not what was typed: $640.00, 30 Dec 2026, the result of a formula. */
+export interface FindCell { r: number; c: number; input: string; shown?: string }
 export interface FindOptions { query: string; caseSensitive: boolean; wholeCell: boolean }
 export interface Hit { r: number; c: number }
 
@@ -18,7 +19,7 @@ function matches(input: string, options: FindOptions): boolean {
 /** Matching cells in reading order (row by row, left to right). */
 export function findCells(cells: readonly FindCell[], options: FindOptions): Hit[] {
 	return cells
-		.filter((cell) => matches(cell.input, options))
+		.filter((cell) => matches(cell.input, options) || (cell.shown !== undefined && matches(cell.shown, options)))
 		.sort((a, b) => a.r - b.r || a.c - b.c)
 		.map(({ r, c }) => ({ r, c }));
 }

@@ -1,20 +1,23 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { showToast } from '$lib/toast';
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { channels, currentUser, users, serverMembers } from '$lib/socket';
+	import { layoutStore } from '$lib/layoutStore';
 	import {
 		getChannelBoardId,
 		type WhiteboardPresenceUser
 	} from '$lib/whiteboard/boardTypes';
-	import { boardFill, boardFlowRuns, boardRefused, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, tryBoardAgain, type SyncSession } from '$lib/whiteboard/boardSync';
-	import { boardStore, boardState, elements, isDirty, policy, selection } from '$lib/whiteboard/boardStore';
+	import { boardFill, boardFlowRuns, boardRefused, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, roomOn, tryBoardAgain, type SyncSession } from '$lib/whiteboard/boardSync';
+	import { boardStore, boardState, elements, isDirty, lookOnly, policy, selection } from '$lib/whiteboard/boardStore';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
 	import { isFlowNode, readFlowMap } from '$lib/whiteboard/flowMap';
 	import { createFlowPlayer, type FlowPlayer } from '$lib/whiteboard/flowPlayer';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import { commitUnsentLayers, paintHeld } from '$lib/whiteboard/rasterLayers';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
 	import { recognizeStrokes } from '$lib/whiteboard/mathRecognition';
@@ -25,20 +28,28 @@
 	} from '$lib/whiteboard/recognitionUi';
 	import type { StrokeElement } from '$lib/whiteboard/elementTypes';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { exportBoardAsJson, exportBoardAsPng } from '$lib/whiteboard/export';
+	import { exportBoardAsBackup, exportBoardAsPng, onlySelected } from '$lib/whiteboard/export';
+	import { BACKUP_BYTES, loadBackup, readBackup } from '$lib/whiteboard/boardBackup';
+	import { MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
+	import { fingersDraw, penSeen, setFingersDraw } from '$lib/whiteboard/boardHands';
+	import { setSnapping, snapping } from '$lib/whiteboard/boardSnap';
+	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { setWhiteboardPresence, clearWhiteboardPresence } from '$lib/presenceStore';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import WhiteboardCanvas from './WhiteboardCanvas.svelte';
 	import WhiteboardToolbar from './WhiteboardToolbar.svelte';
+	import WhiteboardZoomBar from './WhiteboardZoomBar.svelte';
 	import WhiteboardFlowBar from './WhiteboardFlowBar.svelte';
 	import WhiteboardMathRecognize from './WhiteboardMathRecognize.svelte';
 	import WhiteboardBoardSettings from './WhiteboardBoardSettings.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Icon from './ui/Icon.svelte';
+	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Select from './ui/Select.svelte';
+	import Switch from './ui/Switch.svelte';
 
 	export let channelId = '';
 
@@ -97,7 +108,7 @@
 	let fullscreen = false;
 	async function toggleFullscreen() {
 		try { if (document.fullscreenElement === boardShell) await document.exitFullscreen(); else await boardShell.requestFullscreen(); }
-		catch { showTransientError('Fullscreen is unavailable in this browser.'); }
+		catch { showTransientError($_('wb.no_fullscreen')); }
 	}
 
 	let recognitionDraft: RecognitionDraft | null = null;
@@ -112,13 +123,14 @@
 		READ_ONLY: 'look_only', ANNOUNCEMENT_STAFF_ONLY: 'staff', ENCRYPTED_CONVERSATION: 'encrypted'
 	};
 	const FOR_GOOD = ['READ_ONLY', 'ANNOUNCEMENT_STAFF_ONLY'];
-	$: why = (code: string) => $_(`wb.why_${WHY[code] ?? 'failed'}`);
+	$: why = (code: string) => limitRefusalText({ code }) ?? $_(`wb.why_${WHY[code] ?? 'failed'}`);
 
 	$: desktopRequired = $boardSyncError === 'DESKTOP_REQUIRED';
 	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser)
 		&& !composerPostingBlocked($channels.find((channel) => channel.id === channelId)?.type, $currentUser?.highestRole);
 	$: desktopToDraw = !isDesktopClient && $policy?.writeAccess === 'desktop';
 	$: readOnly = !roleCanDraw || desktopToDraw || $boardSyncError === 'READ_ONLY';
+	$: lookOnly.set(readOnly);
 	/** The board says that it fills up twice: early, and shortly before the end. */
 	$: almostFull = [95, 80].find((percent) => $boardFill * 100 >= percent) ?? 0;
 
@@ -131,7 +143,7 @@
 	$: boardId = channelId ? getChannelBoardId(channelId) : '';
 	$: activeChannel = $channels.find((channel) => channel.id === channelId) || null;
 	$: channelLabel = activeChannel?.type === 'dm' || activeChannel?.type === 'group'
-		? activeChannel?.name || 'Conversation board'
+		? activeChannel?.name || $_('wb.conversation_board')
 		: activeChannel?.name
 			? `#${activeChannel.name}`
 			: channelId || 'Whiteboard';
@@ -192,6 +204,7 @@
 		keptBoth = 0;
 		fillSeen = 0;
 		errorMessage = '';
+		backupNotice = null;
 	}
 
 	function destroySyncSession(): void {
@@ -222,7 +235,7 @@
 		boardStore.reset();
 
 		if (!nextChannelId) {
-			errorMessage = 'Whiteboard needs a channel scope before it can connect.';
+			errorMessage = $_('wb.no_channel');
 			return;
 		}
 
@@ -271,27 +284,96 @@
 		});
 	}
 
-	async function handleExportPng(): Promise<void> {
+	/** What a backup or a picture did, until it is closed, or the next one. `busy`: what it is doing. `loaded`: a backup was loaded into the board. */
+	let backupNotice: { tone: 'info' | 'warn'; title: string; text?: string; busy?: boolean; loaded?: boolean } | null = null;
+	let backupInput: HTMLInputElement;
+
+	/** One at a time, and in words when it goes wrong. `words` names the board when it is not the one on screen by then. */
+	async function withFile(run: (words: (key: string, values?: Record<string, number>) => string) => Promise<void>, failed: string): Promise<void> {
 		if (exportBusy) return;
+		const board = boardId, name = channelLabel;
+		const here = () => mounted && board === boardId;
+		const words = (key: string, values?: Record<string, number>) => `${here() ? '' : `${name}: `}${$_(key, { values })}`;
 		exportBusy = true;
 		errorMessage = '';
+		backupNotice = null;
 		try {
-			await exportBoardAsPng(boardStore.getDocument());
+			await run(words);
 		} catch (error) {
-			showTransientError(error instanceof Error ? error.message : 'Failed to export whiteboard as PNG.');
+			console.warn('[Whiteboard]', error);
+			if (here()) showTransientError(words(failed));
+			else tellAnywhere(words(failed));
 		} finally {
 			exportBusy = false;
+			doneWith();
+			if (!mounted && backupNotice) tellAnywhere([backupNotice.title, backupNotice.text].filter(Boolean).join('. '));
 		}
 	}
 
-	function handleExportJson(): void {
-		errorMessage = '';
-		try {
-			exportBoardAsJson(boardStore.getDocument());
-		} catch (error) {
-			showTransientError(error instanceof Error ? error.message : 'Failed to export whiteboard as JSON.');
-		}
+	/** Also for somebody who left the board: this whole tab may be gone, and another board clears what is said on it. */
+	const tellAnywhere = (message: string) => showToast(message, 'warning', 10_000);
+
+	function doneWith(): void {
+		if (backupNotice?.busy) backupNotice = null;
 	}
+
+	/** On a slow line pictures take minutes. */
+	const progress = (label: string, board = boardId) => (done: number, all: number) => {
+		if (all && board === boardId) backupNotice = { tone: 'info', title: $_(label), text: $_('wb.pictures_done', { values: { done, all } }), busy: true };
+	};
+
+	/** What was saved lacks something. `early`: the board had not arrived when it was asked for. */
+	const lacks = (early: boolean, missing: number, title: () => string, text: string): typeof backupNotice =>
+		early ? { tone: 'warn', title: $_('wb.save_early'), text: $_('wb.save_early_text') } : missing ? { tone: 'warn', title: title(), text: $_(text) } : null;
+
+	const savePicture = (part = false) => withFile(async (words) => {
+		const early = !syncReady;
+		const from = boardStore.getDocument(), board = part ? onlySelected(from, $selection) : from, behind = getComputedStyle(boardShell).backgroundColor;
+		if (!board) return showTransientError($_('wb.selection_unseen'));
+		const missing = await exportBoardAsPng(board, paperColor || board.canvasBgColor || (/, 0\)$/.test(behind) ? '#ffffff' : behind), progress('wb.picture_making'));
+		if (missing === null) return tellAnywhere(words('wb.picture_left'));
+		backupNotice = lacks(early, missing, () => words('wb.picture_lacks', { count: missing }), 'wb.picture_lacks_text');
+	}, 'wb.picture_failed');
+
+	const saveBackup = () => withFile(async (words) => {
+		const early = !syncReady, { missing, large } = await exportBoardAsBackup(boardStore.getDocument(), progress('wb.backup_making'));
+		backupNotice = lacks(early, missing, () => words('wb.backup_lacks', { count: missing }), large ? 'wb.backup_lacks_large' : 'wb.backup_lacks_text');
+	}, 'wb.backup_failed');
+
+	function handleBackupChange(event: Event): void {
+		const input = event.currentTarget as HTMLInputElement, [file] = input.files ?? [];
+		input.value = '';
+		// Another board can be open by the time the file is read.
+		const into = boardId;
+		if (file) void withFile(async (words) => {
+			if (file.size > BACKUP_BYTES) return showTransientError($_('wb.backup_large'));
+			const backup = readBackup(await file.text());
+			if (into !== boardId) return tellAnywhere(words('wb.backup_left'));
+			if (!backup) return showTransientError($_('wb.no_backup'));
+			const loaded = await loadBackup(backup, into, { may: () => into === boardId && syncReady && !readOnly, room: () => roomOn(into), progress: progress('wb.backup_loading') });
+			if (loaded === 'full') return showTransientError($_('wb.backup_full'));
+			if (!loaded) return tellAnywhere(words('wb.backup_left'));
+			const { added, missing, kept, held, crowded, unread } = loaded, lost = missing + crowded + unread;
+			const more = [
+				kept && $_('wb.backup_kept', { values: { count: kept } }),
+				held && $_('wb.backup_held'),
+				crowded && $_('wb.backup_crowded', { values: { count: crowded, most: MAX_WHITEBOARD_LAYERS } }),
+				missing && $_('wb.backup_missing', { values: { count: missing } }),
+				unread && $_('wb.backup_unread', { values: { count: unread } })
+			].filter(Boolean).join(' ');
+			backupNotice = { loaded: true, tone: lost ? 'warn' : 'info', title: added ? $_('wb.backup_loaded', { values: { count: added } }) : $_(more ? 'wb.backup_none' : 'wb.backup_nothing'), text: more || (added ? $_('wb.backup_loaded_text') : undefined) };
+		}, 'wb.backup_not_loaded');
+	}
+
+	// On a slow line a board takes minutes to arrive. Until then a file of it would be empty, and look like a backup.
+	$: nothingYet = !syncReady && $elements.length === 0 && !$isDirty;
+	$: fileItems = [
+		{ id: 'picture', label: $_('wb.save_picture'), icon: 'image', disabled: nothingYet, onSelect: () => savePicture() },
+		{ id: 'part', label: $_('wb.save_selection'), icon: 'pointer', disabled: $selection.size === 0, onSelect: () => savePicture(true) },
+		{ id: 'backup', label: $_('wb.save_backup'), icon: 'box', disabled: nothingYet, onSelect: saveBackup },
+		{ id: 'line', label: '', type: 'separator' },
+		{ id: 'load', label: $_('wb.load_backup'), icon: 'upload', disabled: readOnly || !syncReady, onSelect: () => backupInput.click() }
+	] as MenuEntry[];
 
 	function triggerImportPicker(): void {
 		importInput?.click();
@@ -299,12 +381,12 @@
 
 	function queueImportedFiles(fileList: FileList | File[]): void {
 		if (!channelId) {
-			errorMessage = 'Open the whiteboard from a channel before importing images.';
+			errorMessage = $_('wb.no_channel');
 			return;
 		}
 		const imageFiles = Array.from(fileList).filter((file) => file.type.startsWith('image/'));
 		if (imageFiles.length === 0) {
-			errorMessage = 'Choose one or more image files to place on the whiteboard.';
+			errorMessage = $_('wb.only_pictures');
 			return;
 		}
 		errorMessage = '';
@@ -358,6 +440,7 @@
 	onDestroy(() => {
 		mounted = false;
 		destroySyncSession();
+		lookOnly.set(false);
 		if (cursorCleanupTimer) {
 			clearInterval(cursorCleanupTimer);
 			cursorCleanupTimer = null;
@@ -394,6 +477,7 @@
 		multiple
 		onchange={handleImportChange}
 	/>
+	<input bind:this={backupInput} hidden type="file" accept=".json,application/json" data-wb-action="backup-file" onchange={handleBackupChange} />
 	<div class="wb-bar">
 		<div class="wb-bar__who">
 			{#if fullscreen}<strong>{channelLabel}</strong>{/if}
@@ -411,15 +495,13 @@
 		</div>
 		<div class="wb-bar__actions">
 			{#if channelId && !desktopRequired}
-				{#if selectedStrokeCount > 0 && !readOnly}
-					<button type="button" class="w-btn w-btn--sm" title={$_('wb.recognize_math_tip')} onclick={handleRecognizeMath}>{$_('wb.recognize_math')}</button>
-				{/if}
+				<!-- The panel is beside the board, and a full screen shows nothing but the board. -->
+				{#if !fullscreen}<button type="button" class="w-ibtn" data-wb-action="layers" onclick={() => layoutStore.openRightPanel('whiteboard-layers')} aria-label={$_('wb.layers_label')} title={$_('wb.layers_label')}><Icon name="layers" size={18} /></button>{/if}
 				<button type="button" class="w-ibtn" data-wb-action="add-images" disabled={readOnly} onclick={triggerImportPicker} aria-label={$_('wb.add_images')} title={$_('wb.add_images')}><Icon name="image" size={18} /></button>
-				<button type="button" class="w-btn w-btn--quiet" disabled={exportBusy} onclick={handleExportPng} title={$_('wb.export_png')}><Icon name="download" size={16} /><span>PNG</span></button>
-				<button type="button" class="w-btn w-btn--quiet" disabled={exportBusy} onclick={handleExportJson} title={$_('wb.download_backup_title')} aria-label={$_('wb.download_backup')}><Icon name="box" size={16} /><span>{$_('wb.export_backup')}</span></button>
+				<Menu items={fileItems} label={$_('wb.save_as')} class="w-btn w-btn--quiet" align="end" disabled={exportBusy} data-wb-action="files"><Icon name="download" size={16} /><span>{$_('wb.save_as')}</span></Menu>
 			{/if}
 			<details class="wb-paper">
-				<summary class="w-btn w-btn--quiet"><Icon name="note" size={16} /><span>{$_('wb.paper')}</span></summary>
+				<summary class="w-btn w-btn--quiet" aria-label={$_('wb.paper')} title={$_('wb.paper')}><Icon name="note" size={16} /><span>{$_('wb.paper')}</span></summary>
 				<div class="wb-paper__sheet">
 					<div class="w-kicker">{$_('wb.paper_hint')}</div>
 					<div class="wb-paper__row"><span>{$_('wb.background')}</span><Select ariaLabel={$_('wb.paper_background')} options={paperColors} placeholder={paperColor} align="end" bind:value={paperColor} /></div>
@@ -429,6 +511,10 @@
 						<label class="wb-paper__slider"><span>{$_('wb.guide_spacing', { values: { px: paperSpacing } })}</span><input class="w-range" aria-label={$_('wb.guide_spacing_aria')} type="range" min="8" max="120" step="4" style="--w-range-fill: {((paperSpacing - 8) / 112) * 100}%" bind:value={paperSpacing} /></label>
 						<label class="wb-paper__slider"><span>{$_('wb.guide_opacity', { values: { pct: Math.round(paperGuideOpacity * 100) } })}</span><input class="w-range" aria-label={$_('wb.guide_opacity_aria')} type="range" min="0" max="1" step="0.05" style="--w-range-fill: {paperGuideOpacity * 100}%" bind:value={paperGuideOpacity} /></label>
 						<label class="wb-paper__row"><span>{$_('wb.guide_color')}</span><input aria-label={$_('wb.guide_color')} type="color" bind:value={paperGuideColor} /></label>
+					{/if}
+					{#if !readOnly}
+						<div class="wb-paper__row" title={$_('wb.snap_tip')}><label for="wb-snap">{$_('wb.snap')}</label><Switch id="wb-snap" label={$_('wb.snap')} checked={$snapping} onchange={setSnapping} /></div>
+						{#if $penSeen || $fingersDraw}<div class="wb-paper__row"><label for="wb-fingers">{$_('wb.fingers_draw')}</label><Switch id="wb-fingers" label={$_('wb.fingers_draw')} checked={$fingersDraw} onchange={setFingersDraw} /></div>{/if}
 					{/if}
 					{#if !readOnly && channelId && !desktopRequired}
 						<div class="w-kicker">{$_('wb.canvas_bg_everyone')}</div>
@@ -457,12 +543,17 @@
 			</div>
 		{:else}
 			<div class="whiteboard-stage" class:has-flow={flowOnBoard}>
+				{#snippet aboutFile({ busy, loaded: _loaded, ...notice }: NonNullable<typeof backupNotice>)}
+					<div class="wb-notice wb-notice--drawing"><Notice {...notice} ondismiss={busy ? undefined : () => (backupNotice = null)} dismissLabel={$_('common.dismiss')} /></div>
+				{/snippet}
 				{#if errorMessage}
 					<div class="wb-notice"><Notice title={errorMessage} ondismiss={dismissError} dismissLabel={$_('wb.dismiss_error')} /></div>
+				{:else if backupNotice && !backupNotice.loaded}
+					{@render aboutFile(backupNotice)}
 				{:else if $boardRefused}
-					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.not_saved')} text={$_('wb.not_saved_text', { values: { why: why($boardRefused) } })} onretry={FOR_GOOD.includes($boardRefused) ? handleExportJson : () => tryBoardAgain(boardId)} retryLabel={FOR_GOOD.includes($boardRefused) ? $_('wb.save_copy') : $_('common.retry')} /></div>
+					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.not_saved')} text={$_('wb.not_saved_text', { values: { why: why($boardRefused) } })} onretry={FOR_GOOD.includes($boardRefused) ? saveBackup : () => tryBoardAgain(boardId)} retryLabel={FOR_GOOD.includes($boardRefused) ? $_('wb.save_copy') : $_('common.retry')} /></div>
 				{:else if $boardFill > 1 && $isDirty}
-					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.full')} text={$_('wb.full_text')} onretry={handleExportJson} retryLabel={$_('wb.save_copy')} /></div>
+					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.full')} text={$_('wb.full_text')} onretry={saveBackup} retryLabel={$_('wb.save_copy')} /></div>
 				{:else if $boardSyncError && $boardSyncError !== 'READ_ONLY'}
 					{#if $boardSyncReady}
 						<div class="wb-notice"><Notice title={why($boardSyncError)} ondismiss={() => boardSyncError.set(null)} dismissLabel={$_('common.dismiss')} /></div>
@@ -475,6 +566,9 @@
 					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.away')} text={$_('wb.away_text')} /></div>
 				{:else if $paintHeld.includes(boardId) && typeof $currentUser?.dbUserId === 'number'}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.paint_held')} text={$_('wb.paint_held_text')} onretry={() => void commitUnsentLayers(boardId)} retryLabel={$_('common.retry')} /></div>
+				{:else if backupNotice}
+					<!-- What was loaded never hides that something is not saved. -->
+					{@render aboutFile(backupNotice)}
 				{:else if keptBoth > 0}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="info" title={$_('wb.kept_both')} text={$_('wb.kept_both_text', { values: { count: keptBoth } })} ondismiss={() => (keptBoth = 0)} dismissLabel={$_('common.dismiss')} /></div>
 				{:else if almostFull > fillSeen}
@@ -491,7 +585,12 @@
 					{readOnly}
 					flow={$player}
 				/>
+				<WhiteboardZoomBar />
 				<WhiteboardToolbar {boardId} {readOnly} />
+				<!-- Over the board: in the bar it would push the board away under the finger that selects. -->
+				{#if selectedStrokeCount > 0 && !readOnly}
+					<button type="button" class="w-btn wb-recognize" data-wb-action="recognize" title={$_('wb.recognize_math_tip')} onclick={handleRecognizeMath}>{$_('wb.recognize_math')}</button>
+				{/if}
 				{#if flowOnBoard}<WhiteboardFlowBar {player} {readOnly} ready={flowReady} alone={!($boardSyncReady && $boardFlowRuns)} />{/if}
 			</div>
 		{/if}
@@ -662,16 +761,30 @@
 		justify-items: center;
 		pointer-events: none;
 	}
-	/* Said while somebody draws: it leaves the tool's options free. */
+	/* Said while somebody draws: it leaves the tool's options and the zoom free. */
 	.wb-notice--drawing {
-		inset-block: auto 12px;
+		inset-block: auto 64px;
 	}
 	.has-flow .wb-notice--drawing {
-		inset-block-end: 68px;
+		inset-block-end: 120px;
 	}
 	.wb-notice > :global(*) {
 		background-color: var(--w-bg);
 		pointer-events: auto;
+	}
+	.wb-recognize {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-end: 12px;
+		z-index: 20;
+	}
+	/* The board under it has a colour of its own, also when the pointer is on it. */
+	.whiteboard-stage .wb-recognize {
+		background-color: var(--w-bg);
+	}
+	/* Under what is said there. */
+	.wb-notice ~ .wb-recognize {
+		inset-block-start: 132px;
 	}
 	.wb-state {
 		padding: 32px 20px;
@@ -688,6 +801,21 @@
 		}
 	}
 	@container wb (max-width: 560px) {
+		.wb-bar__who {
+			flex: 1 1 0;
+		}
+		/* Under the whole bar: under its button it would reach over the edge. */
+		.wb-paper {
+			position: static;
+		}
+		.wb-paper__sheet {
+			inset-inline-end: 12px;
+		}
+		.wb-bar__actions {
+			flex: 0 1 auto;
+			flex-wrap: wrap;
+			justify-content: flex-end;
+		}
 		.wb-notice {
 			inset-inline: 12px;
 		}
@@ -696,6 +824,16 @@
 		}
 		.has-flow .wb-notice {
 			inset-block: 70px auto;
+		}
+		.wb-recognize {
+			inset-inline: 12px auto;
+			min-height: 44px;
+		}
+		.has-flow .wb-recognize {
+			inset-block-start: 70px;
+		}
+		.has-flow .wb-notice ~ .wb-recognize {
+			inset-block-start: 190px;
 		}
 	}
 </style>

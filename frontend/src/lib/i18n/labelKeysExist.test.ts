@@ -17,7 +17,7 @@ const LOCALES: Record<string, unknown> = { en, es, th };
 const NOT_LABELS = new Set([
 	'addon.translator_assist.settings', 'planner.activeView', // settings kept on the device
 	'user.badges', 'user.highestRole', // fields
-	'following.ts', 'notebook.json' // files
+	'following.ts', 'notebook.json', 'settings.xml' // files
 ]);
 /** Beginnings that the code puts the rest of the name behind. */
 const BEGINNINGS = new Set(['mod.status_']);

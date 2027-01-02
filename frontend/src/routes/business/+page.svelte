@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { brandName } from '$lib/branding';
+	import { homePath } from '$lib/place';
 	import { openPlannerSurface } from '$lib/plannerWorkspace';
 
 	onMount(() => {
@@ -12,7 +13,7 @@
 			sessionStorage.setItem('plannerDeepLinkView', view);
 		}
 		openPlannerSurface();
-		window.location.replace('/');
+		window.location.replace(homePath());
 	});
 </script>
 

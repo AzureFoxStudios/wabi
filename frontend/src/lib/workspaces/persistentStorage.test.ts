@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { requestPersistence, savedPrivatelyMessage } from './persistentStorage';
+import en from '../i18n/locales/en.json';
+import { requestPersistence } from './persistentStorage';
 
 test('already persistent storage is kept without asking again', async () => {
 	let asked = false;
@@ -9,7 +10,7 @@ test('already persistent storage is kept without asking again', async () => {
 
 test('asks once when not yet persistent, and reports the answer honestly', async () => {
 	expect(await requestPersistence({ persisted: async () => false, persist: async () => true })).toBe('kept');
-	expect(await requestPersistence({ persisted: async () => false, persist: async () => false })).toBe('not-guaranteed');
+	expect(await requestPersistence({ persisted: async () => false, persist: async () => false })).toBe('not_guaranteed');
 	expect(await requestPersistence({ persist: async () => true })).toBe('kept');
 });
 
@@ -20,8 +21,9 @@ test('a browser without the API, or one that throws, is unknown, never an error'
 });
 
 test('the message never claims more than was learned', () => {
-	expect(savedPrivatelyMessage('kept')).toContain('agreed to keep it');
-	expect(savedPrivatelyMessage('not-guaranteed')).toContain('may clear it');
-	expect(savedPrivatelyMessage('unknown')).not.toContain('agreed');
-	for (const result of ['kept', 'not-guaranteed', 'unknown'] as const) expect(savedPrivatelyMessage(result).startsWith('Saved in this browser on this device only.')).toBe(true);
+	const said = en.office.state;
+	expect(said.kept).toContain('agreed to keep it');
+	expect(said.not_guaranteed).toContain('may clear it');
+	expect(said.unknown).not.toContain('agreed');
+	for (const result of ['kept', 'not_guaranteed', 'unknown'] as const) expect(said[result].startsWith('Saved in this browser on this device only.')).toBe(true);
 });

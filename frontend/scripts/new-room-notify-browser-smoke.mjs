@@ -41,8 +41,13 @@ try {
 	await page.keyboard.press('Enter');
 	await waitForAppShell(page);
 	const form = page.locator('.new-channel-form'), notify = form.locator('.create-notify input');
+	let starting = true, tries = 0;
 	const make = async (name, kind, before = async () => {}) => {
-		await page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'wiki' } })));
+		const ask = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'wiki' } })));
+		await ask();
+		// Right after the start of a slow computer the rooms may not listen yet. Later once has to be enough.
+		for (; starting && !(await form.waitFor({ timeout: 3000 }).then(() => true, () => false)) && tries < 10; tries += 1) await ask();
+		starting = false;
 		await form.waitFor();
 		await form.locator(`input[value="${kind}"]`).check();
 		await form.locator('#create-channel-name').fill(name);

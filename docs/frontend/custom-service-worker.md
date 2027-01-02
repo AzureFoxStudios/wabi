@@ -6,7 +6,7 @@
 
 | Asked for | Answer |
 |---|---|
-| `/` and `/personal` | The copy on the device. Two seconds later it asks the server whether there is a newer page |
+| `/`, `/personal`, and the community's own address (`WABI_COMMUNITY_PATH`), which the copy itself names | The copy on the device. Two seconds later it asks the server whether there is a newer page |
 | Any other page | The server first, the copy when there is no signal. Some pages need the headers the server sends with them (`/connect-ai`) |
 | `/_app/immutable/*` | The copy, else the server; what somebody used is kept |
 | `/uploads/*` | Always asks the server; the bytes come from the copy when the server says they are the same |

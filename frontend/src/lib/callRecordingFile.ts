@@ -12,6 +12,8 @@ const PIECE_MS = 1000;
 
 /** The device takes no more, and memory is no place for an hour of pictures. */
 export class NoRoom extends Error {}
+/** The recorder ran and gave nothing. An empty file is no recording. */
+export class NothingRecorded extends Error {}
 
 export interface RecordingFileOptions {
 	id: string;
@@ -150,6 +152,10 @@ export class RecordingFile {
 		await this.stopped;
 		this.dispose();
 		await this.pieces;
+		if (!this.taken) {
+			await this.drop();
+			throw new NothingRecorded('The recorder gave nothing.');
+		}
 		const keep = this.keeper!, { spot, recordedMs } = this;
 		const whole = await this.desktop?.end(true, spot && { at: spot.at, bytes: spot.bytes(recordedMs) }) ?? false;
 		const path = whole ? this.desktop!.path : null;
@@ -163,6 +169,10 @@ export class RecordingFile {
 		await this.stopped;
 		this.dispose();
 		await this.pieces;
+		await this.drop();
+	}
+
+	private async drop(): Promise<void> {
 		await Promise.all([this.keeper!.drop(), this.desktop?.end(false)]);
 	}
 

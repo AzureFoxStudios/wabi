@@ -98,7 +98,8 @@ Tried on 30 December 2026, all on Linux, with made-up cameras and microphones:
 
 ## What it can't do
 
-- The opt-in native voice engine of the Linux app has no way out for the recorder; Record says so.
+- The Linux app can't record; Record says so beforehand. Measured on Mint 22 (WebKitGTK 2.52.6, GStreamer 1.24.2): its recorder refuses every kind of file, and with the codec package it writes an empty one. A newer GStreamer was not tried. A browser on the same computer can record.
+- The opt-in native voice engine of the Linux app has no way out for the recorder either. Should the app's own recorder work one day, Record says that instead.
 - A phone that locks its screen stops the page, and with it the recording. What was recorded is kept.
 - Guests can't record.
 

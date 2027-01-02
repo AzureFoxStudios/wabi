@@ -17,7 +17,7 @@ use crate::{
 
 const MAX_CHANNELS: usize = 24;
 const MAX_DELTA: usize = 6;
-const HISTORY_WINDOW: u64 = 100;
+const HISTORY_WINDOW: usize = 100;
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -74,6 +74,15 @@ fn channel_type(kind: ChannelKind) -> &'static str {
         ChannelKind::Planning => "planning",
         ChannelKind::Reception => "reception",
     }
+}
+
+/// A preview shows words, and says of an encrypted message only that it is one.
+fn only_text(mut message: Message) -> Message {
+    if crate::api::e2ee::is_ciphertext(&message.content) {
+        message.content = crate::api::e2ee::MESSAGE_PREFIX.into();
+    }
+    message.files = Vec::new();
+    message
 }
 
 fn select_delta(
@@ -143,7 +152,7 @@ async fn poll(
         };
         let mut history = state
             .wdb
-            .list_messages_typed(&requested.channel_id, HISTORY_WINDOW)
+            .latest_messages(&requested.channel_id, HISTORY_WINDOW, only_text)
             .await?;
         let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
         history.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
@@ -165,7 +174,7 @@ async fn poll(
                 .map(|user| user.username.clone())
                 .unwrap_or_else(|| "Member".into());
             let message_type = crate::message_content::message_type(&message).to_string();
-            let text = if message.is_spoiler {
+            let text = if message.is_spoiler || channel.force_spoiler {
                 "Spoiler message".to_string()
             } else if crate::api::e2ee::is_ciphertext(&message.content) {
                 "Encrypted message".to_string()

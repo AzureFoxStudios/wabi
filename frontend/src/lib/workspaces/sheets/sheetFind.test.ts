@@ -51,3 +51,9 @@ test('what is typed is literal: regex characters and $ patterns mean nothing', (
 	expect(replaceInput('1+1=2', opts('+'), '-')).toBe('1-1=2');
 	expect(findCells([{ r: 0, c: 0, input: 'a*b' }], opts('*'))).toEqual([{ r: 0, c: 0 }]);
 });
+test('a cell is found by what it shows too, and only what was typed gets replaced', () => {
+	const shown: FindCell[] = [{ r: 0, c: 0, input: '30/12/2026', shown: '30 Dec 2026' }, { r: 1, c: 0, input: '=A1*2', shown: '$640.00' }];
+	expect(findCells(shown, opts('Dec'))).toEqual([{ r: 0, c: 0 }]);
+	expect(findCells(shown, opts('$640'))).toEqual([{ r: 1, c: 0 }]);
+	expect(replaceInput(shown[1].input, opts('$640'), '7')).toBeNull();
+});

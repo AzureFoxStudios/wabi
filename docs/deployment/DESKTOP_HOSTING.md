@@ -1,7 +1,7 @@
 # Desktop hosting implementation and validation
 
-Status: written for a working tree of 2026-09-19; the code is in `main` now. Not a
-published installer. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
+Status: written for a working tree of 2026-09-19; the code is in `main` and in the
+[test builds](https://github.com/AzureFoxStudios/wabi/releases/tag/dev). The pre-release v0.8.0 of 15 November 2026 has an early version of it. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
 was inspected as reference; selected implementation was integrated and revised
 against this checkout. The user-facing flow is in [Self-host guide](SELF-HOST-GUIDE.md).
 
@@ -299,8 +299,10 @@ Native smoke uses `WEBKIT_DISABLE_DMABUF_RENDERER=1` and re-shows the hidden
 window through IPC. Default GPU/Wayland behavior and actual tray interaction
 are therefore still unverified. Tauri does not emit Linux tray click events;
 the existing tray menu's Settings item shows the window, and desktops without
-a tray need separate acceptance. Production AppImage media-framework bundling
-also remains a release decision/test, not a passed calling or playback claim.
+a tray need separate acceptance. The AppImage packs the media parts its web
+engine needs, and CI listens to and looks at the finished file (see
+[Build native clients](BUILD-NATIVE.md#media-parts-of-the-appimage)). A call
+between two people on real devices is still to be tried with it.
 See the official [Linux packaging](https://v2.tauri.app/distribute/debian/),
 [AppImage](https://v2.tauri.app/distribute/appimage/) and
 [tray behavior](https://v2.tauri.app/learn/system-tray/) documentation.

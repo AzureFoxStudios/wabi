@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Call } from './calling';
-import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, mergeScreenShareEntries } from './callRenderModel';
+import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, buildWabidbAwareParticipants, mergeScreenShareEntries, straightWay } from './callRenderModel';
 
 function streamOf(label: string): MediaStream {
 	return { __label: label, getTracks: () => [] } as unknown as MediaStream;
@@ -22,6 +22,38 @@ describe('who has a tile in a call', () => {
 		const marked = (...speaking: string[]) => buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(speaking));
 		expect(marked('user-3')).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
 		expect(marked('user-2')).toEqual({ local: 0, 'user-2': 1, 'user-3': 0 });
+	});
+});
+
+describe('the camera of somebody who has two ways to this device', () => {
+	const over = (server: boolean, direct: { camera: boolean; shows: boolean; isDown?: boolean }) => {
+		const stream = { getVideoTracks: () => (direct.camera ? [{}] : []) } as unknown as MediaStream, relayed = streamOf('over the server');
+		const call = { userId: 'user-2', username: 'Bob', stream, isDown: direct.isDown, isVideoEnabled: direct.shows, isAudioEnabled: true, isSpeaking: false };
+		const [bob] = buildWabidbAwareParticipants(buildParticipants([call], false, null, true),
+			new Map(server ? [['user-2:camera', relayed]] : [['user-3:camera', relayed]]), null, null, {});
+		return [bob.hasVideo, bob.stream === relayed ? 'over the server' : 'direct'];
+	};
+
+	test('the direct one is taken while it shows something, otherwise the one over the server', () => {
+		expect(over(true, { camera: true, shows: true })).toEqual([true, 'direct']);
+		expect(over(true, { camera: true, shows: false })).toEqual([true, 'over the server']); // switched off there, but not here
+		expect(over(true, { camera: false, shows: false })).toEqual([true, 'over the server']);
+		expect(over(false, { camera: true, shows: false })).toEqual([false, 'direct']);
+	});
+
+	test('between two homes the direct way often never comes about, or it breaks: then the one over the server counts', () => {
+		expect(over(true, { camera: true, shows: true, isDown: true })).toEqual([true, 'over the server']);
+		expect(over(true, { camera: true, shows: true, isDown: false })).toEqual([true, 'direct']);
+		expect(over(false, { camera: true, shows: true, isDown: true })).toEqual([true, 'direct']); // there is no other
+	});
+
+	test('a tile knows whether its picture comes straight, as the weak way through the server does not count then', () => {
+		const camera = streamOf('from their computer'), relayed = streamOf('over the server'), server = new Map([['user-2:camera', relayed]]);
+		const bob = (stream: MediaStream, extra: object = {}) => ({ id: 'user-2', label: 'Bob', isLocal: false, hasVideo: true, stream, ...extra });
+		const straight = (person: object) => buildRenderTiles([person as never], []).map((tile) => straightWay(tile, server))[0];
+		expect(straight(bob(camera))).toBe('open');
+		expect(straight(bob(camera, { isDown: true }))).toBe('down'); // it waits for a picture, whichever way that comes
+		expect([bob(relayed), bob(relayed, { isDown: true }), bob(camera, { isLocal: true }), bob(camera, { hasVideo: false })].map(straight)).toEqual([null, null, null, null]);
 	});
 });
 

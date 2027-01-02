@@ -102,6 +102,46 @@ async fn a_card_waits_for_others_and_an_ai_does_not_start_it_too_early() {
 }
 
 #[tokio::test]
+async fn a_page_that_has_the_cards_already_gets_only_those_that_changed() {
+    async fn list(w: &World, who: &str, since: Option<i64>) -> Value {
+        let query = since.map(|since| format!("?changedSince={since}")).unwrap_or_default();
+        let (status, all) = w.call(Method::GET, &format!("/projects/{}/tasks{query}", w.project), who, Value::Null).await;
+        assert_eq!(status, 200, "{all}");
+        all
+    }
+    let newest = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["updatedAtMicros"].as_i64().unwrap()).max().unwrap();
+    let ids = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["taskId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let w = world().await;
+    let hana = w.person(w.hana);
+    let dig = card(&w, &hana, "Dig", json!({})).await;
+    let plant = card(&w, &hana, "Plant", json!({"waitsOnTaskIds": [dig], "humanEstimateMinutes": 30})).await;
+    let first = list(&w, &hana, None).await;
+    assert!(first.get("onlyChanged").is_none(), "without the question everybody gets all of them, as ever");
+
+    let nothing = list(&w, &hana, Some(newest(&first))).await;
+    let times = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["updatedAtMicros"].as_i64().unwrap() % 1_000_000_000).sum::<i64>();
+    assert_eq!(nothing, json!({"onlyChanged": true, "tasks": [], "revisions": 2, "times": times(&first)}));
+
+    assert_eq!(change(&w, &hana, &dig, json!({"status": "done"})).await.0, 200);
+    let weed = card(&w, &hana, "Weed", json!({})).await;
+    let since = list(&w, &hana, Some(newest(&first))).await;
+    assert_eq!((ids(&since), &since["revisions"]), (vec![dig.clone(), weed], &json!(4)));
+    // The same card, to the letter, as in the whole list.
+    let whole = list(&w, &hana, None).await;
+    assert_eq!(since["tasks"][0], whole["tasks"][0]);
+    assert_eq!(since["times"], times(&whole));
+
+    // An AI gets no estimate this way either, and a stranger nothing at all.
+    let bot = w.bot("ai", &[&w.project]).await;
+    let all = list(&w, &bot.key, Some(0)).await;
+    assert_eq!((ids(&all).len(), ids(&all).contains(&plant)), (3, true));
+    assert!(!all.to_string().contains("humanEstimateMinutes"), "{all}");
+    let outside = w.bot("elsewhere", &[]).await;
+    let (status, _) = w.call(Method::GET, &format!("/projects/{}/tasks?changedSince=0", w.project), &outside.key, Value::Null).await;
+    assert_ne!(status, 200);
+}
+
+#[tokio::test]
 async fn an_ai_suggests_and_only_a_person_agrees() {
     let w = world().await;
     let bot = w.bot("ai", &[&w.project]).await;
@@ -281,6 +321,43 @@ async fn an_ai_brings_work_and_advises_and_only_a_person_approves() {
     let w = w.restart().await;
     let (_, all) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &w.person(w.hana), Value::Null).await;
     assert_eq!(all["reviews"], json!([gone]));
+}
+
+/// Work that went in waits for nobody any more, and says with what it went in. What a person
+/// wants changed stops that.
+#[tokio::test]
+async fn a_review_ends_with_what_the_work_went_in_with() {
+    let w = world().await;
+    let (maker, helper) = (w.bot("maker", &[&w.project]).await, w.bot("helper", &[&w.project]).await);
+    let hana = w.person(w.hana);
+    let end = |who: &str, row: &Value, with: &str| {
+        let (path, who) = (format!("/projects/{}/reviews/{}/withdraw", w.project, row["reviewId"].as_str().unwrap()), who.to_owned());
+        let (body, w) = (json!({"expectedRevision": row["revision"], "wentInWith": with}), &w);
+        async move { w.call(Method::POST, &path, &who, body).await }
+    };
+    let (_, row) = ask_review(&w, &maker.key, json!({})).await;
+    assert_eq!(row.get("wentInWith"), None);
+    assert_eq!(end(&helper.key, &row, "commit 1a2b3c4").await.0, 403, "not its work");
+    assert_eq!(end(&maker.key, &row, " ").await.0, 400);
+    assert_eq!(end(&maker.key, &row, &"x".repeat(201)).await.0, 400);
+
+    let (_, asked) = say(&w, &hana, &row, "request_changes", "It needs a door").await;
+    let (status, no) = end(&maker.key, &asked, "commit 1a2b3c4").await;
+    assert_eq!(status, 403, "a person stopped it: {no}");
+    assert_eq!(withdraw(&w, &maker.key, &asked).await.0, 403, "nor does it get rid of what the person said by taking the work back");
+    let (_, second) = again(&w, &maker.key, &asked).await;
+    let (status, went) = end(&maker.key, &second, "commit 1a2b3c4").await;
+    assert_eq!((status, &went["state"], &went["wentInWith"]), (200, &json!("withdrawn"), &json!("commit 1a2b3c4")), "{went}");
+    let all = briefing(&w, &hana, 0).await;
+    assert_eq!((&all["reviews"]["total"], &all["reviewed"]["items"][0]["wentInWith"]), (&json!(0), &went["wentInWith"]), "Catch up says it too");
+    assert_eq!(end(&maker.key, &went, "commit 5d6e7f8").await.0, 409, "it is over");
+    assert_eq!(say(&w, &hana, &went, "approve", "").await.0, 409);
+
+    let w = w.restart().await;
+    let (_, all) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &hana, Value::Null).await;
+    assert_eq!(all["reviews"], json!([went]));
+    let (_, third) = again(&w, &maker.key, &went).await;
+    assert_eq!((&third["state"], third.get("wentInWith")), (&json!("open"), None), "a new round has not gone in");
 }
 
 #[tokio::test]
@@ -596,6 +673,14 @@ async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_o
     let cards = w.state.wdb.list_project_tasks(&w.project).unwrap();
     assert_eq!((cards.len(), cards[0].title.as_str(), cards[0].created_by_user_id), (1, "Check: The tap", w.milo));
     assert!(cards[0].description.contains("**Where?**\nKitchen"));
+    // The same number with other words is said, not swallowed. Once the card moved on, a repeat is just a repeat.
+    let mut other = sent.clone();
+    other["answers"] = json!(["The tap", "Kitchen, left of the window"]);
+    let (status, said) = w.call(Method::POST, &path, &milo, other.clone()).await;
+    assert_eq!((status, said["error"].as_str().unwrap().contains("sent before")), (409, true), "{said}");
+    assert_eq!(change(&w, &hana, &cards[0].task_id, json!({"status": "in_progress"})).await.0, 200);
+    assert_eq!(w.call(Method::POST, &path, &milo, sent.clone()).await.0, 200);
+    assert_eq!(w.state.wdb.list_project_tasks(&w.project).unwrap().len(), 1);
     let (_, off) = switch(&w, &hana, &form, "off").await;
     assert_eq!(w.call(Method::POST, &path, &milo, fill(json!(["Tap", ""]))).await.0, 409);
     assert_eq!(switch(&w, &hana, &off, "deleted").await.0, 200);
@@ -612,6 +697,28 @@ async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_o
     let mut cards = made(&w).await;
     cards.sort();
     assert_eq!(cards, ["Check: Fit the tap", "Check: The tap", "Check: Which tap?"]);
+}
+
+#[tokio::test]
+async fn long_answers_go_on_in_the_notes_and_too_long_ones_are_refused() {
+    let w = world().await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let questions: Vec<_> = (1..=17).map(|n| json!({"label": format!("Part {n}")})).collect();
+    let (_, form) = new_rule(&w, &hana, rule_for(json!({"kind": "form", "questions": questions}))).await;
+    let path = format!("/projects/{}/automations/{}/form", w.project, form["ruleId"].as_str().unwrap());
+    let fill = |answers: Vec<String>| json!({"operationId": uuid::Uuid::new_v4(), "expectedRevision": form["revision"], "answers": answers});
+    let long = |n: usize| if n < 14 { format!("{n}:{}", "ö".repeat(1990)) } else { String::new() };
+    let (status, said) = w.call(Method::POST, &path, &milo, fill((0..17).map(long).collect())).await;
+    assert_eq!(status, 200, "{said}");
+    let card = &w.state.wdb.list_project_tasks(&w.project).unwrap()[0];
+    assert!(card.notes.starts_with("**Part "), "{}", &card.notes[..40]);
+    assert!(card.description.chars().count() <= 16_000 && card.notes.chars().count() <= 16_000);
+    for n in 0..14 {
+        let whole = format!("**Part {}**\n{}", n + 1, long(n));
+        assert!(card.description.contains(&whole) || card.notes.contains(&whole), "part {n} is cut");
+    }
+    let (status, said) = w.call(Method::POST, &path, &milo, fill(vec!["x".repeat(2000); 17])).await;
+    assert_eq!((status, said["error"].as_str().unwrap().contains("too long for one card")), (400, true), "{said}");
 }
 
 #[tokio::test]

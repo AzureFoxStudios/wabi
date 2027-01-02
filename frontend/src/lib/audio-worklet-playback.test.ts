@@ -27,7 +27,9 @@ function processor() {
 			return Array.from(output);
 		},
 		/** `render` for a long call where nobody looks at the samples: it copies nothing. */
-		play: (output: Float32Array) => { instance.process([], [[output]]); }
+		play: (output: Float32Array) => { instance.process([], [[output]]); },
+		/** Whether the browser goes on asking it for sound. */
+		runsOn: (): boolean => instance.process([], [[new Float32Array(QUANTUM)]])
 	};
 }
 
@@ -229,6 +231,16 @@ describe('actual relay playback processor', () => {
 		const { cutSamples, buffered } = p.messages.at(-1);
 		if (cut) expect(cutSamples).toBeGreaterThan(cut); else expect(cutSamples).toBe(0);
 		expect(buffered).toBeLessThanOrEqual(ms(480 + 360 + 120)); // it caught up in the pauses
+	});
+
+	test('it runs on in silence, and ends only when it is told that nothing more comes', () => {
+		const p = processor();
+		expect(p.runsOn()).toBe(true);
+		p.push(new Float32Array(PAGE).fill(1));
+		p.tell({ type: 'reset' });
+		expect(p.runsOn()).toBe(true);
+		p.tell({ type: 'end' });
+		expect(p.runsOn()).toBe(false);
 	});
 
 	test('after a stall it skips ahead to the reserve and keeps the latest audio', () => {

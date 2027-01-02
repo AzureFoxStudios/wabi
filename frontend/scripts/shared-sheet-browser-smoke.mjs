@@ -5,6 +5,7 @@
 // An older server gets none of the newer things in a shared sheet, and the person is told why.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { cell, choose, create, open, shows, type } from './office-files.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 // Four pages of one machine ask the server every 1.2 seconds, and the limit counts by address.
@@ -17,24 +18,6 @@ const OLDER = {
 };
 const SHEET = 'sheets', DOCUMENT = 'documents', SLIDES = 'present';
 
-/** Opens a file the way its link does. */
-async function open(page, tool, { id, title }) {
-	await page.evaluate(async ([tool, id]) => { (await import('/src/lib/workspaces/bridge.ts')).openWorkspace(tool, { id }); }, [tool, id]);
-	const editor = page.locator(`[data-workspace-tool="${tool}"] .wabi-workspace`), on = page.getByRole('button', { name: /^Turn on (Sheets|Present)$/ });
-	await editor.or(on).first().waitFor({ timeout: 60_000 });
-	if (await on.isVisible()) await on.click();
-	await editor.waitFor();
-	await page.waitForFunction((title) => document.querySelector('.oeh-title')?.value === title, title);
-}
-/** A new private file of this person, made by the app's own code. */
-const create = (page, tool, title) => page.evaluate(async ([tool, title]) => {
-	const [{ captureScope }, { createArtifact }] = await Promise.all([import('/src/lib/workspaces/bridge.ts'), import('/src/lib/workspaces/session.ts')]);
-	const seed = tool === 'documents' ? () => {} : (await import(/* @vite-ignore */ `/src/lib/workspaces/${tool}/model.ts`)).initialize;
-	const file = await createArtifact(await captureScope(), tool === 'documents' ? 'document' : tool, title, (doc) => seed(doc.getMap('data')), tool === 'documents' ? 'markdown' : 'native');
-	const { id } = file;
-	await file.close();
-	return { id, title };
-}, [tool, title]);
 const dialog = (page) => page.getByRole('dialog', { name: /^Share / });
 async function shareWith(page, person) {
 	await page.getByRole('button', { name: 'Share…', exact: true }).click();
@@ -43,10 +26,6 @@ async function shareWith(page, person) {
 	await dialog(page).getByRole('button', { name: 'Share', exact: true }).click();
 }
 
-const choose = async (page, cell) => { const name = page.locator('.sheet-formula__name'); await name.fill(cell); await name.press('Enter'); };
-const type = async (page, cell, text) => { await choose(page, cell); const bar = page.locator('.sheet-formula__input'); await bar.fill(text); await bar.press('Enter'); };
-const cell = (page, name) => page.locator(`.sheet-grid tbody tr[aria-rowindex="${Number(name.slice(1)) + 1}"] td`).nth(name.charCodeAt(0) - 65);
-const shows = (page, name, text) => cell(page, name).getByText(text, { exact: true }).waitFor({ timeout: 30_000 });
 const looks = (page, name, property, value) => cell(page, name).evaluate((node, [property, value]) => new Promise((done, failed) => {
 	const end = Date.now() + 30_000;
 	const look = () => { const now = getComputedStyle(node)[property]; if (now.includes(value)) done(); else if (Date.now() > end) failed(new Error(`${property} stayed ${now}`)); else setTimeout(look, 100); };
@@ -105,7 +84,7 @@ async function read(page, name) {
 
 const errors = [];
 try {
-	// The first account owns the server. The app takes its owner to the set-up and new people to Welcome first.
+	// The first account owns the server. New people meet Welcome first.
 	const owner = await app.api.register('owner'), anna = await app.api.register('anna'), ben = await app.api.register('ben');
 	for (const person of [anna, ben]) await app.api('/server-center/reception/complete', { token: person.token });
 	await app.api('/workspace/capabilities', { token: owner.token, method: 'PUT', body: { sheets: true, present: true } });

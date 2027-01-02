@@ -35,3 +35,10 @@ test('a renewal that only failed is asked for again, without the piece', async (
 	expect(await send()).toMatchObject({ status: 403 });
 	expect(asked).toEqual(['init', 'chunk', 'init', 'init']);
 });
+
+test('a server without room is asked once, and says so in words', async () => {
+	asked = [];
+	renewals = [() => Response.json({ code: 'server_full', error: 'This server has no room left for this. Tell whoever runs it' }, { status: 507 })];
+	expect(await send()).toMatchObject({ status: 507, message: expect.stringContaining('no room left') });
+	expect(asked).toEqual(['init', 'chunk', 'init']);
+});

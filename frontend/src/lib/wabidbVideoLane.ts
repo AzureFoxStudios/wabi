@@ -195,6 +195,8 @@ export class WabidbVideoLane {
   private readonly receivers = new Map<string, PictureReceiver>();
   private readonly viewer: PictureViewer;
   private readonly cameAt = new Map<string, number>();
+  /** The connection each picture comes over, because a person can have more than one, and when its last piece was sent, by the clock there. */
+  private readonly cameOver = new Map<string, { from: string; at?: number }>();
   /** When somebody said that a picture ends, for good or for now, by this clock and by theirs. */
   private readonly ended = new Map<string, { now: number; at?: number }>();
   /** Whose screens have a sound. */
@@ -212,7 +214,7 @@ export class WabidbVideoLane {
 
   private readonly voices: VoiceRoom;
   /** Whose lines have room for thin voices only, by connection, and how long that holds. */
-  private readonly thinFor = new Map<string, number>();
+  private readonly thinFor = new Map<string, { user: string; until: number }>();
   private pictureAt = -Infinity;
   private askedThin: number | null = null;
   /** The own screen has a sound, and it waits for more room. */
@@ -255,6 +257,11 @@ export class WabidbVideoLane {
     }, NEWCOMER_MS);
   }
 
+  /** In the middle of a call this lane took the place of one that could not say any more that it ends. Without this the others would keep the last picture of whatever did not come along. */
+  sayWhatIsOff(): void {
+    for (const source of ['camera', 'screen'] as const) if (!this.senders.has(source)) this.say({ source });
+  }
+
   /** A word about a picture says when it was, because the server may swap it with a piece of that picture. */
   private say(words: Partial<WabidbMediaEnvelope>): void {
     if (this.canSend()) this.socket.emit('wabidb-media', {
@@ -288,11 +295,11 @@ export class WabidbVideoLane {
     }
     // Replacement retires the old sender before any await, including a sender
     // still selecting a codec. An old finally may not remove its replacement.
-    const replaces = this.senders.has(source), now = performance.now();
+    const before = this.senders.get(source), now = performance.now();
     this.stopLocalVideoSource(source, false);
     if (!this.senders.size && now - this.shownAt > KNOWN_FOR_MS) this.room.value = this.voices.thin ? roomFor(smallest(source).step) : FIRST_ROOM;
     const first = stepFor(source, shareOf(source, this.roomForPictures, [...this.senders.keys(), source]), null);
-    const sender = new PictureSender(source, this.host, first);
+    const sender = new PictureSender(source, this.host, first, before);
     this.senders.set(source, sender);
     this.shownAt = now;
     this.heed(now); // somebody may have said before what their line takes
@@ -310,7 +317,10 @@ export class WabidbVideoLane {
     } catch (error) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
-      if (replaces && !this.senders.has(source)) this.say({ source }); // nothing follows the earlier picture
+      if (before && !this.senders.has(source)) { // nothing follows the earlier picture
+        this.say({ source });
+        setLocalPreview(this, source, null);
+      }
       this.fail(error);
       throw error;
     } finally {
@@ -346,7 +356,7 @@ export class WabidbVideoLane {
     if (source === 'screen') this.hasSound = false;
     if (!sender.step) this.cfg.onPaused?.(source, false);
     sender.stop();
-    setLocalPreview(this, source, null);
+    if (tell) setLocalPreview(this, source, null); // otherwise the next one is about to begin
     tellTrouble(this, `own:${source}`, null);
   }
 
@@ -502,12 +512,18 @@ export class WabidbVideoLane {
       this.say({ voice: voices.thin ? 'thin' : 'full' });
       this.askedThin = voices.thin ? now : null;
     }
-    voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
-    const asked = [...this.thinFor.values()].some(until => until > now);
+    voices.tryAgain(now, line.trip, (bytes, back) => line.tryWith(bytes, back));
+    const asked = [...this.thinFor.values()].some(({ until }) => until > now);
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
     this.cfg.onVoice?.(voices.thin || asked ? 'thin' : 'full', asked && !voices.thin);
     this.cfg.onVoiceStuck?.(voices.stuck);
     tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS || voices.full ? 'gone' : null);
+  }
+
+  /** That person's line has room for thin voices only, as their app says again and again. */
+  needsThin(userId: string): boolean {
+    const now = performance.now();
+    return [...this.thinFor.values()].some(({ user, until }) => user === stableUserPrefix(userId) && until > now);
   }
 
   private limitOf(live: WabidbVideoSource[], now: number): number | null {
@@ -541,15 +557,16 @@ export class WabidbVideoLane {
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
     this.line.heard();
-    const now = performance.now();
+    const now = performance.now(), from = String(raw.senderSocket ?? env.userId);
     if (env.ended) {
-      this.hear(env, String(raw.senderSocket ?? env.userId), now);
+      this.hear(env, from, now);
       return;
     }
     const key = videoStreamKey(env.userId, env.source);
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     if (this.overtaken(key, now, env)) return;
+    this.cameOver.set(key, { from, at: env.at });
     this.sayWhatCame(now);
     this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.
@@ -585,7 +602,9 @@ export class WabidbVideoLane {
   private hear(env: WabidbMediaEnvelope, from: string, now: number): void {
     if (env.source) {
       if (env.goesOn) return;
-      const key = videoStreamKey(env.userId, env.source);
+      const key = videoStreamKey(env.userId, env.source), last = this.cameOver.get(key);
+      // The server may swap the two: then this word is about the picture before the one that is here.
+      if (last?.from === from && last.at !== undefined && env.at !== undefined && last.at > env.at) return;
       this.ended.set(key, { now, at: env.at });
       // Without this the last picture would stay on screen.
       if (!env.why) { this.forgetPicture(key); return; }
@@ -609,7 +628,7 @@ export class WabidbVideoLane {
       this.said.set(from, { room: env.room, until: now + SAID_LASTS_MS, without: env.without });
       this.heed(now); // whatever still went out would come on top of what waits there already
     }
-    if (env.voice === 'thin') this.thinFor.set(from, now + SAID_LASTS_MS);
+    if (env.voice === 'thin') this.thinFor.set(from, { user: stableUserPrefix(env.userId), until: now + SAID_LASTS_MS });
     else if (env.voice) this.thinFor.delete(from);
     for (const source of env.shows ?? []) {
       const key = videoStreamKey(env.userId, source);
@@ -737,10 +756,11 @@ export class WabidbVideoLane {
     this.goOn();
   }
 
-  /** Stop decoding/exposing one remote feed (`stableUserId` + optional source). */
-  stopRemoteUser(rawUserId: string, source?: WabidbVideoSource): void {
-    const keys = source ? [videoStreamKey(rawUserId, source)] : this.pictures().filter(key => key.startsWith(`${stableUserPrefix(rawUserId)}:`));
-    for (const key of keys) this.forgetPicture(key);
+  /** Somebody is gone, or only one connection of theirs: then the pictures that come over another one stay. */
+  stopRemoteUser(rawUserId: string, connection?: string): void {
+    for (const key of this.pictures()) {
+      if (key.startsWith(`${stableUserPrefix(rawUserId)}:`) && (!connection || (this.cameOver.get(key)?.from ?? connection) === connection)) this.forgetPicture(key);
+    }
   }
 
   /** Every picture of somebody else that anything is known about. */
@@ -751,6 +771,7 @@ export class WabidbVideoLane {
   private forgetPicture(key: string): void {
     this.rest(key);
     this.sounds.delete(key);
+    this.cameOver.delete(key);
     this.receivers.get(key)?.close();
     this.receivers.delete(key);
     setWabidbRemoteVideoStream(key, null, this, this.viewSessionId);

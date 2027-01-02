@@ -3,12 +3,12 @@ import { autoSumRange, excelSerial, explainError } from './cellHelpers';
 import type { Pos } from './gridNav';
 
 test('every error code the calculator produces has a plain-language hint', () => {
-	for (const code of ['#REF!', '#CYCLE!', '#DIV/0!', '#VALUE!', '#NAME?', '#N/A', '#NUM!', '#ARGS!', '#PARSE!', '#UNSUPPORTED!', '#LIMIT!', '#CONFLICT!'])
-		expect(explainError(code)?.length).toBeGreaterThan(10);
+	for (const code of ['#REF!', '#CYCLE!', '#DIV/0!', '#VALUE!', '#NAME?', '#N/A', '#NUM!', '#ARGS!', '#PARSE!', '#UNSUPPORTED!', '#LIMIT!', '#SPILL!', '#CALC!', '#CONFLICT!'])
+		expect(explainError(code)).toStartWith('office.sheets.error_');
 });
 
 test('imported formulas show a result then a marker; the hint reads the code at the start', () => {
-	expect(explainError('#REF! STALE')).toContain('no longer exists');
+	expect(explainError('#REF! STALE')).toBe('office.sheets.error_ref');
 });
 
 test('ordinary values have no hint', () => {

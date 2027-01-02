@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { shortcutsFor, type OfficeTool } from './officeShortcuts';
+import en from '../i18n/locales/en.json';
+import es from '../i18n/locales/es.json';
+import th from '../i18n/locales/th.json';
+import { shortcutsFor, WORDY, type OfficeTool } from './officeShortcuts';
 
 const tools: OfficeTool[] = ['sheets', 'documents', 'present'];
 
@@ -27,5 +30,25 @@ test('no key is listed twice within one tool', () => {
 	for (const tool of tools) {
 		const keys = shortcutsFor(tool, false).flatMap((group) => group.rows.map((row) => row.keys));
 		expect(new Set(keys).size).toBe(keys.length);
+	}
+});
+
+test('the lists are there in every language, and the English ones say what the code says', () => {
+	const say = (file: object) => (key: string) => {
+		const found = key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], file);
+		if (typeof found !== 'string') throw new Error(`no ${key}`);
+		return found;
+	};
+	for (const tool of tools) {
+		expect(shortcutsFor(tool, false, say(en))).toEqual(shortcutsFor(tool, false));
+		for (const file of [es, th]) {
+			const groups = shortcutsFor(tool, false, say(file)), plain = shortcutsFor(tool, false);
+			groups.forEach((group, g) => group.rows.forEach((row, r) => {
+				const own = plain[g].rows[r];
+				expect(row.action).not.toBe(own.action);
+				// Keys described with words are translated, names of keys stay.
+				expect([own.keys, row.keys === own.keys]).toEqual([own.keys, !WORDY.test(own.keys)]);
+			}));
+		}
 	}
 });

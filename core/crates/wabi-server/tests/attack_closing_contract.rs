@@ -87,8 +87,12 @@ async fn a_made_up_sid_opens_no_connection_past_the_limit() {
     };
     let honest = opened("/socket.io/?EIO=4&transport=polling").await;
     assert!(honest < 400, "no limit at all: {honest}");
-    let sneaky = opened("/socket.io/?EIO=4&transport=polling&sid=x").await;
-    assert!(sneaky < 200, "{sneaky} of 600 connections were opened after the limit was used up");
+    // The last two are no `sid` to the library, so it opens a connection for them.
+    for sneaky in ["&sid=x", "&sid=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "&SID=x", "&s%69d=x"] {
+        let path = format!("/socket.io/?EIO=4&transport=polling{sneaky}");
+        let more = opened(path.leak()).await;
+        assert!(more < 200, "{more} of 600 connections were opened with {sneaky} after the limit was used up");
+    }
 }
 
 /// gap-socketio-outside-rate-limit#1: sound has a limit of its own for each connection.

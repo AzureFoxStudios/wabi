@@ -2,7 +2,7 @@
 	The Present designer's middle and right columns for one slide (design contract §8.8):
 
 	- the pasteboard: the slide centred on --w-sink, sized to fit (width from the height and the
-	  ratio, never a magic offset), with an "Add to slide" tool row above canvas slides and the
+	  ratio, never a magic offset), with an $_('office.slides.add_row') tool row above canvas slides and the
 	  parent's speaker notes below (`below`);
 	- the 272px inspector: a Slide | Object segment. Slide holds the parent's slide fields, this
 	  slide's canvas theme and layout presets, then the parent's footer (visibility, ratio). Object
@@ -28,11 +28,13 @@
 
 <script lang="ts">
 	import { onDestroy, tick as settle, untrack, type Snippet } from 'svelte';
+	import { _ } from '$lib/i18n';
+	import { Said } from '../serverWords';
 	import AudienceSlideView from '../AudienceSlide.svelte';
 	import type { ArtifactSession } from '../session';
 	import type { DeckSlide } from './model';
 	import { scenePalette, type SceneObject, type SceneKind, type SceneTheme } from '../scene';
-	import { readDesign, presetDesign, setDesign, addSceneObject, patchSceneObject, patchSceneObjects, removeSceneObject, removeSceneObjects, addSceneObjects, setSceneTheme, type ScenePreset } from './nativeScene';
+	import { readDesign, presetDesign, setDesign, addSceneObject, patchSceneObject, patchSceneObjects, removeSceneObject, removeSceneObjects, addSceneObjects, setSceneTheme, SEEDS, type ScenePreset, type Seeds } from './nativeScene';
 	import { boundsOf, clampShift, dragShift, type Box } from './snap';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -87,33 +89,35 @@
 	$effect(() => { if (!design && tab === 'object') tab = 'slide'; });
 	onDestroy(() => { disposed = true; abort.abort(); });
 
-	const KINDS: { kind: SceneKind; label: string; icon: IconName }[] = [
-		{ kind: 'text', label: 'Add text', icon: 'type' },
-		{ kind: 'image', label: 'Add image', icon: 'image' },
-		{ kind: 'rect', label: 'Add rectangle', icon: 'shapeRect' },
-		{ kind: 'ellipse', label: 'Add ellipse', icon: 'shapeEllipse' },
-		{ kind: 'line', label: 'Add line', icon: 'shapeLine' },
-		{ kind: 'table', label: 'Add table', icon: 'table' },
-		{ kind: 'chart', label: 'Add chart', icon: 'chart' }
-	];
-	const KIND_NAME: Record<SceneKind, string> = { text: 'Text', image: 'Image', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', table: 'Table', chart: 'Chart' };
-	const CONTENT: Partial<Record<SceneKind, { label: string; hint?: string }>> = {
-		text: { label: 'Text' },
-		image: { label: 'Image description', hint: 'Read aloud by screen readers in the room.' },
-		line: { label: 'Description', hint: 'Read aloud by screen readers in the room.' },
-		table: { label: 'Table data', hint: 'One row per line, columns separated by tabs. Up to 20 rows and 8 columns.' },
-		chart: { label: 'Chart data', hint: 'One bar per line: a label, a tab, then a number.' }
-	};
-	const PRESETS: { value: ScenePreset; label: string }[] = [
-		{ value: 'blank', label: 'Blank' },
-		{ value: 'title', label: 'Title' },
-		{ value: 'body', label: 'Title and body' },
-		{ value: 'caption', label: 'Image and caption' },
-		{ value: 'comparison', label: 'Two-column comparison' },
-		{ value: 'grid', label: 'Image grid' },
-		{ value: 'table', label: 'Table' },
-		{ value: 'chart', label: 'Pinned chart' }
-	];
+	const KINDS = $derived<{ kind: SceneKind; label: string; icon: IconName }[]>([
+		{ kind: 'text', label: $_('office.slides.add_text'), icon: 'type' },
+		{ kind: 'image', label: $_('office.slides.add_image'), icon: 'image' },
+		{ kind: 'rect', label: $_('office.slides.add_rect'), icon: 'shapeRect' },
+		{ kind: 'ellipse', label: $_('office.slides.add_ellipse'), icon: 'shapeEllipse' },
+		{ kind: 'line', label: $_('office.slides.add_line'), icon: 'shapeLine' },
+		{ kind: 'table', label: $_('office.slides.add_table'), icon: 'table' },
+		{ kind: 'chart', label: $_('office.slides.add_chart'), icon: 'chart' }
+	]);
+	const KIND_NAME = $derived<Record<SceneKind, string>>({ text: $_('office.slides.text'), image: $_('office.slides.image'), rect: $_('office.slides.rect'), ellipse: $_('office.slides.ellipse'), line: $_('office.slides.line'), table: $_('office.slides.table'), chart: $_('office.slides.chart') });
+	/** What a new thing on a slide says until somebody types. */
+	const seeds = $derived(Object.fromEntries(Object.keys(SEEDS).map((name) => [name, $_(`office.slides.seed_${name}`)])) as Seeds);
+	const CONTENT = $derived<Partial<Record<SceneKind, { label: string; hint?: string }>>>({
+		text: { label: $_('office.slides.text') },
+		image: { label: $_('office.slides.describe_image'), hint: $_('office.slides.describe_hint') },
+		line: { label: $_('office.slides.describe'), hint: $_('office.slides.describe_hint') },
+		table: { label: $_('office.slides.table_data'), hint: $_('office.slides.table_hint') },
+		chart: { label: $_('office.slides.chart_data'), hint: $_('office.slides.chart_hint') }
+	});
+	const PRESETS = $derived<{ value: ScenePreset; label: string }[]>([
+		{ value: 'blank', label: $_('office.slides.preset_blank') },
+		{ value: 'title', label: $_('office.slides.title') },
+		{ value: 'body', label: $_('office.slides.preset_body') },
+		{ value: 'caption', label: $_('office.slides.preset_caption') },
+		{ value: 'comparison', label: $_('office.slides.preset_comparison') },
+		{ value: 'grid', label: $_('office.slides.preset_grid') },
+		{ value: 'table', label: $_('office.slides.table') },
+		{ value: 'chart', label: $_('office.slides.chart') }
+	]);
 
 	/** Replace the selection; the parent hears about a single object only (its anchor names one). */
 	function setSelection(next: string[]) {
@@ -123,18 +127,18 @@
 	}
 	function choose(id: string) { setSelection([id]); }
 	function toggle(id: string) { setSelection(ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]); }
-	function run(fn: () => void, cause = "That change wasn't applied") {
-		try { if (!session.scope.isCurrent()) throw new Error('The account or server changed. Nothing was changed.'); fn(); }
+	function run(fn: () => void, cause = $_('office.slides.change_failed')) {
+		try { if (!session.scope.isCurrent()) throw new Said($_('office.slides.other_account')); fn(); }
 		catch (e) { onerror(e, cause); }
 	}
 	function apply() {
 		run(() => {
 			if (!editable) return;
-			session.doc.transact(() => setDesign(session.data, slide.id, presetDesign(preset, slide.title, slide.body, design?.theme || 'paper')), session.origin);
+			session.doc.transact(() => setDesign(session.data, slide.id, presetDesign(preset, slide.title, slide.body, design?.theme || 'paper', seeds)), session.origin);
 			ids = []; tab = 'slide'; onselect(null);
-		}, "Couldn't apply that layout");
+		}, $_('office.slides.layout_failed'));
 	}
-	function add(kind: SceneKind) { run(() => choose(addSceneObject(session, slide.id, kind)), "Couldn't add that to the slide"); }
+	function add(kind: SceneKind) { run(() => choose(addSceneObject(session, slide.id, kind, seeds)), $_('office.slides.add_failed')); }
 	function patch(value: Partial<SceneObject>) { const object = chosen; if (object) run(() => patchSceneObject(session, slide.id, object.id, value)); }
 	function number(field: 'x' | 'y' | 'w' | 'h' | 'fontSize' | 'cropX' | 'cropY', value: number) {
 		if (!chosen || !Number.isFinite(value)) return;
@@ -152,7 +156,7 @@
 			const value = await (await import('./files')).rasterImage(file, abort.signal);
 			if (disposed || session !== captured || !captured.scope.isCurrent() || slide.id !== slideId) return;
 			patchSceneObject(captured, slideId, id, { image: value });
-		} catch (e) { if (!disposed) onerror(e, "Couldn't use that image"); }
+		} catch (e) { if (!disposed) onerror(e, $_('office.slides.image_failed')); }
 		finally { if (!disposed) busy = false; }
 	}
 	async function finishCrop() {
@@ -163,9 +167,9 @@
 			const image = await (await import('./finalizeCrop')).finalizeCrop(object, shape, abort.signal);
 			if (disposed || session !== captured || !captured.scope.isCurrent() || slide.id !== id) return;
 			const latest = readDesign(captured.data, id)?.objects.find((item) => item.id === object.id);
-			if (!latest || JSON.stringify(latest) !== JSON.stringify(object)) throw new Error('The image changed while cropping. Review the latest object and try again.');
+			if (!latest || JSON.stringify(latest) !== JSON.stringify(object)) throw new Said($_('office.slides.crop_changed'));
 			patchSceneObject(captured, id, object.id, { image, fit: 'contain', cropX: 0.5, cropY: 0.5 });
-		} catch (e) { if (!disposed) onerror(e, "Couldn't finalize the crop"); }
+		} catch (e) { if (!disposed) onerror(e, $_('office.slides.crop_failed')); }
 		finally { if (!disposed) busy = false; }
 	}
 
@@ -230,7 +234,7 @@
 		run(() => {
 			const dx = Math.max(0, Math.min(0.02, 1 - box.x - box.w)), dy = Math.max(0, Math.min(0.02, 1 - box.y - box.h));
 			setSelection(addSceneObjects(session, slide.id, items.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }))));
-		}, "Couldn't paste that object");
+		}, $_('office.slides.paste_failed'));
 	}
 	async function startTextEdit(object: SceneObject) {
 		if (!editable || object.kind !== 'text') return;
@@ -295,7 +299,7 @@
 		for (const o of moving as SceneObject[]) {
 			const start = previous.starts.get(o.id)!;
 			if (o.x !== start.x || o.y !== start.y) {
-				onerror(new Error('Another editor moved this object. Your drag was not applied over their move; try from its new position.'), '');
+				onerror(new Said($_('office.slides.moved_by_other')), '');
 				return;
 			}
 		}
@@ -377,7 +381,7 @@
 		const current = design?.objects.find((o) => o.id === previous.id);
 		if (!current) return;
 		if (current.w !== previous.w || current.h !== previous.h || current.x !== previous.x || current.y !== previous.y) {
-			onerror(new Error('Another editor changed this object. Your resize was not applied over their change; try again from its new size.'), '');
+			onerror(new Said($_('office.slides.sized_by_other')), '');
 			return;
 		}
 		run(() => patchSceneObject(session, slide.id, current.id, sizeFrom(previous, event, current)));
@@ -391,16 +395,16 @@
 		const place = (fn: (o: SceneObject) => Partial<SceneObject>) => run(() => patchSceneObjects(session, slide.id, group.map((o) => ({ id: o.id, patch: fn(o) }))));
 		const top = Math.max(0, ...objects.map((o) => o.z)), bottom = Math.min(0, ...objects.map((o) => o.z));
 		return [
-			{ id: 'left', label: 'Align left', icon: 'alignLeft', disabled: !editable, onSelect: () => place(() => ({ x: frame.x })) },
-			{ id: 'center', label: 'Center horizontally', icon: 'alignCenter', disabled: !editable, onSelect: () => place((o) => ({ x: Math.max(0, frame.x + (frame.w - o.w) / 2) })) },
-			{ id: 'right', label: 'Align right', icon: 'alignRight', disabled: !editable, onSelect: () => place((o) => ({ x: Math.max(0, frame.x + frame.w - o.w) })) },
-			{ id: 'top', label: 'Align top', icon: 'alignLeft', disabled: !editable, onSelect: () => place(() => ({ y: frame.y })) },
-			{ id: 'middle', label: 'Center vertically', icon: 'columns', disabled: !editable, onSelect: () => place((o) => ({ y: Math.max(0, frame.y + (frame.h - o.h) / 2) })) },
-			{ id: 'bottom', label: 'Align bottom', icon: 'alignRight', disabled: !editable, onSelect: () => place((o) => ({ y: Math.max(0, frame.y + frame.h - o.h) })) },
-			{ id: 'duplicate', label: 'Duplicate', icon: 'copy', shortcut: 'Ctrl D', disabled: !editable, onSelect: () => pasteItems(group.map(strip)) },
+			{ id: 'left', label: $_('office.slides.align_left'), icon: 'alignLeft', disabled: !editable, onSelect: () => place(() => ({ x: frame.x })) },
+			{ id: 'center', label: $_('office.slides.center_across'), icon: 'alignCenter', disabled: !editable, onSelect: () => place((o) => ({ x: Math.max(0, frame.x + (frame.w - o.w) / 2) })) },
+			{ id: 'right', label: $_('office.slides.align_right'), icon: 'alignRight', disabled: !editable, onSelect: () => place((o) => ({ x: Math.max(0, frame.x + frame.w - o.w) })) },
+			{ id: 'top', label: $_('office.slides.align_top'), icon: 'alignLeft', disabled: !editable, onSelect: () => place(() => ({ y: frame.y })) },
+			{ id: 'middle', label: $_('office.slides.center_down'), icon: 'columns', disabled: !editable, onSelect: () => place((o) => ({ y: Math.max(0, frame.y + (frame.h - o.h) / 2) })) },
+			{ id: 'bottom', label: $_('office.slides.align_bottom'), icon: 'alignRight', disabled: !editable, onSelect: () => place((o) => ({ y: Math.max(0, frame.y + frame.h - o.h) })) },
+			{ id: 'duplicate', label: $_('office.slides.copy_here'), icon: 'copy', shortcut: 'Ctrl D', disabled: !editable, onSelect: () => pasteItems(group.map(strip)) },
 			{ id: 'sep', type: 'separator', label: '' },
-			{ id: 'forward', label: 'Bring forward', icon: 'layers', disabled: !editable, onSelect: () => run(() => patchSceneObjects(session, slide.id, group.map((o, i) => ({ id: o.id, patch: { z: Math.min(999999, top + 1 + i) } })))) },
-			{ id: 'back', label: 'Send behind', icon: 'layers', disabled: !editable, onSelect: () => run(() => patchSceneObjects(session, slide.id, group.map((o, i) => ({ id: o.id, patch: { z: Math.max(-999999, bottom - group.length + i) } })))) }
+			{ id: 'forward', label: $_('office.slides.forward'), icon: 'layers', disabled: !editable, onSelect: () => run(() => patchSceneObjects(session, slide.id, group.map((o, i) => ({ id: o.id, patch: { z: Math.min(999999, top + 1 + i) } })))) },
+			{ id: 'back', label: $_('office.slides.back'), icon: 'layers', disabled: !editable, onSelect: () => run(() => patchSceneObjects(session, slide.id, group.map((o, i) => ({ id: o.id, patch: { z: Math.max(-999999, bottom - group.length + i) } })))) }
 		];
 	});
 
@@ -425,7 +429,7 @@
 <div class="present-board">
 	{#if design && editable}
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
-		<div class="w-tool present-insert" role="toolbar" aria-label="Add to slide" tabindex="-1" onkeydown={rove}>
+		<div class="w-tool present-insert" role="toolbar" aria-label={$_('office.slides.add_row')} tabindex="-1" onkeydown={rove}>
 			{#each KINDS as item, index (item.kind)}
 				<Tooltip text={item.label} placement="bottom">
 					<button type="button" class="w-ibtn" aria-label={item.label} tabindex={index === 0 ? 0 : -1} onclick={() => add(item.kind)}><Icon name={item.icon} /></button>
@@ -441,7 +445,7 @@
 				bind:this={stage}
 				tabindex="-1"
 				role="group"
-				aria-label="Slide objects"
+				aria-label={$_('office.slides.objects')}
 				onkeydown={keys}
 				onpointerdown={startBand}
 				onpointermove={bandMove}
@@ -493,7 +497,7 @@
 						<textarea
 							class="object-editor"
 							bind:this={textEditor}
-							aria-label="Slide text"
+							aria-label={$_('office.slides.slide_text')}
 							maxlength="6000"
 							value={chosen.text}
 							style:left={`${chosen.x * 100}%`}
@@ -516,15 +520,15 @@
 	{@render below?.()}
 </div>
 
-<aside class="present-inspector" aria-label="Inspector">
+<aside class="present-inspector" aria-label={$_('office.slides.inspector')}>
 	<div class="present-inspector__head">
 		<Segmented
-			label="Inspector"
+			label={$_('office.slides.inspector')}
 			class="present-inspector__seg"
 			value={tab}
 			options={[
-				{ value: 'slide', label: 'Slide' },
-				{ value: 'object', label: 'Object', disabled: !design, title: design ? undefined : 'Canvas slides only' }
+				{ value: 'slide', label: $_('office.slides.slide') },
+				{ value: 'object', label: $_('office.slides.object'), disabled: !design, title: design ? undefined : $_('office.slides.object_off') }
 			]}
 			onchange={(value) => (tab = value as 'slide' | 'object')}
 		/>
@@ -534,68 +538,68 @@
 			{@render slideFields()}
 			{#if design}
 				<label class="present-field">
-					<span class="w-label">Slide theme</span>
-					<span class="w-field"><select aria-label="Slide theme" value={design.theme} disabled={!editable} onchange={(event) => run(() => setSceneTheme(session, slide.id, event.currentTarget.value as SceneTheme))}><option value="paper">Paper</option><option value="night">Night</option><option value="ocean">Ocean</option></select></span>
+					<span class="w-label">{$_('office.slides.theme')}</span>
+					<span class="w-field"><select aria-label={$_('office.slides.theme')} value={design.theme} disabled={!editable} onchange={(event) => run(() => setSceneTheme(session, slide.id, event.currentTarget.value as SceneTheme))}><option value="paper">{$_('office.slides.paper')}</option><option value="night">{$_('office.slides.night')}</option><option value="ocean">{$_('office.slides.ocean')}</option></select></span>
 				</label>
 			{/if}
 			<section class="present-inspector__group" aria-labelledby="present-canvas-kicker">
-				<h3 class="w-kicker present-inspector__kicker" id="present-canvas-kicker">{design ? 'Canvas layout' : 'Arrange freely'}</h3>
-				<span class="w-field"><select aria-label="Native slide preset" bind:value={preset} disabled={!editable}>{#each PRESETS as item (item.value)}<option value={item.value}>{item.label}</option>{/each}</select></span>
-				<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable} onclick={apply}>Apply native layout</button>
-				<p class="present-hint">{design ? 'Replaces the arrangement on this slide.' : 'Turns this slide into a canvas you arrange by hand.'} Undo restores it. Charts keep copied values, never a live private workbook.</p>
+				<h3 class="w-kicker present-inspector__kicker" id="present-canvas-kicker">{design ? $_('office.slides.arrange_again') : $_('office.slides.arrange_free')}</h3>
+				<span class="w-field"><select aria-label={$_('office.slides.preset')} bind:value={preset} disabled={!editable}>{#each PRESETS as item (item.value)}<option value={item.value}>{item.label}</option>{/each}</select></span>
+				<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable} onclick={apply}>{$_('office.slides.preset_use')}</button>
+				<p class="present-hint">{$_(design ? 'office.slides.preset_replaces' : 'office.slides.preset_turns')}{#if preset === 'chart'}{' '}{$_('office.slides.preset_chart')}{/if}</p>
 			</section>
 			{@render slideFooter()}
 		{:else if chosen}
 			<label class="present-field">
-				<span class="w-label">Object</span>
-				<span class="w-field"><select aria-label="Selected slide object" value={chosen.id} onchange={(event) => choose(event.currentTarget.value)}>{#each design?.objects || [] as object, index (object.id)}<option value={object.id}>{KIND_NAME[object.kind]} {index + 1}{object.text ? ` · ${object.text.slice(0, 24)}` : ''}</option>{/each}</select></span>
+				<span class="w-label">{$_('office.slides.object')}</span>
+				<span class="w-field"><select aria-label={$_('office.slides.pick')} value={chosen.id} onchange={(event) => choose(event.currentTarget.value)}>{#each design?.objects || [] as object, index (object.id)}<option value={object.id}>{KIND_NAME[object.kind]} {index + 1}{object.text ? ` · ${object.text.slice(0, 24)}` : ''}</option>{/each}</select></span>
 			</label>
 			<section class="present-inspector__group" aria-labelledby="present-box-kicker">
-				<h3 class="w-kicker present-inspector__kicker" id="present-box-kicker">Position and size</h3>
+				<h3 class="w-kicker present-inspector__kicker" id="present-box-kicker">{$_('office.slides.box')}</h3>
 				<div class="present-grid4">
-					{#each [['x', 'X'], ['y', 'Y'], ['w', 'Width'], ['h', 'Height']] as [field, name] (field)}
+					{#each (['x', 'y', 'w', 'h'] as const) as field (field)}
 						<label class="present-num">
 							<span class="present-num__name" aria-hidden="true">{field.toUpperCase()}</span>
-							<input class="w-field" type="number" aria-label={`Object ${field}`} title={`${name}, % of the slide`} min="0" max="100" step="1" value={percent(chosen[field as 'x' | 'y' | 'w' | 'h'])} disabled={!editable} onchange={(event) => number(field as 'x' | 'y' | 'w' | 'h', Number(event.currentTarget.value) / 100)} />
+							<input class="w-field" type="number" aria-label={$_(`office.slides.box_${field}`)} title={$_('office.slides.box_of', { values: { name: $_(`office.slides.box_${field}`) } })} min="0" max="100" step="1" value={percent(chosen[field as 'x' | 'y' | 'w' | 'h'])} disabled={!editable} onchange={(event) => number(field as 'x' | 'y' | 'w' | 'h', Number(event.currentTarget.value) / 100)} />
 							<span class="present-num__unit" aria-hidden="true">%</span>
 						</label>
 					{/each}
 				</div>
 				<button type="button" class="w-btn w-btn--sm present-inspector__wide" aria-haspopup="menu" aria-expanded={arrangeOpen} disabled={!editable} onclick={(event) => { arrangeAnchor = event.currentTarget; arrangeOpen = !arrangeOpen; }}>
-					<Icon name="layers" size={16} />Arrange<Icon name="chevDown" size={14} />
+					<Icon name="layers" size={16} />{$_('office.slides.arrange')}<Icon name="chevDown" size={14} />
 				</button>
 			</section>
 			{#if chosen.kind !== 'image'}
 				<section class="present-inspector__group" aria-labelledby="present-look-kicker">
-					<h3 class="w-kicker present-inspector__kicker" id="present-look-kicker">Look</h3>
+					<h3 class="w-kicker present-inspector__kicker" id="present-look-kicker">{$_('office.slides.look')}</h3>
 					<div class="present-row">
 						{#if chosen.kind !== 'rect' && chosen.kind !== 'ellipse' && chosen.kind !== 'line'}
 							<label class="present-num present-num--wide">
-								<span class="present-num__name">Size</span>
-								<input class="w-field" type="number" aria-label="Object font size" min="12" max="72" value={chosen.fontSize} disabled={!editable} onchange={(event) => number('fontSize', Number(event.currentTarget.value))} />
+								<span class="present-num__name">{$_('office.slides.size')}</span>
+								<input class="w-field" type="number" aria-label={$_('office.slides.font_size')} min="12" max="72" value={chosen.fontSize} disabled={!editable} onchange={(event) => number('fontSize', Number(event.currentTarget.value))} />
 							</label>
 						{/if}
-						<label class="present-swatch" title={chosen.kind === 'line' ? 'Line colour' : 'Text colour'}>
-							<input type="color" aria-label="Object text color" value={chosen.color} disabled={!editable} onchange={(event) => patch({ color: event.currentTarget.value })} />
-							<span>{chosen.kind === 'line' || chosen.kind === 'ellipse' ? 'Stroke' : 'Text'}</span>
+						<label class="present-swatch" title={chosen.kind === 'line' ? $_('office.slides.line_color') : $_('office.slides.text_color')}>
+							<input type="color" aria-label={$_('office.slides.text_color')} value={chosen.color} disabled={!editable} onchange={(event) => patch({ color: event.currentTarget.value })} />
+							<span>{chosen.kind === 'line' || chosen.kind === 'ellipse' ? $_('office.slides.line') : $_('office.slides.text')}</span>
 						</label>
 						{#if chosen.kind !== 'line'}
-							<label class="present-swatch" class:present-swatch--none={chosen.fill === 'transparent'} title="Fill colour">
-								<input type="color" aria-label="Object fill color" value={chosen.fill === 'transparent' ? '#FFFFFF' : chosen.fill} disabled={!editable} onchange={(event) => patch({ fill: event.currentTarget.value })} />
-								<span>Fill</span>
+							<label class="present-swatch" class:present-swatch--none={chosen.fill === 'transparent'} title={$_('office.slides.fill_color')}>
+								<input type="color" aria-label={$_('office.slides.fill_color')} value={chosen.fill === 'transparent' ? '#FFFFFF' : chosen.fill} disabled={!editable} onchange={(event) => patch({ fill: event.currentTarget.value })} />
+								<span>{$_('office.slides.fill')}</span>
 							</label>
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={chosen.fill === 'transparent'} disabled={!editable} onclick={() => patch({ fill: 'transparent' })}>No fill</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={chosen.fill === 'transparent'} disabled={!editable} onclick={() => patch({ fill: 'transparent' })}>{$_('office.slides.no_fill')}</button>
 						{/if}
 					</div>
 					{#if chosen.kind === 'text' || chosen.kind === 'table' || chosen.kind === 'chart'}
 						<Segmented
-							label="Object text alignment"
+							label={$_('office.slides.text_align')}
 							value={chosen.align}
 							disabled={!editable}
 							options={[
-								{ value: 'left', label: 'Left', icon: 'alignLeft', iconOnly: true },
-								{ value: 'center', label: 'Center', icon: 'alignCenter', iconOnly: true },
-								{ value: 'right', label: 'Right', icon: 'alignRight', iconOnly: true }
+								{ value: 'left', label: $_('office.slides.left'), icon: 'alignLeft', iconOnly: true },
+								{ value: 'center', label: $_('office.slides.center'), icon: 'alignCenter', iconOnly: true },
+								{ value: 'right', label: $_('office.slides.right'), icon: 'alignRight', iconOnly: true }
 							]}
 							onchange={(value) => patch({ align: value as SceneObject['align'] })}
 						/>
@@ -606,49 +610,49 @@
 				{@const content = CONTENT[chosen.kind]!}
 				<label class="present-field">
 					<span class="w-label">{content.label}</span>
-					<textarea class="w-field present-area" aria-label="Object text or data" value={chosen.text} maxlength="6000" disabled={!editable} oninput={(event) => patch({ text: event.currentTarget.value })}></textarea>
+					<textarea class="w-field present-area" aria-label={$_('office.slides.content')} value={chosen.text} maxlength="6000" disabled={!editable} oninput={(event) => patch({ text: event.currentTarget.value })}></textarea>
 					{#if content.hint}<span class="present-hint">{content.hint}</span>{/if}
 				</label>
 			{/if}
 			{#if chosen.kind === 'image'}
 				<section class="present-inspector__group" aria-labelledby="present-image-kicker">
-					<h3 class="w-kicker present-inspector__kicker" id="present-image-kicker">Image</h3>
-					<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable || busy} onclick={() => imageInput?.click()}><Icon name="image" size={16} />{chosen.image ? 'Replace image…' : 'Choose image…'}</button>
+					<h3 class="w-kicker present-inspector__kicker" id="present-image-kicker">{$_('office.slides.image')}</h3>
+					<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable || busy} onclick={() => imageInput?.click()}><Icon name="image" size={16} />{chosen.image ? $_('office.slides.image_replace') : $_('office.slides.image_pick')}</button>
 					<Segmented
-						label="Image fit or crop"
+						label={$_('office.slides.fit_or_cut')}
 						value={chosen.fit}
 						disabled={!editable}
-						options={[{ value: 'contain', label: 'Fit' }, { value: 'cover', label: 'Crop' }]}
+						options={[{ value: 'contain', label: $_('office.slides.fit') }, { value: 'cover', label: $_('office.slides.cut') }]}
 						onchange={(value) => patch({ fit: value as SceneObject['fit'] })}
 					/>
 					{#if chosen.fit === 'cover'}
-						<label class="present-field present-field--range"><span class="present-num__name">Across</span><input class="w-range" type="range" aria-label="Image crop horizontal" min="0" max="1" step="0.01" value={chosen.cropX} style:--w-range-fill={`${chosen.cropX * 100}%`} disabled={!editable} oninput={(event) => number('cropX', Number(event.currentTarget.value))} /></label>
-						<label class="present-field present-field--range"><span class="present-num__name">Down</span><input class="w-range" type="range" aria-label="Image crop vertical" min="0" max="1" step="0.01" value={chosen.cropY} style:--w-range-fill={`${chosen.cropY * 100}%`} disabled={!editable} oninput={(event) => number('cropY', Number(event.currentTarget.value))} /></label>
+						<label class="present-field present-field--range"><span class="present-num__name">{$_('office.slides.cut_across')}</span><input class="w-range" type="range" aria-label={$_('office.slides.cut_across')} min="0" max="1" step="0.01" value={chosen.cropX} style:--w-range-fill={`${chosen.cropX * 100}%`} disabled={!editable} oninput={(event) => number('cropX', Number(event.currentTarget.value))} /></label>
+						<label class="present-field present-field--range"><span class="present-num__name">{$_('office.slides.cut_down')}</span><input class="w-range" type="range" aria-label={$_('office.slides.cut_down')} min="0" max="1" step="0.01" value={chosen.cropY} style:--w-range-fill={`${chosen.cropY * 100}%`} disabled={!editable} oninput={(event) => number('cropY', Number(event.currentTarget.value))} /></label>
 						{#if chosen.image}
-							<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable || busy} onclick={() => void finishCrop()}>Finalize image crop</button>
-							<p class="present-hint">Finalize before presenting: only the visible pixels enter the audience image. Undo restores the original.</p>
+							<button type="button" class="w-btn w-btn--sm present-inspector__wide" disabled={!editable || busy} onclick={() => void finishCrop()}>{$_('office.slides.cut_done')}</button>
+							<p class="present-hint">{$_('office.slides.cut_hint')}</p>
 						{/if}
 					{/if}
-					{#if busy}<p class="present-hint" role="status">Preparing the image…</p>{/if}
+					{#if busy}<p class="present-hint" role="status">{$_('office.slides.image_busy')}</p>{/if}
 				</section>
 			{/if}
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm present-inspector__remove" disabled={!editable} onclick={() => { const object = chosen; if (object) run(() => removeSceneObject(session, slide.id, object.id)); }}><Icon name="trash" size={16} />Remove object</button>
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm present-inspector__remove" disabled={!editable} onclick={() => { const object = chosen; if (object) run(() => removeSceneObject(session, slide.id, object.id)); }}><Icon name="trash" size={16} />{$_('office.slides.object_remove')}</button>
 		{:else if multi}
 			<section class="present-inspector__group" aria-labelledby="present-multi-kicker">
-				<h3 class="w-kicker present-inspector__kicker" id="present-multi-kicker">{chosenSet.length} objects selected</h3>
-				<p class="present-hint" role="status">Move, nudge, copy, delete and arrange them together. Pick one object to edit its position, text and look. {groupBounds ? `The group covers ${percent(groupBounds.w)}% by ${percent(groupBounds.h)}% of the slide.` : ''}</p>
+				<h3 class="w-kicker present-inspector__kicker" id="present-multi-kicker">{$_('office.slides.many_count', { values: { count: chosenSet.length } })}</h3>
+				<p class="present-hint" role="status">{$_('office.slides.many')} {groupBounds ? $_('office.slides.many_size', { values: { width: percent(groupBounds.w), height: percent(groupBounds.h) } }) : ''}</p>
 				<button type="button" class="w-btn w-btn--sm present-inspector__wide" aria-haspopup="menu" aria-expanded={arrangeOpen} disabled={!editable} onclick={(event) => { arrangeAnchor = event.currentTarget; arrangeOpen = !arrangeOpen; }}>
-					<Icon name="layers" size={16} />Align and arrange<Icon name="chevDown" size={14} />
+					<Icon name="layers" size={16} />{$_('office.slides.align_and')}<Icon name="chevDown" size={14} />
 				</button>
 			</section>
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm present-inspector__remove" disabled={!editable} onclick={() => removeAll(chosenSet)}><Icon name="trash" size={16} />Remove {chosenSet.length} objects</button>
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm present-inspector__remove" disabled={!editable} onclick={() => removeAll(chosenSet)}><Icon name="trash" size={16} />{$_('office.slides.many_remove', { values: { count: chosenSet.length } })}</button>
 		{:else}
 			<div class="present-inspector__empty">
-				<p class="present-inspector__empty-title">Nothing selected</p>
-				<p class="present-hint">Select an object on the slide, or add one from the row above it.</p>
+				<p class="present-inspector__empty-title">{$_('office.slides.none')}</p>
+				<p class="present-hint">{$_('office.slides.none_hint')}</p>
 			</div>
 		{/if}
 	</div>
 </aside>
-<Menu label="Arrange" anchor={arrangeAnchor} bind:open={arrangeOpen} items={arrangeItems} heading={chosen ? KIND_NAME[chosen.kind] : multi ? `${chosenSet.length} objects` : null} />
+<Menu label={$_('office.slides.arrange')} anchor={arrangeAnchor} bind:open={arrangeOpen} items={arrangeItems} heading={chosen ? KIND_NAME[chosen.kind] : multi ? $_('office.slides.many_count', { values: { count: chosenSet.length } }) : null} />
 <input class="workspace-file-input" bind:this={imageInput} type="file" accept="image/png,image/jpeg,image/webp" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void image(file); }} />

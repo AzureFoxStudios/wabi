@@ -46,6 +46,7 @@ impl<const LIMIT: usize> FileForm<LIMIT> {
             if !field.name().is_some_and(|name| names.contains(&name)) {
                 continue;
             }
+            crate::upload_limits::check_name(field.file_name().unwrap_or_default())?;
             let file_name = field.file_name().map(str::to_owned);
             let content_type = field.content_type().map(str::to_owned);
             let bytes = field.bytes().await.map_err(Self::refusal)?.to_vec();

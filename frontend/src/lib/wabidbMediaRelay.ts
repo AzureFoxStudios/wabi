@@ -119,6 +119,10 @@ const CHANGE_AGAIN_MS = 10_000;
  *  second, and that comes late now and then. */
 const GONE_MS = 2_000;
 const THIN_GONE_MS = 4_000;
+/** After so long without a sound, what came over an earlier connection hardly ever goes on. */
+const DEAD_MS = 60_000;
+/** So many of them are kept for each person, should one go on all the same. */
+const OLD_VOICES = 3;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -237,6 +241,25 @@ interface DecoderState {
   draining: boolean;
   userId: string;
   screen: boolean;
+  /** When something for it came last. */
+  cameAt: number;
+}
+
+interface PlaybackChain {
+  worklet: AudioWorkletNode;
+  panner: StereoPannerNode;
+  gain: GainNode;
+  position: { x: number; y: number; z: number };
+}
+
+/** All calls share one sound graph, and there a player runs on until it is told to end. */
+function endPlayback({ worklet, panner, gain }: PlaybackChain): void {
+  try {
+    worklet.port.postMessage({ type: 'end' });
+    for (const node of [worklet, panner, gain]) node.disconnect();
+  } catch {
+    /* already detached */
+  }
 }
 
 export class WabidbMediaRelay {
@@ -251,7 +274,8 @@ export class WabidbMediaRelay {
   private onRemoteAudioUnavailable?: (userId: string) => void;
   private onPeerGone?: (said: boolean) => void;
   private onPersonHeard?: (userId: string) => void;
-  private personsHeard = new Set<string>();
+  /** Who is in a group call through the server as well, and when anything came from them last. */
+  private readonly personsHeard = new Map<string, number>();
   /** The other person of a direct call. A muted app sends nothing by itself, so it is asked now and then. */
   private peer: string | null = null;
   private askTimer: ReturnType<typeof setInterval> | undefined;
@@ -263,12 +287,18 @@ export class WabidbMediaRelay {
   private playbackHealth = new Map<string, { bufferedMs: number; cutMs: number; gaps: number }>();
   private readyUsers = new Set<string>();
   private lastRenderedAt = new Map<string, number>();
+  /** Whose voice has come out of here. Silence takes nobody out: somebody who is muted and a line that just got weak sound the same. */
+  private readonly heardHere = new Set<string>();
+  /** Since when pieces of somebody's voice come and none of them is played. */
+  private readonly unplayedSince = new Map<string, number>();
+  /** When the own microphone last gave a piece for this way, or began to. */
+  private spokeAt = -Infinity;
   private localStream: MediaStream | null = null;
   private screenStream: MediaStream | null = null;
   private screenAudioPaused = false;
   private roomReady = false;
   private onSocketDisconnect = () => { void this.setRoomReady(false); };
-  private micCapture: Pick<RelayAudioCapture, 'start' | 'stop'> = new RelayAudioCapture();
+  private micCapture: Pick<RelayAudioCapture, 'start' | 'stop' | 'runs'> = new RelayAudioCapture();
   /** Set when the desktop shell's native voice engine decodes and plays this
    * relay's audio and supplies its microphone (see nativeVoice.ts). */
   private nativePlayback: NativeRelayPlayback | null = null;
@@ -281,12 +311,7 @@ export class WabidbMediaRelay {
    * each speaker can be spatially positioned independently — the old single
    * mixed worklet made per-user panning impossible for relayed audio.
    */
-  private userPlaybackChains = new Map<string, {
-    worklet: AudioWorkletNode;
-    panner: StereoPannerNode;
-    gain: GainNode;
-    position: { x: number; y: number; z: number };
-  }>();
+  private userPlaybackChains = new Map<string, PlaybackChain>();
   /**
    * Seats set for users who have not spoken yet (playback chains are lazy —
    * created on first decoded audio). Applied the moment the chain exists so
@@ -364,6 +389,36 @@ export class WabidbMediaRelay {
     return this.isActive && this.roomReady && this.socket.connected === true && this.audioContext?.state !== 'closed';
   }
 
+  private get plays(): boolean {
+    return this.isRoomReady() && (this.nativePlayback !== null || this.audioContext?.state === 'running');
+  }
+
+  /** This person's voice comes out of here, or would if they spoke. Early: also when none of it has come yet, once they are here. */
+  hears(userId: string, early = false): boolean {
+    const user = normalizeStableUserId(userId);
+    return this.plays && Date.now() - (this.unplayedSince.get(user) ?? Infinity) <= GONE_MS && (this.heardHere.has(user) || (early && this.has(user)));
+  }
+
+  /** Something has come from this person: they are in the call through the server as well. Only for a group. */
+  has(userId: string): boolean { return this.personsHeard.has(normalizeStableUserId(userId)); }
+
+  /** Nothing at all has come from this person for seconds. */
+  silent(userId: string): boolean { return Date.now() - (this.personsHeard.get(normalizeStableUserId(userId)) ?? -Infinity) > THIN_GONE_MS; }
+
+  /** This person has left. Should they come back, it may be without this way: their voice has to come out of here anew. */
+  forget(userId: string): void {
+    const user = normalizeStableUserId(userId), isThem = (one: string) => normalizeStableUserId(one) === user;
+    this.nativePlayback?.markUnavailable(isThem);
+    for (const one of this.readyUsers) if (isThem(one)) this.markAudioUnavailable(one);
+    for (const kept of [this.personsHeard, this.heardHere, this.unplayedSince]) kept.delete(user);
+  }
+
+  /** That person's line has room for thin voices only. */
+  needsThin(userId: string): boolean { return this.videoLane?.needsThin(userId) ?? false; }
+
+  /** The own voice goes out here. Not when the sound of the page stands still, which the microphone itself survives. */
+  get speaks(): boolean { return this.isRoomReady() && this.micCapture.runs && Date.now() - this.spokeAt <= GONE_MS; }
+
   constructor(cfg: WabidbMediaRelayConfig) {
     this.sessionId = resolveWabidbSessionKey(cfg.kind, cfg.sessionId, cfg.userId, cfg.peerStableUserId);
     this.audioSessionId = cfg.audioSessionId ?? this.sessionId;
@@ -406,7 +461,7 @@ export class WabidbMediaRelay {
         this.micCapture = new NativeRelayCapture();
         this.nativePlayback = new NativeRelayPlayback(this.audioSessionId, {
           onRemoteAudioActivity: user => this.onRemoteAudioActivity?.(user),
-          onRemoteAudioReady: user => this.onRemoteAudioReady?.(normalizeStableUserId(user)),
+          onRemoteAudioReady: user => this.comesOut(user),
           onRemoteAudioUnavailable: user => this.onRemoteAudioUnavailable?.(normalizeStableUserId(user)),
           onError: error => this.onError?.(error),
           isRoomReady: () => this.isRoomReady()
@@ -549,9 +604,9 @@ export class WabidbMediaRelay {
   private hearPerson(from: string, here: unknown): void {
     if (from === normalizeStableUserId(this.userId)) return; // this person on another device
     if (here === 'ask') this.sayHere('yes');
-    if (this.personsHeard.has(from)) return;
-    this.personsHeard.add(from);
-    this.onPersonHeard?.(from);
+    const known = this.personsHeard.has(from);
+    this.personsHeard.set(from, Date.now());
+    if (!known) this.onPersonHeard?.(from);
   }
 
   /** Sent as the end of a picture that names no camera or screen: older apps pass over it. */
@@ -585,7 +640,7 @@ export class WabidbMediaRelay {
     if (this.roomReady && (this.peer || this.onPersonHeard)) this.sayHere('ask');
     if (this.roomReady && this.peer) this.askTimer = setInterval(() => this.askPeer(), ASK_PEER_MS);
     if (!this.roomReady) {
-      this.nativePlayback?.markAllUnavailable();
+      this.nativePlayback?.markUnavailable();
       for (const user of this.readyUsers) this.markAudioUnavailable(user);
       this.micCapture.stop();
       this.screenCapture.stop();
@@ -613,7 +668,9 @@ export class WabidbMediaRelay {
       return;
     }
     const shape = this.voiceShape, pieceMs = pieceMsOf(shape);
+    this.spokeAt = Date.now();
     await this.micCapture.start(this.audioContext, track, (data, seq, goesOn) => {
+      this.spokeAt = Date.now();
       if (this.captureEnabled) this.emitAudio(data, seq, seq ? {} : { ...(goesOn && { goesOn }), ...(pieceMs !== USUAL_PIECE_MS && { pieceMs }) });
     }, shape, inAPause);
   }
@@ -676,6 +733,8 @@ export class WabidbMediaRelay {
       this.nativePlayback.push(key, payload, userId, screen);
       return;
     }
+    const user = normalizeStableUserId(userId);
+    if (!screen && seq > 1 && !this.unplayedSince.has(user)) this.unplayedSince.set(user, Date.now()); // the first two are the header
     try {
       const pages = base64ToUint8Array(payload);
       let state = this.userDecoders.get(key);
@@ -686,6 +745,7 @@ export class WabidbMediaRelay {
         // The same voice in another shape goes on: this decoder begins anew with
         // such a page by itself, and what is still to be heard is heard.
         if (!state || !goesOn) {
+          if (!state && !screen) this.endOldVoices(userId);
           state?.worker.terminate();
           this.renderedMicSamples.delete(key);
           playback?.postMessage({ type: 'reset' });
@@ -694,10 +754,31 @@ export class WabidbMediaRelay {
         playback?.postMessage({ type: 'pieces', ms: this.pieceMs.get(key) });
       }
       if (!state) { this.counters.droppedHeaderless++; return; }
+      state.cameAt = Date.now();
       state.worker.postMessage({ command: 'decode', pages });
     } catch (error) {
       this.counters.decodeFail++;
       this.onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /**
+   * Somebody speaks over another connection than before. Their earlier ones are mostly gone, and each would keep a player until the
+   * call is over, which costs a computer something all the time. The decoder stays for a few of them. It only takes some memory,
+   * and without it a voice that goes on after all is lost: this person was deafened meanwhile, and got nothing of it. A player
+   * comes by itself. Not the sound of a screen, which can rest for longer (pauseScreenAudio).
+   */
+  private endOldVoices(userId: string): void {
+    const old = [...this.userDecoders].filter(([, one]) => !one.screen && one.userId === userId && Date.now() - one.cameAt > DEAD_MS)
+      .sort(([, a], [, b]) => b.cameAt - a.cameAt);
+    for (const [i, [key, { worker }]] of old.entries()) {
+      const chain = this.userPlaybackChains.get(key);
+      if (chain) endPlayback(chain);
+      for (const kept of [this.userPlaybackChains, this.renderedMicSamples]) kept.delete(key);
+      if (i < OLD_VOICES) continue;
+      worker.terminate();
+      this.orders.get(key)?.stop();
+      for (const kept of [this.userDecoders, this.orders, this.lastSeqByUser, this.pieceMs]) kept.delete(key);
     }
   }
 
@@ -715,6 +796,12 @@ export class WabidbMediaRelay {
         this.markAudioUnavailable(user);
       }
     }
+  }
+
+  private comesOut(user: string): void {
+    const userId = normalizeStableUserId(user);
+    this.heardHere.add(userId);
+    this.onRemoteAudioReady?.(userId);
   }
 
   private markAudioUnavailable(user: string): void {
@@ -736,7 +823,8 @@ export class WabidbMediaRelay {
    * console warning tells the user a click unlocks audio. Round 6.
    */
   private maybeResumeAudioContext(): void {
-    if (!this.audioContext || this.audioContext.state !== 'suspended') return;
+    const state: string | undefined = this.audioContext?.state;
+    if (!this.audioContext || (state !== 'suspended' && state !== 'interrupted')) return; // an iPhone says 'interrupted' after a phone call
     const now = Date.now();
     if (now - this.lastResumeAttemptMs < 2000) return;
     this.lastResumeAttemptMs = now;
@@ -759,7 +847,7 @@ export class WabidbMediaRelay {
 
   private initializeUserDecoder(key: string, userId: string, screen: boolean): DecoderState {
     const worker = new Worker(getDecoderWorkerUrl(), { type: 'classic' });
-    const state: DecoderState = { worker, pcm: [], pendingSamples: 0, draining: false, userId, screen };
+    const state: DecoderState = { worker, pcm: [], pendingSamples: 0, draining: false, userId, screen, cameAt: Date.now() };
     this.userDecoders.set(key, state);
     worker.onerror = (e: ErrorEvent) => {
       if (this.userDecoders.get(key) !== state) return;
@@ -839,13 +927,14 @@ export class WabidbMediaRelay {
           if (report && Number.isFinite(data.buffered)) this.playbackHealth.set(fromUserId, { bufferedMs: (data.buffered / context.sampleRate) * 1000, cutMs: ((data.cutSamples ?? 0) / context.sampleRate) * 1000, gaps: data.gaps ?? 0 });
           if (data?.type !== 'rendered' || !Number.isFinite(data.samples) || !(data.samples > 0)) return;
           this.counters.playedChunks++;
+          if (!decoder.screen) this.unplayedSince.delete(normalizeStableUserId(decoder.userId));
           if (!decoder.screen && context.state === 'running' && this.isRoomReady()) this.lastRenderedAt.set(decoder.userId, Date.now());
           if (!decoder.screen && !this.readyUsers.has(decoder.userId) && context.state === 'running' && this.isRoomReady()) {
             const samples = (this.renderedMicSamples.get(fromUserId) ?? 0) + data.samples;
             this.renderedMicSamples.set(fromUserId, samples);
             if (samples >= context.sampleRate / 2) {
               this.readyUsers.add(decoder.userId);
-              this.onRemoteAudioReady?.(normalizeStableUserId(decoder.userId));
+              this.comesOut(decoder.userId);
             }
           }
         };
@@ -882,11 +971,7 @@ export class WabidbMediaRelay {
   }
 
   /** Ramp one chain's pan + distance attenuation to its stored position. */
-  private applyChainPosition(chain: {
-    panner: StereoPannerNode;
-    gain: GainNode;
-    position: { x: number; y: number; z: number };
-  }): void {
+  private applyChainPosition(chain: PlaybackChain): void {
     const now = this.audioContext?.currentTime ?? 0;
     try {
       const pan = Math.max(-1, Math.min(1, chain.position.x / 6));
@@ -927,6 +1012,8 @@ export class WabidbMediaRelay {
     this.renderedMicSamples.clear();
     this.playbackHealth.clear();
     this.lastRenderedAt.clear();
+    this.heardHere.clear();
+    this.unplayedSince.clear();
     this.localStream = null;
     this.screenStream = null;
     this.roomReady = false;
@@ -940,15 +1027,7 @@ export class WabidbMediaRelay {
     this.nativePlayback?.stop();
     this.nativePlayback = null;
     // Phase 3: tear down every per-user playback chain.
-    for (const chain of this.userPlaybackChains.values()) {
-      try {
-        chain.worklet.disconnect();
-        chain.panner.disconnect();
-        chain.gain.disconnect();
-      } catch {
-        /* already detached */
-      }
-    }
+    for (const chain of this.userPlaybackChains.values()) endPlayback(chain);
     this.userPlaybackChains.clear();
     this.pendingPositions.clear();
     // Phase 2: the shared graph context serves every relay — only close one

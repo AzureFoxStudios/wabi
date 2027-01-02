@@ -1,4 +1,5 @@
 import { stripHtmlTags } from './stripHtmlTags';
+import { flowsAsWords } from './flow/fences';
 /** Automatic file previews are deliberately small, text-only, and escaped by Svelte. */
 export function canPreviewLoreText(path: string, bytes: number): boolean {
  return Number.isFinite(bytes) && bytes >= 0 && bytes <= 65536 && /\.(txt|md|rs|ts|tsx|js|jsx|json|toml|yaml|yml|py|css|html|svelte|sh|c|cpp|h|go|sql)$/i.test(path);
@@ -20,9 +21,9 @@ export function wikiCardExcerpt(body: string): string {
  return clip(plainWords(body), 180);
 }
 
-/** A post or page as plain words on one line: no Markdown marks, link targets, table rules or list dashes, and nothing a spoiler hides (the marks `markdown.ts` reads). */
+/** A post or page as plain words on one line: a flow map by its title, no Markdown marks, link targets, table rules or list dashes, and nothing a spoiler hides (the marks `markdown.ts` reads). */
 export function plainWords(body: string): string {
- const words = body
+ const words = flowsAsWords(body)
   .replace(/\|\|.+?\|\|/g,'•••')
   .replace(/!\[[^\]]*\]\([^)]*\)/g,'')
   .replace(/\[\[(?:[^\]|\n]*\|)?([^\]\n]+)\]\]/g,'$1')

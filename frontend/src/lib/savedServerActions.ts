@@ -9,11 +9,14 @@ import type { SavedServerEntry } from './savedServers';
 import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api';
 import { authSessionGeneration, getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster } from './communityRoster';
-import { getConfiguredServerRememberPreference, normalizeServerUrl, resolveServerUrl, setConfiguredServerUrl, useServerInThisTab } from './serverUrl';
+import { carryPresence } from './presenceChoice';
+import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl, stayedAfterAll } from './serverUrl';
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
+import { areTunnelAndUsualAddress, rememberNextServer } from './tailcatConnection';
 import { injectNeutralBranding } from './components/loginHelpers';
+import { homePath, isOpeningPage } from './place';
 
 /** The newest request per server. An older answer may come later and be one for somebody not signed
  *  in, without the Reference Desk: it must not replace the newer one. */
@@ -262,6 +265,7 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 	const normalizedUrl = normalizeServerUrl(url);
 	if (!normalizedUrl || !browser) return;
 	const request = ++switchRequest;
+	leavingFor.set(normalizedUrl);
 	void (async () => {
 		const fromUrl = normalizeServerUrl(resolveServerUrl().url);
 		const accountId = fromUrl ? getStoredDbUserId(fromUrl) : null;
@@ -274,6 +278,9 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 				normalizeServerUrl(resolveServerUrl().url) === fromUrl &&
 				getAuthToken(fromUrl) === token && getStoredDbUserId(fromUrl) === accountId &&
 				authSessionGeneration(fromUrl) === generation) {
+				// Whoever is invisible stays invisible in the same community, also with a sign-in of its own there.
+				const accountThere = getStoredDbUserId(normalizedUrl);
+				if (!accountThere || accountThere === accountId) carryPresence(fromUrl, normalizedUrl);
 				const destinationToken = getAuthToken(normalizedUrl);
 				if (!destinationToken || destinationToken === token) {
 					setAuthToken(token, normalizedUrl);
@@ -283,29 +290,35 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 			}
 		}
 		if (request !== switchRequest) return;
-		if (onlyHere) useServerInThisTab(normalizedUrl);
-		else setConfiguredServerUrl(normalizedUrl, getConfiguredServerRememberPreference());
+		// Only the choice goes along, never a sign-in.
+		if (fromUrl && areTunnelAndUsualAddress(fromUrl, normalizedUrl)) carryPresence(fromUrl, normalizedUrl);
+		goToServerOnLoad(normalizedUrl, onlyHere, rememberNextServer());
 		recordSuccessfulServerConnection({ url: normalizedUrl });
 		enterCommunityApp();
 	})();
 }
 
 /** Pages that are not the community app: a reload there would land back on the same page. */
-const OUTSIDE_APP = /^\/(?:host|join|personal)(?:\/|$)/;
+const isOutsideApp = (): boolean => /^\/(?:host|join|personal|opening)(?:\/|$)/.test(window.location.pathname) || isOpeningPage();
 
 /** Load the community app for the configured server, from wherever the choice was made. */
 function enterCommunityApp(): void {
-	if (OUTSIDE_APP.test(window.location.pathname)) window.location.assign('/');
+	if (isOutsideApp()) window.location.assign(homePath());
 	else window.location.reload();
+}
+
+/** For a click: you are on this server, and not on the way to another one. On the way, the click is the way back. */
+export function staysOn(server: { url: string; isActive: boolean }): boolean {
+	return server.isActive && ((get(leavingFor) ?? server.url) === server.url || stayedAfterAll());
 }
 
 /**
  * Choose a server from a list of saved ones. The server you are already in needs no switch, but
- * from a page outside the app (/host, /join) choosing it still has to take you there.
+ * from a page outside the app (/host, /join, the opening page) choosing it still has to take you there.
  */
 export function openSavedServer(server: { url: string; isActive: boolean }): void {
-	if (!server.isActive) switchToSavedServer(server.url);
-	else if (browser && OUTSIDE_APP.test(window.location.pathname)) enterCommunityApp();
+	if (!staysOn(server)) switchToSavedServer(server.url);
+	else if (browser && isOutsideApp()) enterCommunityApp();
 }
 
 export function switchToSavedServerChannel(url: string, channelId: string): void {

@@ -9,16 +9,30 @@
 export const FRAME_CHECK_MS = 1200;
 const STILL_CHECKS = 2;
 
-type FrameSource = Pick<HTMLVideoElement, 'getVideoPlaybackQuality'>;
+type FrameSource = Pick<HTMLVideoElement, 'getVideoPlaybackQuality'> & Partial<Pick<HTMLVideoElement, 'requestVideoFrameCallback'>>;
 
 export function watchCameraFrames(video: FrameSource, onchange: (still: boolean) => void): () => void {
 	let last = -1;
 	let quiet = 0;
 	let still = false;
+	// Firefox counts 0 pictures for every live stream, but it tells when it shows the next one.
+	let shown = 0;
+	let waiting = false;
+	const askForNext = () => {
+		if (waiting) return;
+		waiting = true;
+		video.requestVideoFrameCallback?.(() => { waiting = false; shown += 1; });
+	};
 	const timer = setInterval(() => {
 		// A hidden page draws nothing; that says nothing about the camera.
 		if (typeof document !== 'undefined' && document.hidden) return;
-		const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+		const counted = video.getVideoPlaybackQuality().totalVideoFrames;
+		if (!counted) {
+			// It neither counts nor tells: nobody knows, so the picture stays.
+			if (!video.requestVideoFrameCallback) return;
+			askForNext();
+		}
+		const frames = counted || shown;
 		quiet = frames === last ? quiet + 1 : 0;
 		last = frames;
 		const next = quiet >= STILL_CHECKS;

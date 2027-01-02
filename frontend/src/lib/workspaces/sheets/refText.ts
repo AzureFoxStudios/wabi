@@ -20,10 +20,10 @@ export interface RefMatch {
 	row: number;
 }
 
-const REF_SOURCE = String.raw`(?<![A-Za-z0-9_.$'])((?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!)?)(\$?)([A-Za-z]{1,4})(\$?)([1-9]\d*)(?![A-Za-z0-9_(])`;
+const REF_SOURCE = String.raw`(?<![\p{L}\p{M}0-9_.$'])((?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!)?)(\$?)([A-Za-z]{1,4})(\$?)([1-9]\d*)(?![A-Za-z0-9_(])`;
 
 export function findRefs(text: string): RefMatch[] {
-	const pattern = new RegExp(`"(?:[^"]|"")*"|${REF_SOURCE}`, 'g');
+	const pattern = new RegExp(`"(?:[^"]|"")*"|${REF_SOURCE}`, 'gu');
 	const found: RefMatch[] = [];
 	let match: RegExpExecArray | null;
 	while ((match = pattern.exec(text))) {
@@ -48,22 +48,51 @@ function render(ref: Pick<RefMatch, 'sheet' | 'absCol' | 'col' | 'absRow' | 'row
 export interface Limits { rows: number; columns: number }
 const DEFAULT_LIMITS: Limits = { rows: 10000, columns: 256 };
 
+const WHOLE = /"(?:[^"]|"")*"|(?<![\p{L}\p{M}0-9_.$':])((?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!)?)(?:(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)([1-9]\d*):(\$?)([1-9]\d*))(?![A-Za-z0-9_.(:$!])/gu;
+/** Whole columns and rows in the text (A:A, $1:3), moved: columns only sideways, rows only up and down. */
+function shiftedWholes(input: string, dr: number, dc: number, limits: Limits) {
+	return [...input.matchAll(WHOLE)].flatMap((m) => {
+		if (m[3] === undefined && m[7] === undefined) return []; // a string literal
+		const columns = m[3] !== undefined, limit = columns ? limits.columns : limits.rows;
+		const ends = (columns ? [[m[2], columnIndex(m[3])], [m[4], columnIndex(m[5])]] : [[m[6], Number(m[7]) - 1], [m[8], Number(m[9]) - 1]]) as [string, number][];
+		const moved = ends.map(([fixed, index]) => ({ fixed, index: fixed ? index : index + (columns ? dc : dr) }));
+		const text = moved.some(({ index }) => index < 0 || index >= limit) ? '#REF!' : m[1] + moved.map(({ fixed, index }) => fixed + (columns ? columnName(index) : index + 1)).join(':');
+		return [{ start: m.index, end: m.index + m[0].length, text }];
+	});
+}
+
 /**
  * The formula as it reads after moving `dr` rows and `dc` columns: relative parts move, parts
  * marked $ stay. A reference pushed off the sheet becomes #REF!, as in Excel. Not a formula: unchanged.
  */
 export function shiftFormulaText(input: string, dr: number, dc: number, limits: Limits = DEFAULT_LIMITS): string {
 	if (!input.startsWith('=') || (dr === 0 && dc === 0)) return input;
-	let out = '';
-	let at = 0;
-	for (const ref of findRefs(input)) {
+	const cells = findRefs(input).map((ref) => {
 		const column = ref.absCol ? columnIndex(ref.col) : columnIndex(ref.col) + dc;
 		const row = ref.absRow ? ref.row : ref.row + dr;
-		out += input.slice(at, ref.start);
-		out += column < 0 || column >= limits.columns || row < 1 || row > limits.rows
-			? '#REF!'
-			: render({ ...ref, col: columnName(column), row });
-		at = ref.end;
+		const there = column >= 0 && column < limits.columns && row >= 1 && row <= limits.rows;
+		return { start: ref.start, end: ref.end, text: there ? render({ ...ref, col: columnName(column), row }) : '#REF!' };
+	});
+	let out = '';
+	let at = 0;
+	for (const { start, end, text } of [...cells, ...shiftedWholes(input, dr, dc, limits)].sort((a, b) => a.start - b.start)) {
+		out += input.slice(at, start) + text;
+		at = end;
+	}
+	return out + input.slice(at);
+}
+
+/** The formula as it reads from another sheet: what pointed at its own sheet now says which one that is. */
+export function fromSheet(input: string, sheetName: string): string {
+	if (!input.startsWith('=')) return input;
+	const refs = findRefs(input), own = `'${sheetName.replaceAll("'", "''")}'!`;
+	// In A1:B2 the sheet stands in front once, in A:A too.
+	const starts = refs.filter((ref, i) => !ref.sheet && !(i > 0 && input.slice(refs[i - 1].end, ref.start).trim() === ':')).map((ref) => ref.start);
+	for (const m of input.matchAll(WHOLE)) if (!m[1] && (m[3] ?? m[7]) !== undefined) starts.push(m.index);
+	let out = '', at = 0;
+	for (const start of starts.sort((a, b) => a - b)) {
+		out += input.slice(at, start) + own;
+		at = start;
 	}
 	return out + input.slice(at);
 }

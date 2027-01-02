@@ -1,6 +1,6 @@
 # Wabi Roadmap
 
-**Updated:** 2026-09-14  
+**Updated:** 2026-12-31 (what is wrong by now is repaired; the order of the priorities is still that of September)  
 **Status:** living priority map, not a release promise.
 
 Wabi already has a wide feature surface. The priority now is less “add another tab” and more **make the existing product coherent, recoverable, secure, and pleasant enough to trust**.
@@ -36,7 +36,7 @@ The active execution plan is the [production-pilot finishing campaign](plans/202
 ### Communication and profiles
 
 - Finish the DM/profile interaction cleanup so “click a person → talk to them” has one obvious path.
-- Keep private-message UI honest about the current server-readable security model.
+- Keep the private-message UI honest: experimental encryption, or server-readable by choice.
 - Evolve profiles, notes, social context, and game/project surfaces without creating a global Wabi identity service.
 - Any future cross-server friend convenience should remain **client-owned/non-federated** unless the architecture is deliberately changed and reviewed.
 
@@ -78,7 +78,7 @@ The active execution plan is the [production-pilot finishing campaign](plans/202
 
 ### Plugins
 
-- Keep runtime plugins opt-in/off by default until permission enforcement and isolation expectations are independently audited.
+- Decide how add-ons made by others run and what they may do. Today's server has no loader for them.
 - Make dependency requirements and missing-addon errors explicit in UI.
 - Preserve package checksum/signing/scanning/audit controls while defining what they **do not** sandbox.
 - Add richer integration surfaces only when core workspaces cannot solve the use case cleanly.
@@ -109,7 +109,7 @@ The **Authority is the single source of truth**. Copying the database between ru
 
 ## Security/privacy work that should not be shortcut
 
-- End-to-end encryption for DMs/private rooms is a future security project, not a label to apply to current server-readable messages.
+- Encryption of private chats is built and experimental. What it still needs, and what lifts the label: [ENCRYPTION_STATUS.md](ENCRYPTION_STATUS.md).
 - Any E2EE design must cover text, attachments, multi-device keys, verification/key changes, logging, backup/recovery expectations, and downgrade prevention before Wabi claims operator blindness.
 - Retention controls and E2EE are separate features.
 

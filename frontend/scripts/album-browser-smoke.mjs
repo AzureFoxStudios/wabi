@@ -81,7 +81,7 @@ try {
 	const page = await signedIn(owner);
 	// A picture opens from the list.
 	await page.locator('.item-row').filter({ hasText: 'two.png' }).locator('button.item-preview').click();
-	const viewer = page.locator('.album-viewer-modal');
+	const viewer = page.locator('.viewer');
 	await viewer.waitFor();
 	assert.match(await viewer.textContent(), /two\.png/);
 	await picture(page, 'viewer');
@@ -90,7 +90,7 @@ try {
 
 	// "Feature" is offered neither in the header nor in the album's menu.
 	await page.locator('.album-card').first().click({ button: 'right' });
-	const menu = page.locator('.album-context-menu');
+	const menu = page.getByRole('menu', { name: 'What you can do: Holiday', exact: true });
 	await menu.waitFor();
 	assert.ok(await menu.getByRole('menuitem').count() >= 2);
 	assert.doesNotMatch(await menu.textContent() + await page.locator('.items-header').textContent(), /feature/i);
@@ -116,15 +116,13 @@ try {
 	const other = await signedIn(adder);
 	await byHand(other);
 	await shows(other, order);
-	// The second person may not arrange this album: the old order comes back, with a reason.
-	await other.locator('.item-row').filter({ hasText: 'two.png' }).dragTo(other.locator('.item-row').filter({ hasText: 'three.png' }));
-	await other.getByRole('alert').first().waitFor();
-	await shows(other, order);
+	// The second person may not arrange this album, so nothing offers it.
+	assert.equal(await other.locator('.item-row[draggable="true"]').count(), 0);
+	assert.equal(await other.getByText('drag and drop to reorder').count(), 0);
 
 	// A second drag while the first is on its way is saved too. A window without the focus cannot drag.
 	await page.bringToFront();
 	await page.route('**/items/reorder', async route => { await page.waitForTimeout(1500); await route.continue(); });
-	const readAgain = page.waitForResponse(response => response.request().method() === 'GET' && response.url().includes(`/albums/${album}/items?`));
 	let answers = 0;
 	page.on('response', response => { if (response.url().endsWith('/items/reorder')) answers++; });
 	await row('two.png').dragTo(row('three.png'));
@@ -136,15 +134,14 @@ try {
 	const kept = await call(`/albums/${album}/items`, 'GET', undefined, owner);
 	assert.deepEqual(kept.items.map(item => item.attachment_name), ['one.png', 'two.png', 'three.png']);
 	await page.unroute('**/items/reorder');
-	await readAgain;
-	// The album changed meanwhile: the reason is shown and the list is the real one. The page reads
-	// the album after saving and every 20 seconds, so until its next save it is given the album as it was.
+	// The album changed meanwhile: the reason is shown and the list is the real one. The page hears of the
+	// change and reads the album again, so until its next save it is given the album as it was.
 	let asItWas = true;
 	page.on('request', request => { if (request.url().endsWith('/items/reorder')) asItWas = false; });
 	await page.route(url => url.pathname.endsWith(`/albums/${album}/items`), route => asItWas ? route.fulfill({ json: kept }) : route.continue());
 	const extra = (await call(`/albums/${album}/items`, 'POST', { attachmentUrl: file, attachmentName: 'four.png', attachmentMime: 'image/png' }, adder)).item.id;
 	await row('three.png').dragTo(row('one.png'));
-	await page.getByRole('alert').filter({ hasText: 'The order was not saved' }).waitFor();
+	await page.locator('.w-toast__msg', { hasText: "The new order wasn't saved." }).waitFor();
 	await shows(page, ['one.png', 'two.png', 'three.png', 'four.png']);
 	await call(`/albums/${album}/items/${extra}`, 'DELETE', undefined, adder);
 	await page.reload();
@@ -169,9 +166,14 @@ try {
 
 	await other.bringToFront();
 	// Who added an item takes it out; the others stay, in their order.
-	const deletes = other.locator('.item-row').getByRole('button', { name: 'Delete', exact: true });
-	assert.deepEqual(await deletes.evaluateAll(buttons => buttons.map(button => !button.disabled)), [false, false, true]);
-	await deletes.last().click();
+	const remove = other.getByRole('menuitem', { name: 'Delete', exact: true });
+	for (const [name, mine] of [['three.png', 0], ['one.png', 0], ['two.png', 1]]) {
+		await other.keyboard.press('Escape');
+		await other.locator('.item-row').getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+		await other.getByRole('menuitem', { name: 'Download', exact: true }).waitFor();
+		assert.equal(await remove.count(), mine, name);
+	}
+	await remove.click();
 	const question = other.getByRole('dialog').or(other.getByRole('alertdialog')).last();
 	await question.getByRole('button', { name: 'Delete', exact: true }).click();
 	await shows(other, ['three.png', 'one.png']);

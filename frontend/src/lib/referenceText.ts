@@ -16,7 +16,7 @@ export function referenceText(item: MentionSuggestion, server: string): string {
 		const known = resolveObjectRef(item.value);
 		if (/^[wfg]\/[-a-zA-Z0-9_]+$/.test(item.value) && known.status === 'unique' && known.record.id === item.targetId) return `^${item.value} `;
 		// Two items of the same name, or a name in another script: the address says which one.
-		return `[${label(item.label)}](${base}/c/${item.channelId}?ref=${encodeURIComponent(`${item.kind}:${item.targetId}`)}) `;
+		return `[${label(item.sentAs ?? item.label)}](${base}/c/${item.channelId}?ref=${encodeURIComponent(`${item.kind}:${item.targetId}`)}) `;
 	}
 	return `@${item.value} `;
 }

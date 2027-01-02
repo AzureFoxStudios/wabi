@@ -908,6 +908,8 @@ pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsCl
 pub(crate) struct ChatFiles<'a> {
     watch: Watch<'a>,
     unused: Vec<String>,
+    /// Unused at the look, but the closing found them in use: in a settings file, or meanwhile.
+    left_open: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// What the look says about one open file.
@@ -921,7 +923,9 @@ pub(crate) enum OutsideUse {
 
 impl ChatFiles<'_> {
     pub(crate) fn about(&self, name: &str) -> OutsideUse {
-        if self.unused.iter().any(|unused| unused == name) {
+        if self.left_open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(name) {
+            OutsideUse::Used
+        } else if self.unused.iter().any(|unused| unused == name) {
             OutsideUse::Unused
         } else if self.watch.names.iter().any(|known| known == name) {
             OutsideUse::Used
@@ -948,10 +952,12 @@ pub(crate) async fn look_for_uses_outside_chat<'a>(state: &'a AppState, chat: &s
         let used = in_use(used_in_database(state, &open, Except { message: "", rooms: &rooms }).await, &open);
         open.into_iter().zip(used).filter(|(_, used)| !used).map(|(name, _)| name).collect()
     };
-    ChatFiles { watch, unused }
+    ChatFiles { watch, unused, left_open: Default::default() }
 }
 
-/// Close those of `names` that are still unused. The answer: which were closed.
+/// Close those of `names` that are still unused. The answer: which were closed. The others count
+/// as used from here on, so the next turn passes over them. When it cannot be found out, that is
+/// an error: the chat stays marked, and it is tried again later.
 /// The caller may hold the membership gate; nobody who has the gate of
 /// `UploadWrites` waits for that.
 pub(crate) async fn close_unused_of_chat(state: &AppState, looked: &ChatFiles<'_>, chat: &str, names: &[String], actor: u64) -> std::io::Result<Vec<String>> {
@@ -962,12 +968,14 @@ pub(crate) async fn close_unused_of_chat(state: &AppState, looked: &ChatFiles<'_
     }
     let _decided = state.wdb.upload_writes.gate.write().await;
     let in_memory = used_in_memory(state, &names, Except { message: "", rooms: &rooms }).await;
-    let in_settings = in_use(used_in_settings(state, &names).await, &names);
-    let in_documents = in_use(used_in_changed_documents(state, &names).await, &names);
-    let closing: Vec<String> = names.into_iter().enumerate()
-        .filter(|(at, name)| !looked.watch.used(name) && !in_memory[*at] && !in_settings[*at] && !in_documents[*at])
-        .map(|(_, name)| name)
-        .collect();
+    let in_settings = used_in_settings(state, &names).await.map_err(std::io::Error::other)?;
+    let in_documents = used_in_changed_documents(state, &names).await.map_err(std::io::Error::other)?;
+    let (mut closing, mut used) = (Vec::new(), Vec::new());
+    for (at, name) in names.into_iter().enumerate() {
+        let list = if looked.watch.used(&name) || in_memory[at] || in_settings[at] || in_documents[at] { &mut used } else { &mut closing };
+        list.push(name);
+    }
+    looked.left_open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(used);
     if !closing.is_empty() {
         state.upload_registry.revoke_all(&closing, state.wdb.engine(), actor).await?;
     }

@@ -210,7 +210,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     if cmd.get("text").is_some_and(|value| !value.is_string())
         || cmd.get("type").is_some_and(|value| !value.is_string())
-        || cmd.get("clientMessageId").is_some_and(|value| !value.is_string())
+        // The app's own has the id of the room and some fifty characters more.
+        || cmd.get("clientMessageId").is_some_and(|value| value.as_str().is_none_or(|id| id.len() > 512))
     {
         fail("invalid_request", "rejected", "The message request is invalid.");
         return;
@@ -389,6 +390,13 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     }
 
+    let bytes = crate::event_budget::Weight::bytes(&cmd);
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message(&state.app, user_id_num, bytes).await {
+        fail(code, "rejected", message);
+        return;
+    }
+
+    let marked = extras.entities_json.clone();
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
         if e2ee {
@@ -430,17 +438,13 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             "files": [],
         })
     } else {
-        json!({
+        let mut view = json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp,
-            "type": cmd.get("type").and_then(|v| v.as_str()).unwrap_or("text"),
-            "clientMessageId": client_message_id.clone(), "encrypted": cmd.get("encrypted"), "iv": cmd.get("iv"),
-            "isSpoiler": is_spoiler, "replyTo": cmd.get("replyTo"), "gifUrl": cmd.get("gifUrl"),
-            "emojiUrl": cmd.get("emojiUrl"), "emojiName": cmd.get("emojiName"), "fileUrl": cmd.get("fileUrl"),
-            "fileName": cmd.get("fileName"), "fileSize": cmd.get("fileSize"), "files": cmd.get("files"),
-            "attachmentEncryption": cmd.get("attachmentEncryption"), "attachmentStorage": cmd.get("attachmentStorage"),
-            "entities": cmd.get("entities"),
-        })
+            "clientMessageId": client_message_id.clone(), "isSpoiler": is_spoiler,
+        });
+        crate::message_content::show_sent(&mut view, &cmd, &files, marked);
+        view
     };
     state.app.small_copies.mark(&mut message_view);
 
@@ -452,6 +456,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
         if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
         msgs.push(message_view.clone());
+        state.app.latest_bytes.added(&mut session, &channel_id, crate::event_budget::Weight::bytes(&message_view));
     }
     drop(retention_guard);
 
@@ -477,7 +482,6 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
 /// the same way, and each page asks anew who may read the room and from when.
 #[allow(dead_code)]
 async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
-    use wabidb::projections::messages::MessagePageCursor;
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let refuse = |code: &str, error: &str| {
         let _ = socket.emit("history-error", &json!({
@@ -531,8 +535,8 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 {
                     let older = limit.saturating_sub(1) / 2;
                     let newer = limit.saturating_sub(1) - older;
-                    let back = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(id), older).await;
-                    let on = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::After(id), newer).await;
+                    let back = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::Before(id), older, PAGE_BYTES / 2).await;
+                    let on = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::After(id), newer, PAGE_BYTES / 2).await;
                     back.and_then(|(mut page, has_more)| {
                         let (rest, newer) = on?;
                         has_newer = newer;
@@ -550,7 +554,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 (_, Some(id)) => MessagePageCursor::After(id),
                 _ => MessagePageCursor::Latest,
             };
-            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
+            state.app.wdb.list_messages_within(&channel_id, cursor, limit, PAGE_BYTES).await
         };
         let (mut typed_msgs, mut has_more) = match history {
             Ok(page) => page,
@@ -563,13 +567,10 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         if typed_msgs.len() < found {
             // The page reached what this person deleted: for them it ends here.
             has_more = false;
-        } else if has_more && cutoff.is_some() && after.is_none() {
-            // Or just before it: then there is nothing older for them either.
-            if let Some(first) = typed_msgs.first() {
-                match state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(&first.message_id), 1).await {
-                    Ok((older, _)) => has_more = older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)),
-                    Err(error) => { unreadable(&error); return; }
-                }
+        } else if has_more && after.is_none() {
+            match older_is_shown(&state, &channel_id, cutoff, &typed_msgs).await {
+                Ok(more) => has_more = more,
+                Err(error) => { unreadable(&error); return; }
             }
         }
         let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
@@ -580,10 +581,19 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         (messages, has_more)
     };
     attach_reactions(&state, &socket, &mut messages).await;
+    answered(&socket, &messages);
     let _ = socket.emit("history-loaded", &json!({
         "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
     }));
+}
+
+/// Whether this person sees what is older than a page, when they see all of the page: what a DM
+/// had before they deleted it may begin right there.
+async fn older_is_shown(state: &SioState, channel_id: &str, cutoff: Option<i64>, page: &[wabidb::domain::Message]) -> wabidb::error::Result<bool> {
+    let (Some(first), Some(_)) = (page.first(), cutoff) else { return Ok(true) };
+    let (older, _) = state.app.wdb.list_messages_page(channel_id, MessagePageCursor::Before(&first.message_id), 1).await?;
+    Ok(older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)))
 }
 
 /// Stored messages as the app is sent them, with a name for each author. One
@@ -627,7 +637,10 @@ async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
         crate::error::Result::Ok(messages)
     };
     match read.await {
-        Ok(messages) => { let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages })); }
+        Ok(messages) => {
+            answered(&socket, &messages);
+            let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages }));
+        }
         Err(error) => {
             warn!("pins of {} not read: {}", channel_id, error);
             let _ = socket.emit("pins-error", &json!({ "channelId": channel_id, "error": "Pinned messages could not be loaded" }));

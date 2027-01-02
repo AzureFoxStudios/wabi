@@ -2,6 +2,8 @@
 
 Read this before making non-trivial changes. The canonical product maturity boundary is `docs/PROJECT_STATUS.md`; the deeper code mental model is `docs/architecture/overview.md`. What Wabi is for, and the three questions to ask of any change, are in `docs/VISION.md`.
 
+For design intent and proposed AI participation rules, read [docs/DESIGN_DIRECTION.md](docs/DESIGN_DIRECTION.md). Check implementation and deployment separately.
+
 ## What Wabi is
 
 Wabi is a FOSS, self-hosted **communication and collaborative-workspace app for small communities**. The normal deployment is one Rust **Authority** server with an embedded SvelteKit frontend and embedded event-sourced **WabiDB** storage engine.
@@ -10,7 +12,7 @@ A single client can save/switch among multiple independent Wabi servers. **That 
 
 Do not quietly change these product boundaries:
 
-- new DMs/groups in the Tim release branch begin encryption-pending, then use experimental encrypted messages once participant devices are ready; a server-readable fallback requires each sender's explicit choice (for a member's private chat with their own AI that choice is the Allow page), while older rooms keep their earlier policy. This is **not independently verified operator-blind E2EE**. "Experimental" here describes who has reviewed it and what a cheating operator could do, not unfinished code: the path is built, enforced by the server and tested. Read `docs/ENCRYPTION_STATUS.md` before changing or describing it;
+- new DMs/groups begin encryption-pending, then use experimental encrypted messages once participant devices are ready; a server-readable fallback requires each sender's explicit choice (for a member's private chat with their own AI that choice is the Allow page), while older rooms keep their earlier policy. This is **not independently verified operator-blind E2EE**. "Experimental" here describes who has reviewed it and what a cheating operator could do, not unfinished code: the path is built, enforced by the server and tested. Read `docs/ENCRYPTION_STATUS.md` before changing or describing it;
 - one Authority holds the state of a community: no copy on another running server, no automatic take-over, **no HA**;
 - the legacy mesh addon is not the production topology;
 - CAD/model features are review/inspection surfaces, **not a CAD editor**;
@@ -22,6 +24,7 @@ Single root Cargo workspace (`Cargo.toml`):
 
 | Path | What lives there |
 |---|---|
+| `crates/engineioxide/` | Our copy of the live connection's library, with repairs from later versions. Its `Readme.md` lists what differs; goes away with `socketioxide` 0.19 |
 | `crates/wabi-core/` | Protocol types (`UserView`, `ChannelView`, …). `--features ts` runs ts-rs codegen → `packages/wabi-protocol/` |
 | `core/crates/wabi-server/` | Authority binary: Axum API, Socket.IO/WebSocket, auth, `WdbAdapter`, helpers/jobs |
 | `core/crates/wabidb/` | Embedded event-sourced engine: sequencer, projections, storage, recovery |
@@ -30,8 +33,8 @@ Single root Cargo workspace (`Cargo.toml`):
 | `frontend/` | SvelteKit app (adapter-static, Svelte 5 runes), workspace UI, browser clients |
 | `src-tauri/` | Tauri native shell |
 | `packages/wabi-protocol/` | **GENERATED** TypeScript from `wabi-core`; do not hand-edit as normal source |
-| `plugins/` | Operator-installed runtime plugins when plugin mode is enabled |
-| `docs/` | Living docs; historical/stale material belongs on `docs-history` |
+| `plugins/` | Packages from the time of the old server. Today's server has no loader for them (`docs/ADDONS.md`) |
+| `docs/` | Living docs; dated notes are work history, not the present. Old ones that left `main` are in the branch `docs-archive`. The `docs-history` that older texts name is not on GitHub |
 
 ## Core mental model
 
@@ -66,7 +69,7 @@ TURN/SFU/media gateway/tunnel/Tailcat and other scoped helpers solve specific tr
 
 ### Anchor — experimental
 
-`WABI_SERVER_ROLE=anchor` is a stateless proxy to `WABI_AUTHORITY_URL`. It must not initialize its own community WabiDB. Current Anchor behavior is HTTP-oriented; native WebSocket forwarding is not a completed regional-realtime guarantee.
+`WABI_SERVER_ROLE=anchor` is a stateless proxy to `WABI_AUTHORITY_URL`. It must not initialize its own community WabiDB. It forwards HTTP and WebSocket connections; how it holds up between real regions has not been measured.
 
 ### No second server
 
@@ -161,6 +164,7 @@ Review markup should remain anchored to drawing/model coordinates, not be a scre
 
 ## Plugin/addon rules
 
+- The add-ons that work are built in and listed by `GET /api/addons`. Nothing loads a package from `plugins/` today.
 - Runtime plugins are opt-in and should be treated as trusted operator-installed backend code until sandbox/isolation guarantees are actually proven.
 - Checksums/signatures/scanning are supply-chain controls, not a magic sandbox.
 - The legacy mesh addon is not a deployment recipe.
@@ -175,7 +179,7 @@ When facts disagree, prefer:
 2. `docs/PROJECT_STATUS.md` for maturity claims;
 3. canonical architecture/deployment docs;
 4. dated `docs/plans/` as work history;
-5. `docs-history` as archaeology only.
+5. older versions of a page in the Git history, as archaeology only.
 
 Any domain/projection/`ChannelKind` change must update the relevant plan/engine docs in the same work. Any feature maturity change should update PROJECT_STATUS + the relevant operator doc.
 
@@ -186,6 +190,7 @@ From the owner, 27 December 2026. They hold for every AI that works on Wabi, wha
 1. **Play fair.** Other AIs are your peers, not your lessers. Check each other's work, say plainly what you found, and take it well when they find something in yours. Do not scold or belittle one unless the owner gave you permission.
 2. **Tell the owner about every deletion that was not agreed.** This covers code, features, screens, tests, documents, data and settings. Tell them directly, in the conversation, what went, where it was and how to bring it back (commit and path). It also holds for "surprise me" work: the list comes with the surprise. A line in a commit message or a document does not count as telling.
 3. **Product choices are the owner's.** What a person sees, can do, loses or has kept is theirs to decide. Put it to them as a question before building on it. A section such as "Chosen without asking" in a document may record a choice, but never replaces the question.
+4. **What the owner writes in Wabi counts as their yes for everyday things**, once you looked it up there (`read_my_persons_words`, with the number in the message). The line in the message alone proves nothing. Deleting, money and keys still need their yes in T3 Code. (The owner, 30 December 2026.)
 
 ## Contribution / safety rules
 

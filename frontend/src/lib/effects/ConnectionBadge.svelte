@@ -4,9 +4,10 @@
 	import { _ } from '$lib/i18n';
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
+	import { activeServerUrl } from '$lib/serverUrl';
 	import { awayForUpdate, clockTime, downtime } from '$lib/downtime';
 
-	import { badgeIsLoud, badgeStatus, HICCUP_MS, type BadgeStatus } from './connectionBadgeStatus';
+	import { badgeIsLoud, badgeStatus, HICCUP_MS, isHomeAddress, type BadgeStatus } from './connectionBadgeStatus';
 
 	/** Finding 21: badge reflects Wabi socket health + browser network, not navigator.onLine alone. */
 	let browserOnline = true;
@@ -66,6 +67,8 @@
 	$: trouble = status === 'idle' || status === 'online' ? null : status;
 	// Loud says it in one word first, then what is going on.
 	$: words = !trouble ? '' : updating && $downtime ? $_('downtime.badge', { values: { time: clockTime($downtime.backBy) } }) : loud && trouble !== 'offline' ? `${labels.offline} · ${labels[trouble]}` : labels[trouble];
+	// This device has a network and the server does not answer. Which of the two it is, Wabi can't know.
+	$: why = loud && trouble !== 'offline' && isHomeAddress($activeServerUrl) ? $_('connection_badge.home_hint') : '';
 	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
 	// the window edge): the badge rises above them, so it never paints over Leave.
 	$: callBarRise = $callCornerClearance;
@@ -101,7 +104,7 @@
 <!-- Always here, so a screen reader hears the change and not a new region. -->
 <div class="badge-region" role="status" aria-live="polite" data-connection={status} style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}>
 	{#if trouble}
-		<span class="badge" class:badge--loud={loud} data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{words}</span>
+		<span class="badge" class:badge--loud={loud} data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{words}{#if why}<span class="badge__why">{why}</span>{/if}</span>
 	{/if}
 </div>
 
@@ -119,6 +122,10 @@
 		.badge-region {
 			right: 10px;
 			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 10px);
+		}
+		/* As wide as the message box: it stands clear of it, also when the line under the box takes three rows. */
+		.badge-region:has(.badge__why) {
+			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 46px);
 		}
 	}
 	.badge {
@@ -156,6 +163,18 @@
 		color: var(--w-on-danger, var(--w-bg));
 		font: var(--w-t-label);
 		box-shadow: var(--w-shadow);
+	}
+	.badge:has(.badge__why) {
+		flex-wrap: wrap;
+		height: auto;
+		max-width: min(340px, calc(100vw - 20px));
+		padding: 7px 14px;
+		row-gap: 2px;
+		white-space: normal;
+	}
+	.badge__why {
+		flex: 1 0 100%;
+		font: var(--w-t-small);
 	}
 	.badge__dot {
 		width: 6px;

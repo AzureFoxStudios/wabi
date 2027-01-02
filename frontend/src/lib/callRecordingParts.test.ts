@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { copyMayGo, dateForFileName, extensionFromMimeType, recordingFileName } from './callRecordingUtils';
+import { copyMayGo, dateForFileName, extensionFromMimeType, noRecorderHere, recordingFileName } from './callRecordingUtils';
 import { mimeCandidates, PRESETS, type CallRecordingSnapshot } from './callRecordingTypes';
 import { KEEP_UNSAVED_MS, sortLeft, type KeptRecording } from './callRecordingKeep';
-import { placeTiles, whoIsInThePicture } from './callRecordingVideo';
+import { noteAt, placeTiles, whoIsInThePicture } from './callRecordingVideo';
 import { buildRenderTiles, type RenderTile } from './callRenderModel';
 import { lengthSpotIn, roomForLength, withLength } from './webmLength';
 
@@ -32,6 +32,18 @@ describe('the file', () => {
 		expect(['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus'].map((type) => extensionFromMimeType('video', type))).toEqual(['mp4', 'webm']);
 		expect(['audio/mp4', 'audio/webm', 'audio/ogg'].map((type) => extensionFromMimeType('audio', type))).toEqual(['m4a', 'webm', 'ogg']);
 	});
+});
+
+test('the Linux app says beforehand that it can\'t record, though it has a recorder', () => {
+	const had = [globalThis.MediaRecorder, globalThis.AudioContext];
+	Object.assign(globalThis, { MediaRecorder: class {}, AudioContext: class {} });
+	try {
+		expect(noRecorderHere(true, true)).toBe('recording.cant_linux_app');
+		expect(noRecorderHere(true, false)).toBe('recording.cant_browser');
+		expect(noRecorderHere(false, true)).toBeNull();
+		Object.assign(globalThis, { MediaRecorder: undefined });
+		expect(noRecorderHere(false, true)).toBe('recording.cant_browser');
+	} finally { Object.assign(globalThis, { MediaRecorder: had[0], AudioContext: had[1] }); }
 });
 
 describe('what a closed page left behind', () => {
@@ -72,7 +84,7 @@ describe('the picture', () => {
 	const stream = (kind = 'video') => ({ getVideoTracks: () => (kind === 'video' ? [{}] : []), getAudioTracks: () => [] }) as unknown as MediaStream;
 	const snapshot = (over: Partial<CallRecordingSnapshot>): CallRecordingSnapshot => ({
 		activeCalls: [], screenShares: [], isInCall: true, isSharing: false, isMuted: false, isVideoOff: true, isLocalSpeaking: false, speaking: new Set(), localStream: stream('audio'), localScreenStream: null,
-		sessionIds: ['direct:user-2'], people: [{ userId: 'user-2', username: 'Bob' }], myName: 'Ann', remoteVideo: new Map(), localVideo: new Map(), ...over
+		sessionIds: ['direct:user-2'], people: [{ userId: 'user-2', username: 'Bob' }], myName: 'Ann', remoteVideo: new Map(), pictureNotes: new Map(), localVideo: new Map(), ...over
 	});
 	const tiles = (over: Partial<CallRecordingSnapshot>) => { const { participants, shares } = whoIsInThePicture(snapshot(over)); return buildRenderTiles(participants, shares).map((tile) => [tile.label, tile.kind, tile.stream]); };
 
@@ -88,10 +100,26 @@ describe('the picture', () => {
 		expect(tiles({ localVideo: new Map([['screen', screen]]) }).map(([label, kind]) => [label, kind])).toEqual([['Ann', 'avatar'], ['Bob', 'avatar'], ["Ann's Screen", 'screen']]);
 	});
 
+	test('a picture a weak line holds up keeps its place and says so', () => {
+		const [bob, screen] = [stream(), stream()], still = { words: 'still picture', blank: false }, none = { words: 'no picture', blank: true };
+		const now = snapshot({ remoteVideo: new Map([['user-2:camera', bob], ['user-2:screen', screen]]), pictureNotes: new Map([['user-2:camera', none], ['user-2:screen', still]]) });
+		const { participants, shares } = whoIsInThePicture(now);
+		expect(buildRenderTiles(participants, shares).map((tile) => [tile.label, tile.kind, noteAt(tile, now)])).toEqual([
+			['Ann', 'avatar', undefined], ["Bob's Screen", 'screen', still], ['Bob', 'video', none]
+		]);
+	});
+
 	test('a direct connection: nobody is there twice', () => {
 		const bob = stream();
 		const call = { userId: 'user-2', username: 'Bob', stream: bob, isVideoEnabled: true, isAudioEnabled: true, isSpeaking: false };
 		expect(tiles({ activeCalls: [call] })).toEqual([['Ann', 'avatar', expect.anything()], ['Bob', 'video', bob]]);
+	});
+
+	test('a direct connection that broke leaves no last picture; the one over the server is taken if there is one', () => {
+		const [bob, relayed] = [stream(), stream()];
+		const call = { userId: 'user-2', username: 'Bob', stream: bob, isDown: true, isVideoEnabled: true, isAudioEnabled: true, isSpeaking: false };
+		expect(tiles({ activeCalls: [call] }).map(([label, kind]) => [label, kind])).toEqual([['Ann', 'avatar'], ['Bob', 'avatar']]);
+		expect(tiles({ activeCalls: [call], remoteVideo: new Map([['user-2:camera', relayed]]) })).toContainEqual(['Bob', 'video', relayed]);
 	});
 });
 

@@ -5,6 +5,7 @@
 	 * the UI can offer View without subscribing to any screen bytes. */
 	import { hideLivekitScreenShare, viewLivekitScreenShare } from '$lib/callingLivekit';
 	import { _ } from '$lib/i18n';
+	import { putStream } from '$lib/mediaStreamBinding';
 
 	let { stream, muted = true, mirror = false }: { stream: MediaStream; muted?: boolean; mirror?: boolean } = $props();
 
@@ -24,8 +25,7 @@
 
 	$effect(() => {
 		if (!el || pending) return;
-		if (el.srcObject !== stream) el.srcObject = stream; // setting it again restarts the video
-		el.muted = muted;
+		putStream(el, stream);
 		void el.play().catch(() => undefined);
 	});
 </script>
@@ -37,7 +37,7 @@
 		<button type="button" class="w-btn" disabled={viewing || !ownerId} onclick={() => ownerId && viewLivekitScreenShare(ownerId)}>{$_('video_sink.view')}</button>
 	</div>
 {:else}
-	<video bind:this={el} playsinline autoplay class:mirror></video>
+	<video bind:this={el} playsinline autoplay {muted} class:mirror></video>
 	{#if isLivekitShare}
 		<button type="button" class="w-btn w-btn--sm stop" onclick={() => ownerId && hideLivekitScreenShare(ownerId)} title={$_('video_sink.stop_title')}>{$_('video_sink.stop')}</button>
 	{/if}

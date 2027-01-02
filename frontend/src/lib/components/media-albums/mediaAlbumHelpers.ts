@@ -1,6 +1,7 @@
+import { listedPicture } from '$lib/listedPicture';
 import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 import { getServerUrl } from '$lib/serverUrl';
-import { MediaAlbumApiError, type MediaAlbum, type MediaAlbumItem } from '$lib/api/albums';
+import type { MediaAlbum, MediaAlbumItem } from '$lib/api/albums';
 
 export type AlbumItemSortMode = 'manual' | 'newest' | 'oldest' | 'name';
 export type AlbumItemViewMode = 'list' | 'grid';
@@ -79,13 +80,8 @@ export function sortAlbumsForDisplay(nextAlbums: MediaAlbum[]): MediaAlbum[] {
 		});
 }
 
-export function formatTimestamp(timestamp: number | null | undefined): string {
-	if (!timestamp) return 'unknown';
-	try {
-		return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-	} catch {
-		return 'unknown';
-	}
+export function formatTimestamp(timestamp: number, locale: string): string {
+	return timestamp ? new Date(timestamp).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : '';
 }
 
 export function formatBytes(bytes: number): string {
@@ -118,6 +114,9 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 	return signUploadUrl(`${getServerUrl()}${normalizedPath}`);
 }
 
+/** What a list, a cover or a strip shows of a picture. */
+export const listedAlbumPicture = (item: MediaAlbumItem): string => listedPicture(resolveAlbumAssetUrl(item.attachmentUrl), item);
+
 export function isImageAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();
 	// The type decides where there is one: a title can end like a file name of another kind.
@@ -129,36 +128,11 @@ export function isVideoAlbumItem(item: MediaAlbumItem): boolean {
 	return mime.startsWith('video/') || !mime.startsWith('image/') && /\.(m4v|mov|mp4|ogv|webm)$/i.test(item.attachmentName);
 }
 
-export function albumItemKindLabel(item: MediaAlbumItem): string {
-	if (isImageAlbumItem(item)) return 'Image';
-	if (isVideoAlbumItem(item)) return 'Video';
-	if ((item.attachmentMime || '').startsWith('audio/')) return 'Audio';
-	const extension = item.attachmentName.split('.').pop()?.trim();
-	return extension ? extension.toUpperCase() : 'FILE';
-}
-
-export function formatAlbumActionError(
-	error: unknown,
-	fallback: string,
-	context: { mode: 'upload' | 'url' }
-): string {
-	if (error instanceof MediaAlbumApiError) {
-		if (error.code === 'ALBUM_UPLOAD_SIZE_LIMIT') {
-			const maxBytes = typeof error.details?.maxBytes === 'number' ? error.details.maxBytes : null;
-			if (maxBytes !== null) {
-				return `Album item exceeds your role size limit (${formatBytes(maxBytes)} max).`;
-			}
-			return 'Album item exceeds your role size limit.';
-		}
-		if (error.code === 'ALBUM_UPLOAD_RATE_LIMIT_USER') {
-			const retry = error.retryAfterSeconds ?? 60;
-			return `You reached the album upload limit for this minute. Try again in ${retry}s.`;
-		}
-		if (error.code === 'ALBUM_UPLOAD_RATE_LIMIT_SCOPE') {
-			const retry = error.retryAfterSeconds ?? 60;
-			return `This channel/DM album scope is currently rate-limited. Try again in ${retry}s.`;
-		}
-	}
-	if (error instanceof Error && error.message.trim()) return error.message;
-	return context.mode === 'upload' ? 'Failed to upload album file' : fallback;
+/** What sort of file it is: a text key for the sorts that have a word, otherwise the ending of its name. */
+export function albumItemKind(item: MediaAlbumItem): { key?: string; name: string } {
+	if (isImageAlbumItem(item)) return { key: 'media_albums.kind_image', name: '' };
+	if (isVideoAlbumItem(item)) return { key: 'media_albums.kind_video', name: '' };
+	if ((item.attachmentMime || '').startsWith('audio/')) return { key: 'media_albums.kind_audio', name: '' };
+	const ending = /\.([a-z0-9]{1,8})$/i.exec(item.attachmentName)?.[1];
+	return ending ? { name: ending.toUpperCase() } : { key: 'media_albums.kind_file', name: '' };
 }

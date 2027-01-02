@@ -1,5 +1,6 @@
 [workspace]
 members = [
+  "crates/engineioxide",
   "crates/wabi-core",
   "crates/wabi-sync",
   "core/crates/wabi-server",
@@ -26,6 +27,10 @@ license = "MIT"
 rust-version = "1.88"
 
 [workspace.dependencies]
+
+# The live connection's library with repairs from its later versions, see its Readme.md.
+[patch.crates-io]
+engineioxide = { path = "crates/engineioxide" }
 
 # Keep repeated backend checks from accumulating multi-gigabyte compiler caches.
 # Operators can explicitly opt into incremental compilation when disk allows it.

@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
+import { gatePeerMicrophone, microphoneOf, releasePeerMicrophones, replacePeerMicrophone, restPeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
 import { callRefusedOnPhone } from './refusedOnPhone';
@@ -8,6 +8,7 @@ import { voiceRestrictionText } from './voiceRestrictionText';
 import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
+import { installCallBackgroundSupport } from './callBackgroundSupport';
 import { directCallName } from './callSessionTypes';
 import { personById } from './callPeople';
 import { serverMembers, users } from './presenceIdentity';
@@ -18,7 +19,9 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
+import { forgetTroubles, tellTrouble } from './pictureTrouble';
+import type { PictureKind } from './pictureBrake';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSayWhatIsOff, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -42,9 +45,9 @@ export {
 	screenShareTargetsCurrent,
 	rejectScreenShare
 } from './callingScreenShare';
-import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
+import { initScreenShareDeps, cancelChannelScreenShare, screenShareLostItsWay, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
-	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, watchClosing, whileOpen, word,
+	acceptAnswer, acceptOffer, carriesCamera, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, saidAll, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
 } from './callNegotiation';
 import { connectWithFallback, refuseEmptyChain, COMMUNITY_VOICE_P2P_REFUSAL, type CallSurface } from './callingFallback';
@@ -65,6 +68,7 @@ import { clearActiveAudioCaptureSession,
 	getActiveAudioCaptureSession,
 	getRTCConfig,
 	requestCameraStream,
+	type CameraWish,
 	assertMediaDevicesAvailable
 } from './audioCapture';
 import {
@@ -79,6 +83,7 @@ import {
 	startCallDiagnosticsPolling,
 	stopCallDiagnosticsPolling
 } from './callingDiagnostics';
+import { letPicturesGo } from './directLineWatch';
 import { prefetchTurnCredentials } from './turnConfig';
 import { getSocket } from './socketConnection';
 import { playCallActionSound, type CallSoundOptions } from './callSounds';
@@ -111,8 +116,7 @@ import {
 	getConnectionKey,
 	keyTypeFromPCType,
 	optimizeSender,
-	queueIceCandidate as queuePendingIceCandidate,
-	setPeerAudioSendEnabled
+	queueIceCandidate as queuePendingIceCandidate
 } from './callingWebrtcHelpers';
 import {
 	markExperimentalWabidbCallAttempt,
@@ -145,7 +149,6 @@ export type {
 	PeerConnectionState,
 	SenderMediaKind,
 	VideoSource,
-	VideoQualityTier,
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
@@ -214,6 +217,7 @@ import {
 	spatialSeatDebugState,
 	sfuMediaActive,
 	callOfflineNotice,
+	cameraFacing,
 	incomingCall,
 	outgoingCall,
 	groupCallRingingTargets
@@ -371,7 +375,7 @@ type RelayWait = {
 };
 let relayWait: RelayWait | null = null;
 
-/** Whether sound goes from browser to browser now, whatever became of the relay. */
+/** Whether sound and pictures go from browser to browser now, whatever became of the relay. */
 function directWayOpen(peerId: string): boolean {
 	return peerConnections.get(getConnectionKey(peerId, 'call'))?.pc.connectionState === 'connected';
 }
@@ -419,7 +423,7 @@ function resumeDirectRelay(socket: Socket): void {
 function endLostDirectCall(peerId: string, reason: string): void {
 	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
-	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
+	if (socket) sayItIsOver(socket, 'call-end', { participants: [peerId] });
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
 
@@ -441,6 +445,8 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 	if (!socket.connected) return waitForRelay(peerId, context.socket, true); // resumeDirectRelay does it
 	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
 	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
+	const screen = peerConnections.get(getConnectionKey(peerId, 'screen-out'));
+	if (screen) void letPicturesGo(screen.pc); // nobody looks at the line for it any more
 	noteDirectRoute('wabidb', true, 'fallback_wabidb_after_p2p');
 	connectionState.set('connecting');
 	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
@@ -464,6 +470,7 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		await resumeRelayCamera(peerId, current);
+		wabidbSayWhatIsOff(peerId);
 	} catch (error) {
 		if (!current()) return interrupted();
 		const wait = relayWait;
@@ -495,7 +502,7 @@ export async function resumeRelayCamera(destination: string, current: () => bool
 	const started = wabidbVideoTransportLive(destination) && await wabidbStartVideo(
 		'camera', new MediaStream(camera.map(track => track.clone())), destination, current
 	).catch(() => false);
-	if (started || !current()) return;
+	if (started || !current() || camera.some((track) => !stream?.getVideoTracks().includes(track))) return; // another one took over meanwhile
 	for (const track of camera) { stream?.removeTrack(track); track.stop(); }
 	isVideoOff.set(true);
 	showToast(get(_)('calls.camera_no_relay'), 'warning');
@@ -507,9 +514,23 @@ async function resumeRoomCamera(channelId: string, wanted: () => boolean): Promi
 	if (scope?.channelId === channelId) await resumeRelayCamera(channelId, () => wanted() && scope.current());
 }
 
+/** The camera that somebody asked for in a call. The next call begins with the usual one, and so does the voice room this one was taken from. */
+const cameraWishes = new WeakMap<MediaStream, CameraWish>();
+function forgetCameraWish(): void {
+	const stream = get(localStream);
+	if (stream) cameraWishes.delete(stream);
+}
+/** Whether a video call that begins has to open a camera. One that was asked for in the voice room before goes off first: a phone opens only one at a time. */
+function needsCamera(stream: MediaStream): boolean {
+	if (cameraWishes.has(stream)) stopCallCamera();
+	return !stream.getVideoTracks().length;
+}
+/** The stream of a call does not say by itself that a camera came into it. */
+const cameraCame = () => localStream.update((stream) => stream);
+
 /** A camera that stops by itself, because it was unplugged or another app took it, is off for everybody, and its owner is told. */
-async function openCamera(): Promise<MediaStream> {
-	const stream = await requestCameraStream();
+async function openCamera(wish?: CameraWish, before?: string): Promise<MediaStream> {
+	const stream = await requestCameraStream(wish, before);
 	for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
 		const mine = get(localStream);
 		if (get(isVideoOff) || !mine?.getVideoTracks().includes(track)) return;
@@ -534,6 +555,8 @@ type GroupCallRun = {
 	suspended: boolean; membershipRevision: string; name: string; localName: string;
 	/** Answers a ring, rather than starting the call. */
 	answers?: boolean;
+	/** Started or answered as a video call. */
+	pictures: boolean;
 	/** How often each person has left this call. */
 	departures: Map<string, number>;
 	/** When each person left it last. */
@@ -565,7 +588,8 @@ export function revokeGroupCall(channelId: string): void {
 	outgoingRingDeadline.clear(`group:${channelId}`);
 	cancelChannelScreenShare(channelId);
 	const run = groupCallRun?.channelId === channelId ? groupCallRun : null;
-	const ownsView = get(activeGroupCall)?.id === channelId || get(outgoingCall)?.channelId === channelId;
+	const tookWindow = get(activeGroupCall)?.id === channelId; // not yet while the microphone or the server is still being asked
+	const ownsView = tookWindow || get(outgoingCall)?.channelId === channelId;
 	if (run) {
 		groupCallRun = null;
 		run.socket.off('disconnect', run.disconnected);
@@ -605,6 +629,7 @@ export function revokeGroupCall(channelId: string): void {
 		callMode.set('channel');
 		isInCall.set(Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length || callSessionManager.list().length));
 		connectionState.set(callSessionManager.list().some(s => s.lifecycle === 'connected') ? 'connected' : 'connecting');
+		if (tookWindow) giveWindowBack();
 	}
 	syncSpatialAudioGraph();
 	if (!get(activeCallSessionId)) giveMicrophoneBack();
@@ -672,6 +697,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 		await enterEstablishedGroupCall(run.channelId, run.name, run.localName,
 			{ playJoinSound: false, socket, run });
 		checkGroupRun(run);
+		wabidbSayWhatIsOff(run.channelId);
 		callOfflineNotice.set(null);
 	})();
 	run.operation = run.entering.then(() => {
@@ -696,6 +722,9 @@ registerCallSocketOwner({
 	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); resumeDirectRelay(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
 
+// Here and not where the page starts: it would bring half of the app to the sign-in page.
+installCallBackgroundSupport();
+
 initLivekitDeps({
 	shouldSendAudioToChannel,
 	syncSpatialAudioGraph: () => syncSpatialAudioGraph(),
@@ -709,7 +738,8 @@ initScreenShareDeps({
 	captureScope: captureCallMediaScope,
 	receiveScope: captureIncomingMediaScope,
 	directAllowed: directConnectionsAllowed,
-	syncSpatialAudioGraph: () => syncSpatialAudioGraph()
+	syncSpatialAudioGraph: () => syncSpatialAudioGraph(),
+	sayItIsOver
 });
 
 export function captureCallMediaScope(): CallMediaScope | null {
@@ -826,28 +856,33 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 
 const serverOf = (socket: Socket) => (socket.io as unknown as { uri?: string } | undefined)?.uri;
 
-/** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
-function liveSocket(socket: Socket): Socket {
-	if (socket.connected) return socket;
+/** The app makes a new socket at each reconnect: this is the one to the same server that works now. In between it has none at all, `null`. */
+function liveSocket(socket: Socket): Socket;
+function liveSocket(socket: Socket | null): Socket | null;
+function liveSocket(socket: Socket | null): Socket | null {
+	if (socket?.connected) return socket;
 	const now = getSocket();
-	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
+	return now?.connected && (!socket || serverOf(now) === serverOf(socket)) ? now : socket;
 }
 
-/** That a direct call is over, said while nothing was connected. The next connection to that server says it. */
-let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
+/**
+ * That a direct call is over, or the screen shown in it, said while nothing was connected. The next connection says it, when the
+ * same person is signed in to the same server. `realm` is both (groupMembership).
+ */
+let endsUnsaid: { event: string; data: object; realm: string | null; at: number }[] = [];
 const END_UNSAID_MS = 60_000;
 
-function sayCallIsOver(socket: Socket, event: 'call-cancel' | 'call-end', data: object): void {
+function sayItIsOver(socket: Socket | null, event: 'call-cancel' | 'call-end' | 'stop-screen-share', data: object): void {
 	const out = liveSocket(socket);
-	if (out.connected) out.emit(event, data);
-	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
+	if (out?.connected) out.emit(event, data);
+	else endsUnsaid.push({ event, data, realm: groupMembership.realm(), at: Date.now() });
 }
 
 function sayWhatIsOver(socket: Socket): void {
-	const waiting = endsUnsaid;
+	const waiting = endsUnsaid, here = groupMembership.realm();
 	endsUnsaid = [];
-	for (const { event, data, server, at } of waiting) {
-		if (server === serverOf(socket) && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
+	for (const { event, data, realm, at } of waiting) {
+		if (realm && realm === here && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
 	}
 }
 
@@ -872,6 +907,7 @@ function createPeerConnection(
 		console.log(`[WebRTC] Closing existing peer connection for ${key}`);
 		peerConnections.delete(key);
 		stopNegotiating(existing);
+		forgetTroubles(existing);
 		releasePeerMicrophones(existing.pc);
 		releasePeerAudioReceivers(existing.pc);
 		existing.pc.close();
@@ -882,6 +918,8 @@ function createPeerConnection(
 
 	const state: PeerConnectionState = {
 		...metadata,
+		hearsYou: type === 'call' && metadata.channelId ? serverWay(metadata.channelId)?.hears(targetId) ?? false : undefined,
+		viewSessionId: metadata.channelId ?? directCallSessionKey(targetId),
 		pc,
 		type,
 		targetId,
@@ -893,28 +931,49 @@ function createPeerConnection(
 
 	watchClosing(state);
 	peerConnections.set(key, state);
+	if (type === 'call') showWay(targetId); // the new one does not stand yet
 	// Drain ICE candidates that arrived before this PC existed (trickle race).
 	flushOrphanIceCandidates(peerConnections, key);
-	connectionState.set('signaling');
+	/** How the call does. A shared screen has a connection of its own beside it, which says nothing about the call. */
+	const callIs = (now: ConnectionLifecycleState) => {
+		if (type !== 'call') return;
+		connectionState.set(now);
+		callConnectionDiagnostics.update((current) => ({ ...current, connectionState: now }));
+	};
 	if (type === 'call') {
-		startCallDiagnosticsPolling(
-			() => [...peerConnections.values()].filter((state) => state.type === 'call'),
-			pushVoiceChannelNotice
-		);
+		connectionState.set('signaling');
+		startCallDiagnosticsPolling(() => [...peerConnections.values()].filter((state) => state.type === 'call'), {
+			screenOf: ({ targetId, channelId }) => {
+				const share = peerConnections.get(getConnectionKey(targetId, 'screen-out'));
+				return share?.channelId === channelId ? share?.pc : undefined;
+			},
+			getsPictures: ({ targetId, remoteCamera, remoteHeldBack }) => (remoteCamera === true && !remoteHeldBack?.includes('camera'))
+				|| (peerConnections.has(getConnectionKey(targetId, 'screen-in')) && !remoteHeldBack?.includes('screen')),
+			throughServer: (state, comesStraight) => {
+				if (!state.channelId) return null;
+				const server = serverWay(state.channelId);
+				state.hearsYou = server?.hears(state.targetId) ?? false;
+				state.cutOff = comesStraight && server?.silent(state.targetId);
+				gateVoice(state);
+				return server && { weak: server.weak, weakThere: server.needsThin(state.targetId) };
+			},
+			inTurn: (state, work) => workOn(getConnectionKey(state.targetId, 'call'), state, work),
+			say: (state, more) => sayWhatIsHeldBack(state, socket, more)
+		});
 	}
 
 	// Connection state change handler
 	pc.onconnectionstatechange = () => {
 		if (peerConnections.get(key) !== state) return;
 		console.log(`[WebRTC] Connection state for ${key}: ${pc.connectionState}`);
+		if (type === 'call') showWay(targetId);
 
 		switch (pc.connectionState) {
 			case 'connected':
 				state.lifecycleState = 'connected';
 				clearTimeout(state.recoveryTimer);
 				state.recoveryTimer = undefined;
-				connectionState.set('connected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connected' }));
+				callIs('connected');
 				if (state.type === 'call' && state.channelId && !transportSwitchInFlight && callSessionManager.get(state.channelId)?.transport !== 'wabidb') {
 					callSessionManager.markConnected(state.channelId, 'p2p');
 				}
@@ -929,17 +988,15 @@ function createPeerConnection(
 				break;
 			case 'disconnected':
 				state.lifecycleState = 'disconnected';
-				connectionState.set('disconnected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'disconnected' }));
+				callIs('disconnected');
 				if (state.type === 'call' && !state.channelId) directRoutes.directDisconnected(state.targetId);
 				recoverConnection(key, state, socket);
 				break;
 			case 'failed':
 				state.lifecycleState = 'failed';
-				connectionState.set('failed');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'failed' }));
+				callIs('failed');
 				if (state.type === 'call' && !state.channelId) directRoutes.directFailed(state.targetId);
-				recoverConnection(key, state, socket);
+				if (state.type === 'call') recoverConnection(key, state, socket); else giveUpScreen(key, state);
 				break;
 			case 'closed':
 				cleanupPeerConnection(key);
@@ -954,8 +1011,7 @@ function createPeerConnection(
 
 		if (pc.iceConnectionState === 'checking') {
 			state.lifecycleState = 'connecting';
-			connectionState.set('connecting');
-			callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connecting' }));
+			callIs('connecting');
 		}
 	};
 
@@ -1063,6 +1119,24 @@ export function shouldSendAudioToChannel(channelId?: string): boolean {
 	return shouldTransmitToChannel(channelId);
 }
 
+/**
+ * Whether the own voice stays off this connection. In a group each voice goes through the server, and straight as well only to
+ * somebody who does not hear it there: on a weak line the second copies made all of them seconds late. Whoever has lost the
+ * way through the server cannot say so. But their voice comes straight again, and nothing of theirs that way.
+ */
+function voiceRests({ channelId, targetId, remoteHearsYou, cutOff }: PeerConnectionState): boolean {
+	const server = channelId ? serverWay(channelId) : null;
+	if (!server) return false; // silence goes out as well then: that is how the others notice
+	if (!shouldSendAudioToChannel(channelId)) return true; // silence takes room
+	if (!server.speaks) return false;
+	return remoteHearsYou === undefined ? server.thin && server.has(targetId) : remoteHearsYou && !cutOff; // an older app does not say
+}
+
+function gateVoice(state: PeerConnectionState): void {
+	gatePeerMicrophone(state.pc, shouldSendAudioToChannel(state.channelId));
+	restPeerMicrophone(state.pc, voiceRests(state));
+}
+
 async function syncLocalAudioState(): Promise<void> {
 	const stream = get(localStream);
 	if (stream) {
@@ -1083,10 +1157,7 @@ async function syncLocalAudioState(): Promise<void> {
 		);
 	}
 
-	peerConnections.forEach((state) => {
-		if (state.type !== 'call') return;
-		tasks.push(setPeerAudioSendEnabled(state.pc, shouldSendAudioToChannel(state.channelId)));
-	});
+	for (const state of peerConnections.values()) if (state.type === 'call') gateVoice(state);
 
 	if (tasks.length > 0) {
 		await Promise.allSettled(tasks);
@@ -1094,9 +1165,12 @@ async function syncLocalAudioState(): Promise<void> {
 
 }
 
+/** In a voice room, or only listening to one: that goes on when a call taken from it is over. */
+const inVoiceRoom = (): boolean => Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length);
+
 /** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
 function giveMicrophoneToCall(): void {
-	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
+	if (inVoiceRoom() && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
 	setMutedByRoom(false);
 	isMuted.set(false);
 	emitVoiceSelfState();
@@ -1105,9 +1179,10 @@ function giveMicrophoneToCall(): void {
 
 /** The call is over: the voice room it was taken from has the microphone again, with the mute of before. */
 function giveMicrophoneBack(): void {
+	forgetCameraWish();
 	const kept = keptRoomMute();
 	keepRoomMute(null);
-	if (!activeVoiceChannelId) return;
+	if (!inVoiceRoom()) return;
 	if (kept) {
 		setMutedByRoom(kept.byRoom);
 		// Deafened during the call: that lasts, and so does the mute that comes with it.
@@ -1150,7 +1225,8 @@ async function tellPeer(
 	let message: CallDescription | null;
 	if (state.answersOffer || !wantsOffer) {
 		// An older app understands no words; it finds this camera with its own next offer.
-		if (!state.keepsConnection || (!wantsOffer && state.saidCamera === Boolean(state.camera))) return;
+		if (!state.keepsConnection) state.tooMuchHere = false;
+		if (!state.keepsConnection || (!wantsOffer && saidAll(state))) return;
 		message = word(state, wantsOffer, options.iceRestart);
 	} else message = await makeOffer(state, options);
 	if (!message || !current()) return;
@@ -1188,6 +1264,15 @@ function repeatDirectWords(socket: Socket): void {
 	}
 }
 
+/**
+ * Nobody looks for another way for a shared screen, and one that has failed does not come back. Without this its last picture
+ * would stay for the rest of the call, and the person who shares it would not know.
+ */
+function giveUpScreen(key: string, state: PeerConnectionState): void {
+	if (state.type === 'screen-share-inbound' || state.channelId) cleanupPeerConnection(key); // in a group the others may still see the own one
+	else screenShareLostItsWay();
+}
+
 /** The network changed under a running call: look for another way to the same person. */
 function recoverConnection(key: string, state: PeerConnectionState, socket: Socket): void {
 	if (state.type !== 'call' || state.recoveryTimer !== undefined) return;
@@ -1219,10 +1304,11 @@ async function applyCamera(key: string, socket: Socket | undefined, wanted: () =
 		const state = peerConnections.get(key); // the connection of now: it may have been replaced meanwhile
 		if (!state || !wanted()) return;
 		await whileOpen(state, async () => {
+			const turns = camera !== null && state.pc.getSenders().some(({ track }) => track?.kind === 'video');
 			await putCamera(state, camera, stream);
 			// An older app that answered the call builds its connection anew for each offer, and only then
-			// does its own camera show again after it was off. So it gets one each time.
-			const older = !state.answersOffer && !state.keepsConnection && camera !== null;
+			// does its own camera show again after it was off. So it gets one each time, but not for another camera in place of this one.
+			const older = !state.answersOffer && !state.keepsConnection && camera !== null && !turns;
 			if (socket) await tellPeer(key, state, socket, { offer: older });
 		}).catch(error => {
 			// Closed meanwhile, for example because the call moves to the server: that takes the camera along.
@@ -1245,6 +1331,7 @@ function cleanupPeerConnection(key: string): void {
 	console.log(`[WebRTC] Cleaning up peer connection for ${key}`);
 	peerConnections.delete(key); // close events must not recursively remove a replacement
 	stopNegotiating(state);
+	forgetTroubles(state);
 	releasePeerMicrophones(state.pc);
 	releasePeerAudioReceivers(state.pc);
 
@@ -1373,6 +1460,7 @@ function endDirectScreens(): void {
 function giveCameraToCall(isVideoCall: boolean): void {
 	wabidbStopVideoSource('camera');
 	if (get(sfuMediaActive)) void getLivekitRoom()?.localParticipant.setCameraEnabled(false).catch(() => undefined);
+	forgetCameraWish();
 	const stream = get(localStream);
 	if (!isVideoCall) for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
 	isVideoOff.set(!isVideoCall);
@@ -1381,14 +1469,14 @@ function giveCameraToCall(isVideoCall: boolean): void {
 /** The voice room a call was taken from keeps the microphone, not the camera of the call. */
 const stopCallCamera = () => giveCameraToCall(false);
 
-// Tears down only the DM/group call session, preserving an active primary voice
-// channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
-// to a full teardown when no voice channel is running, keeping the legacy
-// single-call behavior intact.
+// Tears down only the DM/group call session, preserving the voice channels this
+// person is in or listens to, so listen-only (TeamSpeak-style) voice survives the
+// call. Falls back to a full teardown when no voice channel is running, keeping
+// the legacy single-call behavior intact.
 function teardownCallSessionOnly(): void {
 	outgoingRingDeadline.clear();
 	endDirectRoute();
-	if (!activeVoiceChannelId) {
+	if (!inVoiceRoom()) {
 		finalizeLocalCallEndState();
 		return;
 	}
@@ -1430,14 +1518,6 @@ function teardownCallSessionOnly(): void {
 	outgoingCall.set(null);
 	incomingCall.set(null);
 	groupCallRingingTargets.set([]);
-	// Auto-dissolve applies to the call that ended; a surviving voice-channel
-	// session inherits focus from the manager, so re-spawn the panel for it —
-	// unless the user explicitly dismissed the shell during this call.
-	const survivingChannelSession = activeVoiceChannelId
-		? callSessionManager.get(activeVoiceChannelId)
-		: null;
-	const reopenForSurvivor = !callPanelDismissedByUser && Boolean(survivingChannelSession);
-	channelCallPanelOpen.set(false);
 
 	if (peerConnections.size === 0) {
 		connectionState.set('idle');
@@ -1452,9 +1532,7 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	if (reopenForSurvivor) {
-		channelCallPanelOpen.set(true);
-	}
+	giveWindowBack();
 	syncSpatialAudioGraph();
 	giveMicrophoneBack();
 }
@@ -1463,17 +1541,58 @@ function teardownCallSessionOnly(): void {
 // Remote Stream/Track Handlers
 // ============================================================================
 
+let toldPictureOffAt = -Infinity;
+
+/**
+ * This side's line is too weak for a picture, or carries it again: both people see why. In a group the picture still goes
+ * through the server, and only that way knows how it arrives.
+ */
+function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket, more: boolean): void {
+	const key = getConnectionKey(state.targetId, 'call'), held = state.heldBack ?? [];
+	if (peerConnections.get(key) !== state) return; // the call ended while the browser was at it
+	if (!state.channelId) {
+		tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
+		tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
+	}
+	if (more && !state.channelId && Date.now() - toldPictureOffAt > 60_000) {
+		toldPictureOffAt = Date.now();
+		showToast(get(_)('calls.picture_off_own'), 'warning');
+	}
+	void workOn(key, state, () => tellPeer(key, state, socket)).catch(error => console.warn('[WebRTC] Could not say why the picture is off:', error));
+}
+
 /** The other side said its camera is off; the lane for its picture stays open. */
 function remoteCameraOff(userId: string): boolean {
 	return peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera === false;
 }
 
-/** After a description from the other side: show the picture, or take it away. */
-function showRemoteCamera(userId: string): void {
-	const said = peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera;
+/**
+ * After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it.
+ * In a group it comes through the server then, and that way says how it arrives. And the own voice goes this way as well, or not.
+ */
+function heed(userId: string): void {
+	const state = peerConnections.get(getConnectionKey(userId, 'call')), said = state?.remoteCamera;
+	if (!state) return;
+	gateVoice(state);
 	if (said === undefined) return; // an older app does not say
+	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
+	if (!state.channelId) {
+		tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
+		tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
+	}
 	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== said
 		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
+	showWay(userId);
+}
+
+/** Whether nothing of this person's picture comes straight: the way does not stand, or their line is too weak for a picture. */
+const nothingStraight = (userId: string): boolean =>
+	!directWayOpen(userId) || peerConnections.get(getConnectionKey(userId, 'call'))?.remoteHeldBack?.includes('camera') === true;
+
+/** The way to this person's computer came up or broke, or carries no picture. In a group it comes through the server meanwhile. */
+function showWay(userId: string): void {
+	const isDown = nothingStraight(userId);
+	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isDown !== isDown ? { ...call, isDown } : call));
 }
 
 function addRemoteCallStream(userId: string, username: string, stream: MediaStream): void {
@@ -1488,6 +1607,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			userId,
 			username: username || 'Unknown',
 			stream,
+			isDown: nothingStraight(userId),
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
 			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false
@@ -1590,7 +1710,8 @@ function updateRemoteTrackState(targetId: string, track: MediaStreamTrack, type:
 				if (track.kind === 'video') {
 					return { ...call, isVideoEnabled: !track.muted && track.enabled && !remoteCameraOff(targetId) };
 				} else if (track.kind === 'audio') {
-					return { ...call, isAudioEnabled: !track.muted };
+					// In a group a voice that stops here may come through the server: that is no mute.
+					return { ...call, isAudioEnabled: !track.muted || peerConnections.get(getConnectionKey(targetId, 'call'))?.remoteHearsYou !== undefined };
 				}
 			}
 			return call;
@@ -1981,6 +2102,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			check();
 			if (effective === 'wabidb') await resumeRoomCamera(id, wanted);
 			check();
+			wabidbSayWhatIsOff(id);
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {
@@ -2186,7 +2308,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		if (deafened) error = new Error(deafened);
 		const told = error instanceof VoiceTimeoutError ? error.message : deafened;
 		const selfDbId = callAccountId();
-		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
+		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`, socketId);
 		// A failed setup still owns peers and possibly screen/capture work.
 		// Reuse scoped leave rather than maintaining a second partial teardown.
 		await leaveVoiceChannel(socket, channelId, {
@@ -2431,11 +2553,11 @@ export async function startCall(
 		});
 		await resolveActiveTransport();
 		const stream = await ensureLocalAudioStream();
-		if (isVideoCall && !stream.getVideoTracks()[0]) {
+		if (isVideoCall && needsCamera(stream)) {
 			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			// Not added when this start is refused below: nobody would switch it off again.
-			if (cameraTrack && !taken()) stream.addTrack(cameraTrack);
+			if (cameraTrack && !taken()) { stream.addTrack(cameraTrack); cameraCame(); }
 			else cameraTrack?.stop();
 		}
 		// Somebody rang while the microphone started. Going on would hide that call, and the other
@@ -2444,7 +2566,7 @@ export async function startCall(
 		if (overtaken) throw new Error('A call is already active or ringing');
 
 		callMode.set('direct');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2500,7 +2622,7 @@ export async function startCall(
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
-			sayCallIsOver(socket, 'call-cancel', { targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId });
 			teardownCallSessionOnly();
 			callOfflineNotice.set(pending.status === 'ringing'
 				? noAnswerNotice(pending.username)
@@ -2527,14 +2649,14 @@ export async function startCall(
 		callOfflineNotice.set('Could not start the call. Check your connection and try again.');
 		stopCallCamera();
 		const leakedStream = get(localStream);
-		if (leakedStream && !activeVoiceChannelId) {
+		if (leakedStream && !inVoiceRoom()) {
 			leakedStream.getTracks().forEach(track => track.stop());
 			localStream.set(null);
 		}
 		handleMediaError(error as DOMException, 'starting');
 		activeCallSessionId.set(null);
 		outgoingCall.set(null);
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			isInCall.set(false);
 		}
 		giveMicrophoneBack();
@@ -2557,7 +2679,7 @@ async function enterEstablishedGroupCall(
 	if (!alreadyInSameGroupCall) {
 		isInCall.set(true);
 		callMode.set('group');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel({ pictures: options.run.pictures, answered: true });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2632,7 +2754,8 @@ function removeGroupCallRingingTarget(stableUserId: string): void {
 }
 
 function maybeDismissEmptyPendingGroupCall(): void {
-	if (get(isInCall)) return;
+	// Not `isInCall`: that is also true for somebody who only sits in a voice room.
+	if (callSessionManager.list().some(({ kind }) => kind !== 'channel')) return;
 	if (get(callMode) !== 'group') return;
 	if (get(groupCallRingingTargets).length > 0) return;
 	const id = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
@@ -2673,7 +2796,7 @@ function beginGroupCall(
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
 		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(), leftAt: new Map(),
 		operation: null as unknown as Promise<MediaStream>,
-		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
+		suspended: false, answers: callerId !== undefined, pictures: isVideoCall, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -2700,17 +2823,18 @@ function beginGroupCall(
 			checkGroupRun(run);
 			const stream = await ensureLocalAudioStream();
 			checkGroupRun(run);
-			if (isVideoCall && !stream.getVideoTracks()[0]) {
+			if (isVideoCall && needsCamera(stream)) {
 				const cameraStream = await openCamera();
 				if (!groupRunCurrent(run) || !socket.connected || socket.id !== run.socketId) {
 					cameraStream.getTracks().forEach(track => track.stop());
 					checkGroupRun(run);
 				}
 				for (const track of cameraStream.getVideoTracks()) { run.cameraTracks.add(track); stream.addTrack(track); }
+				cameraCame();
 			}
 			checkGroupRun(run);
 			callMode.set('group');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 			activeGroupCall.set({ id: channelId, name: channelName });
 			activeCallSessionId.set(groupCallSessionKey(channelId));
 			groupCallRingingTargets.set(callerId ? [] : options.invitees || []);
@@ -2777,7 +2901,7 @@ export function beginEstablishedDirectCall(): boolean {
 	const stream = get(localStream);
 	isInCall.set(true);
 	callMode.set('direct');
-	autoOpenChannelCallPanel();
+	autoOpenChannelCallPanel({ pictures: pending.isVideoCall, answered: true });
 	// Keep an active primary voice channel as a listen-only backdrop
 	// (TeamSpeak style) instead of tearing it down.
 	if (!activeVoiceChannelId) {
@@ -2837,11 +2961,12 @@ export async function answerCall(
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
 		});
 		const stream = await ensureLocalAudioStream();
-		if (isVideoCall && !stream.getVideoTracks()[0]) {
+		if (isVideoCall && needsCamera(stream)) {
 			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			if (cameraTrack) {
 				stream.addTrack(cameraTrack);
+				cameraCame();
 			}
 		}
 
@@ -2851,7 +2976,7 @@ export async function answerCall(
 			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: true });
 			// Keep an active primary voice channel as a listen-only backdrop
 			// (TeamSpeak style) instead of tearing it down.
 			if (!activeVoiceChannelId) {
@@ -2960,7 +3085,7 @@ export async function answerCall(
 		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
 		stopCallCamera();
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
 			// store alone leaves the tracks live — the browser mic indicator
 			// stays on and the raw capture session keeps the device open
@@ -2983,32 +3108,32 @@ export async function answerCall(
 }
 
 /** Say no to the call that rang here. */
-function decline(socket: Socket, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
+function decline(socket: Socket | null, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
 	const ringId = ring?.userId === callerId && ring.channelId === channelId ? ring.ringId : undefined;
 	// It can get lost: a connection that looks alive may be gone already. Then the next hello still lists the ring.
 	noteDecline(groupMembership.realm(), ringId);
-	liveSocket(socket).emit('call-reject', { callerId, channelId, ringId, reason });
+	liveSocket(socket)?.emit('call-reject', { callerId, channelId, ringId, reason });
 }
 
-export function rejectCall(socket: Socket, callerId: string, { channelId }: { channelId?: string } = {}) {
+export function rejectCall(socket: Socket | null, callerId: string, { channelId }: { channelId?: string } = {}) {
 	const ring = get(incomingCall);
 	if (channelId && groupCallRun?.channelId === channelId) {
 		// It was answered here a moment ago. Leaving it takes the ring away.
-		socket.emit('group-call-leave', { channelId });
+		socket?.emit('group-call-leave', { channelId });
 		revokeGroupCall(channelId);
 	}
 	decline(socket, ring, callerId, { channelId });
 	incomingCall.set(null);
 }
 
-export function cancelOutgoingCall(socket: Socket) {
+export function cancelOutgoingCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const pending = get(outgoingCall);
 	if (pending) {
 		if (pending.scope === 'group' && pending.channelId) {
-			socket.emit('call-cancel', { channelId: pending.channelId });
+			socket?.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
-			sayCallIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
 	}
 	endCall(socket);
@@ -3105,7 +3230,9 @@ export function handleVoiceParticipantJoined(userId: string, username: string, c
 	}
 }
 
-export function handleVoiceParticipantLeft(userId: string, channelId?: string): void {
+/** `connection`: only this one of theirs is gone. They are still there with another one, and nobody is told anything. */
+export function handleVoiceParticipantLeft(userId: string, channelId?: string, connection?: string): void {
+	if (connection) return wabidbStopRemoteVideo(userId, channelId, connection);
 	const connectedToChannel = !channelId || get(listeningVoiceChannels).includes(channelId);
 	if (connectedToChannel) {
 		playCallActionSound('leave', sessionSoundOptionsFor(channelId));
@@ -3227,6 +3354,7 @@ export function handleGroupCallParticipantLeft(data: { channelId: string; userId
 		return;
 	}
 	wabidbStopRemoteVideo(data.userId, data.channelId);
+	wabidbForget(data.userId, data.channelId);
 	callSessionManager.removeParticipant(data.channelId, data.userId);
 	for (const [key, state] of peerConnections) {
 		if (state.targetId === data.userId && state.channelId === data.channelId) cleanupPeerConnection(key);
@@ -3244,11 +3372,12 @@ export function stopGroupCallRingingTarget(socket: Socket, stableUserId: string)
 	maybeDismissEmptyPendingGroupCall();
 }
 
-export function endCall(socket: Socket) {
+/** `socket` is null while the app makes a new connection: the call ends here all the same. */
+export function endCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const groupId = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
 	if (groupId) {
-		if (socket.connected) socket.emit('group-call-leave', { channelId: groupId });
+		if (socket?.connected) socket.emit('group-call-leave', { channelId: groupId });
 		revokeGroupCall(groupId);
 		playCallActionSound('leave');
 		return;
@@ -3274,19 +3403,19 @@ export function endCall(socket: Socket) {
 	// If this is a channel voice call, explicitly leave/unsubscribe server-side.
 	if (endingMode === 'channel') {
 		if (endingVoiceChannelId) {
-			socket.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
+			socket?.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
 		}
 		for (const channelId of endingListeningChannels) {
-			socket.emit('voice-channel-unsubscribe', { channelId });
+			socket?.emit('voice-channel-unsubscribe', { channelId });
 		}
 	} else if (endingMode === 'group' && endingGroupCall?.id && get(isInCall)) {
-		socket.emit('group-call-leave', { channelId: endingGroupCall.id });
+		socket?.emit('group-call-leave', { channelId: endingGroupCall.id });
 		// Leaving the group call on a channel must also leave that channel
 		// server-side (primary or listen-only). Otherwise the roster chip stays
 		// stuck for every other client, with no UI affordance left to remove it.
 		if (endingVoiceChannelId === endingGroupCall.id || endingListeningChannels.includes(endingGroupCall.id)) {
-			socket.emit('voice-channel-leave', { channelId: endingGroupCall.id });
-			socket.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-leave', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
 		}
 	}
 
@@ -3294,18 +3423,18 @@ export function endCall(socket: Socket) {
 	// This avoids broadcasting a fake "call ended" event when an outgoing
 	// call never connected or was rejected before peer negotiation started.
 	if ((endingMode === 'channel' || participantIds.size > 0) && endingMode !== 'group') {
-		sayCallIsOver(socket, 'call-end', {
+		sayItIsOver(socket, 'call-end', {
 			participants: Array.from(participantIds)
 		});
 	}
 
-	// Multi-call: ending a DM/group call keeps a distinct primary voice channel
-	// alive as a listen-only backdrop (TeamSpeak style). If the call's channel
+	// Multi-call: ending a DM/group call keeps the distinct voice channels alive
+	// that this person is in or listens to (TeamSpeak style). If the call's channel
 	// IS the voice channel (e.g. a group call on a voice channel), tear down
 	// everything as before.
 	const groupCallChannelId = endingMode === 'group' ? endingGroupCall?.id : null;
 	const voiceChannelIsSameAsCall = endingVoiceChannelId != null && endingVoiceChannelId === groupCallChannelId;
-	if (endingCallSessionId && endingVoiceChannelId && !voiceChannelIsSameAsCall) {
+	if (endingCallSessionId && !voiceChannelIsSameAsCall) {
 		teardownCallSessionOnly();
 		return;
 	}
@@ -3383,7 +3512,7 @@ async function replaceLocalAudioProcessing(): Promise<void> {
 	tasks.push(syncWabidbCapture(shouldSendAudioToChannel));
 	peerConnections.forEach((state) => {
 		if (state.type !== 'call') return;
-		const sender = state.pc.getSenders().find(s => s.track?.kind === 'audio');
+		const sender = microphoneOf(state.pc);
 		if (!sender) return;
 		tasks.push(replacePeerMicrophone(sender, nextSession.outputTrack));
 		tasks.push(optimizeSender(sender, state.pc, 'audio'));
@@ -3434,71 +3563,151 @@ function emitVoiceSelfState(): void {
 	}
 }
 
-let cameraToggle: { scope: CallMediaScope; stream: MediaStream | null; promise: Promise<void> } | null = null;
-export function toggleVideo(socket?: Socket): Promise<void> {
-	// The next call with the same person has another stream: a press left over from the last one is not its own.
-	if (cameraToggle?.scope.current() && cameraToggle.stream === get(localStream)) return cameraToggle.promise;
+/**
+ * The camera is just being switched on or off, or another one takes over. `promise`: whether the one that was asked for came.
+ * `hide` is there while another one takes over and "off" still counts: it takes the picture away from everybody at once.
+ */
+type CameraRun = { scope: CallMediaScope; stream: MediaStream | null; promise: Promise<boolean>; hide?: () => void };
+let cameraRun: CameraRun | null = null;
+/** The one of this call. The next call with the same person has another stream: what is left over from the last one is not its own. */
+const cameraRunning = () => (cameraRun?.scope.current() && cameraRun.stream === get(localStream) ? cameraRun : null);
+
+/** Camera on or off. A second click while it is being opened asks for nothing new: it gets the same promise. */
+export function toggleVideo(socket?: Socket): Promise<boolean> {
+	const running = cameraRunning();
+	// While another one is being opened "off" counts at once. The new one comes when it is "on" again by then.
+	if (running?.hide) {
+		isVideoOff.update((off) => !off);
+		if (get(isVideoOff)) running.hide();
+	}
+	return running?.promise ?? switchCamera(socket);
+}
+
+/** The camera on or off. With `wish` it is on, and another one takes over: false when that one did not come. */
+function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 	const scope = captureCallMediaScope();
-	if (!scope?.current()) return Promise.resolve();
+	if (!scope?.current()) return Promise.resolve(false);
 	const groupOwner = groupCallRun;
 	const stream = get(localStream);
 	// This call, not the next one with the same person.
 	const mine = () => scope.current() && get(localStream) === stream;
+	const unwanted = () => Boolean(wish) && get(isVideoOff);
 	const cameraPeers = () => [...peerConnections].filter(([, state]) => state.type === 'call' &&
-		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId)).map(([key]) => key);
-	const promise = (async () => {
-		let captured: MediaStream | null = null;
+		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId));
+	const apply = (camera: MediaStreamTrack | null, peers = cameraPeers()) => Promise.all(peers.map(([key]) => applyCamera(key, socket, mine, camera, stream!)));
+	const run: CameraRun = { scope, stream, promise: Promise.resolve(false), hide: wish && (() => {}) };
+	run.promise = (async () => {
+		let captured: MediaStream | null = null, stopRelay = () => {};
+		/** What the browser opened is let go. Without a camera the button does not say "on", also when the call has lost its connection meanwhile. */
+		const letGo = () => {
+			for (const track of captured?.getTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+			if (get(localStream) !== stream || stream?.getVideoTracks().length) return;
+			stopRelay();
+			isVideoOff.set(true);
+		};
+		const letGoOfAll = () => { for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); } };
+		const goOff = async () => {
+			run.hide = undefined;
+			letGoOfAll();
+			letGo();
+			if (stream) await apply(null);
+		};
 		try {
 			const room = getLivekitRoom();
 			if (room && get(sfuMediaActive) && getLivekitChannelId() === scope.channelId) {
+				if (wish) return false; // LiveKit has the camera
 				const off = !get(isVideoOff);
+				if (off) letGoOfAll(); // a video call began with one of our own
 				await room.localParticipant.setCameraEnabled(!off);
 				if (scope.current() && getLivekitRoom() === room) isVideoOff.set(off);
-				return;
+				return true;
 			}
-			if (!stream) return;
-			const { wabidbStartVideo, wabidbStopVideoSource, wabidbVideoTransportLive } = await import('./callingWabidb');
-			if (!scope.current() || get(localStream) !== stream) return;
+			if (!stream) return false;
+			const { wabidbReleaseCamera, wabidbStartVideo, wabidbStopVideoSource, wabidbVideoTransportLive } = await import('./callingWabidb');
+			if (!mine()) { if (unwanted()) letGoOfAll(); return false; }
 			const destination = scope.channelId ?? scope.peerUserId;
-			if (!get(isVideoOff)) {
-				wabidbStopVideoSource('camera', destination);
+			stopRelay = () => wabidbStopVideoSource('camera', destination);
+			let before: string | undefined;
+			if (wish) {
+				if (unwanted()) { await goOff(); return true; }
+				before = stream.getVideoTracks()[0]?.getSettings().deviceId;
+				// A phone opens only one camera at a time.
+				wabidbReleaseCamera(destination);
 				for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
-				if (scope.current()) isVideoOff.set(true);
-				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
-				return;
+				run.hide = () => { stopRelay(); void apply(null).catch(() => undefined); };
+			} else if (!get(isVideoOff)) {
+				await goOff();
+				return true;
 			}
-			captured = await openCamera();
-			if (!scope.current() || get(localStream) !== stream) {
-				captured.getTracks().forEach(track => track.stop()); return;
-			}
+			captured = await openCamera(wish ?? cameraWishes.get(stream), before);
+			if (run.hide) run.hide = () => {}; // looked at below, when everybody has the new one
+			if (!mine()) { letGo(); return false; }
+			if (unwanted()) { await goOff(); return true; }
 			const camera = captured.getVideoTracks()[0];
 			if (!camera) throw new Error('Camera did not produce a video track');
 			stream.addTrack(camera);
 			if (groupOwner && groupCallRun === groupOwner) groupOwner.cameraTracks.add(camera);
 			if (wabidbVideoTransportLive(destination)) {
 				const relayStream = new MediaStream([camera.clone()]);
-				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current)) throw new Error('Camera relay could not start');
+				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current) && !unwanted()) throw new Error('Camera relay could not start');
+				// Some of a group got the camera before over a connection of their own, and look there for it. It is out already,
+				// so neither the button nor anybody else waits for one of those, or loses the camera when one refuses it.
+				for (const peer of cameraPeers().filter(([, state]) => carriesCamera(state))) {
+					void apply(camera, [peer]).catch((error) => console.warn('[Calling] A connection of its own did not take the camera:', error));
+				}
 			} else {
-				isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
-				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, camera, stream)));
+				if (!wish) isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
+				await apply(camera);
 			}
-			if (mine()) isVideoOff.set(false);
-			else { stream.removeTrack(camera); camera.stop(); }
+			if (!mine()) { letGo(); return false; }
+			if (unwanted() || camera.readyState === 'ended') { await goOff(); return true; }
+			run.hide = undefined;
+			isVideoOff.set(false);
+			cameraCame();
+			if (!wish) return true;
+			const settings: Record<string, unknown> = { ...camera.getSettings() };
+			const came = Object.entries(wish).every(([what, { exact }]) => settings[what] === exact);
+			if (came) cameraWishes.set(stream, wish); // it stays the one of this call
+			return came;
 		} catch (error) {
-			if (captured) for (const track of captured.getTracks()) { stream?.removeTrack(track); track.stop(); }
+			run.hide = undefined;
+			letGo();
 			if (mine()) {
-				isVideoOff.set(!stream?.getVideoTracks().length);
 				// Some of a group may have got it already: take it back there, and say so.
-				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
+				if (stream && get(isVideoOff)) await apply(null).catch(() => undefined);
 				console.error('[Calling] Camera toggle failed:', error);
 				// LiveKit opens the camera itself, and its error does not say which device it was.
 				handleMediaError(Object.assign(error as DOMException, { device: 'camera' }), 'starting', true);
 			}
+			return false;
 		}
 	})();
-	cameraToggle = { scope, stream, promise };
-	void promise.finally(() => { if (cameraToggle?.promise === promise) cameraToggle = null; });
-	return promise;
+	cameraRun = run;
+	void run.promise.finally(() => { if (cameraRun === run) cameraRun = null; });
+	return run.promise;
+}
+
+/** Another camera for this call: at once when it is on, otherwise when it goes on. False when it did not start and the one before goes on. */
+export async function changeCamera(wish: CameraWish): Promise<boolean> {
+	const stream = get(localStream), scope = captureCallMediaScope();
+	// Then what became of it is no matter for the next call.
+	const over = () => !scope?.current() || get(localStream) !== stream;
+	for (let running; (running = cameraRunning());) await running.promise; // it may just be starting
+	if (!stream || over()) return true;
+	if (!get(isVideoOff) && stream.getVideoTracks().length) return await switchCamera(getSocket() ?? undefined, wish) || over();
+	cameraWishes.set(stream, wish);
+	return true;
+}
+
+/** The camera on the other side of the phone. */
+export async function turnCamera(): Promise<void> {
+	const before = get(cameraFacing);
+	if (!before || cameraRunning()) return; // a second press while it turns is not one back
+	if (await changeCamera({ facingMode: { exact: before === 'environment' ? 'user' : 'environment' } })) return;
+	const inUse = get(localStream)?.getVideoTracks()[0];
+	if (!inUse) return; // none starts any more, and that was said
+	const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === 'videoinput');
+	showToast(get(_)(cameras.length > 1 ? 'calls.camera_not_started' : 'calls.no_other_camera', { values: { name: inUse.label || get(_)('calls.camera') } }), 'info');
 }
 
 // ============================================================================
@@ -3608,7 +3817,7 @@ export async function createCallOffer(
 				await addTrackWithOptimizations(pc, track, stream!);
 				if (track.kind === 'video') state.camera = track;
 			}
-			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(options?.channelId));
+			gateVoice(state);
 			const offer = await makeOffer(state);
 			if (!offer || peerConnections.get(key) !== state || !wanted()) throw new DOMException('P2P offer superseded or call ended', 'AbortError');
 			socket.emit('call-offer', { offer, targetId, channelId: options?.channelId });
@@ -3692,7 +3901,7 @@ export async function handleCallOffer(
 		if (offer.word) {
 			if (!open || !existing.keepsConnection) return;
 			hear(existing, offer);
-			showRemoteCamera(senderId);
+			heed(senderId);
 			if (existing.answersOffer || !offer.word.wantsOffer) return;
 			if (offer.camera) expectCamera(existing.pc);
 			await whileOpen(existing, () => tellPeer(key, existing, socket, { offer: true, iceRestart: offer.word!.newPath }));
@@ -3715,7 +3924,7 @@ export async function handleCallOffer(
 					return makeAnswer(existing);
 				});
 				if (peerConnections.get(key) !== existing || !wanted()) return;
-				showRemoteCamera(senderId);
+				heed(senderId);
 				socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
 				return;
 			} catch (error) {
@@ -3748,9 +3957,10 @@ async function answerWithNewConnection(
 				await addTrackWithOptimizations(pc, track, stream!);
 				if (track.kind === 'video') state.camera = track;
 			}
-			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(channelId));
+			gateVoice(state);
 			await acceptOffer(state, offer);
 			check();
+			heed(senderId);
 			state.hasRemoteDescription = true;
 			await flushIceCandidateQueue(key);
 			const answer = await makeAnswer(state);
@@ -3777,7 +3987,7 @@ export async function handleCallAnswer(senderId: string, answer: CallDescription
 			await whileOpen(state, async () => {
 				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;
 				clearTimeout(state.answerTimer);
-				showRemoteCamera(senderId);
+				heed(senderId);
 				state.hasRemoteDescription = true;
 				await flushIceCandidateQueue(key);
 				const socket = getSocket();
@@ -3824,15 +4034,12 @@ export function cleanupAllConnections() {
 	}
 	clearActiveAudioCaptureSession();
 
-	const screenStream = get(localScreenStream);
-	if (screenStream) {
-		screenStream.getTracks().forEach(track => track.stop());
-		localScreenStream.set(null);
-	}
+	stopScreenShare(null);
 
 	// Close all peer connections
 	peerConnections.forEach((state) => {
 		stopNegotiating(state);
+		forgetTroubles(state);
 		releasePeerMicrophones(state.pc);
 		releasePeerAudioReceivers(state.pc);
 		try {
@@ -3932,20 +4139,37 @@ export function presentRemoteScreenShare(sharerStableId: string, username?: stri
 // join resets the dismissal. Teardown paths keep using plain set(false) —
 // only user intent goes through dismissChannelCallPanel.
 let callPanelDismissedByUser = false;
+/** Whether the panel showed the voice room when a private or group call came on top of it. */
+let roomPanelWasOpen = false;
 
 export function dismissChannelCallPanel(): void {
 	callPanelDismissedByUser = true;
 	channelCallPanelOpen.set(false);
 }
 
-function autoOpenChannelCallPanel(): void {
+/** Somebody joined a voice room, or a private or group `call` begins: one that began as a video call shows its `pictures` as soon as somebody has `answered` (2027-01-01). */
+function autoOpenChannelCallPanel(call?: { pictures: boolean; answered: boolean }): void {
 	// 2026-08-27: channel joins must NOT force a call surface over the chat
 	// (Discord model — the roster lands in the sidebar, the Calls panel peeks).
 	// channelCallPanelOpen drove the old translucent CallModal spawn; the
 	// explicit panel toggle (openChannelCallPanel from the sidebar/panel
 	// buttons) still sets it.
+	// A room that is joined in the middle of a call was not there before it, and what was folded since then stays folded.
+	roomPanelWasOpen = call ? get(channelCallPanelOpen) : roomPanelWasOpen && !callPanelDismissedByUser;
 	callPanelDismissedByUser = false;
-	summonCallsStubOnJoin();
+	if (call) channelCallPanelSessionId.set(null); // the window shows this call, not a room that was looked at before
+	if (call?.pictures && call.answered) channelCallPanelOpen.set(true);
+	summonCallsStubOnJoin(!call?.pictures);
+}
+
+/**
+ * A private or group call is over and a voice room goes on. Its window stays for somebody who looks at it. Otherwise it comes
+ * back if it was there before that call came on top of it, and nobody has folded the window since.
+ */
+function giveWindowBack(): void {
+	const rooms = callSessionManager.list().filter(({ kind }) => kind === 'channel'), shown = get(channelCallPanelSessionId);
+	if (get(channelCallPanelOpen) && rooms.some(({ id }) => id === shown)) return;
+	channelCallPanelOpen.set(roomPanelWasOpen && !callPanelDismissedByUser && rooms.length > 0);
 }
 
 /**
@@ -3953,12 +4177,14 @@ function autoOpenChannelCallPanel(): void {
  * the stub is ADDED to the edge strip if missing (persistent, discoverable)
  * and the panel PEEKS when nothing is pinned — visible confirmation without
  * stealing chat width. A pinned panel is left alone (user intent wins).
+ * No peek for a call that shows itself, not even before somebody has answered: it would cover the
+ * pictures and Leave, and under the pointer that pressed "Video call" it would stay.
  */
-function summonCallsStubOnJoin(): void {
+function summonCallsStubOnJoin(peek: boolean): void {
 	try {
 		addStub('calls');
 		// On a phone a panel is a sheet over everything, and the voice strip already says it.
-		if (get(rightPanelMode) === 'none' && !get(isMobile)) {
+		if (peek && get(rightPanelMode) === 'none' && !get(isMobile)) {
 			peekPanel('calls');
 		}
 	} catch {

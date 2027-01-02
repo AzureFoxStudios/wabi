@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { inkLogo } from '$lib/actions/inkLogo';
+	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
@@ -84,6 +85,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { canCreateInvites } from '$lib/inviteLink';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';
@@ -310,6 +312,11 @@
 	$: dmUnreadCount = $channels
 		.filter((ch) => ch.type === 'dm' || ch.type === 'group')
 		.reduce((sum, ch) => sum + (Number($channelUnreadCounts[ch.id]) || 0), 0);
+	let InviteFriend: Component<{ onclose: () => void }> | null = null;
+	async function inviteFriend(): Promise<void> {
+		try { InviteFriend = (await import('$lib/components/InviteFriend.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
+	}
 	$: canTogglePersistMessages = $currentUser?.highestRole === 'owner';
 	$: canManageWatchQueue = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canManageVoiceSettings = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
@@ -990,6 +997,7 @@
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
+			if (createdId) void showNew(createdId, parentId);
 			// Project channels land in the shared Project workspace.
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
@@ -1001,6 +1009,15 @@
 		} finally {
 			creatingChannel = false;
 		}
+	}
+	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
+	async function showNew(id: string, folderId: string | null) {
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
+		isTextSectionExpanded = true;
+		await tick();
+		const row = CSS.escape(id);
+		channelSectionEl?.querySelector(`[data-channel-id="${row}"], [data-folder-id="${row}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
@@ -1107,6 +1124,9 @@
 		const muted = state.muted.has(ch.id);
 		const items: MenuEntry[] = [];
 
+		if (isCategory && canCreateChannel) {
+			items.push({ id: 'new-channel-here', label: $_('chan_sidebar.new_channel_here'), icon: 'plus', onSelect: () => openCreateForm('text', ch.id) });
+		}
 		if (!isCategory) {
 			const ways: MenuEntry[] = [];
 			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
@@ -1216,15 +1236,13 @@
 		return items;
 	}
 
-	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons). */
-	function openCreateForm(type: CreateableChannelType) {
+	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons), or in a folder (its own + and menu). */
+	function openCreateForm(type: CreateableChannelType, folderId = 'none') {
 		if (type === 'lore' && !loreAvailable) return;
 		newChannelType = type;
 		createChannelError = '';
-		if (type === 'category') {
-			createFolderChoice = 'none';
-			createNewFolderName = '';
-		}
+		createFolderChoice = type === 'category' ? 'none' : folderId;
+		createNewFolderName = '';
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
@@ -1303,7 +1321,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}
@@ -1346,6 +1364,13 @@
 		</button>
 	{/snippet}
 
+	{#snippet inviteButton()}
+		<button class="channel-btn messages-hub-btn sb-invite" type="button" aria-haspopup="dialog" aria-label={$_('host_page.invite_friend')} on:click={() => void inviteFriend()}>
+			<span class="row-glyph" aria-hidden="true"><Icon name="userPlus" size={18} /></span>
+			<span class="row-name">{$_('host_page.invite_friend')}</span>
+		</button>
+	{/snippet}
+
 	<!-- Masthead: row A (community, Switch server) + row B (search), one hairline at --w-mast. -->
 	<header class="sb-mast">
 		<div class="sb-head">
@@ -1385,6 +1410,13 @@
 				<Tooltip text={$_('places.dms')} placement="right" describe={false}>{@render dmsButton()}</Tooltip>
 			{:else}
 				{@render dmsButton()}
+			{/if}
+			{#if canCreateInvites($currentUser?.highestRole)}
+				{#if isCompactSidebar}
+					<Tooltip text={$_('host_page.invite_friend')} placement="right" describe={false}>{@render inviteButton()}</Tooltip>
+				{:else}
+					{@render inviteButton()}
+				{/if}
 			{/if}
 		</div>
 
@@ -1429,6 +1461,11 @@
 				<Tooltip text={item.channel.name} placement="right" describe={false}>{@render folderToggle()}</Tooltip>
 			{:else}
 				{@render folderToggle()}
+				{#if canCreateChannel}
+					<Tooltip text={$_('sidebar.new_channel')}>
+						<button class="w-ibtn category-add" type="button" aria-label={$_('chan_sidebar.new_channel_in', { values: { name: item.channel.name } })} on:click={() => openCreateForm('text', item.id)}><Icon name="plus" size={14} /></button>
+					</Tooltip>
+				{/if}
 			{/if}
 		</div>
 		{#if !collapsedCategories.has(item.id)}
@@ -1573,6 +1610,7 @@
 	onSecondary={() => void confirmDeleteChannelPreserveChildren()}
 	onCancel={() => { if (!deletingChannel) showDeleteConfirm = false; }}
 />
+{#if InviteFriend}<InviteFriend onclose={() => (InviteFriend = null)} />{/if}
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
 {#if showChannelSettingsModal && selectedChannelForSettings}

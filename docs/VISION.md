@@ -2,6 +2,8 @@
 
 Stated by the owner on 2026-11-13. This page says what Wabi is trying to be. It makes no claim about what is finished: `docs/PROJECT_STATUS.md` does that, and `docs/PRIVACY_STANCE.md` says what is and is not protected.
 
+Read [DESIGN_DIRECTION.md](DESIGN_DIRECTION.md) for operator choice, focus and multitasking, Lore, and proposed human and AI collaboration. Most of it is not built yet.
+
 ## Why it exists
 
 Wabi started out of frustration with Discord: little privacy, little say for the people using it, slow development, features behind a paywall. The best app available was also a poor one to depend on.
