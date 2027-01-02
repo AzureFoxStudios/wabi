@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { waitLocale } from 'svelte-i18n';
 import { setChatFilterSettings } from '$lib/chatEnhancements';
+import { initI18n } from '$lib/i18n';
 import { filterOutgoing } from '$lib/outgoingFilter';
 import { toasts } from '$lib/toast';
 import { asBlock, pollIn, VOTE_IDS, type Poll } from './block';
@@ -7,6 +9,7 @@ import { changedWords, filterPoll, firstFields, lockedTo, pollOf } from './form'
 
 const DINNER: Poll = { question: 'What do we eat?', answers: ['Soup', 'Bread'], one: true, ends: null };
 const VOTED = { [VOTE_IDS[0]]: ['user-2'] };
+beforeAll(async () => { initI18n(); await waitLocale(); });
 
 describe('what stands in the fields', () => {
 	const kept = { question: 'Where do we sit?', answers: ['Inside', 'Outside', ''], one: false, ends: 'hour' as const };

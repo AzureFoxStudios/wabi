@@ -16,7 +16,11 @@ const here = { channelId: 'hall', messageId: 'm1', clientMessageId: '', authorId
 const card = (live = {}, source = SOURCE) => render(PollCard as never, { props: { source, live: { ...here, ...live } } } as never).body;
 const asked = (source = SOURCE) => mine('m1', `\`\`\`poll\n${source}\n\`\`\``, { reactions: { [VOTE_IDS[1]]: [`user-${ME}`], [VOTE_IDS[0]]: [] } });
 const pressed = (html: string) => [...html.matchAll(/aria-pressed="(\w+)"/g)].map(([, yes]) => yes);
-beforeAll(async () => { await openPage(); });
+beforeAll(async () => {
+	Object.assign(document.documentElement, { dataset: {} });
+	Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+	await openPage();
+});
 
 test('a poll far back counts its votes, and its maker can change it', () => {
 	const key = historyRun('hall');

@@ -8,7 +8,7 @@
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
-	import { readPoll, hasEnded, storedMessageId } from './block';
+	import { hasEnded, pollIn, readPoll, storedMessageId } from './block';
 	import { followEnd } from './clock';
 	import { countVotes, countVoter, picksOf, signsOf, votesOf, withVotes } from './count';
 	import { openPollMaker } from './make';
@@ -79,8 +79,9 @@
 	}
 
 	function edit(): void {
-		if (!poll || !live.channelId || !ready) return;
-		void openPollMaker({ channelId: live.channelId, poll, messageId });
+		// Its own words, not the ones this person's word filter covers here: those would be saved.
+		const stored = pollIn(row?.text ?? '');
+		if (stored && live.channelId && ready) void openPollMaker({ channelId: live.channelId, poll: stored, messageId });
 	}
 </script>
 

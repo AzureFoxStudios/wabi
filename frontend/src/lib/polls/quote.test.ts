@@ -1,8 +1,11 @@
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { pickedAfter } from '$lib/chatEnhancements';
-import { parseMessage } from '$lib/markdown';
 import { asBlock, isPollMessage, pollSpots } from './block';
 import { pollsQuoted } from './quote';
+
+// The sanitizer needs a browser, so it steps aside here.
+mock.module('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+const { parseMessage } = await import('$lib/markdown');
 
 const DINNER = asBlock({ question: 'What do we eat?', answers: ['Soup', 'Bread'], one: true, ends: null });
 

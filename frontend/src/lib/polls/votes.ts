@@ -93,19 +93,20 @@ function goOn(vote: Vote): void {
 const goOnAll = () => { for (const vote of [...votes.values()]) goOn(vote); };
 
 let writing: Promise<unknown> = Promise.resolve();
-/** Without a line: what is missing waits in the queue, in place of what waited there for this poll. */
+/** Without a line: what is missing waits in the queue, in place of what waited there for this poll. Nothing does when somebody is back at what the server has. */
 function keepForLater(vote: Vote): void {
+	const { channelId, messageId } = vote;
 	vote.queued = Infinity;
 	writing = writing.then(async () => {
 		const db = getWabiDB();
-		const there = pollAt(vote.channelId, vote.messageId);
-		if (!db || !there || votes.get(vote.messageId) !== vote) return;
+		if (!db) return;
 		for (const { id, type, payload } of await db.listQueue({ status: 'pending' })) {
 			const waits = payload as { messageId?: string; emojiId?: string } | null;
-			if (/^(add|remove)-reaction$/.test(type) && waits?.messageId === vote.messageId && isPollVote(waits.emojiId ?? '')) await db.markSynced(id);
+			if (/^(add|remove)-reaction$/.test(type) && waits?.messageId === messageId && isPollVote(waits.emojiId ?? '')) await db.markSynced(id);
 		}
-		if (get(connected)) return;
-		for (const { id, add } of missing(vote, there.row)) await (add ? addReaction : removeReaction)(vote.channelId, vote.messageId, id, there.poll.ends);
+		const there = pollAt(channelId, messageId);
+		if (!there || votes.get(messageId) !== vote || get(connected)) return;
+		for (const { id, add } of missing(vote, there.row)) await (add ? addReaction : removeReaction)(channelId, messageId, id, there.poll.ends);
 	}).catch((error) => console.warn('[poll] a vote could not be kept for later', error));
 }
 

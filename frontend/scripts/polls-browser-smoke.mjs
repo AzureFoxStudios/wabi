@@ -1,5 +1,7 @@
 // Polls in a real browser: three people, vote, change, several answers, the end,
 // an older message, private chats with and without encryption, a phone width, and a reload.
+// Also a poll many messages back, two quick presses, one that ends while the page is open, over
+// midnight, a change after votes, announcement posts, the Reader, the tray, and forwarding.
 //
 //   node scripts/polls-browser-smoke.mjs
 import assert from 'node:assert/strict';
@@ -10,6 +12,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { personOnline } from './history-pages.mjs';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
 
 const shots = process.env.WABI_E2E_SHOTS ?? await mkdtemp(`${tmpdir()}/wabi-polls-shots-`);
@@ -40,6 +43,8 @@ const password = randomUUID();
 const owner = await api('/api/auth/register', null, { username: 'gardener', handle: 'gardener', password });
 const friend = await api('/api/auth/register', null, { username: 'beekeeper', handle: 'beekeeper', password });
 const third = await api('/api/auth/register', null, { username: 'miller', handle: 'miller', password });
+const visitor = await api('/api/admin/policies/auth_policy', owner.accessToken, { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false })
+	.then(() => api('/api/auth/guest', null, { username: 'passer_by' }));
 const idOf = (made) => made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
 const chat = idOf(await api('/api/channels', owner.accessToken, { name: 'garden', channel_type: 'text' }));
 const pollText = '```poll\nWhen do we play?\n- Friday, 21:00\n- Saturday, 20:00\n- I can\'t either day\none answer\n```';
@@ -86,6 +91,36 @@ one.socket.emit('create-dm', { targetUserId: `user-${third.user.id}` });
 const secret = (await secretMade).channelId;
 one.socket.close();
 other.socket.close();
+
+// ── A second room, with people who write and vote without a screen ──────────
+const SIGNS = [...'123456789'].map((n) => `003${n}-FE0F-20E3`);
+const orchard = idOf(await api('/api/channels', owner.accessToken, { name: 'orchard', channel_type: 'text' }));
+const news = idOf(await api('/api/channels', owner.accessToken, { name: 'harvest-news', channel_type: 'announcement' }));
+for (const person of [friend, third]) for (const room of [orchard, news]) await api(`/api/channels/${room}/join`, person.accessToken);
+const gardener = await personOnline(server.origin, { token: owner.accessToken }, 'gardener');
+const beekeeper = await personOnline(server.origin, { token: friend.accessToken }, 'beekeeper');
+const miller = await personOnline(server.origin, { token: third.accessToken }, 'miller');
+for (const room of [orchard, news]) miller.socket.emit('join-channel', room);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Who has which numbers under which message, as the server tells everybody. */
+const numbers = new Map();
+const numbersOf = (messageId, person) => [...numbers.get(`${messageId} ${person.user.id}`) ?? []].sort().join();
+for (const [event, change] of [['emoji-reaction-added', 'add'], ['emoji-reaction-removed', 'delete']]) miller.socket.on(event, ({ messageId, userId, emojiId }) => {
+	const key = `${messageId} ${userId}`;
+	if (!numbers.has(key)) numbers.set(key, new Set());
+	numbers.get(key)[change](SIGNS.indexOf(emojiId) + 1);
+});
+/** Until the server has exactly these numbers, and a moment later still. */
+const has = async (messageId, person, wanted) => {
+	for (let left = 100; left && numbersOf(messageId, person) !== wanted; left--) await sleep(100);
+	await sleep(1200);
+	assert.equal(numbersOf(messageId, person), wanted, `the numbers ${person.user.username} has on the server`);
+};
+const votes = (who, channelId, messageId, number) => who.socket.emit('add-emoji-reaction', { channelId, messageId, emojiId: SIGNS[number - 1] });
+const pollOf = (question, answers, more = '') => `\`\`\`poll\n${question}\n${answers.map((answer) => `- ${answer}`).join('\n')}\n${more}\`\`\``;
+const far = await gardener.say(orchard, `Look here first:\n${pollOf('Which tree comes first?', ['Apple', 'Pear', 'Plum'])}\nThank you!`);
+votes(miller, orchard, far, 2);
+for (let n = 1; n <= 130; n++) await gardener.say(orchard, `basket ${n}`);
 
 const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 const errors = [];
@@ -194,6 +229,8 @@ await part('the form makes a poll, /poll keeps the question, and the author can 
 	await page.keyboard.press('Enter');
 	await page.getByRole('dialog').waitFor();
 	assert.equal(await page.locator('#poll-question').inputValue(), 'Where do we eat?');
+	assert.equal(await page.locator('textarea').last().inputValue(), '', 'the words went into the form');
+	assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), true, 'the form keeps the focus');
 	await page.locator('#poll-question').fill('Who brings the cake?');
 	const answers = page.locator('.poll-form input.w-field');
 	await answers.nth(1).fill('Mira');
@@ -293,6 +330,307 @@ await part('an encrypted private chat shows the card', async () => {
 	await miller.close();
 });
 
+// ── What the first reader found ─────────────────────────────────────────────
+const messageOf = (who, text) => who.locator('.messages .message').filter({ hasText: text }).last();
+const pollBy = (who, question) => who.locator('.messages .poll').filter({ hasText: question }).last();
+const picked = (poll) => poll.locator('.poll__choice.picked .poll__answer').allInnerTexts();
+/** Every answer pressed in one go, before the page has heard anything of the first press. */
+const pressAtOnce = (poll, answers) => poll.evaluate((el, answers) => {
+	const keys = [...el.querySelectorAll('.poll__choice[aria-pressed]')];
+	for (const answer of answers) keys.find((key) => key.textContent.includes(answer)).click();
+}, answers);
+/** What the server says about reactions comes late to this page, as on a weak line. */
+const slowEcho = (who, ms) => who.evaluate(async (ms) => {
+	const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+	const real = socket.onevent;
+	socket.onevent = function (packet) { if (String(packet.data[0]).startsWith('emoji-reaction')) setTimeout(() => real.call(this, packet), ms); else real.call(this, packet); };
+}, ms);
+const scrollUpTo = async (who, locator) => {
+	for (let tries = 0; tries < 150 && !(await locator.count()); tries++) {
+		await who.evaluate(() => { document.querySelector('.messages').scrollTop = 0; });
+		await who.waitForTimeout(150);
+	}
+	await locator.first().scrollIntoViewIfNeeded();
+};
+const menuOf = async (who, text, item) => {
+	await messageOf(who, text).getByText(text).first().click({ button: 'right' });
+	await who.getByRole('menuitem', { name: item, exact: true }).click();
+};
+const toast = (who, text) => who.getByText(text).first().waitFor();
+
+await part('a poll more than 50 messages back counts its votes, and takes one vote from each person', async () => {
+	await go(page, orchard);
+	await page.locator('.messages').getByText('basket 130', { exact: true }).waitFor();
+	const tree = pollBy(page, 'Which tree comes first?');
+	await scrollUpTo(page, tree);
+	const latest = await page.evaluate(async ({ room, id }) => {
+		let rows; (await import('/src/lib/messageStore.ts')).channelMessages.subscribe((all) => { rows = all[room]; })();
+		return { held: rows.length, has: rows.some((row) => row.id === id) };
+	}, { room: orchard, id: far });
+	assert(latest.held > 0 && !latest.has, `it is not among the latest ${latest.held}, or this shows nothing`);
+	await tree.getByText('1 has voted').waitFor();
+	await pick(tree, 'Plum').click();
+	await tree.getByText('2 have voted').waitFor();
+	await pick(tree, 'Apple').click();
+	await has(far, friend, '1');
+	assert.deepEqual(await picked(tree), ['Apple']);
+	await tree.getByText('2 have voted').waitFor();
+	await tree.screenshot({ path: `${shots}/far-back.jpg`, type: 'jpeg', quality: 70 });
+});
+await part('its maker finds the answers locked there, and ending it keeps the words around it', async () => {
+	await go(otherPage, orchard);
+	await otherPage.locator('.messages').getByText('basket 130', { exact: true }).waitFor();
+	const tree = pollBy(otherPage, 'Which tree comes first?');
+	await scrollUpTo(otherPage, tree);
+	await tree.getByRole('button', { name: 'Change poll' }).click();
+	await otherPage.locator('.poll-form').getByText('People have already voted').waitFor();
+	assert.equal(await otherPage.locator('.poll-form input.w-field:disabled').count(), 3);
+	await otherPage.getByRole('button', { name: 'End now' }).click();
+	await tree.getByText(/Ended/).waitFor();
+	const words = await messageOf(otherPage, 'Which tree comes first?').innerText();
+	assert.match(words, /Look here first:[^]*Thank you!/);
+});
+await part('two quick presses leave one vote, the last one', async () => {
+	await go(page, chat);
+	await go(page, orchard);
+	const drink = await gardener.say(orchard, pollOf('What do we drink?', ['Juice', 'Tea', 'Water']));
+	const poll = pollBy(page, 'What do we drink?');
+	await poll.waitFor();
+	await slowEcho(page, 800);
+	await pressAtOnce(poll, ['Water', 'Juice']);
+	await page.waitForTimeout(200);
+	assert.deepEqual(await picked(poll), ['Juice'], 'the card shows the last press at once');
+	await has(drink, friend, '1');
+	await pressAtOnce(poll, ['Tea', 'Water', 'Tea']);
+	await has(drink, friend, '2');
+	assert.deepEqual(await picked(poll), ['Tea']);
+	await poll.getByText('1 has voted').waitFor();
+	await pressAtOnce(poll, ['Juice', 'Juice']);
+	await has(drink, friend, '');
+	assert.deepEqual(await picked(poll), []);
+});
+await part('a second vote nobody sees goes with the first', async () => {
+	const where = await gardener.say(orchard, pollOf('Where do we sit?', ['Barn', 'Meadow', 'Porch']));
+	votes(beekeeper, orchard, where, 2);
+	votes(beekeeper, orchard, where, 3);
+	await has(where, friend, '2,3');
+	const poll = pollBy(page, 'Where do we sit?');
+	await poll.locator('.poll__choice.picked').waitFor();
+	assert.deepEqual(await picked(poll), ['Meadow']);
+	await pick(poll, 'Meadow').click();
+	await has(where, friend, '');
+});
+await part('a vote without a line waits on the card, and goes out once', async () => {
+	const lunch = await gardener.say(orchard, pollOf('What is for lunch?', ['Stew', 'Pie', 'Salad']));
+	const poll = pollBy(page, 'What is for lunch?');
+	await poll.waitFor();
+	await page.context().setOffline(true);
+	await page.evaluate(async () => (await import('/src/lib/socketConnection.ts')).getSocket()?.io.engine.close());
+	await page.waitForFunction(async () => { let on; (await import('/src/lib/socketConnectionState.ts')).connected.subscribe((now) => { on = now; })(); return !on; });
+	await pressAtOnce(poll, ['Salad', 'Pie']);
+	await poll.getByText("Your vote goes out when you're connected again.").waitFor();
+	assert.deepEqual(await picked(poll), ['Pie']);
+	await poll.screenshot({ path: `${shots}/waits-for-the-line.jpg`, type: 'jpeg', quality: 70 });
+	await page.context().setOffline(false);
+	await has(lunch, friend, '2');
+	assert.deepEqual(await picked(poll), ['Pie']);
+});
+await part('the sign of an answer among the reactions is the same vote', async () => {
+	const sweets = await gardener.say(orchard, pollOf('Which sweets?', ['Fudge', 'Toffee', 'Mints']));
+	const poll = pollBy(page, 'Which sweets?');
+	await pick(poll, 'Toffee').click();
+	await has(sweets, friend, '2');
+	await menuOf(page, 'Which sweets?', 'Add reaction');
+	await page.locator('.emoji-picker input[type="search"]').fill('keycap');
+	await page.locator('.emoji-btn[title*="one" i]').first().click();
+	await has(sweets, friend, '1');
+	assert.deepEqual(await picked(poll), ['Fudge']);
+});
+await part('the answers lock while the form is open, as soon as somebody votes', async () => {
+	await go(otherPage, chat);
+	await go(otherPage, orchard);
+	const music = await gardener.say(orchard, pollOf('Which music?', ['Fiddle', 'Drums']));
+	const poll = pollBy(otherPage, 'Which music?');
+	await poll.getByRole('button', { name: 'Change poll' }).click();
+	const fields = otherPage.locator('.poll-form input.w-field');
+	await fields.nth(1).fill('Silence');
+	votes(miller, orchard, music, 1);
+	await otherPage.locator('.poll-form').getByText('People have already voted').waitFor();
+	assert.deepEqual([await fields.nth(1).inputValue(), await fields.nth(1).isDisabled()], ['Fiddle', true]);
+	await fields.nth(0).fill('Which music tonight?');
+	await otherPage.screenshot({ path: `${shots}/form-locked.jpg`, type: 'jpeg', quality: 70 });
+	await otherPage.getByRole('button', { name: 'Save' }).click();
+	const after = pollBy(otherPage, 'Which music tonight?');
+	await after.waitFor();
+	assert.deepEqual(await after.locator('.poll__answer').allInnerTexts(), ['Fiddle', 'Drums']);
+});
+await part('once somebody has voted, the ordinary editor does not change the answers either', async () => {
+	const fruit = await gardener.say(orchard, `Say now:\n${pollOf('Which fruit?', ['Quince', 'Medlar'])}`);
+	votes(miller, orchard, fruit, 1);
+	const poll = pollBy(otherPage, 'Which fruit?');
+	await poll.getByText('1 has voted').waitFor();
+	await menuOf(otherPage, 'Say now:', 'Edit message');
+	const field = otherPage.locator('.edit-mode textarea');
+	await field.waitFor();
+	await otherPage.locator('.edit-mode').getByText('People have already voted').waitFor();
+	const was = await field.inputValue();
+	await field.fill(was.replace('Quince\n- Medlar', 'Medlar\n- Quince'));
+	await otherPage.screenshot({ path: `${shots}/editor-locked.jpg`, type: 'jpeg', quality: 70 });
+	await otherPage.locator('.edit-save').click();
+	await sleep(800);
+	assert.equal(await field.count(), 1, 'the editor stays open with the words');
+	await field.fill(was.replace('Say now:', 'Say today:'));
+	await otherPage.locator('.edit-save').click();
+	await pollBy(page, 'Which fruit?').waitFor();
+	await messageOf(page, 'Which fruit?').getByText('Say today:').waitFor();
+	assert.deepEqual(await pollBy(page, 'Which fruit?').locator('.poll__answer').allInnerTexts(), ['Quince', 'Medlar']);
+});
+await part('a poll sent as a reply ends the reply', async () => {
+	await menuOf(page, 'Say today:', 'Reply');
+	await page.locator('.reply-bar').waitFor();
+	await page.getByRole('button', { name: 'Attach a file' }).first().click();
+	await page.getByRole('menuitem', { name: 'Poll', exact: true }).click();
+	await page.locator('#poll-question').fill('Jam or cake?');
+	const fields = page.locator('.poll-form input.w-field');
+	await fields.nth(1).fill('Jam');
+	await fields.nth(2).fill('Cake');
+	await page.getByRole('button', { name: 'Send poll' }).click();
+	await pollBy(page, 'Jam or cake?').waitFor();
+	assert.equal(await page.locator('.reply-bar').count(), 0);
+});
+await part('cancelled and opened again, the form has the question and the answers', async () => {
+	const openForm = async () => {
+		await page.getByRole('button', { name: 'Attach a file' }).first().click();
+		await page.getByRole('menuitem', { name: 'Poll', exact: true }).click();
+		await page.locator('#poll-question').waitFor();
+	};
+	await openForm();
+	await page.locator('#poll-question').fill('Many');
+	const fields = page.locator('.poll-form input.w-field');
+	await fields.nth(1).fill('Hands');
+	await fields.nth(2).fill('Feet');
+	await page.getByRole('button', { name: 'Send poll' }).click();
+	await page.locator('.poll-form').getByText('this one reads like an answer or a setting').waitFor();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await openForm();
+	assert.deepEqual([await page.locator('#poll-question').inputValue(), await fields.nth(1).inputValue()], ['Many', 'Hands']);
+	await page.locator('#poll-question').fill('');
+	for (const n of [1, 2]) await fields.nth(n).fill('');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+});
+await part('a forwarded poll is a quote without votes', async () => {
+	await menuOf(page, 'Say today:', 'Forward');
+	const dialog = page.getByRole('dialog', { name: 'Forward message' });
+	await dialog.locator('.row').filter({ hasText: 'garden' }).click();
+	await dialog.getByRole('button', { name: 'Forward', exact: true }).click();
+	await dialog.waitFor({ state: 'detached' });
+	await go(page, chat);
+	const copy = messageOf(page, 'Which fruit?');
+	await copy.locator('blockquote').getByText('Quince').waitFor();
+	assert.equal(await copy.locator('.poll, .poll-place').count(), 0);
+	await copy.screenshot({ path: `${shots}/forwarded.jpg`, type: 'jpeg', quality: 70 });
+});
+await part('a post in an announcement room shows its poll below what it opens with, and a guest only reads it', async () => {
+	const post = await gardener.say(news, `# The harvest\n\nWe start on Monday.\n\n## What happened\n\n${'The barn is full of apples. '.repeat(90)}\n\n## Vote\n\n${pollOf('Who brings the cart?', ['Nora', 'Emil'])}\n\n${pollOf('Who cooks?', ['Ada', 'Tom'])}`);
+	await go(page, news);
+	const poll = page.locator('.post .poll');
+	await poll.filter({ hasText: 'Who brings the cart?' }).waitFor();
+	assert.equal(await poll.count(), 1);
+	await pick(poll, 'Emil').click();
+	await has(post, friend, '2');
+	await page.locator('.post').screenshot({ path: `${shots}/announcement.jpg`, type: 'jpeg', quality: 70 });
+	await page.locator('.post').getByRole('button', { name: /Read it all/ }).click();
+	const inReader = page.locator('.reader-document-body .poll').filter({ hasText: 'Who brings the cart?' });
+	await inReader.waitFor();
+	assert.doesNotMatch(await inReader.innerText(), /voted|Show results/);
+	await page.screenshot({ path: `${shots}/reader.jpg`, type: 'jpeg', quality: 70 });
+
+	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+	await context.addInitScript(({ base, visitor }) => {
+		const scope = encodeURIComponent(base);
+		sessionStorage.setItem(`wabi_auth_token:${scope}`, visitor.accessToken);
+		sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 600_000));
+		sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
+		localStorage.setItem(`wabi_username:${scope}`, visitor.user.username);
+		localStorage.setItem(`wabi_db_user_id:${scope}`, String(visitor.user.id));
+		localStorage.setItem('wabi_has_logged_in', 'true');
+	}, { base, visitor });
+	const guest = await context.newPage();
+	guest.setDefaultTimeout(25_000);
+	try {
+		await guest.goto(base);
+		await waitForAppShell(guest);
+		await go(guest, news);
+		await guest.locator('.post .poll').getByText('1 has voted').waitFor();
+		assert.equal(await guest.locator('.post .poll__choice[aria-pressed]').count(), 0, 'a guest gets no buttons that the server refuses');
+	} catch (error) {
+		await guest.screenshot({ path: `${shots}/failed-guest.jpg`, type: 'jpeg', quality: 70 }).catch(() => {});
+		throw error;
+	} finally { await context.close(); }
+});
+await part('a long message shows its poll below its first lines', async () => {
+	const long = await gardener.say(orchard, `${'We dug over the beds by the wall. '.repeat(80)}\n\n${pollOf('Who waters them?', ['Ida', 'Otto'])}`);
+	await go(page, orchard);
+	const poll = page.locator('.long .poll').filter({ hasText: 'Who waters them?' });
+	await poll.waitFor();
+	await pick(poll, 'Ida').click();
+	await has(long, friend, '1');
+	await page.locator('.long').last().screenshot({ path: `${shots}/long-message.jpg`, type: 'jpeg', quality: 70 });
+});
+await part('the tray shows the card, and takes the vote', async () => {
+	await page.locator('.stub').filter({ hasText: 'DMs' }).click();
+	await page.locator('.dm-row').filter({ hasText: 'gardener' }).first().click();
+	await page.locator('.dm-message-view').waitFor();
+	await page.getByRole('button', { name: 'Expand Scratchpad' }).click();
+	await page.getByRole('group', { name: 'Tray view' }).getByRole('button', { name: 'gardener' }).click();
+	const poll = page.locator('.micro-dm .poll');
+	await poll.waitFor();
+	assert.equal(await page.locator('.micro-dm').getByText('Poll:').count(), 0);
+	await pick(poll, 'Saturday').click();
+	await poll.getByText('1 has voted').waitFor();
+	await page.screenshot({ path: `${shots}/tray.jpg`, type: 'jpeg', quality: 70 });
+	await page.getByRole('button', { name: 'Collapse Scratchpad' }).click().catch(() => {});
+});
+
+const late = await open({ viewport: { width: 1280, height: 900 } });
+// Midnight is three seconds after whoever asks. So the poll below is open over it, more than once.
+await late.addInitScript(() => {
+	const setHours = Date.prototype.setHours;
+	Date.prototype.setHours = function (...to) { return to[0] === 24 ? this.setTime(Date.now() + 3000) : setHours.apply(this, to); };
+});
+await part('a poll that is open over midnight ends on the screen, and takes no vote after that', async () => {
+	await signIn(late, 'beekeeper');
+	await go(late, orchard);
+	await late.locator('.messages .message').first().waitFor();
+	const soon = await gardener.say(orchard, pollOf('Who locks up?', ['Ruth', 'Paul'], `ends: ${new Date(Date.now() + 15_000).toISOString()}\n`));
+	const poll = pollBy(late, 'Who locks up?');
+	await pick(poll, 'Ruth').click();
+	await has(soon, friend, '1');
+	assert.equal(await poll.getByText(/^Ended/).count(), 0);
+	await poll.getByText(/^Ended/).waitFor();
+	assert.equal(await poll.locator('.poll__choice[aria-pressed]').count(), 0);
+	await poll.locator('.poll__bar').first().waitFor();
+	await menuOf(late, 'Who locks up?', 'Add reaction');
+	await late.locator('.emoji-picker input[type="search"]').fill('keycap');
+	await late.locator('.emoji-btn[title*="two" i]').first().click();
+	await toast(late, "This poll has ended, so your vote doesn't count.");
+	await has(soon, friend, '1');
+});
+await part('/poll keeps its words when the form does not load', async () => {
+	const weak = await open({ viewport: { width: 1280, height: 900 } });
+	try {
+		await signIn(weak, 'beekeeper');
+		await go(weak, orchard);
+		await weak.route(/PollForm\.svelte/, (route) => route.abort());
+		const box = weak.locator('textarea').last();
+		await box.fill('/poll Where do we meet?');
+		await box.press('Enter');
+		await weak.getByText(/The poll form did not load|Reload the page/).first().waitFor();
+		assert.equal(await box.inputValue(), '/poll Where do we meet?');
+	} finally { await weak.close(); }
+});
+await late.close();
+
 await page.close();
 await otherPage.close();
 page = await open({ viewport: { width: 320, height: 900 } });
@@ -336,6 +674,7 @@ await part('the edge panel with a narrow chat', async () => {
 	assert(box && box.width <= 900, `panel card is ${box?.width} wide`);
 });
 
+for (const who of [gardener, beekeeper, miller]) who.socket.close();
 assert.equal(errors.length, 0, errors.join('\n'));
 await browser.close();
 await vite.close();
