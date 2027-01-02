@@ -208,6 +208,16 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     }
     assert!((1..=120).contains(&left()), "the key of the message ends soon after: {} s", left());
 
+    // The next invitation, as the app makes it, and the friend who registers once more after a lost
+    // signal: whoever is inside stays inside.
+    let inside = home.starts("").len();
+    assert_eq!(home.post(home.server, "/api/addons/tailcat/enable", owner, json!({"confirm": true})).await.0, StatusCode::OK);
+    assert_eq!(home.post(home.server, "/api/addons/tailcat/keys", friend, device('c')).await.0, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(home.starts("").len(), inside, "nobody is hung up on for an invitation");
+    let status = home.get(home.server, "/api/addons/tailcat/status", owner).await.1;
+    assert_eq!((status["enabled"].clone(), status["running"].clone()), (json!(true), json!(true)), "{status}");
+
     // A second one: the port stays, the switch shuts the door at once, and taking it back ends it.
     let (status, second) = home.post(home.server, "/api/invites", owner, invite('d')).await;
     assert_eq!(status, StatusCode::OK, "{second}");

@@ -788,6 +788,16 @@ impl TailcatManager {
     ) -> anyhow::Result<StatusSnapshot> {
         let _change = self.changes.lock().await;
         let mut settings = self.store.load_settings();
+        {
+            // Every invitation for another house asks for it. What runs already is left
+            // alone: a restart would hang up on the friends who are inside.
+            let inner = self.inner.read().await;
+            if enabled && settings.enabled && inner.wanted && inner.running {
+                drop(inner);
+                self.invitations_changed();
+                return Ok(self.status().await);
+            }
+        }
         settings.enabled = enabled;
         self.store.save_settings(&settings)?;
         self.store
@@ -828,8 +838,14 @@ impl TailcatManager {
             let updated = existing.clone();
             self.save_keys(&keys)?;
             self.store
-                .append_audit(user_id, "key-label-update", Some(key));
-            self.bounce_if_wanted().await;
+                .append_audit(user_id, "key-label-update", Some(key.clone()));
+            // A friend whose signal broke off registers once more: that is no reason to
+            // hang up on everybody, unless the listener does not let this device in yet.
+            let inside = self.inner.read().await.running_allow.as_deref()
+                .is_some_and(|running| running.split(',').any(|known| known == key));
+            if !inside {
+                self.bounce_if_wanted().await;
+            }
             return Ok(updated);
         }
         anyhow::ensure!(
