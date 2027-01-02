@@ -146,7 +146,10 @@
 			document.removeEventListener('pointerdown', outside);
 			window.removeEventListener('keydown', shortcuts);
 			delete document.documentElement.dataset.desktopShell;
-			if (native?.label === 'main') void native.setDecorations(true).catch(() => {});
+			// Between the app and an invitation the next title bar is there in a moment. Without the wait the
+			// window would get the system's bar for that moment and jump.
+			const left = native;
+			if (left?.label === 'main') setTimeout(() => { if (!document.documentElement.dataset.desktopShell) void left.setDecorations(true).catch(() => {}); }, 2000);
 		};
 	});
 </script>

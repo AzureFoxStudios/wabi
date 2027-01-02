@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, parseState, planChanges, stageChange, stageStillMatches, publishStaged, isIgnored, safePath } from '../src/lib/loreLocalChanges.ts';
+import { emptyState, parseState, planChanges, sameFiles, stageChange, stageStillMatches, publishStaged, isIgnored, safePath } from '../src/lib/loreLocalChanges.ts';
 const local = (path, hash = 'A') => ({path, hash, size: 5});
 const remote = (path, etag = 'A') => ({path, etag, size: 5});
 const state = () => emptyState('server/account/project');
@@ -27,11 +27,24 @@ test('literal regex characters in ignore rules are escaped', () => { assert.ok(i
 test('unsafe paths are rejected', () => { for(const p of ['../x','/x','a//b','a/../b','a\\b','C:x','CON.txt','file.','a\u0000b']) assert.ok(!safePath(p), p); });
 test('duplicate manifest paths are rejected', () => assert.throws(() => change([], [remote('f.txt'),remote('f.txt')]), /Duplicate/));
 test('case collisions are rejected across local and remote', () => assert.throws(() => change([local('File.txt')], [remote('file.txt')]), /collision/));
+test('a folder from another address is known by the versions it last saw there', () => {
+	const seen = (n) => { const s = state(); for (let i = 0; i < n; i++) s.baselines[`f${i}`] = { localHash: 'mine', remoteEtag: `v${i}` }; return s; };
+	const there = (...versions) => versions.map((etag, i) => remote(`f${i}`, etag));
+	assert.deepEqual(sameFiles(seen(4), there('v0', 'v1', 'v2', 'v3')), { known: 4, same: 4, verdict: 'same' });
+	assert.deepEqual(sameFiles(seen(4), there('v0', 'v1', 'changed')), { known: 4, same: 2, verdict: 'same' });
+	assert.deepEqual(sameFiles(seen(4), there('v0', 'changed', 'changed', 'changed')), { known: 4, same: 1, verdict: 'other' });
+	assert.equal(sameFiles(seen(4), []).verdict, 'other');
+	// The same names with other contents are another project.
+	assert.equal(sameFiles(seen(2), there('x', 'y')).verdict, 'other');
+	assert.equal(sameFiles(state(), there('v0')).verdict, 'unknown');
+	const gone = state(); gone.baselines.f0 = { localHash: null, remoteEtag: null };
+	assert.equal(sameFiles(gone, []).verdict, 'unknown');
+});
 test('missing remote ETag stops comparison', () => assert.throws(() => change([], [remote('f.txt',null)]), /ETag/));
 test('incoming/conflicted files cannot be staged', () => { for (const c of [change([], [remote('f.txt')])[0],change([local('f.txt','B')],[remote('f.txt')])[0]]) assert.throws(()=>stageChange(c)); });
 test('stage becomes stale when local bytes change', () => { const c=change([local('f.txt')],[])[0]; assert.ok(!stageStillMatches(stageChange(c), {...c,localHash:'B'})); });
 test('stage becomes stale when remote ETag changes', () => { const c=change([local('f.txt')],[])[0]; assert.ok(!stageStillMatches(stageChange(c), {...c,remoteEtag:'B'})); });
-test('workspace identity is account/server/project scoped', () => assert.throws(()=>parseState(state(),'other-account'), /different/));
+test('workspace identity is account/server/project scoped', () => assert.throws(()=>parseState(state(),'other-account'), /another project or account/));
 test('corrupt state fails closed', () => assert.throws(()=>parseState({version:1,identity:state().identity,baselines:null,staged:{}},state().identity)));
 test('JSON prototype-like filenames remain ordinary index entries', () => { const s=parseState(JSON.parse('{"version":1,"identity":"server/account/project","baselines":{"__proto__":{"localHash":"A","remoteEtag":"A"}},"staged":{}}'),state().identity); assert.equal(Object.getPrototypeOf(s.baselines),null); assert.equal(s.baselines['__proto__'].localHash,'A'); });
 test('partial success persists each accepted file and retains failures', async () => { const s=state(); const cs=change([local('a'),local('b')],[]); cs.forEach(c=>s.staged[c.path]=stageChange(c)); const saved=[]; await assert.rejects(publishStaged(s,cs,'update',{active:()=>true,save:async s=>saved.push(JSON.stringify(s)),publish:async c=>{if(c.path==='b')throw Error('offline');return {...c,pendingReview:false,remoteEtag:'new'};}}),/offline/); assert.equal(saved.length,1);assert.ok(!s.staged.a);assert.ok(s.staged.b);assert.equal(s.baselines.a.remoteEtag,'new'); });

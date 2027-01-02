@@ -34,7 +34,7 @@ function setup({ into = 'all', show = 'all', send } = {}) {
 
 test('words go out once, marked and with their number, and Wabi hears of it', async () => {
 	const { reader, writer, sent } = setup();
-	assert.deepEqual(writer.bring(), { may: ['here|a', 'here|b'], outcomes: [], mine: [] });
+	assert.deepEqual(writer.bring(), { may: ['here|a', 'here|b'], answers: true, outcomes: [], mine: [] });
 	writer.took([order('n1', '/compact')]); assert(writer.busy && !writer.due);
 	await writer.send(); await writer.send();
 	assert.deepEqual(sent.map(({ threadId, message, clientRequestId, mode }) => [threadId, message, clientRequestId, mode]), [['a', `${head('ann', 'n1')}/compact`, 'wabi-n1', 'auto']]);
@@ -141,4 +141,54 @@ test('words that are in the chat before the answer of T3 Code came are the perso
 	writer.took([]); writer.took([order('n1')]); await writer.send(); assert.deepEqual([sent.length, writer.bring().outcomes[0].stage], [1, 'sent']);
 	// The same line in another chat is only somebody's copy.
 	it.state.written = [{ number: 'n1', by: 'ann', key: 'here|b' }]; reader.mine = []; await read(); assert.deepEqual(reader.mine, []);
+});
+
+test('a question is answered once, with a mark on every answer', async () => {
+	const one = { id: 'Which ones?', question: 'Which ones?', options: [{ label: 'Beans', description: 'Beans' }, { label: 'Peas', description: 'Green ones' }], multiSelect: true }, free = { id: 'f', question: 'When?', options: [], required: false };
+	let questions = [one, free], ids = ['q'], fails = null, onList = () => {}, project = 'p'; const given = [], items = [], choice = { show: 'all', into: 'all', told: true };
+	const t3 = { async tool(name, args) {
+		if (name === 't3_thread_read') return { thread: { projectId: project, pendingRequestCount: ids.length }, items, hasMore: false };
+		assert.equal(name, 't3_pending_request');
+		if (args.action === 'list') { onList(); return { requestIds: ids }; }
+		if (args.action === 'read') return { questions };
+		given.push(args.answers); items.push({ position: items.length + 2, type: 'user_message', createdBy: 'agent', messageId: `async-answer:${args.requestId}`, text: Object.entries(args.answers).map(([id, text]) => `${id}\n${text}`).join('\n\n') }); if (fails) throw fails; ids = []; return {};
+	} };
+	const shown = { read: () => ({ ...choice }) }, state = {}, parts = { shown, t3, log() {}, SignedOut };
+	const reader = new Reader(parts), writer = new Writer({ ...parts, reader, state, save() {} }), open = { key: 'here|a', after: 1, before: null, question: null, trouble: null };
+	Object.assign(reader, { show: 'all', read: true }); reader.rows.set('here|a', { thread: { threadId: 'a', projectId: 'p' }, chat: {} });
+	const look = () => reader.page(open, { threadId: 'a', projectId: 'p' }, 50_000, true), forms = (form) => { reader.wanted = { looking: false, open: [{ ...open, form }] }; return writer.bring().forms; };
+	await look();
+	assert.equal(forms(undefined), undefined, 'an older Wabi'); assert.equal(forms('q'), undefined, 'Wabi has it');
+	const first = forms(null); assert(reader.grew > 200, 'counted'); assert.equal(forms(null), undefined, 'not twice, Wabi names it one call later'); assert(forms(null), 'it got lost');
+	assert.deepEqual(first, [{ key: 'here|a', id: 'q', questions: [
+		{ id: 'Which ones?', text: 'Which ones?', options: [{ label: 'Beans', about: '' }, { label: 'Peas', about: 'Green ones' }], several: true, least: 1, must: true },
+		{ id: 'f', text: 'When?', options: [], several: false, least: 1, must: false } ] }]);
+	const answer = async (number, answers, form = 'q') => { writer.took([{ ...order(number, 'words'), answer: { form, answers } }]); await writer.send(); const [outcome] = writer.bring().outcomes; writer.took([]); return [outcome?.stage, outcome?.why]; };
+	assert.deepEqual(await answer('n1', { 'Which ones?': ['Beans'] }, 'old'), ['refused', 'gone']);
+	assert.deepEqual(await answer('n2', { f: ['soon'] }), ['refused', 'gone'], 'one is missing');
+	assert.deepEqual(await answer('n3', { 'Which ones?': ['Beans'], f: ['42'] }), ['refused', 'bare']);
+	questions = [{ ...one, allowCustomAnswer: false }]; assert.deepEqual(await answer('n4', { 'Which ones?': ['Beans'] }), ['refused', 'only_t3']);
+	questions = [{ ...one, header: 'Resume session' }]; assert.deepEqual(await answer('n4b', { 'Which ones?': ['Beans'] }), ['refused', 'only_t3']);
+	await look(); forms('q'); assert.equal(forms(null), undefined, 'no room for the mark');
+	for (const doubled of [[one, { ...one, question: 'And now?' }], [{ ...one, options: [...one.options, { label: 'Beans', description: 'Other ones' }] }]]) { questions = doubled; await look(); forms('q'); assert.equal(forms(null), undefined, 'nobody could say which one is meant'); }
+	questions = [one, free]; onList = () => { choice.into = null; }; assert.deepEqual(await answer('n4c', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'taken back just now'); onList = () => {}; choice.into = 'all';
+	onList = () => { project = 'secret'; }; choice.into = choice.show = [{ id: 'p' }]; assert.deepEqual(await answer('n4d', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'the chat moved just now');
+	project = 'p'; assert.equal(await look(), null, 'and its question stays there'); assert.equal(reader.forms.size, 0);
+	project = 'p'; await reader.page({ ...open, question: 'Which ones?\n1. Beans\n2. Peas\n\nWhen?', form: null }, { threadId: 'a', projectId: 'p' }, 50_000, true); assert.equal(reader.forms.size, 0, 'nor its options, when Wabi has the words'); onList = () => {}; project = 'p'; choice.into = choice.show = 'all';
+	questions = [one, free]; assert.equal(given.length, 0);
+	assert.deepEqual(await answer('n5', { 'Which ones?': ['Beans', 'Peas'] }), ['sent', null]);
+	assert.deepEqual([given.length, Object.keys(given[0])], [1, ['Which ones?']]);
+	assert.match(given[0]['Which ones?'], /^Beans, Peas \(answered in Wabi by ann, not in T3 Code\..*number n5\)$/);
+	// T3 Code makes a message of it: the person's, without the mark.
+	reader.mine = []; assert.equal((await look()).messages[0].text, 'Which ones?\nBeans, Peas'); assert.equal(reader.mine[0].number, 'n5');
+	// Handed out once more, because Wabi did not hear of it.
+	assert.deepEqual(await answer('n5', { 'Which ones?': ['Beans', 'Peas'] }), ['sent', null]); assert.equal(given.length, 1);
+	// No word came back, but the message is there.
+	ids = ['s']; fails = new Error('No answer in time'); assert.deepEqual(await answer('n7', { 'Which ones?': ['Peas'] }, 's'), [undefined, undefined]);
+	await look(); writer.rests.clear(); assert.deepEqual(await answer('n7', { 'Which ones?': ['Peas'] }, 's'), ['sent', null]); writer.jobs.clear();
+	// No word came back, and then the question is gone: nobody knows whose answer that was.
+	ids = ['r']; fails = new Error('No answer in time'); assert.deepEqual(await answer('n6', { 'Which ones?': ['Peas'] }, 'r'), [undefined, undefined]);
+	ids = []; writer.rests.clear(); writer.took([{ ...order('n6'), answer: { form: 'r', answers: {} } }]); await writer.send();
+	assert.equal(writer.bring().outcomes[0].stage, 'unsure'); assert.equal(writer.bring().answers, true);
+	await look(); assert.equal(reader.forms.size, 0);
 });

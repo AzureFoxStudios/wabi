@@ -51,7 +51,7 @@ async function native(name, args) {
   else if(name !== 'host_open_folder' && name !== 'host_quit') throw new Error('Unexpected native command '+name);
   return {...host};
 }
-const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
+const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/(app)/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
 const plugin = {
   name:'desktop-host-synthetic-boundaries',enforce:'pre',
   resolveId(id, importer) {
@@ -125,7 +125,7 @@ try {
     }
     if(url.origin==='http://127.0.0.1:43129'){
       const id=Number(/^\/api\/user\/profile\/(\d+)$/.exec(url.pathname)?.[1]);
-      const answer=id?{userId:id,isBot:bots.has(id)}:{'/api/users':accounts,'/api/public/frontend-app-metadata':{},'/api/auth/logout':{ok:true},'/api/channels':{channels:[{id:'v',name:'general',channel_type:'voice',position:0},{id:'talk',name:'general',channel_type:'text',position:1}]}}[url.pathname];
+      const answer=id?{userId:id,isBot:bots.has(id)}:{'/api/users':accounts,'/api/public/frontend-app-metadata':{},'/api/public/launch-page':{},'/api/auth/logout':{ok:true},'/api/channels':{channels:[{id:'v',name:'general',channel_type:'voice',position:0},{id:'talk',name:'general',channel_type:'text',position:1}]}}[url.pathname];
       if(answer)return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(answer)});
     }
     throw new Error('Unexpected external request '+url.origin+url.pathname);

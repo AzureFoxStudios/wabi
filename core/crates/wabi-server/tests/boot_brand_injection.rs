@@ -367,7 +367,9 @@ async fn build_files_are_small_and_the_same_for_every_request() {
     let (_, _, page) = get(&app, "/").await;
     let start = page.find("/_app/immutable/entry/start.").expect("the page names its first script");
     let path = &page[start..start + page[start..].find(".js").unwrap() + 3];
-    let style = page.find("/_app/immutable/assets/frame.").expect("the page names its styles");
+    // The first of them is the app's own, whatever the build calls that file.
+    let styles = page.find("\"styles\":").expect("the page names its styles");
+    let style = styles + page[styles..].find("/_app/immutable/assets/").expect("a style with an address");
     let style = &page[style..style + page[style..].find(".css").unwrap() + 4];
 
     let ask = |path: String, encoding: &'static str| {

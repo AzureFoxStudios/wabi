@@ -236,16 +236,16 @@
 		return `${count} ${count === 1 ? one : many}`;
 	}
 	/** "Tuesday 22 September, 2 events, 1 task due" (the cell's name for assistive tech). */
-	function cellLabel(day: Date, events: number, tasks: number): string {
+	function cellLabel(day: Date, events: number, tasks: number, todayNow = today): string {
 		const parts = [fullDateFormat.format(day)];
-		if (sameDay(day, today)) parts[0] = `${$_('messages.day_today')}, ${parts[0]}`;
+		if (sameDay(day, todayNow)) parts[0] = `${$_('messages.day_today')}, ${parts[0]}`;
 		if (events) parts.push(plural(events, $_('kan.event_one'), $_('kan.event_other')));
 		if (tasks) parts.push(`${plural(tasks, $_('kan.task_one'), $_('kan.task_other'))} ${$_('cal.due_word')}`);
 		return parts.join(', ');
 	}
 	/** The day words a person reads in an agenda heading: "Today", "Tomorrow", or the date. */
-	function relativeWord(day: Date): string | null {
-		const words = dateWords(day.getTime(), now);
+	function relativeWord(day: Date, clock = now): string | null {
+		const words = dateWords(day.getTime(), clock);
 		return words === 'Today' || words === 'Tomorrow' || words === 'Yesterday' ? words : null;
 	}
 
@@ -295,23 +295,23 @@
 	}
 
 	// ── menus ──
-	const eventThing = (event: CalendarEvent): Thing => ({
+	const eventThing = (event: CalendarEvent, readOnly = isReadOnly): Thing => ({
 		kind: 'event',
 		title: event.title,
 		actions: () => ({
 			open: () => openEditModal(event),
 			newTab: ownTab('event', event.id),
 			copyText: [event.title, [fullDateFormat.format(new Date(event.startDate)), event.allDay ? '' : formatTime(event.startDate)].filter(Boolean).join(', '), event.description?.trim()].filter(Boolean).join('\n'),
-			remove: isReadOnly ? undefined : { label: $_('cal.delete_btn'), asks: 'itself', run: () => handleDelete(event.id) }
+			remove: readOnly ? undefined : { label: $_('cal.delete_btn'), asks: 'itself', run: () => handleDelete(event.id) }
 		})
 	});
-	const dayThing = (day: Date): Thing => ({
+	const dayThing = (day: Date, readOnly = isReadOnly): Thing => ({
 		kind: 'day',
 		title: fullDateFormat.format(day),
 		actions: () => ({
 			open: { label: $_('thing_menu.open_day'), run: () => openDayModal(day) },
 			newTab: ownTab('day', dayField(day)),
-			own: isReadOnly ? [] : [{ id: 'add', label: $_('cal.add_event_label'), icon: 'plus', onSelect: () => openAddModal(day) }]
+			own: readOnly ? [] : [{ id: 'add', label: $_('cal.add_event_label'), icon: 'plus', onSelect: () => openAddModal(day) }]
 		})
 	});
 	const lineThing = (task: Todo): Thing => taskThing(task, { open: () => openTask(task), readOnly: isReadOnly });
@@ -502,7 +502,7 @@
 	<button
 		type="button"
 		class="cal-pill"
-		use:thing={eventThing(event)}
+		use:thing={eventThing(event, isReadOnly)}
 		style:--pill={eventTint(event)}
 		tabindex={inCell && !active ? -1 : 0}
 		aria-label={$_('cal.pill_aria', { values: { title: event.title, time: event.allDay ? $_('cal.all_day_word') : formatTime(event.startDate) } })}
@@ -572,8 +572,8 @@
 					/>
 				{:else}
 					{#each agendaList as day (dayKey(day.date))}
-						{@const word = relativeWord(day.date)}
-						<section class="cal-agenda__day" aria-label={fullDateFormat.format(day.date)} use:thing={dayThing(day.date)}>
+						{@const word = relativeWord(day.date, now)}
+						<section class="cal-agenda__day" aria-label={fullDateFormat.format(day.date)} use:thing={dayThing(day.date, isReadOnly)}>
 							<div class="cal-agenda__head">
 								<h3 class="cal-agenda__date">{#if word}<strong>{word}</strong>{' · '}{/if}{fullDateFormat.format(day.date)}</h3>
 								{#if !isReadOnly}
@@ -624,8 +624,8 @@
 								role="gridcell"
 								tabindex={active ? 0 : -1}
 								data-day={key}
-								use:thing={dayThing(day)}
-								aria-label={cellLabel(day, dayEvents.length, dayTasks.length)}
+								use:thing={dayThing(day, isReadOnly)}
+								aria-label={cellLabel(day, dayEvents.length, dayTasks.length, today)}
 								aria-current={isToday ? 'date' : undefined}
 								on:keydown={(event) => onCellKey(event, day)}
 								on:focusin={() => onCellFocus(day)}
@@ -734,7 +734,7 @@
 <!-- Event Modal -->
 {#if showEventModal}
 	<CalendarEventModal
-		menu={editingEvent && thingInForm(eventThing(editingEvent))}
+		menu={editingEvent && thingInForm(eventThing(editingEvent, isReadOnly))}
 		{editingEvent}
 		bind:formTitle
 		bind:formDescription
@@ -759,7 +759,7 @@
 <!-- Day Detail Modal: its task rows open the task (the prop keeps its old name). -->
 {#if showDayModal}
 	<CalendarDayModal
-		menu={thingInForm(dayThing(new Date($selectedDate)))}
+		menu={thingInForm(dayThing(new Date($selectedDate), isReadOnly))}
 		{selectedDayEvents}
 		modalDayTasks={tasksOn(new Date($selectedDate), taskMap)}
 		{isReadOnly}
