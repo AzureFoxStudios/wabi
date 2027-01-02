@@ -194,7 +194,9 @@ describe('a call of two over the server', () => {
 
 	test('hanging up while the ring is still being made: it does not ring over there', async () => {
 		const socket = connect(), starts = calling.startCall(socket as never, SAM, false, { displayName: 'Sam' });
-		while (!get(outgoingCall)) await Promise.resolve();
+		let off = () => {};
+		await Promise.race([starts, new Promise<void>((done) => { off = outgoingCall.subscribe((ring) => { if (ring) done(); }); })]);
+		off();
 		calling.cancelOutgoingCall(socket as never);
 		await starts;
 		await quiet();
@@ -274,6 +276,18 @@ describe('a call of two from device to device', () => {
 		await quiet();
 		expect(socket.all('call-offer').length).toBe(before + 1);
 		expect(last(socket.all('call-offer')).offer.lock).toMatchObject({ records: 1 });
+	});
+
+	test('a connection that stands is changed in place, and the answer to that is signed as well', async () => {
+		const { socket, sam } = await connected(), print = 'a=fingerprint:sha-256 Sams\r\n';
+		const offers = async (sdp: string) => calling.handleCallOffer(socket as never, SAM, 'Sam', await sam.lock.signed('call-offer', { type: 'offer', sdp, keepsConnection: true } as const));
+		await offers(print);
+		const { length } = FixturePeer.all;
+		await offers(`${print}with a camera`);
+		await quiet();
+		expect([FixturePeer.all.length, used(`${print}with a camera`), socket.all('call-answer-sdp').length]).toEqual([length, true, 2]);
+		expect(await sam.lock.takes('call-answer-sdp', overTheWire(last(socket.all('call-answer-sdp')).answer))).toBe(true);
+		expect(view()).toEqual({ state: 'locked' });
 	});
 
 	test('a shared screen goes to the person in the call, and only their answer connects it', async () => {
