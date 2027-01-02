@@ -1,0 +1,77 @@
+name: Build Tauri App (Manual Diagnostic)
+on:
+  workflow_dispatch:
+    inputs:
+      exe_run:
+        description: The app of this run, empty to build one
+        default: ''
+permissions:
+  contents: read
+  actions: read
+env:
+  WABI_SOURCE_REVISION: ${{ github.sha }}
+  RUSTUP_TOOLCHAIN: 1.93.1
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: cd frontend; npm ci --no-audit --no-fund
+      - if: inputs.exe_run == ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - if: inputs.exe_run == ''
+        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+      - if: inputs.exe_run == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATIC_BUILD: 1
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          set -e
+          node .bench/hook.mjs
+          node scripts/setup-icons.js
+          # Its server is the released one: this trial changes none of it.
+          gh release download dev -p Wabi-windows-setup.exe -D first
+          7z x -y -ox first/Wabi-windows-setup.exe > /dev/null; find x -name "*.exe" | head
+          ./scripts/fetch-tailcat-sidecar.sh
+          cp "$(find x -name 'wabi-server*.exe' | head -1)" src-tauri/binaries/wabi-server-x86_64-pc-windows-msvc.exe
+          (cd frontend && npm run build:static | tail -2)
+          bunx @tauri-apps/cli@2.12.6 build --ci --no-bundle -- --locked
+          mkdir -p app && cp $(find target src-tauri/target -maxdepth 2 -path '*release/*.exe' 2>/dev/null) app/; ls -la app
+      - if: inputs.exe_run == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trial-exe
+          path: app
+          retention-days: 3
+      - if: inputs.exe_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: trial-exe
+          path: app
+          run-id: ${{ inputs.exe_run }}
+          github-token: ${{ github.token }}
+      - shell: bash
+        timeout-minutes: 12
+        run: |
+          ls app; export SHOTS="$(cygpath -m "$PWD")/shots"; mkdir -p shots
+          exe=$(ls app/*.exe | grep -iv "wabi-server\|tailcat" | head -1); echo "$exe"
+          node .bench/trial-win.mjs "$(cygpath -w "$PWD/$exe")"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shots-windows
+          path: shots
+          retention-days: 3

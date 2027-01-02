@@ -68,6 +68,24 @@ pub fn hold_smallest(window: &WebviewWindow, (width, height): (f64, f64)) -> tau
     Ok(())
 }
 
+/// Now and then GTK moves a window into the corner of the screen right after it came up, although it was
+/// put somewhere else before (3 of 50 times, with KDE's and with Mint's window manager). It goes back then.
+pub fn hold_place(window: &WebviewWindow, place: tauri::PhysicalPosition<i32>) {
+    let (since, held) = (std::time::Instant::now(), window.clone());
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Moved(at) if strayed(*at, place, since.elapsed())) {
+            if let Err(error) = held.set_position(place) {
+                log::warn!("A window stays in the corner of the screen: {error}");
+            }
+        }
+    });
+}
+
+/// Only at first: after that it is a person who moves it.
+fn strayed(at: tauri::PhysicalPosition<i32>, place: tauri::PhysicalPosition<i32>, after: std::time::Duration) -> bool {
+    (at.x, at.y) == (0, 0) && at != place && after < std::time::Duration::from_secs(1)
+}
+
 fn fill_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::*;
     // tao's empty place for a title bar. X11 windows have none.
@@ -115,6 +133,16 @@ mod tests {
             draws_on_wayland
         ));
         assert!(!with(&[("DISPLAY", ":0")], draws_on_wayland));
+    }
+
+    #[test]
+    fn a_window_that_comes_up_in_the_corner_goes_back_and_one_that_is_moved_does_not() {
+        let at = tauri::PhysicalPosition::new;
+        let ms = std::time::Duration::from_millis;
+        assert!(strayed(at(0, 0), at(90, 70), ms(40)));
+        assert!(!strayed(at(90, 70), at(90, 70), ms(40)));
+        assert!(!strayed(at(0, 0), at(0, 0), ms(40)), "it was there last");
+        assert!(!strayed(at(0, 0), at(90, 70), ms(1_500)), "somebody put it there");
     }
 
     #[test]

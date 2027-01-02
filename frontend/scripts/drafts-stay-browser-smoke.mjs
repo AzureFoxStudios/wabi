@@ -127,8 +127,14 @@ try {
 	// It changes while the card is open, as for somebody who opens it just before the board has the news. Saving
 	// doesn't bring the old title back, also when the newer card can't be read at once.
 	const reads = (url) => /\/tasks(\?|$)/.test(url.pathname + url.search);
-	const noSignal = () => page.route(reads, (route) => (route.request().method() === 'GET' ? route.abort('connectionreset') : route.continue()));
-	await noSignal();
+	// One route for all of it: a request that is on its way while its route is taken away gets no answer for 15 seconds.
+	let signal = 'none';
+	const waits = [];
+	await page.route(reads, (route) => {
+		if (route.request().method() !== 'GET' || signal === 'there') return route.continue();
+		if (signal === 'slow') return void waits.push(route);
+		return route.abort('connectionreset');
+	});
 	await page.locator('.board-lanes').getByText('Lay the oak floor').first().click();
 	await card.locator('#card-notes').fill('Start at the door');
 	await rename('Lay the walnut floor');
@@ -137,7 +143,7 @@ try {
 	await card.getByText('Somebody changed this meanwhile', { exact: false }).waitFor();
 	assert.equal((await list(`tasks/${floor}`)).title, 'Lay the walnut floor');
 	assert.equal(await page.locator('.board-lanes').getByText('Lay the oak floor').count(), 1);
-	await page.unroute(reads);
+	signal = 'there';
 	await card.getByRole('button', { name: 'Save card' }).click();
 	await card.getByText('updated this card', { exact: false }).waitFor();
 	assert.equal(await card.locator('#card-title').inputValue(), 'Lay the walnut floor');
@@ -148,19 +154,29 @@ try {
 	assert.deepEqual([laid.title, laid.notes], ['Lay the walnut floor', 'Start at the door']);
 	ok('a card that changes while somebody writes on it keeps the new title and the new words');
 
-	// Refresh without signal says so, and the board stays.
+	// Refresh without signal says so, and the board stays. Also when the board looks again by itself before the answer.
 	const lane = page.locator('.board-lanes').getByText('Lay the walnut floor');
 	await lane.waitFor();
-	await noSignal();
+	// It looks once more right after the save. What counts is a look that comes after the press.
+	await page.waitForTimeout(800);
+	signal = 'slow';
 	await page.getByRole('button', { name: 'Refresh board' }).click();
+	const held = async (more) => { for (let tries = 0; tries < 100 && waits.length <= more; tries++) await page.waitForTimeout(50); };
+	await held(0);
+	await rename('Lay the ash floor');
+	await held(waits.length);
+	// Others on the page look too; the board a quarter of a second after the news.
+	await page.waitForTimeout(800);
+	signal = 'none';
+	for (const route of waits) await route.abort('connectionreset');
 	const notice = page.locator('.board-notice');
 	await notice.getByText('Could not load the shared board.').waitFor();
 	assert.equal(await lane.count(), 1);
-	await page.unroute(reads);
+	signal = 'there';
 	// The board also looks again by itself once the signal is back, and may take the notice away before the press lands.
 	await notice.getByRole('button', { name: 'Retry' }).click({ timeout: 5_000 }).catch(async (cause) => { if (await notice.count()) throw cause; });
 	await notice.waitFor({ state: 'detached' });
-	assert.equal(await lane.count(), 1);
+	await page.locator('.board-lanes').getByText('Lay the ash floor').waitFor();
 	ok('the board stays when it is refreshed without signal');
 
 	// A decision: to another page and back, a reload, and an answer that got lost.
