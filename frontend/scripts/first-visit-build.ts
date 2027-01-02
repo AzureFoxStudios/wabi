@@ -102,6 +102,13 @@ export function firstVisitChunks(): Plugin {
 				const filesOf = (...wanted: RegExp[]) => {
 					const files = new Set<string>();
 					const waiting = wanted.map(holding);
+					// A page is opened by a file of its own, often a single line that leads to the one with its code.
+					// Unnamed here, each of them costs a round trip, one after the other.
+					const isWanted = (id: string) => wanted.some((module) => module.test(id.replaceAll('\\', '/')));
+					for (const chunk of chunks) {
+						const node = chunk.facadeModuleId;
+						if (node && /\/client-optimized\/nodes\/\d+\.js$/.test(node.replaceAll('\\', '/')) && [node, ...(this.getModuleInfo(node)?.importedIds ?? [])].some(isWanted)) waiting.push(chunk);
+					}
 					for (let chunk; (chunk = waiting.pop()); ) {
 						if (files.has(chunk.fileName)) continue;
 						files.add(chunk.fileName);
