@@ -50,8 +50,8 @@
 		return null;
 	}
 	function thumbFor(videoId: string): string { return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`; }
-	function titleFor(item: QueueItem | null): string { if (!item) return $_('yt.unknown_video'); return item.title || videoTitles[item.videoId] || $_('yt.video_n', { values: { id: item.videoId } }); }
-	function requestCountFor(videoId?: string): number { if (!videoId) return 0; return room?.videoRequestStats?.[videoId]?.count || 0; }
+	function titleFor(item: QueueItem | null, titles = videoTitles): string { if (!item) return $_('yt.unknown_video'); return item.title || titles[item.videoId] || $_('yt.video_n', { values: { id: item.videoId } }); }
+	function requestCountFor(videoId?: string, state = room): number { if (!videoId) return 0; return state?.videoRequestStats?.[videoId]?.count || 0; }
 	function displayId(videoId?: string): string { if (!videoId) return ''; return videoId.length > 8 ? `${videoId.slice(0, 8)}...` : videoId; }
 	async function ensureVideoTitle(videoId: string): Promise<void> {
 		if (!videoId || videoTitles[videoId] || loadingTitles.has(videoId)) return;
@@ -221,9 +221,9 @@
 				<article class="queue-card">
 					<img src={thumbFor(nowPlayingItem.videoId)} alt={$_('yt.now_thumb_alt')} loading="lazy" />
 					<div class="queue-words">
-						<strong>{titleFor(nowPlayingItem)}</strong>
+						<strong>{titleFor(nowPlayingItem, videoTitles)}</strong>
 						<span>{$_('yt.id_value', { values: { id: displayId(nowPlayingItem.videoId) } })} · {$_('yt.time_value', { values: { seconds: Math.round(room?.positionSec || 0) } })}</span>
-						{#if requestCountFor(nowPlayingItem.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(nowPlayingItem.videoId) } })}</span>{/if}
+						{#if requestCountFor(nowPlayingItem.videoId, room) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(nowPlayingItem.videoId, room) } })}</span>{/if}
 					</div>
 				</article>
 			{:else}<p>{$_('yt.nothing_playing')}</p>{/if}
@@ -237,9 +237,9 @@
 					<article class="queue-card">
 						<img src={thumbFor(item.videoId)} alt={$_('yt.queue_thumb_alt')} loading="lazy" />
 						<div class="queue-words">
-							<strong>{titleFor(item)}</strong>
+							<strong>{titleFor(item, videoTitles)}</strong>
 							<span>{#if item.requestedBy}{$_('yt.added_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.added_unknown')}{/if}</span>
-							{#if requestCountFor(item.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</span>{/if}
+							{#if requestCountFor(item.videoId, room) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId, room) } })}</span>{/if}
 						</div>
 						{#if canManageQueue}
 							<div class="queue-acts">
@@ -261,9 +261,9 @@
 						<article class="queue-card">
 							<img src={thumbFor(item.videoId)} alt={$_('yt.pending_thumb_alt')} loading="lazy" />
 							<div class="queue-words">
-								<strong>{titleFor(item)}</strong>
+								<strong>{titleFor(item, videoTitles)}</strong>
 								<span>{#if item.requestedBy}{$_('yt.requested_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.requested_unknown')}{/if}</span>
-								{#if requestCountFor(item.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</span>{/if}
+								{#if requestCountFor(item.videoId, room) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId, room) } })}</span>{/if}
 							</div>
 							{#if canModerateQueue}<div class="queue-acts"><button type="button" class="w-btn w-btn--sm" on:click={() => queueApprove(item.id)}>{$_('yt.approve')}</button><button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => queueReject(item.id)}>{$_('yt.reject')}</button></div>{/if}
 						</article>

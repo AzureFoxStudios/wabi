@@ -211,7 +211,7 @@
 
 	// ── phone shell (§8.12): one tools row, the selects collapsed into "Filter" ──
 	$: compact = $isMobile;
-	$: filterItems = buildFilterItems(projectOptions, assigneeOptions, projectValue, priorityValue, assigneeValue, activeSummary, summary, eventCount, columnItems, appliedCount);
+	$: filterItems = buildFilterItems(projectOptions, assigneeOptions, projectValue, priorityValue, assigneeValue, activeSummary, summary, eventCount, columnItems, appliedCount, priorityOptions, onOpenCalendar);
 	function buildFilterItems(
 		projectChoices: SelectOption[],
 		assigneeChoices: SelectOption[],
@@ -222,14 +222,16 @@
 		counts: BoardSummary,
 		events: number,
 		laneEntries: MenuEntry[],
-		applied: number
+		applied: number,
+		priorities = priorityOptions,
+		openCalendar = onOpenCalendar
 	): MenuEntry[] {
 		const items: MenuEntry[] = [{ id: 'f-project', type: 'kicker', label: $_('places.project') }];
 		for (const option of projectChoices) {
 			items.push({ id: `f-project-${option.value || 'all'}`, label: option.label, role: 'menuitemradio', checked: project === option.value, keepCase: option.value !== '', onSelect: () => setFilter('project', option.value) });
 		}
 		items.push({ id: 'f-priority', type: 'kicker', label: $_('kan.kick_priority') });
-		for (const option of priorityOptions) {
+		for (const option of priorities) {
 			items.push({ id: `f-priority-${option.value || 'any'}`, label: option.label, role: 'menuitemradio', checked: priority === option.value, onSelect: () => setFilter('priority', option.value) });
 		}
 		items.push({ id: 'f-assignee', type: 'kicker', label: $_('kan.kick_assignee') });
@@ -242,7 +244,7 @@
 		);
 		if (counts.dueThisWeek > 0) items.push({ id: 'f-show-week', label: $_('kan.f_due_week'), role: 'menuitemradio', checked: active === 'week', hint: String(counts.dueThisWeek), onSelect: () => setSummary('week') });
 		if (counts.overdue > 0) items.push({ id: 'f-show-overdue', label: $_('kan.f_overdue'), role: 'menuitemradio', checked: active === 'overdue', hint: String(counts.overdue), onSelect: () => setSummary('overdue') });
-		if (events > 0 && onOpenCalendar) items.push({ id: 'f-events', label: $_('kan.f_open_calendar'), icon: 'calendar', hint: plural(events, 'event', 'events'), onSelect: () => onOpenCalendar?.() });
+		if (events > 0 && openCalendar) items.push({ id: 'f-events', label: $_('kan.f_open_calendar'), icon: 'calendar', hint: plural(events, 'event', 'events'), onSelect: () => openCalendar?.() });
 		items.push({ id: 'f-sep-lanes', type: 'separator', label: '' }, ...laneEntries);
 		if (applied > 0) items.push({ id: 'f-sep-clear', type: 'separator', label: '' }, { id: 'f-clear', label: $_('forum.clear_filters'), icon: 'x', onSelect: clearFilters });
 		return items;

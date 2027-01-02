@@ -61,8 +61,8 @@
 	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file) && !closed(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
-	const coverOf = (file: { fileUrl?: string }): string => attachmentCover(message.id, file);
-	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file), effectiveSpoiler);
+	const coverOf = (file: { fileUrl?: string }, row = message): string => attachmentCover(row.id, file);
+	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file, message), effectiveSpoiler);
 	/** An opened picture keeps the name of its cover, so that it can be covered again. */
 	$: coverClass = effectiveSpoiler ? 'spoiler revealed' : '';
 	/** The room of a covered picture, which is not there to say how large it is. */
@@ -235,7 +235,7 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
+											<MediaCover covers={coverOf(fileAttachment, message)} inert={index === 3 && moreFiles} />
 										{:else}
 											<img
 												loading="lazy"
@@ -245,7 +245,7 @@
 												alt={fileAttachment.fileName ?? ''}
 												class="gallery-file-image {coverClass}"
 												data-spoiler={effectiveSpoiler ? 'true' : 'false'}
-												data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+												data-covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 												on:click={(e) => {
 													if (e.button === 0) {
 														const imageGallery = message.files
@@ -266,7 +266,7 @@
 								{:else if isEncryptedImageAttachment(fileAttachment)}
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
+											<MediaCover covers={coverOf(fileAttachment, message)} inert={index === 3 && moreFiles} />
 										{:else}
 											<E2eeImage
 												channelId={currentChannel}
@@ -275,7 +275,7 @@
 												small={fileAttachment.smallCopy}
 												alt={fileAttachment.fileName ?? ''}
 												imgClass="gallery-file-image {coverClass}"
-												covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+												covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 												title={$_('messages.media.click_enlarge')}
 												onActivate={(photo) => void enlargeSealed(photo)}
 											/>
@@ -292,12 +292,12 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
+											<MediaCover covers={coverOf(fileAttachment, message)} inert={index === 3 && moreFiles} />
 										{:else}
 											<video
 												class="gallery-file-video {coverClass}"
 												data-spoiler={effectiveSpoiler ? 'true' : 'false'}
-												data-covers={effectiveSpoiler ? coverOf(fileAttachment) : undefined}
+												data-covers={effectiveSpoiler ? coverOf(fileAttachment, message) : undefined}
 												on:click={(e) => {
 													if (e.button !== 0) return;
 													onEnlargeVideo(plainFileUrl(fileAttachment.fileUrl));
