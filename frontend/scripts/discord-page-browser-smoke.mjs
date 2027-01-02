@@ -251,7 +251,8 @@ try {
 		await tile().click();
 		await page.setViewportSize({ width: 560, height: 800 });
 		await page.locator('.mobile-bottom-nav').getByRole('button', { name: /You/ }).click();
-		await page.locator('.you-row', { hasText: 'Discord' }).click();
+		await page.locator('.you-row').and(page.getByRole('button', { name: 'Close Discord' })).waitFor();
+		await page.locator('.you-row').and(page.getByRole('button', { name: 'Discord', exact: true })).click();
 		await page.locator('.discord-stage').waitFor();
 		const place = await settled(), bar = await box('.mobile-bottom-nav');
 		assert.ok(place.left === 0 && place.width === 560 && place.top + place.height <= bar[1] + 1, JSON.stringify([place, bar]));
