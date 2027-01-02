@@ -8,8 +8,6 @@ import { startApp } from './signed-in-page.mjs';
 const app = await startApp(chromium);
 const { api } = app;
 const ok = (what) => console.log(`ok  ${what}`);
-// Stands in for the server's half while there is no program of it. Never in a commit that goes up.
-const standIn = process.env.WABI_HOURS_STAND_IN ? await import(process.env.WABI_HOURS_STAND_IN) : null;
 
 try {
 	const mina = await api.register('Mina');
@@ -34,14 +32,11 @@ try {
 		await box.waitFor();
 	};
 	const open = async (context, person) => {
-		await standIn?.serve(context, [mina, theo, ana], person);
 		const page = await app.tab(context, person);
 		page.on('pageerror', (error) => errors.push(`${person.name}: ${error.message}`));
 		await toTheRoom(page);
 		return page;
 	};
-	/** The server announces a change; the stand-in cannot. */
-	const hears = async (page) => { if (standIn) { await page.reload(); await page.locator('.mobile-bottom-nav:visible, nav.channel-sidebar:visible').first().waitFor({ timeout: 90_000 }); await toTheRoom(page); } };
 	const computer = await app.device({ viewport: { width: 1360, height: 900 }, timezoneId: 'Asia/Bangkok' });
 	const pocket = await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: 'Europe/Madrid' });
 	const desk = await open(computer, mina), hand = await open(pocket, theo);
@@ -95,7 +90,6 @@ try {
 	ok('a mouse paints, and the card says who is missing');
 
 	// On the phone the line goes right to the week, in this person's own clock.
-	await hears(hand);
 	await toast(hand, 'Mina asks when you can: Plan the stall').waitFor();
 	await app.picture(hand, 'hours-phone-asked');
 	await line(hand).getByText('When can you?').waitFor();
@@ -162,7 +156,6 @@ try {
 	ok('hours marked without a signal go out later');
 
 	// Everybody answered: whoever asked hears of it and takes an hour.
-	await hears(desk);
 	await toast(desk, 'Everybody said when they can: Plan the stall').waitFor({ timeout: 30_000 });
 	await line(desk).getByText('Pick the hour').waitFor();
 	const offers = card(desk, 'Plan the stall').getByRole('listitem');
@@ -179,15 +172,12 @@ try {
 	assert.equal(await line(desk).count(), 0);
 	await toast(desk, 'Everybody said when they can').waitFor({ state: 'detached', timeout: 2000 });
 	await line(desk, 'Next meeting').getByText("You're coming").waitFor();
-	if (!standIn) {
-		const { meetings, questions } = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body;
-		assert.deepEqual(questions, [], 'the question is gone');
-		assert.equal(new Date(meetings[0].startsAtMillis).toISOString().slice(11, 16), '14:00', '21:00 in Bangkok');
-		assert.deepEqual(meetings[0].askedUserIds, [theo.id]);
-	}
+	const { meetings, questions } = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body;
+	assert.deepEqual(questions, [], 'the question is gone');
+	assert.equal(new Date(meetings[0].startsAtMillis).toISOString().slice(11, 16), '14:00', '21:00 in Bangkok');
+	assert.deepEqual(meetings[0].askedUserIds, [theo.id]);
 	await app.picture(desk, 'hours-taken');
 	// A yes to "I could" is no yes to this evening: the other is asked.
-	await hears(hand);
 	await line(hand, 'Next meeting').getByText('Are you coming?').waitFor({ timeout: 30_000 });
 	ok('an hour is taken with one press and becomes a meeting');
 
@@ -200,7 +190,6 @@ try {
 	await second.getByRole('button', { name: 'Ask everybody here', exact: true }).click();
 	await week(desk).getByText('Marked as last time.').waitFor();
 	await week(desk).getByRole('button', { name: 'Send', exact: true }).click();
-	await hears(hand);
 	await line(hand).getByText('Taste the soup').waitFor({ timeout: 30_000 });
 	await line(hand).getByRole('button').first().tap();
 	await body(hand).locator('.count').first().waitFor();
@@ -230,7 +219,6 @@ try {
 	await desk.getByRole('alertdialog').or(desk.getByRole('dialog')).getByRole('button', { name: 'Throw it away' }).click();
 	await card(desk, 'Taste the soup').waitFor({ state: 'detached' });
 	await app.setLanguage(hand, 'en');
-	await hears(hand);
 	await card(hand, 'Taste the soup').waitFor({ state: 'detached', timeout: 30_000 });
 	ok('thrown away, it is gone for everybody');
 

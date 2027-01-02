@@ -84,7 +84,7 @@
 {#if byHour}
 	{#each weeks as week (week[0].at)}
 		<div class="hours" style:--days={week.length}>
-			<span></span>
+			<span class="corner"></span>
 			{#each week as day (day.at)}
 				<button type="button" class="top" aria-label={long(day)} onclick={() => onchange(pressed(free, hours.map((hour) => day.hours[hour])))}>{write(day.at, { weekday: 'short' })}<small>{write(day.at, { day: 'numeric' })}</small></button>
 			{/each}
@@ -134,7 +134,8 @@
 	.more { border-color:transparent; color:var(--w-mute); }
 	.early { grid-column:1 / -1; min-height:28px; }
 	/* Which day it is stays in sight while the hours scroll. */
-	.hours .top { position:sticky; top:0; z-index:1; border:0; border-radius:0; background:var(--w-bg); }
+	.hours .top, .corner { position:sticky; top:0; z-index:1; border:0; border-radius:0; background:var(--w-bg); }
+	.corner { align-self:stretch; }
 	small { display:block; color:var(--w-mute); font-size:11px; white-space:nowrap; }
 	.day { white-space:nowrap; }
 	.day small { display:inline; }
