@@ -124,7 +124,7 @@ import {
 	type ExperimentalWabidbCallScope
 } from './experimentalWabidbCalls';
 import { clearAllRecordingPresence, recordedHere, removeDirectRecordingParticipant } from './callRecordingPresence';
-import { beginLock, bringLocks, endLock, lockFor, whenForged } from './callLocks';
+import { beginLock, bringLocks, endLock, lockFor, takesFrom, whenForged } from './callLocks';
 import {
 	PERFORMANCE_GUARD_SAMPLE_MS,
 	PERFORMANCE_GUARD_LAG_THRESHOLD_MS,
@@ -2559,6 +2559,17 @@ export async function leaveVoiceRoomsForTimeout(socket: Socket): Promise<void> {
 /** Calls between two people that are just beginning. */
 let answersUnderWay = 0, startsUnderWay = 0;
 
+/** One of them comes to nothing: the microphone goes off again, unless something else has it now or is just getting it. */
+function letGoOfMicrophone(): void {
+	if (answersUnderWay + startsUnderWay > 1 || groupCallRun || get(activeCallSessionId) || get(outgoingCall) || inVoiceRoom() || pendingVoiceJoins.size) return;
+	get(localStream)?.getTracks().forEach(track => track.stop());
+	localStream.set(null);
+	clearActiveAudioCaptureSession();
+	stopLocalSpeakingMonitor();
+	isLocalSpeaking.set(false);
+	isInCall.set(false); // the room it was pressed in may have been left meanwhile
+}
+
 export async function startCall(
 	socket: Socket,
 	targetUserId: string,
@@ -2659,15 +2670,7 @@ export async function startCall(
 		return stream;
 	} catch (error) {
 		if (overtaken) {
-			// The microphone goes off again unless another call or its answer has it now.
-			if (!answersUnderWay && !groupCallRun && !get(activeCallSessionId) && !get(outgoingCall) && !activeVoiceChannelId && !pendingVoiceJoins.size && !get(listeningVoiceChannels).length) {
-				get(localStream)?.getTracks().forEach(track => track.stop());
-				localStream.set(null);
-				clearActiveAudioCaptureSession();
-				stopLocalSpeakingMonitor();
-				isLocalSpeaking.set(false);
-				isInCall.set(false); // the room it was pressed in may have been left meanwhile
-			}
+			letGoOfMicrophone();
 			throw error;
 		}
 		outgoingRingDeadline.clear();
@@ -2956,23 +2959,40 @@ export function beginEstablishedDirectCall(): boolean {
 	return true;
 }
 
+/** The ring that is being answered here, and what comes of it. */
+let answering: { ring: IncomingCall; answer: Promise<MediaStream | null> } | null = null;
+/** A new connection brings a ring that goes on anew. */
+const sameRing = (one: IncomingCall | null, other: IncomingCall | null): boolean =>
+	Boolean(one && other) && one!.ringId === other!.ringId && one!.userId === other!.userId && one!.channelId === other!.channelId;
+
+/** null: it came to nothing, and everybody who has to know it does. */
 export async function answerCall(
 	socket: Socket,
 	callerId: string,
 	isVideoCall: boolean = false,
 	options: { channelId?: string; channelName?: string; localDisplayName?: string } = {}
-) {
+): Promise<MediaStream | null> {
 	if (options.channelId) return beginGroupCall(socket, options.channelId,
 		options.channelName || options.channelId, isVideoCall, options, callerId);
 	if (groupCallRun) throw new Error('A group call is already active or ringing');
+	const now = get(incomingCall), ring = now?.userId === callerId && !now.channelId ? now : null;
+	// Pressed twice. The server would refuse a second answer, and that would end the call the first one began.
+	if (answering && sameRing(answering.ring, ring)) return answering.answer;
+	const answer = answerRing(socket, callerId, ring, isVideoCall, options.localDisplayName);
+	if (ring) {
+		const mine = answering = { ring, answer }, over = () => { if (answering === mine) answering = null; };
+		answer.then(over, over);
+	}
+	return answer;
+}
+
+async function answerRing(socket: Socket, callerId: string, ringing: IncomingCall | null, isVideoCall: boolean, localDisplayName = ''): Promise<MediaStream | null> {
 	// Route handshake: agree one plan from the caller's offer and this device's
 	// Call route setting, before asking for the microphone. `undefined` means
 	// the caller's app (or the server) is older and sent no offer: answer the
 	// way calls were answered before the handshake.
-	const ringing = get(incomingCall);
-	const callerRoutes = ringing?.userId === callerId && !ringing.channelId ? ringing.routes : undefined;
-	const plan = callerRoutes
-		? agreeDirectRoute(callerRoutes, directRoutesFor(getStoredCallTransportMode(), hasPeerConnection()))
+	const plan = ringing?.routes
+		? agreeDirectRoute(ringing.routes, directRoutesFor(getStoredCallTransportMode(), hasPeerConnection()))
 		: undefined;
 	if (plan === null) {
 		// One side is direct-only and the other server-only. Connecting anyway
@@ -2983,23 +3003,48 @@ export async function answerCall(
 		return null;
 	}
 	answersUnderWay++;
+	// An answer waits for several things: a file, the microphone, the server. Meanwhile somebody can say no, the caller can give
+	// up, and another device can take the call. Then it is over at once: what there is of it here ends, nothing more of it is
+	// begun or waited for, and nobody hears an answer or another no. Behind each wait comes the next one, or `goesOn`.
+	const over = new AbortController(), goesOn = () => over.signal.throwIfAborted();
+	const whileItRings = async <Thing>(begin: () => Promise<Thing>) => { goesOn(); return untilAborted(begin(), over.signal); };
+	let opening: Promise<MediaStream> | undefined;
+	const stopWatching = ringing ? incomingCall.subscribe((now) => {
+		if (over.signal.aborted || sameRing(now, ringing)) return;
+		over.abort(new DOMException('The ring is over', 'AbortError'));
+		if (get(activeCallSessionId) === directCallSessionKey(callerId)) {
+			teardownCallSessionOnly();
+			if (now) incomingCall.set(now); // the next ring of the same person, in the place of this one
+		} else {
+			endLock();
+			letGoOfMicrophone();
+		}
+	}) : () => {};
 	try {
-		await bringLocks();
+		await whileItRings(bringLocks);
+		goesOn();
 		const lock = beginLock(callerId, 'called');
-		await lock.met(ringing?.userId === callerId ? ringing.lock : undefined);
+		await whileItRings(() => lock.met(ringing?.lock));
+		goesOn();
 		if (lock.view.state === 'wrong') {
+			stopWatching();
 			decline(socket, ringing, callerId, { reason: 'could_not_answer' });
 			endLock();
 			incomingCall.set(null);
 			callOfflineNotice.set(get(_)('calls.lock_wrong'));
 			return null;
 		}
-		await prefetchTurnCredentials().catch((err) => {
+		await whileItRings(() => prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
-		});
-		const stream = await ensureLocalAudioStream();
+		}));
+		// A negotiated call follows its plan; only an un-negotiated one
+		// reads this device's own setting.
+		const activeTransport = plan ? plan.primary : await whileItRings(() => resolveActiveTransport());
+		const stream = await whileItRings(ensureLocalAudioStream);
+		goesOn();
 		if (isVideoCall && needsCamera(stream)) {
-			const cameraStream = await openCamera();
+			const cameraStream = await whileItRings(() => opening = openCamera());
+			goesOn();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			if (cameraTrack) {
 				stream.addTrack(cameraTrack);
@@ -3008,9 +3053,6 @@ export async function answerCall(
 		}
 
 		{
-			// A negotiated call follows its plan; only an un-negotiated one
-			// reads this device's own setting.
-			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
 			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: true });
@@ -3038,7 +3080,7 @@ export async function answerCall(
 			syncSpatialAudioGraph();
 			playCallActionSound('join', sessionSoundOptionsFor(directCallSessionKey(callerId)));
 
-			const localName = options.localDisplayName?.trim() || `${brandName} User`;
+			const localName = localDisplayName.trim() || `${brandName} User`;
 			if (plan) beginDirectRoute(socket, callerId, plan, localName);
 			// T2: DM callee joins via the same fallback chain. The caller (in
 			// createCallOffer) will have already connected with the shared DM
@@ -3046,26 +3088,28 @@ export async function answerCall(
 			// With a plan the chain is the plan's: direct-first connects nothing
 			// here (the caller's offer follows; the tracker owns the fallback),
 			// server-first joins the relay and keeps direct only if the plan does.
-			const outcome = await connectWithFallback({
+			const outcome = await whileItRings(() => connectWithFallback({
 				mode: plan
 					? (plan.primary === 'p2p' ? 'p2p-only' : plan.fallback === 'p2p' ? 'auto' : 'wabidb')
 					: activeTransport === 'wabidb' ? getStoredCallTransportMode() : (activeTransport === 'sfu' ? 'sfu-preferred' : 'p2p-only'),
 				surface: 'direct' as CallSurface,
 				expectedParticipants: 2,
+				stillWanted: () => !over.signal.aborted,
 				peerConnections: hasPeerConnection(),
 				connect: async (transport) => {
 					if (transport === 'wabidb') {
 						try {
 							await connectWabidbCall(
-								socket,
+								liveSocket(socket),
 								callerId || 'direct-call',
 								localName,
 								undefined,
 								callerId,
 							);
 						} catch (err) {
+							goesOn(); // or this way is gone already, and the one there is now belongs to another call
 							// The voice room this call was to be taken from keeps its own connection.
-							await (activeVoiceChannelId ? disconnectWabidbChannel(callerId) : disconnectWabidbCall());
+							await (inVoiceRoom() ? disconnectWabidbChannel(callerId) : disconnectWabidbCall());
 							throw err;
 						}
 					}
@@ -3074,12 +3118,15 @@ export async function answerCall(
 					// let the chain continue.
 					if (transport === 'sfu') throw new Error('LiveKit DM path not wired');
 				}
-			});
+			}));
+			goesOn();
 			if (outcome.active === 'wabidb') {
 				callSessionManager.markConnected(directCallSessionKey(callerId), 'wabidb');
 				if (isVideoCall && stream.getVideoTracks().length && wabidbVideoTransportLive(callerId)) {
 					const camera = new MediaStream(stream.getVideoTracks().map(track => track.clone()));
-					if (!await wabidbStartVideo('camera', camera, callerId)) {
+					const shown = await whileItRings(() => wabidbStartVideo('camera', camera, callerId));
+					goesOn();
+					if (!shown) {
 						isVideoOff.set(true);
 						pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 					}
@@ -3094,8 +3141,11 @@ export async function answerCall(
 			callSessionManager.setFocus(directCallSessionKey(callerId));
 		}
 
-		const card = await lock.card(), out = liveSocket(socket);
+		const card = await whileItRings(() => lock.card());
+		goesOn();
+		const out = liveSocket(socket);
 		if (!out.connected) throw new Error('The connection to the server was lost');
+		stopWatching();
 		out.emit('call-answer', {
 			callerId,
 			isVideoCall,
@@ -3109,6 +3159,11 @@ export async function answerCall(
 		callOfflineNotice.set(null);
 		return stream;
 	} catch (error) {
+		if (over.signal.aborted) {
+			void opening?.then((late) => late.getTracks().forEach(track => track.stop()), () => undefined);
+			return null;
+		}
+		stopWatching();
 		endDirectRoute();
 		const out = liveSocket(socket);
 		// Without a connection it rings on for the caller, and here again with the next one.
@@ -3116,8 +3171,7 @@ export async function answerCall(
 		console.error('Error answering call:', error);
 		callOfflineNotice.set('Could not answer the call. Check your connection and try again.');
 		handleMediaError(error as DOMException, 'answering');
-		// The caller can have given up and rung once more while the question for the microphone was open.
-		if (get(incomingCall)?.ringId === ringing?.ringId) incomingCall.set(null);
+		if (ringing) incomingCall.set(null);
 		activeCallSessionId.set(null);
 		callSessionManager.unregister(directCallSessionKey(callerId));
 		void disconnectWabidbChannel(callerId);
@@ -3141,6 +3195,7 @@ export async function answerCall(
 		}
 		throw error;
 	} finally {
+		stopWatching();
 		answersUnderWay--;
 	}
 }
@@ -3936,7 +3991,7 @@ export async function handleCallOffer(
 	await callSignals.run(key, async () => {
 		// The call may have ended, or moved to the server, while the offer waited for its turn.
 		if (!wanted() || (!channelId && !answersDirectCallOffer(senderId))) return;
-		if (!channelId && (!await lockFor(senderId).takes('call-offer', offer) || !wanted() || !answersDirectCallOffer(senderId))) return;
+		if (!channelId && (!await takesFrom(senderId, 'call-offer', offer) || !wanted() || !answersDirectCallOffer(senderId))) return;
 		const existing = peerConnections.get(key);
 		const open = existing && existing.pc.connectionState !== 'closed';
 		if (open && existing.channelId !== channelId) return;
@@ -4025,7 +4080,7 @@ export async function handleCallAnswer(senderId: string, answer: CallDescription
 			console.warn(`[WebRTC] No peer connection for call answer from ${senderId}`);
 			return;
 		}
-		if (!channelId && !await lockFor(senderId).takes('call-answer-sdp', answer)) return;
+		if (!channelId && !await takesFrom(senderId, 'call-answer-sdp', answer)) return;
 		try {
 			await whileOpen(state, async () => {
 				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;

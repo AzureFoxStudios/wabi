@@ -212,6 +212,14 @@ describe('a call, and a room this person only listens to', () => {
 		});
 	}
 
+	test('a call I answer that the server does not let me into: it goes on as well', async () => {
+		const socket = await room(true);
+		socket.refuses = 'dm:user-1:user-2';
+		await expect(ways['a call I answer'](socket)).rejects.toThrow();
+		await settle();
+		expect(now(socket)).toEqual(goesOn);
+	});
+
 	test('the other one hangs up: it goes on as well', async () => {
 		const socket = await room(true);
 		await ways['a call I answer'](socket);

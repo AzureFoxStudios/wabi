@@ -212,22 +212,22 @@ describe('a call rings here', () => {
 		expect(rings()).toBeNull();
 	});
 
-	test('the caller rings once more while the question for the microphone is open, and it is refused: the new ring goes on', async () => {
+	test('the caller rings once more while the question for the microphone is open, and it is refused: the new ring goes on, and the one that is over gets no answer', async () => {
 		const socket = await connection([]), first = { ...ann, ringId: 'first' }, second = { ...ann, ringId: 'second' };
 		const { mediaDevices } = navigator, { getUserMedia } = mediaDevices;
 		let refuse = () => {};
 		mediaDevices.getUserMedia = () => new Promise((_, no) => { refuse = () => no(new DOMException('no', 'NotAllowedError')); });
 		try {
 			socket.receive('call-incoming', first);
-			const answer = answerCall(socket as never, 'user-2').then(() => 'answered', () => 'failed');
+			const answer = answerCall(socket as never, 'user-2');
 			await settle();
 			socket.receive('call-cancelled', { userId: 'user-2' });
 			await settle();
 			socket.receive('call-incoming', second);
 			refuse();
-			expect(await answer).toBe('failed');
+			expect(await answer).toBeNull();
 		} finally { mediaDevices.getUserMedia = getUserMedia; }
-		expect(socket.all('call-reject')).toEqual([{ callerId: 'user-2', ringId: 'first', reason: 'could_not_answer' }]);
+		expect([socket.all('call-answer'), socket.all('call-reject')]).toEqual([[], []]);
 		expect(get(incomingCall)?.ringId).toBe('second');
 	});
 });
