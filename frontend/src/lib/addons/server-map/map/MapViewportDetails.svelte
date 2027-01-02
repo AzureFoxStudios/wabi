@@ -39,14 +39,14 @@
 	/** Only a look at the place: see MapVectorStage. */
 	export let glance = false;
 
-	function getEffectivePoiRenderMode(poi: PlacePoiRecord): PlacePoiRecord['renderMode'] {
-		return resolvePoiRenderMode(poi.renderMode, poiDisplayPreference as MapPoiDisplayPreference);
+	function getEffectivePoiRenderMode(poi: PlacePoiRecord, preference = poiDisplayPreference): PlacePoiRecord['renderMode'] {
+		return resolvePoiRenderMode(poi.renderMode, preference as MapPoiDisplayPreference);
 	}
-	function getEffectivePoiThemePreset(poi: Pick<PlacePoiRecord, 'themePreset'>): PlacePoiThemePreset {
-		return poi.themePreset || stagePlace?.poiThemePreset || 'classic';
+	function getEffectivePoiThemePreset(poi: Pick<PlacePoiRecord, 'themePreset'>, place = stagePlace): PlacePoiThemePreset {
+		return poi.themePreset || place?.poiThemePreset || 'classic';
 	}
-	function describeServerPoiTheme(poi: PlacePoiRecord): string {
-		return formatServerPoiTheme(poi, stagePlace?.poiThemePreset || 'classic');
+	function describeServerPoiTheme(poi: PlacePoiRecord, place = stagePlace): string {
+		return formatServerPoiTheme(poi, place?.poiThemePreset || 'classic');
 	}
 
 	const dispatch = createEventDispatcher<{
@@ -105,16 +105,16 @@
 						<button
 							type="button"
 							class="poi-anchor"
-							data-poi-theme={getEffectivePoiThemePreset(poi)}
+							data-poi-theme={getEffectivePoiThemePreset(poi, stagePlace)}
 							class:active={selectedPoi?.id === poi.id}
 							style={`left:${poi.x * 100}%;top:${poi.y * 100}%;--poi-color:${poi.iconColor || '#78b4ff'}`}
 							title={poi.name}
 							on:click|stopPropagation={() => dispatch('selectPoi', poi.id)}
 						>
-							{#if getEffectivePoiRenderMode(poi) !== 'label'}
+							{#if getEffectivePoiRenderMode(poi, poiDisplayPreference) !== 'label'}
 								<span class="poi-pin">{resolvePoiMarkerGlyph(poi)}</span>
 							{/if}
-							{#if getEffectivePoiRenderMode(poi) !== 'pin'}
+							{#if getEffectivePoiRenderMode(poi, poiDisplayPreference) !== 'pin'}
 								<span class="poi-label">{poi.name}</span>
 							{/if}
 						</button>
@@ -211,7 +211,7 @@
 					{#each stagePois as poi (poi.id)}
 						<button type="button" class="poi-item" class:active={selectedPoi?.id === poi.id} on:click={() => dispatch('selectPoi', poi.id)}>
 							<strong>{poi.name}</strong>
-							<small>{poi.description || getEffectivePoiRenderMode(poi)}</small>
+							<small>{poi.description || getEffectivePoiRenderMode(poi, poiDisplayPreference)}</small>
 						</button>
 					{/each}
 				</div>
@@ -222,7 +222,7 @@
 			<div class="detail-card selected-poi-card">
 				<h4>{$_('map_details.selected_poi')}</h4>
 				<div class="poi-summary">
-					<div class="poi-badge" data-poi-theme={getEffectivePoiThemePreset(selectedPoi)} style={`--poi-color:${selectedPoi.iconColor || '#78b4ff'}`}>
+					<div class="poi-badge" data-poi-theme={getEffectivePoiThemePreset(selectedPoi, stagePlace)} style={`--poi-color:${selectedPoi.iconColor || '#78b4ff'}`}>
 						{resolvePoiMarkerGlyph(selectedPoi)}
 					</div>
 					<div>
@@ -232,9 +232,9 @@
 				</div>
 				<ul>
 					<li><strong>{$_('map_details.server_style')}</strong><span>{selectedPoi.renderMode}</span></li>
-					<li><strong>{$_('map_details.shown_as')}</strong><span>{getEffectivePoiRenderMode(selectedPoi)}</span></li>
-					<li><strong>{$_('map_details.server_theme')}</strong><span>{describeServerPoiTheme(selectedPoi)}</span></li>
-					<li><strong>{$_('map_details.shown_theme')}</strong><span>{formatPoiThemePreset(getEffectivePoiThemePreset(selectedPoi))}</span></li>
+					<li><strong>{$_('map_details.shown_as')}</strong><span>{getEffectivePoiRenderMode(selectedPoi, poiDisplayPreference)}</span></li>
+					<li><strong>{$_('map_details.server_theme')}</strong><span>{describeServerPoiTheme(selectedPoi, stagePlace)}</span></li>
+					<li><strong>{$_('map_details.shown_theme')}</strong><span>{formatPoiThemePreset(getEffectivePoiThemePreset(selectedPoi, stagePlace))}</span></li>
 					<li><strong>{$_('map.icon_preset')}</strong><span>{formatPoiIconPreset(selectedPoi.iconPreset || 'pin')}</span></li>
 					<li><strong>{$_('network_health.anchor')}</strong><span>{selectedPoi.x.toFixed(3)}, {selectedPoi.y.toFixed(3)}</span></li>
 				</ul>

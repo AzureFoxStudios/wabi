@@ -23,6 +23,8 @@ export interface LanguagePack {
 	load: () => Promise<MessageTree>;
 	/** The few parts the sign-in page needs (door/sections.ts). Without it the whole tree is loaded there too. */
 	loadDoor?: () => Promise<MessageTree>;
+	/** What an invitation says (LIGHT_SECTIONS there). Without it the door's words are loaded there too. */
+	loadLight?: () => Promise<MessageTree>;
 	/** Has every string English has (scripts/check-i18n.mjs), so showing the app need not wait for English. */
 	complete?: boolean;
 	/** Loads the faces the script needs (a no-op for Latin, which ships with the base). */
@@ -65,6 +67,7 @@ registerLanguagePack({
 	script: 'latin',
 	complete: true,
 	loadDoor: async () => (await import('./door/es')).default,
+	loadLight: async () => (await import('./light/es')).default,
 	load: async () => (await import('./locales/es.json')).default
 });
 
@@ -74,6 +77,7 @@ registerLanguagePack({
 	script: 'thai',
 	complete: true,
 	loadDoor: async () => (await import('./door/th')).default,
+	loadLight: async () => (await import('./light/th')).default,
 	load: async () => (await import('./locales/th.json')).default,
 	loadFonts: () =>
 		Promise.all([

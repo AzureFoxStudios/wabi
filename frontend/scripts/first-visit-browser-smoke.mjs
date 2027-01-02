@@ -151,9 +151,10 @@ try {
 	}
 
 	{ // A stylesheet or the text gets lost once: the screen waits for it and never opens bare or in text keys.
-		const losing = async (lost, address) => {
+		const losing = async (lost, address, justJoined = false) => {
 			const { context, page } = await visitor(WIDE);
 			await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+			if (justJoined) await context.addInitScript(() => sessionStorage.setItem('wabi.join.joined', '1'));
 			const left = new Set(lost);
 			await page.route((url) => left.has(url.pathname), (route) => left.delete(new URL(route.request().url()).pathname) ? route.abort('connectionreset') : route.continue());
 			await page.goto(origin + address);
@@ -175,20 +176,27 @@ try {
 		await privacy.context.close();
 		// A file of the start itself. No browser asks for a lost script again by itself: the start screen stayed, or an
 		// error page came, and the button did nothing. So the page fetches the file and starts over.
-		for (const kind of ['entry/start', 'nodes/0', 'nodes/2', 'assets/door']) {
-			const path = new RegExp(`/_app/immutable/${kind}\\.[\\w-]+\\.\\w+`).exec(html)[0], start = await losing([path], '/');
+		const own = list.door.filter((path) => /\/(?:nodes|assets)\/(?:\d+|shell|door)\.[^/]+\.js$|\/(?:shell|door)\.[^/]+\.js$/.test(path));
+		assert.ok(own.length > 3, own.join());
+		for (const path of [/\/_app\/immutable\/entry\/start\.[\w-]+\.js/.exec(html)[0], ...own]) {
+			const start = await losing([path], '/');
 			await start.page.locator(SIGN_IN).waitFor();
 			assert.equal(start.left.size, 0, `${path} was lost`);
 			await start.context.close();
 		}
+		const joined = await losing([own[0]], '/', true); // right after joining, with the words for that
+		await joined.page.locator(SIGN_IN).waitFor();
+		assert.equal(joined.left.size, 0, 'lost after joining');
+		await joined.context.close();
 	}
 
 	{ // One that stays away although the server answers: three more starts, then the page stands still, says why, and its button works.
 		const { context, page } = await visitor(PHONE);
 		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		const signIn = list.door.find((path) => path.includes('/nodes/') && !list.opening.includes(path));
 		let gone = true, starts = 0;
 		page.on('domcontentloaded', () => starts++);
-		await page.route((url) => /\/nodes\/2\./.test(url.pathname), (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
+		await page.route((url) => url.pathname === signIn, (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
 		await page.goto(origin);
 		const why = page.getByText('Part of this page got lost on the way.', { exact: true });
 		for (let wait = 0; !(starts === 4 && await why.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }

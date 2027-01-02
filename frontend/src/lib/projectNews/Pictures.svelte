@@ -15,7 +15,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import SpoilerCover from '$lib/components/ui/SpoilerCover.svelte';
 	import { channels } from '$lib/channelStore';
-	import { guessGalleryMediaKind } from '$lib/galleryFilter';
+	import { guessGalleryMediaKind, showsPicture } from '$lib/galleryFilter';
 	import { _ } from '$lib/i18n';
 	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -227,9 +227,9 @@
 					<span class="in">
 						<span class="photo">
 							<SpoilerCover on={hidden} small>
-								{#if kind === 'document' || kind === 'model' || kind === 'unknown'}
+								{#if !showsPicture(kind)}
 									<!-- Its name is all there is to see of it, and that stands below. -->
-									<span class="sheet"><Icon name={kind === 'model' ? 'box' : 'file'} size={24} /></span>
+									<span class="sheet"><Icon name={kind === 'model' ? 'box' : kind === 'shader' ? 'play' : 'file'} size={24} /></span>
 								{:else if !loads}
 									<span class="sheet"></span>
 								{:else if kind === 'video'}

@@ -22,6 +22,7 @@ on:
       - 'frontend/src/app.html'
       - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/src/lib/galleryFilter.ts'
+      - 'frontend/src/lib/shaders/shaderFile.ts'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
