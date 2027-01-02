@@ -684,8 +684,8 @@ export function whenTold(then: typeof told): void { told = then; }
 function openedBefore(next: number, account: string, channelId: string): Promise<unknown> | null {
 	const known = cachedRoomStatus(channelId);
 	const mine = storedDeviceId(account);
-	if (!known?.enabled || known.epoch === next || !known.devices?.some(({ deviceId }) => deviceId === mine) ||
-		!known.keyEnvelopes?.some(({ recipientDeviceId }) => recipientDeviceId === mine)) return null;
+	if (!known?.enabled || known.epoch === next || hasRoomKey(channelId, known) ||
+		!known.devices?.some(({ deviceId }) => deviceId === mine) || !known.keyEnvelopes?.some(({ recipientDeviceId }) => recipientDeviceId === mine)) return null;
 	return currentRoomKey(account, channelId, known.epoch, known).catch(() => {});
 }
 

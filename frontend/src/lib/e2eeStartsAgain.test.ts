@@ -395,11 +395,15 @@ for (const way of ['the server forgets it, and another device starts again', 'an
 	});
 }
 
-test('an old message opens with what this device remembers, also where its key is only in the last answer', async () => {
-	const { ben, before } = await anEncryptedChat();
+test('an old message opens with what this device remembers: the key that came with the last answer, and the device that wrote it', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	const phone = await open(ANNA);
+	await signsIn(phone);
+	await writes(anna, 'a key for three');
+	const unseen = await writes(phone, 'from a device that is not back yet');
+	await at(ben).getE2eeRoomStatus(CHANNEL);
 	forgets();
-	for (const key of ben.store.keys()) if (key.includes('e2ee-room-key')) ben.store.delete(key);
-	await everybodyReads([await open(BEN, ben.store)], [before]);
+	await everybodyReads([await open(BEN, ben.store)], [unseen]);
 });
 
 test('an answer from before the loss that comes late changes nothing, and nobody else can say "it starts again"', async () => {

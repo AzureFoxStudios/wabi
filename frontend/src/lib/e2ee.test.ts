@@ -39,7 +39,7 @@ let refresh = async () => false;
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: () => refresh() }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { askStanding, E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, knownReadable, prepareIncomingE2eeMessage, standing, storedE2eeRoomStatus } = await import('./e2ee');
+const { askStanding, E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, ensureE2eeDeviceRegistered, forgetReadable, getE2eeRoomStatus, knownReadable, prepareIncomingE2eeMessage, standing, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 const { E2eeUnansweredError } = await import('./e2eeSendFailure');
 const { connected, socket } = await import('./socketConnectionState');
@@ -183,13 +183,13 @@ test('a bad message signature is a failed check', async () => {
 });
 
 test('a room-key envelope for this device whose sender device is gone is a failed check', async () => {
-	const deviceId = registered!.deviceId;
+	const { deviceId } = await ensureE2eeDeviceRegistered();
 	setStatus({ keyEnvelopes: [{ recipientUserId: ME, recipientDeviceId: deviceId, senderDeviceId: 'd_gone', ephemeralPublicKey: '', salt: '', iv: '', ciphertext: '', signature: '' }] });
 	expectFailedCheck(await prepareIncomingE2eeMessage(channel, message(await envelopeText())));
 });
 
 test('a room-key envelope with a bad signature is a failed check', async () => {
-	const deviceId = registered!.deviceId;
+	const { deviceId } = await ensureE2eeDeviceRegistered();
 	setStatus({ keyEnvelopes: [{ recipientUserId: ME, recipientDeviceId: deviceId, senderDeviceId: SENDER_DEVICE, ephemeralPublicKey: senderEncryptionPublic, salt: '', iv: '', ciphertext: '', signature: b64(new Uint8Array(64)) }] });
 	expectFailedCheck(await prepareIncomingE2eeMessage(channel, message(await envelopeText())));
 });
@@ -297,7 +297,6 @@ test('a device removed from the account registers again under a new identity', a
 		// another account, so no earlier registration in this file is remembered for it
 		token = jwt(77);
 		const key = `wabi:e2ee-device:v1:${SERVER}|77`;
-		const { ensureE2eeDeviceRegistered } = await import('./e2ee');
 		const before = (await ensureE2eeDeviceRegistered()).deviceId;
 		expect(JSON.parse(store.get(key)!).deviceId).toBe(before);
 		await renameThisE2eeDevice('Laptop');
@@ -606,7 +605,7 @@ test('a full browser goes on with a new room key for as long as the page is open
 	} finally { localStorage.setItem = setItem; }
 });
 
-const { ensureE2eeDeviceRegistered, sealing } = await import('./e2ee');
+const { sealing } = await import('./e2ee');
 const start = Date.now();
 let minutes = 0;
 /**
