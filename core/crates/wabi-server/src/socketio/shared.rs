@@ -2310,7 +2310,9 @@ mod socket_event_admission_tests {
     /// somebody held GRANTS and waited for the gate.
     #[tokio::test]
     async fn a_visit_that_ends_does_not_wait_for_grants_with_the_membership_gate() {
-        let (_directory, app_state, app, _, _, mut claims) = fixture_app().await;
+        let (directory, app_state, app, _, _, mut claims) = fixture_app().await;
+        let guests_get_in = r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#;
+        std::fs::write(directory.path().join("admin_policies.json"), guests_get_in).unwrap();
         let guest = app_state.wdb.create_user("Guest_leaving", None, "").await.unwrap();
         claims.sub = guest.to_string();
         claims.is_guest = true;
@@ -2324,6 +2326,14 @@ mod socket_event_admission_tests {
         let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let path = format!("/socket.io/?EIO=4&transport=polling&sid={}", handshake["sid"].as_str().unwrap());
         transport(&app, Method::POST, &path, format!("40{}", json!({"token": token}))).await;
+        let answer = within_connect_deadline(async {
+            loop {
+                let read = read_connect_batch(&transport(&app, Method::GET, &path, String::new()).await, &mut Vec::new());
+                if let Some(answer) = read.answer { return answer; }
+            }
+        })
+        .await;
+        assert!(answer.starts_with("40"), "{answer}");
         transport(&app, Method::POST, &path, "42[\"join\",\"ignored\"]".into()).await;
         let here = |wanted: bool| {
             let state = live_state(&app_state).unwrap();
