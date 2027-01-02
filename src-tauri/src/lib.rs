@@ -1,5 +1,9 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Started inside the private tunnel's program, this is no second app: it only watches.
+    if std::env::args_os().nth(1).is_some_and(|first| first == tailcat::WATCH_FLAG) {
+        return tailcat::watch_tunnel();
+    }
     // Before GTK or any thread exists: these may set an environment variable.
     // The second one asks what the first one chose.
     #[cfg(target_os = "linux")]
@@ -64,6 +68,9 @@ pub fn run() {
             desktop::setup(app)?;
             #[cfg(not(mobile))]
             updater::setup(app.handle())?;
+            tailcat::clear_passing(app.handle());
+            #[cfg(not(mobile))]
+            hosting::open_by_itself(app.handle().clone());
 
             // The optional viewer self-test must never open a second native
             // window in a release build or on mobile.
@@ -93,6 +100,7 @@ pub fn run() {
             hosting::host_stop,
             hosting::host_restart,
             hosting::host_sharing,
+            hosting::host_by_itself,
             hosting::host_lan_addresses,
             hosting::host_account,
             hosting::host_invite,
@@ -126,6 +134,9 @@ pub fn run() {
             workspace_export::workspace_export_file,
             tailcat::tailcat_register_key,
             tailcat::tailcat_connect,
+            tailcat::tailcat_visit,
+            tailcat::tailcat_open,
+            tailcat::tailcat_keep,
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
             tailcat::tailcat_access_get,

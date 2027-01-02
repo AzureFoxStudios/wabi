@@ -141,6 +141,8 @@ pub(crate) fn refresh_private_access(
     tailcat: &Arc<wabi_tailcat::TailcatManager>,
 ) -> tokio::task::JoinHandle<()> {
     let tailcat = tailcat.clone();
+    // An invitation counts only while its maker owns the server.
+    tailcat.invitations_changed();
     tokio::spawn(async move { tailcat.recheck_key_owners().await })
 }
 
@@ -165,6 +167,10 @@ struct ConnectInfo {
     /// The port clients dial THROUGH the pipe (the forwarder port, not the
     /// public server port) — e.g. http://server.tailcat:<pipePort>.
     pipe_port: u16,
+    /// The address that stands in this server's invitations. Somebody who came with one
+    /// compares it: then the address above leads to the server that invited them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invited_address: Option<String>,
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -224,9 +230,12 @@ async fn status(
     if snap.keys_unreadable {
         refresh_private_access(&state.tailcat);
     }
+    let (invited_running, invited_error) = state.tailcat.invited_status();
     Ok(Json(json!({
         "enabled": snap.enabled,
         "running": snap.running,
+        "invitedRunning": invited_running,
+        "invitedError": invited_error,
         "address": snap.address,
         "pipePort": snap.pipe_port,
         "serverPort": snap.server_port,
@@ -311,6 +320,11 @@ async fn register_key(
     Json(req): Json<RegisterKeyRequest>,
 ) -> Result<Json<serde_json::Value>> {
     require_member(&state, &auth).await?;
+    if wabi_tailcat::device_key(&req.public_key).is_ok_and(|key| state.invite_door.knows(&key)) {
+        return Err(AppError::BadRequest(
+            "This key came with an invitation. A device needs its own".into(),
+        ));
+    }
     let record = state
         .tailcat
         .register_key(auth.user_id, req.public_key, req.label)
@@ -364,11 +378,19 @@ async fn revoke_key(
 /// GET /api/addons/tailcat/connect — connection info for registered
 /// members. Guests and bots are refused before any read, so they learn
 /// neither `enabled`, `registered` nor `pipePort`.
+///
+/// Somebody who has just joined asks again once they came in with their own
+/// device: then the invitation's key may end.
 async fn connect_info(
     auth: AuthUser,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
 ) -> Result<Json<ConnectInfo>> {
     require_member(&state, &auth).await?;
+    if peer.is_some_and(|peer| state.tailcat.came_as_member(&headers, &peer.0.0)) {
+        state.invite_door.came_by_own_device(auth.user_id);
+    }
     let address = state.tailcat.address_for(auth.user_id).await;
     let registered = state
         .tailcat
@@ -382,6 +404,7 @@ async fn connect_info(
         registered,
         address,
         pipe_port,
+        invited_address: state.tailcat.address_in_invitations(),
     }))
 }
 

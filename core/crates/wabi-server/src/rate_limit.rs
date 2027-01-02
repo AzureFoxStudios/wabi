@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 const UNMATCHED_ROUTE: &str = "<unmatched>";
+/// Somebody with a registered device, before they say who they are.
+const MEMBER: &str = "member";
 type RateLimitKey = (IpAddr, String);
 type KeyedLimiter<C> = RateLimiter<
     RateLimitKey,
@@ -44,6 +46,8 @@ pub struct RateLimitState {
     trusted_proxies: TrustedProxyConfig,
     /// The key this server signs sessions and device proofs with.
     signing_key: Option<Arc<str>>,
+    /// Everybody who comes through private access has this computer's own address.
+    private_access: Option<Arc<wabi_tailcat::TailcatManager>>,
 }
 
 const UPLOADED_FILE_ROUTE: &str = "/uploads/{filename}";
@@ -219,6 +223,7 @@ impl RateLimitState {
             last_cleanup: Arc::new(Mutex::new(Instant::now())),
             trusted_proxies: TrustedProxyConfig::default(),
             signing_key: None,
+            private_access: None,
         }
     }
 
@@ -228,6 +233,36 @@ impl RateLimitState {
     pub fn with_device_proofs(mut self, key: &str) -> Self {
         self.signing_key = Some(key.into());
         self
+    }
+
+    /// Whoever comes through private access is counted for themselves (`private_visitor`).
+    pub fn with_private_access(mut self, tailcat: &Arc<wabi_tailcat::TailcatManager>) -> Self {
+        self.private_access = Some(tailcat.clone());
+        self
+    }
+
+    /// Who this is, if they come through private access: everybody with an invitation
+    /// together, each signed-in member for themselves, and the members who did not sign
+    /// in yet together (`MEMBER`). None of them shares a count with the owner, who uses the server
+    /// on the computer where it runs and has the same address.
+    fn private_visitor(&self, headers: &HeaderMap, peer: SocketAddr) -> Option<String> {
+        let door = self.private_access.as_ref()?;
+        if door.came_invited(headers, &peer) {
+            return Some("invited".into());
+        }
+        door.came_as_member(headers, &peer).then(|| {
+            let signed_in = self.signing_key.as_deref().and_then(|key| crate::device_proof::session_of(key, headers));
+            signed_in.map_or_else(|| MEMBER.into(), |(user_id, _)| format!("{MEMBER} {user_id}"))
+        })
+    }
+
+    /// Many people are behind this one address and nothing says which of them asks: a
+    /// picture or a live connection comes without a sign-in. They share a wider limit.
+    fn stands_for_many(&self, headers: &HeaderMap, peer: SocketAddr) -> bool {
+        match self.private_visitor(headers, peer) {
+            Some(visitor) => visitor == MEMBER,
+            None => self.trusted_proxies.is_hidden_proxy(headers, peer),
+        }
     }
 
     pub fn with_trusted_proxies(mut self) -> Self {
@@ -285,7 +320,11 @@ impl RateLimitState {
             return Ok(());
         }
         self.cleanup_if_due();
-        let address = address_group(self.trusted_proxies.client_ip(headers, peer));
+        let visitor = self.private_visitor(headers, peer);
+        let (address, name) = match &visitor {
+            Some(visitor) => (IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), format!("{route} {visitor}")),
+            None => (address_group(self.trusted_proxies.client_ip(headers, peer)), route.to_owned()),
+        };
         // Its own share first. When that is used up, by a copied proof or token
         // perhaps, the address share still serves.
         for own in self.own_shares(headers, address, route) {
@@ -293,11 +332,11 @@ impl RateLimitState {
                 return Ok(());
             }
         }
-        let key = (address, route.to_owned());
+        let key = (address, name);
         let limiter = match &self.shared_pages {
             Some(shared)
                 if (route == UNMATCHED_ROUTE || route == UPLOADED_FILE_ROUTE)
-                    && self.trusted_proxies.is_hidden_proxy(headers, peer) =>
+                    && self.stands_for_many(headers, peer) =>
             {
                 shared
             }
@@ -412,9 +451,9 @@ pub async fn live_connection_middleware(
         && !names_a_connection(request.uri().query().unwrap_or_default());
     if let (true, Some(axum::Extension(ConnectInfo(peer)))) = (opens, peer) {
         // Behind the operator's own proxy, when nobody told the server about it, all
-        // people have one address. They share a wider limit, or one stranger could
-        // keep everybody out.
-        let limit = if limit.trusted_proxies.is_hidden_proxy(request.headers(), peer) { shared } else { limit };
+        // people have one address, and so have the members who use private access. They
+        // share a wider limit, or one stranger could keep everybody out.
+        let limit = if limit.stands_for_many(request.headers(), peer) { shared } else { limit };
         if let Err(response) = limit.check_rate_limit(request.headers(), peer, "/socket.io").await {
             return response;
         }
@@ -455,6 +494,47 @@ mod tests {
                 state,
                 rate_limit_middleware,
             ))
+    }
+
+    /// The owner's own app, everybody with an invitation and every member have the same
+    /// address here. What one of them uses up is their own.
+    #[tokio::test]
+    async fn whoever_comes_through_private_access_is_counted_for_themselves() {
+        let dir = tempfile::tempdir().unwrap();
+        let tailcat = wabi_tailcat::TailcatManager::new(3001, dir.path());
+        let state = RateLimitState::new(1, 2).with_shared_pages(1, 5).with_device_proofs("key").with_private_access(&tailcat);
+        let peer: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let bearer = |user: &str| {
+            let claims = serde_json::json!({"sub": user, "username": user, "jti": "a1.b", "iat": 0, "exp": 9_999_999_999_i64, "is_guest": false, "isGuest": false});
+            let token = jsonwebtoken::encode(&Default::default(), &claims, &jsonwebtoken::EncodingKey::from_secret(b"key")).unwrap();
+            format!("Bearer {token}")
+        };
+        let who = |door: Option<&str>, signed_in: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(door) = door { headers.insert(wabi_tailcat::forwarder::PIPE_AUTH_HEADER, door.parse().unwrap()); }
+            if let Some(user) = signed_in { headers.insert(axum::http::header::AUTHORIZATION, bearer(user).parse().unwrap()); }
+            headers
+        };
+        let (members, invited) = (tailcat.pipe_auth_token_for_tests(), tailcat.invited_token_for_tests());
+        let everybody = [
+            who(None, Some("1")), who(Some(members), Some("2")), who(Some(members), Some("3")), who(Some(members), None), who(Some(invited), None),
+        ];
+        for route in ["/api/users", SIGN_IN_ROUTE] {
+            for (n, headers) in everybody.iter().enumerate() {
+                for asked in 0..3 {
+                    assert_eq!(state.check_rate_limit(headers, peer, route).await.is_ok(), asked < 2, "{route}, number {n}, {asked}");
+                }
+            }
+        }
+        // Another name does not give somebody with an invitation a count of their own.
+        assert!(state.check_rate_limit(&who(Some(invited), Some("4")), peer, "/api/users").await.is_err());
+        // A mark that nobody here gave is none.
+        assert!(state.check_rate_limit(&who(Some("made up"), Some("5")), peer, "/api/users").await.is_err());
+        // Pictures come without a sign-in, for all members together.
+        for asked in 0..6 {
+            assert_eq!(state.check_rate_limit(&everybody[3], peer, UPLOADED_FILE_ROUTE).await.is_ok(), asked < 5);
+        }
+        assert!(state.check_rate_limit(&everybody[0], peer, UPLOADED_FILE_ROUTE).await.is_ok());
     }
 
     #[tokio::test]
