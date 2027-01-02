@@ -32,27 +32,27 @@
 	font: var(--w-t-small);
 }
 .watch-stage {
-	display: grid;
-	grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 0.9fr);
-	grid-template-rows: minmax(200px, 1fr) auto auto;
-	gap: 0;
+	display: flex;
+	flex-direction: row;
 	min-height: 0;
 	flex: 1;
 }
+.watch-main {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1;
+}
 .watch-player {
-	grid-column: 1;
-	grid-row: 1;
 	position: relative;
 	min-height: 200px;
+	flex: 1;
 	background: var(--w-sink);
 	display: flex;
 	align-items: stretch;
-	aspect-ratio: 16 / 9;
-	max-height: 100%;
+	overflow: hidden;
 }
 .watch-bar {
-	grid-column: 1;
-	grid-row: 2;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -62,41 +62,29 @@
 	background: var(--w-bg);
 }
 .watch-side {
-	grid-column: 2;
-	grid-row: 1 / span 3;
 	display: flex;
 	flex-direction: column;
 	gap: 0.75rem;
+	width: 18rem;
 	min-height: 0;
 	padding: 1rem;
 	border-left: var(--w-bw, 1px) solid var(--w-line);
 	overflow: auto;
 }
 .watch--compact .watch-stage {
-	grid-template-columns: 1fr;
-	grid-template-rows: auto auto auto 1fr;
-}
-.watch--compact .watch-player,
-.watch--compact .watch-bar,
-.watch--compact .watch-side {
-	grid-column: 1;
+	flex-direction: column;
 }
 .watch--compact .watch-side {
-	grid-row: auto;
+	width: auto;
 	border-left: 0;
 	border-top: var(--w-bw, 1px) solid var(--w-line);
 }
 @container stage (max-width: 699px) {
 	.watch-stage {
-		grid-template-columns: 1fr;
-		grid-template-rows: auto auto auto 1fr;
-	}
-	.watch-player,
-	.watch-bar,
-	.watch-side {
-		grid-column: 1;
+		flex-direction: column;
 	}
 	.watch-side {
+		width: auto;
 		border-left: 0;
 		border-top: var(--w-bw, 1px) solid var(--w-line);
 	}
@@ -223,15 +211,10 @@
 }
 @media (max-width: 699px) {
 	.watch-stage {
-		grid-template-columns: 1fr;
-		grid-template-rows: auto auto auto 1fr;
-	}
-	.watch-player,
-	.watch-bar,
-	.watch-side {
-		grid-column: 1;
+		flex-direction: column;
 	}
 	.watch-side {
+		width: auto;
 		border-left: 0;
 		border-top: var(--w-bw, 1px) solid var(--w-line);
 	}

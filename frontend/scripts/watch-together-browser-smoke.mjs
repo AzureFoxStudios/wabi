@@ -124,10 +124,19 @@ try {
 	}
 	await pageA.getByPlaceholder('Paste a YouTube link').fill(`https://www.youtube.com/watch?v=${VIDEO}`);
 	await pageA.getByRole('button', { name: 'Start' }).click();
-	await pageA.locator('[data-watch-view]').waitFor();
+	await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 20_000 });
 
+	await openWorkspace(pageB, { view: 'messages', label: 'Chat', channel: 'general' });
+	await pageB.locator('[data-watch-notice]').waitFor({ timeout: 20_000 });
 	await openWorkspace(pageB, { view: 'watch', label: 'Watch', channel: 'general' });
+	try {
+		await pageB.getByRole('button', { name: 'Join' }).waitFor({ timeout: 20_000 });
+	} catch (error) {
+		console.log('B watch view:', await pageB.locator('[data-watch-view]').innerText().catch(() => 'missing'));
+		throw error;
+	}
 	await pageB.getByRole('button', { name: 'Join' }).click();
+	await pageB.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 20_000 });
 	await waitPlayers(pageA, pageB, 0.7, 'after start');
 	const late = await playerTime(pageB);
 	assert.ok(late != null && late < 8, `late joiner landed too far: ${late}`);
@@ -160,27 +169,45 @@ try {
 
 	if (SHOW) {
 		await mkdir(SHOW, { recursive: true });
-		await app.resize(pageA, { width: 1280, height: 800 });
+		await app.resize(pageA, { width: 1440, height: 900 });
+		await pageA.getByRole('button', { name: 'People' }).click().catch(() => {});
 		await pageA.getByPlaceholder('Paste a YouTube link').fill('https://www.youtube.com/watch?v=oHg5SJYRHA0');
-		await pageA.getByRole('button', { name: 'Add' }).click();
+		await pageA.getByPlaceholder('Paste a YouTube link').press('Enter');
 		await pageA.locator('.watch-queue li').first().waitFor();
 		await pageA.screenshot({ path: `${SHOW}/computer.png` });
-		await pageA.getByRole('button', { name: 'Beside the chat' }).click();
+		await pageA.getByRole('button', { name: 'Beside the chat' }).click({ force: true });
 		await pageA.waitForTimeout(500);
 		await pageA.screenshot({ path: `${SHOW}/beside.png` });
-		await openWorkspace(pageB, { view: 'messages', label: 'Chat', channel: 'general' });
-		await pageB.locator('[data-watch-notice]').waitFor();
-		await pageB.screenshot({ path: `${SHOW}/notice.png` });
-		const composer = pageB.locator('.composer:visible textarea').first();
+		await pageA.locator('[data-watch-notice]').waitFor({ timeout: 20_000 });
+		await pageA.screenshot({ path: `${SHOW}/notice.png` });
+		const composer = pageA.locator('.composer:visible textarea').first();
 		await composer.fill(`https://www.youtube.com/watch?v=${VIDEO}`);
 		await composer.press('Enter');
-		await pageB.getByRole('button', { name: 'Add to the queue' }).waitFor();
-		await pageB.screenshot({ path: `${SHOW}/link.png` });
-		await pageA.evaluate(() => localStorage.setItem('wabi-theme', JSON.stringify({ theme_id: 'light' })));
-		await pageA.reload();
+		await pageA.getByRole('button', { name: 'Add to the queue' }).waitFor();
+		await pageA.screenshot({ path: `${SHOW}/link.png` });
 		await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
+		if (await pageA.getByRole('button', { name: 'Bring it here' }).count()) {
+			await pageA.getByRole('button', { name: 'Bring it here' }).click();
+		}
+		await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 15_000 });
+		await pageA.evaluate(async () => {
+			const manager = await import('/src/lib/theme/themeManager.ts');
+			const themes = await import('/src/lib/theme/themes.ts');
+			manager.applyTheme(themes.THEMES.light);
+		});
+		await pageA.waitForTimeout(300);
 		await pageA.screenshot({ path: `${SHOW}/light.png` });
+		await pageA.evaluate(async () => {
+			const manager = await import('/src/lib/theme/themeManager.ts');
+			const themes = await import('/src/lib/theme/themes.ts');
+			manager.applyTheme(themes.THEMES['wabi-ink']);
+		});
 		await app.resize(pageA, { width: 390, height: 844 });
+		await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
+		if (await pageA.getByRole('button', { name: 'Bring it here' }).count()) {
+			await pageA.getByRole('button', { name: 'Bring it here' }).click();
+		}
+		await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 15_000 });
 		await pageA.screenshot({ path: `${SHOW}/phone.png` });
 	}
 

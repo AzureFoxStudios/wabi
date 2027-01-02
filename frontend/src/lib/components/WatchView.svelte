@@ -38,6 +38,7 @@
 	import { JUMP_SEC, nextJumpWaitMs, playbackRateFor, positionAt } from '$lib/watchClock';
 	import { youtubeIdFrom } from '$lib/watchId';
 	import { watchViewOpen } from '$lib/watchView';
+	import { currentWatchNotice } from '$lib/watchPresence';
 	import './WatchView.css';
 
 	let { compact = false }: { compact?: boolean } = $props();
@@ -73,7 +74,10 @@
 
 	const channelId = $derived($currentChannel);
 	const room = $derived($currentWatchRoom);
+	const notice = $derived($currentWatchNotice);
 	const joined = $derived(Boolean(channelId && $watchJoined[channelId]));
+	const runningTitle = $derived(room?.title || notice?.title || '');
+	const running = $derived(Boolean(room?.videoId || notice?.running));
 	const me = $derived($currentUser?.id ?? '');
 	const owner = $derived($watchPlayerOwner);
 	const holdsPlayer = $derived(owner === mine || owner === null);
@@ -432,6 +436,7 @@
 
 	onMount(() => {
 		watchPlayerOwner.update((current) => current ?? mine);
+		if (compact && channelId && !joined && (room?.videoId || notice?.running)) joinWatch(channelId);
 		tick = setInterval(() => {
 			shownSec = pulling ? pullSec : sharedNow();
 			syncPlayer();
@@ -451,8 +456,9 @@
 		if (tick) clearInterval(tick);
 		if (arrowTimer) clearTimeout(arrowTimer);
 		destroyPlayer();
-		if ($watchPlayerOwner === mine) watchPlayerOwner.set(null);
-		if (!compact && channelId && $watchPlayerOwner !== 'panel') leaveWatch(channelId);
+		const owner = $watchPlayerOwner;
+		if (owner === mine) watchPlayerOwner.set(null);
+		if (!compact && channelId && owner !== 'panel') leaveWatch(channelId);
 	});
 
 	$effect(() => {
@@ -476,9 +482,9 @@
 	{:else if !joined}
 		<div class="watch-join">
 			<p class="watch-kicker">{$_('places.watch')}</p>
-			{#if room?.videoId}
-				<h2 class="watch-title">{room.title || $_('watch.nothing_yet')}</h2>
-				<p class="watch-lead">{$_('watch.started_by', { values: { name: nameOf(room.starterUserId, room.starterName) } })} · {peopleWord(room.viewers?.length ?? 0)}</p>
+			{#if running}
+				<h2 class="watch-title">{runningTitle || $_('watch.nothing_yet')}</h2>
+				<p class="watch-lead">{$_('watch.started_by', { values: { name: nameOf(room?.starterUserId || notice?.startedById, room?.starterName || notice?.startedBy) } })} · {peopleWord(room?.viewers?.length ?? notice?.viewerCount ?? 0)}</p>
 				<p class="watch-lead">{$_('watch.join_lead')}</p>
 				<button type="button" class="w-btn" onclick={join}>{$_('watch.join')}</button>
 			{:else}
@@ -492,6 +498,7 @@
 		</div>
 	{:else}
 		<div class="watch-stage" bind:this={stageBox}>
+			<div class="watch-main">
 			<div class="watch-player">
 				{#if room?.videoId && embedsBlocked()}
 					<EmbedNotice name="YouTube" href={`https://www.youtube.com/watch?v=${room.videoId}&t=${Math.floor(sharedNow())}s`} />
@@ -570,6 +577,7 @@
 				{/if}
 				{#if slowLine}<p class="watch-meta" role="status">{$_('watch.slow_line')}</p>{/if}
 			{/if}
+			</div>
 			<div class="watch-side">
 				<div class="watch-now">
 					<p class="watch-kicker">{$_('watch.now')}</p>
