@@ -4,14 +4,11 @@
 // The server cannot read an encrypted message. There it stays with the app to refuse
 // both (frontend/src/lib/polls/votes.ts and messageEdits.ts).
 
-/// The words of a message as they are now, a live one's too. `None`: it is not there.
+/// The words of a message as they are stored now. `None`: it is not there, or its room keeps
+/// nothing. There the store takes no reaction at all, so nobody can vote.
 async fn words_of(state: &SioState, channel_id: &str, message_id: &str) -> crate::error::Result<Option<String>> {
-    if let Some(stored) = state.app.wdb.get_message_typed(message_id).await? {
-        return Ok((stored.channel_id == channel_id && !stored.is_deleted).then_some(stored.content));
-    }
-    Ok(state.app.session_messages.read().await.get(channel_id)
-        .and_then(|messages| messages.iter().find(|view| view["id"] == message_id))
-        .and_then(|view| view["text"].as_str()).map(str::to_owned))
+    let stored = state.app.wdb.get_message_typed(message_id).await?;
+    Ok(stored.filter(|message| message.channel_id == channel_id && !message.is_deleted).map(|message| message.content))
 }
 
 /// Before a reaction is put under a message or taken away. Only for one of the ten signs

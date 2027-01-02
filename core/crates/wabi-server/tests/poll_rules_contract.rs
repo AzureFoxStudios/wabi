@@ -24,7 +24,7 @@ fn poll(question: &str, answers: [&str; 2], end: &str) -> String {
 }
 fn dinner(end: &str) -> String { poll("What do we eat?", ["Soup", "Bread"], end) }
 
-/// Anna writes, Ben votes. In a `live` room nothing is stored but the reactions.
+/// Anna writes, Ben votes. A `live` room keeps nothing.
 struct Hall { s: Server, room: String, anna: Socket, ben: Socket }
 
 impl Hall {
@@ -80,59 +80,66 @@ async fn edited(who: &mut Socket, edit: Value) -> Result<(), Value> {
 
 #[tokio::test]
 async fn after_the_end_no_vote_comes_or_goes() {
-    for live in [false, true] {
-        let mut hall = Hall::open(live).await;
-        let message = hall.say(&dinner(OPEN)).await;
-        hall.reacts("add-emoji-reaction", &message, TWO).await.unwrap();
-        hall.reacts("remove-emoji-reaction", &message, TWO).await.unwrap();
-        hall.reacts("add-emoji-reaction", &message, ONE).await.unwrap();
-        // Its maker ends it, votes or not.
-        hall.edits(&message, &dinner(OVER)).await.unwrap();
+    let mut hall = Hall::open(false).await;
+    let message = hall.say(&dinner(OPEN)).await;
+    hall.reacts("add-emoji-reaction", &message, TWO).await.unwrap();
+    hall.reacts("remove-emoji-reaction", &message, TWO).await.unwrap();
+    hall.reacts("add-emoji-reaction", &message, ONE).await.unwrap();
+    // Its maker ends it, votes or not.
+    hall.edits(&message, &dinner(OVER)).await.unwrap();
 
-        let over = json!(["poll_over", "This poll has ended, so votes can't change any more."]);
-        assert_eq!(hall.reacts("add-emoji-reaction", &message, TWO).await, Err(over.clone()));
-        assert_eq!(hall.reacts("remove-emoji-reaction", &message, ONE).await, Err(over));
-        assert_eq!(hall.signs(&message).await, [ONE], "live: {live}");
-        // What is no vote goes on as on any message: a thumb, and a number that is no answer.
-        for emoji in [THUMB, FIVE] {
-            hall.reacts("add-emoji-reaction", &message, emoji).await.unwrap();
-            hall.reacts("remove-emoji-reaction", &message, emoji).await.unwrap();
-        }
-        let words = hall.say("Soup or bread?").await;
-        hall.reacts("add-emoji-reaction", &words, ONE).await.unwrap();
+    let over = json!(["poll_over", "This poll has ended, so votes can't change any more."]);
+    assert_eq!(hall.reacts("add-emoji-reaction", &message, TWO).await, Err(over.clone()));
+    assert_eq!(hall.reacts("remove-emoji-reaction", &message, ONE).await, Err(over));
+    assert_eq!(hall.signs(&message).await, [ONE]);
+    // What is no vote goes on as on any message: a thumb, and a number that is no answer.
+    for emoji in [THUMB, FIVE] {
+        hall.reacts("add-emoji-reaction", &message, emoji).await.unwrap();
+        hall.reacts("remove-emoji-reaction", &message, emoji).await.unwrap();
     }
+    let words = hall.say("Soup or bread?").await;
+    hall.reacts("add-emoji-reaction", &words, ONE).await.unwrap();
 }
 
 #[tokio::test]
 async fn once_somebody_has_voted_nobody_changes_the_answers() {
-    for live in [false, true] {
-        let mut hall = Hall::open(live).await;
-        let stew = poll("What do we eat?", ["Stew", "Bread"], OPEN);
-        let message = hall.say(&dinner(OPEN)).await;
-        // Nobody has voted: a thumb is no vote.
-        hall.reacts("add-emoji-reaction", &message, THUMB).await.unwrap();
-        hall.edits(&message, &stew).await.unwrap();
-        hall.edits(&message, &dinner(OPEN)).await.unwrap();
+    let mut hall = Hall::open(false).await;
+    let stew = poll("What do we eat?", ["Stew", "Bread"], OPEN);
+    let message = hall.say(&dinner(OPEN)).await;
+    // Nobody has voted: a thumb is no vote.
+    hall.reacts("add-emoji-reaction", &message, THUMB).await.unwrap();
+    hall.edits(&message, &stew).await.unwrap();
+    hall.edits(&message, &dinner(OPEN)).await.unwrap();
 
-        hall.reacts("add-emoji-reaction", &message, ONE).await.unwrap();
-        for next in [&stew, &poll("What do we eat?", ["Bread", "Soup"], OPEN), &dinner("several answers").replace("one answer\n", ""), "Never mind"] {
-            assert_eq!(hall.edits(&message, next).await, Err(json!("poll_locked")), "{next}");
-        }
-        assert_eq!(hall.text(&message).await, dinner(OPEN));
-        let other_question = poll("What do we cook?", ["Soup", "Bread"], "");
-        hall.edits(&message, &other_question).await.unwrap();
-        assert_eq!(hall.text(&message).await, other_question);
-
-        // Numbers that were there before are no votes for a poll that comes later.
-        let words = hall.say("Soup or bread?").await;
-        hall.reacts("add-emoji-reaction", &words, ONE).await.unwrap();
-        assert_eq!(hall.edits(&words, &dinner(OPEN)).await, Err(json!("poll_votes_there")));
-        hall.edits(&words, "Soup, bread or cake?").await.unwrap();
-
-        // The vote is taken back: the answers are free again.
-        hall.reacts("remove-emoji-reaction", &message, ONE).await.unwrap();
-        hall.edits(&message, &stew).await.unwrap();
+    hall.reacts("add-emoji-reaction", &message, ONE).await.unwrap();
+    for next in [&stew, &poll("What do we eat?", ["Bread", "Soup"], OPEN), &dinner("several answers").replace("one answer\n", ""), "Never mind"] {
+        assert_eq!(hall.edits(&message, next).await, Err(json!("poll_locked")), "{next}");
     }
+    assert_eq!(hall.text(&message).await, dinner(OPEN));
+    let other_question = poll("What do we cook?", ["Soup", "Bread"], "");
+    hall.edits(&message, &other_question).await.unwrap();
+    assert_eq!(hall.text(&message).await, other_question);
+
+    // Numbers that were there before are no votes for a poll that comes later.
+    let words = hall.say("Soup or bread?").await;
+    hall.reacts("add-emoji-reaction", &words, ONE).await.unwrap();
+    assert_eq!(hall.edits(&words, &dinner(OPEN)).await, Err(json!("poll_votes_there")));
+    hall.edits(&words, "Soup, bread or cake?").await.unwrap();
+
+    // The vote is taken back: the answers are free again.
+    hall.reacts("remove-emoji-reaction", &message, ONE).await.unwrap();
+    hall.edits(&message, &stew).await.unwrap();
+}
+
+/// Such a room takes no reaction, a vote as little as a thumb, and its answers can always change.
+#[tokio::test]
+async fn a_room_that_keeps_nothing_has_no_votes_and_locks_nothing() {
+    let mut hall = Hall::open(true).await;
+    let message = hall.say(&dinner(OPEN)).await;
+    for emoji in [ONE, THUMB] {
+        assert_eq!(hall.reacts("add-emoji-reaction", &message, emoji).await, Err(json!([null, "Failed to add reaction"])));
+    }
+    hall.edits(&message, &poll("What do we eat?", ["Stew", "Bread"], OPEN)).await.unwrap();
 }
 
 #[tokio::test]
