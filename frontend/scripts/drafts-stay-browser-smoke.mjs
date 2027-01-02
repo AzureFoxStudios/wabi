@@ -157,7 +157,8 @@ try {
 	await notice.getByText('Could not load the shared board.').waitFor();
 	assert.equal(await lane.count(), 1);
 	await page.unroute(reads);
-	await notice.getByRole('button', { name: 'Retry' }).click();
+	// The board also looks again by itself once the signal is back, and may take the notice away before the press lands.
+	await notice.getByRole('button', { name: 'Retry' }).click({ timeout: 5_000 }).catch(async (cause) => { if (await notice.count()) throw cause; });
 	await notice.waitFor({ state: 'detached' });
 	assert.equal(await lane.count(), 1);
 	ok('the board stays when it is refreshed without signal');
