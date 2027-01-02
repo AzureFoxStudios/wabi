@@ -8,13 +8,15 @@
 	import { computerPicks, writeToComputer } from '$lib/computerChatsLive';
 
 	let { chatKey, form, sent }: { chatKey: string; form: ChatForm; sent: () => void } = $props();
-	const picks = $derived($computerPicks[form.id] ?? {});
+	// With the chat: two machines could give their questions the same number.
+	const place = $derived(`${chatKey} ${form.id}`);
+	const picks = $derived($computerPicks[place] ?? {});
 	const ready = $derived(answerOf(form, picks));
 	const tooLong = $derived(!!ready && [...ready.text].length > 20_000);
 	const uid = $props.id();
 
 	const pick = (question: ChatQuestion, now: { label: string } | { own: string }) =>
-		computerPicks.update((all) => ({ ...all, [form.id]: { ...all[form.id], [question.id]: pickFor(question, all[form.id]?.[question.id], now) } }));
+		computerPicks.update((all) => ({ ...all, [place]: { ...all[place], [question.id]: pickFor(question, all[place]?.[question.id], now) } }));
 	const ownWords = ({ options, several }: ChatQuestion) => !options.length ? 'own_only' : several ? 'own_more' : 'own_words';
 	function send(event: SubmitEvent): void {
 		event.preventDefault();

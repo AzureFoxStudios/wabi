@@ -101,7 +101,7 @@ struct Say {
     /// The page's own number for it: sent twice, it is one message.
     own: String,
     text: String,
-    /// What it asked, answered. The text says the same in words.
+    /// What it asked, answered. Then Wabi puts the text together itself.
     #[serde(default)]
     answer: Option<Answer>,
 }
@@ -115,7 +115,7 @@ async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Js
         return Err(AppError::BadRequest("Invalid message.".into()));
     }
     // Sent again because the answer got lost: what became of it then counts, not how things stand now.
-    if let Some(became) = state.computer_chats.said(auth.user_id, &asked.key, &asked.own, text, crate::ai_connections::now()) {
+    if let Some(became) = state.computer_chats.said(auth.user_id, &asked.key, &asked.own, text, asked.answer.as_ref(), crate::ai_connections::now()) {
         return Ok(Json(became));
     }
     if !matches!(place(&state, auth.user_id).await?, Some((_, true))) {

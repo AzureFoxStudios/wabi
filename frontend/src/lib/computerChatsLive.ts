@@ -16,7 +16,7 @@ export const computerTrouble = writable(false);
 
 /** What is in the box of each chat. It stays when the person looks at another one. */
 export const computerDrafts = writable<Record<string, string>>({});
-/** What is picked and written for each question, by its number. It stays until the chat asks something else. */
+/** What is picked and written for each question, by its chat and number. It stays until the chat asks something else. */
 export const computerPicks = writable<Record<string, ChatPicks>>({});
 /** Written here and not known to Wabi yet, by chat; and what the person has put away. */
 export const computerSaid = writable<Record<string, WrittenWords[]>>({});

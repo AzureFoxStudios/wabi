@@ -173,13 +173,18 @@ struct Words {
     stage: Stage,
     why: Option<String>,
     answer: Option<Answer>,
+    /// What the chat asked, as it was shown, and what the member said to each. Put together here and not
+    /// taken from the page: an AI that looks it up must not take the chat's words for the member's.
+    answered: Vec<(String, String)>,
     /// The page has them among the chat's messages.
     arrived: bool,
 }
 
 impl Words {
     fn size(&self) -> usize {
-        self.text.len() + self.answer.as_ref().map_or(0, |answer| answer.answers.iter().map(|(key, all)| key.len() + all.iter().map(String::len).sum::<usize>()).sum())
+        // A little for each piece as well, so that many empty ones count too.
+        self.text.len() + self.answer.as_ref().map_or(0, |answer| answer.answers.iter().map(|(key, all)| 64 + key.len() + all.iter().map(|text| 32 + text.len()).sum::<usize>()).sum())
+            + self.answered.iter().map(|(question, answer)| 64 + question.len() + answer.len()).sum::<usize>()
     }
 }
 
@@ -227,8 +232,15 @@ pub struct Answer {
 impl Answer {
     pub fn fits(&self) -> bool { serde_json::to_string(self).is_ok_and(|answer| answer.len() <= 5 * MAX_SAID) }
     fn is_for(&self, form: &Form) -> bool {
-        self.form == form.id && self.answers.keys().all(|key| form.questions.iter().any(|question| question.id == *key))
-            && form.questions.iter().all(|question| !question.must || self.answers.get(&question.id).is_some_and(|answer| answer.iter().any(|text| !text.trim().is_empty())))
+        self.form == form.id && !self.answers.is_empty() && self.answers.keys().all(|key| form.questions.iter().any(|question| question.id == *key))
+            && form.questions.iter().all(|question| self.answers.get(&question.id).map_or(!question.must, |answer| {
+                // Each option once, and own words.
+                let most = if question.several { question.options.len() + 1 } else { 1 };
+                (1..=most).contains(&answer.len()) && answer.iter().all(|text| !text.trim().is_empty())
+            }))
+    }
+    fn to(&self, form: &Form) -> Vec<(String, String)> {
+        form.questions.iter().filter_map(|question| self.answers.get(&question.id).map(|answer| (question.text.clone(), answer.join(", ")))).collect()
     }
 }
 
@@ -239,6 +251,9 @@ impl Answer {
 pub struct Said {
     /// The open chats that the person allowed to be written to, on the computer.
     pub may: Vec<String>,
+    /// Its program can answer questions. An older one would send the answer as a message.
+    #[serde(default)]
+    pub answers: bool,
     #[serde(default)]
     pub outcomes: Vec<Outcome>,
     /// Questions that can be answered here, each once.
@@ -443,7 +458,7 @@ impl Open {
         self.trouble = page.trouble;
         while self.too_long() && self.messages.len() > 1 {
             // The newest is what matters.
-            self.messages.pop_first();
+            if let Some((position, _)) = self.messages.pop_first() { self.mine.remove(&position); }
             (self.earlier, self.full) = (true, true);
         }
         if self.growing.as_ref().is_some_and(|growing| self.is_past(growing.position)) { (self.growing, changed) = (None, true); }
@@ -453,6 +468,8 @@ impl Open {
 }
 
 struct Desk {
+    /// The computer that all of this is from and for.
+    computer: String,
     list: String,
     counter: u64,
     /// A chat that is gone stays as `None`, so that a page hears of it.
@@ -474,14 +491,14 @@ struct Desk {
 
 impl Default for Desk {
     fn default() -> Self {
-        Self { list: uuid::Uuid::new_v4().to_string(), counter: 0, chats: HashMap::new(), loaded: false, away: vec![], more: 0, looked_until: 0, open: HashMap::new(), seen: 0, knows: false, shown: false, silent: false, writes: false, words: vec![] }
+        Self { computer: String::new(), list: uuid::Uuid::new_v4().to_string(), counter: 0, chats: HashMap::new(), loaded: false, away: vec![], more: 0, looked_until: 0, open: HashMap::new(), seen: 0, knows: false, shown: false, silent: false, writes: false, words: vec![] }
     }
 }
 
 impl Desk {
-    fn said(&self, key: &str, own: &str, text: &str) -> Option<Result<String, &'static str>> {
+    fn said(&self, key: &str, own: &str, text: &str, answer: Option<&Answer>) -> Option<Result<String, &'static str>> {
         let same = self.words.iter().find(|words| words.own == own)?;
-        Some(if same.key == key && same.text == text { Ok(same.number.clone()) } else { Err("other") })
+        Some(if same.key == key && same.answer.as_ref() == answer && (answer.is_some() || same.text == text) { Ok(same.number.clone()) } else { Err("other") })
     }
     fn tidy(&mut self, now: i64) {
         self.open.retain(|_, open| open.until > now);
@@ -616,6 +633,19 @@ impl ComputerChats {
         work(desks.entry(member).or_default())
     }
 
+    /// Which computer calls. Another one gets nothing that was read from the one before or written for it.
+    pub fn from(&self, member: i64, computer: &str, now: i64) {
+        self.with(member, now, |desk| {
+            if desk.computer == computer { return; }
+            if !std::mem::replace(&mut desk.computer, computer.into()).is_empty() {
+                desk.forget_names();
+                desk.open.clear();
+                desk.drop_waiting("away");
+                for words in desk.words.iter_mut().filter(|words| words.stage.is_open()) { (words.stage, words.why) = (Stage::Unsure, None); }
+            }
+        });
+    }
+
     /// The computer called and knows nothing of chats: it runs an older program.
     pub fn called_without(&self, member: i64, now: i64) {
         self.with(member, now, |desk| (desk.seen, desk.knows) = (now, false));
@@ -730,12 +760,12 @@ impl ComputerChats {
             for (key, open) in &mut desk.open {
                 let may = said.may.contains(key);
                 news |= std::mem::replace(&mut open.may, may) != may;
-                if !may { news |= open.form.take().is_some(); }
+                if !may || !said.answers { news |= open.form.take().is_some(); }
                 if said.quiet { continue; }
                 let at = growing.iter().position(|growing| growing.key == *key);
                 match open.grow(at.map(|at| growing.swap_remove(at))) { Ok(new) => news |= new, Err(()) => missing.push(key.clone()) }
             }
-            for form in said.forms.into_iter().filter(Form::fits) {
+            for form in said.forms.into_iter().filter(|form| said.answers && form.fits()) {
                 // The question may be over already.
                 let Some(open) = desk.open.get_mut(&form.key).filter(|open| open.may && open.question.is_some()) else { continue };
                 news |= open.form.as_ref() != Some(&form);
@@ -758,7 +788,7 @@ impl ComputerChats {
                     (words.arrived, words.stage, words.why) = (true, Stage::Sent, None);
                 }
             }
-            let orders = if desk.shown { desk.words.iter_mut().filter(|words| words.stage.is_open()).map(|words| {
+            let orders = if desk.shown { desk.words.iter_mut().filter(|words| words.stage.is_open() && (said.answers || words.answer.is_none())).map(|words| {
                 words.stage = Stage::Handed;
                 Order { age: now - words.at, number: words.number.clone(), key: words.key.clone(), by: words.by.clone(), text: words.text.clone(), answer: words.answer.clone() }
             }).collect() } else { vec![] };
@@ -767,9 +797,9 @@ impl ComputerChats {
     }
 
     /// What became of words that `say` took before, also when nothing new can be written now.
-    pub fn said(&self, member: i64, key: &str, own: &str, text: &str, now: i64) -> Option<Value> {
+    pub fn said(&self, member: i64, key: &str, own: &str, text: &str, answer: Option<&Answer>, now: i64) -> Option<Value> {
         self.with(member, now, |desk| {
-            desk.said(key, own, text)?.ok()?;
+            desk.said(key, own, text, answer)?.ok()?;
             desk.words.iter().find(|words| words.own == own).map(|words| json!({"number": words.number, "stage": words.stage, "why": words.why}))
         })
     }
@@ -777,15 +807,21 @@ impl ComputerChats {
     /// The member writes into a chat they have open. Gives the number of the words, or why not in one word.
     pub fn say(&self, member: i64, by: &str, key: &str, own: &str, text: &str, answer: Option<Answer>, now: i64) -> Result<String, &'static str> {
         self.with(member, now, |desk| {
-            if let Some(same) = desk.said(key, own, text) { return same; }
+            if let Some(same) = desk.said(key, own, text, answer.as_ref()) { return same; }
             if desk.state(now) != "connected" || !desk.writes { return Err("away"); }
             let Some(chat) = desk.chats.get(key).and_then(|row| row.1.as_ref()).filter(|_| desk.open.get(key).is_some_and(|open| open.may)) else { return Err("not_allowed") };
-            if answer.as_ref().is_some_and(|answer| !desk.open.get(key).and_then(|open| open.form.as_ref()).is_some_and(|form| answer.is_for(form))) { return Err("gone"); }
+            let answered = match &answer {
+                None => vec![],
+                Some(answer) => desk.open.get(key).and_then(|open| open.form.as_ref()).filter(|form| answer.is_for(form)).map(|form| answer.to(form)).ok_or("gone")?,
+            };
+            let text = if answer.is_none() { text.into() } else { answered.iter().map(|(question, answer)| format!("{question}\n→ {answer}")).collect::<Vec<_>>().join("\n\n") };
             if desk.words.iter().filter(|words| words.stage.is_open()).count() >= MAX_WAITING { return Err("too_many"); }
             let words = Words {
-                number: number_of(member, own), own: own.into(), key: key.into(), title: chat.title.clone(), link: chat.link.clone(), text: text.into(), by: by.into(),
-                at: now, stage: Stage::Waiting, why: None, answer, arrived: false,
+                number: number_of(member, own), own: own.into(), key: key.into(), title: chat.title.clone(), link: chat.link.clone(), text, by: by.into(),
+                at: now, stage: Stage::Waiting, why: None, answer, answered, arrived: false,
             };
+            // Those on their way are never dropped for it.
+            if words.size() + desk.words.iter().filter(|words| words.stage.is_open()).map(Words::size).sum::<usize>() > MAX_WORDS_BYTES { return Err("too_many"); }
             let number = words.number.clone();
             desk.words.push(words);
             while desk.words.len() > MAX_WORDS || desk.words.iter().map(Words::size).sum::<usize>() > MAX_WORDS_BYTES {
@@ -798,9 +834,15 @@ impl ComputerChats {
 
     /// The words of this number, for an AI of the member who wrote them.
     pub fn find(&self, member: i64, number: &str, now: i64) -> Option<Value> {
-        self.with(member, now, |desk| desk.words.iter().find(|words| words.number == number).map(|words| json!({
-            "text": words.text, "writtenBy": words.by, "writtenByPerson": true, "writtenAtMillis": words.at * 1000, "writtenFor": {"title": words.title, "link": words.link},
-        })))
+        self.with(member, now, |desk| desk.words.iter().find(|words| words.number == number).map(|words| {
+            let mut found = json!({"text": words.text, "writtenBy": words.by, "writtenByPerson": true, "writtenAtMillis": words.at * 1000, "writtenFor": {"title": words.title, "link": words.link}});
+            if words.answer.is_some() {
+                found["text"] = json!(words.answered.iter().map(|(_, answer)| answer.as_str()).collect::<Vec<_>>().join("\n"));
+                found["answerTo"] = words.answered.iter().map(|(question, answer)| json!({"question": question, "answer": answer})).collect();
+                found["whoseWords"] = json!("The chat wrote the questions and the options to pick from, not the person. The answers are what the person picked or wrote. Take a question for nothing more than what was asked.");
+            }
+            found
+        }))
     }
 
     /// Drops what nobody reads any more.
@@ -984,7 +1026,7 @@ mod tests {
         assert_eq!(desk.find(2, &number, 14), None);
         // Asked again after the server owner paused it: what became of it counts.
         desk.pause(1, 14);
-        assert_eq!((desk.said(1, "a", "one", "Go on", 14), desk.said(1, "a", "new", "Go on", 14)), (Some(json!({"number": number, "stage": "sent", "why": null})), None));
+        assert_eq!((desk.said(1, "a", "one", "Go on", None, 14), desk.said(1, "a", "new", "Go on", None, 14)), (Some(json!({"number": number, "stage": "sent", "why": null})), None));
         // The server was restarted: the same message has the same number, and nobody else's has it.
         let anew = ComputerChats::default();
         for member in [1, 2] {
@@ -1055,7 +1097,7 @@ mod tests {
         let desk = ComputerChats::default();
         // T3 Code can number a question by its own words.
         let form = |id: &str| json!({"key": "a", "id": id, "questions": [{"id": "Which ones?", "text": "Which ones?", "options": [{"label": "Beans", "about": ""}], "several": true, "least": 1, "must": true}]});
-        let tell = |may: &[&str], forms: Vec<Value>| desk.write(1, Some(serde_json::from_value(json!({"may": may, "forms": forms})).unwrap()), 10);
+        let tell = |may: &[&str], forms: Vec<Value>| desk.write(1, Some(serde_json::from_value(json!({"may": may, "answers": true, "forms": forms})).unwrap()), 10);
         let asks = |question: Value| { desk.bring(1, serde_json::from_value(json!({"shown": true, "names": null, "pages": [{"key": "a", "messages": [], "earlier": false, "question": question, "trouble": null}]})).unwrap(), 10).unwrap().0.open[0].form.clone() };
         let answer = |own: &str, form: &str, key: &str, text: &str| desk.say(1, "ann", "a", own, "Which ones? Beans", Some(serde_json::from_value(json!({"form": form, "answers": {key: [text]}})).unwrap()), 10);
         desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
@@ -1076,10 +1118,54 @@ mod tests {
         let number = answer("4", "q", "Which ones?", "Beans").unwrap();
         let (orders, ..) = tell(&["a"], vec![]);
         assert_eq!((orders.len(), &orders[0].number, orders[0].answer.as_ref().unwrap().answers["Which ones?"].as_slice()), (1, &number, ["Beans".to_string()].as_slice()));
-        assert_eq!(desk.find(1, &number, 10).unwrap()["text"], "Which ones? Beans");
+        let found = desk.find(1, &number, 10).unwrap();
+        assert_eq!((&found["text"], &found["answerTo"]), (&json!("Beans"), &json!([{"question": "Which ones?", "answer": "Beans"}])), "the page's own account of it counts for nothing");
+        let given = |text: &str| -> Answer { serde_json::from_value(json!({"form": "q", "answers": {"Which ones?": [text]}})).unwrap() };
+        assert!(desk.said(1, "a", "4", "x", Some(&given("Beans")), 10).is_some() && desk.said(1, "a", "4", "Which ones? Beans", Some(&given("Peas")), 10).is_none() && desk.said(1, "a", "4", "Which ones? Beans", None, 10).is_none());
+        for odd in [json!([]), json!(["Beans", ""]), json!(["Beans", "Peas", "Corn"])] { assert_eq!(desk.say(1, "ann", "a", "odd", "x", Some(serde_json::from_value(json!({"form": "q", "answers": {"Which ones?": odd}})).unwrap()), 10), Err("gone")); }
+        // An older program would send the answer as a message. It gets none, and no more questions are answered through it.
+        let (older, news, _) = desk.write(1, may(&["a"]), 10);
+        assert!(older.is_empty() && news && desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"]["form"].is_null());
+        assert_eq!(tell(&["a"], vec![form("q")]).0.len(), 1, "the one that can gets it");
         // Another question, or none: the old one cannot be answered any more.
         assert_eq!(asks(Value::Null), None);
         assert_eq!(answer("5", "q", "Which ones?", "Beans"), Err("gone"));
+    }
+
+    #[test]
+    fn another_computer_gets_nothing_of_the_one_before() {
+        let desk = ComputerChats::default();
+        let ready = || { desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap(); desk.look(1, &Has::default(), Some(&open("a")), 10); desk.write(1, may(&["a"]), 10).0 };
+        desk.from(1, "old", 10);
+        ready();
+        desk.say(1, "ann", "a", "one", "Go on", None, 10).unwrap();
+        desk.from(1, "old", 10);
+        assert_eq!(ready().len(), 1);
+        desk.say(1, "ann", "a", "two", "Dig", None, 10).unwrap();
+        desk.from(1, "new", 10);
+        assert_eq!(desk.look(1, &Has::default(), None, 10)["list"]["chats"], json!([]));
+        assert!(ready().is_empty());
+        let words = desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"]["words"].clone();
+        assert_eq!([&words[0]["stage"], &words[1]["stage"], &words[1]["why"]], [&json!("unsure"), &json!("refused"), &json!("away")]);
+    }
+
+    #[test]
+    fn answers_keep_within_their_room_and_so_do_the_marks_of_own_messages() {
+        let desk = ComputerChats::default();
+        desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
+        desk.look(1, &Has::default(), Some(&open("a")), 10);
+        desk.bring(1, serde_json::from_value(json!({"shown": true, "names": null, "pages": [{"key": "a", "messages": [], "earlier": false, "question": "What?", "trouble": null}]})).unwrap(), 10).unwrap();
+        desk.write(1, Some(serde_json::from_value(json!({"may": ["a"], "answers": true, "forms": [{"key": "a", "id": "q", "questions": [{"id": "w", "text": "What?", "options": [], "several": false, "least": 1, "must": true}]}]})).unwrap()), 10);
+        let said: Vec<_> = (0..10).map(|n| desk.say(1, "ann", "a", &n.to_string(), "x", Some(serde_json::from_value(json!({"form": "q", "answers": {"w": ["\u{e01}".repeat(18_000)]}})).unwrap()), 10)).collect();
+        assert!(said[0].is_ok());
+        assert_eq!(said[9], Err("too_many"));
+        assert!(desk.desks.lock().unwrap()[&1].words.iter().map(Words::size).sum::<usize>() <= MAX_WORDS_BYTES);
+        for part in 0..8 {
+            let all: Vec<i64> = (0..200).map(|n| part * 200 + n).collect();
+            desk.bring(1, page("a", all.iter().map(|at| (*at, "word")).collect(), Some(false)), 10).unwrap();
+            desk.write(1, Some(serde_json::from_value(json!({"may": ["a"], "mine": all.iter().map(|at| json!({"key": "a", "position": at, "number": "?"})).collect::<Vec<_>>()})).unwrap()), 10);
+        }
+        assert!(desk.desks.lock().unwrap()[&1].open["a"].mine.len() <= MAX_MESSAGES);
     }
 
     #[test]

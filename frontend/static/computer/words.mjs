@@ -26,7 +26,7 @@ export class Writer {
 		Object.assign(this, { reader, shown, t3, log, state, save, SignedOut });
 		this.jobs = new Map(); this.turns = new Map(); this.rests = new Map();
 		reader.own = ({ messageId, text }, key) => {
-			const all = this.state.written ?? [], known = all.find((words) => words.messageId === messageId);
+			const all = this.state.written ?? [], known = all.find((words) => words.messageId === messageId && words.key === key);
 			if (known) return known;
 			// It is in the chat before T3 Code's answer came back here: then its first line says which one it is.
 			const words = all.find((words) => !words.messageId && words.key === key && (text.startsWith(head(words.by, words.number)) || text.includes(stamp(words.by, words.number))));
@@ -52,7 +52,7 @@ export class Writer {
 		// It names them one call later.
 		for (const { key, id } of forms) this.formsGiven.set(key, id);
 		const said = {
-			may, ...(forms.length ? { forms } : {}),
+			may, answers: true, ...(forms.length ? { forms } : {}),
 			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [],
 		};
 		// Last, in the room the others leave.
@@ -115,11 +115,14 @@ export class Writer {
 		if (!row || !this.may(row.thread)) return no('not_allowed');
 		const { threadId, env } = row.thread, place = { threadId, ...(env ? { environmentId: env } : {}) };
 		try {
+			// Before the next line, which has to be the last thing asked: reading a question takes time too.
+			const asked = job.answer ? await this.questions(job, place, left) : null;
+			if (typeof asked === 'string') return no(asked);
 			// It may have moved to another project since the list.
 			const { thread } = await within(this.t3.tool('t3_thread_read', { ...place, limit: 1 }), left());
 			if (!this.may({ ...row.thread, projectId: thread.projectId ?? row.thread.projectId })) return no('not_allowed');
 			if (Date.now() > job.until) return no('late'); // It slept just now.
-			if (job.answer) return await this.answer(job, place, left, no, () => this.may({ ...row.thread, projectId: thread.projectId ?? row.thread.projectId }));
+			if (asked) return await this.answer(job, place, left, asked);
 			job.tried = true; job.far = !!env;
 			this.note(job);
 			// The same number again is the same message to T3 Code.
@@ -135,21 +138,23 @@ export class Writer {
 			return no(reason(error.message));
 		}
 	}
-	/** The answers to a question of the chat. T3 Code takes them once: a question that was answered is gone. */
-	async answer(job, place, left, no, may) {
+	/** What the chat asks now, or in one word why this is no answer to it. */
+	async questions(job, place, left) {
 		const { form: requestId, answers } = job.answer, ask = (more) => within(this.t3.tool('t3_pending_request', { ...place, ...more }), left());
-		if (!(await ask({ action: 'list' })).requestIds.includes(requestId)) return no('gone');
+		if (!(await ask({ action: 'list' })).requestIds.includes(requestId)) return 'gone';
 		const { questions } = await ask({ action: 'read', requestId });
-		if (questions.some(exact)) return no('only_t3');
+		if (questions.some(exact)) return 'only_t3';
 		const of = ({ id }) => answers[id] ?? [];
-		if (questions.some((question) => !of(question).length && question.required !== false)) return no('gone'); // Not the questions that were shown.
-		if (questions.some((question) => !question.options?.length && of(question).some((text) => bare(text.trim())))) return no('bare');
-		// Taken back while T3 Code was asked.
-		if (!may()) return no('not_allowed');
-		if (Date.now() > job.until) return no('late');
+		if (questions.some((question) => !of(question).length && question.required !== false)) return 'gone'; // Not the questions that were shown.
+		if (questions.some((question) => !question.options?.length && of(question).some((text) => bare(text.trim())))) return 'bare';
+		return questions;
+	}
+	/** The answers to it. T3 Code takes them once: a question that was answered is gone. */
+	async answer(job, place, left, questions) {
+		const { form: requestId, answers } = job.answer, of = ({ id }) => answers[id] ?? [];
 		job.tried = true; job.far = !!place.environmentId;
 		this.note(job);
-		await ask({ action: 'respond', requestId, answers: Object.fromEntries(questions.filter((question) => of(question).length).map((question) => [question.id, `${of(question).join(', ')} ${stamp(job.by, job.number)}`])) });
+		await within(this.t3.tool('t3_pending_request', { ...place, action: 'respond', requestId, answers: Object.fromEntries(questions.filter((question) => of(question).length).map((question) => [question.id, `${of(question).join(', ')} ${stamp(job.by, job.number)}`])) }), left());
 		this.note(job, `async-answer:${requestId}`); // So T3 Code calls the message it makes of them.
 		this.end(job, 'sent');
 		return true;

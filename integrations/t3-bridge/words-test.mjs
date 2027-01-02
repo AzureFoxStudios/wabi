@@ -34,7 +34,7 @@ function setup({ into = 'all', show = 'all', send } = {}) {
 
 test('words go out once, marked and with their number, and Wabi hears of it', async () => {
 	const { reader, writer, sent } = setup();
-	assert.deepEqual(writer.bring(), { may: ['here|a', 'here|b'], outcomes: [], mine: [] });
+	assert.deepEqual(writer.bring(), { may: ['here|a', 'here|b'], answers: true, outcomes: [], mine: [] });
 	writer.took([order('n1', '/compact')]); assert(writer.busy && !writer.due);
 	await writer.send(); await writer.send();
 	assert.deepEqual(sent.map(({ threadId, message, clientRequestId, mode }) => [threadId, message, clientRequestId, mode]), [['a', `${head('ann', 'n1')}/compact`, 'wabi-n1', 'auto']]);
@@ -145,9 +145,9 @@ test('words that are in the chat before the answer of T3 Code came are the perso
 
 test('a question is answered once, with a mark on every answer', async () => {
 	const one = { id: 'Which ones?', question: 'Which ones?', options: [{ label: 'Beans', description: 'Beans' }, { label: 'Peas', description: 'Green ones' }], multiSelect: true }, free = { id: 'f', question: 'When?', options: [], required: false };
-	let questions = [one, free], ids = ['q'], fails = null, onList = () => {}; const given = [], items = [], choice = { show: 'all', into: 'all', told: true };
+	let questions = [one, free], ids = ['q'], fails = null, onList = () => {}, project = 'p'; const given = [], items = [], choice = { show: 'all', into: 'all', told: true };
 	const t3 = { async tool(name, args) {
-		if (name === 't3_thread_read') return { thread: { projectId: 'p', pendingRequestCount: ids.length }, items, hasMore: false };
+		if (name === 't3_thread_read') return { thread: { projectId: project, pendingRequestCount: ids.length }, items, hasMore: false };
 		assert.equal(name, 't3_pending_request');
 		if (args.action === 'list') { onList(); return { requestIds: ids }; }
 		if (args.action === 'read') return { questions };
@@ -172,6 +172,8 @@ test('a question is answered once, with a mark on every answer', async () => {
 	await look(); forms('q'); assert.equal(forms(null), undefined, 'no room for the mark');
 	for (const doubled of [[one, { ...one, question: 'And now?' }], [{ ...one, options: [...one.options, { label: 'Beans', description: 'Other ones' }] }]]) { questions = doubled; await look(); forms('q'); assert.equal(forms(null), undefined, 'nobody could say which one is meant'); }
 	questions = [one, free]; onList = () => { choice.into = null; }; assert.deepEqual(await answer('n4c', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'taken back just now'); onList = () => {}; choice.into = 'all';
+	onList = () => { project = 'secret'; }; choice.into = choice.show = [{ id: 'p' }]; assert.deepEqual(await answer('n4d', { 'Which ones?': ['Beans'] }), ['refused', 'not_allowed'], 'the chat moved just now');
+	project = 'p'; assert.equal(await look(), null, 'and its question stays there'); assert.equal(reader.forms.size, 0); onList = () => {}; project = 'p'; choice.into = choice.show = 'all';
 	questions = [one, free]; assert.equal(given.length, 0);
 	assert.deepEqual(await answer('n5', { 'Which ones?': ['Beans', 'Peas'] }), ['sent', null]);
 	assert.deepEqual([given.length, Object.keys(given[0])], [1, ['Which ones?']]);
@@ -186,6 +188,6 @@ test('a question is answered once, with a mark on every answer', async () => {
 	// No word came back, and then the question is gone: nobody knows whose answer that was.
 	ids = ['r']; fails = new Error('No answer in time'); assert.deepEqual(await answer('n6', { 'Which ones?': ['Peas'] }, 'r'), [undefined, undefined]);
 	ids = []; writer.rests.clear(); writer.took([{ ...order('n6'), answer: { form: 'r', answers: {} } }]); await writer.send();
-	assert.equal(writer.bring().outcomes[0].stage, 'unsure');
+	assert.equal(writer.bring().outcomes[0].stage, 'unsure'); assert.equal(writer.bring().answers, true);
 	await look(); assert.equal(reader.forms.size, 0);
 });

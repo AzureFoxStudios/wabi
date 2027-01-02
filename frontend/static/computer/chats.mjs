@@ -102,7 +102,7 @@ export class Shown {
 export class Reader {
 	constructor({ shown, t3, log, SignedOut }) {
 		Object.assign(this, { shown, t3, log, SignedOut, show: null });
-		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
+		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.bit = 1; this.carried = 0; this.skip = false; this.unsure();
 		// Of the open chats: the answer that is being written, what Wabi has of it, and what it gets with this call.
 		this.now = new Map(); this.gave = new Map(); this.giving = new Map(); this.acts = new Map(); this.forms = new Map(); this.grows = false; this.grew = 0; this.grewAt = 0;
 	}
@@ -113,7 +113,15 @@ export class Reader {
 	/** Nothing half-written is kept, here or for the next call. */
 	halt() { this.now.clear(); this.gave.clear(); this.giving.clear(); this.acts.clear(); this.forms.clear(); }
 	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
-	lost() { this.unsure(); if (this.carried + this.grew > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
+	lost() {
+		this.unsure();
+		if (this.carried + this.grew <= LEAST) return;
+		const less = (part) => Math.max(LEAST / ROOM, part / 4);
+		this.skip = true;
+		// A growing answer has a size of its own: a finished one is not cut short because of it.
+		if (this.carried > LEAST) this.part = less(this.part);
+		if (this.grew) this.bit = less(this.bit);
+	}
 	/** Words came a moment ago in a chat that somebody reads. */
 	get grown() { return this.active && this.now.size > 0 && Date.now() - this.grewAt < 10_000; }
 	get active() { return Date.now() >= this.restUntil && (!!this.wanted?.looking || !!this.wanted?.open.length); }
@@ -256,6 +264,12 @@ export class Reader {
 		}
 		const asked = thread.pendingRequestCount ? await this.asks(place) : null, question = asked?.text ?? null;
 		if (read.over) return null;
+		if (asked && question !== open.question) {
+			// It can have moved to another project while its question was read.
+			const { thread } = await this.t3.tool('t3_thread_read', { ...place, limit: 1, maxCharsPerItem: 1 });
+			if (read.over) return null;
+			if (thread.projectId !== undefined && thread.projectId !== projectId) { this.now.delete(open.key); this.forms.delete(open.key); return null; }
+		}
 		if (asked?.form) this.forms.set(open.key, asked.form); else this.forms.delete(open.key);
 		if (question) room -= bytes(question);
 		if (room < 0 && !alone) return LATER;
@@ -304,7 +318,7 @@ export class Reader {
 		this.giving = new Map(); this.grew = 0;
 		if (!this.grows) return {};
 		if (this.quiet) { this.giving = new Map(this.gave); return { quiet: true }; } // Says nothing about it: what Wabi shows stays.
-		let room = Math.min(most, ROOM * this.part - this.carried);
+		let room = Math.min(most, ROOM * Math.min(this.part, this.bit) - this.carried);
 		const growing = (this.wanted?.open ?? []).flatMap(({ key }) => {
 			const now = this.now.get(key), had = this.gave.get(key);
 			if (!now || !this.rows.has(key)) return [];
@@ -337,6 +351,7 @@ export class Reader {
 		for (const key of this.now.keys()) if (!answer?.open?.some((open) => open.key === key)) this.now.delete(key);
 		// The line took a big one: more again next time.
 		if (this.carried + this.grew > this.room / 2) this.part = Math.min(1, this.part * 2);
+		if (this.carried + this.grew > ROOM * this.bit / 2) this.bit = Math.min(1, this.bit * 2);
 		if (answer?.error) { if (this.refusal !== answer.error) this.log('Wabi does not take the chats:', answer.error); this.refusal = answer.error; this.refused(); this.restUntil = Date.now() + 60_000; return; }
 		this.refusal = null;
 		if (answer && this.telling) {

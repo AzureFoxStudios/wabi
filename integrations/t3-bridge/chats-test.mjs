@@ -257,8 +257,8 @@ test('whole messages do not wait for what the chat does next', async () => {
 });
 
 test('a long answer gets over a line that breaks off with much', async () => {
-	const long = 'ก'.repeat(19_000), wanted = wants({ list: 'L', open: [open({ after: 3 })] });
-	const it = reader(one(() => [row('a')], { t3_thread_read: () => ({ thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: long }], hasMore: false }) }));
+	let status = 'running'; const long = 'ก'.repeat(19_000), wanted = wants({ list: 'L', open: [open({ after: 3 })] });
+	const it = reader(one(() => [row('a')], { t3_thread_read: () => ({ thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', status, runId: 'r', text: long }], hasMore: false }) }));
 	it.took(wanted, []);
 	let has = '';
 	for (let n = 0; n < 60 && has !== long; n++) {
@@ -268,4 +268,7 @@ test('a long answer gets over a line that breaks off with much', async () => {
 		it.took(wanted, []);
 	}
 	assert(has === long);
+	// The finished one is not cut short because of that.
+	it.lost(); it.took(wanted, []); await it.bring(); status = 'completed';
+	const [whole] = (await it.bring()).pages[0].messages; assert(whole.text === long && !whole.cut);
 });
