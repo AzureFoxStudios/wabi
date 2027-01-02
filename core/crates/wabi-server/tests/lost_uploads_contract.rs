@@ -93,13 +93,13 @@ async fn a_file_that_somebody_wrote_to_is_read_before_it_gets_its_mark() {
 async fn storage_says_what_is_missing_and_where_it_belongs() {
     let (s, [gone, changed, arriving, _, _, _]) = with_files().await;
     let storage = async |who| {
-        let (status, answer) = s.get("/api/server-center/storage", who).await;
+        let (status, answer) = s.get("/server-center/storage", who).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         answer
     };
     let row = |answer: &Value, name: &str| answer["files"].as_array().unwrap().iter().find(|row| row["filename"] == name).cloned();
     let overview = async || {
-        let (status, answer) = s.get("/api/admin/stats", s.owner).await;
+        let (status, answer) = s.get("/admin/stats", s.owner).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         answer["extra"]["health"]["lostUploads"].clone()
     };
@@ -164,10 +164,10 @@ async fn a_lost_file_is_on_the_list_once_and_can_still_be_closed() {
     let registry = &s.state.upload_registry;
     assert_eq!((registry.why_lost(&gone.0).await, registry.how_many_lost().await), (Some(Lost::Missing), 1));
     // It is in a private chat that the owner is not in, so they are asked first.
-    let (status, asked) = s.call("POST", "/api/admin/uploads/revoke", s.owner, json!({"filename": gone.0})).await;
+    let (status, asked) = s.call("POST", "/admin/uploads/revoke", s.owner, json!({"filename": gone.0})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{asked}");
     let sure = json!({"filename": gone.0, "confirmConversationId": asked["conversationId"]});
-    let (status, answer) = s.call("POST", "/api/admin/uploads/revoke", s.owner, sure).await;
+    let (status, answer) = s.call("POST", "/admin/uploads/revoke", s.owner, sure).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!((open(&s, &gone.0).await.0, registry.how_many_lost().await), (StatusCode::GONE, 0));
 }
