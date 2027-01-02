@@ -73,37 +73,38 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 	/** What the server says about messages that come twice. Nothing before it was asked, '' when it does not say. */
 	let knows: string | undefined;
 	const queue: Line[] = [];
-	/** Left for the server at least once: it may be in the room already. */
-	const tried = new Set<Line>();
+	/** The one that left for the server and is not answered yet: it may be in the room already. */
+	let left: Line | undefined;
+	/** Read in the room meanwhile, with the same words. */
+	let twin: Line | undefined;
 	let sending: Promise<void> | null = null, looking: Promise<void> | null = null;
 
 	const show = () => {
 		// What is on its way stands at the end, as it does in the app.
 		here.sort((a, b) => Number(!a.id) - Number(!b.id) || a.at - b.at);
-		lines.set([...here]);
+		// The same words twice while one of them is on its way: most likely one message, so one is shown. But words
+		// prove nothing (they can come from another tab), so what became of it is only ever told by its own answer.
+		lines.set(here.filter((line) => line !== twin));
 	};
-	/** `ours`: it is one that was sent from here, if its words say so. */
-	function take(message: Written, ours: boolean): void {
+	function take(message: Written): void {
 		last = message.id;
 		if (here.some(({ id }) => id === message.id)) return;
 		const mine = String(message.user_id) === me.id;
-		// The answer got lost and the message did not: it is this one.
-		const sent = ours && [...tried].find((line) => !line.id && line.text === message.content);
-		if (sent) return void arrived(sent, message.id, message.created_at);
 		const hidden = message.is_spoiler || (!mine && HIDDEN.test(message.content));
 		const file = Boolean(message.files?.length || message.gif_url || message.emoji_url);
-		here.push({
+		const line: Line = {
 			key: message.id, id: message.id, name: message.username, mine, at: message.created_at,
 			text: message.encrypted || hidden ? '' : message.content,
 			instead: message.encrypted ? 'encrypted' : hidden ? 'spoiler' : file ? 'file' : undefined
-		});
+		};
+		if (mine && left?.text === message.content) twin ??= line;
+		here.push(line);
 	}
 	function arrived(line: Line, id: string, at: number): void {
-		if (line.id) return;
-		// Read before its own answer was here.
-		if (here.some((one) => one.id === id)) here = here.filter((one) => one !== line);
+		// It may have been read in the room before its own answer was here.
+		here = here.filter((one) => one.id !== id);
 		Object.assign(line, { id, at, waiting: undefined });
-		tried.delete(line);
+		left = twin = undefined;
 		void outbox.there(line.key, id, at);
 	}
 
@@ -114,12 +115,7 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 		if (!answer.ok) throw Object.assign(new Error(`messages: ${answer.status}`), { status: answer.status });
 		const { messages, knows_repeats } = await answer.json() as { messages: Written[]; knows_repeats?: string };
 		knows = knows_repeats || '';
-		// Somebody may send the same words twice, and only one of them is here: nothing says which. Then none
-		// counts as arrived. Each finds out by its own answer, and one that waits for the app stays in the outbox.
-		const isNew = messages.filter(({ id, user_id }) => String(user_id) === me.id && !here.some((line) => line.id === id));
-		const waiting = [...tried].filter((line) => !line.id);
-		const ours = new Set(isNew.filter(({ content }) => isNew.filter((one) => one.content === content).length === waiting.filter((line) => line.text === content).length));
-		for (const message of [...messages].sort((a, b) => a.created_at - b.created_at)) take(message, ours.has(message));
+		for (const message of [...messages].sort((a, b) => a.created_at - b.created_at)) take(message);
 		show();
 		read.set(true);
 	}
@@ -133,16 +129,13 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 		}
 		for (let tries = 0, broken = 0; !stopped; tries++) {
 			if (tries) {
-				if (line.id) return; // read in the room before its own answer came or was given up
 				// The app finds out what became of it, and says so.
-				if (!knows || broken >= BROKEN) { line.waiting = 'unsure'; return show(); }
+				if (!knows || broken >= BROKEN) { left = twin = undefined; line.waiting = 'unsure'; return show(); }
 				line.waiting = 'again';
 				show();
 				await wait(Math.min(1000 * 2 ** tries, 15_000));
-				await looking?.catch(() => {});
-				if (line.id) return;
 			} else await outbox.note(line.key, line.text, knows || undefined);
-			tried.add(line);
+			left = line;
 			let status: number, body: { id?: string; created_at?: number; error?: string } | null;
 			try {
 				const answer = await ask('messages', 'POST', { channel_id: room, content: line.text, client_message_id: line.key });
@@ -150,12 +143,11 @@ export function talkIn(room: string, me: { id: string; name: string }, ask: Ask,
 				const said = await answer.text(); // it may break off here
 				try { body = JSON.parse(said); } catch { body = null; }
 			} catch { broken = 0; continue; }
-			if (line.id) return;
 			if (status >= 200 && status < 300 && body?.id) { arrived(line, body.id, body.created_at ?? line.at); return show(); }
 			// Something in between answered, or the server was too busy: it may have arrived all the same.
 			broken = status >= 500 ? broken + 1 : 0;
 			if (!isNo(status)) continue;
-			tried.delete(line);
+			left = twin = undefined;
 			here = here.filter((other) => other !== line);
 			await outbox.back(line.key);
 			refused.update((before) => ({ text: before ? `${before.text}\n${line.text}` : line.text, reason: body?.error ?? String(status) }));

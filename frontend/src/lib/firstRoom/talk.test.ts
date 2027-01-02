@@ -87,23 +87,25 @@ test('an answer that gets lost: once in the room, once on the screen', async () 
 	expect(words()).toEqual(['hello']);
 });
 
-test('one that was seen in the room before its answer was given up stays as it is', async () => {
-	let giveUp = () => {};
-	server.on(() => undefined);
+test('one that is read in the room before its own answer comes is never shown twice', async () => {
+	let posts = 0, giveUp = () => {};
 	const slow = talkIn('general', { id: '7', name: 'Mia' }, async (path, method, body) => {
 		const answer = await server.ask(path, method, body);
-		if (method === 'POST') await new Promise<void>((_, reject) => { giveUp = () => reject(new TypeError('too late')); });
+		if (method === 'POST' && ++posts === 1) await new Promise<void>((_, reject) => { giveUp = () => reject(new TypeError('too late')); });
 		return answer;
 	}, outbox, { wait: async () => {}, name: () => 'one' });
 	slow.send('hello');
 	await new Promise((resolve) => setTimeout(resolve));
+	const seen: number[] = [];
+	slow.lines.subscribe((lines) => seen.push(lines.length));
 	await slow.look();
-	const seen: unknown[] = [];
-	slow.lines.subscribe((lines) => seen.push(lines.map(({ waiting }) => waiting)));
 	giveUp();
 	await slow.settled();
-	expect(seen.flat()).toEqual([undefined]);
+	await slow.look();
+	expect(new Set(seen)).toEqual(new Set([1]));
+	expect(get(slow.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', undefined]]);
 	expect(there()).toEqual(['hello']);
+	expect(posts).toBe(2);
 	slow.stop();
 });
 
@@ -175,10 +177,10 @@ test('to a server that does not say that it knows repeats, a message goes once, 
 		expect(posts).toBe(1);
 		expect(get(one.lines).map(({ waiting }) => waiting)).toEqual(['unsure']);
 		expect([...kept.values()]).toEqual([['hello', undefined]]); // without the word the app does not send it again either
-		// It may stand in the room all the same. Then it is this one, and nothing of it waits any more.
+		// The same words in the room may come from another tab. So both are shown, and it stays with the app.
 		await one.look();
-		expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', arrives ? undefined : 'unsure']]);
-		expect(kept.size).toBe(arrives ? 0 : 1);
+		expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([...(arrives ? [['hello', undefined]] : []), ['hello', 'unsure']] as never);
+		expect(kept.size).toBe(1);
 		one.stop();
 	}
 });
@@ -210,6 +212,26 @@ test('the same words twice, and only the second arrived: the first is not taken 
 		expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', undefined], ['hello', 'unsure']]);
 		one.stop();
 	}
+});
+
+test('the same words from another tab are not taken for what was lost here: it goes again until its own answer comes', async () => {
+	let posts = 0, goOn = () => {};
+	server.on((_, method) => method === 'POST' && ++posts === 1 ? 'lost' : undefined);
+	const one = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: () => new Promise<void>((go) => { goOn = go; }), name: () => `tab ${++count}` });
+	one.send('hello');
+	await new Promise((resolve) => setTimeout(resolve));
+	server.write('7', 'hello');
+	await one.look();
+	expect(kept.size).toBe(1);
+	expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', 'again']]);
+	goOn();
+	await one.settled();
+	expect(posts).toBe(2);
+	expect(there()).toEqual(['hello', 'hello']);
+	await one.look();
+	expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', undefined], ['hello', undefined]]);
+	expect(kept.size).toBe(0);
+	one.stop();
 });
 
 test('it is written down before it leaves, and nothing leaves before the server has said what it knows', async () => {
