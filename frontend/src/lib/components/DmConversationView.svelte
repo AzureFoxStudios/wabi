@@ -59,7 +59,7 @@
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
   import { createHistoryReader } from '$lib/historyView';
-  import { isNearMessageBottom } from '$lib/messageViewport';
+  import { showNewest, stillFollows } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
   import { holdOwnBox } from '$lib/composerHandoff';
   import PinnedMessagesModal from './PinnedMessagesModal.svelte';
@@ -415,7 +415,7 @@
 
   function handleScroll(): void {
     if (!chatContainer) return;
-    followLatest = isNearMessageBottom(chatContainer) && !$channelHasNewerHistory[historyKey];
+    followLatest = stillFollows(chatContainer, followLatest) && !$channelHasNewerHistory[historyKey];
     historyReader.scrolled(chatContainer);
   }
 
@@ -433,7 +433,7 @@
     // What this person sends is shown to them, also from further up. What was refused earlier only stays last.
     if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && !lastMessageKey.endsWith(`:${newest?.id}`) && newest?.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
     // Also when nothing was added: an encrypted message gets its height when it is opened.
-    if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight; });
+    if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && chatContainer) showNewest(chatContainer); });
     lastMessages = messages;
     if (nextKey !== lastMessageKey) {
       lastMessageKey = nextKey;
