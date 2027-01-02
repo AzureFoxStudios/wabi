@@ -367,7 +367,7 @@ try {
       assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);
       Object.assign(host,{running:true,ready:true,setupRequired:false,error:null});
     };
-    await settings();await button('Open it to the Wi-Fi').click();await title('Open it to your Wi-Fi?');
+    await settings();await button('Open it to the Wi-Fi').click();await title('Let your friends in?');
     slowStart=()=>{};await button('Let friends in').click();await stopIt();assert.equal(host.sharing,'local');
     await settings();await button('Backup').first().click();slowStart=()=>{};await button('Continue').click();
     let stops=calls('host_stop');const line=page.locator('.community-busy');let copied;stopWaitsFor=new Promise(done=>{copied=done;});const stopArrived=new Promise(done=>{stopArrives=done;});

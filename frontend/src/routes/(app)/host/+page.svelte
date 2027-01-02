@@ -550,7 +550,6 @@
 			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', makeCode)}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
 		{/if}
 		<GetOnWithIt does={$_('host_page.code_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', goIn)} />
-		{@render slowly()}
 
 	{:else if step === 'here'}
 		<header><h1 tabindex="-1">{$_('host_page.here_title', { values: { names, count: here.length } })}</h1>{@render switchesOn()}</header>
