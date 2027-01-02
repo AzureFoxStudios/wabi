@@ -202,8 +202,15 @@ try {
 		const id = made.id ?? made.message?.id ?? made.messageId;
 		assert.ok(id, `the quoted message has an id: ${JSON.stringify(made)}`);
 		const row = messages.locator('.message', { hasText: 'the quoted words before the edit' }).last();
-		await row.hover();
-		await row.getByRole('button', { name: 'Reply', exact: true }).first().click();
+		await row.waitFor();
+		// The message is still sliding in when it arrives, and a press can land beside the button: press until the quote stands over the box.
+		const quoted = page.locator('.reply-bar .reply-preview', { hasText: 'the quoted words before the edit' });
+		for (let tries = 0; !await quoted.isVisible(); tries++) {
+			assert.ok(tries < 10, 'Reply puts the quote over the message box');
+			await row.hover({ timeout: 3_000 }).catch(() => {});
+			await row.getByRole('button', { name: 'Reply', exact: true }).first().click({ timeout: 3_000 }).catch(() => {});
+			await quoted.waitFor({ timeout: 2_000 }).catch(() => {});
+		}
 		await composer.fill('a reply to the quote');
 		await composer.press('Enter');
 		const reply = messages.locator('.message', { hasText: 'a reply to the quote' });
