@@ -47,6 +47,11 @@ describe('the list of invitations', () => {
 		expect(readInvitation({ ...row, for: 'Mia', madeAt: 1, opened: 2, lastOpenedAt: 3, joined: [{ userId: 7, at: 4, name: null }] })).toMatchObject({ places: 25, until: 1_800_000_000_000, whom: 'Mia', madeAt: 1000, opened: 2, lastOpenedAt: 3000, joined: [{ userId: 7, at: 4000, name: null }] });
 	});
 
+	test('an older server sends no state, and the list still says where each link stands', () => {
+		const older = { ...row, state: undefined, copy: undefined, expiresAt: Math.floor(Date.now() / 1000) + 3600, consumed: false, revoked: false };
+		expect([older, { ...older, consumed: true }, { ...older, expiresAt: 1 }, { ...older, consumed: true, revoked: true }].map((one) => readInvitation(one).state)).toEqual(['waiting', 'used', 'ran_out', 'taken_back']);
+	});
+
 	test('the living ones and the ended ones, the newest first', async () => {
 		const { invitations } = await listInvitations('https://wabi.example', async () => Response.json({ invites: [{ ...row, id: 'older' }, { ...row, id: 'new', madeAt: 9 }, { ...row, id: 'before', madeAt: 5 }, { ...row, id: 'out', state: 'ran_out' }, { ...row, id: 'back', state: 'taken_back', madeAt: 2 }] }));
 		const { living, ended } = sorted(invitations);

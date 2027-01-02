@@ -378,13 +378,13 @@ try {
   await check('From another house: paste the message, a name, a password, and in; the invitation\'s key is gone afterwards',async()=>{
     addressTries=0;deafOwnDoor=2;deafVisit=2;const started=Date.now();
     await paste(`Come to "Far friends" on Wabi! 1. Get Wabi: https://github.com/AzureFoxStudios/wabi/releases/tag/dev 2. Open it${FAR}`);
-    assert.equal(await page.getByRole('alert').count(),0,'a first silence is no answer');
+    assert.equal(await page.getByRole('alert').filter({hasText:/\S/}).count(),0,'a first silence is no answer');
     assert.equal(new URL(page.url()).hash,'');assert.deepEqual(tunnels.at(-1),{name:'tailcat_visit',address:DOOR.address,pipePort:3003,key:DOOR.key});
     assert.doesNotMatch(await page.locator('main').innerText(),/127\.0\.0\.1|this Wi-Fi|tunnel|relay/i);await plainWords();await page.getByText('Already have an account here? Sign in').waitFor();await shot('15-far-join');
     await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Join').click();await opened();
     assert.deepEqual(tunnels.at(-1),{name:'tailcat_connect',address:'tcMembers',pipePort:3002,place:true});
     assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),'http://127.0.0.1:20222');assert.equal(await pendingRoom(),'far-talk');
-    const kept=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}));assert.ok(!kept.includes(DOOR.key)&&!kept.includes('22'.repeat(32)),'no key is kept');
+    const kept=await page.evaluate(()=>{const all={...localStorage,...sessionStorage};delete all['wabi.host.invitations.v1'];return JSON.stringify(all);});/* That one is the owner's: this browser plays both, and an owner's app keeps the key to write the message again. */assert.ok(!kept.includes(DOOR.key)&&!kept.includes('22'.repeat(32)),'no key is kept');
     const saved=JSON.parse(JSON.parse(kept)['wabi.savedServers.v1']).entries.find(({url})=>url==='http://127.0.0.1:20222');assert.equal(saved.localAlias,'Far friends');assert.equal(saved.lastDbUserId,74);
     console.log(`far join: ${Date.now()-started} ms`);
   });

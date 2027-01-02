@@ -51,10 +51,19 @@ export interface InvitationList { invitations: Invitation[]; joiningClosed: bool
 
 const seconds = (value: unknown): number | null => (typeof value === 'number' && value > 0 ? value * 1000 : null);
 
+/** The desktop app can be newer than the server it talks to, and an older server only sends what this is made of. */
+function stateOf(raw: Record<string, unknown>): InvitationState {
+	const said = (['waiting', 'used', 'ran_out', 'taken_back'] as const).find((state) => state === raw.state);
+	if (said) return said;
+	if (raw.revoked === true) return 'taken_back';
+	if (raw.consumed === true) return 'used';
+	return Number(raw.expiresAt) * 1000 > Date.now() ? 'waiting' : 'ran_out';
+}
+
 export function readInvitation(raw: Record<string, unknown>): Invitation {
 	return {
 		id: String(raw.id),
-		state: (['waiting', 'used', 'ran_out', 'taken_back'] as const).find((state) => state === raw.state) ?? 'taken_back',
+		state: stateOf(raw),
 		until: raw.forever === true ? null : seconds(raw.expiresAt),
 		places: raw.noLimit === true ? null : Number(raw.uses),
 		used: Number(raw.used) || 0,
