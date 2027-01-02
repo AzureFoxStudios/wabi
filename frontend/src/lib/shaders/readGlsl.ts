@@ -4,7 +4,7 @@
  * what can be turned. All of them become one kind of program (GLSL ES 3.00), line for line.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
-import { lineCount, safeName, type Feed, type Given, type Knob, type Reading } from './plan';
+import { lineCount, roundStep, safeName, type Feed, type Given, type Knob, type Reading } from './plan';
 import { openRange } from './readGodot';
 
 /** Names that many shaders share. The player gives them what they mean. */
@@ -65,12 +65,12 @@ function inputOf(one: HeaderInput): { type: string; knob: Knob } | null {
 	switch (one.TYPE) {
 		case 'float': {
 			const min = numbers(one.MIN, 1, 0)[0], max = numbers(one.MAX, 1, Math.max(1, min + 1))[0], start = numbers(one.DEFAULT, 1, min);
-			return { type: 'float', knob: { kind: 'number', name, label, type: 'float', parts: 1, whole: false, min, max: max > min ? max : min + 1, step: Math.abs(max - min || 1) / 200, start } };
+			return { type: 'float', knob: { kind: 'number', name, label, type: 'float', parts: 1, whole: false, min, max: max > min ? max : min + 1, step: roundStep(max - min), start } };
 		}
 		case 'point2D': {
 			// Without a range it is a place in pixels.
 			const min = Math.min(...numbers(one.MIN, 2, 0)), max = Math.max(...numbers(one.MAX, 2, one.MIN === undefined ? 1000 : min + 1));
-			return { type: 'vec2', knob: { kind: 'number', name, label, type: 'vec2', parts: 2, whole: false, min, max, step: (max - min) / 200, start: numbers(one.DEFAULT, 2, min) } };
+			return { type: 'vec2', knob: { kind: 'number', name, label, type: 'vec2', parts: 2, whole: false, min, max, step: roundStep(max - min), start: numbers(one.DEFAULT, 2, min) } };
 		}
 		case 'bool': case 'event': return { type: 'bool', knob: { kind: 'switch', name, label, type: 'bool', start: numbers(one.DEFAULT, 1, 0) } };
 		case 'long': {

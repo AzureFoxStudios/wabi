@@ -48,8 +48,8 @@ export class ShaderPlayer {
 	private step = 0;
 	private paces: number[] = [];
 	private skip = 1;
-	/** Sizes that were too much once. */
-	private fell = new Set<number>();
+	/** Sizes that were too much, and how often. */
+	private fell = new Map<number, number>();
 	private fence: WebGLSync | null = null;
 	private sent = 0;
 	private clock = 0;
@@ -284,9 +284,10 @@ export class ShaderPlayer {
 		if (this.paces.length < 3) { this.wanted ||= WIDTHS[this.step] < this.most(); return; }
 		const middle = [...this.paces].sort((a, b) => a - b)[this.paces.length >> 1];
 		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.wanted = true; };
-		if (middle > HARD) { if (this.step > 0) { this.fell.add(this.step); step(-1); } else if (middle > TOO_MUCH) this.end({ why: 'heavy' }); return; }
+		if (middle > HARD) { if (this.step > 0) { this.fell.set(this.step, (this.fell.get(this.step) ?? 0) + 1); step(-1); } else if (middle > TOO_MUCH) this.end({ why: 'heavy' }); return; }
 		const bigger = WIDTHS[this.step + 1];
-		if (bigger && WIDTHS[this.step] < this.most() && middle * (bigger / WIDTHS[this.step]) ** 2 < EASY * 1.6 && middle < EASY && !this.fell.has(this.step + 1)) step(1);
+		// What a frame takes is mostly waiting when it is small, so the next size is tried and not worked out. It may be too much twice.
+		if (bigger && WIDTHS[this.step] < this.most() && middle < EASY && (this.fell.get(this.step + 1) ?? 0) < 2) step(1);
 	}
 
 	/** The last frame as a plain picture, for when the card is let go. */

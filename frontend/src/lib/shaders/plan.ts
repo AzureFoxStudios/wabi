@@ -74,3 +74,9 @@ export function troubleFrom(log: string | null, before: number): Trouble {
 	const line = Number(found[1]) - before, why = FOUND.find(([words]) => words.test(found[3]))?.[1] ?? 'unreadable';
 	return { why, line: line > 0 ? line : undefined, word: fileName(found[2]) || undefined };
 }
+
+/** A step that people can read: about a hundred of them, and each 1, 2 or 5 of something. */
+export function roundStep(range: number): number {
+	const rough = Math.abs(range || 1) / 100, ten = 10 ** Math.floor(Math.log10(rough)), part = rough / ten;
+	return Number(((part >= 5 ? 5 : part >= 2 ? 2 : 1) * ten).toPrecision(1));
+}

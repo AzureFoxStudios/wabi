@@ -4,7 +4,7 @@
  * every line stays the line that it was, so a mistake is told where it is in the file.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
-import { lineCount, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan } from './plan';
+import { lineCount, roundStep, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan } from './plan';
 
 /** What Godot knows by itself. Each becomes `wabi_…`. */
 const BUILT_IN = new Set(
@@ -128,7 +128,7 @@ const filled = (value: number[] | null, size: number): number[] => Array.from({ 
 /** A range for a number that names none: its start lies well inside it. */
 export function openRange(start: number[], whole: boolean): { min: number; max: number; step: number } {
 	const most = Math.max(...start.map(Math.abs), whole ? 5 : 0.5) * 2;
-	return { min: start.some((n) => n < 0) ? -most : 0, max: most, step: whole ? 1 : most / 200 };
+	return { min: start.some((n) => n < 0) ? -most : 0, max: most, step: whole ? 1 : roundStep(most) };
 }
 
 /** The choices of `hint_enum("Calm", "Wild:5")`, whose words are texts with quotes. */
@@ -161,7 +161,7 @@ function knobOf(one: Uniform, written: string): Knob | null {
 	}
 	const [min, max, step] = range ? pieces(range.given).map((piece) => valueOf(piece)?.[0]) : [];
 	if (min !== undefined && max !== undefined && max > min)
-		return { kind: 'number', name: one.name, type, parts: size as 1 | 2 | 3 | 4, whole, min, max, step: step && step > 0 ? step : whole ? 1 : (max - min) / 200, start };
+		return { kind: 'number', name: one.name, type, parts: size as 1 | 2 | 3 | 4, whole, min, max, step: step && step > 0 ? step : whole ? 1 : roundStep(max - min), start };
 	return { kind: 'number', name: one.name, type, parts: size as 1 | 2 | 3 | 4, whole, ...openRange(start, whole), start };
 }
 

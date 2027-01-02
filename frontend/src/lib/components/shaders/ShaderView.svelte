@@ -133,8 +133,8 @@
 		if (player === on) shape = on.shape;
 	}
 
-	function turn(knob: string, value: number[]) { values = { ...values, [knob]: value }; player?.set($state.snapshot(values)); }
-	function pick(place: string, which: string) { picked = { ...picked, [place]: which }; if (player && plan) void hang(player, place, which, plan); }
+	function turn(knob: string, value: number[]) { values = { ...values, [knob]: value }; if (player) player.set($state.snapshot(values)); else void start(); }
+	function pick(place: string, which: string) { picked = { ...picked, [place]: which }; if (player && plan) void hang(player, place, which, plan); else void start(); }
 	function back() {
 		values = {};
 		picked = {};
