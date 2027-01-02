@@ -397,9 +397,10 @@ done
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
 		// Every start notes which files it saw, and whoever opens the database first after a hard stop
-		// brings what lies in the journal beside it into the file. Neither changes what is stored.
+		// brings what lies in the journal beside it into the file. Neither changes what is stored. (A
+		// version with a log does not open the file, so after an ordinary stop it has to stay as it is.)
 		let rows;
-		const sameRows = () => rows ??= (async () => more && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length)();
+		const sameRows = () => rows ??= (async () => (more || oneFile) && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length)();
 		const theSame = {
 			'seen_files.json': async () => await rememberedFiles(left) === await rememberedFiles(home),
 			'wabidb/wabi.sqlite3': sameRows,
@@ -424,7 +425,7 @@ done
 		await stop(server);
 		if (accepted) allThere(`back ${title}`, home, accepted);
 		if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
-		await compareStored(`back ${title}`, newer, left, older, home);
+		await compareStored(`back ${title}`, newer, left, older, home, { rows: announcedRows.back });
 
 		// Forward again, as it was left. (Reading changes nothing, so the pictures can be compared.)
 		const again = await copyHome(home, `${home}-forward`);
@@ -434,7 +435,7 @@ done
 		compare(`forward again ${title}`, who, seen, then, announced.update);
 		asPutIn(`forward again ${title}`, who, then, { more });
 		await stop(forward);
-		await compareStored(`forward again ${title}`, newer, left, newer, again);
+		await compareStored(`forward again ${title}`, newer, left, newer, again, { rows: announcedRows.back });
 		if (accepted) allThere(`forward again ${title}`, again, accepted);
 		await throwAway(again);
 

@@ -16,6 +16,7 @@ const bySelf = [
 	rule('memory, processor and network counters', 'none needed', /^\/api\/admin\/(network-health|runtime-guardrails|stats)$/, /^body\.(<id>|processMemoryBytes|processCpuPercent|sampleSeconds|httpRequestsTotal|activeSockets|interfaces\.|uptimeSeconds|guardrails\.(cpu|memory|uptimeSeconds)|extra\.health\.)/),
 	rule('every run of the server has a name of its own', 'none needed', /^(live$|\/api\/messages\/)/, /^(init\.knowsRepeats|body\.knows_repeats)$/, { now: something, was: something }),
 	rule('a list without a fixed order; every entry is compared by itself', 'none needed', /^\/api\/(admin\/(uploads|stats)|server-center\/storage|bot\/(list|ais))/, /\(in this order\)$/),
+	rule('every copy lies in a folder of its own', 'none needed', /^\/api\/server-center\/storage$/, /^body\.folder$/, { now: something, was: something }),
 	rule('a computer with coding sessions counts as connected for a while after it was heard', 'none needed', /^\/api\/projects\/<room>\/workroom$/, /^body\.computers\.#\.connected$/, { was: value => value === true, now: value => value === false })
 ];
 /** What only NEW answers: there is nothing of it before, and after going back. */
@@ -25,12 +26,14 @@ const update = [...bySelf, rule('the version it says it is', 'docs/deployment/BU
 	...isNew('staff read who deleted channels', 'docs/architecture/overview.md, "Deleting a room"', /^\/api\/admin\/stats$/, /^body\.extra\.auditCoverage\.2$/),
 	// From the update before, for whoever skips that one.
 	...isNew('the storage page names files that are lost', 'docs/deployment/BACKUP_AND_RECOVERY.md', /^\/api\/server-center\/storage$/, /^body\.(files\.#\.(lost|unfinished)|folder|hiddenLostFiles)$/)];
-const back = update;
+const back = [...update, rule('an older version does not know the line about deleted channels, and shows less of it', 'docs/architecture/overview.md, "Deleting a room"', /^\/api\/admin\/stats$/, /^body\.recentAudit\.#\.(createdAt|deleted|details)$/, { now: value => value === undefined || value === null || value === 'Recorded an administration change' })];
 
 export const announced = { bySelf, update, back, restore: [...bySelf, rule('the restore signed the guests out, so nobody is online yet', 'docs/deployment/BACKUP_AND_RECOVERY.md, restore', /^\/api\/admin\/stats$/, /^body\.(overview\.onlineUsers|statusDistribution\.)/)] };
 
 /** Rows of the database that may differ, as `table gone|changed|added`, to the number. */
-export const announcedRows = { update: {}, used: {
+const back_ = { 'deleted_rooms gone': { count: 1, text: 'an older version keeps no list of deleted rooms' } };
+export const announcedRows = { update: {}, back: back_, used: {
+	...back_,
 	// What stillWorks() in rehearse.mjs writes.
 	'forum_votes added': { count: 1, text: 'somebody voted' }, 'forum_posts changed': { count: 1, text: 'somebody voted' },
 	'messages added': { count: 4, text: 'people wrote' }, 'forum_posts added': { count: 1, text: 'people wrote' }, 'wiki_pages added': { count: 1, text: 'people wrote' },

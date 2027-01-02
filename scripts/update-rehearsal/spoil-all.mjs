@@ -15,7 +15,7 @@ import { moveTo } from './fill.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { aboutTheMove, argument, copyHome, killAll, start, stop, throwAway, TrialFailed, twoPrograms, workFolder } from './server.mjs';
 import { rehearseOwner } from './owner.mjs';
-import { SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER, SPOILERS_TABLES } from './spoil.mjs';
+import { IN_ONE_OF_TWO, SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER, SPOILERS_TABLES, TO_THE_LOG } from './spoil.mjs';
 import { filesDifferences, inOneFile, rowsFromTheLog, rowsWrittenBy, storedDifferences } from './stored.mjs';
 import { look } from './view.mjs';
 import { load } from './world.mjs';
@@ -70,8 +70,8 @@ function failed(name, what, error, repaired) {
 }
 const tryOut = async (name, spoil, repaired, moved) => { try { const after = await picture(newer, name, spoil, moved); tell(name, { ...compare(after), what: after.what }, repaired); } catch (error) { failed(name, name, error, repaired); } };
 // One at a time: every copy keeps the address of the first. To be quicker, start this program several times, each with a network of its own (README.md).
-for (const [name, spoil] of chosen(SPOILERS)) await tryOut(name, spoil);
-for (const [name, spoil] of chosen(SPOILERS_TABLES)) { await tryOut(name, spoil, hasALog); await tryOut(name, spoil, false, true); }
+for (const [name, spoil] of chosen(SPOILERS)) if (hasALog || !TO_THE_LOG.includes(name)) await tryOut(name, spoil);
+for (const [name, spoil] of chosen(SPOILERS_TABLES)) { await tryOut(name, spoil, hasALog || IN_ONE_OF_TWO.includes(name)); await tryOut(name, spoil, false, true); }
 
 // What the new version stored: used, stopped, damaged, and started again.
 const later = chosen(SPOILERS_AFTER);
