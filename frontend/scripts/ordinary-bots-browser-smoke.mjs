@@ -137,16 +137,16 @@ try {
 	const line = form.locator('summary');
 	await line.filter({ hasText: 'Every channel a bot can work in' }).click();
 	const names = await offered();
-	for (const [name, there] of [['#porch', true], ['#kitchen', true], ['#diary', true], ['#office', false], ['#balcony', false]]) assert.equal(names.includes(name), there, `${name} in ${names}`);
+	for (const [name, there] of [['#porch', true], ['#kitchen', true], ['#diary', false], ['#office', false], ['#balcony', false]]) assert.equal(names.includes(name), there, `${name} in ${names}`);
 	assert.match(await line.innerText(), new RegExp(`\\(${names.length}\\)`));
-	await form.getByText('Not listed: channels for staff').waitFor();
+	await form.getByText('Not listed: human spaces').waitFor();
 	await line.click();
 	await form.getByRole('button', { name: 'Cancel' }).click();
-	// When nobody can tell which channels are for staff, none is chosen for the owner.
+	// When nobody can tell which channels are closed to bots, none is chosen for the owner.
 	await page.route('**/api/server-center/channel-gates', (route) => route.abort());
 	await add.click();
 	await table.getByRole('button', { name: 'Make a bot' }).click();
-	await form.getByText('Wabi could not read which channels are for staff').waitFor();
+	await form.getByText('Wabi could not read which channels are closed to bots').waitFor();
 	assert.match(await line.innerText(), /^0 of \d+ channels/);
 	await page.unroute('**/api/server-center/channel-gates');
 	await form.getByRole('button', { name: 'Cancel' }).click();
@@ -166,7 +166,9 @@ try {
 	await form.getByLabel('Your Wabi password').fill(password);
 	await form.getByRole('button', { name: 'Make the bot' }).click();
 	await table.getByRole('heading', { name: 'dice is ready' }).waitFor();
-	await table.getByText('Human spaces were left out.').waitFor();
+	// As many as the line in the form said, and none that the server had to refuse.
+	await table.getByText(`${names.length} channels`, { exact: true }).waitFor();
+	assert.equal(await table.getByText('Human spaces were left out.').count(), 0);
 	await table.getByText('Waiting for your bot…').waitFor();
 	await table.getByText('Whoever has its key can also read the channels it is in').waitFor();
 	assert.equal(await table.locator('.settings .room b', { hasText: '#kitchen' }).count(), 1);
@@ -249,7 +251,7 @@ try {
 	await form.getByLabel('Name').fill('builds');
 	await form.locator('input[type="file"]').setInputFiles(await drawing('#2c5d63', [[70, 186], [128, 128], [186, 70]]));
 	await form.getByRole('button', { name: /^Channel/ }).click();
-	assert.equal(await page.getByRole('menuitemradio', { name: /^#(office|balcony)/ }).count(), 0, 'a channel where no address can post');
+	assert.equal(await page.getByRole('menuitemradio', { name: /^#(office|balcony|diary)/ }).count(), 0, 'a channel where no address can post');
 	await page.getByRole('menuitemradio', { name: '#porch' }).click();
 	await form.getByLabel('Your Wabi password').fill(password);
 	await form.getByRole('button', { name: 'Make the address' }).click();

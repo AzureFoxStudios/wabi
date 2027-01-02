@@ -67,11 +67,16 @@ test('an address comes back whole, and trying it needs no password', async () =>
 	expect([proofs(), sent.at(-1)]).toEqual([3, { path: 'addresses/try', body: { botUserId: 8 }, proof: undefined }]);
 });
 
-test('channels for staff and for a role are known before anything is offered, and not knowing is told apart', async () => {
-	const answers = async (status: number, body: unknown) => closedRooms(place, server({ 'https://w.example/api/server-center/channel-gates': [status, body] }).deps);
+test('human spaces and channels for staff or a role are known before anything is offered, and not knowing is told apart', async () => {
+	const center = 'https://w.example/api/server-center/';
+	const marks = { unreadable: false, default: 'ai', rooms: { '1': { mode: null, effective: 'ai' }, '2': { mode: 'human', effective: 'human' }, '6': { mode: 'human', effective: 'human' } } };
+	const answers = async (status: number, body: unknown, spaces: [number, unknown] = [200, marks]) =>
+		closedRooms(place, server({ [`${center}channel-gates`]: [status, body], [`${center}ai-spaces`]: spaces }).deps);
 	const known = await answers(200, { minRoles: { '1': 'member', '2': 'moderator', '3': 'admin' }, roleIds: { '4': ['bakers'], '5': [], '3': ['bakers'] } });
-	expect([...known ?? []].sort()).toEqual([['2', 'staff'], ['3', 'staff'], ['4', 'role']]);
-	expect(await answers(200, { minRoles: {}, roleIds: {} })).toEqual(new Map());
+	expect([...known ?? []].sort()).toEqual([['2', 'staff'], ['3', 'staff'], ['4', 'role'], ['6', 'human']]);
+	const open = { minRoles: {}, roleIds: {} };
+	expect(await answers(200, open, [200, { default: 'ai', rooms: {} }])).toEqual(new Map());
+	expect([await answers(200, open, [503, { error: 'no' }]), await answers(200, open, [200, { unreadable: true, default: null, rooms: {} }])]).toEqual([null, null]);
 	expect([await answers(403, { error: 'no' }), await answers(200, {}), await answers(200, '<html>')]).toEqual([null, null, null]);
 	expect(await closedRooms(place, { ...server().deps, token: () => null })).toBeNull();
 	expect(await closedRooms(place, { ...server().deps, fetch: async () => { throw new Error('offline'); } })).toBeNull();
