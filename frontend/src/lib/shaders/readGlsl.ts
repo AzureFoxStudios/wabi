@@ -94,7 +94,7 @@ function plainKnob(type: string, name: string, start: number[] | null): Knob | n
 	if (type === 'bool') return { kind: 'switch', name, type, start: all(start ?? [0]) };
 	if (type.startsWith('vec') && size >= 3 && /colou?r|tint|albedo/i.test(name)) return { kind: 'color', name, type, parts: size as 3 | 4, start: all(start ?? [0.5]).map((n, at) => (at === 3 && !start ? 1 : n)) };
 	const whole = !/^(float|vec\d)$/.test(type), from = all(start ?? [whole ? 1 : 0.5]);
-	const range = !whole && from.every((n) => n >= 0 && n <= 1) ? { min: 0, max: 1, step: 0.005 } : openRange(from, whole);
+	const range = !whole && from.every((n) => n >= 0 && n <= 1) ? { min: 0, max: 1, step: 0.01 } : openRange(from, whole);
 	return { kind: 'number', name, type, parts: size as 1 | 2 | 3 | 4, whole, ...range, start: from };
 }
 
@@ -121,6 +121,8 @@ export function readGlsl(text: string): Reading {
 	if (!makes.has('mainImage') && says('gl_Position')) return { trouble: { why: 'corners_only' } };
 	const header = headerOf(text);
 	if (header && Array.isArray(header.PASSES) && (header.PASSES.length > 1 || header.PASSES.some((pass) => pass && typeof pass === 'object' && 'TARGET' in pass))) return { trouble: { why: 'passes' } };
+
+	if (header?.IMPORTED && typeof header.IMPORTED === 'object' && Object.keys(header.IMPORTED).length) return { trouble: { why: 'other_file' } };
 
 	const version = /^#\s*version\s+(\d+)/.exec(order(/^#\s*version\b/)?.text ?? '')?.[1];
 	const old = version ? Number(version) < 130 : !tokens.some((token) => token.kind === 'word' && token.text === 'texture') || says('texture2D') || says('gl_FragColor');
@@ -224,7 +226,7 @@ export function readGlsl(text: string): Reading {
 			extra += `uniform ${input.type} ${safe};\n`;
 		}
 		for (const [name, type] of Object.entries(HEADER_WORDS)) if (!named.has(name)) { extra += `uniform ${type} ${name};\n`; take(name, type, null); }
-		extra += 'in vec2 isf_FragNormCoord;\nconst int PASSINDEX = 0;\n#define IMG_SIZE(one) vec2(textureSize(one, 0))\n#define IMG_PIXEL(one, place) texture(one, (place) / vec2(textureSize(one, 0)))\n#define IMG_NORM_PIXEL(one, place) texture(one, place)\n#define IMG_THIS_PIXEL(one) texture(one, isf_FragNormCoord)\n#define IMG_THIS_NORM_PIXEL(one) texture(one, isf_FragNormCoord)\n#define vv_FragNormCoord isf_FragNormCoord\n';
+		extra += 'in vec2 isf_FragNormCoord;\nconst int PASSINDEX = 0;\n#define IMG_SIZE(one) vec2(textureSize(one, 0))\n#define IMG_PIXEL(one, place) texture(one, (place) / vec2(textureSize(one, 0)))\n#define IMG_NORM_PIXEL(one, place) texture(one, place)\n#define IMG_THIS_PIXEL(one) texture(one, isf_FragNormCoord)\n#define IMG_THIS_NORM_PIXEL(one) texture(one, isf_FragNormCoord)\n#define IMG_NORM_THIS_PIXEL(one) texture(one, isf_FragNormCoord)\n#define vv_FragNormCoord isf_FragNormCoord\n';
 		corners.push({ type: 'vec2', name: 'isf_FragNormCoord' });
 	}
 	for (const [name, type] of Object.entries(UNNAMED)) if (!named.has(name) && !makes.has(name) && says(name)) { extra += `uniform ${type} ${name};\n`; take(name, type, null); }
