@@ -624,9 +624,10 @@ function rest(run: Run, paused: boolean): void {
 
 /** One file after the other: a place that cannot be taken out of a film is asked about, and only one question is open at a time. */
 let looks: Promise<unknown> = Promise.resolve();
-/** The file as it goes, or null when they chose to keep it here. */
-function look(picked: File): Promise<File | null> {
+/** The file as it goes, or null when they chose to keep it here. Its turn can come when somebody else is signed in: nobody is asked about it then. */
+function look(picked: File, scope: string): Promise<File | null> {
 	const looked = looks.then(async () => {
+		if (scope !== get(expressionScope)) return null;
 		try { return await withoutPlace(picked); } catch { return null; }
 	});
 	looks = looked;
@@ -637,7 +638,7 @@ function look(picked: File): Promise<File | null> {
 export async function sendFileP2P(person: TransferPerson, picked: File, { nameless = false }: { nameless?: boolean } = {}): Promise<string> {
 	const id = `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	const scope = get(expressionScope);
-	const file = await look(picked);
+	const file = await look(picked, scope);
 	if (!file || scope !== get(expressionScope)) return id;
 	mine.add(id);
 	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file: picked, nameless, scope } });
