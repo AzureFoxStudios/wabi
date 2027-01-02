@@ -88,7 +88,7 @@
 			min="0"
 			max={Math.max(1, Math.floor(duration))}
 			step="1"
-			value={Math.floor(shown)}
+			value={duration ? Math.floor(shown) : 0}
 			disabled={!mayPress || !duration}
 			style:--w-range-fill="{duration ? (shown / duration) * 100 : 0}%"
 			aria-label={$_('watch.position')}

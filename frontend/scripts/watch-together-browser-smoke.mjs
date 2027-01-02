@@ -263,9 +263,20 @@ try {
 		await lea.view.getByText('Three days over the pass').waitFor();
 		await mira.button('Next video').click();
 		for (const who of [mira, lea]) await who.view.getByText("This video can't be played here.").waitFor();
+		assert.equal(await mira.position.inputValue(), '0', 'no handle at the end of a line that has no length');
 		await lea.view.locator('.watch-video').getByRole('button', { name: 'Next video' }).click();
 		await until('the one after it', async () => (await mira.state()) === 1 && (await lea.state()) === 1);
 		await together('after one that is forbidden', [mira, lea]);
+
+		// The player stumbled, the video is fine: once it gets up by itself, and then there is a button.
+		await lea.machine('stumbles');
+		await until('it goes on by itself', async () => (await lea.state()) === 1);
+		await together('after it stumbled', [mira, lea]);
+		await lea.machine('stumbles');
+		await lea.view.getByText("YouTube doesn't load here.").waitFor();
+		assert.equal(await mira.state(), 1, 'the others go on');
+		await lea.button('Try again').click();
+		await together('after it stumbled twice', [mira, lea]);
 		await lea.context.close();
 	});
 
@@ -316,6 +327,7 @@ try {
 		const from = owen.line.count('watch-press');
 		await wait(1_200);
 		await owen.view.locator('iframe').click();
+		await wait(400); // until the press has arrived
 		await together('whatever one presses in the video', [mira, owen], { ms: 8_000 });
 		assert.equal(owen.line.count('watch-press'), from);
 	});

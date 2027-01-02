@@ -175,8 +175,11 @@
 	.watch-video {
 		width: min(100%, max(calc((100cqh - 15rem) * 16 / 9), 356px));
 	}
-	.watch-bar {
-		padding-inline: 0;
+	/* The line begins and ends with the video; the air around the signs stands outside. */
+	.watch-box:not(:fullscreen) .watch-bar {
+		width: calc(100% + 16px);
+		margin-inline: -8px;
+		padding-inline: 8px;
 	}
 	.watch-side {
 		padding: 0 0 24px;

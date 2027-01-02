@@ -56,6 +56,8 @@ function inThePage(videos) {
 		/** The phone or the line does something nobody asked for. */
 		machinePauses() { this.turn(2); }
 		stutter(ms) { this.load(ms); }
+		/** What the real one says after it got nothing more from YouTube. */
+		stumbles() { clearTimeout(this.timer); this.turn(-1); this.events.onError({ data: 5 }); }
 
 		/** Unless the browser wants a click first, or there is nothing to play. */
 		run(ms) {

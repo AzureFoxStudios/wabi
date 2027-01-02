@@ -105,6 +105,8 @@ try {
 		await until('the video over the whole width', async () => (await size(mira, '.watch-video')).width === (await mira.view.boundingBox()).width, 2_000);
 		await mira.page.locator('.stub[data-panel-id="users"]').click();
 		await until('it stands beside it', () => beside(mira));
+		const edges = await Promise.all(['.watch-video', '.watch-bar__line', '.watch-title'].map(async (part) => Math.round((await size(mira, part)).x)));
+		assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `the video, the line and the title begin at one edge: ${edges}`);
 		for (const id of THEMES) {
 			await theme(mira.page, id);
 			await mira.view.locator('.watch-queue__row').first().hover();

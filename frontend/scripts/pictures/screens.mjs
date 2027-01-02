@@ -7,7 +7,7 @@ import { fillOwnThings } from './world.mjs';
 /** The first opening of a screen compiles it, which takes long on a busy computer. */
 const FIRST = { timeout: 90_000 };
 /** Work screens by the names people see, and what the app calls them. */
-const WORK = { ...Object.fromEntries(Object.values(WORKSPACES).map(({ label, view }) => [label, view])), Activity: 'notifications', Documents: 'documents', Sheets: 'sheets', Present: 'present' };
+const WORK = { ...Object.fromEntries(Object.values(WORKSPACES).map(({ label, view }) => [label, view])), Watch: 'watch', Activity: 'notifications', Documents: 'documents', Sheets: 'sheets', Present: 'present' };
 
 /** A wrong name is said at once, together with the right ones. */
 const check = (known, name, kind) => {
@@ -102,7 +102,7 @@ export function screensOf(page, world, who) {
 			if (name) await openDmConversation(page, pick(world.chats, name, 'private chat'));
 			else await openDmHub(page);
 		},
-		/** Activity, Files, Whiteboard, Media, Calls, Map, My Planner, Notes, Reader, 3D viewer, Documents, Sheets or Present. */
+		/** Activity, Files, Whiteboard, Media, Calls, Watch, Map, My Planner, Notes, Reader, 3D viewer, Documents, Sheets or Present. */
 		async workspace(name) {
 			if (who === 'theo' && ['Notes', 'My Planner'].includes(name)) await fillOwnThings(page);
 			await openWorkspace(page, { view: pick(WORK, name, 'work screen'), label: name });

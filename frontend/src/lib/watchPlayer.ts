@@ -46,6 +46,8 @@ type YouTubeWindow = { YT?: Partial<YouTubeApi>; YTConfig?: unknown; onYouTubeIf
 const PLAYER_HOST = 'https://www.youtube-nocookie.com';
 const PATIENCE_MS = 15_000;
 const TICK_MS = 500;
+/** YouTube's number for a player that stumbled; the others are about the video. */
+const STUMBLED = 5;
 let fetching: Promise<YouTubeApi> | null = null;
 let tries = 0;
 
@@ -89,6 +91,7 @@ export function createWatchPlayer(options: Options) {
 	let duration = 0;
 	let named = false;
 	let endedAt = 0;
+	let stumbledAt = 0;
 	/** Until then a change of the player is the answer to an order of ours, not a press. */
 	let ownUntil = 0;
 	/** Somebody pressed on the video: the room's answer is on its way. */
@@ -244,9 +247,15 @@ export function createWatchPlayer(options: Options) {
 				onAutoplayBlocked: () => {
 					if (mine === turn) goMuted();
 				},
-				onError: () => {
+				onError: (event: { data: number }) => {
 					if (mine !== turn) return;
 					clearTimeout(late);
+					if (event.data === STUMBLED) {
+						// Once a minute it gets up by itself.
+						if (Date.now() - stumbledAt < 60_000) return failed();
+						stumbledAt = Date.now();
+						return void make();
+					}
 					trouble = 'video';
 					say();
 				}

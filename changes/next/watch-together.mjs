@@ -1,7 +1,7 @@
 /** Theo and four others watch something in the game night. YouTube is never asked: a made-up one answers. */
 import { linkTo, madeUpYouTube } from '../../frontend/scripts/made-up-youtube.mjs';
 
-export const look = { width: 1500, height: 860 };
+export const look = { width: 1500, height: 760 };
 
 export default async ({ page, open, world }) => {
 	await madeUpYouTube(page.context());
