@@ -45,6 +45,8 @@ mod surface {
     pub fn hide() { if in_chromium() { chromium::hide() } else { webkit::hide() } }
     pub fn close() { if in_chromium() { chromium::close() } else { webkit::close() } }
     pub fn again() { if in_chromium() { chromium::again() } else { webkit::again() } }
+    /// The simple engine has no microphone to take back.
+    pub fn take_back() { if in_chromium() { chromium::take_back() } }
     pub fn news() -> News { if in_chromium() { chromium::news() } else { webkit::news() } }
     pub use super::chromium::quit;
 }
@@ -69,6 +71,7 @@ mod surface {
     pub fn hide() {}
     pub fn close() {}
     pub fn again() {}
+    pub fn take_back() {}
     pub fn news() -> super::News { super::News::default() }
 }
 
@@ -130,6 +133,8 @@ pub struct News {
     pub dot: bool,
     /// How much of Chromium is here, in percent, while it is being fetched.
     pub fetching: Option<u8>,
+    /// The person lets it use the microphone or the camera.
+    pub allowed: bool,
     /// `line`: it could not be loaded. `stopped`: its process ended.
     pub trouble: Option<&'static str>,
 }
@@ -342,6 +347,12 @@ pub fn discord_close() {
 #[tauri::command]
 pub fn discord_again() {
     surface::again();
+}
+
+/// No microphone and no camera any more. Discord loads again, and the next call asks.
+#[tauri::command]
+pub fn discord_take_back() {
+    surface::take_back();
 }
 
 #[tauri::command]

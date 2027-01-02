@@ -18,6 +18,8 @@ export interface DiscordNews {
 	dot: boolean;
 	/** Chromium is being fetched, once: how much of it is here, in percent. */
 	fetching: number | null;
+	/** The person lets it use the microphone or the camera. */
+	allowed: boolean;
 	trouble: 'line' | 'stopped' | null;
 }
 
@@ -34,7 +36,7 @@ export interface DiscordPlace {
 	ground: string;
 }
 
-const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, trouble: null };
+const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, allowed: false, trouble: null };
 
 /**
  * What shows it. `system` is the desktop's own web engine, the weaker one; two answers say why it is that one: on
@@ -123,6 +125,9 @@ export const placeDiscord = (place: DiscordPlace) => invoke<void>('discord_place
 
 /** Once more after trouble. A page that stopped starts over, signed in as before. */
 export const tryDiscordAgain = () => invoke<void>('discord_again');
+
+/** No microphone and no camera any more. Discord loads again for it, and that ends a call. The next one asks. */
+export const takeBackFromDiscord = () => void invoke<void>('discord_take_back').catch(() => {});
 
 /** On Wayland: Wabi starts once more, with its window through X11, where Chromium can stand in it, or without again. */
 export const startAgainForDiscord = (throughX11: boolean) => invoke<void>('discord_start_again', { throughX11 });

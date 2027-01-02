@@ -31,14 +31,21 @@ try {
 } catch {
 	// Not there yet, or cut off while it was written: then it asks once more.
 }
+function keep() {
+	writeFileSync(kept, JSON.stringify([...allowed]));
+	tellAllowed();
+}
 function allow(what) {
 	allowed.add(what);
-	writeFileSync(kept, JSON.stringify([...allowed]));
+	keep();
 }
+const tellAllowed = () => say({ allowed: allowed.has('audio') || allowed.has('video') });
 /** They take nothing from the person. */
-const FREE = ['clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
-/** The clipboard is read for Discord's own "Paste", so only right after somebody pressed something there. Chromium
- * itself would let the page read it at any time once it may. */
+const FREE = ['clipboard-sanitized-write', 'fullscreen'];
+/** Which speakers there are is told with the microphones, as in any browser. */
+const isFree = (what) => FREE.includes(what) || mayPaste(what) || (what === 'speaker-selection' && allowed.has('audio'));
+/** The clipboard is read for Discord's own "Paste", so only right after somebody pressed the mouse there. Ctrl+V needs
+ * no permission. Chromium itself would let the page read it at any time once it may. */
 let touched = -Infinity;
 /** The last press of the mouse, or Enter. Other keys are writing. */
 let pressed = -Infinity;
@@ -73,7 +80,7 @@ function ask(kind) {
 }
 
 async function mayUse(what, details) {
-	if (FREE.includes(what) || mayPaste(what)) return true;
+	if (isFree(what)) return true;
 	if (what === 'notifications') {
 		allow(what);
 		return true;
@@ -150,16 +157,20 @@ function freeName(name) {
 }
 
 app.whenReady().then(() => {
+	const webPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false };
 	// The desktop never gets to draw the frame, because Wabi takes the window in before anybody sees it. Without one,
 	// Chromium would leave an empty edge of 10 pixels for a shadow of its own.
 	const window = new BrowserWindow({
 		show: false, width: 1000, height: 700, frame: true, skipTaskbar: true, fullscreenable: false, backgroundColor: '#1c1c1f',
-		webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false }
+		webPreferences
 	});
 	const page = window.webContents;
 	const { session } = page;
 
-	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || mayPaste(what) || what === 'media' || allowed.has(what)) || what === 'fullscreen');
+	// The names of microphones and cameras come with the yes. Chromium asks for them with an address; when Discord
+	// only wants to know whether it may ask, there is none.
+	const mayKnow = (details) => !details.securityOrigin || allowed.has(details.mediaType);
+	session.setPermissionCheckHandler((_, what, origin, details) => isDiscord(origin) && (isFree(what) || (what === 'media' ? mayKnow(details) : allowed.has(what))) || what === 'fullscreen');
 	session.setPermissionRequestHandler((_, what, answer, details) => {
 		// A video from somewhere else may fill the screen, as in any browser. That is all a frame gets.
 		if (what === 'fullscreen') return answer(true);
@@ -221,17 +232,41 @@ app.whenReady().then(() => {
 	});
 
 	// Where a link goes is decided in one place, in discord_page.rs.
-	page.setWindowOpenHandler(({ url }) => {
-		if (mayLeave()) say({ link: url });
-		return { action: 'deny' };
-	});
 	const stay = (event, within) => {
 		if (isDiscord(event.url)) return;
 		event.preventDefault();
 		if (mayLeave(within)) say({ link: event.url });
 	};
-	page.on('will-navigate', (event) => stay(event));
-	page.on('will-redirect', (event) => event.isMainFrame && stay(event, 30_000));
+	function watch(contents) {
+		contents.setWindowOpenHandler(({ url }) => {
+			if (!mayLeave()) return { action: 'deny' };
+			if (contents === page && isDiscord(url) && new URL(url).pathname === '/popout') {
+				return { action: 'allow', overrideBrowserWindowOptions: { title: 'Discord', autoHideMenuBar: true, backgroundColor: '#1c1c1f', webPreferences } };
+			}
+			say({ link: url });
+			return { action: 'deny' };
+		});
+		contents.on('will-navigate', (event) => stay(event));
+		contents.on('will-redirect', (event) => event.isMainFrame && stay(event, 30_000));
+		contents.on('before-mouse-event', (_, mouse) => {
+			if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') return;
+			touched = performance.now();
+			if (mouse.type !== 'mouseDown') return;
+			pressed = touched;
+			if (contents === page) say({ pressed: true });
+		});
+		contents.on('before-input-event', (_, key) => {
+			if (key.type === 'keyDown' && !key.isAutoRepeat && key.key === 'Enter') pressed = performance.now();
+		});
+	}
+	watch(page);
+	// "Pop out" in a call: a window of its own that Discord fills, with the same rules. It goes when the page behind it does.
+	const popped = new Set();
+	page.on('did-create-window', (child) => {
+		popped.add(child);
+		child.on('closed', () => popped.delete(child));
+		watch(child.webContents);
+	});
 
 	// A notification that is pressed makes Discord go to its room, and that is all Chromium lets anybody notice. So the
 	// app hears that Discord went to another room, never to which. The first one after loading is Discord's own doing.
@@ -243,23 +278,14 @@ app.whenReady().then(() => {
 	});
 	page.on('did-navigate', () => {
 		settled = false;
+		for (const child of popped) child.destroy();
 		say({ up: true });
 	});
 	page.on('did-fail-load', (_, code, why, url, main) => { if (main && code !== -3) say({ trouble: 'line' }); });
 	page.on('render-process-gone', () => say({ trouble: 'stopped' }));
 	page.on('page-title-updated', (_, title) => say({ title }));
-	page.on('before-mouse-event', (_, mouse) => {
-		if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') return;
-		touched = performance.now();
-		if (mouse.type !== 'mouseDown') return;
-		pressed = touched;
-		say({ pressed: true });
-	});
-	page.on('before-input-event', (_, key) => {
-		if (key.type !== 'keyDown') return;
-		touched = performance.now();
-		if (!key.isAutoRepeat && key.key === 'Enter') pressed = touched;
-	});
+	// In a call Discord would rather not load again. Electron asks nobody then, it just wouldn't.
+	page.on('will-prevent-unload', (event) => event.preventDefault());
 	page.on('enter-html-full-screen', () => say({ full: true }));
 	page.on('leave-html-full-screen', () => say({ full: false }));
 
@@ -283,7 +309,14 @@ app.whenReady().then(() => {
 		go: (url) => page.loadURL(url),
 		download: fetchFile,
 		drop: (what) => drop(page, what).catch(() => {}),
-		zoom: (factor) => page.setZoomFactor(factor)
+		zoom: (factor) => page.setZoomFactor(factor),
+		// Discord loads again, because what it holds already would stay open.
+		forget: () => {
+			allowed.delete('audio');
+			allowed.delete('video');
+			keep();
+			page.reload();
+		}
 	};
 	let rest = '';
 	process.stdin.setEncoding('utf8').on('data', (text) => {
@@ -294,6 +327,7 @@ app.whenReady().then(() => {
 	process.stdin.on('end', () => app.exit(0));
 
 	say({ window: window.getNativeWindowHandle().readUInt32LE(0) });
+	tellAllowed();
 	page.loadURL(start).catch(() => {});
 });
 // A server may ask who somebody is by their personal certificate. Electron would hand over the first one it finds.

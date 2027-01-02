@@ -34,6 +34,8 @@ struct Said {
     pressed: bool,
     /// Discord went to another of its rooms.
     moved: bool,
+    /// The person lets it use the microphone or the camera.
+    allowed: Option<bool>,
     /// A video takes the whole window.
     full: Option<bool>,
 }
@@ -507,6 +509,9 @@ fn hear(said: Said) {
     if said.moved {
         come_forward();
     }
+    if let Some(allowed) = said.allowed {
+        tell(|news| news.allowed = allowed);
+    }
     if let Some(full) = said.full {
         if let Some(window) = with(|surface| {
             surface.full = full;
@@ -706,6 +711,10 @@ pub fn close() {
         std::mem::forget(surface.frame.clone());
         surface.frame.destroy();
     }
+}
+
+pub fn take_back() {
+    order(serde_json::json!({ "forget": true }));
 }
 
 pub fn again() {

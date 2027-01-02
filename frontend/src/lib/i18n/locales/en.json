@@ -13896,6 +13896,7 @@
   "discord_page": {
     "file_here": "{name} is in your downloads folder.",
     "file_broken": "{name} didn't finish downloading.",
+    "take_back": "Take back microphone and camera (ends a call)",
     "opening": "Opening Discord…",
     "fetching": "Getting Discord ready, only this once: {part} % of 120 MB",
     "no_answer": "Discord didn't answer.",

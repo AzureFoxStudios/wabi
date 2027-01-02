@@ -13896,6 +13896,7 @@
   "discord_page": {
     "file_here": "{name} อยู่ในโฟลเดอร์ดาวน์โหลดของคุณแล้ว",
     "file_broken": "ดาวน์โหลด {name} ไม่สำเร็จ",
+    "take_back": "เลิกให้ใช้ไมโครโฟนและกล้อง (สายจะวาง)",
     "opening": "กำลังเปิด Discord…",
     "fetching": "กำลังเตรียม Discord แค่ครั้งเดียว: {part} % จาก 120 MB",
     "no_answer": "Discord ไม่ตอบ",

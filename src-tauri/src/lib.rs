@@ -119,6 +119,7 @@ pub fn run() {
             discord_page::discord_hide,
             discord_page::discord_close,
             discord_page::discord_again,
+            discord_page::discord_take_back,
             discord_page::discord_news,
             recording::call_recording_start,
             recording::call_recording_append,

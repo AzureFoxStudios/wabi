@@ -13896,6 +13896,7 @@
   "discord_page": {
     "file_here": "{name} está en tu carpeta de descargas.",
     "file_broken": "{name} no terminó de descargarse.",
+    "take_back": "Quitarle el micrófono y la cámara (termina la llamada)",
     "opening": "Abriendo Discord…",
     "fetching": "Preparando Discord, solo esta vez: {part} % de 120 MB",
     "no_answer": "Discord no contestó.",

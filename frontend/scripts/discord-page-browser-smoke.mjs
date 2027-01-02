@@ -26,7 +26,7 @@ function theApp(engine) {
 	const heard = new Map();
 	const calls = new Map();
 	let id = 0;
-	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, fetching: surface.fetching ?? null, trouble: null });
+	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, fetching: surface.fetching ?? null, allowed: surface.allowed ?? false, trouble: null });
 	surface.say = (event, payload) => { for (const handler of heard.get(event) ?? []) calls.get(handler)?.({ event, id: 0, payload }); };
 	surface.up = () => { surface.ready = true; surface.say('discord-news', news()); };
 	const commands = {
@@ -40,6 +40,7 @@ function theApp(engine) {
 		discord_place: ({ place }) => { surface.place = place; surface.told.push(place); },
 		discord_hide: () => { surface.shown = false; },
 		discord_close: () => { Object.assign(surface, { shown: false, running: false, ready: false }); },
+		discord_take_back: () => { surface.allowed = false; surface.say('discord-news', news()); },
 		'plugin:event|emit': () => null,
 		'plugin:event|unlisten': () => null,
 		'plugin:event|listen': ({ event, handler }) => { heard.set(event, [...(heard.get(event) ?? []), handler]); return ++id; }
@@ -271,6 +272,25 @@ try {
 		await picture('file');
 		await page.evaluate(() => window.surface.say('discord-file', { name: 'film.mkv', whole: false }));
 		await page.getByText("film.mkv didn't finish downloading").waitFor();
+	});
+
+	await step('a yes for the microphone can be taken back, and without one there is nothing to take', async () => {
+		const back = page.getByRole('menuitem', { name: 'Take back microphone and camera' });
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
+		assert.equal(await back.count(), 0);
+		await page.keyboard.press('Escape');
+		await page.evaluate(() => { window.surface.allowed = true; window.surface.up(); });
+		await tile().click({ button: 'right' });
+		await back.waitFor();
+		await picture('take-back');
+		await back.click();
+		assert.deepEqual(await page.evaluate(() => [window.surface.allowed, window.surface.running]), [false, true]);
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
+		assert.equal(await back.count(), 0);
+		await page.keyboard.press('Escape');
+		await settled();
 	});
 
 	await step('while it runs, “Close” stands under its tile and ends it', async () => {
