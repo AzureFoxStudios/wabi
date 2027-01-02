@@ -9,7 +9,7 @@
 export const DOOR_SECTIONS = [
 	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'first_room', 'follow_level', 'guest_closing',
 	'join_page', 'jump', 'layout', 'limit_refusal', 'login', 'login_connection', 'lore_viewer', 'main_layout', 'messages', 'outside_link',
-	'opening_page', 'owner_recovery', 'panels', 'password_wait', 'phone_share', 'privacy', 'recovery_codes', 'refused_on_phone', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
+	'opening_page', 'owner_recovery', 'panels', 'password_wait', 'phone_share', 'photo_place', 'privacy', 'recovery_codes', 'settings', 'shell', 'sidebar', 'titlebar'
 ] as const;
 
 /**
@@ -27,8 +27,11 @@ const LIGHT_WORDS = [
 	'privacy.duration.hour_one', 'privacy.duration.hour_many', 'privacy.duration.day_one', 'privacy.duration.day_many'
 ];
 
-export function doorPart<Messages extends object>(all: Messages): Messages {
-	return Object.fromEntries(Object.entries(all).filter(([section]) => (DOOR_SECTIONS as readonly string[]).includes(section))) as Messages;
+/** What the opening page tells below the way in. It comes with that page alone (lib/opening/words.ts). */
+export const OPENING_SECTIONS = ['opening_story'] as const;
+
+export function doorPart<Messages extends object>(all: Messages, sections: readonly string[] = DOOR_SECTIONS): Messages {
+	return Object.fromEntries(Object.entries(all).filter(([section]) => sections.includes(section))) as Messages;
 }
 
 type Words = Record<string, unknown>;

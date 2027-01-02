@@ -119,6 +119,14 @@ describe('NativeRelayPlayback', () => {
 		expect(events.at(-1)).toBe('gone:bob');
 		playback.applyStatus({ ...base, streams: [stream('call-b\u001fbob-mic', 48000)], active: [] }, 3900);
 		expect(events.at(-1)).toBe('ready:bob');
+		// The same for somebody who left and is back at once, and only for them.
+		playback.push('cat-mic', 'AAAA', 'cat', false);
+		playback.applyStatus({ ...base, streams: [stream('call-b\u001fcat-mic', 24000)], active: [] }, 3920);
+		playback.markUnavailable(user => user === 'bob');
+		playback.applyStatus({ ...base, streams: [stream('call-b\u001fbob-mic', 71000)], active: [] }, 3940);
+		expect(events.slice(-2)).toEqual(['ready:cat', 'gone:bob']);
+		playback.applyStatus({ ...base, streams: [stream('call-b\u001fbob-mic', 72000)], active: [] }, 3960);
+		expect(events.at(-1)).toBe('ready:bob');
 		roomReady = false;
 		playback.applyStatus({ ...base, streams: [stream('call-b\u001fbob-mic', 60000)], active: [] }, 4000);
 		expect(events.at(-1)).toBe('gone:bob');

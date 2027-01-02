@@ -192,7 +192,8 @@ export async function wabidbStartVideo(
 	}
 	const pending = videoStarts.get(source);
 	if (!providedStream && pending?.session === session) return pending.promise;
-	wabidbStopVideoSource(source);
+	// Another camera in the same call takes the place of this one: whoever watches keeps the last picture until the next one comes.
+	if (source === 'screen' || videoOwners.get(source)?.session !== session) wabidbStopVideoSource(source);
 	const epoch = (videoEpochs.get(source) ?? 0) + 1;
 	videoEpochs.set(source, epoch);
 	const current = () => videoEpochs.get(source) === epoch &&
@@ -248,20 +249,34 @@ export function wabidbStopVideoSource(source: 'camera' | 'screen', channelId?: s
 	if (source === 'screen') void owner?.session.relay.stopScreenAudioCapture().catch(() => {});
 }
 
+/** Lets go of the camera of this call, because another one is about to be opened: a phone opens only one at a time. */
+export function wabidbReleaseCamera(channelId: string): void {
+	const owner = videoOwners.get('camera');
+	if (owner?.session.channelId === channelId) for (const track of owner.stream.getTracks()) track.stop();
+}
+
 /** Whether this camera or screen goes out in this call. */
 export function wabidbSendsVideo(source: 'camera' | 'screen', channelId: string): boolean {
 	const session = videoSessions.get(channelId);
 	return Boolean(session) && (videoOwners.get(source)?.session === session || videoStarts.get(source)?.session === session);
 }
 
+/**
+ * The way of this call through the server was built anew: the others hear which pictures did not come along. The server does not tell
+ * them. In a private call it never does, and elsewhere it holds on to the old connection for up to 45 seconds when the network
+ * changed: for it this person was never gone.
+ */
+export function wabidbSayWhatIsOff(channelId: string): void { videoSessions.get(channelId)?.lane.sayWhatIsOff(); }
+
 /** Somebody joined: they need a full picture before they can show anything. */
 export function wabidbSomebodyCame(channelId?: string): void {
 	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();
 }
 
-export function wabidbStopRemoteVideo(userId: string, channelId?: string): void {
+/** `connection`: only what came over this one of theirs. */
+export function wabidbStopRemoteVideo(userId: string, channelId?: string, connection?: string): void {
 	for (const session of videoSessions.values()) {
-		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
+		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId, connection);
 	}
 }
 
@@ -359,6 +374,36 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 		try { await oldState.leaveSession(targetSessionId, departingUser, '', { membershipRevision: revision ?? undefined }); } catch (_) {}
 	}
 }
+
+/** How a call does on its way through the server. Each voice and picture of a group comes that way, and straight as well where two computers reach each other. */
+export interface ServerWay {
+	/** That one's voice comes out of here, or would if they spoke. */
+	hears: (userId: string) => boolean;
+	/** That one has this way as well. */
+	has: (userId: string) => boolean;
+	/** Nothing at all has come from that one here for seconds. */
+	silent: (userId: string) => boolean;
+	/** Their line has room for thin voices only. */
+	needsThin: (userId: string) => boolean;
+	/** The own voice goes out here. */
+	speaks: boolean;
+	/** This person's line has room for thin voices only, as far as anybody knows by now. */
+	thin: boolean;
+	/** And that is no guess: words were late. */
+	weak: boolean;
+}
+
+/** Null when this call does not go through the server, or not just now: also when the server has said nothing for seconds. */
+export function serverWay(channelId: string): ServerWay | null {
+	const relay = wabidbMediaRelays.get(channelId), { thin, weak, gone } = voiceRoom;
+	if (!relay?.isRoomReady() || gone || getStoredCallTransportMode() === 'p2p-only') return null;
+	// On a line that hardly carries one voice nobody waits for the proof that it comes this way.
+	return { hears: userId => relay.hears(userId, thin), has: userId => relay.has(userId), silent: userId => relay.silent(userId),
+		needsThin: userId => relay.needsThin(userId), speaks: relay.speaks, thin, weak };
+}
+
+/** This person has left a group call. */
+export function wabidbForget(userId: string, channelId: string): void { wabidbMediaRelays.get(channelId)?.forget(userId); }
 
 /** Tells the other side of a direct call, past the server, that this side hangs up. */
 export function wabidbSayGone(peerId: string): void {

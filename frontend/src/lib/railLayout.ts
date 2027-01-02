@@ -56,8 +56,11 @@ export function persistRailLayout(): void {
 			railDensity: get(railDensity),
 			railSide: get(railSide)
 		};
-		await mergeIntoServerContainer(token, 'railDensity', payload.railDensity);
-		await mergeIntoServerContainer(token, 'railSide', payload.railSide);
+		// Both at once: a server's address is taken together with its key. They still go one after the other.
+		await Promise.all([
+			mergeIntoServerContainer(token, 'railDensity', payload.railDensity),
+			mergeIntoServerContainer(token, 'railSide', payload.railSide)
+		]);
 	}, PERSIST_DEBOUNCE_MS);
 }
 

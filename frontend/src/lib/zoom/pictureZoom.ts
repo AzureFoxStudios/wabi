@@ -123,7 +123,8 @@ export function createPictureZoom(): PictureZoom {
 			onstep: (change) => step(change),
 			ondouble: (at) => { if (view.scale > 1) whole(); else by(CLOSE_UP, at); },
 			drag: () => view.scale > 1,
-			onpress: (event) => asked?.onpress?.(event)
+			// Only when somebody wants presses: without that, a mouse has the double press too.
+			get onpress() { return asked?.onpress; }
 		}) : null;
 	}
 

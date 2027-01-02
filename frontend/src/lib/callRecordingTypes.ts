@@ -3,9 +3,12 @@
  * Type definitions and preset configurations for call recording
  */
 
+import type { RenderTile } from './callRenderModel';
+import type { CallRecordingStemMode } from './mediaRuntime';
+
 export type CallRecordingMode = 'audio' | 'video';
 export type CallRecordingPreset = 'podcast' | 'class' | 'creator';
-export type CallRecordingStatus = 'idle' | 'recording' | 'saving' | 'error';
+export type CallRecordingStatus = 'idle' | 'recording' | 'saving';
 
 export interface CallRecordingPresetConfig {
 	width: number;
@@ -15,26 +18,47 @@ export interface CallRecordingPresetConfig {
 	videoBitsPerSecond: number;
 }
 
+/** Why there is no recording, or why it ended by itself. The words are `recording.problem_<kind>`. */
+export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room' | 'empty' | 'only-voices';
+
 export interface CallRecordingState {
 	status: CallRecordingStatus;
+	/** Asked for; nothing is recorded yet. */
+	starting: boolean;
+	/** The others can't be told at the moment, so nothing is recorded. */
+	paused: boolean;
 	mode: CallRecordingMode | null;
-	preset: CallRecordingPreset | null;
-	stemMode: any; // CallRecordingStemMode from mediaRuntime
 	startedAt: number | null;
+	/** Without the pauses. */
 	elapsedMs: number;
-	mimeType: string | null;
-	fileName: string | null;
-	savedPath: string | null;
-	savedPaths: string[];
-	savedFileCount: number;
-	saveTarget: 'browser' | 'desktop' | null;
-	lastError: string | null;
-	// Optional Lore auto-upload to the "Recordings" Asset Storage channel.
-	// 'none' = not attempted (Lore addon absent or no recording to upload).
-	loreUploadStatus: 'none' | 'uploading' | 'done' | 'error' | 'no-channel';
-	loreUploadError: string | null;
-	loreUploadedPath: string | null;
+	problem: CallRecordingProblem | null;
 }
+
+/** One file of a finished recording. */
+export interface FinishedFile {
+	id: string;
+	fileName: string;
+	blob: Blob;
+	/** Where the desktop app wrote it. */
+	path: string | null;
+	/** Handed over to the person: written into the folder, or given to the browser as a download. */
+	saved: boolean;
+}
+
+/** What the card after a recording shows. */
+export interface FinishedRecording {
+	/** Server and account of the one who recorded it. */
+	owner: string;
+	/** The recording first, then the single voices if they were asked for. */
+	files: FinishedFile[];
+	/** Made by a page that was closed or crashed before it could save. */
+	leftBehind: boolean;
+	startedAt: number;
+	/** Why it ended, when nobody pressed Stop. */
+	problem: CallRecordingProblem | null;
+}
+
+export interface PictureNote { words: string; blank: boolean }
 
 export interface CallRecordingSnapshot {
 	activeCalls: any[];
@@ -44,42 +68,28 @@ export interface CallRecordingSnapshot {
 	isMuted: boolean;
 	isVideoOff: boolean;
 	isLocalSpeaking: boolean;
+	/** Who of the others is heard right now. */
+	speaking: ReadonlySet<string>;
 	localStream: MediaStream | null;
 	localScreenStream: MediaStream | null;
-	callMode: 'direct' | 'channel' | 'group' | null;
-	activeVoiceChannelId: string | null;
-	activeGroupCallId: string | null;
-	listeningVoiceChannelIds: string[];
-	connectionState: 'idle' | 'signaling' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed';
-}
-
-export interface RecordingScopeDescriptor {
-	scope: any; // CallRecordingScope
-	channelId?: string;
+	/** The calls that are recorded, by the ids their sound and their pictures go by. */
+	sessionIds: string[];
+	/** Everybody else in them, also people whose picture and sound come over the server. */
+	people: { userId: string; username: string; isMuted?: boolean }[];
+	myName: string;
+	/** Pictures that come over the server: `user-2:camera`, `user-2:screen`. */
+	remoteVideo: Map<string, MediaStream>;
+	/** What stands at one of those that a weak line holds up, by the same names. `blank`: its last picture would only look as if somebody sat very still. */
+	pictureNotes: Map<string, PictureNote>;
+	/** What this device sends over the server itself. */
+	localVideo: Map<'camera' | 'screen', MediaStream>;
 }
 
 export interface CallRecordingStartOptions {
 	mode?: CallRecordingMode;
 	preset?: CallRecordingPreset;
 	respectLocalMute?: boolean;
-	stemMode?: any; // CallRecordingStemMode
-}
-
-export interface RecordingArtifactExport {
-	fileName: string;
-	savedPath: string | null;
-	saveTarget: 'browser' | 'desktop';
-	// The recorded blob, retained so callers can forward it (e.g. Lore upload).
-	blob?: Blob;
-}
-
-export interface RecordingExportResult {
-	savedPath: string | null;
-	savedPaths: string[];
-	savedFileCount: number;
-	saveTarget: 'browser' | 'desktop';
-	// The main ("mixed") recording blob, if available for forwarding.
-	mainBlob: Blob | null;
+	stemMode?: CallRecordingStemMode;
 }
 
 export interface RecordingAudioInput {
@@ -89,51 +99,28 @@ export interface RecordingAudioInput {
 }
 
 export interface TileRect {
-	tile: any; // RenderTile
+	tile: RenderTile;
 	x: number;
 	y: number;
 	width: number;
 	height: number;
 }
 
-export interface StemArtifactSpec {
+/** An extra file with one voice in it. */
+export interface StemSpec {
 	id: string;
-	fileLabel: string;
-	resolveInputs: any; // RecordingAudioInputResolver
-}
-
-export interface RecordingArtifactHandle {
-	id: string;
-	fileName: string;
-	mimeType: string;
-	mode: CallRecordingMode;
-	audioMixer: any; // RecordingAudioMixer
-	videoComposer: any; // RecordingVideoComposer | null
-	outputStream: MediaStream;
-	recorder: MediaRecorder;
-	chunks: Blob[];
-	stopPromise: Promise<RecordingArtifactExport>;
-	resolveStop: (result: RecordingArtifactExport) => void;
-	rejectStop: (reason?: unknown) => void;
+	name: string;
+	resolveInputs: (snapshot: CallRecordingSnapshot, respectLocalMute: boolean) => RecordingAudioInput[];
 }
 
 export const INITIAL_STATE: CallRecordingState = {
 	status: 'idle',
+	starting: false,
+	paused: false,
 	mode: null,
-	preset: null,
-	stemMode: null,
 	startedAt: null,
 	elapsedMs: 0,
-	mimeType: null,
-	fileName: null,
-	savedPath: null,
-	savedPaths: [],
-	savedFileCount: 0,
-	saveTarget: null,
-	lastError: null,
-	loreUploadStatus: 'none',
-	loreUploadError: null,
-	loreUploadedPath: null
+	problem: null
 };
 
 export const PRESETS: Record<CallRecordingPreset, CallRecordingPresetConfig> = {
@@ -160,18 +147,21 @@ export const PRESETS: Record<CallRecordingPreset, CallRecordingPresetConfig> = {
 	}
 };
 
-export const AUDIO_MIME_CANDIDATES = [
-	'audio/mp4;codecs=mp4a.40.2',
-	'audio/mp4',
-	'audio/webm;codecs=opus',
-	'audio/webm',
-	'audio/ogg'
-];
-
-export const VIDEO_MIME_CANDIDATES = [
-	'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-	'video/mp4',
-	'video/webm;codecs=vp9,opus',
-	'video/webm;codecs=vp8,opus',
-	'video/webm'
-];
+/**
+ * What a recording is written as, best first. MP4 only with H.264 and AAC inside, because that is the
+ * one that opens everywhere; Chromium also puts VP9 and Opus into an .mp4, which many players refuse, so
+ * a browser without H.264 gets a .webm that is what it says. The level (1F, 28) is the smallest that
+ * holds the picture: 720p and 1080p, both at 30 pictures a second.
+ */
+export function mimeCandidates(mode: CallRecordingMode, preset: Pick<CallRecordingPresetConfig, 'height'>): string[] {
+	if (mode === 'audio') return ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'];
+	const level = preset.height > 720 ? '28' : '1F';
+	return [
+		`video/mp4;codecs=avc1.6400${level},mp4a.40.2`,
+		`video/mp4;codecs=avc1.42E0${level},mp4a.40.2`,
+		'video/webm;codecs=vp9,opus',
+		'video/webm;codecs=vp8,opus',
+		'video/webm',
+		'video/mp4'
+	];
+}

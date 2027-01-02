@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import en from './locales/en.json';
 import es from './locales/es.json';
 import th from './locales/th.json';
-import { DOOR_SECTIONS, doorPart, LIGHT_SECTIONS, lightPart } from './door/sections';
+import { DOOR_SECTIONS, doorPart, LIGHT_SECTIONS, lightPart, OPENING_SECTIONS } from './door/sections';
 import { listLanguagePacks } from './packs';
 import { privacyWords, retentionLabel, retentionTitle } from '../privacy/privacyState';
 
@@ -40,6 +40,11 @@ describe('the text that comes with the sign-in page', () => {
 	test('the words of an invitation stay few, and the parts English leaves out of the door belong to it', () => {
 		expect(JSON.stringify(lightPart(en)).length).toBeLessThan(JSON.stringify(doorPart(en)).length / 5);
 		for (const section of LIGHT_SECTIONS) expect(DOOR_SECTIONS as readonly string[]).toContain(section);
+	});
+
+	test('what the opening page tells comes with that page alone', () => {
+		for (const catalog of [en, es, th]) expect(Object.keys(doorPart(catalog, OPENING_SECTIONS)).sort()).toEqual([...OPENING_SECTIONS].sort());
+		for (const section of OPENING_SECTIONS) expect(DOOR_SECTIONS as readonly string[]).not.toContain(section);
 	});
 
 	test('a language of our own has all its forms and is known to be complete', () => {

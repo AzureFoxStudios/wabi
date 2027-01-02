@@ -2,21 +2,21 @@
 // Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
-import { doorPart, lightPart, LIGHT_SECTIONS } from '../src/lib/i18n/door/sections';
+import { DOOR_SECTIONS, doorPart, lightPart, LIGHT_SECTIONS, OPENING_SECTIONS } from '../src/lib/i18n/door/sections';
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, and an invitation's in light/*.ts. */
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, an invitation's in light/*.ts, and the opening page's in opening/*.ts. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const [, kind, code] = /\/src\/lib\/i18n\/(door|light)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
+			const [, kind, code] = /\/src\/lib\/i18n\/(door|light|opening)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
 			const all = JSON.parse(readFileSync(file, 'utf8'));
-			const part = kind === 'light' ? lightPart(all) : doorPart(all);
+			const part = kind === 'light' ? lightPart(all) : doorPart(all, kind === 'door' ? DOOR_SECTIONS : OPENING_SECTIONS);
 			// Every page has the light words in English already.
 			if (kind === 'door' && code === 'en') for (const section of LIGHT_SECTIONS) delete part[section];
 			return `export default JSON.parse(${JSON.stringify(JSON.stringify(part))});`;
@@ -59,8 +59,8 @@ const GROUPS: Group[] = [
 	{ name: 'app', roots: APP }
 ];
 
-/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the small room after it, the opening page, the app behind them. */
-export interface VisitFiles { door: string[]; join: string[]; room: string[]; opening: string[]; app: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[] }> }
+/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the small room after it, the opening page, the app behind them, and what plays a flow map. */
+export interface VisitFiles { door: string[]; join: string[]; room: string[]; opening: string[]; app: string[]; flow: string[]; flowWindows: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -128,14 +128,17 @@ export function firstVisitChunks(): Plugin {
 				const [door, join, opening] = [pages.door, pages.join, pages.opening].map((roots) => filesOf(...roots));
 				const styles = { door: stylesOf(...pages.door), join: stylesOf(...pages.join), opening: stylesOf(...pages.opening), other: stylesOf(...frame, ...SHELL) };
 				const room = filesOf(/\/src\/lib\/firstRoom\/open\.ts$/).filter((file) => !join.includes(file));
-				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/, /\/src\/lib\/firstRoom\/appSide\.ts$/).filter((file) => !door.includes(file));
+				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/firstRoom\/appSide\.ts$/).filter((file) => !door.includes(file));
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
 				const languages: VisitFiles['languages'] = { en: { door: [], light: [], app: words('en') } };
 				for (const code of ['es', 'th']) {
 					const part = (kind: string) => filesOf(new RegExp(`/src/lib/i18n/${kind}/${code}\\.ts$`)).filter((file) => !door.includes(file));
 					languages[code] = { door: part('door'), light: part('light'), app: words(code) };
 				}
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, room, opening, app, styles, languages } satisfies VisitFiles, null, 2) });
+				// Nobody asks for these on a visit. They are named here so that they can be asked for again (src/lib/flow/load.ts).
+				const flow = filesOf(/\/src\/lib\/flow\/FlowCard\.svelte$/).filter((file) => !door.includes(file) && !app.includes(file));
+				const flowWindows = filesOf(/\/src\/lib\/flow\/FlowMaker\.svelte$/, /\/src\/lib\/flow\/FlowSend\.svelte$/, /\/src\/lib\/flow\/board\.ts$/).filter((file) => ![door, app, flow].some((files) => files.includes(file)));
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, room, opening, app, flow, flowWindows, styles, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

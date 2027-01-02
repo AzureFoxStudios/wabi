@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-	import { askText } from '$lib/ask';
+	import { inkLogo } from '$lib/actions/inkLogo';
+	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -12,7 +12,6 @@
 	import {
 		channels,
 		currentChannel,
-		createThread,
 		deleteChannel,
 		markMessagesAsRead,
 		markChannelAsRead,
@@ -56,6 +55,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import BreakoutRoomsModal from './BreakoutRoomsModal.svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inFewWords } from '$lib/inFewWords';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import UserPopout from './UserPopout.svelte';
 	import ChannelSettingsModal from './sidebar/ChannelSettingsModal.svelte';
@@ -73,8 +73,7 @@
 		formatGlimpseTime,
 		resolveDropGap,
 		resolveSidebarPlace,
-		sidebarWidthTier,
-		summarizeGlimpseMessage
+		sidebarWidthTier
 	} from './sidebar/channelSidebarHelpers';
 	import type { ChannelNoun } from './sidebar/channelSidebarHelpers';
 	import type { DragAnchor, DropGap } from './sidebar/channelSidebarHelpers';
@@ -84,6 +83,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { canCreateInvites } from '$lib/inviteLink';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';
@@ -100,7 +100,7 @@
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
-	import { isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isTextLikeChannelType } from '$lib/channelTypes';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -310,8 +310,12 @@
 	$: dmUnreadCount = $channels
 		.filter((ch) => ch.type === 'dm' || ch.type === 'group')
 		.reduce((sum, ch) => sum + (Number($channelUnreadCounts[ch.id]) || 0), 0);
+	let InviteFriend: Component<{ onclose: () => void }> | null = null;
+	async function inviteFriend(): Promise<void> {
+		try { InviteFriend = (await import('$lib/components/InviteFriend.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
+	}
 	$: canTogglePersistMessages = $currentUser?.highestRole === 'owner';
-	$: canManageWatchQueue = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canManageVoiceSettings = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canModerateVoiceMembers = ['owner', 'admin', 'mod'].includes($currentUser?.highestRole || '');
 	// Mirrors the backend `is_admin` gate in core/crates/wabi-server/src/api/channels.rs
@@ -401,6 +405,8 @@
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
+	/** What is said in a live room is for those inside: from here there is only its promise. */
+	$: glimpseLive = isLiveRoom(glimpseChannel);
 	// Store-reactive ($channelMessages auto-subscribes; an imperative get()
 	// here would freeze the peek on its first evaluation). Chat order,
 	// oldest→newest — the popout opens auto-scrolled to the bottom.
@@ -446,10 +452,6 @@
 		glimpseChannelId = null;
 		(e.currentTarget as HTMLElement | null)?.blur?.();
 		handleChannelClick(id);
-	}
-	async function handleCreateThread(ch: Channel) {
-		const name = await askText({ title: $_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), label: $_('ask.name'), value: $_('chan_sidebar.thread_default', { values: { name: ch.name } }), confirm: $_('ask.create'), cancel: $_('common.cancel') });
-		if (name) createThread(ch.id, name);
 	}
 	function getVoiceMembers(id: string) { return $voiceChannelMembers[id] || []; }
 	function isConnectedToVoice(id: string) { return connectedVoiceChannelIds.has(id); }
@@ -990,6 +992,7 @@
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
+			if (createdId) void showNew(createdId, parentId);
 			// Project channels land in the shared Project workspace.
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
@@ -1001,6 +1004,15 @@
 		} finally {
 			creatingChannel = false;
 		}
+	}
+	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
+	async function showNew(id: string, folderId: string | null) {
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
+		isTextSectionExpanded = true;
+		await tick();
+		const row = CSS.escape(id);
+		channelSectionEl?.querySelector(`[data-channel-id="${row}"], [data-folder-id="${row}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
@@ -1107,6 +1119,9 @@
 		const muted = state.muted.has(ch.id);
 		const items: MenuEntry[] = [];
 
+		if (isCategory && canCreateChannel) {
+			items.push({ id: 'new-channel-here', label: $_('chan_sidebar.new_channel_here'), icon: 'plus', onSelect: () => openCreateForm('text', ch.id) });
+		}
 		if (!isCategory) {
 			const ways: MenuEntry[] = [];
 			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
@@ -1124,9 +1139,6 @@
 				ways.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
 			}
 			if (ways.length) items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') }, ...ways);
-			if (ch.type === 'text' || ch.type === 'public' || !ch.type) {
-				items.push({ id: 'create-thread', label: $_('chan_sidebar.new_thread'), icon: 'reply', onSelect: () => handleCreateThread(ch) });
-			}
 		}
 
 		const alertIds = channelsToAlert(ch);
@@ -1216,15 +1228,13 @@
 		return items;
 	}
 
-	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons). */
-	function openCreateForm(type: CreateableChannelType) {
+	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons), or in a folder (its own + and menu). */
+	function openCreateForm(type: CreateableChannelType, folderId = 'none') {
 		if (type === 'lore' && !loreAvailable) return;
 		newChannelType = type;
 		createChannelError = '';
-		if (type === 'category') {
-			createFolderChoice = 'none';
-			createNewFolderName = '';
-		}
+		createFolderChoice = type === 'category' ? 'none' : folderId;
+		createNewFolderName = '';
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
@@ -1303,7 +1313,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}
@@ -1346,6 +1356,13 @@
 		</button>
 	{/snippet}
 
+	{#snippet inviteButton()}
+		<button class="channel-btn messages-hub-btn sb-invite" type="button" aria-haspopup="dialog" aria-label={$_('host_page.invite_friend')} on:click={() => void inviteFriend()}>
+			<span class="row-glyph" aria-hidden="true"><Icon name="userPlus" size={18} /></span>
+			<span class="row-name">{$_('host_page.invite_friend')}</span>
+		</button>
+	{/snippet}
+
 	<!-- Masthead: row A (community, Switch server) + row B (search), one hairline at --w-mast. -->
 	<header class="sb-mast">
 		<div class="sb-head">
@@ -1385,6 +1402,13 @@
 				<Tooltip text={$_('places.dms')} placement="right" describe={false}>{@render dmsButton()}</Tooltip>
 			{:else}
 				{@render dmsButton()}
+			{/if}
+			{#if canCreateInvites($currentUser?.highestRole)}
+				{#if isCompactSidebar}
+					<Tooltip text={$_('host_page.invite_friend')} placement="right" describe={false}>{@render inviteButton()}</Tooltip>
+				{:else}
+					{@render inviteButton()}
+				{/if}
 			{/if}
 		</div>
 
@@ -1429,6 +1453,11 @@
 				<Tooltip text={item.channel.name} placement="right" describe={false}>{@render folderToggle()}</Tooltip>
 			{:else}
 				{@render folderToggle()}
+				{#if canCreateChannel}
+					<Tooltip text={$_('sidebar.new_channel')}>
+						<button class="w-ibtn category-add" type="button" aria-label={$_('chan_sidebar.new_channel_in', { values: { name: item.channel.name } })} on:click={() => openCreateForm('text', item.id)}><Icon name="plus" size={14} /></button>
+					</Tooltip>
+				{/if}
 			{/if}
 		</div>
 		{#if !collapsedCategories.has(item.id)}
@@ -1527,7 +1556,7 @@
 					>
 						#{glimpseChannel.name}
 					</button>
-					<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>
+					{#if !glimpseLive}<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>{/if}
 				</div>
 				<button
 					type="button"
@@ -1539,7 +1568,9 @@
 					{followedChannelIds.has(glimpseChannel.id) ? $_('chan_sidebar.following') : $_('chan_sidebar.follow')}
 				</button>
 			</div>
-			{#if glimpseChannelMessages.length > 0}
+			{#if glimpseLive}
+				<p class="channel-glimpse-empty">{$_('live.promise')}</p>
+			{:else if glimpseChannelMessages.length > 0}
 				<div class="channel-glimpse-messages" bind:this={glimpseMessagesEl}>
 					{#each glimpseChannelMessages as message, messageIndex (message.id || message.clientMessageId || `glimpse-${messageIndex}`)}
 						<div class="channel-glimpse-message">
@@ -1547,7 +1578,7 @@
 								<strong>{message.user}</strong>
 								<span>{formatGlimpseTime(message.timestamp)}</span>
 							</div>
-							<p>{summarizeGlimpseMessage(message)}</p>
+							<p>{$inFewWords(message, glimpseChannel.id).words}</p>
 						</div>
 					{/each}
 				</div>
@@ -1573,8 +1604,9 @@
 	onSecondary={() => void confirmDeleteChannelPreserveChildren()}
 	onCancel={() => { if (!deletingChannel) showDeleteConfirm = false; }}
 />
+{#if InviteFriend}<InviteFriend onclose={() => (InviteFriend = null)} />{/if}
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
 {#if showChannelSettingsModal && selectedChannelForSettings}
-	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageWatchQueue} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
+	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
 {/if}

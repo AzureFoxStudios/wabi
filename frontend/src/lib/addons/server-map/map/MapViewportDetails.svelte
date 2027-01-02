@@ -36,6 +36,8 @@
 	export let mapPanY: number;
 	export let viewRotation: number;
 	export let isCompactLayout: boolean;
+	/** Only a look at the place: see MapVectorStage. */
+	export let glance = false;
 
 	function getEffectivePoiRenderMode(poi: PlacePoiRecord): PlacePoiRecord['renderMode'] {
 		return resolvePoiRenderMode(poi.renderMode, poiDisplayPreference as MapPoiDisplayPreference);
@@ -134,7 +136,7 @@
 			{/if}
 		</div>
 	{:else if surfaceMode === 'osm' && embedUrl}
-		<MapVectorStage latitude={stagePlace?.lat ?? undefined} longitude={stagePlace?.lon ?? undefined} />
+		<MapVectorStage latitude={stagePlace?.lat ?? undefined} longitude={stagePlace?.lon ?? undefined} {glance} />
 	{:else}
 		<div class="visual-fallback">
 			{#if canManagePlaces}

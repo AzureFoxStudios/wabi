@@ -64,9 +64,9 @@
 		type JumpPersonInput,
 		type JumpResult,
 		type JumpStep,
-		type OfficeAddonState,
-		type PendingPaletteKey
+		type OfficeAddonState
 	} from '$lib/jumpIndex';
+	import type { PendingPaletteKey } from '$lib/jumpKeys';
 	import { buildMixedRoot, splitRootSections } from '$lib/components/sidebar/channelSidebarHelpers';
 	import { channels, currentChannel } from '$lib/channelStore';
 	import { openChannel } from '$lib/channelNavigation';

@@ -8,7 +8,7 @@ import '../src/styles/styles.css';
 import { socketManager } from '../src/lib/socketConnection';
 import { socket, connected } from '../src/lib/socketConnectionState';
 import { setAuthToken, setStoredDbUserId, setStoredUsername } from '../src/lib/authSession';
-import { setConfiguredServerUrl } from '../src/lib/serverUrl';
+import { getServerUrl, setConfiguredServerUrl } from '../src/lib/serverUrl';
 import { channels, joinChannel, currentChannel, channelLoadingOlder } from '../src/lib/channelStore';
 import { channelMessages, unreadCount, channelUnreadCounts } from '../src/lib/messageStore';
 import { voiceChannelMembers, banUser, bannedUserIds } from '../src/lib/presenceStore';
@@ -53,6 +53,7 @@ function install() {
   manager.destroySocket();
   fixture = new FixtureSocket();
   manager.socketInstance = fixture;
+  manager.currentServerUrl = getServerUrl();
   manager.username = 'Owner';
   manager.state = 'connecting';
   socket.set(fixture as any);

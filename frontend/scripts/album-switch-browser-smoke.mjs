@@ -144,10 +144,10 @@ try {
 		await choose(page, 'Ropes');
 		await page.waitForTimeout(300);
 		await call(`/albums/${secret}/items/${(await inAlbum(secret))[0].id}/spoiler`, 'PUT', { spoiler: true }, mira);
-		await card(page, 'Secrets').locator('.cover--on').waitFor();
+		await card(page, 'Secrets').locator('.cover').waitFor();
 		go();
 		await page.waitForTimeout(800);
-		assert.equal(await card(page, 'Secrets').locator('.cover--on').count(), 1);
+		assert.equal(await card(page, 'Secrets').locator('.cover').count(), 1);
 		await page.unroute(where);
 		await call(`/albums/${secret}`, 'DELETE', undefined, mira);
 		await card(page, 'Secrets').waitFor({ state: 'detached' });
@@ -587,9 +587,9 @@ try {
 		await row(page, 'boat-1.png').waitFor();
 		const first = (await names(page))[0], dots = row(page, first).getByRole('button', { name: `Actions for ${first}`, exact: true });
 		await dots.click();
-		assert.deepEqual(await entries(), ['Open', 'Open in new tab', 'Download', 'Edit title and caption', 'Mark as spoiler', 'Delete']);
+		assert.deepEqual(await entries(), ['Open', 'Open in a new tab', 'Copy picture', 'Download', 'Edit title and caption', 'Mark as spoiler', 'Delete']);
 		await picture(page, 'menu');
-		const [opened] = await Promise.all([page.context().waitForEvent('page'), pressed('Open in new tab')]);
+		const [opened] = await Promise.all([page.context().waitForEvent('page'), pressed('Open in a new tab')]);
 		await opened.waitForLoadState();
 		assert.ok(await opened.evaluate(() => document.images[0]?.naturalWidth > 0));
 		await opened.close();
@@ -599,7 +599,7 @@ try {
 		await dots.click();
 		await pressed('Open');
 		await viewer(page).locator('.stand').click({ button: 'right', position: { x: 40, y: 40 } });
-		assert.deepEqual(await entries(), ['Open in new tab', 'Download', 'Edit title and caption', 'Mark as spoiler', 'Delete']);
+		assert.deepEqual(await entries(), ['Open in a new tab', 'Copy picture', 'Download', 'Edit title and caption', 'Mark as spoiler', 'Delete']);
 		await picture(page, 'viewer-menu');
 		await pressed('Edit title and caption');
 		const form = page.getByRole('dialog', { name: 'Edit title and caption' });

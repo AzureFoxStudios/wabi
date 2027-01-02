@@ -8,9 +8,9 @@ import { applyTheme, loadThemeFromLocalStorage, saveThemeToLocalStorage, resolve
 import { applyPanelColors } from './panelColors';
 import { fetchThemePreferences, getBackgroundImageFromPrefs } from './themeApi';
 import { get } from 'svelte/store';
-import { themeRecord } from './themeRecord';
+import { accountThemeIsHere, themeRecord, waitForAccountTheme, withChangesMeanwhile } from './themeRecord';
 import { startupMark, startupMeasure } from '$lib/startupProfiler';
-import { authSessionGeneration } from '$lib/authSession';
+import { authSessionGeneration, keyOfAccount } from '$lib/authSession';
 
 /**
  * Paints the document from the stores. The background is theme-agnostic: the independent top-level
@@ -45,13 +45,15 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 	startupMark('theme:initialize:start');
 	try {
 		themeStore.setLoading(true);
+		accountThemeIsHere();
 
 		if (isRegistered) {
 			// Stale-while-revalidate: paint the last-known theme from localStorage
 			// IMMEDIATELY so returning users never stare at an unthemed page while
 			// the server roundtrip completes, then reconcile with the server
 			// (server remains source of truth and overwrites on arrival).
-			const snapshot = loadThemeFromLocalStorage();
+			const ofAccount = keyOfAccount('wabi-theme');
+			const snapshot = (ofAccount && loadThemeFromLocalStorage(ofAccount)) || loadThemeFromLocalStorage();
 			if (snapshot) {
 				themeStore.load(snapshot);
 				// Snapshot may carry a top-level background (new) or only the
@@ -60,16 +62,19 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 				loadBackgroundImageSetting(snapshot.background_image ?? null);
 				applyFromStores();
 			}
+			waitForAccountTheme();
 			try {
 				console.log('[Theme] Attempting to load preferences from server (registered user)...');
 				startupMark('theme:fetch:start');
 				const session = authSessionGeneration();
-				const prefs = await fetchThemePreferences();
+				const own = await fetchThemePreferences();
 				// They signed out meanwhile: this is not the theme of whoever is here now.
 				if (authSessionGeneration() !== session) return;
 				startupMark('theme:fetch:end');
 				startupMeasure('theme:fetch', 'theme:fetch:start', 'theme:fetch:end');
+				const prefs = withChangesMeanwhile(own);
 				themeStore.load(prefs);
+				accountThemeIsHere();
 				// Load the theme-agnostic background next to theme prefs.
 				// Migration: raw top-level only — legacy customTheme fallback
 				// is resolved at apply time, never deleted here.

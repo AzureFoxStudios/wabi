@@ -8,7 +8,7 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
-	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { listReader, onAiListNews } from '$lib/aiListNews';
 	import { askAndDecide } from '$lib/ownerAiDecision';
 	import { groupRequests, loadOwnerAiRequests, ownerAiRow, type OwnerAiAction, type OwnerAiList, type OwnerAiRow } from '$lib/ownerAiRequests';
@@ -71,7 +71,7 @@
 	}
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
 	onMount(() => onAiListNews(() => void hear()));
-	onMount(() => onAuthSessionCleared(clear));
+	onMount(() => onSignedOutHere(clear));
 	onDestroy(clear);
 
 	async function decide(action: OwnerAiAction, row: OwnerAiRow): Promise<void> {

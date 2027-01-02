@@ -112,7 +112,7 @@
 				<p class="first-room__who"><b>{line.name}</b> <time datetime={new Date(line.at).toISOString()}>{clock.format(line.at)}</time></p>
 				{#if line.text}<p class="first-room__words">{line.text}</p>{/if}
 				{#if line.instead}<p class="first-room__instead">{$_(`first_room.${line.instead}`)}</p>{/if}
-				{#if line.waiting === 'again'}<p class="first-room__instead" role="status">{$_('first_room.again')}</p>{/if}
+				{#if line.waiting && line.waiting !== 'sending'}<p class="first-room__instead" role="status">{$_(`first_room.${line.waiting}`)}</p>{/if}
 			</article>
 		{/each}
 	</div>

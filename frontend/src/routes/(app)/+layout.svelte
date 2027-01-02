@@ -15,10 +15,12 @@
 	import '../../styles/panels-skin.css';
 	import '../../styles/desktop-shell.css';
 	import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
-	// Phase 4 boot optimization: katex/prism CSS moved next to their JS usage
+	// Phase 4 boot optimization: prism CSS moved next to their JS usage
 	// in $lib/markdown.ts so they load with the lazy app chunk, not at login.
 	import { onMount, onDestroy } from 'svelte';
 	import SyncLoadingOverlay from '$lib/components/SyncLoadingOverlay.svelte';
+	// Here on every page, so that a sign-out always erases what somebody had not sent yet.
+	import '$lib/draftShelf';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
 	import { initI18n, addDoorWords, _ } from '$lib/i18n';
 	import enDoor from '$lib/i18n/door/en';
@@ -55,7 +57,7 @@
 	import type { Component } from 'svelte';
 	import { get, writable, type Writable } from 'svelte/store';
 	import { closePalette, palette, togglePalette } from '$lib/jumpPalette';
-	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpIndex';
+	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpKeys';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 
 	initI18n();
@@ -400,20 +402,6 @@ function isLocalPreviewHost(): boolean {
 		}
 	});
 </script>
-
-<svelte:head>
-	<meta name="description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:site_name" content="Wabi" />
-	<meta property="og:type" content="website" />
-	<meta property="og:title" content="{$_('layout.meta_title')}" />
-	<meta property="og:description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:image" content="https://wabi.chat/screenshot-wide.png" />
-	<meta property="og:image:alt" content="{$_('layout.meta_img_alt')}" />
-	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:title" content="{$_('layout.meta_title')}" />
-	<meta name="twitter:description" content="{$_('layout.meta_desc')}" />
-	<meta name="twitter:image" content="https://wabi.chat/screenshot-wide.png" />
-</svelte:head>
 
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 

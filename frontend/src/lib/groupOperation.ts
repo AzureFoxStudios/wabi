@@ -1,5 +1,6 @@
 import type { Socket } from 'socket.io-client';
 import type { Channel } from './socket-types';
+import { limitRefusalText } from './limitRefusal';
 import { membershipRevision, validGroupSnapshot } from './groupMembership';
 
 export type GroupOperation = 'create' | 'add' | 'kick' | 'leave';
@@ -10,6 +11,8 @@ type GroupSocket = Pick<Socket, 'id' | 'connected' | 'on' | 'off' | 'emit'>;
 export class GroupOperationError extends Error {
   constructor(public code: string, message: string) { super(message); this.name = 'GroupOperationError'; }
 }
+
+export const uncertain = () => new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation. The group may have changed; reconnect and review before retrying.');
 
 /** One correlated application result, not Socket.IO's emit/transport receipt.
  * Never buffer membership edits offline or guess whether a timed-out write ran. */
@@ -32,13 +35,12 @@ export function requestGroupOperation(
       signal?.removeEventListener('abort', cancelled);
       if (error) reject(error); else resolve(result!);
     };
-    const uncertain = () => new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation. The group may have changed; reconnect and review before retrying.');
     const acknowledged = (reply: any) => {
       if (reply?.requestId !== data.requestId || reply?.operation !== operation ||
           (operation !== 'create' && reply?.channelId !== data.channelId)) return;
       if (!current() || !socket.connected || socket.id !== socketId) { finish(uncertain()); return; }
       if (reply.ok === false) {
-        finish(new GroupOperationError(typeof reply.code === 'string' ? reply.code : 'DENIED', typeof reply.error === 'string' ? reply.error : 'Group operation denied'));
+        finish(new GroupOperationError(typeof reply.code === 'string' ? reply.code : 'DENIED', limitRefusalText(reply) ?? (typeof reply.error === 'string' ? reply.error : 'Group operation denied')));
       } else if (reply.ok === true && typeof reply.channelId === 'string' && membershipRevision(reply.membershipRevision) !== null &&
           ((operation === 'leave' && reply.channel === null) ||
             (validGroupSnapshot(reply.channel) && reply.channel.id === reply.channelId && reply.channel.membershipRevision === reply.membershipRevision))) {

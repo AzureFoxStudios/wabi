@@ -21,10 +21,6 @@ import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
 import { loadOlderHistory } from './messagePagination';
 import { awaitDmCreation, awaitDmDeletion, normalizeCreateDmTargetId, type DeleteDmResult } from './dmEntry';
-import {
-	joinVoiceChannel as joinCallVoiceChannel,
-	leaveVoiceChannel as leaveCallVoiceChannel
-} from './calling_impl_core';
 
 // Re-export everything from the new socket manager
 
@@ -35,17 +31,20 @@ export class socketManager {
 export const dmPanelSignal = writable<{ channelId: string; otherUser: User } | null>(null);
 export { emojis } from './emoji-store';
 
+/** The sign-in page needs this file as well. What carries a call is a tenth of that page's weight, so it comes with the app. */
+const calls = () => import('./calling_impl_core');
+
 export async function joinVoiceChannel(channelId: string) {
+	const { joinVoiceChannel: join } = await calls();
 	const sock = getSocket();
 	if (!sock) throw new Error('Socket is not connected');
-	return joinCallVoiceChannel(sock, channelId);
+	return join(sock, channelId);
 }
 
+/** Also while the app makes a new connection and has none just now: then it does not go back into the room with it. */
 export async function leaveVoiceChannel(channelId?: string) {
-	const sock = getSocket();
-	if (!sock) throw new Error('Socket is not connected');
-	if (!channelId) return;
-	return leaveCallVoiceChannel(sock, channelId);
+	const { leaveVoiceChannel: leave } = await calls();
+	if (channelId) await leave(getSocket(), channelId);
 }
 
 export function retryDecryptLoadedDmMessages() { console.warn('[stub] retryDecryptLoadedDmMessages'); }
@@ -86,13 +85,13 @@ export function createDM(userId: string): Promise<CreateDMResult> {
 	return awaitDmCreation(sock, targetUserId);
 }
 
-/** Resolves with the server's answer for this DM, so a refusal can be shown. */
+/** Resolves with the server's answer for this DM, so a refusal can be shown. Throws when it could neither be sent nor kept for later. */
 export async function deleteDM(channelId: string): Promise<DeleteDmResult> {
 	const sock = getSocket();
-	if (!sock) return { ok: false, error: 'Not connected' };
-	const db = getWabiDB();
-	const online = get(connected);
-	if (db && !online) {
+	// Between two attempts to connect there is no socket at all.
+	if (!sock || !get(connected)) {
+		const db = getWabiDB();
+		if (!db) throw new Error('Not connected');
 		await db.enqueue({ scopeId: 'corechat', type: 'delete-dm', payload: { channelId } });
 		return { ok: true, queued: true };
 	}

@@ -6,7 +6,8 @@
 // - the next start screen speaks to somebody who has just joined, and makes room for the app, also when
 //   the end of that page comes long after everything else;
 // - a stylesheet that gets lost comes again by itself, and one that is gone from the server holds nothing up;
-//   for a script, "Try again" brings the page with the invitation back;
+// - a script that gets lost: the page starts over by itself, still with the invitation. One that stays away ends
+//   in "Try again", which does the same;
 // - no signal at all after "Join": the page stays and goes on by itself, and Back does not lead to it;
 // - all of this also when the small room (first-room-browser-smoke.mjs) does not make it here;
 // - an invitation to another server counts only there, never under this address;
@@ -247,20 +248,35 @@ try {
 		await page.context().close();
 	}
 
-	// A script that gets lost: no browser asks for it again by itself, so the page says so. Without the first of
-	// these nothing starts. Without the second, the invitation's own, everything does and ends in an error page.
+	// A script that gets lost: no browser asks for it again by itself, so the page fetches it and starts over, and says
+	// so when that takes long. Without the first of these nothing starts. Without the second, the invitation's own,
+	// everything does and would end in an error page.
 	for (const script of [/"(\/_app\/immutable\/entry\/app\.[^"]+\.js)"/.exec(html)[1], files.join.find((path) => /\/nodes\/(?![01]\.)[^/]+\.js$/.test(path))]) {
 		const { page, start } = await phone();
 		trouble = (path) => path === script ? 'cut' : undefined;
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		const lost = start.getByText('Part of this page got lost on the way.', { exact: true });
 		await lost.waitFor();
-		if (script.includes('/nodes/')) await page.locator('#error-title').waitFor({ state: 'attached' }); // behind the start screen
-		assert.ok(await lost.isVisible());
+		assert.equal(await page.locator('#error-title').count(), 0, 'no error page');
 		assert.equal(await start.getByText('Work offline', { exact: true }).isVisible(), false);
 		letGo();
-		await start.getByRole('button', { name: 'Try again' }).click();
 		await page.locator('#new-name').waitFor(); // the form: the page still has the invitation
+		await page.context().close();
+	}
+
+	{ // One that stays away although the server answers: three more starts, then the page stands still, and its button works.
+		const { page, start } = await phone(), script = files.join.find((path) => /\/nodes\/(?![01]\.)[^/]+\.js$/.test(path));
+		let starts = 0;
+		page.on('domcontentloaded', () => starts++);
+		trouble = (path) => path === script ? 'gone' : undefined;
+		await page.goto(await invite(), { waitUntil: 'commit' });
+		const lost = start.getByText('Part of this page got lost on the way.', { exact: true });
+		for (let wait = 0; !(starts === 4 && await lost.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
+		await page.waitForTimeout(3000);
+		assert.equal(starts, 4, 'the page does not start over for ever');
+		letGo();
+		await start.getByRole('button', { name: 'Try again' }).click();
+		await page.locator('#new-name').waitFor();
 		await page.context().close();
 	}
 	console.log('PASS: an invitation on a weak signal');

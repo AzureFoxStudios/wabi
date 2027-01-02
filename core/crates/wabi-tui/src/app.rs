@@ -3058,7 +3058,7 @@ pub(crate) mod tests {
     async fn a_staff_password_reset_is_told_after_signing_in() {
         let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for (at, told) in [(Some(1_766_000_000_000), true), (None, false)] {
-            let (mut app, _cfg) = signed_in_app("reset").await;
+            let (mut app, _cfg) = signed_in_app("reset-asks").await;
             app.api = ApiClient::new("http://127.0.0.1:1");
             app.mode = AppMode::LoginLoading;
             app.login_request_id = 7;

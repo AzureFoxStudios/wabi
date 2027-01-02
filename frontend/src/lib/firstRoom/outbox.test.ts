@@ -1,0 +1,41 @@
+/** What the small room writes down, in the hands of the real app: its queue, its connection and its rows. */
+import { beforeEach, expect, test } from 'bun:test';
+import { arrive, kept, load, openPage, rows, server, settle } from '../../../test/lineFixture';
+import { outboxOf } from './outbox';
+
+const NAME = 'optimistic:1-2-3-4', hall = outboxOf('hall');
+const accepted = { channelId: 'hall', clientMessageId: NAME, messageId: 'm1', timestamp: Date.now() };
+beforeEach(async () => { server.run = 'run 1'; await openPage(); });
+
+test('the page closes while a message is on its way: the app sends the same one again, and it stands there once', async () => {
+	await hall.note(NAME, 'hello', 'run 1');
+	await load();
+	expect(rows().map(({ text }) => text)).toEqual(['hello']);
+	const line = await arrive();
+	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello', type: 'text', clientMessageId: NAME }]);
+	line.receive('message-accepted', accepted);
+	await settle();
+	expect(rows().map(({ id, text }) => [id, text])).toEqual([['m1', 'hello']]);
+	expect(kept.size).toBe(0);
+});
+
+test('without the word of the server the app does not send it again by itself, and shows it', async () => {
+	await hall.note(NAME, 'hello', undefined);
+	await load();
+	const line = await arrive();
+	expect(line.all('message')).toEqual([]);
+	expect(rows().map(({ text }) => text)).toEqual(['hello']);
+	expect(kept.size).toBe(1);
+});
+
+test('once the server has answered nothing of it is left, whatever it said', async () => {
+	await hall.note(NAME, 'hello', 'run 1');
+	await hall.there(NAME, 'm1', accepted.timestamp);
+	expect(kept.size).toBe(0);
+	await hall.note(NAME, 'too long', 'run 1');
+	await hall.back(NAME);
+	expect(kept.size).toBe(0);
+	await load();
+	expect((await arrive()).all('message')).toEqual([]);
+	expect(rows()).toEqual([]);
+});

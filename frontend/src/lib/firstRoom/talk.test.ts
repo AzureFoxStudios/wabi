@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { talkIn, type Talk, type Written } from './talk';
+import { talkIn, type Outbox, type Talk, type Written } from './talk';
 
-/** A server that knows a message it gets a second time, as the real one does (message_repeats.rs). */
-function room() {
+/** A server that knows a message it gets a second time, as the real one does (message_repeats.rs), and says so. */
+function room(knows_repeats: string | undefined = 'run 1') {
 	const written: Written[] = [], names = new Map<string, Written>();
 	let clock = 1000;
 	const write = (user_id: string, content: string, more: Partial<Written> = {}): Written => {
@@ -26,7 +26,7 @@ function room() {
 			const url = new URL(path, 'http://home/'), after = url.searchParams.get('after'), from = after ? written.findIndex(({ id }) => id === after) : -1;
 			if (after && from < 0) return Response.json({ error: 'gone' }, { status: 404 });
 			const limit = Number(url.searchParams.get('limit'));
-			answer = Response.json({ messages: after ? written.slice(from + 1, from + 1 + limit) : written.slice(-limit) });
+			answer = Response.json({ messages: after ? written.slice(from + 1, from + 1 + limit) : written.slice(-limit), knows_repeats });
 		}
 		if (trouble === 'answer lost') throw new TypeError('offline');
 		return answer;
@@ -34,8 +34,11 @@ function room() {
 	return { written, write, ask, on: (trouble: typeof line) => { line = trouble; } };
 }
 
+/** What stands in the app's outbox, by name: its words, and what the server had said about repeats. */
+const kept = new Map<string, [string, string?]>();
+const outbox: Outbox = { note: async (name, text, knows) => { kept.set(name, [text, knows]); }, there: async (name) => { kept.delete(name); }, back: async (name) => { kept.delete(name); } };
 let server: ReturnType<typeof room>, talk: Talk, count = 0;
-beforeEach(() => { server = room(); count = 0; talk = talkIn('general', { id: '7', name: 'Mia' }, server.ask, { wait: async () => {}, now: () => 5000 + count, name: () => `n${++count}` }); });
+beforeEach(() => { kept.clear(); server = room(); count = 0; talk = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: async () => {}, now: () => 5000 + count, name: () => `n${++count}` }); });
 afterEach(() => talk.stop());
 const words = () => get(talk.lines).map(({ text, waiting }) => waiting ? `${text}…` : text);
 const there = () => server.written.map(({ content }) => content);
@@ -91,7 +94,7 @@ test('one that was seen in the room before its answer was given up stays as it i
 		const answer = await server.ask(path, method, body);
 		if (method === 'POST') await new Promise<void>((_, reject) => { giveUp = () => reject(new TypeError('too late')); });
 		return answer;
-	}, { wait: async () => {}, name: () => 'one' });
+	}, outbox, { wait: async () => {}, name: () => 'one' });
 	slow.send('hello');
 	await new Promise((resolve) => setTimeout(resolve));
 	await slow.look();
@@ -119,7 +122,7 @@ test('on any line that loses half of everything, each message is there exactly o
 		let seed = round * 7919 + 1;
 		const chance = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 		server.on(() => { const fate = chance(); return fate < 0.25 ? 'lost' : fate < 0.5 ? 'answer lost' : fate < 0.55 ? new Response('', { status: 503 }) : undefined; });
-		const one = talkIn('general', { id: '7', name: 'Mia' }, server.ask, { wait: async () => {}, name: () => `r${round}-${++count}` });
+		const one = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: async () => {}, name: () => `r${round}-${++count}` });
 		const said = ['a', 'a', 'b', 'a', 'c'];
 		for (const text of said) { one.send(text); if (chance() < 0.5) void one.look().catch(() => {}); }
 		await one.settled();
@@ -127,6 +130,7 @@ test('on any line that loses half of everything, each message is there exactly o
 		await one.look();
 		expect(there()).toEqual(said);
 		expect(get(one.lines).map(({ text }) => text)).toEqual(said);
+		expect(kept.size).toBe(0);
 		one.stop();
 	}
 });
@@ -138,23 +142,61 @@ test('a message the server does not take comes back to be changed, and the next 
 	await talk.settled();
 	expect(get(talk.refused)).toEqual({ text: 'much too long', reason: 'Too long' });
 	expect(words()).toEqual(['short']);
+	expect(kept.size).toBe(0); // they are in the field again, and not in the app's list as well
 	talk.takenBack();
 	expect(get(talk.refused)).toBeNull();
 });
 
-test('a server that breaks on a message gives the words back after a while, and a page in place of an answer does too', async () => {
+test('a server that breaks on a message is asked six times, then the app is to find out, and a page in place of a no gives the words back', async () => {
 	let posts = 0;
 	server.on((_, method) => method === 'POST' ? (posts++, new Response('<html>', { status: 500 })) : undefined);
 	talk.send('hello');
 	await talk.settled();
 	expect(posts).toBe(6);
-	expect(get(talk.refused)).toEqual({ text: 'hello', reason: '500' });
-	talk.takenBack();
+	expect(get(talk.refused)).toBeNull();
+	expect(get(talk.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', 'unsure']]);
+	expect([...kept.values()]).toEqual([['hello', 'run 1']]);
 	server.on((_, method) => method === 'POST' ? new Response('<html>No</html>', { status: 403 }) : undefined);
 	talk.send('and now?');
 	await talk.settled();
 	expect(get(talk.refused)).toEqual({ text: 'and now?', reason: '403' });
-	expect(words()).toEqual([]);
+	expect(words()).toEqual(['hello…']);
+});
+
+test('to a server that does not say that it knows repeats, a message goes once, whatever becomes of the answer', async () => {
+	for (const arrives of [true, false]) {
+		kept.clear();
+		server = room('');
+		let posts = 0;
+		server.on((_, method) => method === 'POST' ? (posts++, arrives ? 'answer lost' : 'lost') : undefined);
+		const one = talkIn('general', { id: '7', name: 'Mia' }, server.ask, outbox, { wait: async () => {} });
+		one.send('hello');
+		await one.settled();
+		expect(posts).toBe(1);
+		expect(get(one.lines).map(({ waiting }) => waiting)).toEqual(['unsure']);
+		expect([...kept.values()]).toEqual([['hello', undefined]]); // without the word the app does not send it again either
+		// It may stand in the room all the same. Then it is this one, and nothing of it waits any more.
+		await one.look();
+		expect(get(one.lines).map(({ text, waiting }) => [text, waiting])).toEqual([['hello', arrives ? undefined : 'unsure']]);
+		expect(kept.size).toBe(arrives ? 0 : 1);
+		one.stop();
+	}
+});
+
+test('it is written down before it leaves, and nothing leaves before the server has said what it knows', async () => {
+	const order: string[] = [];
+	server.on((_, method) => { order.push(method === 'POST' ? `sent, ${kept.size} kept` : 'read'); return order.length === 1 ? 'lost' : undefined; });
+	talk.send('hello');
+	await talk.settled();
+	expect(order).toEqual(['read', 'read', 'sent, 1 kept']);
+	expect(kept.size).toBe(0);
+});
+
+test('where nobody may read, a message still goes', async () => {
+	server.on((_, method) => method === 'GET' ? Response.json({ error: 'no' }, { status: 403 }) : undefined);
+	talk.send('hello');
+	await talk.settled();
+	expect(there()).toEqual(['hello']);
 });
 
 test('what this page cannot show is never shown as something else', async () => {
@@ -167,7 +209,10 @@ test('what this page cannot show is never shown as something else', async () => 
 	expect(get(talk.lines).map(({ text, instead }) => [text, instead])).toEqual([['', 'encrypted'], ['', 'spoiler'], ['', 'spoiler'], ['', 'file'], ['look', 'file']]);
 });
 
-test('nothing it holds is written to the device', async () => {
-	const source = await Promise.all(['talk.ts', 'open.ts', 'appSide.ts', 'FirstRoom.svelte'].map((file) => Bun.file(new URL(file, import.meta.url)).text()));
+test('nothing but the outbox writes to the device, and that holds what was sent, not what is only typed or read', async () => {
+	const source = await Promise.all(['talk.ts', 'open.ts', 'appSide.ts', 'FirstRoom.svelte', 'outbox.ts'].map((file) => Bun.file(new URL(file, import.meta.url)).text()));
 	expect(source.join('\n')).not.toMatch(/localStorage|sessionStorage|indexedDB|caches\./);
+	server.write('1', 'old');
+	await talk.look();
+	expect(kept.size).toBe(0);
 });

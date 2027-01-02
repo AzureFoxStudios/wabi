@@ -6,11 +6,11 @@
 // can be diagnosed from the wire.
 //
 // Usage:
-//   node scripts/probe-init-payload.mjs [https://wabi.chat]
+//   node scripts/probe-init-payload.mjs [https://wabi.example.org]
 //   WABI_BASE=http://192.0.2.10:3001 node scripts/probe-init-payload.mjs
 import { io } from 'socket.io-client';
 
-const BASE = process.env.WABI_BASE || process.argv[2] || 'https://wabi.chat';
+const BASE = process.env.WABI_BASE || process.argv[2] || 'http://127.0.0.1:3001';
 
 const sock = io(BASE, {
 	transports: ['websocket'],

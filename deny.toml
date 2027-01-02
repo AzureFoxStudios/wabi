@@ -35,8 +35,6 @@ ignore = [
     { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 (unmaintained, informational, no patched release). Pulled in by i18n-config <- i18n-embed / i18n-embed-fl <- age 0.12 <- wabi-server (build-time i18n metadata). Accepted until 2027-05-13; re-check by 2027-05-13 or when age releases." },
     # Expires 2027-05-13. Register row: RUSTSEC-2024-0384 (section 3a).
     { id = "RUSTSEC-2024-0384", reason = "instant 0.1.13 (unmaintained, informational, no patched release). Pulled in by backoff 0.4 <- rust_socketio 0.6 <- wabi-tui only. Accepted until 2027-05-13; re-check by 2027-05-13 or when rust_socketio releases." },
-    # Expires 2027-05-13. Register row: RUSTSEC-2024-0436 (section 3a).
-    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 (unmaintained, informational, no patched release; proc-macro). Pulled in by ratatui 0.29 <- wabi-tui only. Accepted until 2027-05-13; re-check by 2027-05-13 or when ratatui releases." },
     # Expires 2027-05-13. Register row: RUSTSEC-2026-0215 (section 3).
     { id = "RUSTSEC-2026-0215", reason = "smallstr 0.3.1 (unmaintained, informational, no patched release). Pulled in by yrs 0.24 (CRDT) <- wabi-server. Accepted until 2027-05-13; re-check by 2027-05-13 or when yrs releases." },
 ]

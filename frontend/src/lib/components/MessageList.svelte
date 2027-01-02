@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 	import { watchStickerSound } from '$lib/stickers/preferences';
 	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
@@ -11,7 +11,9 @@
 	import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
-	import { canReactToMessages } from '$lib/messagePermissions';
+	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
+	import { refusedEdits } from '$lib/messageEdits';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -35,30 +37,36 @@
 		getFileIcon,
 		getMediaType,
 		isAudio,
-		isBlendFile,
 		isImage,
 		isMediaUrl,
 		isModelFile,
 		isVideo,
-		isYouTubeUrl,
 		isZipFile
 	} from './message/messageMediaUtils';
 	import {
 		getTranslatorSettingsResolved,
 		requestTranslationDetailed,
+		translationOf,
+		turnsOf,
+		type MessageTranslation,
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
-	import YouTubeWatchEmbed from './plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from './plugins/SpotifyControlsEmbed.svelte';
-	import type { BlendImportSettingsPayload } from './plugins/BlendImportSettingsModal.svelte';
-	import { parseMessage } from '$lib/markdown';
+	import { mentionsEverybody } from '$lib/markdown';
 	import {
 		getStoredAccessibilitySettings,
 		type DeletionCountdownMode
 	} from '$lib/accessibility';
 	import '$lib/prism-theme.css';
 	import { spoilerKeepsClick } from './message/spoilerClick';
+	import { saveAttachment, saveBlob } from './message/attachmentDownload';
+	import { copyOrShow } from './message/copyOrShow';
+	import { authorOf } from './message/streamPeople';
+	import { getUserByUsername, userLookup } from '$lib/userLookupStore';
+	import { coverAgain, uncover } from '$lib/spoilers';
+	import { coverLines } from '$lib/hiddenWords';
+	import { inFewWords } from '$lib/inFewWords';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -128,7 +136,7 @@
 	} from '$lib/placeRegistry';
 	import { messageLink } from '$lib/messageLinks';
 	import { loadNewerHistory } from '$lib/messagePagination';
-	import { WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
+	import { latestStored, WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
@@ -157,13 +165,6 @@
 		admin: 3,
 		owner: 4
 	};
-	const fallbackRoleLabels: Record<string, string> = {
-		owner: $_('server_policy.role_owner'),
-		admin: $_('settings.tabs.admin'),
-		mod: $_('server_policy.role_moderator'),
-		member: $_('upop.role_member'),
-		guest: $_('login.tabs.guest')
-	};
 
 	$: activeChannelId = channelId || $currentChannel || '';
 	$: activeMessageChannel = $channels.find((channel) => channel.id === activeChannelId) || null;
@@ -186,6 +187,13 @@
 		if (hint) showToast(hint, 'info');
 		return hint !== null;
 	}
+
+	/** A message this device has not opened yet has no words to answer or to edit. Its menu says so too. */
+	function stillOpening(message: Message): boolean {
+		const sealed = isE2eeEnvelopeText(message.text);
+		if (sealed) showToast(get(_)('messages.opening_encrypted'), 'info');
+		return sealed;
+	}
 	let messageRenderLimit = MESSAGE_RENDER_BATCH;
 	let lastChannelForRenderWindow: string | null = null;
 	let lastObservedMessageCount = 0;
@@ -193,10 +201,6 @@
 	let burstArrivalTimestamps: number[] = [];
 	let burstAnimationSuppressed = false;
 	let burstAnimationResetHandle: number | null = null;
-	let userBySocketId = new Map<string, User>();
-	let userByDbId = new Map<number, User>();
-	let userByUsername = new Map<string, User>();
-	let userByMentionValue = new Map<string, User>();
 	let messageById = new Map<string, Message>();
 	let ownIdentityIds = new Set<string>();
 	let incomingFilterCache = new Map<string, ChatFilterResult>();
@@ -217,11 +221,8 @@
 	let pendingAlbumUploadMeta: AlbumAnnouncementMeta | null = null;
 	let pendingAlbumUploadMessage: Message | null = null;
 	let albumAnnouncementUploadName: string | null = null;
-	let recentAlbumAnnouncementUploadCounts = new Map<string, number>();
-	let translatedMessages: Record<string, string> = {};
-	// Local view state only: detected source language and manual-translation errors per message.
-	let translationSourceLangs: Record<string, string> = {};
-	let translationErrors: Record<string, string> = {};
+	/** Local view state only: what the translator said when somebody asked, by message. */
+	let translations: Record<string, MessageTranslation> = {};
 	let translatingMessageIds = new Set<string>();
 	// Edit mode state
 	let editingMessageId: string | null = null;
@@ -229,18 +230,12 @@
 	// Delete confirmation state
 	let showDeleteConfirm = false;
 	let messageToDelete: Message | null = null;
-	let showBlendImportSettings = false;
-	let blendImportSourcePath = '';
-	let blendImportFileName = '';
-	let blendImportSubmitting = false;
 	let EmojiPickerComponent: typeof import('./EmojiPicker.svelte').default | null = null;
 	let UserPopoutComponent: typeof import('./UserPopout.svelte').default | null = null;
 	let LinkPreviewComponent: typeof import('./LinkPreview.svelte').default | null = null;
-	let BlendImportSettingsModalComponent: typeof import('./plugins/BlendImportSettingsModal.svelte').default | null = null;
 	let emojiPickerLoadPromise: Promise<void> | null = null;
 	let userPopoutLoadPromise: Promise<void> | null = null;
 	let linkPreviewLoadPromise: Promise<void> | null = null;
-	let blendImportModalLoadPromise: Promise<void> | null = null;
 	$: messageAnimation = (() => {
 		const baseDuration = $animationPassStore.level === 'full' ? 260 : 190;
 		const baseDistance = $animationPassStore.level === 'full' ? 20 : 14;
@@ -306,7 +301,12 @@
 			.then((mod) => {
 				UserPopoutComponent = mod.default;
 			})
-			.catch((error) => console.error('Failed to load UserPopout:', error))
+			.catch((error) => {
+				console.error('Failed to load UserPopout:', error);
+				// Closed again, so that the next press asks for it once more.
+				showUserPopout = false;
+				showToast(get(_)('states.error_load'), 'error');
+			})
 			.finally(() => {
 				userPopoutLoadPromise = null;
 			});
@@ -321,18 +321,6 @@
 			.catch((error) => console.error('Failed to load LinkPreview:', error))
 			.finally(() => {
 				linkPreviewLoadPromise = null;
-			});
-	}
-
-	function ensureBlendImportSettingsModalLoaded(): void {
-		if (BlendImportSettingsModalComponent || blendImportModalLoadPromise) return;
-		blendImportModalLoadPromise = import('./plugins/BlendImportSettingsModal.svelte')
-			.then((mod) => {
-				BlendImportSettingsModalComponent = mod.default;
-			})
-			.catch((error) => console.error('Failed to load BlendImportSettingsModal:', error))
-			.finally(() => {
-				blendImportModalLoadPromise = null;
 			});
 	}
 	// Emoji reaction picker (wired via openReactionPicker / addReaction)
@@ -433,7 +421,8 @@
 		if (key !== retentionRequestKey) {
 			retentionRequestKey = key;
 			retentionEpochs = retentionCache.get(key) ?? null;
-			void refreshRetentionEpochs(activeChannelId, key, ++retentionRequestGeneration);
+			// Nothing said in a live room is kept, so there are no times to ask for.
+			if (!isLiveRoom(activeMessageChannel)) void refreshRetentionEpochs(activeChannelId, key, ++retentionRequestGeneration);
 		}
 	}
 
@@ -491,30 +480,6 @@
 	}
 
 	$: {
-		const nextBySocketId = new Map<string, User>();
-		const nextByDbId = new Map<number, User>();
-		const nextByUsername = new Map<string, User>();
-		const nextByMentionValue = new Map<string, User>();
-		for (const user of $users) {
-			if (user.id) nextBySocketId.set(user.id, user);
-			if (typeof user.dbUserId === 'number') nextByDbId.set(user.dbUserId, user);
-			const usernameKey = user.username.trim().toLowerCase();
-			if (usernameKey) {
-				nextByUsername.set(usernameKey, user);
-				nextByMentionValue.set(usernameKey, user);
-			}
-			const handleKey = user.handle?.trim().toLowerCase();
-			if (handleKey) {
-				nextByMentionValue.set(handleKey, user);
-			}
-		}
-		userBySocketId = nextBySocketId;
-		userByDbId = nextByDbId;
-		userByUsername = nextByUsername;
-		userByMentionValue = nextByMentionValue;
-	}
-
-	$: {
 		// t_14d68056: messageById is a reply-lookup index only (used by
 		// getReplyToMessage). Rebuild it from the *filtered render list* plus
 		// the tail of `messages` instead of re-scanning the full history on
@@ -539,30 +504,9 @@
 		incomingFilterCache = new Map();
 	}
 
-	function getUserByUsername(username: string): User | undefined {
-		const normalized = username.trim().toLowerCase();
-		return userByUsername.get(normalized);
-	}
-
-	function getUserByIdentityId(userId: string | undefined): User | undefined {
-		if (!userId) return undefined;
-		if (userId.startsWith('user-')) {
-			const dbUserId = Number(userId.substring(5));
-			if (!Number.isNaN(dbUserId)) {
-				const byDbId = userByDbId.get(dbUserId);
-				if (byDbId) return byDbId;
-			}
-		}
-		return userBySocketId.get(userId);
-	}
-
-	function getUserByMessageAuthor(message: Message): User | undefined {
-		return getUserByIdentityId(message.userId) || getUserByUsername(message.user || '');
-	}
-
 	function resolveLocalNicknameForMessage(message: Message, author?: User): string {
 		if (!$displayEnhancementSettingsStore.localNicknamesEnabled) return '';
-		const resolvedUser = author || getUserByMessageAuthor(message);
+		const resolvedUser = author || authorOf(message, $userLookup);
 		if (resolvedUser) {
 			const key = getUserIdentityKey(resolvedUser);
 			return key ? $localNicknamesStore[key] || '' : '';
@@ -573,57 +517,12 @@
 
 	function getMessageDisplayUsername(message: Message, author?: User): string {
 		const fallback = (message.user || '').trim();
-		const resolved = author || getUserByMessageAuthor(message);
+		const resolved = author || authorOf(message, $userLookup);
 		const baseName = $displayEnhancementSettingsStore.removeNicknamesEnabled
 			? resolved?.username || fallback || get(_)('messages.unknown_user')
 			: fallback || resolved?.username || get(_)('messages.unknown_user');
 		const localNickname = resolveLocalNicknameForMessage(message, resolved);
 		return localNickname || baseName;
-	}
-
-	$: roleLabelMap = (() => {
-		const labels: Record<string, string> = { ...fallbackRoleLabels };
-		for (const role of $roleDefinitions) {
-			labels[role.roleName] = role.displayName;
-		}
-		return labels;
-	})();
-
-	function getUserTopRoleName(user: User | undefined): string {
-		if (!user) return 'guest';
-		if (user.highestRole) return user.highestRole;
-		return user.dbUserId ? 'member' : 'guest';
-	}
-
-	function getRoleBadgeTone(roleName: string): 'owner' | 'admin' | 'mod' | 'default' {
-		if (roleName === 'owner') return 'owner';
-		if (roleName === 'admin') return 'admin';
-		if (roleName === 'mod') return 'mod';
-		return 'default';
-	}
-
-	function getTopRoleBadgeLabel(user: User | undefined): string | null {
-		if (!user || !$displayEnhancementSettingsStore.topRoleEverywhereEnabled) return null;
-		const roleName = getUserTopRoleName(user);
-		return roleLabelMap[roleName] || roleName;
-	}
-
-	function getTopRoleBadgeTone(user: User | undefined): 'owner' | 'admin' | 'mod' | 'default' {
-		return getRoleBadgeTone(getUserTopRoleName(user));
-	}
-
-	function shouldShowStaffTag(user: User | undefined): boolean {
-		if (!user || !$displayEnhancementSettingsStore.staffTagEnabled) return false;
-		const roleName = getUserTopRoleName(user);
-		return roleName === 'owner' || roleName === 'admin' || roleName === 'mod';
-	}
-
-	function getUserByMentionValue(mentionToken: string): User | undefined {
-		const normalized = mentionToken.trim().replace(/^@/, '').toLowerCase();
-		if (!normalized || normalized === 'everyone' || normalized === 'here' || normalized === 'all') {
-			return undefined;
-		}
-		return userByMentionValue.get(normalized);
 	}
 
 	function isOwnPopoutTarget(user: User): boolean {
@@ -643,7 +542,7 @@
 	function handleUsernameClick(event: MouseEvent, message: Message, resolvedUser?: User): void {
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target || !$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
-		const user = resolvedUser || getUserByMessageAuthor(message);
+		const user = resolvedUser || authorOf(message, $userLookup);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
 	}
@@ -655,9 +554,18 @@
 		event.stopPropagation();
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target) return;
-		const user = resolvedUser || getUserByMessageAuthor(message);
+		const user = resolvedUser || authorOf(message, $userLookup);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
+	}
+
+	/** Pressing a mention is pressing that person's name. Where there is nobody to open, it says so. */
+	function openMentioned(mention: HTMLElement): void {
+		const name = (mention.dataset.refId || mention.textContent || '').trim().replace(/^@/, '');
+		const everybody = mentionsEverybody(name);
+		const user = everybody ? undefined : getUserByUsername(name, $userLookup);
+		if (user) openUserPopoutForUser(user, mention);
+		else showToast(get(_)(everybody ? 'msgl.mention_everyone' : 'msgl.mention_nobody', { values: { name: everybody ? `@${name}` : name } }), 'info');
 	}
 
 	async function handleMarkdownContentClick(event: MouseEvent): Promise<void> {
@@ -674,6 +582,14 @@
 			await openPreferredMapSurface(placeId, { layerId: layerId || null, poiId: poiId || null });
 			return;
 		}
+		const mention = target.closest<HTMLElement>('.mention-token:not([data-ref-kind]), [data-ref-kind="user"]');
+		if (mention) {
+			if (!$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
+			event.preventDefault();
+			event.stopPropagation();
+			openMentioned(mention);
+			return;
+		}
 		const refTokenEl = target.closest('[data-ref-kind]');
 		if (refTokenEl instanceof HTMLElement) {
 			const refKind = refTokenEl.dataset.refKind;
@@ -681,9 +597,6 @@
 			if (refKind && refId) {
 				let navRef: NavRef;
 				switch (refKind) {
-					case 'user':
-						navRef = { kind: 'user', userId: refId };
-						break;
 					case 'channel':
 						navRef = { kind: 'channel', channelId: refId };
 						break;
@@ -705,23 +618,6 @@
 				return;
 			}
 		}
-		if (!$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
-		const mentionTokenEl = target.closest('.mention-token');
-		if (!(mentionTokenEl instanceof HTMLElement)) return;
-		const mentionText = mentionTokenEl.textContent || '';
-		event.preventDefault();
-		event.stopPropagation();
-		const user = getUserByMentionValue(mentionText);
-		const username = user?.username || mentionText.replace(/^@/, '').trim();
-		if (!username) return;
-		if (browser && navigator.clipboard) {
-			try {
-				await navigator.clipboard.writeText(username);
-			} catch {
-				// no-op
-			}
-		}
-		showToast(get(_)('msgl.copied'), 'info', 1200);
 	}
 
 	function canUseRevealAllSpoilers(): boolean {
@@ -778,10 +674,7 @@
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
-	$: canSetRoleReactions =
-		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
-		activeMessageChannel?.type !== 'dm' &&
-		activeMessageChannel?.type !== 'group';
+	$: canSetRoleReactions = canLinkRolesToReactions($currentUser, activeMessageChannel);
 	let roleReactionsMessageId: string | null = null;
 	let roleReactionsChannelId: string | null = null;
 	function handleRoleReactions(): void {
@@ -807,6 +700,11 @@
 		editingMessageId = contextMenuMessage.id;
 		editText = contextMenuMessage.text;
 		contextMenuVisible = false;
+	}
+	/** Once more, with the words that were not saved. */
+	function editAgain(message: Message, words: string): void {
+		editingMessageId = message.id;
+		editText = words;
 	}
 	/** False while the edit has to stay open: the chat filter or the encryption kept it back, and said so. */
 	async function saveEdit(messageId: string, text?: string): Promise<boolean> {
@@ -838,7 +736,7 @@
 	}
 	function handleReply(message?: Message) {
 		const targetMessage = message || contextMenuMessage;
-		if (!targetMessage) return;
+		if (!targetMessage || stillOpening(targetMessage)) return;
 		onReply(targetMessage);
 		contextMenuVisible = false;
 	}
@@ -868,7 +766,7 @@
 
 	function handleUtilityEdit(message: Message): void {
 		if (!$displayEnhancementSettingsStore.messageUtilitiesEnabled) return;
-		if (!isOwnMessage(message)) return;
+		if (!isOwnMessage(message) || stillOpening(message)) return;
 		editingMessageId = message.id;
 		editText = message.text;
 	}
@@ -924,17 +822,11 @@
 
 	async function handleDownload() {
 		if (!contextMenuMessage) return;
-		try {
-			const attachmentItems = getMessageAttachmentActionItems(contextMenuMessage);
-			const selectedItems = await selectAttachmentActionItems(attachmentItems);
-			if (!selectedItems || selectedItems.length === 0) return;
-			for (const item of selectedItems) {
-				await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption);
-			}
-		} catch (error) {
-			console.error('Download failed:', error);
+		// The room the files are from: another one may be open by the time they are here.
+		const channelId = activeChannelId;
+		for (const item of (await selectAttachmentActionItems(getMessageAttachmentActionItems(contextMenuMessage))) ?? []) {
+			await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption, channelId);
 		}
-		contextMenuVisible = false;
 	}
 
 	/** What was covered in the conversation stays covered where it is copied to. */
@@ -1100,6 +992,9 @@
 		return decryptAttachmentBlob(channelId, new Blob([await blob.arrayBuffer()]), encryption);
 	}
 
+	/** The words of a message for a quote. What the whole message covered keeps a cover where the quote is put. */
+	const quoteSource = (message: Message): string => (staysSpoiler(message) ? coverLines(getQuoteSourceText(message)) : getQuoteSourceText(message));
+
 	function getQuoteSourceText(message: Message): string {
 		if (message.text?.trim()) return message.text.trim();
 		if (message.type === 'gif' && message.gifUrl) return `[GIF] ${message.gifUrl}`;
@@ -1130,17 +1025,6 @@
 		return value.trim().toLowerCase();
 	}
 
-	function getRecentAlbumAnnouncementUploadCount(name: string): number {
-		return recentAlbumAnnouncementUploadCounts.get(normalizeAlbumName(name)) || 0;
-	}
-
-	function recordAlbumAnnouncementUpload(name: string, count: number): void {
-		const key = normalizeAlbumName(name);
-		const next = new Map(recentAlbumAnnouncementUploadCounts);
-		next.set(key, (next.get(key) || 0) + count);
-		recentAlbumAnnouncementUploadCounts = next;
-	}
-
 	function getAlbumAnnouncementPreviewFiles(message: Message): FileAttachment[] {
 		if (!Array.isArray(message.files)) return [];
 		return message.files
@@ -1153,31 +1037,7 @@
 	}
 
 	function openAlbumPanel(): void {
-		openMediaAlbumsSurface();
-	}
-
-	function getAlbumAnnouncementStatusLabel(meta: AlbumAnnouncementMeta, itemCount = 0): string {
-		if (albumAnnouncementUploadName === meta.name) return get(_)('media_albums.uploading');
-		const recentCount = getRecentAlbumAnnouncementUploadCount(meta.name);
-		if (recentCount > 0) return get(_)('msgl.added_status', { values: { n: recentCount } });
-		if (itemCount > 0) return get(_)('msgl.items_count', { values: { n: itemCount } });
-		return get(_)('msgl.click_upload');
-	}
-
-	function getAlbumAnnouncementSupportText(meta: AlbumAnnouncementMeta, itemCount = 0): string {
-		if (albumAnnouncementUploadName === meta.name) {
-			return get(_)('message_content.album_uploading_support');
-		}
-		const recentCount = getRecentAlbumAnnouncementUploadCount(meta.name);
-		if (itemCount > 0) {
-			return recentCount > 0
-				? get(_)('msgl.open_albums_latest')
-				: get(_)('message_content.album_open_browse');
-		}
-		if (recentCount > 0) {
-			return get(_)('msgl.upload_done');
-		}
-		return get(_)('msgl.click_first');
+		openMediaAlbumsSurface(activeChannelId);
 	}
 
 	function handleAlbumAnnouncementActivate(meta: AlbumAnnouncementMeta, hasFiles: boolean, message?: Message): void {
@@ -1191,13 +1051,21 @@
 	}
 
 	function handleAlbumAnnouncementKeydown(event: KeyboardEvent, meta: AlbumAnnouncementMeta, hasFiles: boolean, message?: Message): void {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
+		if ((event.key !== 'Enter' && event.key !== ' ') || event.defaultPrevented) return;
 		event.preventDefault();
 		handleAlbumAnnouncementActivate(meta, hasFiles, message);
 	}
 
+	/** Nothing said in a live room is saved, but the server would keep a file that goes into an album from there. */
+	function noFilesFromHere(): boolean {
+		if (!isLiveRoom(activeMessageChannel)) return false;
+		showToast(get(_)('chat_composer.live_no_files'), 'info');
+		return true;
+	}
+
 	function triggerAlbumAnnouncementUpload(meta: AlbumAnnouncementMeta, message?: Message): void {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		if (albumAnnouncementUploadName) return;
 		pendingAlbumUploadMeta = meta;
 		pendingAlbumUploadMessage = message ?? null;
@@ -1210,6 +1078,7 @@
 		message: Message | null = null
 	): Promise<void> {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		const token = getAuthToken();
 		if (!token) {
 			showToast(get(_)('msgl.login_upload_albums'), 'warning');
@@ -1257,7 +1126,6 @@
 			}
 
 			if (addedCount > 0) {
-				recordAlbumAnnouncementUpload(meta.name, addedCount);
 				showToast(addedCount === 1 ? get(_)('msgl.added_one', { values: { album: targetAlbum.name } }) : get(_)('msgl.added_other', { values: { n: addedCount, album: targetAlbum.name } }), 'info');
 			}
 		} catch (error) {
@@ -1296,6 +1164,14 @@
 		enlargeImage(resolvedUrl, imageGallery.length > 0 ? imageGallery : [resolvedUrl]);
 	}
 
+	/** The words of a message as they are. What the whole message covers keeps a cover where they are put. */
+	async function handleCopyText(): Promise<void> {
+		if (!contextMenuMessage) return;
+		const { text } = contextMenuMessage;
+		contextMenuVisible = false;
+		await copyOrShow(staysSpoiler(contextMenuMessage) ? coverLines(text) : text, get(_)('context_menu.copy_text'));
+	}
+
 	async function handleCopyQuote(): Promise<void> {
 		if (!contextMenuMessage) return;
 
@@ -1303,7 +1179,7 @@
 		const quoteText = formatCustomQuote(
 			{
 				user: contextMenuMessage.user,
-				text: getQuoteSourceText(contextMenuMessage),
+				text: quoteSource(contextMenuMessage),
 				timestamp: contextMenuMessage.timestamp,
 				channel: activeChannel?.name || activeChannelId,
 				messageId: contextMenuMessage.id
@@ -1311,27 +1187,15 @@
 			$customQuoteSettingsStore
 		);
 
-		try {
-			await navigator.clipboard.writeText(quoteText);
-		} catch {
-			// No clipboard here (plain http, or refused): show the text to copy by hand.
-			void askText({ title: get(_)('msgl.copy_quote'), value: quoteText, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
-		} finally {
-			contextMenuVisible = false;
-		}
+		contextMenuVisible = false;
+		await copyOrShow(quoteText, get(_)('msgl.copy_quote'));
 	}
 
 	async function handleCopyMessageLink(): Promise<void> {
 		if (!contextMenuMessage) return;
 		const deepLink = messageLink(window.location, activeChannelId, contextMenuMessage.id);
-		try {
-			await navigator.clipboard.writeText(deepLink);
-		} catch {
-			// No clipboard here (plain http, or refused): show the text to copy by hand.
-			void askText({ title: get(_)('msgl.copy_link'), value: deepLink, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
-		} finally {
-			contextMenuVisible = false;
-		}
+		contextMenuVisible = false;
+		await copyOrShow(deepLink, get(_)('msgl.copy_link'));
 	}
 	let showForwardDialog = false;
 	let forwardMessage: Message | null = null;
@@ -1365,6 +1229,14 @@
 		contextMenuVisible = false;
 	}
 
+	const translationTurn = turnsOf();
+	function showTranslating(id: string, on: boolean): void {
+		const next = new Set(translatingMessageIds);
+		if (on) next.add(id);
+		else next.delete(id);
+		translatingMessageIds = next;
+	}
+
 	async function handleTranslate() {
 		if (!contextMenuMessage?.text?.trim()) return;
 		const targetMessage = contextMenuMessage;
@@ -1375,13 +1247,12 @@
 			return;
 		}
 
-		if (translatedMessages[targetMessage.id] || translationErrors[targetMessage.id]) {
-			const next = { ...translatedMessages };
-			delete next[targetMessage.id];
-			translatedMessages = next;
-			const nextErrors = { ...translationErrors };
-			delete nextErrors[targetMessage.id];
-			translationErrors = nextErrors;
+		if (translationOf(translations[targetMessage.id], targetMessage.text)) {
+			// An answer that is still on its way would bring it back.
+			translationTurn(targetMessage.id);
+			showTranslating(targetMessage.id, false);
+			const { [targetMessage.id]: _gone, ...rest } = translations;
+			translations = rest;
 			contextMenuVisible = false;
 			return;
 		}
@@ -1397,18 +1268,17 @@
 		});
 		if (!allowed) return;
 
-		translatingMessageIds = new Set([...translatingMessageIds, targetMessage.id]);
+		const isNewest = translationTurn(targetMessage.id);
+		showTranslating(targetMessage.id, true);
+		const of = targetMessage.text;
+		const keep = (made: Omit<MessageTranslation, 'of'>) => { if (isNewest()) translations = { ...translations, [targetMessage.id]: { of, ...made } }; };
 		try {
-			const translated = await requestTranslationDetailed(targetMessage.text, settings);
-			translatedMessages = { ...translatedMessages, [targetMessage.id]: translated.translatedText };
-			translationSourceLangs = { ...translationSourceLangs, [targetMessage.id]: translated.detectedLanguage ?? '' };
+			const translated = await requestTranslationDetailed(of, settings);
+			keep({ text: translated.translatedText, language: translated.detectedLanguage });
 		} catch (error) {
-			const message = error instanceof Error ? error.message : get(_)('msgl.translation_failed');
-			translationErrors = { ...translationErrors, [targetMessage.id]: message };
+			keep({ error: error instanceof Error ? error.message : get(_)('msgl.translation_failed') });
 		} finally {
-			const next = new Set(translatingMessageIds);
-			next.delete(targetMessage.id);
-			translatingMessageIds = next;
+			if (isNewest()) showTranslating(targetMessage.id, false);
 		}
 	}
 
@@ -1443,8 +1313,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
-	// Guests see reactions but the server refuses theirs.
-	$: canReact = canReactToMessages($currentUser);
+	// Guests see reactions but the server refuses theirs; a live room has none.
+	$: canReact = canReactToMessages($currentUser, activeMessageChannel);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: deletionModeEnabled = canUseDeletionMode && Boolean(activeChannelId) && $deletionModeChannel === activeChannelId;
 	// Leaving the channel ends it: one click there deletes for everyone.
@@ -1490,19 +1360,6 @@
 		if (!userIds || userIds.length === 0) return false;
 		const currentIds = getCurrentReactionIdentityIds();
 		return currentIds.some(id => userIds.includes(id));
-	}
-	function getReactionUsername(userId: string): string {
-		if (userId.startsWith('user-')) {
-			const dbUserId = Number(userId.substring(5));
-			if (!Number.isNaN(dbUserId)) {
-				const userRecord = userByDbId.get(dbUserId);
-				if (userRecord?.username) return userRecord.username;
-			}
-		}
-		return userBySocketId.get(userId)?.username || get(_)('messages.unknown_user');
-	}
-	function getReactionTooltip(userIds: string[]): string {
-		return userIds.map(getReactionUsername).filter(Boolean).join(', ');
 	}
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
 		if (!canReact) return;
@@ -1670,58 +1527,15 @@
 		return attachment?.attachmentEncryption?.scheme === 'dm-e2ee-v1' && !!attachment?.attachmentEncryption?.iv;
 	}
 
-	async function downloadAttachment(
-		fileUrl: string,
-		fileName: string,
-		attachmentEncryption?: { scheme: 'dm-e2ee-v1'; iv: string; mimeType?: string; originalSize?: number }
-	): Promise<void> {
-		const resolvedUrl = getFileUrl(fileUrl);
-		const blobDownload = await downloadWithBoosters(resolvedUrl);
-
-		if (!attachmentEncryption || attachmentEncryption.scheme !== 'dm-e2ee-v1') {
-			const blob = blobDownload;
-			const url = window.URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = fileName;
-			document.body.appendChild(link);
-			link.click();
-			document.body.removeChild(link);
-			window.URL.revokeObjectURL(url);
-			return;
-		}
-
-		if (!activeChannelId) {
-			showToast(get(_)('messages.errors.cannot_decrypt_session'), 'error');
-			return;
-		}
-
-		const encryptedBuffer = await blobDownload.arrayBuffer();
-		let decrypted: Blob | null = null;
-		try {
-			decrypted = await decryptAttachmentBlob(
-				activeChannelId,
-				new Blob([encryptedBuffer]),
-				attachmentEncryption
-			);
-		} catch (error) {
-			console.error('Attachment decrypt failed:', error);
-			decrypted = null;
-		}
-		if (!decrypted) {
-			showToast(get(_)('messages.errors.decrypt_failed'), 'error');
-			return;
-		}
-
-		const url = window.URL.createObjectURL(decrypted);
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = fileName;
-		document.body.appendChild(link);
-		link.click();
-		document.body.removeChild(link);
-		window.URL.revokeObjectURL(url);
+	function downloadAttachment(fileUrl: string, fileName: string, attachmentEncryption?: MessageAttachmentActionItem['attachmentEncryption'], channelId = activeChannelId): Promise<void> {
+		return saveAttachment({ fileUrl: getFileUrl(fileUrl), fileName, attachmentEncryption }, {
+			fetchBlob: downloadWithBoosters,
+			decrypt: (blob, encryption) => decryptAttachmentBlob(channelId, blob, encryption),
+			save: saveBlob,
+			say: (key) => showToast(get(_)(key), 'error')
+		});
 	}
+
 	function getReplyToMessage(replyToId?: string): Message | undefined {
 		if (!replyToId) return undefined;
 		// Fast path: the memoized visible-list index (t_14d68056).
@@ -1737,7 +1551,7 @@
 
 	function getFilteredIncomingMessage(message: Message): ChatFilterResult {
 		// Your own message is not one you receive: you see what the others see.
-		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [] };
+		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [], pieces: [] };
 		const cacheKey = `${message.id}:${message.text || ''}`;
 		const cached = incomingFilterCache.get(cacheKey);
 		if (cached) {
@@ -1762,12 +1576,6 @@
 			showMessage(historyKey, messageId);
 		}
 	}
-	// Extract URLs from message text
-	function isYouTubeQueueChannel(channelId: string): boolean {
-		const channel = $channels.find((ch) => ch.id === channelId);
-		return Boolean(channel?.watchQueueEnabled);
-	}
-
 	function parseRoleGateText(text: string): { title: string; description: string } {
 		const normalized = (text || '').trim();
 		if (!normalized) return { title: get(_)('messages.role_gate.title'), description: '' };
@@ -1796,50 +1604,6 @@
 	function openDirectionsExternal(url?: string): void {
 		if (!browser || !url) return;
 		window.open(url, '_blank', 'noopener,noreferrer');
-	}
-
-	function openBlendImportSettings(sourcePath: string, fileName: string, message?: Message): void {
-		if (blockedForServerReadable('blend', message)) return;
-		blendImportSourcePath = sourcePath;
-		blendImportFileName = fileName;
-		ensureBlendImportSettingsModalLoaded();
-		showBlendImportSettings = true;
-	}
-
-	async function queueBlendImport(event: CustomEvent<BlendImportSettingsPayload>): Promise<void> {
-		if (blendImportSubmitting) return;
-		blendImportSubmitting = true;
-		try {
-			const authToken = getAuthToken();
-			const response = await fetch(`${getServerUrl()}/api/plugins/runtime/model-viewer/blend/jobs`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-				},
-				credentials: 'include',
-				body: JSON.stringify({
-					channelId: activeChannelId,
-					...event.detail
-				})
-			});
-			const payload = await response.json().catch(() => ({}));
-			if (!response.ok || payload?.success === false) {
-				throw new Error(payload?.error || get(_)('msgl.queue_failed_status', { values: { status: response.status } }));
-			}
-			showToast(
-				payload?.job?.id
-					? get(_)('messages.blend.queued_with_id', { values: { id: payload.job.id } })
-					: get(_)('messages.blend.queued'),
-				'info'
-			);
-			showBlendImportSettings = false;
-		} catch (error) {
-			console.error('Queueing the blend import failed:', error);
-			showToast(get(_)('messages.blend.queue_failed'), 'error');
-		} finally {
-			blendImportSubmitting = false;
-		}
 	}
 	// Mobile long-press message actions
 	let mobileActionsMessageId: string | null = null;
@@ -1907,10 +1671,19 @@
 	}
 	/** The name a file was shared under, for the viewer's title. */
 	function sharedFileName(url: string): string | null {
+		return sharedFile(url)?.fileName ?? null;
+	}
+	const sharedFileSize = (url: string): number | null => sharedFile(url)?.fileSize ?? null;
+	/** Its small copy, if it has one: the list has loaded that already. */
+	function sharedSmallCopy(url: string): string | null {
+		const file = sharedFile(url);
+		return file?.smallCopy && !file.attachmentEncryption ? smallUrl(url) : null;
+	}
+	function sharedFile(url: string) {
 		for (const message of messages) {
-			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message;
 			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
-			if (file) return file.fileName;
+			if (file) return file;
 		}
 		return null;
 	}
@@ -1925,32 +1698,24 @@
 		enlargedVideo = null;
 	}
 
-	function toggleSpoiler(target: HTMLElement, event: MouseEvent): void {
-		if (canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey)) {
-			const shouldReveal = !target.classList.contains('revealed');
-			const messageContainer = target.closest('.message');
-			if (messageContainer) {
-				const relatedSpoilers = messageContainer.querySelectorAll<HTMLElement>(
-					'.spoiler[data-spoiler="true"]'
-				);
-				relatedSpoilers.forEach((item) => item.classList.toggle('revealed', shouldReveal));
-			} else {
-				target.classList.toggle('revealed', shouldReveal);
-			}
-			return;
-		}
-
-		target.classList.toggle('revealed');
+	/** Words and pictures open where they stand. A whole message stays open, and its quotes open with it. */
+	function showHidden(item: HTMLElement, show: boolean): void {
+		if (item.dataset.covers) (show ? uncover : coverAgain)(item.dataset.covers);
+		else item.classList.toggle('revealed', show);
 	}
 
+	// Every list on the page hears every click, and only the first one answers, or a second one would
+	// close it again. A page with hidden words of its own opens them itself (`opensHidden`).
 	function handleCapturedSpoilerClick(event: MouseEvent): void {
 		const target = event.target as HTMLElement | null;
-		if (!target) return;
+		if (!target || event.defaultPrevented) return;
 		const spoiler = target.closest('.spoiler[data-spoiler="true"]');
-		if (!(spoiler instanceof HTMLElement)) return;
+		if (!(spoiler instanceof HTMLElement) || spoiler.closest('[data-opens-hidden]')) return;
 		const revealAll = canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey);
-		if (spoilerKeepsClick(spoiler, revealAll)) return;
-		toggleSpoiler(spoiler, event);
+		if (spoilerKeepsClick(spoiler, revealAll, target)) return;
+		const show = !spoiler.classList.contains('revealed');
+		const together = (revealAll && spoiler.closest('.message')?.querySelectorAll<HTMLElement>('.spoiler[data-spoiler="true"]')) || [spoiler];
+		for (const item of together) showHidden(item, show);
 		event.preventDefault();
 		event.stopPropagation();
 	}
@@ -1978,13 +1743,13 @@
 		lastChannelForRenderWindow = activeChannelId;
 		messageRenderLimit = MESSAGE_RENDER_BATCH;
 		lastObservedMessageCount = messages.length;
-		lastObservedLastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		lastObservedLastMessageId = latestStored(messages)?.id ?? null;
 		burstArrivalTimestamps = [];
 		burstAnimationSuppressed = false;
 		clearBurstAnimationReset();
 	}
 	$: {
-		const latestMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		const latestMessageId = latestStored(messages)?.id ?? null;
 		if (
 			lastObservedLastMessageId !== null &&
 			latestMessageId !== null &&
@@ -2151,7 +1916,7 @@
 		};
 	}
 	$: {
-		const latestKey = messageKeyOf(messages[messages.length - 1]);
+		const latestKey = messageKeyOf(latestStored(messages));
 		if (latestKey !== lastSeenLatestKey) {
 			// Pages loaded on the way down are not new messages.
 			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount && !goesOn && !wentOn) {
@@ -2250,6 +2015,9 @@
 			</button>
 		</div>
 	</div>
+{:else if messages.length > 0 && historyKey && $channelHasMoreHistory[historyKey] === undefined}
+	<!-- The server has not said yet whether the room begins here. -->
+	<div class="stream-older"></div>
 {:else if messages.length > 0}
 	<div class="stream-start" bind:this={streamStart} tabindex="-1">
 		{#if streamChannelName && !activeChannelIsPrivateConversation}
@@ -2265,7 +2033,7 @@
 {#if entriesBefore[0]?.above.length}<StreamEntries entries={entriesBefore[0].above} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
-	{@const author = getUserByMessageAuthor(message)}
+	{@const author = authorOf(message, $userLookup)}
 	{@const displayUsername = getMessageDisplayUsername(message, author)}
 	{@const replyToMsg = getReplyToMessage(message.replyTo)}
 	{@const groupedWithPrevious = mark?.groupedWithPrevious ?? false}
@@ -2273,10 +2041,8 @@
 	{@const ownMessage = isOwnMessage(message)}
 	{@const deletionLabel = getMessageDeletionLabel(message)}
 	{@const retentionLife = getMessageLife(message, wickNow)}
-	{@const translatedText = translatedMessages[message.id]}
+	{@const translation = translationOf(translations[message.id], message.text)}
 	{@const translationLoading = translatingMessageIds.has(message.id)}
-	{@const translationSourceLang = translationSourceLangs[message.id]}
-	{@const translationError = translationErrors[message.id]}
 		{@const filteredMessage = getFilteredIncomingMessage(message)}
 	{@const hideByFilter = filteredMessage.hidden}
 		<!-- A message still being decrypted has no text to show yet: never the raw envelope. -->
@@ -2319,10 +2085,10 @@
 			{ownMessage}
 			{deletionLabel}
 			{retentionLife}
-			{translatedText}
+			translatedText={translation?.text}
 			{translationLoading}
-			{translationSourceLang}
-			{translationError}
+			translationSourceLang={translation?.language}
+			translationError={translation?.error}
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
@@ -2341,11 +2107,12 @@
 			roleDefinitions={$roleDefinitions}
 			channels={$channels}
 			currentUser={$currentUser}
-			users={$users as any[]}
 			emojis={$emojis}
 			personalPinnedMessageIdSet={personalPinnedMessageIdSet}
 			editingMessageId={editingMessageId}
 			editText={editText}
+			refusedEdit={$refusedEdits[message.id]}
+			onEditAgain={editAgain}
 			mobileActionsMessageId={mobileActionsMessageId}
 			{nowMs}
 			albumAnnouncementUploadName={albumAnnouncementUploadName}
@@ -2372,7 +2139,6 @@
 			onEnlargeVideo={enlargeVideo}
 			onImageContextMenu={handleImageContextMenu}
 			onDownloadAttachment={downloadAttachment}
-			onOpenBlendImportSettings={openBlendImportSettings}
 			onOpenMapPanel={openMapPanel}
 			onOpenFullMapTab={openFullMapTab}
 			onOpenPreferredMapSurface={openPreferredMapSurface}
@@ -2386,8 +2152,6 @@
 			onHandleUtilityPinToggle={handleUtilityPinToggle}
 			onHandleUtilityEdit={handleUtilityEdit}
 			onHandleMarkdownContentClick={handleMarkdownContentClick}
-			onToggleSpoiler={toggleSpoiler}
-			onCapturedSpoilerClick={handleCapturedSpoilerClick}
 			onHandleUsernameClick={handleUsernameClick}
 			onHandleUsernameContextMenu={handleUsernameContextMenu}
 			onHandleAlbumAnnouncementKeydown={handleAlbumAnnouncementKeydown}
@@ -2395,7 +2159,7 @@
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {$inFewWords(message, activeChannelId, filteredMessage.text).words.slice(0, 60)}</span></button>
 			</div>
 		{/if}
 	{/if}
@@ -2450,23 +2214,20 @@
 	bind:showForwardDialog
 	bind:forwardMessage
 	bind:showDeleteConfirm
-	bind:showBlendImportSettings
 	bind:enlargedImage
 	bind:enlargedVideo
 	{UserPopoutComponent}
 	{EmojiPickerComponent}
-	{BlendImportSettingsModalComponent}
 	{contextMenuMessage}
 	{contextMenuKeepReason}
 	reportChannelId={activeChannelId}
 	{contextMenuX}
 	{contextMenuY}
 	{messageToDelete}
-	{blendImportSourcePath}
-	{blendImportFileName}
-	{blendImportSubmitting}
 	{currentImageGallery}
 	{sharedFileName}
+	{sharedSmallCopy}
+	{sharedFileSize}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}
@@ -2494,13 +2255,13 @@
 	handleAddToAlbum={roomLimits.canPromote ? handleAddToAlbum : undefined}
 	{handleAddToGallery}
 	albumsAgreed={roomAlbumsOpen}
+	{handleCopyText}
 	{handleCopyQuote}
 	{handleCopyMessageLink}
 	{handleForward}
 	handleAddReaction={canReact ? handleAddReaction : undefined}
 	{handleTranslate}
 	{confirmDeleteMessage}
-	{queueBlendImport}
 	{closeEnlargedImage}
 	{closeEnlargedVideo}
 />

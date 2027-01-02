@@ -14,6 +14,7 @@ import { setPendingChannelNavigation } from '$lib/pendingServerNavigation';
 import { homePath } from '$lib/place';
 import { setConfiguredServerUrl } from '$lib/serverUrl';
 import FirstRoom, { type Foot } from './FirstRoom.svelte';
+import { outboxOf } from './outbox';
 import { talkIn } from './talk';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -25,7 +26,7 @@ const PATIENCE_MS = 20_000;
 const NEARLY_MS = 5000;
 
 export async function openFirstRoom(server: string, room: Room, place: string, name: string, arrived: Readable<number>, bring: () => Promise<void>): Promise<void> {
-	const talk = talkIn(room.id, { id: String(getStoredDbUserId(server) ?? ''), name }, (path, method, body) => ask(server, path, method, body));
+	const talk = talkIn(room.id, { id: String(getStoredDbUserId(server) ?? ''), name }, (path, method, body) => ask(server, path, method, body), outboxOf(room.id));
 	const field = { text: '', typed: 0, composing: false, focused: false, refused: false };
 	const foot = writable<Foot>('loading');
 	let now = false; // somebody pressed "Open Wabi"
@@ -34,7 +35,7 @@ export async function openFirstRoom(server: string, room: Room, place: string, n
 	const small = mount(FirstRoom, { target: over, props: { place, room: room.name, kept: room.kept, talk, arrived, field, foot, open: () => { now = true; } } });
 	// What is behind it can't be reached: not by a finger, not by a key, and the app's own field does not take the cursor.
 	if (behind) behind.inert = true;
-	// Nothing here is on the device. Whoever reloads or closes the page is asked first.
+	// What is in the field is not on the device, and what is on its way may not be. Whoever reloads or closes the page is asked first.
 	const leaving = (event: BeforeUnloadEvent) => { if (talk.busy() || field.text.trim()) event.preventDefault(); };
 	addEventListener('beforeunload', leaving);
 	const close = async () => {
