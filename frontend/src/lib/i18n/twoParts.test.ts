@@ -6,10 +6,11 @@ import { get } from 'svelte/store';
 const gate = () => { let open!: (value: unknown) => void, lose!: (error: Error) => void; const here = new Promise((resolve, reject) => { open = resolve; lose = reject; }); return { here, open, lose }; };
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false, version: 'test' }));
 const english = gate();
+let lost = true;
 mock.module('./later/en', () => ({ default: { second: { title: 'Second part' } } }));
 let i18n: typeof import('./index');
 beforeAll(async () => {
-	(globalThis as { window?: unknown }).window = { __wabiFetchLaterText: (code: string) => (code === 'en' ? english.here : Promise.resolve()) };
+	(globalThis as { window?: unknown }).window = Object.assign(new EventTarget(), { __wabiFetchLaterText: (code: string) => (code === 'en' ? english.here : code === 'qq' && lost ? Promise.reject(new Error('lost')) : Promise.resolve()) });
 	i18n = await import('./index');
 	i18n.initI18n();
 	await i18n.loadAppMessages();
@@ -49,3 +50,13 @@ test('of two quick switches the last one counts', async () => {
 	await first;
 	expect(get(i18n.currentLocale)).toBe('en');
 });
+
+test('a screen whose words get lost says so once and opens by itself when they are there', async () => {
+	i18n.registerLanguagePack({ code: 'qq', label: 'Patient', script: 'latin', complete: true, load: async () => ({ first: { title: 'Qq' } }), loadLater: async () => ({ second: { title: 'Qq zwei' } }) });
+	await i18n.setAppLocale('qq');
+	let told = 0; const pauses: number[] = [];
+	window.addEventListener('vite:preloadError', () => told++);
+	const screen = i18n.withLaterWords(Promise.resolve('screen'), async (ms) => { pauses.push(ms); lost = pauses.length < 2; });
+	expect(await screen).toBe('screen');
+	expect([told, pauses.length, get(i18n._)('second.title')]).toEqual([1, 2, 'Qq zwei']);
+}, 30_000);

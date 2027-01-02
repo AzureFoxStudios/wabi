@@ -244,9 +244,12 @@ try {
 		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-on-their-way-${language}.png` });
 		lose = language === 'en'; // and once they get lost altogether
 		on();
-		if (lose) { await page.waitForTimeout(7000); assert.deepEqual(await rawKeys(page), [], 'settings without their words'); lose = false; }
-		// What lost its words opens with the next press.
-		if (language === 'en') await gear.click();
+		if (lose) {
+			await page.getByText(words.main_layout.screen_load_failed).first().waitFor();
+			assert.equal(await settings.count(), 0);
+			assert.deepEqual(await rawKeys(page), [], 'settings without their words');
+			lose = false; // then they open by themselves
+		}
 		await settings.waitFor();
 		if (process.env.WABI_SMOKE_SCREENSHOTS) await page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/words-here-${language}.png` });
 		assert.deepEqual(await rawKeys(page), [], `settings, ${language}`);

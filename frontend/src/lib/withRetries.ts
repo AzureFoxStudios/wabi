@@ -8,6 +8,13 @@ export async function withRetries<Result>(load: () => Promise<Result>, pauses = 
 	return load();
 }
 
+/** That long, or until the connection is back. */
+export const pauseOrOnline = (ms: number) => new Promise<void>((go) => {
+	const goOn = () => { clearTimeout(timer); removeEventListener('online', goOn); go(); };
+	const timer = setTimeout(goOn, ms);
+	addEventListener('online', goOn);
+});
+
 /**
  * Loads a screen with its styles. After a stylesheet was lost, the bundler's loader counts it as
  * done, so the next import succeeds without it and the screen opens bare. Whatever styles are

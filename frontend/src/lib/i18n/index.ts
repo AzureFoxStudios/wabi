@@ -3,7 +3,7 @@ import { init, locale, addMessages, _ } from 'svelte-i18n';
 import { derived, writable } from 'svelte/store';
 import enLight from './light/en';
 import { type LanguagePack, BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
-import { withRetries } from '$lib/withRetries';
+import { pauseOrOnline, withRetries } from '$lib/withRetries';
 
 export { registerLanguagePack } from './packs';
 export type { LanguagePack } from './packs';
@@ -139,13 +139,28 @@ function laterOf(code: string): Promise<void> {
 /** In the language on the screen, and in the one that is about to take its place. */
 const laterWords = () => Promise.all([...new Set([shown, normalizeLocale(chosen ?? getInitialLocale())])].map(laterOf));
 
+/** After the words got lost for good. Two and a half minutes together, sooner when the connection is back. */
+const AGAIN_AFTER_MS = [5000, 10_000, 15_000, 30_000, 30_000, 60_000];
+
 /**
  * A screen fetched on demand opens once its words are here too. A production build puts this around the
  * import of everything that says more than the app (`appMessages` in scripts/first-visit-build.ts), so
  * nobody has to think of it, and no screen ever shows the name of a text in place of the text.
+ *
+ * When the words get lost, the notice about a lost part says so (failedScreenLoad.ts), and the screen still
+ * opens by itself once they arrive: most places that open one ask for it a single time.
  */
-export async function withLaterWords<Module>(screen: Promise<Module>): Promise<Module> {
-	const [module] = await Promise.all([screen, laterWords()]);
+export async function withLaterWords<Module>(screen: Promise<Module>, pause = pauseOrOnline): Promise<Module> {
+	const words = (async () => {
+		for (const ms of AGAIN_AFTER_MS) {
+			try { return await laterWords(); } catch (error) {
+				if (ms === AGAIN_AFTER_MS[0]) window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: error }));
+				await pause(ms);
+			}
+		}
+		return laterWords();
+	})();
+	const [module] = await Promise.all([screen, words]);
 	return module;
 }
 if (browser) window.__wabiWithWords = withLaterWords;
