@@ -1552,14 +1552,15 @@
 	}
 
 	function getFilteredIncomingMessage(message: Message, filter = $chatFilterStore, user = $currentUser, ids = ownIdentityIds, cache = incomingFilterCache): ChatFilterResult {
-		// Your own message is not one you receive: you see what the others see.
-		if (isOwnMessage(message, user, ids)) return { hidden: false, text: message.text || '', matchedTerms: [], pieces: [] };
-		const cacheKey = `${message.id}:${message.text || ''}`;
+		const text = message.text || '', own = isOwnMessage(message, user, ids);
+		// The same answer each time, or the row counts as another one and is drawn again.
+		const cacheKey = `${own ? 'own ' : ''}${message.id}:${text}`;
 		const cached = cache.get(cacheKey);
 		if (cached) {
 			return cached;
 		}
-		const next = applyChatFilter(message.text || '', 'incoming', filter);
+		// Your own message is not one you receive: you see what the others see.
+		const next: ChatFilterResult = own ? { hidden: false, text, matchedTerms: [], pieces: [] } : applyChatFilter(text, 'incoming', filter);
 		cache.set(cacheKey, next);
 		return next;
 	}

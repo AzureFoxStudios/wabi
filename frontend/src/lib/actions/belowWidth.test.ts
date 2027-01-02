@@ -13,6 +13,13 @@ beforeAll(() => {
 });
 afterAll(() => { globalThis.ResizeObserver = before; });
 
+function* sheets(): Generator<[path: string, text: string]> {
+	const src = new URL('../../', import.meta.url).pathname;
+	for (const path of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
+		if (/\.(css|svelte)$/.test(path)) yield [path, readFileSync(src + path, 'utf8')];
+	}
+}
+
 test('an element says which widths it is under, and is only touched when it passes one', async () => {
 	const { belowWidth } = await import('./belowWidth');
 	let written = 0;
@@ -35,8 +42,14 @@ test('an element says which widths it is under, and is only touched when it pass
 // WebKit styles everything in a size container again whenever it gets another size. Around a conversation that made
 // pulling the edge of the side three times as slow in the Linux app.
 test('no size container has a conversation in it', () => {
-	const src = new URL('../../', import.meta.url).pathname;
-	const named = /container(?:-name|-type)?:\s*[^;]*\b(stream|dm-conversation|center-dm)\b/;
-	const found = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((path) => /\.(css|svelte)$/.test(path) && named.test(readFileSync(src + path, 'utf8')));
+	const found = [...sheets()].filter(([, text]) => /container(?:-name|-type)?:\s*[^;]*\b(stream|dm-conversation|center-dm)\b/.test(text)).map(([path]) => path);
 	expect(found).toEqual([]);
+});
+
+// One that was taken away leaves its questions behind, and nothing ever answers them.
+test('every size container a rule asks for by name is there', () => {
+	const all = [...sheets()], named = new Set(all.flatMap(([, text]) => [...text.matchAll(/\bcontainer(?:-name)?:\s*([a-z][\w-]*)/g)].map(([, name]) => name)));
+	const lost = all.flatMap(([path, text]) => [...text.matchAll(/@container\s+(?!not\b)([a-z][\w-]*)/g)].filter(([, name]) => !named.has(name)).map(([, name]) => `${path}: ${name}`));
+	expect(named.has('stage')).toBe(true);
+	expect(lost).toEqual([]);
 });

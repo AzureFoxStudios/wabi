@@ -17,10 +17,12 @@ try {
 		return body.id;
 	};
 	const rooms = { middle: await make('harbour'), side: await make('workshop') }, third = await make('garden');
-	const other = await personOnline(app.server.origin, nora, 'nora');
-	for (const room of Object.values(rooms)) for (let i = 0; i < ROWS; i++) await other.say(room, i % 7 ? `line ${i}` : `line ${i}, a longer one that goes on for a while and then some more, so that not every row is one line high`);
+	// Half of it is written by the person who looks: their own rows take another way to the page.
+	const other = await personOnline(app.server.origin, nora, 'nora'), self = await personOnline(app.server.origin, mira, 'mira');
+	const line = (room, i, words) => (i % 4 < 2 ? self : other).say(room, words);
+	for (const room of Object.values(rooms)) for (let i = 0; i < ROWS; i++) await line(room, i, i % 7 ? `line ${i}` : `line ${i}, a longer one that goes on for a while and then some more, so that not every row is one line high`);
 
-	for (let i = 0; i < 50; i++) await other.say(third, `growing ${i}`);
+	for (let i = 0; i < 50; i++) await line(third, i, `growing ${i}`);
 
 	const device = await app.device({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 	// What is read out of text into elements: once for each icon, not once for each key of each message.
@@ -38,6 +40,13 @@ try {
 	const page = await app.tab(device, mira);
 	const row = (id) => page.locator(`[data-channel-id="${id}"]`).first();
 	await row(rooms.middle).click();
+	// What was seen of the side, picture by picture, from the first one on.
+	await page.evaluate(() => {
+		window.__seen = [];
+		const drawn = new MessageChannel();
+		drawn.port1.onmessage = () => { const pane = document.querySelector('.right-panel .messages-pane'); if (pane?.offsetWidth && pane.querySelector('.message')) window.__seen.push(pane.dataset.below ?? ''); if (window.__seen.length < 30) requestAnimationFrame(() => drawn.port2.postMessage(0)); };
+		drawn.port2.postMessage(0);
+	});
 	await row(rooms.side).click({ button: 'right' });
 	await page.getByRole('menuitem', { name: /beside the page/i }).click();
 	const field = { middle: page.locator('.main-content .composer__input'), side: page.locator('.right-panel .composer__input') };
@@ -45,6 +54,8 @@ try {
 	for (const which of ['middle', 'side']) await list[which].locator('.message', { hasText: `line ${ROWS - 1}` }).waitFor();
 	const quiet = () => page.waitForTimeout(600);
 	await quiet();
+	const first = await page.evaluate(() => window.__seen);
+	assert.ok(first.length > 5 && first.every((below) => below === '560'), `a thin side is thin from its first picture on: ${first}`);
 	const cdp = await device.newCDPSession(page);
 	/** How many elements the browser gave their style while this ran. */
 	const styledBy = async (run) => {
@@ -147,6 +158,11 @@ try {
 	// the new one when the mouse rests.
 	const rested = () => page.waitForFunction(() => { const stack = document.querySelector('.chat-stack'), side = document.querySelector('.right-panel-body > *'); return !stack.style.width && !side.style.width && stack.offsetWidth === stack.parentElement.clientWidth; });
 	const from = await page.locator('.resize-handle-right').boundingBox(), start = from.x + from.width / 2, wide = await width();
+	// Somebody reads further up. The line at the top stays there, although all the lines above wrap in another way.
+	await list.middle.evaluate((one) => { one.scrollTop = one.scrollHeight / 2; });
+	await quiet();
+	const reading = () => list.middle.evaluate((one) => { const top = one.getBoundingClientRect().top, row = window.__reads ??= [...one.querySelectorAll('.message')].find((row) => row.getBoundingClientRect().top >= top); return Math.round(row.getBoundingClientRect().top - top); });
+	const place = await reading();
 	// Looked at inside the page: asking from here takes longer on a slowed processor than the mouse may rest.
 	await page.evaluate(() => {
 		const stack = document.querySelector('.chat-stack'), side = document.querySelector('.right-panel-body > *');
@@ -168,6 +184,10 @@ try {
 	assert.ok(await width() > wide, 'the edge goes with the mouse');
 	await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 	await rested();
+	await page.mouse.move(start - 300, y, { steps: 10 });
+	await rested();
+	await quiet();
+	assert.ok(Math.abs(await reading() - place) <= 2, `the line that was read stood at ${place} and stands at ${await reading()}`);
 	await page.mouse.move(start, y);
 	await page.mouse.up();
 	await rested();
@@ -188,6 +208,7 @@ try {
 
 	console.log(`PASS channel beside the page: ${Math.round(each)} of ${all} elements styled for a step of the edge`);
 	other.socket.close();
+	self.socket.close();
 } catch (error) {
 	await app.failed();
 	throw error;

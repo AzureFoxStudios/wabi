@@ -20,5 +20,9 @@ export function belowWidth(element: HTMLElement, steps: readonly number[]): { de
 	return { destroy: measureOnResize(element, look) };
 }
 
-/** For the markup, before anything can be measured. Right on every phone, so the rows are laid out once there. */
+/**
+ * For the markup, before anything can be measured: only the widths the whole window is under, and so everything in it.
+ * On a phone the rows are laid out once that way. Beside the page nothing is said until the action has measured,
+ * and that is before the first picture.
+ */
 export const belowAtFirst = (steps: readonly number[]): string => (typeof window === 'undefined' ? '' : passed(window.innerWidth, steps));

@@ -224,7 +224,7 @@
 		const onPointerEnter = (event: PointerEvent) => {
 			// touch opens the toolbar by long-press (.mobile-visible), placed by ml-mobile.css
 			if (event.pointerType === 'touch') return;
-			if (!whenStill(() => { if (row.matches(':hover')) placeTool(tool, true); else notHere(); }, notHere)) tool.dataset.place = 'later';
+			if (!whenStill(row, () => { if (row.matches(':hover')) placeTool(tool, true); else notHere(); }, notHere)) tool.dataset.place = 'later';
 		};
 		// Focus arriving on one of the toolbar's own keys must keep that key on screen.
 		const onFocusIn = (event: FocusEvent) => placeTool(tool, !tool.contains(event.target as Node | null));

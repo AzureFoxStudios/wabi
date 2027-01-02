@@ -261,6 +261,20 @@ try {
 	assert.equal(await box.inputValue(), 'Make them higher.', 'what was not sent stays in the box of its chat');
 	ok('writing: only where it is allowed, once, marked for the chat, and a refusal says why');
 
+	// The list and the chat don't fit beside each other: one at a time, and there is a way back.
+	const roomy = page.viewportSize(), back = text(page).getByRole('button', { name: 'Back to the chats' });
+	assert.equal(await back.isVisible(), false, 'the list is beside it');
+	await page.setViewportSize({ width: 920, height: roomy.height });
+	await back.waitFor();
+	assert.equal(await list(page).isVisible(), false);
+	await back.click();
+	await list(page).getByRole('button', { name: /Watering plan/ }).click();
+	await text(page).getByText('left out Mia').waitFor();
+	await page.setViewportSize(roomy);
+	await list(page).getByRole('button', { name: /Raised beds/ }).click();
+	await back.waitFor({ state: 'hidden' });
+	ok('a narrow middle: the list or the chat, with the way back');
+
 	for (const language of await app.languages(page)) {
 		await app.setLanguage(page, language);
 		await page.waitForTimeout(150);

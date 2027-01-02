@@ -197,9 +197,7 @@
 	footer p { margin: 0; }
 	footer b { color: var(--w-danger); font-weight: 600; }
 	/* The list is not beside it: this is the way back. */
-	@container center-dm (max-width: 720px) {
-		header, .column, form, footer { padding-inline: 16px; }
-		.back { display: inline-grid; }
-	}
+	:global(:where(.center-dm-layout[data-below~='721'])) :is(header, .column, form, footer) { padding-inline: 16px; }
+	:global(:where(.center-dm-layout[data-below~='721'])) .back { display: inline-grid; }
 	@media (pointer: coarse) { .about { min-height: 48px; } .about a, .earlier, .ways button, form button { min-height: 40px; } textarea { font-size: 16px; } }
 </style>
