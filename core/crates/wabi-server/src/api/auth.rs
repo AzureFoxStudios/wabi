@@ -1063,13 +1063,8 @@ async fn handle_refresh(
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
     // Single-use burn and theft response share a durable write boundary.
     let (authenticated_at, attempt) = match state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await {
-        // Another window of this guest kept the place: nothing ended, and the password opens it.
-        Err(AppError::Unauthorized(_)) if claims.is_guest
-            && matches!(state.wdb.get_user(user_id as u64).await, Ok(Some(row)) if !row.password_hash.is_empty()) =>
-        {
-            return Err(AppError::Unauthorized(KEPT_ALREADY.into()));
-        }
-        other => other?,
+        Ok(renewed) => renewed,
+        Err(refused) => return Err(or_kept_already(&state, claims.is_guest, user_id, refused).await),
     };
 
     // Load user profile for response
@@ -1098,7 +1093,11 @@ async fn handle_refresh(
 
     // Mint fresh access + refresh pair
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await?;
+        match generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await {
+            Ok(pair) => pair,
+            // Kept since the line above, so this pair would be one of the visit.
+            Err(refused) => return Err(or_kept_already(&state, claims.is_guest, user_id, refused).await),
+        };
     // In case this answer never arrives (see `lost_renewals`).
     let sent = (
         decode_token(&access_token, &state.config.jwt_secret).await?,
@@ -1327,6 +1326,15 @@ async fn handle_guest(
 /// The page knows this sentence (`authRefresh.ts`).
 const KEPT_ALREADY: &str = "This place is kept already. Sign in with your password";
 
+/// Why a guest's sign-in is not renewed. When another window of theirs kept the
+/// place, nothing ended, and the password opens it.
+async fn or_kept_already(state: &AppState, guest: bool, user_id: i64, refused: AppError) -> AppError {
+    let kept = guest
+        && matches!(refused, AppError::Unauthorized(_))
+        && matches!(state.wdb.get_user(user_id as u64).await, Ok(Some(row)) if !row.password_hash.is_empty());
+    if kept { AppError::Unauthorized(KEPT_ALREADY.into()) } else { refused }
+}
+
 #[derive(Debug, Deserialize)]
 struct KeepPlaceRequest {
     password: String,
@@ -1373,14 +1381,15 @@ async fn handle_keep_place(
     let _grants_guard = super::invites::GRANTS.lock().await;
     // The rules may have changed while the password was hashed.
     new_members_get_in(&state, token.is_some())?;
+    // Asked before the invitation: another window may have kept the place with the
+    // same one, and a visit that ended uses none up.
+    if state.guest_proof(&auth).await?.ok_or_else(already)?.watermark != proof.watermark {
+        return Err(AppError::Unauthorized("Guest sign-in is no longer valid".into()));
+    }
     let (invitation, invited_role) = match token {
         Some(token) => usable_invitation(&state, token).await.map(|(id, role)| (Some(id), role))?,
         None => (None, None),
     };
-    // Asked before the invitation is used up: a visit that ended gets no member.
-    if state.guest_proof(&auth).await?.ok_or_else(already)?.watermark != proof.watermark {
-        return Err(AppError::Unauthorized("Guest sign-in is no longer valid".into()));
-    }
     redeem(&state, token, invitation.as_deref())?;
     let user_id = auth.user_id;
     let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti).map(str::to_owned);

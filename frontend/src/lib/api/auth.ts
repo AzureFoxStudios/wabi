@@ -18,6 +18,8 @@ export type StarterChannel = { name: string; kind: 'text' | 'voice' };
 
 /** The status goes with it: "not this password" and "not now" are different things to whoever asks. */
 const refusal = (status: number, words: string) => Object.assign(new Error(words), { status });
+/** Wabi, or something in front of it, gave up waiting. The server goes on, and may have done what was asked. */
+const gaveUp = (status: number, said: { error?: unknown } | null) => status === 408 || (status >= 502 && !said?.error);
 
 export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[], defaultRetention?: string, communityName?: string, whoCanJoin?: AuthPolicy): Promise<AuthResponse> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/register`, {
@@ -29,8 +31,7 @@ export async function register(username: string, password: string, handle?: stri
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		// Something in front of the server gave up on it, and the server may have made the account.
-		if (!error.error && res.status >= 502) throw new RequestTimeoutError();
+		if (gaveUp(res.status, error)) throw new RequestTimeoutError();
 		throw refusal(res.status, error.error || 'Registration failed');
 	}
 
@@ -98,8 +99,7 @@ export async function keepPlace(password: string, inviteToken?: string): Promise
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		// Something in front of the server gave up on it, and the server may have done it.
-		if (!error.error && res.status >= 502) throw new RequestTimeoutError();
+		if (gaveUp(res.status, error)) throw new RequestTimeoutError();
 		throw refusal(res.status, error.error || 'Keeping the place failed');
 	}
 	try {

@@ -64,7 +64,7 @@ export function accountMaker(ask: { register: () => Promise<AuthResponse>; login
 		(account) => { lost.name = null; return account; },
 		// Signing in was refused: the first try did not get through after all. "Too many tries" or "busy"
 		// says nothing about that, and the person has to hear it.
-		(error) => { if (noAnswer(error) || error?.status === 429 || error?.status >= 500) throw error; return make(); }
+		(error) => { if (noAnswer(error) || [408, 429].includes(error?.status) || error?.status >= 500) throw error; return make(); }
 	);
 }
 

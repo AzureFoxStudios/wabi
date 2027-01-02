@@ -168,8 +168,11 @@ async fn a_guest_who_keeps_the_place_is_the_same_account_as_a_member() {
     let mut line = Client::connect(&app, &guest.bearer()).await;
 
     assert_eq!(keep(&s, &guest, json!({"password": "short"})).await.0, StatusCode::BAD_REQUEST);
+    // The server remembers the list of people for half a minute.
+    assert_eq!(in_the_list(&app, &s.bearer(s.owner), guest.id).await.unwrap()["isRegistered"], json!(false));
     let (status, body) = keep(&s, &guest, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(in_the_list(&app, &s.bearer(s.moderator), guest.id).await.unwrap()["isRegistered"], json!(true), "nobody gets the old list");
     assert_eq!((&body["user"]["isRegistered"], &body["user"]["username"]), (&json!(true), &json!("Mia")), "{body}");
     let member = pair(&body);
     assert_eq!(member.id, guest.id);
@@ -274,8 +277,7 @@ async fn nobody_keeps_a_place_that_is_not_theirs_any_more() {
     let (first, second) = tokio::join!(keep(&s, &good, json!({"inviteToken": token})), keep(&s, &good, json!({"inviteToken": token})));
     let mut said = [first.0.as_u16(), second.0.as_u16()];
     said.sort_unstable();
-    assert_eq!(said[0], 200, "{} {}", first.1, second.1);
-    assert!(matches!(said[1], 401 | 403 | 409), "{said:?}");
+    assert_eq!(said, [200, 409], "the slower one hears that the place is kept, not that the invitation is used up: {} {}", first.1, second.1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -377,10 +379,14 @@ mod the_line_breaks_in_the_middle {
         let s = Server::start().await;
         open(&s);
         let (id, token) = invitation(&s, json!({"expiresInHours": 24})).await;
+        // The account can't be written yet.
+        let hold = s.state.wdb.engine().hold_changes().await;
         let caller = press(&s.app, "/auth/register", "", json!({"username": "Ben", "password": PASSWORD, "inviteToken": token}));
         until("the invitation is used", async || used(&s, &id)).await;
         caller.abort();
         let _ = caller.await;
+        assert!(s.state.wdb.get_user_by_username("Ben").await.unwrap().is_none());
+        drop(hold);
         finished(&s.state).await;
         let (status, ben) = ask(&s, "/auth/login", "", json!({"username": "Ben", "password": PASSWORD})).await;
         assert_eq!(status, StatusCode::OK, "{ben}");

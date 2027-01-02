@@ -109,8 +109,10 @@ pub(crate) async fn send_away(app: &std::sync::Arc<AppState>, guest: i64) -> wab
         if !live.connected_users.read().await.values().any(|user| user.db_user_id == Some(guest)) { break; }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    // Whoever kept the place in this very moment stays a member, signed out once.
-    Ok(crate::socketio::end_guest(&live, guest).await || app.wdb.get_user(guest as u64).await?.is_none())
+    crate::socketio::end_guest(&live, guest).await;
+    // Whoever kept the place in this very moment stays a member, signed out once. An account
+    // that could not be deleted now goes with the next sweep: the visit is over all the same.
+    Ok(app.wdb.get_user(guest as u64).await?.is_none_or(|row| crate::guest_departure::is_guest_row(&row)))
 }
 
 #[cfg(test)]

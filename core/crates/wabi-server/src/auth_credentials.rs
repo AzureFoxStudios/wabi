@@ -644,6 +644,8 @@ impl AppState {
                     vec![password_event(current, password_hash)],
                 )
                 .await?;
+                // A guest who just became a member is one in the list of people too.
+                state.wdb.invalidate_roster();
                 state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 // The cut this change made, read under the same write guard: a
