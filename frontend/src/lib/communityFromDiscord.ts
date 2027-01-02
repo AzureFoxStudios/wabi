@@ -9,7 +9,7 @@
  * Nothing opens further than it was: what Wabi cannot say the same way starts with moderators and is
  * named to the owner. A right a role had over others is never taken along.
  */
-import { BLUEPRINT_VERSION, type Access, type Blueprint, type BlueprintRoom, type RoomKind } from './communityBlueprint';
+import { BLUEPRINT_VERSION, accessRoles, roleAccess, type Access, type Blueprint, type BlueprintRoom, type RoomKind } from './communityBlueprint';
 
 export type DiscordMiss = 'invite' | 'no_link' | 'not_found' | 'busy' | 'no_answer' | 'strange';
 export class DiscordTemplateError extends Error {
@@ -162,6 +162,11 @@ export interface FromDiscord {
 const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/ {2,}/g, ' ').trim();
 const cut = (text: string, most: number) => [...text].slice(0, most).join('').trim();
 const same = (name: string) => name.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+/** Hangul fillers and the blank braille cell look empty, and format marks do too. */
+const FILLER = /[\u115F\u1160\u3164\uFFA0\u2800]/;
+const readable = (text: string) => [...plain(text)].some((ch) => !/\p{Default_Ignorable_Code_Point}|\s/u.test(ch) && !FILLER.test(ch));
+const shown = (text: string, fallback: string) => (readable(text) ? plain(text) : fallback);
+const MOST_ROOM_ROLES = 64;
 
 /** `name`, or the first of "name 2", "name 3" … that nobody has. */
 function free(name: string, most: number, taken: Set<string>): string {
@@ -181,7 +186,7 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 	const say = (code: DiscordRemark['code'], name: string) => void found.set(code, [...(found.get(code) ?? []), name]);
 
 	const roleNames = new Set(taken.map(same)), names = new Map<string, string>();
-	for (const role of template.roles) names.set(role.id, free(plain(role.name) || 'Role', 40, roleNames));
+	for (const role of template.roles) names.set(role.id, free(shown(role.name, 'Role'), 40, roleNames));
 	const key = (role: DiscordRole) => `r${template.roles.indexOf(role) + 1}`;
 	const ordinary = template.roles.filter((role) => !(role.rights & POWER));
 	const opened = new Set<DiscordRole>();
@@ -195,25 +200,34 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 		if (!all) for (const role of inside) if (ordinary.includes(role)) opened.add(role);
 		if (channel.asks) { say('adults', name); return { who: 'moderators' }; }
 		/** Another role on top took the room away from somebody who has these. A plan here cannot say that. */
-		const shutOut = (has: DiscordRole[]) => { if (template.roles.some((role) => !may(template, channel, [...has, role], need))) say('shut_out', name); };
+		const shutOut = (has: DiscordRole[]) => {
+			const bases = has.length ? has.map((one) => [one]) : [[] as DiscordRole[]];
+			if (bases.some((base) => template.roles.some((role) => !may(template, channel, [...base, role], need)))) say('shut_out', name);
+		};
 		if (all || had.length) { shutOut(had); return { who: 'members' }; }
 		const without = inside.filter((role) => ordinary.includes(role));
-		if (without.length === 1) { shutOut(without); return { who: 'role', role: key(without[0]) }; }
-		if (without.length) { say('several_roles', `${name} (${without.map((role) => names.get(role.id)).join(', ')})`); return { who: 'moderators' }; }
+		if (without.length > MOST_ROOM_ROLES) { say('several_roles', `${name} (${without.map((role) => names.get(role.id)).join(', ')})`); return { who: 'moderators' }; }
+		if (without.length) { shutOut(without); return roleAccess(without.map((role) => key(role))); }
 		// Only those with power over others, or only admins.
 		return { who: inside.some((role) => !(role.rights & ADMINISTRATOR)) ? 'moderators' : 'admins' };
 	};
+	const named = (access: Access) => accessRoles(access).map((role) => template.roles[Number(role.slice(1)) - 1]).filter(Boolean);
 	/** Whether somebody who opens the room here could also write in it there. */
 	const wrote = (channel: DiscordChannel, access: Access): boolean => {
 		if (access.who === 'moderators' || access.who === 'admins') return true;
-		if (access.who === 'role') return may(template, channel, [template.roles[Number(access.role.slice(1)) - 1]], SEND);
+		if (access.who === 'role') return named(access).some((role) => may(template, channel, [role], SEND));
 		return may(template, channel, [], SEND) || (common !== null && may(template, channel, [common], SEND));
+	};
+	/** Some of the roles that open it could write there, and some could not. */
+	const someWrote = (channel: DiscordChannel, access: Access) => {
+		const roles = named(access);
+		return roles.length > 1 && roles.some((role) => may(template, channel, [role], SEND)) && roles.some((role) => !may(template, channel, [role], SEND));
 	};
 
 	const roomNames = new Map<string, Set<string>>();
 	const rooms: BlueprintRoom[] = [];
 	const add = (channel: DiscordChannel, folder: BlueprintRoom | null): BlueprintRoom | null => {
-		const was = plain(channel.name) || 'Room';
+		const was = shown(channel.name, 'Room');
 		let kind: RoomKind | undefined = KINDS[channel.type];
 		if (!kind) { say('skipped', was); return null; }
 		const access = answer(channel, was);
@@ -221,10 +235,11 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 			// Everybody reads and few write: that is an announcement room here.
 			kind = 'announcement';
 			if (ordinary.some((role) => role !== common && may(template, channel, [role], VIEW | SEND))) say('some_wrote', was);
-		} else if (kind === 'forum' && !wrote(channel, access)) say('now_writable', was);
+		} else if (kind === 'text' && someWrote(channel, access)) say('some_wrote', was);
+		else if (kind === 'forum' && !wrote(channel, access)) say('now_writable', was);
 		const place = `${folder?.key ?? ''}|${kind}`;
 		if (!roomNames.has(place)) roomNames.set(place, new Set());
-		const name = free(was, 80, roomNames.get(place)!);
+		const name = free(shown(channel.name, 'Room'), 80, roomNames.get(place)!);
 		if (name !== was) say('renamed', `${was} → ${name}`);
 		const topic = plain(channel.topic), description = cut(topic, 500);
 		if (description !== topic) say('shortened', name);
@@ -245,11 +260,11 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 		for (const channel of within(category.id)) add(channel, folder);
 	}
 
-	const used = new Set(rooms.flatMap((room) => (room.access?.who === 'role' ? [room.access.role] : [])));
+	const used = new Set(rooms.flatMap((room) => accessRoles(room.access)));
 	const unused = template.roles.filter((role) => role !== common && !used.has(key(role)));
 	const roles = template.roles.filter((role) => used.has(key(role)) || (idle && unused.includes(role))).map((role) => {
-		const was = plain(role.name) || 'Role', name = names.get(role.id)!;
-		if (name !== was) say('renamed', `${was} → ${name}`);
+		const raw = plain(role.name), was = shown(role.name, 'Role'), name = names.get(role.id)!;
+		if (name !== raw) say('renamed', `${readable(role.name) ? raw : was} → ${name}`);
 		if (role.rights & POWER) say('power', name);
 		return { key: key(role), name, selfAssignable: false, hidden: used.has(key(role)) };
 	});
@@ -277,10 +292,14 @@ export function keepChanges(before: Blueprint, now: Blueprint, next: Blueprint, 
 		if (!own) return [];
 		const { access, ...rest } = room;
 		let opens = sameAccess(old.access, own.access) ? access : own.access;
-		if (opens?.who === 'role' && opens.role === common) opens = { who: 'members' };
+		const held = accessRoles(opens);
+		if (held.length === 1 && held[0] === common) opens = { who: 'members' };
 		// A role they gave a room to comes along, whatever else stays behind. Without it the room would open again.
-		const needed = opens?.who === 'role' && !roles.has(opens.role) ? now.roles.find((role) => role.key === (opens as { role: string }).role) : null;
-		if (needed) roles.set(needed.key, { ...needed, hidden: true });
+		for (const key of accessRoles(opens)) {
+			if (roles.has(key)) continue;
+			const needed = now.roles.find((role) => role.key === key);
+			if (needed) roles.set(needed.key, { ...needed, hidden: true });
+		}
 		return [{ ...rest, name: own.name === old.name ? room.name : own.name, ...(opens ? { access: opens } : {}) }];
 	});
 	return { ...next, ...(now.newMembersWait ? { newMembersWait: true } : {}), roles: [...roles.values()], rooms };

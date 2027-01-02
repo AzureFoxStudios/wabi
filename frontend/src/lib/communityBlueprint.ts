@@ -9,7 +9,20 @@
 export const BLUEPRINT_VERSION = 1;
 export type RoomKind = 'folder' | 'text' | 'voice' | 'announcement' | 'forum' | 'wiki' | 'gallery' | 'planning';
 export const ROOM_KINDS: readonly RoomKind[] = ['folder', 'text', 'voice', 'announcement', 'forum', 'wiki', 'gallery', 'planning'];
-export type Access = { who: 'everyone' | 'members' | 'moderators' | 'admins' } | { who: 'role'; role: string };
+export type Access = { who: 'everyone' | 'members' | 'moderators' | 'admins' } | { who: 'role'; role: string } | { who: 'role'; roles: string[] };
+
+/** The roles a room asks for. One of them is enough. Plans from before name one as `role`. */
+export function accessRoles(access: Access | undefined): string[] {
+	if (!access || access.who !== 'role') return [];
+	if ('roles' in access && Array.isArray(access.roles)) return access.roles;
+	if ('role' in access && access.role) return [access.role];
+	return [];
+}
+
+/** One role keeps the old writing; several are a list. */
+export function roleAccess(roles: string[]): Access {
+	return roles.length === 1 ? { who: 'role', role: roles[0] } : { who: 'role', roles };
+}
 
 export interface BlueprintRole {
 	key: string;
@@ -164,13 +177,13 @@ Format, version ${BLUEPRINT_VERSION}. Use only these fields:
   "name": "short name of the plan",
   "newMembersWait": true,
   "roles": [{ "key": "a-z 0-9 and -", "name": "up to 40 characters", "description": "optional", "selfAssignable": false, "hidden": true }],
-  "rooms": [{ "key": "a-z 0-9 and -", "kind": "${ROOM_KINDS.join(' | ')}", "name": "up to 80 characters", "description": "optional", "parent": "key of a folder, or left out", "access": { "who": "everyone | members | moderators | admins" } or { "who": "role", "role": "key of a role" } }]
+  "rooms": [{ "key": "a-z 0-9 and -", "kind": "${ROOM_KINDS.join(' | ')}", "name": "up to 80 characters", "description": "optional", "parent": "key of a folder, or left out", "access": { "who": "everyone | members | moderators | admins" } or { "who": "role", "role": "key of a role" } or { "who": "role", "roles": ["key of a role", "another"] } }]
 }
 
 Rules:
 - Every key is used once among the roles and once among the rooms.
 - "access" is needed on everything at the top level. Inside a folder it may be left out; the room then has the same access as its folder.
-- A room asks for one role only. When two kinds of people share a private room, make one role for that room and let both hold it. Example: a class role that its students and its teachers hold.
+- A room may ask for several roles; holding one of them is enough. Name each role once, and at most 64. When two kinds of people share a private room, either list both roles or make one role for that room and let both hold it.
 - "moderators" and "admins" have power over the whole server. Never use them for people who lead one group only, such as a teacher or a team lead.
 - Only moderators, admins and the owner can post in an "announcement" room.
 - "hidden": true keeps a role's name and holders between its holders and staff. Use it for classes and teams. "selfAssignable": true lets every member take the role; then "hidden" must be false.

@@ -41,6 +41,7 @@ describe('the link of a template', () => {
 		const words = en.community_setup as Record<string, string>;
 		for (const code of ['invite', 'no_link', 'not_found', 'busy', 'no_answer', 'strange']) expect(words[`discord_${code}`]).toBeTruthy();
 		for (const code of ['several_roles', 'shut_out', 'adults', 'power', 'some_wrote', 'now_writable', 'shortened', 'renamed', 'skipped']) expect(words[`discord_look_${code}`]).toContain('{names}');
+		expect(words.who_roles).toContain('{names}');
 	});
 });
 
@@ -70,11 +71,35 @@ describe('from a template to a plan', () => {
 			channel(1, 0, 'crew', null, hidden(1)), channel(2, 0, 'both', null, hidden(1, 2)), channel(3, 0, 'crew and mods', null, hidden(1, 3)),
 			channel(4, 0, 'mods', null, hidden(3)), channel(5, 0, 'admins', null, hidden())
 		], [crew, captain, mod, admin]);
-		expect(blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'role', role: 'r1' }, { who: 'moderators' }, { who: 'role', role: 'r1' }, { who: 'moderators' }, { who: 'admins' }]);
-		expect(look.find(({ code }) => code === 'several_roles')?.names).toEqual(['both (Crew, Captain)']);
+		expect(blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'role', role: 'r1' }, { who: 'role', roles: ['r1', 'r2'] }, { who: 'role', role: 'r1' }, { who: 'moderators' }, { who: 'admins' }]);
+		expect(look.find(({ code }) => code === 'several_roles')).toBeUndefined();
 		expect(look.find(({ code }) => code === 'power')?.names).toEqual(['Mod', 'Boss']);
 		// The role that opens something is seen by its holders and staff only.
-		expect(blueprint.roles.map((one) => [one.name, one.hidden, one.selfAssignable])).toEqual([['Crew', true, false], ['Captain', false, false], ['Mod', false, false], ['Boss', false, false]]);
+		expect(blueprint.roles.map((one) => [one.name, one.hidden, one.selfAssignable])).toEqual([['Crew', true, false], ['Captain', true, false], ['Mod', false, false], ['Boss', false, false]]);
+		// Two rooms for the same roles still make those two roles, not a third.
+		expect(blueprint.roles.filter((one) => one.hidden).map((one) => one.name)).toEqual(['Crew', 'Captain']);
+	});
+
+	test('two rooms for Crew or Captain keep those two roles, and a role that cannot write is named', () => {
+		const { blueprint, look } = move([
+			channel(1, 0, 'deck', null, hidden(1, 2)), channel(2, 0, 'hold', null, hidden(1, 2)),
+			channel(3, 0, 'log', null, [rule(0, 0, VIEW | SEND), rule(1, VIEW | SEND, 0), rule(2, VIEW, SEND)])
+		], [crew, captain]);
+		expect(blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'role', roles: ['r1', 'r2'] }, { who: 'role', roles: ['r1', 'r2'] }, { who: 'role', roles: ['r1', 'r2'] }]);
+		expect(blueprint.roles.map((one) => one.name)).toEqual(['Crew', 'Captain']);
+		expect(look.find(({ code }) => code === 'some_wrote')?.names).toEqual(['log']);
+		expect(blueprint.rooms[2].kind).toBe('text');
+	});
+
+	test('nobody of the named roles could write: that is an announcement room', () => {
+		const { blueprint } = move([channel(1, 0, 'orders', null, [rule(0, 0, VIEW | SEND), rule(1, VIEW, SEND), rule(2, VIEW, SEND)])], [crew, captain]);
+		expect(blueprint.rooms[0]).toMatchObject({ kind: 'announcement', access: { who: 'role', roles: ['r1', 'r2'] } });
+	});
+
+	test('a role whose name is invisible gets a name people can read', () => {
+		const { blueprint, look } = move([channel(1, 0, 'hall')], [role(1, '\u200b\u200b'), role(2, '\u3164'), role(3, 'Crew')]);
+		expect(blueprint.roles.map((one) => one.name)).toEqual(['Role', 'Role 2', 'Crew']);
+		expect(look.find(({ code }) => code === 'renamed')?.names).toEqual(['Role → Role', 'Role → Role 2']);
 	});
 
 	test('the role everybody got when they came in opens rooms for members, and is not needed any more', () => {
@@ -83,6 +108,7 @@ describe('from a template to a plan', () => {
 		expect(before.openers.map(({ name }) => name)).toEqual(['Crew', 'Captain']);
 		const after = move(channels, [crew, captain], { everybody: '1' });
 		expect(after.blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'members' }, { who: 'members' }, { who: 'role', role: 'r2' }]);
+		expect(after.look.find(({ code }) => code === 'several_roles')).toBeUndefined();
 		expect(after.blueprint.roles.map((one) => one.name)).toEqual(['Captain']);
 		expect(after.openers).toEqual(before.openers);
 	});
@@ -145,6 +171,14 @@ describe('from a template to a plan', () => {
 		const kept = keepChanges(before, { ...before, rooms: [{ ...before.rooms[0], access: { who: 'role', role: 'r1' } }] }, next);
 		expect(kept.rooms[0].access).toEqual({ who: 'role', role: 'r1' });
 		expect(kept.roles.map((one) => [one.name, one.hidden])).toEqual([['Blue', true]]);
+	});
+	test('a room the owner gave to two roles stays that way when the role everybody had changes', () => {
+		const channels = [channel(1, 0, 'hall', null, hidden(1)), channel(2, 0, 'both', null, hidden(1, 2))];
+		const before = move(channels, [crew, captain]).blueprint, next = move(channels, [crew, captain], { everybody: '1' }).blueprint;
+		const now = { ...before, rooms: before.rooms.map((room) => room.name === 'both' ? { ...room, access: { who: 'role' as const, roles: ['r1', 'r2'] } } : room) };
+		const kept = keepChanges(before, now, next, 'r1');
+		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['hall', { who: 'members' }], ['both', { who: 'role', roles: ['r1', 'r2'] }]]);
+		expect(kept.roles.map((one) => one.name).sort()).toEqual(['Captain', 'Crew']);
 	});
 
 	test('who was shut out is told, also somebody with power, and not when another role let them in', () => {

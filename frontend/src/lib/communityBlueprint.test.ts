@@ -46,6 +46,7 @@ describe('community blueprint form', () => {
 		const text = blueprintPrompt('  A chess club with three levels ');
 		expect(text.trimEnd().endsWith('A chess club with three levels')).toBe(true);
 		expect(text).toContain('Never use them for people who lead one group only');
+		expect(text).toContain('holding one of them is enough');
 		expect(text).toContain('Do not write names of real people');
 	});
 
