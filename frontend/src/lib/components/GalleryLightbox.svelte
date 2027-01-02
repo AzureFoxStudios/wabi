@@ -59,6 +59,8 @@
 	export let workThing: (item: GalleryItem) => Thing;
 	/** Works that are being taken out of the gallery right now. */
 	export let leaving: ReadonlySet<string> = new Set();
+	/** Models of this gallery that a shader can lie on. */
+	export let models: { src: string; name: string }[] = [];
 	/** The work that was pressed to get here. */
 	export let pressed: string | null = null;
 
@@ -337,7 +339,7 @@
 	{#if isVideo(item)}
 		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
 	{:else if isShader(item)}
-		{#await import('./shaders/ShaderView.svelte') then view}{#key item.id}<svelte:component this={view.default} src={plainUploadUrl(mediaUrl(item.attachmentUrl))} name={item.attachmentName} big now={pressed === item.id} />{/key}{/await}
+		{#await import('./shaders/ShaderView.svelte') then view}{#key item.id}<svelte:component this={view.default} src={plainUploadUrl(mediaUrl(item.attachmentUrl))} name={item.attachmentName} roomModels={() => models} big now={pressed === item.id} />{/key}{/await}
 	{:else}
 		{#key item.id}<PhotoInSteps small={shownUrl(listedPicture(item.attachmentUrl, item))} full={shownUrl(item.attachmentUrl)} alt={item.attachmentName} bind:stage />{/key}
 	{/if}

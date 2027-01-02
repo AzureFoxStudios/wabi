@@ -4,7 +4,7 @@
  * what can be turned. All of them become one kind of program (GLSL ES 3.00), line for line.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
-import { lineCount, roundStep, safeName, type Feed, type Given, type Knob, type Reading } from './plan';
+import { lineCount, roundStep, safeName, type Feed, type Given, type Knob, type Reading, type ShaderPlan } from './plan';
 import { openRange } from './readGodot';
 
 /** Names that many shaders share. The player gives them what they mean. */
@@ -80,7 +80,7 @@ function inputOf(one: HeaderInput): { type: string; knob: Knob } | null {
 			return { type: 'int', knob: { kind: 'number', name, label, type: 'int', parts: 1, whole: true, min, max, step: 1, start: numbers(one.DEFAULT, 1, min) } };
 		}
 		case 'color': return { type: 'vec4', knob: { kind: 'color', name, label, type: 'vec4', parts: 4, start: numbers(one.DEFAULT, 4, 1) } };
-		case 'image': case 'audio': case 'audioFFT': return { type: 'sampler2D', knob: { kind: 'picture', name, label, own: one.TYPE === 'image' ? 'sprite' : 'noise', clamp: false, sharp: false } };
+		case 'image': case 'audio': case 'audioFFT': return { type: 'sampler2D', knob: { kind: 'picture', name, label, own: one.TYPE === 'image' ? 'sprite' : 'noise', open: true, colors: false, clamp: false, sharp: false } };
 		default: return null;
 	}
 }
@@ -88,7 +88,7 @@ function inputOf(one: HeaderInput): { type: string; knob: Knob } | null {
 /** A plain `uniform float glow;`: nobody says how far it goes, so it goes from 0 to 1, or around where it starts. */
 function plainKnob(type: string, name: string, start: number[] | null): Knob | null {
 	const size = sizeOf(type);
-	if (type === 'sampler2D') return { kind: 'picture', name, own: 'noise', clamp: false, sharp: false };
+	if (type === 'sampler2D') return { kind: 'picture', name, own: 'noise', open: true, colors: false, clamp: false, sharp: false };
 	if (!size || size > 4 || type.startsWith('bvec')) return null;
 	const all = (value: number[]) => Array.from({ length: size }, (_, n) => value[value.length === 1 ? 0 : n] ?? 0);
 	if (type === 'bool') return { kind: 'switch', name, type, start: all(start ?? [0]) };
@@ -138,7 +138,7 @@ export function readGlsl(text: string): Reading {
 		return safeName(one);
 	};
 
-	const knobs: Knob[] = [], given: Given[] = [], programName: Record<string, string> = Object.create(null), corners: { type: string; name: string }[] = [], outs: string[] = [];
+	const knobs: Knob[] = [], given: Given[] = [], programName: Record<string, string> = Object.create(null), corners: { type: string; name: string }[] = [], blanks: ShaderPlan['blanks'] = [], outs: string[] = [];
 	const named = new Set<string>();
 	let needsColor = says('gl_FragColor') || says('gl_FragData');
 	const take = (name: string, type: string, start: number[] | null, length?: number) => {
@@ -146,6 +146,7 @@ export function readGlsl(text: string): Reading {
 		const safe = word({ kind: 'word', text: name, line: 0 });
 		const feed = FEEDS[name];
 		if (feed) given.push({ name: safe, type, feed, length });
+		else if (/^[iu]?sampler/.test(type) && (type !== 'sampler2D' || length !== undefined)) blanks.push({ name: safe, type, length });
 		else if (length !== undefined) { if (sizeOf(type)) given.push({ name: safe, type, length, value: Array(sizeOf(type) * length).fill(0) }); }
 		else {
 			const knob = name in UNNAMED && type !== 'sampler2D' ? null : plainKnob(type, name, start);

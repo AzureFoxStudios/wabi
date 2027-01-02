@@ -2,68 +2,91 @@
  * Godot takes a whole number where a function wants one with a point: `mix(0, 1, UV.x)`, `clamp(a, 0, 1)`.
  * A browser does not. Only numbers that stand in a call are meant here: `float a = 1;` is a mistake in Godot as well.
  */
-import { counts, type Part, type Token } from './tokens';
+import { counts, tokensOf, type Part, type Token } from './tokens';
 
 /** Here a whole number may be meant as one, as in `max(rows, 2)`: what stands beside it decides, and only the browser knows that. */
 const EITHER = ['min', 'max', 'clamp'];
+const isEither = (word: string): boolean => EITHER.includes(word);
 /** These take numbers with a point and nothing else. The file's own structs and macros are not meant: they may want a whole one. */
 const POINTED = new Set(
 	('radians degrees sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh pow exp log exp2 log2 sqrt inversesqrt floor trunc round roundEven ceil fract mod mix step smoothstep ' +
-	'length distance dot cross normalize reflect refract faceforward fma isnan isinf texture textureLod textureProj textureProjLod textureGrad').split(' ')
+	'length distance dot cross normalize reflect refract faceforward fma isnan isinf dFdx dFdy dFdxCoarse dFdxFine dFdyCoarse dFdyFine fwidth fwidthCoarse fwidthFine texture textureLod textureProj textureProjLod textureGrad').split(' ')
 );
 const BEFORE_A_BRACKET = new Set(['if', 'while', 'for', 'switch', 'return', 'layout', 'defined', 'case', 'else', 'do']);
 const QUALIFIERS = new Set(['in', 'out', 'inout', 'const', 'lowp', 'mediump', 'highp']);
 
-/** Which places of the file's own functions take a `float`. */
+/** Which places of the file's own functions take a `float`. Where another one of that name takes a whole number, that one is meant. */
 export function floatPlaces(functions: Iterable<[string, Part[]]>): Map<string, boolean[]> {
 	const out = new Map<string, boolean[]>();
 	for (const [name, all] of functions) {
-		const places: boolean[] = [];
-		for (const { said } of all) {
-			let place = 0, fresh = true;
+		const ways = all.map(({ said }) => {
+			const places: boolean[] = [];
+			let fresh = true;
 			for (let at = said.findIndex(({ text }) => text === '(') + 1; at > 0 && at < said.length && said[at].text !== ')'; at++) {
-				if (said[at].text === ',') { place += 1; fresh = true; continue; }
+				if (said[at].text === ',') { fresh = true; continue; }
 				if (!fresh || QUALIFIERS.has(said[at].text)) continue;
-				places[place] ||= said[at].text === 'float' && said[at + 1]?.text !== '[';
+				places.push(said[at].text === 'float' && said[at + 1]?.text !== '[');
 				fresh = false;
 			}
-		}
-		out.set(name, places);
+			return places;
+		});
+		out.set(name, (ways[0] ?? []).map((_one, place) => ways.every((way) => way[place] !== false)));
 	}
 	return out;
 }
 
-/** The whole numbers that need a point, and whether one of them stands in a `min`, `max` or `clamp`. */
-export function wholeNumbers(tokens: Token[], own: ReadonlyMap<string, boolean[]>): { pointed: Set<Token>; either: boolean } {
-	const pointed = new Set<Token>();
-	let either = false;
-	type Call = { name: string | null; place: number; plain: boolean; numbers: Token[] };
+const WHOLE = /^(0x[\da-f]+|\d+)u?$/i;
+/** `#define ROWS 4`: names that are whole numbers once the browser has put them in. A `const int` is none in Godot either. */
+export function wholeNames(tokens: Token[]): Set<string> {
+	const out = new Set<string>();
+	for (const token of tokens) {
+		const given = token.kind === 'order' ? /^#\s*define\s+([A-Za-z_]\w*)[ \t]+(\S.*)$/.exec(token.text) : null, said = given ? tokensOf(given[2]).filter(counts) : [];
+		if (said.some(({ text }) => WHOLE.test(text) || out.has(text)) && said.every(({ text }) => WHOLE.test(text) || out.has(text) || /^[-+*/%()]$/.test(text))) out.add(given![1]);
+	}
+	return out;
+}
+
+interface Found {
+	/** What is whole from its first word to its last, where a number with a point is wanted. Worked out first and turned into one then, so `5 / 2` stays 2. */
+	from: Set<Token>;
+	to: Set<Token>;
+	/** Calls of `min`, `max` and `clamp`, and whether a whole number stands in one. */
+	calls: Set<Token>;
+	either: boolean;
+}
+export function wholeNumbers(tokens: Token[], own: ReadonlyMap<string, boolean[]>, names: ReadonlySet<string>): Found {
+	const found: Found = { from: new Set(), to: new Set(), calls: new Set(), either: false };
+	type Call = { name: string | null; place: number; plain: boolean; whole: boolean; first?: Token };
 	const open: Call[] = [];
 	let before: Token | undefined;
+	/** One argument is over, and `before` is its last word. */
 	const settle = (call: Call) => {
-		if (!call.plain || !call.numbers.length || !call.name) return;
-		if (EITHER.includes(call.name) && !own.has(call.name)) either = true;
-		else if (own.has(call.name) ? own.get(call.name)![call.place] : POINTED.has(call.name)) for (const one of call.numbers) pointed.add(one);
+		if (!call.plain || !call.whole || !call.name) return;
+		if (isEither(call.name) && !own.has(call.name)) found.either = true;
+		else if (own.has(call.name) ? own.get(call.name)![call.place] : POINTED.has(call.name)) { found.from.add(call.first!); found.to.add(before!); }
 	};
 	for (const token of tokens) {
 		if (!counts(token)) continue;
 		const now = open.at(-1);
-		if (token.text === '(' || token.text === '[' || token.text === '{') {
+		if (token.text === ',' || token.text === ';') { if (now) { settle(now); Object.assign(now, { place: now.place + 1, plain: true, whole: false, first: undefined }); } }
+		else if (token.text === '(' || token.text === '[' || token.text === '{') {
 			const name = token.text === '(' ? (before?.kind === 'word' && !BEFORE_A_BRACKET.has(before.text) ? before.text : null) : '';
-			if (now && name !== null) now.plain = false;
-			open.push({ name, place: 0, plain: true, numbers: [] });
+			if (now) { now.first ??= token; if (name !== null) now.plain = false; }
+			if (name && isEither(name) && !own.has(name)) found.calls.add(before!);
+			open.push({ name, place: 0, plain: true, whole: false });
 		} else if (token.text === ')' || token.text === ']' || token.text === '}') {
 			const done = open.pop(), outer = open.at(-1);
 			if (done?.name) settle(done);
 			// A bracket for its own sake, as in `(1 + 2)`, belongs to what stands around it.
-			else if (done && done.name === null && outer) { outer.plain &&= done.plain; for (const one of done.numbers) outer.numbers.push(one); }
-		} else if (!now) { /* outside of every bracket */ }
-		else if (token.text === ',' || token.text === ';') { settle(now); now.place += 1; now.plain = true; now.numbers = []; }
-		else if (token.kind === 'number' && /^\d+$/.test(token.text)) now.numbers.push(token);
-		else if (!/^[-+*/]$/.test(token.text)) now.plain = false;
+			else if (done && done.name === null && outer) { outer.plain &&= done.plain && done.place === 0; outer.whole ||= done.whole; }
+		} else if (now) {
+			now.first ??= token;
+			if (WHOLE.test(token.text) || names.has(token.text)) now.whole = true;
+			else if (!/^[-+*/%]$/.test(token.text)) now.plain = false;
+		}
 		before = token;
 	}
-	return { pointed, either };
+	return found;
 }
 
 /** `min`, `max` and `clamp` for both: the browser picks the one that fits. */
@@ -87,4 +110,3 @@ export const EITHER_WAY = (() => {
 	}
 	return `${lines.join('\n')}\n`;
 })();
-export const isEither = (word: string): boolean => EITHER.includes(word);

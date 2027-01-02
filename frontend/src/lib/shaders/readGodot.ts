@@ -1,13 +1,13 @@
 /**
  * Godot's shader language as two programs that a browser draws: for a flat screen (`shader_type canvas_item`,
- * godotFlat.ts) and for things with a front and a back (`spatial`, godotSolid.ts). Its words for the place on the picture, the colour and the time become names of our own;
- * every line stays the line that it was, so a mistake is told where it is in the file.
+ * godotFlat.ts) and for things with a front and a back (`spatial`, godotSolid.ts). Its words for
+ * the place on the picture, the colour and the time become names of our own; every line stays the line that it was, so a mistake is told where it is in the file.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
 import { FLAT } from './godotFlat';
 import { SOLID } from './godotSolid';
 import type { Pieces, Varying } from './godotWorld';
-import { EITHER_WAY, floatPlaces, isEither, wholeNumbers } from './wholeNumbers';
+import { EITHER_WAY, floatPlaces, wholeNames, wholeNumbers } from './wholeNumbers';
 import { lineCount, roundStep, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan, type Solid } from './plan';
 
 const PRECISION = new Set(['lowp', 'mediump', 'highp']);
@@ -178,21 +178,20 @@ export function readGodot(text: string): Reading {
 	const stages = new Set(['vertex', 'fragment', 'light']);
 	const functions = new Map<string, Part[]>();
 	for (const part of parts) if (part.kind === 'function' && part.name) functions.set(part.name, [...(functions.get(part.name) ?? []), part]);
-	const places = floatPlaces(functions), { pointed, either: inText } = wholeNumbers(tokens, places);
+	const places = floatPlaces(functions), names = wholeNames(tokens), whole = wholeNumbers(tokens, places, names);
 	/** What an order says, in words of its own: a macro calls functions as well. */
 	const orders = new Map<Token, Token[]>();
-	let either = inText;
 	for (const token of tokens) {
 		if (token.kind !== 'order') continue;
-		const said = tokensOf(token.text.replace(/^#\s*/, '')), more = wholeNumbers(said, places);
-		for (const one of more.pointed) pointed.add(one);
-		either ||= more.either;
+		const said = tokensOf(token.text.replace(/^#\s*/, '')), more = wholeNumbers(said, places, names);
+		for (const way of ['from', 'to', 'calls'] as const) for (const one of more[way]) whole[way].add(one);
+		whole.either ||= more.either;
 		orders.set(token, said);
 	}
 	/** A word of the file as the program has it. What stands behind a dot is a part of something, such as `.rgb`. */
-	const word = (token: Token): string => {
-		if (token.kind === 'word') return stages.has(token.text) || (either && isEither(token.text) && !functions.has(token.text)) ? `wabi_${token.text}` : named(token.text);
-		if (pointed.has(token)) return `${token.text}.0`;
+	const word = (token: Token): string => `${whole.from.has(token) ? 'float(' : ''}${plainWord(token)}${whole.to.has(token) ? ')' : ''}`;
+	const plainWord = (token: Token): string => {
+		if (token.kind === 'word') return stages.has(token.text) || (whole.either && whole.calls.has(token)) ? `wabi_${token.text}` : named(token.text);
 		const said = orders.get(token);
 		if (said) return `#${said.map((one, at) => (at ? word(one) : one.text)).join('')}`;
 		return token.text;
@@ -220,7 +219,7 @@ export function readGodot(text: string): Reading {
 			programName[one.name] = name;
 			if (one.hints.some(({ word: hint }) => hint === 'hint_screen_texture')) behind.push(name);
 			else if (one.hints.some(({ word: hint }) => hint === 'hint_depth_texture')) depth.push(name);
-			else if (/^[iu]?sampler/.test(one.type) && (one.type !== 'sampler2D' || one.array || one.hints.some(({ word: hint }) => hint === 'hint_normal_roughness_texture'))) blanks.push({ name, type: one.type });
+			else if (/^[iu]?sampler/.test(one.type) && (one.type !== 'sampler2D' || one.array || one.hints.some(({ word: hint }) => hint === 'hint_normal_roughness_texture'))) blanks.push({ name, type: one.type, length: one.array ? one.length ?? 1 : undefined });
 			else {
 				const knob = one.array ? null : knobOf(one, own, known, solid);
 				if (knob) knobs.push(knob);
@@ -269,23 +268,23 @@ export function readGodot(text: string): Reading {
 		return (stage === 'vertex' ? inVertex : inFragment).has(part) ? listsWritten(part.tokens, word) : onlyLines(part.tokens.map((token) => token.text).join(''));
 	}).join('');
 	const travel = (way: 'in' | 'out') => varyings.map((one) => `${one.flat ? 'flat ' : ''}${way} ${one.type} wabi_to_${one.name}${one.array};\n${one.type} ${one.name}${one.array};\n`).join('');
-	const ways = either ? EITHER_WAY : '', vertexHead = world.vertexHead + ways + travel('out'), fragmentHead = world.fragmentHead + ways + travel('in');
+	const ways = whole.either ? EITHER_WAY : '', vertexHead = world.vertexHead + ways + travel('out'), fragmentHead = world.fragmentHead + ways + travel('in');
 	const roomy = functions.has('vertex') && functions.get('vertex')!.some((part) => part.tokens.some((token) => token.text === 'VERTEX'));
 	const uses = (name: string) => tokens.some((token) => token.kind !== 'note' && (token.text === name || (token.kind === 'order' && new RegExp(`\\b${name}\\b`).test(token.text))));
-	const pieces: Pieces = { has: (name) => functions.has(name), uses, varyings, modes };
+	const has: Pieces = { has: (name) => functions.has(name), uses, varyings, modes };
 	if (uses('DEPTH_TEXTURE')) depth.push('wabi_DEPTH_TEXTURE');
 	const sprite = !solid && (uses('TEXTURE') || uses('TEXTURE_PIXEL_SIZE') || readsColor(functions.get('fragment')?.[0]));
 	const plan: ShaderPlan = {
 		language: 'godot',
-		vertex: `${vertexHead}${body('vertex')}${world.vertexMain(pieces)}`,
-		fragment: `${fragmentHead}${body('fragment')}${world.fragmentMain(pieces)}`,
+		vertex: `${vertexHead}${body('vertex')}${world.vertexMain(has)}`,
+		fragment: `${fragmentHead}${body('fragment')}${world.fragmentMain(has)}`,
 		before: { vertex: lineCount(vertexHead), fragment: lineCount(fragmentHead) },
 		knobs, given, programName, sprite,
 		behind: uses('SCREEN_TEXTURE') ? [...behind, 'wabi_SCREEN_TEXTURE'] : behind,
 		wide: !solid && !sprite && (uses('SCREEN_UV') || uses('FRAGCOORD') || behind.length > 0) && !uses('UV'),
 		roomy: roomy && !solid, topDown: true, depth, blanks,
 		solid: solid ? overIt(modes, uses('ALPHA') && !uses('ALPHA_SCISSOR_THRESHOLD') && !uses('ALPHA_SCISSOR')) : null,
-		leftOut: [...(functions.has('light') && !solid ? ['light' as const] : []), ...(depth.length ? ['behind' as const] : [])]
+		leftOut: [...(functions.has('light') && !solid ? ['light' as const] : []), ...(depth.length || uses('hint_normal_roughness_texture') ? ['behind' as const] : [])]
 	};
 	return { plan };
 }
@@ -293,7 +292,8 @@ export function readGodot(text: string): Reading {
 /** How it lies over what is behind it, from its `render_mode`s. */
 const overIt = (modes: ReadonlySet<string>, alpha: boolean): Solid => {
 	const mix = modes.has('blend_add') ? 'add' : modes.has('blend_sub') ? 'sub' : modes.has('blend_mul') ? 'mul' : modes.has('blend_premul_alpha') ? 'ready' : 'mix';
-	return { see: alpha || mix !== 'mix', mix, cull: modes.has('cull_disabled') ? 'none' : modes.has('cull_front') ? 'front' : 'back', over: modes.has('depth_test_disabled') };
+	const see = alpha || mix !== 'mix';
+	return { see, writes: !modes.has('depth_draw_never') && (!see || modes.has('depth_draw_always') || modes.has('depth_prepass_alpha')), mix, cull: modes.has('cull_disabled') ? 'none' : modes.has('cull_front') ? 'front' : 'back', over: modes.has('depth_test_disabled') };
 };
 
 /** One on the diagonal. */

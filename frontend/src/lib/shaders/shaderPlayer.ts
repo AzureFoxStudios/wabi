@@ -5,9 +5,13 @@
  * fast does the next size follow, and never more than one frame is on its way. A frame that does not come back,
  * a program that takes too long to make, or a card that gives up ends it: then `ontrouble` says `heavy`,
  * and nothing here tries again by itself. Only the graphics program of a file runs, and nothing is fetched.
+ *
+ * It draws on a flat field or on a thing (thingStage.ts). A file made for a flat screen is painted first, and the thing wears it.
  */
 import { ownPicture } from './ownPictures';
 import { sizeOf } from './tokens';
+import type { Mesh } from './things';
+import { CORNER_NAMES, nearedLook, ThingStage, turnedLook, type Look } from './thingStage';
 import { troubleFrom, type Given, type Knob, type OwnPicture, type PictureKnob, type ShaderPlan, type Trouble } from './plan';
 import { valueIn, type KnobValues } from './shaderFile';
 
@@ -29,6 +33,8 @@ export interface PlayerWishes {
 	room: () => number;
 	most: number;
 	frames: 30 | 60;
+	/** What it lies on, how that is looked at first, and the colour behind it. Without one it is flat. */
+	thing?: { mesh: Mesh; look: Look; ground: number[] };
 	ontrouble: (trouble: Trouble) => void;
 	/** Its first frame is here. */
 	onshown: () => void;
@@ -38,6 +44,9 @@ export interface PlayerWishes {
 
 export type Picture = ImageBitmap | OwnPicture;
 
+/** A written colour as light. */
+const shining = (one: number): number => (one <= 0.04045 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4);
+
 export class ShaderPlayer {
 	private gl: WebGL2RenderingContext | null = null;
 	private program: WebGLProgram | null = null;
@@ -46,6 +55,10 @@ export class ShaderPlayer {
 	private pictures = new Map<string, Picture>();
 	private values: KnobValues = {};
 	private corners = 0;
+	private field: WebGLVertexArrayObject | null = null;
+	private stage: ThingStage | null = null;
+	/** What a thing wears: as big as it is drawn, and no bigger than is of use. */
+	private coat: { into: WebGLFramebuffer; width: number; height: number } | null = null;
 	private step = 0;
 	/** Since when even the smallest size is too much. */
 	private slowSince = 0;
@@ -55,6 +68,8 @@ export class ShaderPlayer {
 	private fell = new Map<number, { times: number; until: number }>();
 	private fence: WebGLSync | null = null;
 	private sent = 0;
+	/** The page was hidden while the last frame was on its way, so what it took says nothing. */
+	private unseen = false;
 	private clock = 0;
 	private last = 0;
 	private frame = 0;
@@ -82,13 +97,13 @@ export class ShaderPlayer {
 	async begin(moving: boolean): Promise<void> {
 		playing?.stop();
 		playing = this;
-		const gl = this.gl = this.canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'low-power' });
+		const gl = this.gl = this.canvas.getContext('webgl2', { alpha: true, antialias: !!this.wishes.thing, depth: !!this.wishes.thing, premultipliedAlpha: false, powerPreference: 'low-power' });
 		if (!gl) return this.end({ why: 'no_drawing' });
 		const later = gl.getExtension('KHR_parallel_shader_compile');
 		const made = (kind: number, text: string) => { const one = gl.createShader(kind)!; gl.shaderSource(one, text); gl.compileShader(one); return one; };
 		const vertex = made(gl.VERTEX_SHADER, this.plan.vertex), fragment = made(gl.FRAGMENT_SHADER, this.plan.fragment), program = gl.createProgram()!;
 		gl.attachShader(program, vertex); gl.attachShader(program, fragment);
-		gl.bindAttribLocation(program, 0, 'wabi_corner');
+		CORNER_NAMES.forEach((name, at) => gl.bindAttribLocation(program, at, name));
 		gl.linkProgram(program);
 		for (const from = performance.now(); later && !gl.getProgramParameter(program, later.COMPLETION_STATUS_KHR); ) {
 			if (performance.now() - from > MAKING) return this.end({ why: 'heavy' });
@@ -105,8 +120,11 @@ export class ShaderPlayer {
 		this.program = program;
 		gl.useProgram(program);
 		this.lay(gl);
+		const { thing } = this.wishes;
+		if (thing) this.stage = new ThingStage(gl, thing.mesh, thing.look, thing.ground);
 		gl.disable(gl.BLEND);
 		for (const name of this.pictureNames()) this.hang(name);
+		for (const { name, type, length } of this.plan.blanks) this.leaveBlank(name, type, length);
 		this.moving = moving;
 		// A still picture from the very beginning is often an empty one.
 		if (!moving) this.clock = 2;
@@ -120,10 +138,12 @@ export class ShaderPlayer {
 		const across = this.plan.roomy ? 24 : 1, all: number[] = [];
 		for (let y = 0; y < across; y++) for (let x = 0; x < across; x++)
 			for (const [right, down] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) all.push((x + right) / across, (y + down) / across);
+		gl.bindVertexArray(this.field = gl.createVertexArray());
 		gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(all), gl.STATIC_DRAW);
 		gl.enableVertexAttribArray(0);
 		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+		gl.bindVertexArray(null);
 		this.corners = all.length / 2;
 	}
 
@@ -133,7 +153,7 @@ export class ShaderPlayer {
 	}
 
 	private pictureNames(): string[] {
-		return [...this.plan.knobs.filter((knob) => knob.kind === 'picture').map((knob) => knob.name), ...(this.plan.language === 'godot' ? ['TEXTURE', 'behind'] : [])];
+		return [...this.plan.knobs.filter((knob) => knob.kind === 'picture').map((knob) => knob.name), ...(this.plan.language !== 'godot' ? [] : this.plan.solid ? [] : ['TEXTURE']), ...(this.plan.behind.length || (this.plan.language === 'godot' && !this.plan.solid) ? ['behind'] : []), ...(this.plan.depth.length ? ['depth'] : [])];
 	}
 
 	/** A picture under a name: one of the post, or one of ours. `TEXTURE` is what Godot paints on, `behind` what lies under it. */
@@ -146,8 +166,8 @@ export class ShaderPlayer {
 	}
 
 	private hang(name: string) {
-		const gl = this.gl!, knob = this.plan.knobs.find((one): one is PictureKnob => one.kind === 'picture' && one.name === name);
-		const wanted = this.pictures.get(name) ?? knob?.own ?? (name === 'TEXTURE' && !this.plan.sprite ? 'white' : 'sprite');
+		const gl = this.gl!, colors = this.plan.solid && name === 'behind', knob = this.plan.knobs.find((one): one is PictureKnob => one.kind === 'picture' && one.name === name);
+		const wanted = this.pictures.get(name) ?? knob?.own ?? (name === 'depth' ? 'black' : name === 'behind' && this.plan.solid ? 'scene' : name === 'TEXTURE' && !this.plan.sprite ? 'white' : 'sprite');
 		const source = typeof wanted === 'string' ? ownPicture(wanted, this.plan.language === 'godot') : wanted;
 		const there = this.textures.get(name) ?? { texture: gl.createTexture()!, unit: this.textures.size, width: 1, height: 1 };
 		Object.assign(there, { width: source.width, height: source.height });
@@ -155,21 +175,42 @@ export class ShaderPlayer {
 		gl.activeTexture(gl.TEXTURE0 + there.unit);
 		gl.bindTexture(gl.TEXTURE_2D, there.texture);
 		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, !this.plan.topDown);
-		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+		// On a thing light is worked out, which needs colours as they shine and not as they are written down.
+		gl.texImage2D(gl.TEXTURE_2D, 0, colors || (this.plan.solid && knob?.colors) ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 		gl.generateMipmap(gl.TEXTURE_2D);
 		const edge = !knob || knob.clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT;
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, edge);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, edge);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR);
+		gl.useProgram(this.program);
 		const at = (one: string) => gl.uniform1i(this.place(one), there.unit);
 		if (name === 'TEXTURE') at('wabi_TEXTURE');
 		else if (name === 'behind') this.plan.behind.forEach(at);
+		else if (name === 'depth') this.plan.depth.forEach(at);
 		else at(this.plan.programName[name] ?? name);
+	}
+
+	/** A kind of picture that nobody has one of, such as a stack of them. Two kinds under one number, and the browser draws nothing. */
+	private leaveBlank(name: string, type: string, length?: number) {
+		const gl = this.gl!, unit = this.textures.size, texture = gl.createTexture()!, whole = type.startsWith('sampler') ? null : type[0];
+		const kind = type.endsWith('2DArray') ? gl.TEXTURE_2D_ARRAY : type.endsWith('3D') ? gl.TEXTURE_3D : type.endsWith('Cube') ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
+		const [inside, format, parts] = whole === 'i' ? [gl.RGBA8I, gl.RGBA_INTEGER, gl.BYTE] : whole === 'u' ? [gl.RGBA8UI, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE] : [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE];
+		const white = whole === 'i' ? new Int8Array(4).fill(127) : new Uint8Array(4).fill(255);
+		this.textures.set(`blank ${name}`, { texture, unit, width: 1, height: 1 });
+		gl.activeTexture(gl.TEXTURE0 + unit);
+		gl.bindTexture(kind, texture);
+		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+		if (kind === gl.TEXTURE_2D_ARRAY || kind === gl.TEXTURE_3D) gl.texImage3D(kind, 0, inside, 1, 1, 1, 0, format, parts, white);
+		else for (const side of kind === gl.TEXTURE_CUBE_MAP ? [0, 1, 2, 3, 4, 5].map((n) => gl.TEXTURE_CUBE_MAP_POSITIVE_X + n) : [kind]) gl.texImage2D(side, 0, inside, 1, 1, 0, format, parts, white);
+		gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+		gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+		gl.uniform1iv(this.place(length === undefined ? name : `${name}[0]`), Array(length ?? 1).fill(unit));
 	}
 
 	/** The shape of what is painted, width through height. */
 	get shape(): number {
+		if (this.wishes.thing) return 4 / 3;
 		const on = this.pictures.get('TEXTURE');
 		if (this.plan.sprite && on && typeof on !== 'string') return Math.min(3, Math.max(1 / 3, on.width / on.height));
 		return this.plan.wide ? 16 / 9 : 1;
@@ -185,6 +226,11 @@ export class ShaderPlayer {
 		Object.assign(one, { x, y, pressed, known: true });
 		if (!this.moving && this.plan.given.some(({ feed }) => feed === 'pointer' || feed === 'pointer01' || feed === 'press')) this.redraw();
 	}
+
+	/** Turns what it lies on: parts of a whole turn, to the right and down. */
+	turn(right: number, down: number) { if (this.stage) { this.stage.look = turnedLook(this.stage.look, right, down); this.redraw(); } }
+	near(by: number) { if (this.stage) { this.stage.look = nearedLook(this.stage.look, by); this.redraw(); } }
+	get look(): Look | null { return this.stage?.look ?? null; }
 
 	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
 	pause() { this.moving = false; }
@@ -234,6 +280,25 @@ export class ShaderPlayer {
 		this.last = now;
 		const width = Math.min(WIDTHS[this.step], this.most()), height = Math.max(1, Math.round(width / shape));
 		if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height; }
+		if (this.plan.solid) this.drawSolid(width, height);
+		else if (this.stage) {
+			const side = Math.min(1024, this.canvas.width), low = this.wishes.thing!.mesh.wraps ? side / 2 : side;
+			this.coatOf(side, low);
+			this.paint(side, low, side / low);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			gl.activeTexture(gl.TEXTURE0 + this.textures.get('coat')!.unit);
+			gl.generateMipmap(gl.TEXTURE_2D);
+			gl.viewport(0, 0, width, height);
+			this.stage.clear(null);
+			this.stage.wear(this.textures.get('coat')!.unit, width / height);
+		} else this.paint(width, height, shape);
+		this.frame += 1;
+	}
+
+	/** The flat field, on the canvas or on what a thing wears. */
+	private paint(width: number, height: number, shape: number) {
+		const gl = this.gl!;
+		gl.useProgram(this.program);
 		gl.viewport(0, 0, width, height);
 		gl.clearColor(0, 0, 0, 0);
 		gl.clear(gl.COLOR_BUFFER_BIT);
@@ -244,12 +309,57 @@ export class ShaderPlayer {
 			this.put('wabi_size', 'vec2', [width, height]);
 			this.put('wabi_TEXTURE_PIXEL_SIZE', 'vec2', [1 / on.width, 1 / on.height]);
 			this.put('wabi_field', 'vec2', field);
-			this.put('wabi_room', 'float', [this.plan.roomy ? 0.8 : 1]);
+			// Room for corners that move. What lies on a thing ends where the thing does.
+			this.put('wabi_room', 'float', [this.plan.roomy && !this.stage ? 0.8 : 1]);
 		}
-		for (const one of this.plan.given) this.put(one.name, one.type, this.fed(one, width, height), one.length);
-		for (const knob of this.plan.knobs) if (knob.kind !== 'picture') this.put(this.plan.programName[knob.name] ?? knob.name, knob.type, valueIn(this.values, knob.name) ?? knob.start);
+		this.feed(width, height);
+		gl.bindVertexArray(this.field);
 		gl.drawArrays(gl.TRIANGLES, 0, this.corners);
-		this.frame += 1;
+		gl.bindVertexArray(null);
+	}
+
+	private drawSolid(width: number, height: number) {
+		const gl = this.gl!, stage = this.stage!, { view, back, projection, unprojected } = stage.matrices(width / height);
+		gl.viewport(0, 0, width, height);
+		stage.clear(this.textures.get('behind')?.unit ?? null);
+		gl.useProgram(this.program);
+		this.put('wabi_TIME', 'float', [this.clock]);
+		this.put('wabi_size', 'vec2', [width, height]);
+		this.put('wabi_MODEL_MATRIX', 'mat4', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+		this.put('wabi_VIEW_MATRIX', 'mat4', view);
+		this.put('wabi_INV_VIEW_MATRIX', 'mat4', back);
+		this.put('wabi_projection', 'mat4', projection);
+		this.put('wabi_INV_PROJECTION_MATRIX', 'mat4', unprojected);
+		this.feed(width, height);
+		stage.draw(this.plan.solid!);
+	}
+
+	/** What the file asks for by name, and what its sliders say. */
+	private feed(width: number, height: number) {
+		for (const one of this.plan.given) this.put(one.name, one.type, this.fed(one, width, height), one.length);
+		for (const knob of this.plan.knobs) {
+			if (knob.kind === 'picture') continue;
+			const value = valueIn(this.values, knob.name) ?? knob.start;
+			this.put(this.plan.programName[knob.name] ?? knob.name, knob.type, knob.kind === 'color' && this.plan.solid ? value.map((one, n) => (n < 3 ? shining(one) : one)) : value);
+		}
+	}
+
+	private coatOf(width: number, height: number) {
+		const gl = this.gl!;
+		if (!this.coat) {
+			this.coat = { into: gl.createFramebuffer()!, width: 0, height: 0 };
+			this.textures.set('coat', { texture: gl.createTexture()!, unit: this.textures.size, width: 1, height: 1 });
+		}
+		const { texture, unit } = this.textures.get('coat')!;
+		gl.activeTexture(gl.TEXTURE0 + unit);
+		gl.bindTexture(gl.TEXTURE_2D, texture);
+		if (this.coat.width !== width || this.coat.height !== height) {
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+			Object.assign(this.coat, { width, height });
+		}
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this.coat.into);
+		gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 	}
 
 	private most(): number { return Math.max(96, Math.min(this.wishes.most, Math.round(this.wishes.room()))); }
@@ -279,14 +389,15 @@ export class ShaderPlayer {
 			const gl = this.gl;
 			if (this.over || !gl || !this.fence) return;
 			// A hidden page gets its answers late, and that is not the shader's doing.
-			if (document.hidden) this.sent = performance.now();
+			if (document.hidden) { this.sent = performance.now(); this.unseen = true; }
 			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
 			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
 			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
-			this.weigh(took);
+			if (this.unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else this.weigh(took);
+			this.unseen = false;
 			this.next();
 		}, 3);
 	}

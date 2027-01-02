@@ -13830,6 +13830,17 @@
     "try_anyway": "Probar igual",
     "picture_over": "Imagen",
     "without_light": "Su parte light() no se ve aquí.",
+    "nothing_behind": "Aquí no hay nada detrás, así que no se ven los bordes donde toca otras cosas.",
+    "on": {
+      "label": "Mostrar en",
+      "flat": "Plano",
+      "ball": "Bola",
+      "plane": "Suelo",
+      "cube": "Cubo",
+      "post": "De este mensaje",
+      "room": "De esta sala"
+    },
+    "turn": "Arrastra para girarlo o usa las flechas",
     "picture": {
       "noise": "Ruido",
       "sprite": "Barquito",
@@ -13844,7 +13855,6 @@
       "no_start": "Este archivo no dibuja nada por sí solo",
       "other_file": "Necesita otro archivo que no está aquí",
       "passes": "Dibuja en varias pasadas. Wabi todavía no puede reproducir eso",
-      "three_d": "Es para cosas en 3D. Wabi todavía no puede reproducir eso",
       "other_kind": "Wabi todavía no puede reproducir este tipo de shader",
       "corners_only": "Solo mueve esquinas y no pinta nada",
       "unknown_word": "Wabi no conoce la palabra {word}",
@@ -13853,7 +13863,9 @@
       "heavy": "Este pesa demasiado para tu equipo",
       "no_drawing": "Tu navegador no puede reproducir shaders",
       "not_loaded": "No se pudo cargar el archivo",
-      "too_long": "Este archivo es demasiado largo para un shader"
+      "too_long": "Este archivo es demasiado largo para un shader",
+      "model_unreadable": "Wabi no puede leer este modelo",
+      "model_big": "Este modelo es demasiado grande para ponerle un shader"
     },
     "opens": "Shader, se reproduce al abrirlo",
     "say": "Di qué te parece este shader."

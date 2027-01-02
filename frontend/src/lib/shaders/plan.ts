@@ -4,7 +4,7 @@ export interface SwitchKnob { kind: 'switch'; name: string; label?: string; type
 export interface ColorKnob { kind: 'color'; name: string; label?: string; type: string; parts: 3 | 4; start: number[] }
 export interface ChoiceKnob { kind: 'choice'; name: string; label?: string; type: string; options: { value: number; label: string }[]; start: number[] }
 /** What a picture is without one of the post: `noise` and the others are drawn here. */
-export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite';
+export type OwnPicture = 'noise' | 'white' | 'black' | 'clear' | 'flat' | 'sprite' | 'scene';
 export interface PictureKnob { kind: 'picture'; name: string; label?: string; own: OwnPicture; clamp: boolean; sharp: boolean;
 	/** A picture of the post goes here by itself. */
 	open: boolean;
@@ -42,13 +42,13 @@ export interface ShaderPlan {
 	/** Names for how far away everything is, which here is nothing but the end of the world. */
 	depth: string[];
 	/** Pictures of a kind that nobody can give: they stay empty, each under its own number. */
-	blanks: { name: string; type: string }[];
+	blanks: { name: string; type: string; length?: number }[];
 	/** What the file does that is not shown here. */
 	leftOut: ('light' | 'behind')[];
 }
 
-/** `see`: whether something shows through it. `cull`: which side is left out. */
-export interface Solid { see: boolean; mix: 'mix' | 'add' | 'sub' | 'mul' | 'ready'; cull: 'back' | 'front' | 'none'; over: boolean }
+/** `see`: whether something shows through it. `writes`: whether it hides what comes after it. `cull`: which side is left out. */
+export interface Solid { see: boolean; writes: boolean; mix: 'mix' | 'add' | 'sub' | 'mul' | 'ready'; cull: 'back' | 'front' | 'none'; over: boolean }
 
 /** Why a file can't be played. The words for each are in the language files. */
 export interface Trouble {

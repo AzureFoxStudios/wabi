@@ -230,6 +230,9 @@
 	overflow: hidden;
 	background: var(--w-sink);
 }
+.shader-container:focus {
+	outline: none;
+}
 button.shader-wait {
 	cursor: pointer;
 }

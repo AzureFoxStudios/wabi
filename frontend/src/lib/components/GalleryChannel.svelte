@@ -880,6 +880,7 @@
 		{coveredOutside}
 		{workThing}
 		leaving={$galleryLeavingStore}
+		models={lightboxVisible ? allItems.filter((item) => kindOf(item) === 'model' && !coveredNow(item)).map((item) => ({ src: plainUploadUrl(mediaUrl(item.attachmentUrl)), name: item.attachmentName })) : []}
 		pressed={pressedWork}
 	/>
 </div>

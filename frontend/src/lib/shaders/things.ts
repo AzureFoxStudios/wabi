@@ -13,6 +13,8 @@ export interface Mesh {
 	/** The ball that it fits in. */
 	middle: number[];
 	radius: number;
+	/** Its picture goes around it, and is twice as wide as it is high. */
+	wraps?: boolean;
 }
 
 type Corner = { at: number[]; out: number[]; along: number[] };
@@ -39,10 +41,10 @@ const SIDES = [[[0, 0, 1], [1, 0, 0]], [[0, 0, -1], [-1, 0, 0]], [[1, 0, 0], [0,
 export const cross = (a: number[], b: number[]): number[] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export function ownMesh(thing: OwnThing): Mesh {
-	if (thing === 'ball') return sheets([{ across: 128, down: 64, corner: (u, v) => {
+	if (thing === 'ball') return { ...sheets([{ across: 128, down: 64, corner: (u, v) => {
 		const around = u * 2 * Math.PI, wide = Math.sin(v * Math.PI), out = [Math.sin(around) * wide, Math.cos(v * Math.PI), Math.cos(around) * wide];
 		return { at: out.map((one) => one / 2), out, along: [Math.cos(around), 0, -Math.sin(around)] };
-	} }], 0.5);
+	} }], 0.5), wraps: true };
 	if (thing === 'plane') return sheets([{ across: 96, down: 96, corner: (u, v) => ({ at: [u * 2 - 1, 0, v * 2 - 1], out: [0, 1, 0], along: [1, 0, 0] }) }], 1.15);
 	return sheets(SIDES.map(([out, along]) => ({ across: 24, down: 24, corner: (u: number, v: number) => {
 		const up = cross(out, along);

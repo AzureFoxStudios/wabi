@@ -25,7 +25,8 @@
 		isZipFile,
 		type AlbumAnnouncement
 	} from './messageItemUtils';
-	import { isShaderFile } from '$lib/shaders/shaderFile';
+	import { modelFamily } from '$lib/modelAttachmentPolicy';
+	import { isShaderFile, type Beside } from '$lib/shaders/shaderFile';
 	import { isBookFile } from '$lib/bookFile';
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
@@ -59,6 +60,7 @@
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
 	/** What a shader can paint with: only pictures of its own message. */
 	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	$: shaderModels = shaderFiles.length ? gridFiles.filter((file) => modelFamily(file.fileName) === 'mesh' && !isEncryptedAttachment(file)).map((file) => ({ src: plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	$: mediaIsSpoiled = effectiveSpoiler && !spoilerRevealed;
 	$: if (!effectiveSpoiler) spoilerRevealed = false;
@@ -128,13 +130,13 @@
 		: false;
 </script>
 
-{#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
-	<div class="shader-container">
+{#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: Beside[], models: Beside[])}
+	<div class="shader-container" tabindex="-1">
 		{#if mediaIsSpoiled}
 			<!-- Its name is covered as well, and nothing of it is fetched. -->
-			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={() => (spoilerRevealed = true)}><SpoilerCover on /></button>
+			<button type="button" class="shader-wait" aria-label={$_('gallery.show_spoiler')} on:click|stopPropagation={(event) => { event.currentTarget.parentElement?.focus({ preventScroll: true }); spoilerRevealed = true; }}><SpoilerCover on /></button>
 		{:else}
-		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
+		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} room={currentChannel} {pictures} {models} />{:catch}<!-- The file itself is below. -->{/await}
 		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
 			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
 		</a>
@@ -387,7 +389,7 @@
 								{/if}
 							{/each}
 						</div>{/if}
-						{#each shaderFiles as shader}{@render shaderCard(shader.fileUrl, shader.fileName ?? '', shader.fileSize, shaderPictures)}{/each}
+						{#each shaderFiles as shader}{@render shaderCard(shader.fileUrl, shader.fileName ?? '', shader.fileSize, shaderPictures, shaderModels)}{/each}
 						{@const zipFiles = message.files.filter((fileAttachment) => isZipFile(fileAttachment.fileName))}
 						{#if zipFiles.length > 0}
 							<div class="multi-zip-previews">
@@ -420,7 +422,7 @@
 							</a>
 						</div>
 						{:else if isShaderFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
-						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [])}
+						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [], [])}
 						{:else if isImage(message.fileName) && !isEncryptedAttachment(message)}
 						<!-- Display image inline -->
 						<div class="image-container">

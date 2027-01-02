@@ -11,8 +11,8 @@ export class NoModel extends Error {
 	constructor(readonly why: Trouble['why']) { super(why); }
 }
 
-export async function modelMesh(src: string, name: string): Promise<Mesh> {
-	const response = await fetchUpload(src);
+export async function modelMesh(src: string, name: string, signal: AbortSignal): Promise<Mesh> {
+	const response = await fetchUpload(src, { signal });
 	if (!response.ok) throw new NoModel('not_loaded');
 	if (Number(response.headers.get('content-length')) > MOST_BYTES) { void response.body?.cancel(); throw new NoModel('model_big'); }
 	const bytes = await response.arrayBuffer(), kind = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
@@ -22,7 +22,7 @@ export async function modelMesh(src: string, name: string): Promise<Mesh> {
 	try {
 		if (kind === 'obj') root = new (await loadObjLoader())().parse(new TextDecoder().decode(bytes));
 		else if (kind === 'stl') root = new THREE.Mesh(new (await loadStlLoader())().parse(bytes));
-		else root = (await readGltf(bytes, src, () => {})).scene;
+		else root = (await readGltf(bytes, src, () => {}, signal)).scene;
 	} catch (error) {
 		console.warn('[shader] the model could not be read', error);
 		throw new NoModel('model_unreadable');
