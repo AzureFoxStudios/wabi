@@ -37,6 +37,7 @@ function theApp() {
 		discord_hide: () => { surface.shown = false; },
 		discord_close: () => { Object.assign(surface, { shown: false, running: false, ready: false }); },
 		'plugin:event|emit': () => null,
+		'plugin:event|unlisten': () => null,
 		'plugin:event|listen': ({ event, handler }) => { heard.set(event, [...(heard.get(event) ?? []), handler]); return ++id; }
 	};
 	window.__TAURI_INTERNALS__ = {
@@ -68,6 +69,8 @@ async function signedIn(app) {
 		localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
 		sessionStorage.setItem('wabi.serverUrlOfTab', origin);
 		localStorage.setItem('notificationsEnabled', 'false');
+		// A picture behind the chat that moves.
+		localStorage.setItem('wabi.chatBackdrop', JSON.stringify({ scene: 'koi', motion: 0.65, dim: 0.16, frost: 0.32, version: 2 }));
 	}, { origin, person: owner });
 	await page.goto(origin);
 	await waitForAppShell(page, { timeout: 90_000 });
@@ -124,6 +127,15 @@ try {
 		await list.evaluate((part) => { part.scrollTop = Math.round(part.scrollHeight / 3); });
 		await page.waitForTimeout(400);
 		const before = await list.evaluate((part) => part.scrollTop);
+		const frames = await page.evaluate(async () => {
+			const frame = window.requestAnimationFrame;
+			let count = 0;
+			window.requestAnimationFrame = (run) => (count++, frame.call(window, run));
+			await new Promise((done) => setTimeout(done, 1000));
+			window.requestAnimationFrame = frame;
+			return count;
+		});
+		assert.ok(frames > 5, 'the picture behind the chat moves');
 		await tile().click();
 		await page.getByText('Opening Discord…').waitFor();
 		const waiting = await settled();
@@ -166,6 +178,35 @@ try {
 		await page.locator('.settings-frame').waitFor({ state: 'detached' });
 		const after = await settled();
 		assert.deepEqual([after.cuts, after.dim], [[], 0]);
+	});
+
+	await step('Wabi stands still underneath, and looks over its page only when something happened', async () => {
+		const seen = await page.evaluate(async () => {
+			const real = document.elementFromPoint.bind(document), frame = window.requestAnimationFrame.bind(window);
+			let asked = 0, frames = 0, mine = 0, on = true;
+			document.elementFromPoint = (x, y) => (asked++, real(x, y));
+			window.requestAnimationFrame = (run) => (frames++, frame(run));
+			const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+			await wait(1500);
+			asked = frames = 0;
+			await wait(3000);
+			const still = { asked, frames };
+			// A decoration that never rests, as a pointer effect is.
+			const spark = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:fixed;width:9px;height:9px;pointer-events:none' }));
+			await wait(1500);
+			asked = 0;
+			(function move() { if (!on) return; spark.style.left = `${++mine % 500}px`; frame(move); })();
+			await wait(3000);
+			on = false;
+			spark.remove();
+			document.elementFromPoint = real;
+			window.requestAnimationFrame = frame;
+			return { still, spark: { asked, mine }, moving: document.getAnimations().filter((one) => one.playState === 'running' && one.effect?.target?.closest('.chat-surface, .channel-sidebar-container')).length };
+		});
+		console.log('      ', JSON.stringify(seen));
+		assert.deepEqual(seen.still, { asked: 0, frames: 0 });
+		assert.ok(seen.spark.mine > 30 && seen.spark.asked === 0, 'a decoration makes it look again and again');
+		assert.equal(seen.moving, 0);
 	});
 
 	await step('a panel in the dock stands beside it, and a smaller window makes it smaller', async () => {

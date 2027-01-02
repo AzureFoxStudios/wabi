@@ -190,6 +190,10 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
                 log::warn!("Discord's yes to notifications was not kept: {error}");
             }
             request.allow();
+        } else if asked_by_discord && is_clipboard(request) {
+            // Its own "Paste". WebKit asks only after a press by the person, and
+            // turns a page down by itself that wants to read without one.
+            request.allow();
         } else {
             request.deny();
         }
@@ -222,6 +226,11 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
 }
 
 const FULL: &str = "discord-full";
+
+/// The library we build with doesn't know this one yet (WebKitGTK 2.42).
+fn is_clipboard(request: &webkit2gtk::PermissionRequest) -> bool {
+    request.type_().name() == "WebKitClipboardPermissionRequest"
+}
 
 /// Where links go. A page in the surface is always Discord's own; what it shows
 /// inside itself (a video, a check that somebody is a person) is its own business.
@@ -371,6 +380,16 @@ fn stand() {
     }
     clicks();
     layer.queue_draw();
+    // And once more when it has settled: on Wayland the last picture of a window
+    // that slides in may miss a few lines of what Wabi has painted under it.
+    thread_local!(static LAST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    let turn = LAST.get().wrapping_add(1);
+    LAST.set(turn);
+    glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+        if LAST.get() == turn {
+            layer.queue_draw();
+        }
+    });
 }
 
 pub fn hide() {

@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
+	import { coverPage } from '$lib/effects/presence';
 	import { discordNews, hideDiscord, placeDiscord, showDiscord, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
 	import { whatCovers, type Box } from '$lib/discord/whatCovers';
 
@@ -32,9 +33,10 @@
 	let sent = '';
 	let opened = false;
 	let busy = false;
-	async function lay(): Promise<void> {
+	/** Says whether anything was different. */
+	async function lay(): Promise<boolean> {
 		const box = room();
-		if (!box || !stage || busy) return;
+		if (!box || !stage || busy) return busy;
 		const home = stage.offsetParent?.getBoundingClientRect();
 		const [left, top, width, height] = box;
 		stage.style.left = `${left - (home?.left ?? 0)}px`;
@@ -45,7 +47,7 @@
 		const { cuts, dim } = up ? whatCovers(stage, box) : { cuts: [box], dim: 0 };
 		const place: DiscordPlace = { left, top, width, height, pageWidth: window.innerWidth, cuts, dim };
 		const now = JSON.stringify(place);
-		if (now === sent) return;
+		if (now === sent) return false;
 		busy = true;
 		try {
 			if (opened) await placeDiscord(place);
@@ -61,20 +63,47 @@
 		} finally {
 			busy = false;
 		}
+		return true;
 	}
 
-	/** Looks again for a moment after anything moved: menus and dialogs arrive in steps. */
+	/**
+	 * Looks again for a moment after anything moved: menus and dialogs arrive in steps. While what it finds goes on
+	 * changing it follows closely; otherwise the gaps grow, so a page that is never quite still costs next to nothing.
+	 */
+	const CLOSE = 40;
+	const FAR = 640;
 	let until = 0;
+	let gap = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let looking = false;
 	let gone = false;
-	function look(): void {
+	function look(atOnce = true): void {
 		if (gone) return;
 		until = performance.now() + 600;
-		timer ??= setTimeout(step);
+		if (atOnce) gap = 0;
+		if (looking || (timer && !atOnce)) return;
+		clearTimeout(timer);
+		timer = setTimeout(step, gap);
 	}
 	async function step(): Promise<void> {
-		if (!missing && !gone) await lay();
-		timer = !gone && performance.now() < until ? setTimeout(step, 40) : undefined;
+		timer = undefined;
+		looking = true;
+		const last = gap;
+		gap = -1;
+		const moved = !missing && !gone && (await lay());
+		looking = false;
+		// 0 again: something new came up meanwhile.
+		gap = moved || gap === 0 ? CLOSE : Math.min(Math.max(last * 2, CLOSE), FAR);
+		if (gone) return;
+		if (performance.now() < until) timer = setTimeout(step, gap);
+		else gap = 0;
+	}
+	/** What is hidden, and what lets every press through, is decoration and covers nothing. */
+	function mayCover({ target, type }: MutationRecord): boolean {
+		if (target === stage) return false;
+		if (type !== 'attributes' || !(target instanceof HTMLElement)) return true;
+		const { visibility, pointerEvents } = getComputedStyle(target);
+		return visibility !== 'hidden' && pointerEvents !== 'none';
 	}
 
 	$effect(() => {
@@ -83,17 +112,23 @@
 	});
 
 	onMount(() => {
-		const changes = new MutationObserver((list) => { if (list.some((change) => change.target !== stage)) look(); });
+		coverPage(true);
+		const changes = new MutationObserver((list) => {
+			const seen = list.filter(mayCover);
+			if (seen.length) look(seen.some((change) => change.type === 'childList' || /^(open|hidden|popover)$/.test(change.attributeName ?? '')));
+		});
 		changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden', 'popover'] });
-		const sizes = new ResizeObserver(look);
+		const sizes = new ResizeObserver(() => look());
 		for (const part of [list, stack]) if (part) sizes.observe(part);
 		const moved = ['resize', 'transitionend', 'animationend', 'scroll'] as const;
-		for (const kind of moved) window.addEventListener(kind, look, true);
+		const again = () => look();
+		for (const kind of moved) window.addEventListener(kind, again, true);
 		return () => {
 			changes.disconnect();
 			sizes.disconnect();
-			for (const kind of moved) window.removeEventListener(kind, look, true);
+			for (const kind of moved) window.removeEventListener(kind, again, true);
 			clearTimeout(timer);
+			coverPage(false);
 			gone = true;
 			hideDiscord();
 		};

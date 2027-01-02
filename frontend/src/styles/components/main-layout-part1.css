@@ -112,6 +112,9 @@
 .app-container.discord-on :is(.channel-sidebar-container > *, .stage-bar, .chat-surface, .voice-live-strip) {
 	visibility: hidden;
 }
+.app-container.discord-on :is(.channel-sidebar-container, .stage-bar, .chat-surface, .voice-live-strip) * {
+	animation-play-state: paused !important;
+}
 .app-container.discord-on :is(.stage-scrim, .nav-reopen-rail) {
 	display: none;
 }

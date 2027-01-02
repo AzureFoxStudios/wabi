@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { LOOKS } from '../theme/looks';
 import type { LookCharacter } from '../theme/themeTypes';
-import { frameGap, SOFTWARE_IDLE_FRAME_MS, watchPresence } from './presence';
+import { coverPage, frameGap, SOFTWARE_IDLE_FRAME_MS, watchPresence } from './presence';
 import { SCENE_MOTION, sceneFragment } from './sceneMotion';
 import { readPlacement, watchPace } from './sceneRenderer';
 
@@ -50,7 +50,7 @@ describe('what is on screen keeps moving', () => {
 	let page: EventTarget & { hidden: boolean };
 	let timers: Map<number, () => void>;
 	beforeEach(() => {
-		page = Object.assign(new EventTarget(), { hidden: false });
+		page = Object.assign(new EventTarget(), { hidden: false, documentElement: { toggleAttribute: () => true } });
 		timers = new Map();
 		let next = 1;
 		const win = Object.assign(new EventTarget(), { setTimeout: (run: () => void) => { timers.set(next, run); return next++; }, clearTimeout: (id: number) => timers.delete(id) });
@@ -73,6 +73,18 @@ describe('what is on screen keeps moving', () => {
 		presence.stop();
 		page.hidden = true; page.dispatchEvent(new Event('visibilitychange'));
 		expect(told).toHaveLength(3);
+	});
+
+	test('it stands still while Discord’s page lies over it', () => {
+		const told: boolean[] = [];
+		const presence = watchPresence((visible) => told.push(visible));
+		coverPage(true);
+		coverPage(true);
+		coverPage(false);
+		presence.stop();
+		coverPage(true);
+		coverPage(false);
+		expect(told).toEqual([true, false, true]);
 	});
 
 	test('only a machine without a graphics card slows down while nobody touches the page', () => {

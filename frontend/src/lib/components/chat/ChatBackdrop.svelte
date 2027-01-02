@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
+	import { watchPresence } from '$lib/effects/presence';
 	import type { ChatBackdropScene } from '$lib/theme/chatBackdrop';
 
 	export let scene: ChatBackdropScene = 'none';
@@ -11,6 +12,7 @@
 	let canvas: HTMLCanvasElement;
 	let frame = 0;
 	let mounted = false;
+	let seen = true;
 	let reducedMotion = false;
 	// Slow scenery: 30 pictures a second is plenty, and `step` keeps its speed the same on every screen.
 	const FRAME_MS = 32;
@@ -193,9 +195,9 @@
 
 	function draw(t = 0) {
 		if (!mounted || !canvas) return;
-		// Pause the rAF chain while the document is hidden — koi scenery has
+		// Pause the rAF chain while nobody can see it — koi scenery has
 		// no business software-rendering on an invisible surface.
-		if (document.hidden) {
+		if (!seen) {
 			frame = 0;
 			return;
 		}
@@ -263,22 +265,20 @@
 		media.addEventListener?.('change', syncMotion);
 		const observer = new ResizeObserver(restart);
 		observer.observe(canvas);
-		const onVisibility = () => {
-			if (document.hidden) {
+		const presence = watchPresence((visible) => {
+			seen = visible;
+			if (visible) restart();
+			else {
 				cancelAnimationFrame(frame);
 				frame = 0;
-			} else {
-				restart();
 			}
-		};
-		document.addEventListener('visibilitychange', onVisibility);
-		restart();
+		});
 		return () => {
 			mounted = false;
 			cancelAnimationFrame(frame);
 			observer.disconnect();
 			media.removeEventListener?.('change', syncMotion);
-			document.removeEventListener('visibilitychange', onVisibility);
+			presence.stop();
 		};
 	});
 </script>
