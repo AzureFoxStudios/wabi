@@ -38,7 +38,7 @@ test('a message is open with the words it had: once its writer changes them it i
 test('whoever signs out leaves nothing open for the next person on this page', () => {
 	uncover('e');
 	expect(get(isCovered)('e', true)).toBe(false);
-	clearAuthSession();
+	clearAuthSession(getServerUrl());
 	expect(get(isCovered)('e', true)).toBe(true);
 });
 
