@@ -384,6 +384,7 @@ mod tests {
 
     /// A file with the two tables. Each message has the number of its last change.
     fn old_file(path: &Path, messages: &[(u64, OldMessage)]) {
+        crate::store::prepare_sqlite();
         let sql = Connection::open(path).unwrap();
         sql.execute_batch(back::TABLES).unwrap();
         for (seq, message) in messages {
@@ -403,6 +404,7 @@ mod tests {
 
     /// The tables of today with what is in such a file.
     fn brought_over(path: &Path) -> Connection {
+        crate::store::prepare_sqlite();
         let sql = Connection::open_in_memory().unwrap();
         sql.execute_batch(rows::TABLES).unwrap();
         sql.execute("ATTACH DATABASE ?1 AS old", [path.to_str().unwrap()]).unwrap();
