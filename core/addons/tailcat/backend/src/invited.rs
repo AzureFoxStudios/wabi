@@ -48,6 +48,9 @@ pub(super) struct Invited {
     keys: std::sync::OnceLock<InvitedKeys>,
     wake: Notify,
     door: watch::Sender<Door>,
+    /// Where the door was last open. Kept when it shuts: whoever came in through it
+    /// checks with this that the members' address belongs to the same server.
+    last: std::sync::Mutex<Option<String>>,
 }
 
 impl Invited {
@@ -57,7 +60,14 @@ impl Invited {
             keys: std::sync::OnceLock::new(),
             wake: Notify::new(),
             door: watch::channel(Door::default()).0,
+            last: std::sync::Mutex::default(),
         }
+    }
+}
+
+impl Invited {
+    pub(super) fn token(&self) -> &str {
+        &self.token
     }
 }
 
@@ -125,6 +135,11 @@ impl TailcatManager {
             }
         });
         answer.await.map_err(|_| anyhow::anyhow!("the relay did not answer in time"))?
+    }
+
+    /// The address in this server's invitations, once one was made since it started.
+    pub fn address_in_invitations(&self) -> Option<String> {
+        self.invited.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// For the admin view: whether the door is open, and what is wrong with it.
@@ -205,12 +220,12 @@ impl TailcatManager {
             key = self.listener_key("invited") => key?,
             _ = shutdown.changed() => return Ok(()),
         };
-        let listener = self.invited_listener().await?;
-        let port = listener.local_addr()?.port();
+        let listeners = self.invited_listener().await?;
+        let port = listeners[0].local_addr()?.port();
         let (stop, stopped) = watch::channel(false);
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
         let token = self.invited.token.clone();
-        let forwarder = tokio::spawn(forwarder::run_gated(listener, target, token, Some(joining_only), Arc::default(), stopped));
+        let forwarder = tokio::spawn(forwarder::run_gated(listeners, target, token, Some(joining_only), Arc::default(), stopped));
         // Ends every open request with the door, whichever way this is left.
         let shut = Shut(stop);
 
@@ -244,6 +259,7 @@ impl TailcatManager {
                     let Ok(address) = address else { anyhow::bail!("the program ended before it said its address") };
                     info!("[tailcat] the door for invitations is open for {} of them", allow.len());
                     open = true;
+                    *self.invited.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(address.clone());
                     self.invited.door.send_replace(Door {
                         allow: allow.clone(),
                         at: Some(InvitedAddress { address, port }),
@@ -275,12 +291,11 @@ impl TailcatManager {
     }
 
     /// The same port every time: it stands in the invitations that are out.
-    async fn invited_listener(&self) -> anyhow::Result<tokio::net::TcpListener> {
+    async fn invited_listener(&self) -> anyhow::Result<Vec<tokio::net::TcpListener>> {
         let _change = self.changes.lock().await;
         let mut settings = self.store.load_settings();
-        let bind = |port| tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port));
         if let Some(port) = settings.invited_port {
-            return Ok(bind(port).await?);
+            return Ok(forwarder::on_this_computer(port).await?);
         }
         let beside = match self.pipe_port() {
             0 => 0,
@@ -289,13 +304,13 @@ impl TailcatManager {
                 .find(|p| *p != self.server_port && *p != port)
                 .unwrap_or(0),
         };
-        let listener = match bind(beside).await {
-            Ok(listener) => listener,
-            Err(_) => bind(0).await?,
+        let listeners = match forwarder::on_this_computer(beside).await {
+            Ok(listeners) => listeners,
+            Err(_) => forwarder::on_this_computer(0).await?,
         };
-        settings.invited_port = Some(listener.local_addr()?.port());
+        settings.invited_port = Some(listeners[0].local_addr()?.port());
         self.store.save_settings(&settings)?;
-        Ok(listener)
+        Ok(listeners)
     }
 }
 

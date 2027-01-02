@@ -167,6 +167,10 @@ struct ConnectInfo {
     /// The port clients dial THROUGH the pipe (the forwarder port, not the
     /// public server port) — e.g. http://server.tailcat:<pipePort>.
     pipe_port: u16,
+    /// The address that stands in this server's invitations. Somebody who came with one
+    /// compares it: then the address above leads to the server that invited them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invited_address: Option<String>,
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -400,6 +404,7 @@ async fn connect_info(
         registered,
         address,
         pipe_port,
+        invited_address: state.tailcat.address_in_invitations(),
     }))
 }
 

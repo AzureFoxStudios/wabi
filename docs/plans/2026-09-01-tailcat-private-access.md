@@ -226,15 +226,20 @@ after 27. A crash or a power cut still takes that long.
 
 Known limits:
 
-- On Windows a command line holds 32,767 characters, and the list of devices travels in it: about 440
-  devices. More than that and the listener does not start; Server Center shows the system's message.
+- On Windows a command line holds 32,767 characters, and the list of devices travels in it. So a server
+  takes 400 devices there and 1,600 elsewhere, ten for each account and five new ones an hour for each.
+- New devices go in together: two restarts for them are at least 20 seconds apart. Somebody who joins right
+  after somebody else waits up to that long before their own computer is let in. A device that is taken
+  away is out at once.
+- A member who has not signed in yet shares one request count with the others who have not.
 - The first start of each listener writes its key. A live backup that runs in that moment finds its
   list of files changed, ends with an error and has to be started again. It happens twice in the life
   of a server.
 
 ### The app's half (1 January 2027)
 
-**The owner.** `host_invite` with `anywhere` (`src-tauri/src/hosting/mod.rs`) makes a key pair, switches private
+**The owner.** When somebody switched private access off in Admin, the page says before the press that an
+invitation switches it on again. `host_invite` with `anywhere` (`src-tauri/src/hosting/mod.rs`) makes a key pair, switches private
 access on and asks for an invitation with the public half. The private half goes into the message
 and nowhere else: `wabi://join#invite=…&door=…&at=…&key=…` (`frontend/src/lib/hostInvites.ts`). Without a way
 out of the house the invitation still works in the Wi-Fi, and the page says so. "Only me" holds
@@ -246,8 +251,12 @@ with the next start of the app, never the Wi-Fi: a file `opens-by-itself` beside
 place it was ticked for. Nothing starts the app itself when the computer starts.
 
 **The friend.** `/join` opens the way with the invitation's key (`tailcat_visit`), makes the account,
-registers this computer's own key and changes over to it (`frontend/src/lib/hosting/fromAfar.ts`). The key
-stands in a file until the program listens, because the program takes it no other way.
+registers a key this computer made for this place alone and changes over to it
+(`frontend/src/lib/hosting/fromAfar.ts`). The invitation's key stands in a file until the program listens,
+because the program takes it no other way. The place is written down (`tailcat_keep`) once it has named,
+over the new way, the address that stands in the invitation. Until then it is a visit, and the list of
+servers and every sign-in stay as they were. The page says that the place is new on this computer, or
+that another one with its name is in the list already.
 
 **Afterwards.** The place is kept under a local port (`tailcat_places.json`), because the app keeps
 sign-in, drafts and settings under the address. When the app opens with that address it connects
@@ -256,7 +265,7 @@ a connection broke off or after a silent minute, and dials anew when nobody answ
 
 One tunnel at a time, and the newest wish wins (`TailcatState::change`): what is being opened makes way at
 once, and the program belongs to its tunnel from its first moment, so nothing is left running after a
-change, a stop or the end of the app. A place's port is taken for good, connected or not: no other place ever
+change, a stop or the end of the app, also when the app is killed. A place's port is taken for good, connected or not: no other place ever
 gets it. A list of places that is damaged is put aside (`tailcat_places.damaged.json`), not written over.
 
 An invitation's way in lasts as long as the page somebody joins on. Once the place has said the members' address, a try

@@ -53,12 +53,14 @@ pub(super) async fn sync(state: &AppState, bot: &AuthUser, member: Member, conne
         .and_then(|report| serde_json::from_value::<Report>(Value::Object(report.clone())).ok())
         .ok_or_else(|| AppError::BadRequest("Invalid report.".into()))?;
     member.require_allowed(state).await?;
+    let computer = report.computer_id.clone();
     let requests = state.ai_dispatch.sync(member.id, bot.user_id, report, now()).map_err(|why| AppError::BadRequest(why.into()))?;
+    state.computer_chats.from(member.id, &computer, now());
     let (chats, news) = chats(state, member, &args["chats"]);
     // After the chats: the computer says here which of their messages were written in Wabi.
-    let (words, more) = state.computer_chats.write(member.id, Said::deserialize(&args["words"]).ok(), now());
+    let (words, more, growing) = state.computer_chats.write(member.id, Said::deserialize(&args["words"]).ok(), now());
     if news || more { super::my_computer::tell(state, member.id).await; }
-    Ok(json!({"requests": requests, "botName": bot.username, "ais": ais(state, member, bot.user_id).await?, "chats": chats, "words": words}))
+    Ok(json!({"requests": requests, "botName": bot.username, "ais": ais(state, member, bot.user_id).await?, "chats": chats, "words": words, "growing": growing}))
 }
 
 /// The chats for the member's own eyes, beside the report: what is wrong with them costs the

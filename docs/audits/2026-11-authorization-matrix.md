@@ -204,11 +204,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/incidents.rs:15` | API | `/incidents` | `/{channel_id}` | GET/POST | `list_incidents, create_incident` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/incidents.rs:16` | API | `/incidents` | `/{channel_id}/{incident_id}` | GET/PUT | `get_incident, update_incident` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/incidents.rs:20` | API | `/incidents` | `/{channel_id}/{incident_id}/resolve` | POST | `resolve_incident` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/invites.rs:351` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/invites.rs:352` | API | `/invites` | `/look` | POST | `look` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:353` | API | `/invites` | `/{id}` | DELETE/PATCH | `revoke, change` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:354` | API | `/invites` | `/{id}/link` | POST | `copy_again` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:355` | API | `/invites` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/invites.rs:356` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/invites.rs:357` | API | `/invites` | `/look` | POST | `look` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:358` | API | `/invites` | `/{id}` | DELETE/PATCH | `revoke, change` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:359` | API | `/invites` | `/{id}/link` | POST | `copy_again` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:360` | API | `/invites` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/jobs.rs:98` | API | `/jobs` | `/` | GET/POST | `list_jobs, submit_job` | AuthUser bearer, admin |
 | `core/crates/wabi-server/src/api/jobs.rs:99` | API | `/jobs` | `/claim` | POST | `claim_job` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/jobs.rs:100` | API | `/jobs` | `/{job_id}/result` | POST | `report_result` | no handler-level token — REVIEW |
@@ -404,15 +404,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/steam.rs:106` | API | `/steam` | `/achievements` | POST | `super::achievements::list` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/steam.rs:107` | API | `/steam` | `/status` | GET | `retired_status` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/steam.rs:108` | API | `/steam` | `/rich-presence` | GET | `retired_status` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/tailcat.rs:174` | API | `(nested)` | `/status` | GET | `status` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/tailcat.rs:175` | API | `(nested)` | `/audit` | GET | `audit_tail` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:176` | API | `(nested)` | `/enable` | POST | `enable` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:177` | API | `(nested)` | `/disable` | POST | `disable` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:178` | API | `(nested)` | `/keys` | GET/POST | `list_keys, register_key` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:179` | API | `(nested)` | `/keys/{key_id}` | DELETE | `revoke_key` | admin_auth (legacy admin extractor), owner, gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:180` | API | `(nested)` | `/connect` | GET | `connect_info` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/tailcat.rs:181` | API | `(nested)` | `/port` | PUT | `set_port` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:182` | API | `(nested)` | `/keys/{key_id}/access` | PUT | `set_key_access` | admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:178` | API | `(nested)` | `/status` | GET | `status` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/tailcat.rs:179` | API | `(nested)` | `/audit` | GET | `audit_tail` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:180` | API | `(nested)` | `/enable` | POST | `enable` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:181` | API | `(nested)` | `/disable` | POST | `disable` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:182` | API | `(nested)` | `/keys` | GET/POST | `list_keys, register_key` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:183` | API | `(nested)` | `/keys/{key_id}` | DELETE | `revoke_key` | admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:184` | API | `(nested)` | `/connect` | GET | `connect_info` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/tailcat.rs:185` | API | `(nested)` | `/port` | PUT | `set_port` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:186` | API | `(nested)` | `/keys/{key_id}/access` | PUT | `set_key_access` | admin_auth (legacy admin extractor), owner, gate |
 | `core/crates/wabi-server/src/api/upload.rs:131` | API | `/upload` | `/resumable/init` | POST | `init_upload` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/upload.rs:132` | API | `/upload` | `/resumable/chunk` | PUT | `upload_chunk` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/upload.rs:136` | API | `/upload` | `/resumable/complete` | POST | `complete_upload` | AuthUser bearer, gate |
@@ -484,11 +484,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/helper_api.rs:71` | other | `(root/helper/test)` | `/verify-token` | GET | `verify_token_handler` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/helper_client.rs:786` | other | `(root/helper/test)` | `/credential-sink` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/helper_client.rs:797` | other | `(root/helper/test)` | `/join` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/rate_limit.rs:449` | other | `(root/helper/test)` | `/channels/{channel}/messages/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/rate_limit.rs:450` | other | `(root/helper/test)` | `/users/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/rate_limit.rs:452` | other | `(root/helper/test)` | `/uploads/{filename}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/rate_limit.rs:808` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/rate_limit.rs:829` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/rate_limit.rs:488` | other | `(root/helper/test)` | `/channels/{channel}/messages/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/rate_limit.rs:489` | other | `(root/helper/test)` | `/users/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/rate_limit.rs:491` | other | `(root/helper/test)` | `/uploads/{filename}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/rate_limit.rs:888` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/rate_limit.rs:909` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/socket.rs:19` | other | `(root/helper/test)` | `/` | ANY | `socket_handler` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/websocket.rs:61` | other | `(root/helper/test)` | `/` | GET | `ws_handler` | no handler-level token — REVIEW |
 

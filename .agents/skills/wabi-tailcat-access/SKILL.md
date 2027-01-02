@@ -114,6 +114,21 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
     every member waiting for half a minute.
 13. **`WABI_TAILCAT_HOLD=1` keeps private access shut after a start** although it is switched on. The
     desktop app sets it while the owner lets nobody in: a place starts shut.
+14. **New devices are counted and taken in together** (`register_key`). One account has room for ten
+    computers and gets five new ones an hour; all devices together have to fit into one command line
+    (`DEVICES_IN_ALL`). Restarts for new devices are at least `GATHER` (20 s) apart, and whoever comes
+    meanwhile goes in with the next one. `/connect` gives a member no address until the running list
+    has all of their allowed keys. Everything that takes a device away restarts at once (`rebounce`).
+15. **A taken-back invitation stays taken back** (`InviteDoor::end`): the mark is in the door's own list, so
+    it also holds when the server's list of invitations no longer knows the invitation. It counts
+    before "used" and before the time.
+16. **The forwarder's local port belongs to this server on `127.0.0.1` and on `::1`** (`on_this_computer`).
+    The program hands over to `localhost` and tries `::1` first. A taken port is refused. On a computer
+    without `::1` the one address is enough. Names of other proxies (`X-Forwarded-For` and its like) are
+    taken off every request that comes through.
+17. **Everybody who comes through private access is counted for themselves** in the request limits
+    (`rate_limit.rs`): the door for invitations, and each signed-in member. Members who are not signed in
+    share one count with each other, never with the owner at the computer.
 
 ## Where things are
 
@@ -124,10 +139,11 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
   `core/crates/wabi-server/src/invite_door.rs`
 - Routes: `core/crates/wabi-server/src/api/tailcat.rs` (admin-gated via `admin_auth`;
   registered members self-register keys, guests and bots get 403; `/connect` is members-only; it
-  gives the address only while the pipe is on and the member holds an allowed, accepted key)
+  gives the address only while the pipe is on and the member holds an allowed, accepted key, and
+  says the address of the door for invitations, so an app can tell that it came to the same server)
 - Account check for keys: `private_access_standing` in `api/tailcat.rs`, installed in
   `AppState::new` (`state.rs`)
-- Rate-limit keying: `core/crates/wabi-server/src/api/auth.rs` (`handle_guest`)
+- Rate-limit keying: `core/crates/wabi-server/src/api/auth.rs` (`handle_guest`) and `rate_limit.rs`
 - Frontend: `frontend/src/lib/api/tailcat.ts`, admin `TailcatPanel.svelte` (Infrastructure page),
   member `TailcatConnectionCard.svelte` (Settings → Privacy & security)
 - Tests: `wabi-tailcat` unit tests, `wabi-server` integration
@@ -141,7 +157,7 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 - Binary resolution: `WABI_TAILCAT_BINARY` env → bundled sidecar (`src-tauri/binaries/tailcat-<triple>`,
   fetched by `scripts/fetch-tailcat-sidecar.sh`, required for src-tauri builds) → PATH.
 - `tailcat_connect {address, pipePort}` runs the SOCKS tunnel + local forwarder
-  (`tailcat_proxy.rs`) and returns `{socksPort, proxyPort}`; the frontend switches the server URL
+  (`tailcat_proxy.rs`) and returns `{proxyPort}`; the frontend switches the server URL
   to `http://127.0.0.1:<proxyPort>` via `setConfiguredServerUrl` (works because `tauri.localhost`
   is allowlisted in `serverUrl.ts`) and restores the prior URL on disconnect.
 - That address wants a key per connection. `frontend/src/lib/tunnelDoor.ts` adds it to every
@@ -152,6 +168,17 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
   anything but a plain `true` is closed. Host, Origin and foreign-page checks hold in both
   positions. The SOCKS port is not covered. Check with `scripts/desktop-tunnel-door-smoke.mjs`.
   Design: `docs/plans/2026-12-23-desktop-tunnel-gate.md`.
+- The program picks its own local port for every dial and tells a small helper, which only passes that on
+  and holds the program's life: both end with the app, also when the app is killed. `Way` in
+  `tailcat_proxy.rs` asks nothing over a line whose program has ended, and answers 502 instead.
+- Every place somebody joined with an invitation has a key of its own (`place-<hash>.private.json`, named
+  after the address in the invitation), so no place can tell from the key where else this computer
+  goes. The card in the settings keeps the one key of the computer (`client-default`).
+- **A new place is kept only once it has proved to be the one of the invitation**
+  (`frontend/src/lib/hosting/fromAfar.ts`): `tailcat_connect` with `invited` keeps nothing and counts as a
+  visit; asked over the new way, with the new account, `/connect` has to name the address that stands
+  in the invitation; only then `tailcat_keep` writes the place down, and only then an old sign-in
+  under that port may end. Keep this order.
 - Self-hosted DERP: set `WABI_TAILCAT_DERPMAP_URL` server-side (passed as `--derpmap-url`).
 
 ## Measured cross-NAT baseline (2026-09-02, <dev-host>→<host>)

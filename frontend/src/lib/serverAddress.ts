@@ -1,7 +1,7 @@
 /**
  * Addresses of servers as people type them, before the app itself is loaded. A server may give its
  * community a place of its own (`WABI_COMMUNITY_PATH=test`): the community opens at `/test`, and `/`
- * is the opening page (`routes/opening`). What a browser shows for it then is an address such as
+ * is the opening page (`routes/(app)/opening`). What a browser shows for it then is an address such as
  * `https://host/test`; the server is what comes before it. Only the server's own answer decides that:
  * an ordinary path and a reverse-proxy prefix stay as typed. Small on purpose: the invitation,
  * hosting, sign-in and opening pages use it.

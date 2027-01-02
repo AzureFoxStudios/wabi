@@ -167,14 +167,14 @@
 	$: isEnhanced = $displayEnhancementSettingsStore.betterFriendListEnabled;
 	$: localNickEnabled = $displayEnhancementSettingsStore.localNicknamesEnabled;
 
-	function getLocalNickname(user: User): string {
-		if (!localNickEnabled) return '';
+	function getLocalNickname(user: User, nicks = $localNicknamesStore, nickOn = localNickEnabled): string {
+		if (!nickOn) return '';
 		const key = getUserIdentityKey(user);
-		return key ? $localNicknamesStore[key] || '' : '';
+		return key ? nicks[key] || '' : '';
 	}
 
-	function getDisplayName(user: User): string {
-		return getLocalNickname(user) || user.username;
+	function getDisplayName(user: User, nicks = $localNicknamesStore, nickOn = localNickEnabled): string {
+		return getLocalNickname(user, nicks, nickOn) || user.username;
 	}
 
 	/** The person's identity color for the stamp (role color when the setting asks for it), never a CSS variable. */
@@ -584,7 +584,7 @@
 		friendActionBusy,
 		rolePriority,
 		localNicknamesEnabled: localNickEnabled,
-		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser)),
+		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser, $localNicknamesStore, localNickEnabled)),
 		socket: $socket,
 		bannedUserIds: $bannedUserIds,
 		paymentsWork: offersPayment,
@@ -796,7 +796,7 @@
 		y={contextMenuPosition.y}
 		items={userMenuItems}
 		ariaLabel={$_('ulist.member_actions')}
-		headerLabel={contextMenuUser ? getDisplayName(contextMenuUser) : null}
+		headerLabel={contextMenuUser ? getDisplayName(contextMenuUser, $localNicknamesStore, localNickEnabled) : null}
 		on:close={closeContextMenu}
 	/>
 	<UserPopout

@@ -12,10 +12,15 @@
 //!     cannot provide a fresh allowance. The listener exposes no stable
 //!     remote member identity, so members share this creation quota.
 //!
-//! Binds 127.0.0.1 only. Websockets (socket.io) tunnel via hyper upgrades.
+//! What a caller says about other proxies (`x-forwarded-for` and its like) ends
+//! here too: nobody stands between this hop and the server.
+//!
+//! Takes both of this computer's own addresses (`on_this_computer`): the program
+//! hands over to `localhost`, and tries `::1` before 127.0.0.1. Websockets (socket.io) tunnel via hyper upgrades.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::task::Poll;
 
 use bytes::Bytes;
 use http::{header, Request, Response, StatusCode};
@@ -71,6 +76,54 @@ fn is_hop_by_hop(name: &http::HeaderName, upgrading: bool) -> bool {
     )
 }
 
+/// What only a proxy in front of the server may say. The app on the other side is none.
+fn names_another_proxy(name: &http::HeaderName) -> bool {
+    let name = name.as_str();
+    name.starts_with("x-forwarded-")
+        || matches!(
+            name,
+            "forwarded" | "x-real-ip" | "x-client-ip" | "true-client-ip" | "cf-connecting-ip"
+        )
+}
+
+/// This port on both of this computer's own addresses, so that nobody else can hold
+/// the one this forwarder does not. A computer without `::1` has one only. Port 0
+/// takes any that is free on both.
+pub async fn on_this_computer(port: u16) -> std::io::Result<Vec<TcpListener>> {
+    let mut tries = 0;
+    loop {
+        let first = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, first.local_addr()?.port())).await {
+            Ok(second) => return Ok(vec![first, second]),
+            // Linux, macOS and Windows say "no such kind of address" in numbers of their own.
+            Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable
+                || matches!(error.raw_os_error(), Some(97 | 47 | 10047)) =>
+            {
+                tracing::debug!("[tailcat] this computer has no ::1 ({error})");
+                return Ok(vec![first]);
+            }
+            Err(error) => {
+                tries += 1;
+                if port != 0 || tries == 20 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+async fn next_caller(listeners: &[TcpListener]) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    std::future::poll_fn(|cx| {
+        for listener in listeners {
+            if let Poll::Ready(caller) = listener.poll_accept(cx) {
+                return Poll::Ready(caller);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 /// Run the forwarder until the shutdown watch fires.
 pub async fn run(
     listen: SocketAddr,
@@ -88,13 +141,13 @@ pub async fn run_listener(
     pipe_auth_token: String,
     shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    run_gated(listener, target, pipe_auth_token, None, Arc::default(), shutdown).await
+    run_gated(vec![listener], target, pipe_auth_token, None, Arc::default(), shutdown).await
 }
 
 /// `run_listener`, for a door that lets only some requests through. `hang_up`
 /// ends every connection that is open and goes on taking new ones.
 pub async fn run_gated(
-    listener: TcpListener,
+    listeners: Vec<TcpListener>,
     target: SocketAddr,
     pipe_auth_token: String,
     gate: Option<Gate>,
@@ -103,7 +156,7 @@ pub async fn run_gated(
 ) -> anyhow::Result<()> {
     tracing::info!(
         "[tailcat] tagging forwarder listening on {} -> {target}",
-        listener.local_addr()?
+        listeners.iter().filter_map(|one| one.local_addr().ok()).map(|at| at.to_string()).collect::<Vec<_>>().join(" and ")
     );
     let client: Client<HttpConnector, BoxBody> = Client::builder(TokioExecutor::new()).build_http();
     // Every connection ends when this is sent, or dropped.
@@ -119,7 +172,7 @@ pub async fn run_gated(
                 let _ = end.send(true);
                 (end, ended) = watch::channel(false);
             }
-            accepted = listener.accept() => {
+            accepted = next_caller(&listeners) => {
                 let (stream, peer) = match accepted {
                     Ok(v) => v,
                     Err(e) => {
@@ -233,6 +286,7 @@ async fn proxy_inner(
             || name == header::HOST
             || name == PIPE_AUTH_HEADER
             || name == PIPE_CLIENT_HEADER
+            || names_another_proxy(name)
         {
             continue;
         }
@@ -321,6 +375,7 @@ mod tests {
                             .and_then(|v| v.to_str().ok())
                             .unwrap_or("<missing>")
                             .to_string();
+                        let auth = if parts.headers.contains_key("x-forwarded-for") { format!("<proxied>{auth}") } else { auth };
                         // Echo the path too: a forwarder that mangles the
                         // path (e.g. double slash) must fail this test.
                         let path = parts.uri.path().to_string();
@@ -348,7 +403,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let hang_up = Arc::new(Notify::new());
         let (_stop, stopped) = watch::channel(false);
-        tokio::spawn(run_gated(listener, target, "token".into(), None, hang_up.clone(), stopped));
+        tokio::spawn(run_gated(vec![listener], target, "token".into(), None, hang_up.clone(), stopped));
         for _ in 0..2 {
             let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
             open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await.unwrap();
@@ -359,6 +414,50 @@ mod tests {
             let mut rest = Vec::new();
             let end = tokio::time::timeout(std::time::Duration::from_secs(5), open.read_to_end(&mut rest));
             assert!(end.await.is_ok(), "the connection stayed open");
+        }
+    }
+
+    /// `localhost` is tried at `::1` first, so that one has to be this forwarder's too.
+    #[tokio::test]
+    async fn both_own_addresses_lead_to_this_server_or_the_port_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_err() {
+            return;
+        }
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listeners = on_this_computer(0).await.unwrap();
+        let port = listeners[0].local_addr().unwrap().port();
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(run_gated(listeners, target, "token".into(), None, Arc::default(), stopped));
+        for address in [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))] {
+            let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+            open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n").await.unwrap();
+            let mut answer = String::new();
+            open.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.contains(&format!("token|{}", address.ip()).replace("::1", "[::1]")), "{answer}");
+        }
+        let held = loop {
+            let held = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.unwrap();
+            let port = held.local_addr().unwrap().port();
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+                break held;
+            }
+        };
+        assert!(on_this_computer(held.local_addr().unwrap().port()).await.is_err(), "somebody else has half of it");
+    }
+
+    #[test]
+    fn only_a_proxy_of_the_server_may_name_an_address() {
+        for (name, drop) in [
+            ("x-forwarded-for", true),
+            ("X-Forwarded-Proto", true),
+            ("forwarded", true),
+            ("x-real-ip", true),
+            ("cf-connecting-ip", true),
+            ("authorization", false),
+            ("x-forward", false),
+        ] {
+            assert_eq!(names_another_proxy(&name.parse().unwrap()), drop, "{name}");
         }
     }
 
@@ -384,6 +483,7 @@ mod tests {
                     .uri(format!("http://{fwd_addr}/probe"))
                     .header(PIPE_AUTH_HEADER, "caller-forged-token")
                     .header(PIPE_CLIENT_HEADER, "caller-chosen-identity")
+                    .header("x-forwarded-for", "198.51.100.1")
                     .body(empty())
                     .unwrap(),
             )

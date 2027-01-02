@@ -18,7 +18,7 @@ test('whoever signs in on the page of an invitation is told in the app that open
 	Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) } });
 	try {
 		// The app's own page asks for it when it opens with a sign-in that is there already.
-		expect(readFileSync(new URL('../routes/+page.svelte', import.meta.url), 'utf8')).toContain('staffResetAt = takeStaffReset(getConfiguredServerUrl(), getStoredDbUserId());');
+		expect(readFileSync(new URL('../routes/(app)/+page.svelte', import.meta.url), 'utf8')).toContain('staffResetAt = takeStaffReset(getConfiguredServerUrl(), getStoredDbUserId());');
 		const answer = { accessToken: 'a', user: { id: 74 }, staffPasswordReset: { at: 1_766_000_000_000 } };
 		handOverStaffReset('http://127.0.0.1:20222/', answer);
 		expect(takeStaffReset('http://127.0.0.1:20222', 74)).toBe(1_766_000_000_000);

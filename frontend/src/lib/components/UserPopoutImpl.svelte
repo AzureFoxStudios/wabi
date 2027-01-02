@@ -668,9 +668,9 @@
 		return candidate.dbUserId ? 'member' : 'guest';
 	}
 
-	function getUserTopRoleLabel(candidate: User): string {
+	function getUserTopRoleLabel(candidate: User, labels = roleLabelMap): string {
 		const roleName = getUserTopRoleName(candidate);
-		return roleLabelMap[roleName] || roleName;
+		return labels[roleName] || roleName;
 	}
 
 	onMount(() => {
@@ -724,7 +724,7 @@
 				<span>{liveUser?.username ?? ''}</span>
 			{/if}
 			{#if pronouns}<span class="pop-pronouns">{pronouns}</span>{/if}
-			{#if roleWord}<span class="w-role" title={liveUser ? getUserTopRoleLabel(liveUser) : ''}>{roleWord}</span>{/if}
+			{#if roleWord}<span class="w-role" title={liveUser ? getUserTopRoleLabel(liveUser, roleLabelMap) : ''}>{roleWord}</span>{/if}
 		</p>
 		<p class="pop-presence">
 			<span class="pop-presence__dot" data-presence={presence} aria-hidden="true"></span>
@@ -782,7 +782,7 @@
 	{#if withBadges}{@render badges()}{/if}
 	<dl class="w-pop__facts pop-facts">
 		<dt>{$_('upop.role')}</dt>
-		<dd>{liveUser ? [getUserTopRoleLabel(liveUser), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>
+		<dd>{liveUser ? [getUserTopRoleLabel(liveUser, roleLabelMap), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>
 		{#if joinedLine}
 			<dt>{$_('user.popout.member_since')}</dt>
 			<dd>{joinedLine}</dd>

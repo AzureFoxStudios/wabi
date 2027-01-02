@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import type { TunnelStatus } from './tunnelDoor';
 import { SmallElement } from '../../test/smallPage';
+import type { TunnelStatus } from './tunnelDoor';
 
 const kept = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {

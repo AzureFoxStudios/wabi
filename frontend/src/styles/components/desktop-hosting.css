@@ -482,6 +482,19 @@
 .one-thing > .invite-code {
 	margin-top: 20px;
 }
+.one-thing .w-notice.new-place {
+	margin-top: 16px;
+}
+.desktop-communities .switches-on,
+.one-thing p.new-place {
+	margin: 8px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-wrap: pretty;
+}
+.community-list .switches-on {
+	flex-basis: 100%;
+}
 .one-thing > .under-button {
 	margin-top: 12px;
 	color: var(--w-mute);

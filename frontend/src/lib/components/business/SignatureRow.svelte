@@ -29,8 +29,7 @@
 	export let disabled = false;
 	export let label = $_('project_modal.names_attached');
 
-	function me(): { by: string; name: string } | null {
-		const u = $currentUser;
+	function me(u = $currentUser): { by: string; name: string } | null {
 		if (!u) return null;
 		const by = u.dbUserId ? String(u.dbUserId) : u.id || '';
 		const name = u.username || 'Guest';
@@ -40,16 +39,16 @@
 
 	$: allSignatures = [...draftSignatures, ...signatures];
 	$: mySigIndex = allSignatures.findIndex((s) => {
-		const m = me();
+		const m = me($currentUser);
 		return m ? s.by === m.by : false;
 	});
 
-	function sigColor(name: string, by: string): string {
+	function sigColor(name: string, by: string, people = $plannerUserById): string {
 		const id = parseAssigneeId(by);
-		return getPlannerUserColor($plannerUserById, id);
+		return getPlannerUserColor(people, id);
 	}
-	function sigAvatarUrl(name: string, by: string): string | undefined {
-		return getPlannerUserAvatarUrl($plannerUserById, parseAssigneeId(by));
+	function sigAvatarUrl(name: string, by: string, people = $plannerUserById): string | undefined {
+		return getPlannerUserAvatarUrl(people, parseAssigneeId(by));
 	}
 
 	function relTime(at: number): string {
@@ -81,7 +80,7 @@
 	<div class="sig-chips">
 		{#each legacySignedBy && allSignatures.length === 0 ? [{ by: legacySignedBy, name: legacySignedBy, at: 0 }] : allSignatures as sig (sig.by + ':' + sig.at)}
 			<span class="sig-chip" title={sig.at ? $_('sig_row.signed_at', { values: { time: new Date(sig.at).toLocaleString() } }) : $_('sig_row.signed_legacy')}>
-				<PlannerAvatar name={sig.name} color={sigColor(sig.name, sig.by)} src={shownUrl(sigAvatarUrl(sig.name, sig.by))} size="xs" />
+				<PlannerAvatar name={sig.name} color={sigColor(sig.name, sig.by, $plannerUserById)} src={shownUrl(sigAvatarUrl(sig.name, sig.by, $plannerUserById))} size="xs" />
 				<span>{sig.name}</span>
 				{#if sig.at}<small>{relTime(sig.at)}</small>{/if}
 			</span>

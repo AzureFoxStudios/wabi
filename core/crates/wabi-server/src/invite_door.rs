@@ -45,6 +45,10 @@ struct Entry {
     /// Their account, when it was for one. `named_accounts` finds it by its name.
     #[serde(default)]
     joined_user_id: Option<i64>,
+    /// It was taken back, or its maker gave the server away. Written here as well: the
+    /// list of invitations forgets one whose time is up, and this list goes on longer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended: bool,
 }
 
 impl Entry {
@@ -52,7 +56,8 @@ impl Entry {
     /// server, opens nothing. One that was used is gone from the list of
     /// invitations once its own time is over.
     fn counts(&self, now: i64, invitation: Option<&Standing>, owner: Option<i64>) -> bool {
-        self.ends_at > now
+        !self.ended
+            && self.ends_at > now
             && match invitation {
                 Some(one) => !one.revoked && (self.used || owner == Some(one.made_by)),
                 None => self.used,
@@ -99,14 +104,14 @@ impl InviteDoor {
             let kept = |key: &Entry| key.ends_at > now || invitations.get(&key.invitation).is_some_and(|one| !one.revoked);
             list.keys.retain(|key| kept(key) && (key.public_key != public_key || key.used || counts(key)));
             // The answer with its first key got lost, so nobody has that one.
-            list.keys.retain(|key| key.invitation != invitation || key.used);
+            list.keys.retain(|key| key.invitation != invitation || key.used || key.ended);
             if list.keys.iter().any(|key| key.public_key == public_key) {
                 return Err(AppError::Conflict("This key belongs to another invitation".into()));
             }
             if list.keys.iter().filter(|key| counts(key)).count() >= MOST_KEYS {
                 return Err(AppError::Conflict("Too many open invitations. Take one back first".into()));
             }
-            list.keys.push(Entry { invitation: invitation.into(), public_key: public_key.into(), ends_at, for_one, used: false, joined_user_id: None });
+            list.keys.push(Entry { invitation: invitation.into(), public_key: public_key.into(), ends_at, for_one, used: false, joined_user_id: None, ended: false });
             Ok(())
         }).map_err(not_saved)?
     }
@@ -136,7 +141,7 @@ impl InviteDoor {
             if others >= MOST_KEYS {
                 return Err(AppError::Conflict("Too many open invitations. Take one back first".into()));
             }
-            for key in list.keys.iter_mut().filter(|key| key.invitation == invitation) {
+            for key in list.keys.iter_mut().filter(|key| key.invitation == invitation && !key.ended) {
                 *key = Entry { ends_at, for_one, used: false, joined_user_id: None, ..key.clone() };
             }
             Ok(())
@@ -148,7 +153,7 @@ impl InviteDoor {
     pub(crate) fn forget(&self, invitation: &str, taken_back: bool) {
         let until = chrono::Utc::now().timestamp() + AFTER_JOINING;
         self.change(|key| key.invitation == invitation && (taken_back || key.ends_at > until), |key| {
-            if taken_back { key.used = false; } else { key.ends_at = until; }
+            if taken_back { key.ended = true; } else { key.ends_at = until; }
         });
     }
 
@@ -167,6 +172,22 @@ impl InviteDoor {
     pub(crate) fn came_by_own_device(&self, user_id: i64) {
         let until = chrono::Utc::now().timestamp() + AFTER_OWN_DEVICE;
         self.change(|key| key.joined_user_id == Some(user_id) && key.ends_at > until, |key| key.ends_at = until);
+    }
+
+    /// These open nothing any more, whatever the list of invitations says later. Says
+    /// whether there was one. An error when it could not be saved: then they still do.
+    /// Caller holds GRANTS.
+    pub(crate) fn end(&self, invitations: &[&str]) -> Result<bool> {
+        let which = |key: &Entry| invitations.contains(&key.invitation.as_str());
+        // A list that cannot be read opens nothing, and the next invitation starts a new one.
+        let Ok(list) = self.list.get() else { return Ok(false) };
+        if !list.keys.iter().any(which) {
+            return Ok(false);
+        }
+        self.list
+            .update(|list| list.keys.iter_mut().filter(|key| which(key)).for_each(|key| key.ended = true))
+            .map_err(not_saved)?;
+        Ok(true)
     }
 
     /// Never fails the caller: a key that cannot be changed ends at its old time.
@@ -203,7 +224,7 @@ mod tests {
     use super::*;
 
     fn entry() -> Entry {
-        Entry { invitation: "a".into(), public_key: "k".into(), ends_at: 100, for_one: true, used: false, joined_user_id: None }
+        Entry { invitation: "a".into(), public_key: "k".into(), ends_at: 100, for_one: true, used: false, joined_user_id: None, ended: false }
     }
 
     /// The list of invitations, each made by account 1.
@@ -219,6 +240,7 @@ mod tests {
     fn a_key_counts_only_with_an_open_invitation_of_the_owner_or_right_after_joining() {
         let (mine, back) = (Standing { made_by: 1, revoked: false }, Standing { made_by: 1, revoked: true });
         let (fresh, used) = (entry(), Entry { used: true, ..entry() });
+        let ended = Entry { used: true, ended: true, ..entry() };
         for (key, now, invitation, owner, counts) in [
             (&fresh, 99, Some(&mine), Some(1), true),
             (&fresh, 100, Some(&mine), Some(1), false),
@@ -230,6 +252,8 @@ mod tests {
             (&used, 99, None, Some(1), true),
             (&used, 99, Some(&back), Some(1), false),
             (&used, 100, None, Some(1), false),
+            (&ended, 99, Some(&mine), Some(1), false),
+            (&ended, 99, None, Some(1), false),
         ] {
             assert_eq!(key.counts(now, invitation, owner), counts, "used {} at {now} {owner:?}", key.used);
         }
@@ -259,6 +283,30 @@ mod tests {
         assert!(door.knows("nodekey:a") && !door.knows("nodekey:c"));
     }
 
+    /// A link for a group goes on for an hour after its last guest, longer than the list
+    /// of invitations knows it.
+    #[test]
+    fn one_that_was_taken_back_stays_so_when_its_time_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        invitations(dir.path(), &["group", "other"], false);
+        let root = dir.path().to_str().unwrap();
+        let door = InviteDoor::open(root);
+        let soon = chrono::Utc::now().timestamp() + 2;
+        door.add("group", "nodekey:a", soon, false, 1).unwrap();
+        door.add("other", "nodekey:b", soon, false, 1).unwrap();
+        for id in ["group", "other"] { door.used(id, false); }
+        assert!(door.end(&["group"]).unwrap() && !door.end(&["unknown"]).unwrap());
+        invitations(dir.path(), &[], false);
+        for door in [&door, &InviteDoor::open(root)] {
+            let open: Vec<_> = door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect();
+            assert_eq!(open, ["nodekey:b"], "whoever just joined with the other one can still come back");
+            assert!(door.knows("nodekey:a"));
+        }
+        // It could not be saved: said, and nothing claims that it ended.
+        std::fs::write(dir.path().join(FILE), "broken").unwrap();
+        assert!(door.end(&["other"]).is_err());
+    }
+
     #[test]
     fn a_second_key_for_the_same_invitation_takes_the_place_of_one_nobody_has() {
         let dir = tempfile::tempdir().unwrap();
@@ -268,6 +316,23 @@ mod tests {
         for key in ["nodekey:lost", "nodekey:sent"] { door.add("one", key, ends, true, 1).unwrap(); }
         let open: Vec<_> = door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect();
         assert_eq!(open, ["nodekey:sent"]);
+    }
+
+    /// Also when nobody had used it: its key stands in a message, so it never becomes a device.
+    #[test]
+    fn a_key_that_was_ended_is_known_and_shut_whatever_comes_after() {
+        let dir = tempfile::tempdir().unwrap();
+        invitations(dir.path(), &["one"], false);
+        let door = InviteDoor::open(dir.path().to_str().unwrap());
+        let ends = chrono::Utc::now().timestamp() + 60;
+        let open = || door.open_keys(Some(1)).unwrap().into_iter().map(|key| key.public_key).collect::<Vec<_>>();
+        door.add("one", "nodekey:old", ends, true, 1).unwrap();
+        assert!(door.end(&["one"]).unwrap());
+        door.add("one", "nodekey:new", ends, true, 1).unwrap();
+        assert!(door.knows("nodekey:old"));
+        assert_eq!(open(), ["nodekey:new"]);
+        door.renew("one", ends + 60, false, 1).unwrap();
+        assert_eq!(open(), ["nodekey:new"], "more time opens only the living one");
     }
 
     #[test]

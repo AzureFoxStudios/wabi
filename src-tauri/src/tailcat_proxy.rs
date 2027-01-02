@@ -1,7 +1,8 @@
 //! Local HTTP/WebSocket forwarder riding the tailcat SOCKS tunnel.
 //!
 //! The webview cannot speak SOCKS, so `tailcat_connect` starts two things:
-//!   1. `tailcat socks --listen=127.0.0.1:<socks_port> <addr>` — the tunnel
+//!   1. `tailcat socks <addr>` — the tunnel. It picks a free port for itself at every
+//!      start and says which (`Way`)
 //!   2. this forwarder on `127.0.0.1:<proxy_port>` — the webview's target
 //!
 //! Requests to the forwarder are re-targeted at `server.tailcat:<pipe_port>`
@@ -29,7 +30,7 @@ use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -147,6 +148,87 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Heard<T> {
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// One line that was dialled: the program that carries it, and the port it took on this
+/// computer. Nobody else can have said the port, because it comes from the program itself.
+pub struct Way {
+    runs: Box<dyn Fn() -> bool + Send + Sync>,
+    port: OnceLock<u16>,
+    client: OnceLock<reqwest::Client>,
+}
+
+impl Way {
+    /// `runs`: whether the program that carries this line is still running.
+    pub fn new(runs: impl Fn() -> bool + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self { runs: Box::new(runs), port: OnceLock::new(), client: OnceLock::new() })
+    }
+
+    /// It has reached the server, and listens here.
+    pub fn listens_at(&self, port: u16) {
+        let _ = self.port.set(port);
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.port.get().is_some()
+    }
+
+    /// For everything the app asks. `None`: this line does not carry anything, or not yet.
+    fn client(self: &Arc<Self>) -> Option<reqwest::Client> {
+        if !(self.runs)() {
+            return None;
+        }
+        if self.client.get().is_none() {
+            let _ = self.client.set(upstream_client(self.over_it()?).ok()?);
+        }
+        self.client.get().cloned()
+    }
+
+    /// A client whose connections all go through this line. Another program can have the
+    /// port as soon as this one has ended: a connection counts when the program still runs
+    /// after it stands, and before that nothing of a request is sent.
+    pub fn over_it(self: &Arc<Self>) -> Option<reqwest::ClientBuilder> {
+        let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{}", self.port.get()?)).ok()?;
+        Some(reqwest::Client::builder().proxy(proxy).connector_layer(WhileItRuns(Arc::downgrade(self))))
+    }
+}
+
+/// Lets a new connection through only while the program of its line runs.
+#[derive(Clone)]
+struct WhileItRuns(std::sync::Weak<Way>);
+#[derive(Clone)]
+struct Checked<S> {
+    connector: S,
+    way: std::sync::Weak<Way>,
+}
+impl<S> tower_layer::Layer<S> for WhileItRuns {
+    type Service = Checked<S>;
+    fn layer(&self, connector: S) -> Checked<S> {
+        Checked { connector, way: self.0.clone() }
+    }
+}
+impl<S, R> tower_service::Service<R> for Checked<S>
+where
+    S: tower_service::Service<R, Error = BoxError>,
+    S::Future: Send + 'static,
+    S::Response: 'static,
+{
+    type Response = S::Response;
+    type Error = BoxError;
+    type Future = Pin<Box<dyn std::future::Future<Output = Result<S::Response, BoxError>> + Send>>;
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), BoxError>> {
+        self.connector.poll_ready(cx)
+    }
+    fn call(&mut self, to: R) -> Self::Future {
+        let (connecting, way) = (self.connector.call(to), self.way.clone());
+        Box::pin(async move {
+            let connection = connecting.await?;
+            match way.upgrade() {
+                Some(way) if (way.runs)() => Ok(connection),
+                _ => Err("the program of this line has ended".into()),
+            }
+        })
     }
 }
 
@@ -280,21 +362,20 @@ fn upstream_client(builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::
     builder.redirect(reqwest::redirect::Policy::none()).build()
 }
 
-/// Run the forwarder on a pre-bound loopback listener until `shutdown` fires.
+/// Run the forwarder on a pre-bound loopback listener until `shutdown` fires, over whatever
+/// line there is at the time.
 /// `target_authority` is e.g. `server.tailcat:3102`.
 pub async fn run(
     listener: TcpListener,
     target_authority: String,
-    socks_port: u16,
+    ways: watch::Receiver<Option<Arc<Way>>>,
     door: Door,
 ) -> anyhow::Result<()> {
     let listen = listener.local_addr()?;
     let door = Arc::new(door);
     let mut shutdown = door.stopped.clone();
     let for_each = door.stopped.clone();
-    let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks_port}"))?;
-    let client = upstream_client(reqwest::Client::builder().proxy(proxy))?;
-    log::info!("[tailcat-proxy] forwarder on {listen} -> {target_authority} via socks:{socks_port}");
+    log::info!("[tailcat-proxy] forwarder on {listen} -> {target_authority}");
     loop {
         tokio::select! {
             // Also when nobody is left who could say so.
@@ -307,18 +388,19 @@ pub async fn run(
                         continue;
                     }
                 };
-                let client = client.clone();
+                let ways = ways.clone();
                 let target = target_authority.clone();
                 let door = door.clone();
                 let mut stopped = for_each.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
-                        let client = client.clone();
+                        // The line of this moment: a new one takes its place while the door stays.
+                        let way = ways.borrow().clone();
                         let target = target.clone();
                         let door = door.clone();
                         async move {
                             Ok::<_, std::convert::Infallible>(
-                                proxy_one(client, target, door, req).await,
+                                proxy_one(way, target, door, req).await,
                             )
                         }
                     });
@@ -347,7 +429,7 @@ async fn closed_to(app: bool, mut open: watch::Receiver<bool>) {
 }
 
 async fn proxy_one(
-    client: reqwest::Client,
+    way: Option<Arc<Way>>,
     target: String,
     door: Arc<Door>,
     req: Request<Incoming>,
@@ -366,7 +448,11 @@ async fn proxy_one(
         }
     }
     let mut waiting = Waiting(Some(door.pulse.clone()));
-    match proxy_inner(client, &target, &door, admitted, req).await {
+    let answer = match way.and_then(|way| way.client()) {
+        Some(client) => proxy_inner(client, &target, &door, admitted, req).await,
+        None => Err(anyhow::anyhow!("there is no line to the server now")),
+    };
+    match answer {
         Ok(res) => {
             door.pulse.hear();
             waiting.0 = None;
@@ -562,17 +648,18 @@ mod upgrade_tests {
         let (_running, stopped) = watch::channel(false);
         let forwarder = tokio::spawn(async move {
             let (stream, _peer) = proxy_listener.accept().await.unwrap();
-            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let way = Way::new(|| true);
+            way.client.set(reqwest::Client::builder().no_proxy().build().unwrap()).unwrap();
             let target = target.to_string();
             let door = Arc::new(Door { pulse: Arc::default(),
                 stopped, listen_port: proxy_address.port(), development: false, key: "k".repeat(64), open: watch::channel(true).1,
             });
             let service = service_fn(move |req| {
-                let client = client.clone();
+                let way = way.clone();
                 let target = target.clone();
                 let door = door.clone();
                 async move {
-                    Ok::<_, std::convert::Infallible>(proxy_one(client, target, door, req).await)
+                    Ok::<_, std::convert::Infallible>(proxy_one(Some(way), target, door, req).await)
                 }
             });
             hyper::server::conn::http1::Builder::new()
@@ -767,7 +854,9 @@ mod door_tests {
         let (stop, stopped) = watch::channel(false);
         let front = Door::new(door.port(), KEY.into(), is_open, stopped);
         let pulse = front.pulse.clone();
-        tokio::spawn(run(listener, "server.tailcat:80".into(), socks, front));
+        let way = Way::new(|| true);
+        way.listens_at(socks);
+        tokio::spawn(run(listener, "server.tailcat:80".into(), watch::channel(Some(way)).1, front));
         Setup { pulse, door, seen, open, stop }
     }
 
@@ -919,11 +1008,61 @@ mod door_tests {
         assert!(it.pulse.quiet_for() < Duration::from_millis(500));
     }
 
+    /// The port a program had is free for anybody once it has ended.
+    #[tokio::test]
+    async fn nothing_is_asked_over_a_line_whose_program_has_ended() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        let (first, second) = (upstream().await, upstream().await);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let door = listener.local_addr().unwrap();
+        let (ways, now) = watch::channel(None);
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(run(listener, "server.tailcat:80".into(), now, Door::new(door.port(), KEY.into(), watch::channel(false).1, stopped)));
+        let ask = |path: &str| {
+            let request = format!("GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", keyed(path), door.port());
+            async move {
+                let mut stream = TcpStream::connect(door).await.unwrap();
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).await.unwrap();
+                answer[9..12].to_string()
+            }
+        };
+        assert_eq!(ask("/nothing-dialled").await, "502");
+        // Silent: it has not said where it listens.
+        let silent = Way::new(|| true);
+        ways.send_replace(Some(silent.clone()));
+        assert_eq!(ask("/silent").await, "502");
+
+        let runs = Arc::new(AtomicBool::new(true));
+        let way = { let runs = runs.clone(); Way::new(move || runs.load(Ordering::SeqCst)) };
+        way.listens_at(socks(first.0).await);
+        ways.send_replace(Some(way.clone()));
+        assert_eq!(ask("/a").await, "200");
+        runs.store(false, Ordering::SeqCst);
+        assert_eq!(ask("/b").await, "502", "whoever listens there now");
+        assert!(way.over_it().unwrap().build().unwrap().get("http://server.tailcat/c").send().await.is_err());
+        // It ends right between the question whether it runs and the connection.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let ending = { let asked = asked.clone(); Way::new(move || asked.fetch_add(1, Ordering::SeqCst) == 0) };
+        ending.listens_at(socks(first.0).await);
+        ways.send_replace(Some(ending));
+        assert_eq!(ask("/d").await, "502");
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+        let next = Way::new(|| true);
+        next.listens_at(socks(second.0).await);
+        ways.send_replace(Some(next));
+        assert_eq!(ask("/e").await, "200", "the door stays while the line behind it is another one");
+        let paths = |seen: &Arc<Mutex<Vec<String>>>| seen.lock().unwrap().iter().map(|one| one.split(' ').next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((paths(&first.1), paths(&second.1)), (vec!["/a".to_string()], vec!["/e".to_string()]));
+    }
+
     #[tokio::test]
     async fn a_forwarder_nobody_holds_any_more_ends() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (stop, stopped) = watch::channel(false);
-        let forwarder = tokio::spawn(run(listener, "server.tailcat:80".into(), 1, Door::new(1, KEY.into(), watch::channel(false).1, stopped)));
+        let forwarder = tokio::spawn(run(listener, "server.tailcat:80".into(), watch::channel(None).1, Door::new(1, KEY.into(), watch::channel(false).1, stopped)));
         drop(stop);
         assert!(tokio::time::timeout(Duration::from_secs(5), forwarder).await.is_ok());
     }

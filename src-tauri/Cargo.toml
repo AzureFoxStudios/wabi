@@ -45,6 +45,9 @@ keyring-core = "=1.0.0"
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "process", "time", "sync", "fs"] }
 reqwest = { version = "0.13", features = ["socks", "stream", "json", "query"] }
 http = "1"
+# The two small halves of `connector_layer` in reqwest, which brings them along anyway.
+tower-layer = "0.3"
+tower-service = "0.3"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1"] }
 http-body = "1"

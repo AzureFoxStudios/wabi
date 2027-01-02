@@ -444,8 +444,28 @@ export function shownWords(
 	};
 }
 
+/** A tag with what its quotes hold, and as far as it goes where one of them has no end. */
+const SPAN_TAG = /<span\b(?:"[^"]*"|'[^']*'|[^>"'])*/gi;
+/**
+ * Where somebody typed a cover as a tag: from there to the last tag that could end it. What is in it is no piece
+ * of the words, so what hangs below a message cannot know it.
+ */
+export function typedCover(text: string): { from: number; to: number } | null {
+	if (!/spoiler/i.test(text)) return null;
+	const tags = [...text.matchAll(SPAN_TAG)].filter(([tag]) => /\bspoiler\b/i.test(tag)).map(({ index }) => index);
+	const loose = text.search(/<span\b[^<]*\bspoiler\b/i);
+	const from = Math.min(...tags, loose < 0 ? Infinity : loose);
+	if (from === Infinity) return null;
+	const end = text.toLowerCase().lastIndexOf('</span>');
+	return { from, to: end > from ? end + '</span>'.length : text.length };
+}
+
 /** A text for a quote, a list or a search, with ••• for what it hides. */
-export const veiled = (text: string): string => shownWords(text, [], () => false, '•••').text;
+export function veiled(text: string): string {
+	const typed = typedCover(text);
+	if (typed) text = `${text.slice(0, typed.from)}•••${text.slice(typed.to)}`;
+	return shownWords(text, [], () => false, '•••').text;
+}
 
 /**
  * Words that are copied out of a message that was covered as a whole: every line keeps a cover, as when
@@ -482,10 +502,9 @@ export function holdPieces(text: string): { held: string; whole: (part: string) 
 
 /** The lines of a text as typed, for a list of what changed: each in turns what stands open and what is hidden, open first. */
 export function pieceLines(text: string): string[][] {
-	const { plain, asTyped } = takeSigns(text);
 	const lines = [['']];
 	const add = (words: string, hidden: boolean): string => {
-		asTyped(words).split('\n').forEach((part, index) => {
+		words.split('\n').forEach((part, index) => {
 			if (index > 0) lines.push(['']);
 			const line = lines[lines.length - 1];
 			if (hidden) line.push(part, '');
@@ -493,7 +512,16 @@ export function pieceLines(text: string): string[][] {
 		});
 		return '';
 	};
-	mapPieces(plain, ({ typed }) => add(typed, true), (words) => add(words, false));
+	const read = (part: string) => {
+		const { plain, asTyped } = takeSigns(part);
+		mapPieces(plain, ({ typed }) => add(asTyped(typed), true), (words) => add(asTyped(words), false));
+	};
+	const typed = typedCover(text);
+	read(typed ? text.slice(0, typed.from) : text);
+	if (typed) {
+		add(text.slice(typed.from, typed.to), true);
+		read(text.slice(typed.to));
+	}
 	return lines;
 }
 
@@ -549,11 +577,52 @@ export function putPieces(html: string, draw: (piece: number, inLink: boolean) =
 		}
 		const words = draw(Number(piece), open.a > 0);
 		if (words === undefined) return found;
-		const covered = `${COVER}${words}</span>`;
+		const covered = `${COVER}${holdPictures(words)}</span>`;
 		if (!/^<p(?:re)?\b/i.test(words)) return before + covered + behind;
 		// A block ends the paragraph it begins in, and every cover that began there: this one has to begin after it.
 		return open.p > 0 ? `</p>${covered}<p>` : covered;
 	});
+}
+
+/** Where a picture in hidden words keeps its address, so that the browser does not load it before they are open. */
+export const HELD_SRC = 'data-held-src';
+const PICTURE_TAG = /<img\b(?:[^>"]|"[^"]*")*>/gi;
+const ATTRIBUTE = /\s([^\s=>"]+)="[^"]*"/g;
+const moveAddress = (html: string, from: string, to: string): string => html.replace(PICTURE_TAG, (tag) =>
+	tag.replace(ATTRIBUTE, (found, name: string) => (name === from ? ` ${to}${found.slice(1 + from.length)}` : found)));
+
+/** Cleaned words as they stand under a cover, and as they stand once they are open. */
+export const holdPictures = (html: string): string => moveAddress(html, 'src', HELD_SRC);
+const showPictures = (html: string): string => moveAddress(html, HELD_SRC, 'src');
+
+const SPAN_OR_PICTURE = /<(?:(\/)?span|img)\b(?:[^>"]|"[^"]*")*>/gi;
+/**
+ * A cover can also be typed as HTML, and then `putPieces` never saw what is in it. For a cleaned page, where
+ * every tag is closed: each cover gets the tag that ours have, whoever put it there, and the pictures under it
+ * are held back. One in another one is none of its own: a single press opens all of it.
+ */
+export function holdUnderCovers(html: string): string {
+	if (!html.includes('spoiler')) return html;
+	let depth = 0, cover = 0;
+	return html.replace(SPAN_OR_PICTURE, (tag: string, closes?: string) => {
+		if (/^<img/i.test(tag)) return cover > 0 ? holdPictures(tag) : tag;
+		if (closes) { if (depth-- === cover) cover = 0; return tag; }
+		depth++;
+		let named: string[] = [];
+		tag.replace(ATTRIBUTE, (found, name: string) => { if (name === 'class') named = found.slice(8, -1).split(/\s+/); return found; });
+		if (!named.includes('spoiler') || named.includes('revealed')) return tag;
+		if (cover > 0) return '<span>';
+		cover = depth;
+		return COVER;
+	});
+}
+
+/** The same on a page that opens its hidden words where they stand. */
+export function loadHeld(opened: Element): void {
+	for (const picture of opened.querySelectorAll(`img[${HELD_SRC}]`)) {
+		picture.setAttribute('src', picture.getAttribute(HELD_SRC)!);
+		picture.removeAttribute(HELD_SRC);
+	}
 }
 
 /** How many covers a drawn message has. */
@@ -593,13 +662,14 @@ export type PieceState = 'closed' | 'open' | 'covered' | 'shown';
  * own press.
  */
 export function dressCovers(html: string, messageId: string, stateOf: (piece: number) => PieceState, label: string): string {
-	let piece = 0;
-	return html.replaceAll(COVER, () => {
+	const [before, ...pieces] = html.split(COVER);
+	return before + pieces.map((words, piece) => {
 		const state = stateOf(piece);
-		const covers = `data-spoiler="true" data-covers="${inAttribute(pieceKey(messageId, piece++))}"`;
-		if (state === 'shown') return '<span class="spoiler revealed" data-spoiler="false">';
-		if (state === 'open') return `<span class="spoiler revealed" ${covers} tabindex="-1">`;
-		if (state === 'covered') return `<span class="spoiler" ${covers}>`;
-		return `<span class="spoiler" ${covers} role="button" tabindex="0" title="${inAttribute(label)}" aria-label="${inAttribute(label)}">`;
-	});
+		const covers = `data-spoiler="true" data-covers="${inAttribute(pieceKey(messageId, piece))}"`;
+		// Only pictures of this piece are held back here: those behind it, outside any cover, never were.
+		if (state === 'shown') return `<span class="spoiler revealed" data-spoiler="false">${showPictures(words)}`;
+		if (state === 'open') return `<span class="spoiler revealed" ${covers} tabindex="-1">${showPictures(words)}`;
+		if (state === 'covered') return `<span class="spoiler" ${covers}>${words}`;
+		return `<span class="spoiler" ${covers} role="button" tabindex="0" title="${inAttribute(label)}" aria-label="${inAttribute(label)}">${words}`;
+	}).join('');
 }

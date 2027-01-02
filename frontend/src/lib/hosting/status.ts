@@ -11,6 +11,8 @@ export interface HostStatus {
 	sharing: 'local' | 'away' | 'lan';
 	/** Open for other houses, but private access is switched off in Admin: nobody gets in that way. */
 	awayOff?: boolean;
+	/** Somebody switched private access off in Admin. An invitation switches it on again. */
+	accessOff?: boolean;
 	/** With the next start of the app it opens without a press, for friends in other houses. */
 	byItself: boolean;
 	error: string | null;

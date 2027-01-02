@@ -1,5 +1,9 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Started inside the private tunnel's program, this is no second app: it only watches.
+    if std::env::args_os().nth(1).is_some_and(|first| first == tailcat::WATCH_FLAG) {
+        return tailcat::watch_tunnel();
+    }
     // Before GTK or any thread exists: these may set an environment variable.
     // The second one asks what the first one chose.
     #[cfg(target_os = "linux")]
@@ -132,12 +136,14 @@ pub fn run() {
             tailcat::tailcat_connect,
             tailcat::tailcat_visit,
             tailcat::tailcat_open,
+            tailcat::tailcat_keep,
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
             tailcat::tailcat_access_get,
             tailcat::tailcat_access_set,
             lore_local::lore_local_choose,
             lore_local::lore_local_restore,
+            lore_local::lore_local_adopt,
             lore_local::lore_local_forget,
             lore_local::lore_local_scan,
             lore_local::lore_local_save_state,

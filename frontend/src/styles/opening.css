@@ -1,4 +1,4 @@
-/* The opening page (routes/opening): a hill at night where every group has a house, and below it one
+/* The opening page (routes/(app)/opening): a hill at night where every group has a house, and below it one
    evening in one of them. Every colour is mixed from the look the page wears, so it follows all of them.
    At night `--lit` is the only warm one, and it always means that a light is on. Then the sun comes up.
    Here is what several parts share. What only one of them needs stands with it in lib/opening. */

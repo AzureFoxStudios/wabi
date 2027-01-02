@@ -138,6 +138,7 @@
 			<button class="w-btn" disabled={busy} onclick={() => host.sharing === 'lan' ? (asked = anywhere ? 'away' : 'local') : openWifi()}>{host.sharing === 'lan' ? $_('host_page.turn_off_lan') : $_('host_page.enable_lan')}</button>
 			{#if anywhere && host.sharing !== 'local'}<button class="w-btn" disabled={busy} onclick={() => (asked = 'local')}>{$_('host_page.only_me')}</button>{/if}
 		</div>
+		{#if host.accessOff && !host.awayOff}<p>{$_('host_page.invite_switches_on')}</p>{/if}
 		<p class="small">{$_('host_page.lan_warning')}</p>
 		<form onsubmit={(event) => { event.preventDefault(); void makeLink(); }}>
 			<label class="w-label" for="share-address">{$_('host_page.guest_address')}</label><input class="w-field" id="share-address" type="url" bind:value={guestAddress} disabled={busy} required placeholder="https://" autocomplete="off" />
