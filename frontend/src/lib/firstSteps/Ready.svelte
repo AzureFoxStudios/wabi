@@ -5,6 +5,7 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { getAuthToken } from '$lib/authSession';
+	import { copyToClipboard } from '$lib/clipboard';
 	import { canShareServerAddress, createInviteLink, withdrawUnanswered } from '$lib/inviteLink';
 	import { inGroups, makeRecoveryCodes } from '$lib/recoveryCodes';
 	import { saveToComputer } from '$lib/workspaces/fileExport';
@@ -50,7 +51,7 @@
 	}
 	async function copy(what: 'link' | 'codes', text: string): Promise<void> {
 		problem = '';
-		try { await navigator.clipboard.writeText(text); copied = what; }
+		try { await copyToClipboard(text); copied = what; }
 		catch { problem = $_('first_steps.copy_failed'); }
 	}
 	async function save(): Promise<void> {

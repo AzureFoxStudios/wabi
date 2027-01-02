@@ -1,16 +1,13 @@
-import { _ } from '../i18n';
-import { get } from 'svelte/store';
-
 export interface PublishedRules { text: string; revision: number; requireAckBeforePosting: boolean }
 
-/** One request about the house rules. A refusal comes with the server's own words and its `status`. */
+/** One request about the house rules. A refusal comes with the server's own words, if it has any, and its `status`: whoever asks says what went wrong. */
 export async function askRules(server: string, token: string, body?: { text: string; requireAckBeforePosting: boolean; materialChange: boolean }, signal?: AbortSignal): Promise<PublishedRules> {
 	const response = await fetch(`${server}/api/server-center/rules`, {
 		method: body ? 'PUT' : 'GET', credentials: 'include', signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		...(body ? { body: JSON.stringify(body) } : {})
 	});
 	const answer = await response.json().catch(() => null) as { error?: unknown; rules?: PublishedRules } | null;
-	if (!response.ok || !answer?.rules) throw Object.assign(new Error(typeof answer?.error === 'string' ? answer.error : get(_)('crp.request_failed', { values: { status: response.status } })), { status: response.status });
+	if (!response.ok || !answer?.rules) throw Object.assign(new Error(typeof answer?.error === 'string' ? answer.error : ''), { status: response.status });
 	return answer.rules;
 }
 

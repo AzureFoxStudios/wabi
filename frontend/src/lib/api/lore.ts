@@ -1,6 +1,22 @@
 import { getApiBase, fetchWithTimeout } from './utils';
-import { uploadTimeoutMs } from '$lib/apiRequest';
+import { RequestTimeoutError, uploadTimeoutMs } from '$lib/apiRequest';
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
 import { getSocket } from '$lib/socketConnection';
+
+/** Changes in Lore happen one after the other, so one can wait behind somebody else's big one, and the
+ * server lets it. A Lore program may take two minutes. */
+export const LORE_CHANGE_TIMEOUT_MS = 120_000;
+/** The server makes a change also when nobody waits for its answer any more. So no answer in time, from
+ * here or from a proxy on the way, must not sound like a failure: people would do it twice. */
+async function sendChange(url: string, init: RequestInit): Promise<Response> {
+	const late = (error: RequestTimeoutError) => { error.message = get(_)('lore_viewer.change_takes_long'); return error; };
+	try {
+		const response = await fetchWithTimeout(url, { ...init, timeoutMs: LORE_CHANGE_TIMEOUT_MS });
+		if ([408, 504, 524].includes(response.status)) throw new RequestTimeoutError();
+		return response;
+	} catch (error) { throw error instanceof RequestTimeoutError ? late(error) : error; }
+}
 
 export interface LoreRepo {
 	channelId: number;
@@ -123,7 +139,7 @@ export async function createLoreRepo(
 	repoName: string,
 	opts?: { auto_branch_on_upload?: boolean }
 ): Promise<LoreRepo> {
-	const res = await fetchWithTimeout(loreUrl('/repos'), {
+	const res = await sendChange(loreUrl('/repos'), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -172,7 +188,7 @@ export async function linkLoreRepo(
 	channelId: number,
 	repoName: string
 ): Promise<LoreRepo> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/link`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/link`), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -197,7 +213,7 @@ export async function deleteLoreRepo(
 	channelId: number,
 	mode: 'detach' | 'delete' = 'delete'
 ): Promise<void> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}?mode=${mode}`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}?mode=${mode}`), {
 		method: 'DELETE',
 		headers: { Authorization: `Bearer ${token}` }
 	});
@@ -213,7 +229,7 @@ export async function updateLoreRepoSettings(
 	channelId: number,
 	settings: { auto_branch_on_upload?: boolean }
 ): Promise<LoreRepo> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}`), {
 		method: 'PATCH',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -284,7 +300,7 @@ export async function linkLoreExternalRepo(
 	upstreamUrl: string,
 	name: string
 ): Promise<LoreRepo> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/external`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/external`), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -312,7 +328,7 @@ export async function importLoreRepo(
 	upstreamUrl: string,
 	name: string
 ): Promise<LoreRepo> {
-	const res = await fetchWithTimeout(loreUrl('/repos/import'), {
+	const res = await sendChange(loreUrl('/repos/import'), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -337,7 +353,7 @@ export async function reviewLoreBranch(
 	branchName: string,
 	decision: 'approve' | 'reject'
 ): Promise<void> {
-	const res = await fetchWithTimeout(
+	const res = await sendChange(
 		loreUrl(`/repos/${channelId}/review/${encodeURIComponent(branchName)}/${decision}`),
 		{
 			method: 'POST',
@@ -425,7 +441,7 @@ export async function deleteLoreFile(
 		'Content-Type': 'application/json'
 	};
 	if (ifMatch !== undefined) headers['If-Match'] = `"${ifMatch}"`;
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/files/${encodeURIComponent(path)}`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/files/${encodeURIComponent(path)}`), {
 		method: 'DELETE',
 		headers,
 		body: JSON.stringify({ message: message || '' })
@@ -623,7 +639,7 @@ export async function revokeLoreConnectToken(
 }
 
 export async function lockLoreFile(token: string, channelId: number, path: string): Promise<void> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/lock/${encodeURIComponent(path)}`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/lock/${encodeURIComponent(path)}`), {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${token}` }
 	});
@@ -634,7 +650,7 @@ export async function lockLoreFile(token: string, channelId: number, path: strin
 }
 
 export async function unlockLoreFile(token: string, channelId: number, path: string): Promise<void> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/lock/${encodeURIComponent(path)}`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/lock/${encodeURIComponent(path)}`), {
 		method: 'DELETE',
 		headers: { Authorization: `Bearer ${token}` }
 	});
@@ -698,7 +714,7 @@ export async function getLoreBranches(token: string, channelId: number): Promise
 }
 
 export async function createLoreBranch(token: string, channelId: number, name: string, baseRevision?: string): Promise<void> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/branches`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/branches`), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -713,7 +729,7 @@ export async function createLoreBranch(token: string, channelId: number, name: s
 }
 
 export async function mergeLoreBranch(token: string, channelId: number, branchName: string): Promise<void> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/branches/${encodeURIComponent(branchName)}/merge`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/branches/${encodeURIComponent(branchName)}/merge`), {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${token}` }
 	});
@@ -724,7 +740,7 @@ export async function mergeLoreBranch(token: string, channelId: number, branchNa
 }
 
 export async function createLoreSnapshot(token: string, channelId: number, message: string): Promise<LoreRevision> {
-	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/snapshot`), {
+	const res = await sendChange(loreUrl(`/repos/${channelId}/snapshot`), {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -1133,7 +1149,7 @@ export async function promoteLoreFromMessage(
 		collision?: 'overwrite';
 	}
 ): Promise<LorePromoteResponse> {
-	const res = await fetchWithTimeout(loreUrl('/promote/from-message'), {
+	const res = await sendChange(loreUrl('/promote/from-message'), {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		body: JSON.stringify({

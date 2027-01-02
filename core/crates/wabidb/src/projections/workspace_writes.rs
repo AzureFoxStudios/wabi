@@ -5,7 +5,7 @@ use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
     projections::{
-        forum, gallery, incidents, project_decisions, project_handovers, project_reviews, project_rules, project_runs, project_tasks,
+        forum, gallery, incidents, meetings, project_decisions, project_handovers, project_reviews, project_rules, project_runs, project_tasks,
         room_placement, room_writes, wiki,
     },
     command::{EventToWrite, RoomOwnerPrecondition},
@@ -43,6 +43,8 @@ pub fn is_room_event(event_type: &str) -> bool {
             | "project_review_saved"
             | "project_handover_saved"
             | "project_rule_saved"
+            | "meeting_saved"
+            | "meeting_answered"
     )
 }
 
@@ -81,6 +83,8 @@ fn parent_room(event: &EventToWrite) -> Result<String> {
         "project_task_created" | "project_task_updated" => {
             project_tasks::decode_record(bytes)?.channel_id
         }
+        meetings::EVENT => meetings::decode_event(bytes)?.meeting.channel_id,
+        meetings::ANSWER_EVENT => meetings::decode_answer(bytes)?.channel_id,
         project_rules::EVENT => project_rules::decode_event(bytes)?.rule.channel_id,
         project_handovers::EVENT => project_handovers::decode_event(bytes)?.handover.channel_id,
         project_reviews::EVENT => project_reviews::decode_record(bytes)?.channel_id,
@@ -224,6 +228,8 @@ pub(crate) mod tests {
             created_at_micros: 1,
             is_deleted: false,
         });
+        let meeting = meetings::encode_event(&meetings::tests::saved(room));
+        let answer = meetings::encode_answer(&meetings::tests::answered(room));
         let rule = project_rules::encode_event(&project_rules::tests::saved(room));
         let handover = project_handovers::encode_event(&project_handovers::tests::saved(room));
         let review = project_reviews::encode_record(&project_reviews::tests::sample(room));
@@ -306,6 +312,8 @@ pub(crate) mod tests {
             ("project_review_saved", &review),
             ("project_handover_saved", &handover),
             ("project_rule_saved", &rule),
+            ("meeting_saved", &meeting),
+            ("meeting_answered", &answer),
             ("project_run_updated", &run),
             ("project_worker_updated_v1", &worker),
         ]
@@ -396,6 +404,8 @@ pub(crate) mod tests {
             Box::new(project_reviews::ProjectReviewProjection),
             Box::new(project_handovers::ProjectHandoverProjection),
             Box::new(project_rules::ProjectRuleProjection),
+            Box::new(meetings::MeetingProjection),
+            Box::new(meetings::MeetingAnswerProjection),
             Box::new(project_runs::ProjectRunProjection),
             Box::new(project_runs::ProjectWorkerProjection),
         ];
