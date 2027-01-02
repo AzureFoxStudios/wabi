@@ -182,8 +182,9 @@ async fn handle_create(
 }
 
 /// The commands and the address of a bot that is off. Both are dead without this as well:
-/// it only keeps the files short.
+/// it only keeps the files short, and tells a program that waits.
 pub(super) fn forget_what_it_was(state: &AppState, bot: u64) {
+    state.bot_inbox.stop_listening(bot);
     state.bot_commands.forget(bot);
     if let Err(error) = state.bot_addresses.forget_bot(bot) {
         tracing::warn!(%error, bot, "the address of a bot that is off is still in bot_addresses.json; it is dead");
@@ -245,6 +246,7 @@ async fn handle_rotate(
                 .rotate(req.bot_user_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound(format!("Bot {} not found", req.bot_user_id)))?;
+            state.bot_inbox.stop_listening(req.bot_user_id);
             Ok(Json(BotRotateResponse {
                 bot_user_id: req.bot_user_id,
                 bot_token,

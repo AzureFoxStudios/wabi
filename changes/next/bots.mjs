@@ -2,7 +2,7 @@ import { apiOf } from '../../frontend/scripts/signed-in-page.mjs';
 
 /** Mira has made a bot. Nora throws, Theo types a / and finds the bot's command on top of Wabi's own. */
 export default async ({ page, open, world }) => {
-	const { mira } = world.people, room = world.rooms['game-night'], api = apiOf(new URL(page.url()).origin);
+	const { mira } = world.people, room = world.rooms['game-night'], api = apiOf(mira.origin);
 	const as = async (who, path, body, method) => {
 		const answer = await api(path, { body, method, ...who });
 		if (answer.status >= 300) throw new Error(`${path}: ${answer.status} ${JSON.stringify(answer.body)}`);
@@ -19,7 +19,7 @@ export default async ({ page, open, world }) => {
 	});
 	const form = new FormData();
 	form.set('profilePicture', new Blob([Buffer.from(face, 'base64')], { type: 'image/png' }), 'dice.png');
-	const { profilePictureUrl: picture } = await (await fetch(new URL('/api/upload-profile-picture', page.url()), { method: 'POST', headers: { Authorization: `Bearer ${mira.token}` }, body: form })).json();
+	const { profilePictureUrl: picture } = await (await fetch(`${mira.origin}/api/upload-profile-picture`, { method: 'POST', headers: { Authorization: `Bearer ${mira.token}` }, body: form })).json();
 
 	const { botUserId, botToken } = await as(owner, '/bot/create', { username: 'dice' });
 	await as(owner, '/bot/picture', { botUserId, picture });

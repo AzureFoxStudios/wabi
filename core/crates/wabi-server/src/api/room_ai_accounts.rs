@@ -78,6 +78,8 @@ pub(super) async fn accounts(State(state): State<Arc<AppState>>, auth: AuthUser,
         let whose = state.member_ais.of(user.user_id);
         let kind = match whose {
             Ok(Some(_)) => "member_ai",
+            // A small program of the owner's, or an address that posts. The page says "bot" and no more.
+            Ok(None) if state.bot_commands.is_program(user.user_id) || state.bot_addresses.is_address(user.user_id) => "bot",
             Ok(None) => "server_ai",
             Err(Unknown) => "unknown",
         };

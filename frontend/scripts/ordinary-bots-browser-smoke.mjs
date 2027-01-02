@@ -164,6 +164,7 @@ try {
 	await inChat(/\d \+ \d \+ \d = \d+/).waitFor();
 	await other.mouse.move(0, 0);
 	await shot('4-dice', other);
+	assert.equal(await inChat('server AI').count(), 0, 'a dice program is no AI');
 	ok('/roll 2d6 and @dice 3d8 get their answers, and the list shows the command with the bot’s picture');
 
 	await other.locator('.composer__input').fill('/');

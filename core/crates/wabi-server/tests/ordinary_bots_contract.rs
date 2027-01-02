@@ -315,10 +315,18 @@ async fn two_hundred_messages_wake_a_waiting_program_each_within_a_second() {
 async fn an_open_question_ends_with_the_server_and_with_its_key() {
     let w = world().await;
     let (bot, _, cursor) = dice(&w).await;
-    let waiting = open_question(&w, &bot, &cursor, 1);
+    let (waiting, started) = (open_question(&w, &bot, &cursor, 25), Instant::now());
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(w.proven(Method::POST, "/bot/rotate", json!({"botUserId": bot.id})).await.0, 200);
+    let (status, renewed) = w.proven(Method::POST, "/bot/rotate", json!({"botUserId": bot.id})).await;
+    assert_eq!(status, 200);
     assert_eq!(waiting.await.unwrap().0, 401, "a key that is no longer good gets no answer");
+    let bot = Bot { id: bot.id, key: format!("Bot {}", renewed["botToken"].as_str().unwrap()) };
+    let cursor = begin(&w, &bot).await;
+    let waiting = open_question(&w, &bot, &cursor, 25);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot.id})).await;
+    assert_eq!(waiting.await.unwrap().0, 401, "nor does one that was taken away");
+    assert!(started.elapsed() < Duration::from_secs(8), "and it hears that at once: {:?}", started.elapsed());
 
     let other = make_bot(&w, "coin", &chat_room(&w, "Coins", &[w.owner]).await).await;
     let cursor = begin(&w, &other).await;
@@ -723,6 +731,24 @@ async fn links_of_an_address_are_marked_live_and_later() {
     let opened = hana.event("channel-messages").await;
     let marked: Vec<_> = opened["messages"].as_array().unwrap().iter().map(|message| message["plainLinks"] == true).collect();
     assert_eq!(marked, [true, false, false], "{opened}");
+}
+
+/// Beside its name in the chat stands whose AI it is. A dice program is none.
+#[tokio::test]
+async fn a_program_and_an_address_are_no_server_ai() {
+    let w = world().await;
+    let (dice, room, _) = dice(&w).await;
+    let (_, news) = address(&w, "news", &room).await;
+    let quiet = make_bot(&w, "claude", &room).await;
+    let kinds = async |w: &World| {
+        let seen = w.call(Method::GET, &format!("/channels/{room}/ai-accounts"), &w.person(w.hana), Value::Null).await.1;
+        [dice.id, news, quiet.id].map(|id| seen["accounts"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap()["kind"].clone())
+    };
+    assert_eq!(kinds(&w).await, ["bot", "bot", "server_ai"]);
+    // A list without commands changes nothing, and neither does a restart.
+    assert_eq!(w.call(Method::PUT, "/bot/commands", &dice.key, json!({"commands": []})).await.0, 200);
+    let w = w.restart().await;
+    assert_eq!(kinds(&w).await, ["bot", "bot", "server_ai"]);
 }
 
 #[tokio::test]

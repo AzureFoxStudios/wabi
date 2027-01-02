@@ -70,6 +70,9 @@ pub struct CommandFile {
     /// Bot user id as a decimal string.
     #[serde(default)]
     pub bots: std::collections::BTreeMap<String, Vec<BotCommand>>,
+    /// The bots that ever asked for what they heard: small programs, and no "server AI" in a room.
+    #[serde(default)]
+    pub programs: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +208,13 @@ impl BotInbox {
         Question { generation, wake, from, fresh }
     }
 
+    /// Its key has ended: the question that waits answers so at once, and nothing is kept for it.
+    pub fn stop_listening(&self, bot: u64) {
+        if let Some(old) = self.lock().bots.remove(&bot) {
+            old.listener.wake.notify_one();
+        }
+    }
+
     /// What came after `from`, and the newest number there is. `None` when a newer question took over.
     fn look(&self, bot: u64, generation: u64, from: u64) -> Option<(u64, Vec<Event>)> {
         let heard = self.lock();
@@ -251,9 +261,27 @@ impl BotCommands {
         }).map_err(sidecar)
     }
 
+    pub fn is_program(&self, bot: u64) -> bool {
+        self.store.get().is_ok_and(|file| file.programs.contains(&bot))
+    }
+
+    /// It is written once for each bot. Without it the bot is only called by the wrong word.
+    fn note_program(&self, bot: u64) {
+        if self.is_program(bot) {
+            return;
+        }
+        if let Err(error) = self.store.update(|file| { file.programs.insert(bot); }) {
+            tracing::warn!(%error, bot, "bot_commands.json does not say yet that this bot is a program");
+        }
+    }
+
     /// A bot that is gone is in no menu, whether or not this could be saved.
     pub fn forget(&self, bot: u64) {
-        if let Err(error) = self.set(bot, Vec::new()) {
+        let forgotten = self.store.update(|file| {
+            file.bots.remove(&bot.to_string());
+            file.programs.remove(&bot);
+        });
+        if let Err(error) = forgotten {
             tracing::warn!(%error, bot, "the commands of a bot that is gone are still in bot_commands.json");
         }
     }
@@ -420,6 +448,14 @@ fn longest_wait() -> u64 {
     MAX_WAIT.min(crate::app_router::api_time_limit().as_secs().saturating_sub(5))
 }
 
+/// Why a question ended before its time: its key is no longer good, or another program took over.
+async fn ended(state: &AppState, auth: &AuthUser) -> AppError {
+    match auth.admit_current(state).await {
+        Ok(_) => AppError::Conflict(NEWER_LISTENER.into()),
+        Err(error) => error,
+    }
+}
+
 /// The bot's question. It answers as soon as there is something, and else after `wait` seconds.
 pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait: u64) -> Result<Value> {
     if !auth.is_bot {
@@ -429,7 +465,7 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
     if state.bot_addresses.is_address(bot) {
         return Err(AppError::Forbidden("An address that posts does not listen".into()));
     }
-    let taken_over = || AppError::Conflict(NEWER_LISTENER.into());
+    state.bot_commands.note_program(bot);
     let mut stop = state.stopping.clone();
     let question = state.bot_inbox.begin(bot, after, bot_policy::now_micros());
     let end = tokio::time::Instant::now() + Duration::from_secs(wait.min(longest_wait()));
@@ -440,7 +476,7 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
         tokio::pin!(woken);
         woken.as_mut().enable();
         state.member_ai_use.note(bot);
-        let (newest, waiting) = state.bot_inbox.look(bot, question.generation, from).ok_or_else(taken_over)?;
+        let Some((newest, waiting)) = state.bot_inbox.look(bot, question.generation, from) else { return Err(ended(state, auth).await) };
         let mut events = Vec::new();
         for event in &waiting {
             match still_meant(state, auth, event).await {
@@ -455,7 +491,9 @@ pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait:
         if over || !events.is_empty() {
             // A key that was renewed meanwhile, or a pause, ends it here.
             drop(auth.admit_current(state).await?);
-            state.bot_inbox.look(bot, question.generation, from).ok_or_else(taken_over)?;
+            if state.bot_inbox.look(bot, question.generation, from).is_none() {
+                return Err(ended(state, auth).await);
+            }
             // Two messages of one moment can have been put in the other way round.
             events.sort_by_key(|(place, _)| *place);
             let events: Vec<Value> = events.into_iter().map(|(_, event)| event).collect();
