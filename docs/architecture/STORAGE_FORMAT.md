@@ -205,8 +205,10 @@ the message have this change or a later one, were the messages before it cleared
 of members this change or a later one, is the room or the account there, or is it gone when the
 last word about it was that it is deleted, does the account have the last password, does the
 last one who got the server own it? The rows of the other tables say nothing that could be
-asked. It takes about 40 µs for each change. A change that cannot be read is no doubt here:
-most folders have tables that are right. Only when the version before noted that it had run
+asked. (`snapshot.json` has no checksum. So a letter that a dying disk changed in the name of
+somebody comes over like that, as the version before read it at every start.) It takes about
+40 µs for each change. A change that cannot be read is no doubt here: most folders have tables
+that are right. Only when the version before noted that it had run
 without a part of its log (`global/incomplete-log.json`), and that part is back, the server says
 that nobody could compare the two. When a room or an account is not there, or somebody else owns
 the server, and a later change is missing or cannot be read, that one may be the reason, so it
@@ -360,5 +362,6 @@ The same part stops both ways back after every single step and starts both progr
 is there. Each refuses and changes nothing, or it starts the community; none begins an empty
 server.
 
-Nothing was missing and nothing was different. Do this again before a release that changes
-`import/back.rs`.
+Nothing was missing and nothing was different. Done again on 2 January 2027 with the last
+log-based `main` of that day (73c750816), with the same result. Do it once more before a
+release that changes `import/back.rs`.
