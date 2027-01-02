@@ -64,11 +64,11 @@ export const SPOILERS_TABLES = {
 	'badge': async home => { await table(home, 'user_badges', entries => entries.pop()); return 'one badge'; },
 	'author': async (home, world) => { changeMessage(home, { id: world.messages.question.id }, { author: world.people.member_30.id }); return 'who wrote one message, in the column the server searches by'; },
 	'open-again': async (home, world) => { const name = world.files.withdrawn.url.split('/').pop(); await table(home, 'upload_revocations', entries => { const hex = Buffer.from(name).toString('hex'); const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); isSpoiled(at >= 0); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that a file was withdrawn'; },
-	'old-text': async (home, world) => { changeMessage(home, { room: world.rooms.long }, { text: ['made-up', 'MADE-UP'] }); return 'the text of the oldest message'; }
+	'old-text': async (home, world) => { changeMessage(home, { room: world.rooms.long }, { text: ['made-up', 'MADE-UP'] }); return 'the text of one of the oldest messages'; }
 };
 
-/** Of these: damage to one of the two tables in which versions before kept each message. The other one puts it right. */
-export const IN_ONE_OF_TWO = ['old-message', 'far-pin', 'author', 'old-text'];
+/** Of these: damage to one of the two tables in which versions before kept each message. The other one puts it right. Not another text: the one in `messages` counts. */
+export const IN_ONE_OF_TWO = ['old-message', 'far-pin', 'author'];
 
 /** Damage to what the new version stored, done after it was used (use-new.mjs). `base` is the data from before the update. */
 export const SPOILERS_AFTER = {
