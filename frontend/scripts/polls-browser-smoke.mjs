@@ -393,6 +393,18 @@ await part('its maker finds the answers locked there, and ending it keeps the wo
 	const words = await messageOf(otherPage, 'Which tree comes first?').innerText();
 	assert.match(words, /Look here first:[^]*Thank you!/);
 });
+await part('a poll that arrives at the end of the chat stays in view, though its card is taller than its words', async () => {
+	await go(page, chat);
+	await go(page, orchard);
+	await page.locator('.messages').getByText('basket 130', { exact: true }).waitFor();
+	for (const question of ['Who mows?', 'Who rakes?', 'Who rests?']) {
+		await gardener.say(orchard, pollOf(question, ['Ann', 'Ben', 'Cleo', 'Dora', 'Eli', 'Finn']));
+		await pollBy(page, question).waitFor();
+		await page.waitForTimeout(400);
+		const below = await page.locator('.messages').first().evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+		assert(below < 8, `${question} leaves ${below} px below the edge`);
+	}
+});
 await part('two quick presses leave one vote, the last one', async () => {
 	await go(page, chat);
 	await go(page, orchard);
