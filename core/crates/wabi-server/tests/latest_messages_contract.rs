@@ -14,7 +14,12 @@ async fn hall(s: &Server) -> String {
     for person in [s.anna, s.ben] {
         s.state.wdb.add_channel_member(&hall, person, MemberRole::Member).await.unwrap();
     }
-    // Only a Live room keeps its messages in memory.
+    hall
+}
+
+/// Only a Live room keeps its messages in memory.
+async fn live_hall(s: &Server) -> String {
+    let hall = hall(s).await;
     s.state.wdb.set_keep_time(&hall, "live", &[], s.owner).await.unwrap();
     hall
 }
@@ -32,7 +37,7 @@ async fn kept(s: &Server, room: &str) -> Vec<Value> {
 #[tokio::test]
 async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     let storage = json!({"scheme": "wabi-storage-v1", "compressed": false, "codec": "identity", "originalSize": 5, "storedSize": 5, "atRestEncrypted": false});
     let mut with_more = storage.clone();
@@ -71,7 +76,7 @@ async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
 #[tokio::test]
 async fn the_messages_of_a_live_room_take_so_many_bytes_and_the_oldest_go() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     // Sent as the bots send them, one after the other: 60 kB each, 12 MB together.
     let text = "ภ".repeat(20_000);
@@ -161,7 +166,7 @@ async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
 #[tokio::test]
 async fn a_live_room_opens_with_its_newest_messages() {
     let s = Server::start().await;
-    let hall = hall(&s).await;
+    let hall = live_hall(&s).await;
     let mut anna = s.socket(s.anna).await;
     let mut last = Value::Null;
     for _ in 0..30 {
