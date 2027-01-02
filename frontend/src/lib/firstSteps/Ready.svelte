@@ -6,7 +6,7 @@
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { getAuthToken } from '$lib/authSession';
 	import { copyToClipboard } from '$lib/clipboard';
-	import { newNumber } from '$lib/invitations';
+	import { newNumber } from '$lib/invitationAsk';
 	import { serverWay } from '$lib/invitationWay';
 	import { inGroups, makeRecoveryCodes } from '$lib/recoveryCodes';
 	import { saveToComputer } from '$lib/workspaces/fileExport';

@@ -9,7 +9,7 @@
 	import { personById } from '$lib/callPeople';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { changeOne, invitationProblem, listInvitations, newNumber, removeOne, secretAgain, sorted, takeBack, type Change, type Invitation, type InvitationList, type Made, type Wish } from '$lib/invitations';
-	import { ownPlaceProblem, type Terms, type ToSend, type Way } from '$lib/invitationWay';
+	import type { Terms, ToSend, Way } from '$lib/invitationWay';
 	import { currentUser, serverMembers, users } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
 	import { listedRoles, refreshRoleHolders } from '$lib/serverRoles';
@@ -82,7 +82,7 @@
 		busy = true;
 		problem = '';
 		let worked = true;
-		try { await action(); } catch (cause) { problem = invitationProblem(ownPlaceProblem(cause), otherwise); worked = false; }
+		try { await action(); } catch (cause) { problem = invitationProblem(cause, otherwise); worked = false; }
 		await look();
 		busy = false;
 		return worked;
@@ -110,7 +110,7 @@
 				if (send) ready.push({ id: one.id, name: roleName(wish.roleId) || wish.whom, send });
 			} catch (cause) {
 				failed.push(wish);
-				why ||= invitationProblem(ownPlaceProblem(cause), 'invitations.problem_make');
+				why ||= invitationProblem(cause, 'invitations.problem_make');
 			}
 		}
 		made = ready;

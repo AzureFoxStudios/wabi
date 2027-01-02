@@ -4,7 +4,7 @@ import { HOST_KNOWN, hostProblem, wasStopped } from './hostProblem';
 test('every answer it knows is one that is really given', async () => {
 	const files = await Promise.all([
 		'src-tauri/src/hosting/mod.rs', 'src-tauri/src/hosting/profile.rs', 'src-tauri/src/hosting/lan.rs',
-		'core/crates/wabi-server/src/api/invites.rs', 'frontend/src/lib/hostInvites.ts'
+		'core/crates/wabi-server/src/api/invites.rs', 'frontend/src/lib/hostInvites.ts', 'frontend/src/lib/invitationAsk.ts'
 	].map((path) => Bun.file(new URL(`../../../../${path}`, import.meta.url)).text()));
 	const said = files.join('\n');
 	for (const [part] of HOST_KNOWN) expect(said.includes(part), part).toBe(true);

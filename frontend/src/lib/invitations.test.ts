@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseInvitation } from './hostInvites';
-import { askAboutInvitation, asked, canCreateInvites, canShareServerAddress, changed, invitationProblem, KNOWN_HERE, listInvitations, makeOne, newNumber, readInvitation, sorted, titleOf } from './invitations';
+import { asked, canCreateInvites, canShareServerAddress, changed, invitationProblem, KNOWN_HERE, listInvitations, makeOne, newNumber, readInvitation, sorted, titleOf } from './invitations';
+import { askAboutInvitation } from './invitationStanding';
 import { freshOne, ownPlaceWay, rememberWay, serverWay, wayOf } from './invitationWay';
 import { letter } from './hosting/letter';
 import type { HostStatus } from './hosting/status';
@@ -92,7 +93,7 @@ describe('the list of invitations', () => {
 	});
 
 	test('every answer it knows is one the server gives, and none of them stands on the page as it is', async () => {
-		const files = ['../../../core/crates/wabi-server/src/api/invites.rs', './hostInvites.ts'];
+		const files = ['../../../core/crates/wabi-server/src/api/invites.rs', '../../../src-tauri/src/hosting/mod.rs', './hostInvites.ts', './invitationAsk.ts'];
 		const said = (await Promise.all(files.map((path) => Bun.file(new URL(path, import.meta.url)).text()))).join('\n');
 		for (const [part, key] of KNOWN_HERE) { expect(said.includes(part), part).toBe(true); expect(invitationProblem(new Error(part))).toBe(key); }
 		expect(invitationProblem(new Error('Cannot commit invitation state: disk full'))).toBe('invitations.problem_failed');

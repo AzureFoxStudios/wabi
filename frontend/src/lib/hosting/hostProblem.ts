@@ -16,6 +16,7 @@ export const HOST_KNOWN: KnownAnswers = [
 	['Network address discovery was interrupted', 'host_page.problem_no_network'],
 	['No way out of this house right now', 'host_page.problem_no_way_out'],
 	['Owner setup is allowed only for an unclaimed local community', 'host_page.problem_owned'],
+	['No answer to a question about invitations', 'invitations.problem_signal'],
 	['Owner access required to manage invitations', 'host_page.owner_text'],
 	['This address cannot identify your computer to a guest', 'host_page.problem_own_address']
 ];

@@ -2,27 +2,11 @@
  * The owner's list of invitations: what the server says about each link, and what can be done with it.
  * The server keeps no link, only how to recognise it; the owner's server can make the same one again.
  */
-import { ensureFreshAccessToken } from './api/authRefresh';
-import { getAuthToken } from './authSession';
-import { makeInvitation, type FarDoor } from './hostInvites';
-import { PlainProblem, plainProblem, type Problem } from './hosting/plainProblem';
+import { plainProblem, type Problem } from './hosting/plainProblem';
+import { askServer as call, type People, type Request, type Time } from './invitationAsk';
+import { seconds, type InvitationState } from './invitationStanding';
 
-/** The server lets only the owner make, see or end invitations. */
-export function canCreateInvites(role: string | null | undefined): boolean {
-	return (role ?? '').toLowerCase() === 'owner';
-}
-
-/** False when the address only works on this computer, or is plain http on the internet: a link to it would not work. */
-export function canShareServerAddress(server: string): boolean {
-	try {
-		makeInvitation(server, '0'.repeat(64));
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-export type InvitationState = 'waiting' | 'used' | 'ran_out' | 'taken_back';
+export * from './invitationAsk';
 
 export interface Invitation {
 	id: string;
@@ -52,8 +36,6 @@ export interface Invitation {
 }
 
 export interface InvitationList { invitations: Invitation[]; joiningClosed: boolean; notesUnreadable: boolean; /** By how much the server's clock is ahead, in milliseconds. */ ahead: number }
-
-const seconds = (value: unknown): number | null => (typeof value === 'number' && value > 0 ? value * 1000 : null);
 
 /** The desktop app can be newer than the server it talks to, and an older server only sends what this is made of. */
 function stateOf(raw: Record<string, unknown>, now: number): InvitationState {
@@ -100,32 +82,6 @@ export function titleOf(one: Pick<Invitation, 'whom' | 'madeAt'>, t: Words, day:
 	return one.whom || (one.madeAt ? t('invitations.link_of', { values: { day: day(one.madeAt) } }) : t('invitations.older_link'));
 }
 
-/** How long, as the form offers it. `forever` has no end. */
-export const TIMES = ['1', '24', '168', '720', 'forever'] as const;
-/** For how many people. `all`: whoever has the link. */
-export const PEOPLE = ['1', '5', '25', '100', 'all'] as const;
-/** Hours, and a number: what stands in the lists, or one somebody typed. */
-export type Time = 'forever' | `${number}`;
-export type People = 'all' | `${number}`;
-/** What the server takes: `MAX_USES` and a year. */
-export const MOST_PEOPLE = 500, MOST_DAYS = 365;
-
-/** `once`: the page's own number for this wish, so that the same wish sent twice makes one link. */
-export interface Wish { whom: string; people: People; time: Time; roleId?: string; once?: string }
-/** Browsers offer `randomUUID` only over https. */
-export const newNumber = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-
-/** The words of `POST /api/invites`. */
-export function asked({ whom, people, time, roleId, once }: Wish): Record<string, unknown> {
-	return {
-		...(time === 'forever' ? { forever: true } : { expiresInHours: Number(time) }),
-		...(people === 'all' ? { noLimit: true } : { uses: Number(people) }),
-		...(whom.trim() ? { for: whom.trim() } : {}),
-		...(roleId ? { roleId } : {}),
-		...(once ? { once } : {})
-	};
-}
-
 /** What is different from now on. Empty fields leave it as it is; `people` counts from now. */
 export interface Change { whom?: string; time?: Time | ''; people?: People | ''; noRole?: boolean }
 
@@ -139,26 +95,7 @@ export function changed({ whom, time, people, noRole }: Change): Record<string, 
 	};
 }
 
-type Request = (url: string, options: RequestInit) => Promise<Response>;
-
-async function call(server: string, method: string, path = '', body?: unknown, request: Request = fetch): Promise<Record<string, unknown>> {
-	// The list stays open for long, and the sign-in lasts 15 minutes.
-	await ensureFreshAccessToken(server).catch(() => false);
-	const response = await request(`${server.replace(/\/+$/, '')}/api/invites${path}`, {
-		method,
-		headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}`, 'Content-Type': 'application/json' },
-		credentials: 'omit',
-		signal: AbortSignal.timeout(20_000),
-		...(body === undefined ? {} : { body: JSON.stringify(body) })
-	}).catch(() => { throw new PlainProblem('invitations.problem_signal'); });
-	const data = await response.json().catch(() => null) as Record<string, unknown> | null;
-	if (!response.ok || !data) throw Object.assign(new Error(String(data?.error ?? `Invitations: ${response.status}`)), { status: response.status });
-	return data;
-}
 const at = (id: string) => `/${encodeURIComponent(id)}`;
-
-export interface Made { id: string; token: string; expiresAt: number; uses: number; forever?: boolean; noLimit?: boolean; door?: FarDoor }
-
 export async function listInvitations(server: string, request?: Request): Promise<InvitationList> {
 	const data = await call(server, 'GET', '', undefined, request);
 	// An older server does not say what time it is.
@@ -172,14 +109,6 @@ export async function listInvitations(server: string, request?: Request): Promis
 		joiningClosed: data.joiningClosed === true,
 		notesUnreadable
 	};
-}
-export async function makeOne(server: string, wish: Wish, request?: Request): Promise<Made> {
-	const make = (one: Wish) => call(server, 'POST', '', asked(one), request) as unknown as Promise<Made>;
-	try { return await make(wish); } catch (cause) {
-		// An older server refuses a field it does not know, before it makes anything.
-		if (!wish.once || (cause as { status?: number }).status !== 422) throw cause;
-		return make({ ...wish, once: undefined });
-	}
 }
 export const secretAgain = async (server: string, id: string, request?: Request) => String((await call(server, 'POST', `${at(id)}/link`, undefined, request)).token);
 export const changeOne = (server: string, id: string, change: Change, request?: Request) => call(server, 'PATCH', at(id), changed(change), request);
@@ -196,11 +125,14 @@ export const KNOWN_HERE = [
 	['This invitation lets nobody in any more', 'invitations.problem_ended'],
 	['This invitation was taken back', 'invitations.problem_taken_back'],
 	['This invitation still lets somebody in', 'invitations.problem_still_open'],
+	['No answer to a question about invitations', 'invitations.problem_signal'],
 	['Unknown invitation', 'invitations.problem_gone'],
 	['Invitation registry is damaged', 'invitations.problem_damaged'],
 	// The address of this server
 	['This address cannot identify your computer', 'invitations.problem_address'],
-	['Internet invitations require HTTPS', 'invitations.problem_address']
+	['Internet invitations require HTTPS', 'invitations.problem_address'],
+	// The place on this computer (src-tauri/src/hosting)
+	['No way out of this house right now', 'host_page.problem_no_way_out']
 ] as const;
 
 /** `detail` is for the log: what a server says about a failure is not written for people. */
@@ -208,23 +140,4 @@ export function invitationProblem(cause: unknown, otherwise = 'invitations.probl
 	const why: Problem = plainProblem(cause, otherwise, KNOWN_HERE);
 	if (why.detail) console.warn('[Invitations]', why.detail);
 	return why.text;
-}
-
-// ---------- the friend's side ----------
-
-/** What the server says to somebody who holds the link. */
-export interface Standing { state: InvitationState | 'closed' | 'unknown'; ranOutAt?: number }
-
-/** Null: nobody said so, or the server is an older one. Then the page goes on, and joining says what is wrong. */
-export async function askAboutInvitation(server: string, token: string, request: Request = fetch): Promise<Standing | null> {
-	try {
-		const response = await request(`${server}/api/invites/look`, {
-			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
-			credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20_000)
-		});
-		if (!response.ok) return null;
-		const said = await response.json() as { state?: unknown; ranOutAt?: unknown };
-		const state = (['waiting', 'used', 'ran_out', 'taken_back', 'closed', 'unknown'] as const).find((one) => one === said.state);
-		return state ? { state, ranOutAt: seconds(said.ranOutAt) ?? undefined } : null;
-	} catch { return null; }
 }
