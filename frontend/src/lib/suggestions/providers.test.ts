@@ -39,6 +39,14 @@ describe('shared prose adapters', () => {
 		expect(complete(request('hi :sob'), privateChatProviders)?.items[0].insert).toBe('😭 ');
 	});
 
+	test('commands of the bots here stand under those of Wabi, with whose they are, and never in a private chat', () => {
+		const botCommands = [{ name: 'help-me', description: 'asks for help', botUserId: 7, botName: 'dice', picture: null, typed: '/help-me' }];
+		const rows = complete({ ...request('/he'), atEnd: true, botCommands }, chatProviders)!.items;
+		expect(rows[0].label).toBe('/help');
+		expect(rows.at(-1)).toMatchObject({ label: '/help-me', detail: 'asks for help', hint: 'dice', insert: '/help-me ', bot: { name: 'dice', picture: '' } });
+		expect(rows.at(-1)!.runs).toBeUndefined();
+	});
+
 	test('providers preserve the UTF-16 replacement interval and caller metadata', () => {
 		const result = complete(request('🐾 hi :sob'), proseProviders);
 		expect(result?.start).toBe('🐾 hi '.length);

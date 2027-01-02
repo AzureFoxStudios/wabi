@@ -1,142 +1,118 @@
 <script lang="ts">
-	/** Make an ordinary bot: name, picture, channels and rights, then the key and a ready program. */
+	/**
+	 * The + of the table for what is no AI: a bot with a name, a picture and its channels, or an address
+	 * that posts in one channel. The password is typed once. What is shown only once, the key or the
+	 * address, appears under the new row (AiSettings.svelte).
+	 */
+	import { untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import { saveBotRooms, type BotRoomDeps } from '$lib/botRoomAccess';
-	import { botRoomList, chooseAll, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
-	import { botHere, makeBot, setBotPicture } from '$lib/ordinaryBots';
-	import { exampleFile, exampleRun, filledExample, type BotLanguage } from '$lib/botExamples';
-	import { channels } from '$lib/socket';
-	import { activeServerUrl } from '$lib/serverUrl';
+	import { whyNot } from '$lib/aiConnections';
+	import { freeNameLike, type Ai } from '$lib/aiList';
+	import { notGiven, type BotRoomDeps } from '$lib/botRoomAccess';
+	import { botRoomLabel, botRoomList, chooseAll, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
+	import { holdsChat } from '$lib/channelTypes';
+	import { listedMembers } from '$lib/guestMemberVisibility';
+	import { makeAddress, makeBot, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
+	import { channels, serverMembers } from '$lib/socket';
 	import BotRoomList from '../BotRoomList.svelte';
+	import Select from '../ui/Select.svelte';
+	import PickPicture from './PickPicture.svelte';
 
-	let { deps, work, onmade, oncancel }: {
+	let { kind, ais, deps, work, onmade, oncancel }: {
+		kind: 'bot' | 'address';
+		ais: Ai[];
 		deps: BotRoomDeps;
-		work: () => { origin: string; isCurrent: () => boolean };
-		onmade: (botUserId: number) => void;
+		/** The server and account this form belongs to. */
+		work: () => Place;
+		onmade: (made: JustMade) => void;
 		oncancel: () => void;
 	} = $props();
 
 	const uid = $props.id();
-	let name = $state('dice');
-	let picture = $state<File | null>(null);
+	let name = $state(untrack(() => freeNameLike(kind === 'bot' ? 'dice' : 'news', ais, listedMembers($serverMembers).map((member) => member.username))));
+	let picture = $state.raw<File | null>(null), shown = $state('');
+	/** null: every room. The owner's own choice once they touch the list. */
 	let picked = $state.raw<BotRoomChoices | null>(null);
+	let room = $state('');
+	/** Spent on one step-up and never kept. */
 	let password = $state('');
 	let busy = $state(false), error = $state('');
-	let ready = $state.raw<{ id: number; key: string; name: string } | null>(null);
-	let language = $state<BotLanguage>('js');
-	let here = $state(false);
-	let copied = $state('');
 
 	const offered = $derived(botRoomList($channels, null));
 	const choices = $derived(picked ?? chooseAll(offered, 'answer'));
-	const program = $derived(ready ? filledExample(language, $activeServerUrl, ready.key) : '');
+	const wanted = $derived(plannedChanges(offered, choices));
+	const chats = $derived(botRoomList($channels.filter(holdsChat), null));
+	const called = $derived(name.trim().replace(/^@/, ''));
+	const ready = $derived(Boolean(password && called && (kind === 'bot' || room)));
 
-	async function upload(file: File, origin: string, token: string): Promise<string | null> {
-		const body = new FormData();
-		body.append('file', file);
-		const response = await fetch(`${origin}/api/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body });
-		const answer = await response.json().catch(() => ({}));
-		return typeof answer.file_url === 'string' ? answer.file_url : typeof answer.fileUrl === 'string' ? answer.fileUrl : null;
-	}
+	$effect(() => {
+		if (!picture) return;
+		const url = URL.createObjectURL(picture);
+		shown = url;
+		return () => URL.revokeObjectURL(url);
+	});
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
-		const called = name.trim().replace(/^@/, '');
-		if (busy || !password || !called) return;
-		const spent = password, mine = work();
+		if (busy || !ready) return;
+		const mine = work(), typed = { name: called, password }, everything = picked === null;
+		const text = { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('member_ai.failed') };
 		password = ''; error = ''; busy = true;
 		try {
-			const made = await makeBot(mine, called, spent, deps);
+			// First: with a picture that cannot be used nothing is made yet.
+			const sent = picture && await uploadProfilePictureFile(picture).catch((cause) => { throw new Error($_('bots.picture_refused', { values: { reason: whyNot(cause, $_('bot_rooms.r_network')) } })); });
 			if (!mine.isCurrent()) return;
-			if (picture) {
-				await deps.refresh(mine.origin).catch(() => false);
-				const url = await upload(picture, mine.origin, deps.token(mine.origin) ?? '');
-				if (url) await setBotPicture(mine, made.botUserId, url, deps);
+			if (kind === 'address') {
+				const { id, address } = await makeAddress(mine, { ...typed, picture: sent, room }, deps, text);
+				if (mine.isCurrent()) onmade({ id, address, missed: [], humanLeftOut: false });
+			} else {
+				const { id, key, pictureMissed, rooms } = await makeBot(mine, { ...typed, picture: sent, rooms: wanted }, deps, text);
+				if (mine.isCurrent()) onmade({ id, key, pictureMissed, ...notGiven(rooms, everything) });
 			}
-			const rooms = plannedChanges(offered, choices);
-			if (rooms.length) await saveBotRooms({ ...mine, botUserId: made.botUserId, changes: rooms, password: spent }, deps);
-			ready = { id: made.botUserId, key: made.botToken, name: made.username };
-			onmade(made.botUserId);
-			void watch(made.botUserId, mine);
 		} catch (cause) {
-			if (mine.isCurrent()) error = cause instanceof Error ? cause.message : $_('bots.failed');
+			if (mine.isCurrent()) error = whyNot(cause, $_('member_ai.unsure'));
 		} finally { busy = false; }
-	}
-
-	async function watch(id: number, mine: { origin: string; isCurrent: () => boolean }) {
-		for (let n = 0; n < 60 && mine.isCurrent() && !here; n++) {
-			here = await botHere(mine, id, deps);
-			if (!here) await deps.wait(2000);
-		}
-	}
-
-	async function copy(text: string) {
-		try { await navigator.clipboard.writeText(text); copied = text; }
-		catch { error = $_('pai.err_copy'); }
-	}
-
-	function saveProgram() {
-		if (!ready) return;
-		const blob = new Blob([program], { type: 'text/plain' });
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(blob);
-		link.download = exampleFile(language);
-		link.click();
-		URL.revokeObjectURL(link.href);
 	}
 </script>
 
-{#if ready}
-	<div class="ready" aria-labelledby="{uid}-ready">
-		<h3 id="{uid}-ready">{$_('bots.ready', { values: { name: ready.name } })}</h3>
-		<p>{$_('bots.hears')}</p>
-		<label class="field"><span>{$_('bots.key')}</span><input class="w-field" readonly value={ready.key} /></label>
-		<div class="line">
-			<button type="button" class="w-btn" onclick={() => void copy(ready!.key)}>{copied === ready.key ? $_('pai.copied') : $_('pai.copy')}</button>
-		</div>
-		<div class="apps" role="group" aria-label={$_('bots.language')}>
-			<button type="button" class="w-btn" aria-pressed={language === 'js'} onclick={() => (language = 'js')}>JavaScript</button>
-			<button type="button" class="w-btn" aria-pressed={language === 'py'} onclick={() => (language = 'py')}>Python</button>
-		</div>
-		<p>{$_('bots.run', { values: { file: exampleFile(language), run: exampleRun(language), name: ready.name } })}</p>
-		<pre>{program}</pre>
-		<div class="line">
-			<button type="button" class="w-btn" onclick={() => void copy(program)}>{copied === program ? $_('pai.copied') : $_('pai.copy')}</button>
-			<button type="button" class="w-btn" onclick={saveProgram}>{$_('bots.save')}</button>
-		</div>
-		<p role="status">{here ? $_('bots.here') : $_('bots.waiting')}</p>
-		<button type="button" class="w-btn w-btn--primary" onclick={oncancel}>{$_('common.close')}</button>
-	</div>
-{:else}
-	<form onsubmit={create} aria-label={$_('bots.make')} aria-busy={busy}>
-		<label class="field"><span>{$_('ai_list.name')}</span><input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} /></label>
-		<label class="field"><span>{$_('bots.picture')}</span><input type="file" accept="image/*" disabled={busy} onchange={(event) => (picture = event.currentTarget.files?.[0] ?? null)} /></label>
+<form onsubmit={create} aria-label={$_(kind === 'bot' ? 'bots.make' : 'bots.address')} aria-busy={busy}>
+	<p>{$_(kind === 'bot' ? 'bots.make_hint' : 'bots.address_hint')}</p>
+	<PickPicture {shown} name={called} disabled={busy} onpick={(file) => (picture = file)} />
+	<label class="field"><span>{$_('ai_list.name')}</span><input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} /></label>
+	{#if kind === 'bot'}
 		<details>
-			<summary>{picked === null ? $_('ai_list.all_rooms', { values: { count: offered.length } }) : $_('ai_list.some_rooms', { values: { count: plannedChanges(offered, choices).length, all: offered.length } })} <span>{$_('ai_list.change')}</span></summary>
+			<summary>{picked === null ? $_('ai_list.all_rooms', { values: { count: offered.length } }) : $_('ai_list.some_rooms', { values: { count: wanted.length, all: offered.length } })} <span>{$_('ai_list.change')}</span></summary>
 			<BotRoomList rooms={offered} {choices} onchoose={(next) => (picked = next)} label={$_('ai_list.rooms')} isNew disabled={busy} />
 		</details>
-		<label class="field"><span>{$_('pai.password')}</span><input class="w-field" type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
-		{#if error}<p class="problem" role="alert">{error}</p>{/if}
-		<div class="ends">
-			<button type="submit" class="w-btn w-btn--primary" disabled={busy || !password || !name.trim()}>{busy ? $_('bots.making') : $_('bots.make')}</button>
-			<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={oncancel}>{$_('common.cancel')}</button>
+	{:else}
+		<div class="field"><span id="{uid}-room">{$_('bots.one_channel')}</span>
+			<Select ariaLabel={$_('bots.one_channel')} placeholder={$_('bots.pick_channel')} options={chats.map((entry) => ({ value: entry.id, label: botRoomLabel(entry, chats, (key) => $_(key)) }))} bind:value={room} disabled={busy} />
 		</div>
-	</form>
-{/if}
+	{/if}
+	<label class="field"><span>{$_('pai.password')}</span><input class="w-field" type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
+	{#if error}<p class="problem" role="alert">{error}</p>{/if}
+	<div class="ends">
+		<button type="submit" class="w-btn w-btn--primary" disabled={busy || !ready}>{$_(busy ? 'bots.making' : kind === 'bot' ? 'bots.make_it' : 'bots.make_address')}</button>
+		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={oncancel}>{$_('common.cancel')}</button>
+	</div>
+</form>
 
 <style>
-	form, .ready { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 20px 20px; border-radius: var(--radius-md); background: var(--w-lift); }
-	h3 { margin: 0; color: var(--w-text); font: var(--w-t-label); }
-	p { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
-	.field { display: grid; gap: 6px; max-width: 22rem; font: var(--w-t-label); }
-	.apps, .ends, .line { display: flex; flex-wrap: wrap; gap: 8px; }
-	button[aria-pressed='true'] { border-color: var(--w-sig); background: var(--w-raise); }
+	form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 20px 20px; border-radius: var(--radius-md); background: var(--w-lift); }
+	p { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; text-wrap: pretty; }
+	.field { display: grid; gap: 6px; justify-items: start; max-width: 22rem; font: var(--w-t-label); }
+	.field input { width: 100%; }
+	.ends { display: flex; flex-wrap: wrap; gap: 8px; }
 	summary { width: fit-content; padding: 4px 0; font: var(--w-t-label); cursor: pointer; }
 	summary span { color: var(--w-accent); font-weight: 400; text-decoration: underline; }
-	pre { margin: 0; padding: 12px 14px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); color: var(--w-text); font: var(--w-t-small); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	details[open] > summary { margin-bottom: 10px; }
 	.problem { color: var(--w-danger); }
 	@media (max-width: 640px) {
-		form, .ready { padding: 14px 12px 16px; }
-		.ends > button, .apps > button { min-height: 44px; }
+		form { padding: 14px 12px 16px; }
+		.ends > button { min-height: 44px; }
+		.ends > button:first-child { flex: 1; }
+		summary { padding: 12px 0; }
 	}
 </style>

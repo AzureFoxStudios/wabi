@@ -149,6 +149,16 @@ export async function loadBotRooms(scope: Scope, deps: BotRoomDeps): Promise<Bot
 	return access ? { kind: 'loaded', access } : { kind: 'failed', reason: 'refused' };
 }
 
+/**
+ * What of the channels chosen for a new one is not there. Null: none of them reached the server. With
+ * every channel chosen, human spaces are left out as expected and are no problem to report.
+ */
+export function notGiven(save: BotRoomSave | null, everything: boolean): { missed: BotRoomFailure[] | null; humanLeftOut: boolean } {
+	if (save && save.kind !== 'done') return { missed: null, humanLeftOut: false };
+	const failed = save?.failed ?? [], human = failed.filter((room) => everything && room.reason === 'humanSpace');
+	return { missed: failed.filter((room) => !human.includes(room)), humanLeftOut: human.length > 0 };
+}
+
 export async function saveBotRooms(
 	input: Scope & { changes: RoomChange[]; password: string },
 	deps: BotRoomDeps

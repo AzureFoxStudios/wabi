@@ -1,59 +1,87 @@
-/** Making an ordinary bot or an address that posts, from Server Center. */
-import type { BotRoomDeps } from './botRoomAccess';
+/**
+ * Ordinary bots and addresses that post (Server Center › AI and bots): what the owner makes, and
+ * gets to see once. A bot is a program with a key. An address is a bot without one, which may post
+ * in one channel; whoever has it can use it. Name, channels and ending are the same as for an AI
+ * (aiList.ts, botRoomAccess.ts).
+ */
+import { prove, type AiSetupText } from './aiConnections';
+import { saveBotRooms, type BotRoomDeps, type BotRoomFailure, type BotRoomSave, type RoomChange } from './botRoomAccess';
 
-type Place = { origin: string; isCurrent: () => boolean };
+export type Place = { origin: string; isCurrent: () => boolean };
+/** Both as they are copied. */
+export type NewAddress = { address: string; github: string };
+/** What the owner sees only right after making it, and what of it did not reach the server. */
+export type JustMade = {
+	id: number;
+	/** Channels that were chosen and not saved. Null: none reached the server. */
+	missed: BotRoomFailure[] | null;
+	humanLeftOut: boolean;
+	pictureMissed?: boolean;
+	key?: string;
+	address?: NewAddress;
+};
 
-async function prove(place: Place, password: string, deps: BotRoomDeps): Promise<{ token: string; proof: string }> {
-	await deps.refresh(place.origin).catch(() => false);
-	const token = deps.token(place.origin);
-	if (!token) throw new Error('sign-in');
-	const proof = await deps.stepup(place.origin, token, password);
-	return { token, proof };
+type Proven = { token: string; proof?: string };
+
+async function ask(origin: string, path: string, body: object, { token, proof }: Proven, deps: BotRoomDeps, text: AiSetupText): Promise<Record<string, unknown>> {
+	const response = await deps.fetch(`${origin}/api/bot/${path}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(proof ? { 'X-Stepup-Token': proof } : {}) },
+		body: JSON.stringify(body)
+	});
+	const answer = await response.json().catch(() => null);
+	if (!response.ok) throw new Error(response.status === 401 ? text.signIn : typeof answer?.error === 'string' ? answer.error : text.setup);
+	return answer ?? {};
 }
 
-async function post(place: Place, path: string, body: object, password: string | null, deps: BotRoomDeps): Promise<Record<string, unknown>> {
-	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-	if (password !== null) {
-		const { token, proof } = await prove(place, password, deps);
-		headers.Authorization = `Bearer ${token}`;
-		headers['X-Stepup-Token'] = proof;
-	} else {
-		await deps.refresh(place.origin).catch(() => false);
-		headers.Authorization = `Bearer ${deps.token(place.origin) ?? ''}`;
-	}
-	const response = await deps.fetch(`${place.origin}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
-	const answer = await response.json().catch(() => ({}));
-	if (!place.isCurrent()) throw new Error('stopped');
-	if (!response.ok) throw new Error(typeof answer.error === 'string' ? answer.error : 'failed');
-	return answer;
+/** For what needs no password. */
+async function signedIn(origin: string, deps: BotRoomDeps, text: AiSetupText): Promise<Proven> {
+	await deps.refresh(origin).catch(() => false);
+	const token = deps.token(origin);
+	if (!token) throw new Error(text.signIn);
+	return { token };
 }
 
-export async function makeBot(place: Place, name: string, password: string, deps: BotRoomDeps) {
-	return post(place, '/api/bot/create', { username: name }, password, deps) as Promise<{ botUserId: number; botToken: string; username: string }>;
+const whole = (origin: string, made: Record<string, unknown>): NewAddress => ({ address: origin + made.address, github: origin + made.github });
+
+type Wanted = { name: string; picture: string | null; password: string };
+
+/**
+ * The one typed password covers the bot and its channels. Once the bot is there its key is on its
+ * way to the owner, and only this once: what goes wrong after that is told beside the key.
+ */
+export async function makeBot(place: Place, wanted: Wanted & { rooms: RoomChange[] }, deps: BotRoomDeps, text: AiSetupText): Promise<{ id: number; key: string; pictureMissed: boolean; rooms: BotRoomSave | null }> {
+	const proven = await prove({ origin: place.origin, password: wanted.password }, deps, text);
+	const made = await ask(place.origin, 'create', { username: wanted.name }, proven, deps, text);
+	const id = Number(made.botUserId);
+	const pictureMissed = wanted.picture !== null && !(await setPicture(place, id, wanted.picture, deps, text).then(() => true, () => false));
+	const rooms = wanted.rooms.length && place.isCurrent()
+		? await saveBotRooms({ ...place, botUserId: id, changes: wanted.rooms, password: '' }, { ...deps, stepup: async () => proven.proof })
+		: null;
+	return { id, key: String(made.botToken), pictureMissed, rooms };
 }
 
-export async function setBotPicture(place: Place, botUserId: number, picture: string, deps: BotRoomDeps) {
-	return post(place, '/api/bot/picture', { botUserId, picture }, null, deps);
+export async function makeAddress(place: Place, wanted: Wanted & { room: string }, deps: BotRoomDeps, text: AiSetupText): Promise<{ id: number; address: NewAddress }> {
+	const proven = await prove({ origin: place.origin, password: wanted.password }, deps, text);
+	const made = await ask(place.origin, 'addresses', { username: wanted.name, channelId: wanted.room, ...(wanted.picture ? { picture: wanted.picture } : {}) }, proven, deps, text);
+	return { id: Number(made.botUserId), address: whole(place.origin, made) };
 }
 
-export async function makeAddress(place: Place, name: string, channelId: string, picture: string | null, password: string, deps: BotRoomDeps) {
-	return post(place, '/api/bot/addresses', { username: name, channelId, ...(picture ? { picture } : {}) }, password, deps) as Promise<{ botUserId: number; address: string; github: string }>;
+/** The old key is dead at once. */
+export async function newKey(place: Place, id: number, password: string, deps: BotRoomDeps, text: AiSetupText): Promise<string> {
+	return String((await ask(place.origin, 'rotate', { botUserId: id }, await prove({ origin: place.origin, password }, deps, text), deps, text)).botToken);
 }
 
-export async function tryAddress(place: Place, botUserId: number, deps: BotRoomDeps) {
-	return post(place, '/api/bot/addresses/try', { botUserId }, null, deps);
+/** The old address is dead at once. */
+export async function newAddress(place: Place, id: number, password: string, deps: BotRoomDeps, text: AiSetupText): Promise<NewAddress> {
+	return whole(place.origin, await ask(place.origin, 'addresses/renew', { botUserId: id }, await prove({ origin: place.origin, password }, deps, text), deps, text));
 }
 
-export async function renewAddress(place: Place, botUserId: number, password: string, deps: BotRoomDeps) {
-	return post(place, '/api/bot/addresses/renew', { botUserId }, password, deps) as Promise<{ address: string; github: string }>;
+/** One message from the server itself, the way a post would come. */
+export async function tryAddress(place: Place, id: number, deps: BotRoomDeps, text: AiSetupText): Promise<void> {
+	await ask(place.origin, 'addresses/try', { botUserId: id }, await signedIn(place.origin, deps, text), deps, text);
 }
 
-export async function botHere(place: Place, botUserId: number, deps: BotRoomDeps): Promise<boolean> {
-	await deps.refresh(place.origin).catch(() => false);
-	const token = deps.token(place.origin);
-	if (!token) return false;
-	const response = await deps.fetch(`${place.origin}/api/bot/ais`, { headers: { Authorization: `Bearer ${token}` } });
-	const body = await response.json().catch(() => null);
-	const row = Array.isArray(body?.ais) ? body.ais.find((ai: { botUserId?: number }) => ai.botUserId === botUserId) : null;
-	return typeof row?.lastUsedAt === 'number';
+export async function setPicture(place: Place, id: number, picture: string, deps: BotRoomDeps, text: AiSetupText): Promise<void> {
+	await ask(place.origin, 'picture', { botUserId: id, picture }, await signedIn(place.origin, deps, text), deps, text);
 }

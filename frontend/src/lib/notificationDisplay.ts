@@ -33,8 +33,11 @@ function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** An @ inside an address calls nobody: "https://example.org/@here". The server reads it the same way (`without_links` in bot_policy.rs). */
+const withoutLinks = (text: string): string => text.replace(/https?:\/\/\S*|(^|\s)www\.\S*/gi, ' ');
+
 function shouldSquelchNotification(message: Message | SimpleNotification): boolean {
-	const text = String(('text' in message ? message.text : message.body) || '');
+	const text = withoutLinks(String(('text' in message ? message.text : message.body) || ''));
 	if (!text) return false;
 
 	const { suppressEveryoneHere, suppressRoleMentions } = getNotificationSquelchSettings();
@@ -55,7 +58,7 @@ function browserNotificationPermissionGranted(): boolean {
 }
 
 export function messageMentionsUser(message: Message, username?: string | null): boolean {
-	const text = String(message?.text || '');
+	const text = withoutLinks(String(message?.text || ''));
 	if (!text) return false;
 
 	if (/\B@(everyone|here|all)\b/i.test(text)) {

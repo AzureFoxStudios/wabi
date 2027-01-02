@@ -1,39 +1,39 @@
-/** Bot commands of one channel, fetched when somebody types `/`. */
-import { writable } from 'svelte/store';
+/** The commands of the bots in one channel, for the list that opens with "/". The server says which there are. */
 import { getAuthToken } from '$lib/authSession';
-import { activeServerUrl } from '$lib/serverUrl';
-import { get } from 'svelte/store';
 
-export type BotCommandRow = { name: string; description: string; botUserId: number; botName: string; picture: string | null; typed: string };
-
-const cache = new Map<string, BotCommandRow[]>();
-export const botCommands = writable<BotCommandRow[]>([]);
-
-export async function loadBotCommands(channelId: string): Promise<void> {
-	const origin = get(activeServerUrl);
-	const key = origin + '|' + channelId;
-	if (cache.has(key)) {
-		botCommands.set(cache.get(key)!);
-		return;
-	}
-	const token = getAuthToken(origin);
-	if (!token || !channelId) {
-		botCommands.set([]);
-		return;
-	}
-	try {
-		const response = await fetch(`${origin}/api/bot/channel-commands?channelId=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` } });
-		const body = await response.json().catch(() => null);
-		const rows = Array.isArray(body?.commands) ? body.commands.filter((row: BotCommandRow) => row?.name && row?.typed) : [];
-		cache.set(key, rows);
-		botCommands.set(rows);
-	} catch {
-		botCommands.set([]);
-	}
+export interface BotCommand {
+	name: string; description: string;
+	botUserId: number; botName: string; picture: string | null;
+	/** What is sent: "/roll", or "/roll@dice" where two bots have the same one. */
+	typed: string;
 }
 
-export function matchingBotCommands(input: string, rows: readonly BotCommandRow[]): BotCommandRow[] {
-	if (!input.startsWith('/')) return [];
-	const typed = input.slice(1).toLowerCase();
-	return rows.filter((row) => !typed || row.name.startsWith(typed) || row.typed.slice(1).toLowerCase().startsWith(typed));
+/** Null when nobody knows: then what was known before stays. */
+export async function loadBotCommands(server: string, channelId: string, get: typeof fetch = fetch): Promise<BotCommand[] | null> {
+	const token = getAuthToken(server);
+	if (!token) return null;
+	try {
+		const response = await get(`${server}/api/bot/channel-commands?channelId=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+		return response.ok ? readBotCommands(await response.json()) : null;
+	} catch { return null; }
+}
+
+export function readBotCommands(body: unknown): BotCommand[] {
+	const rows = (body as { commands?: unknown } | null)?.commands;
+	return (Array.isArray(rows) ? rows : []).flatMap((row) =>
+		typeof row?.name === 'string' && typeof row.typed === 'string' && typeof row.botName === 'string' && typeof row.botUserId === 'number'
+			? [{ name: row.name, typed: row.typed, botName: row.botName, botUserId: row.botUserId, description: String(row.description ?? ''), picture: typeof row.picture === 'string' && row.picture ? row.picture : null }]
+			: []);
+}
+
+/** "/ro" finds "/roll", and "/roll@di" the one of dice. */
+export function matchingBotCommands(before: string, commands: readonly BotCommand[]): BotCommand[] {
+	const typed = before.toLowerCase();
+	return commands.filter(({ name, botName }) => `/${name}@${botName.replace(/\s+/g, '').toLowerCase()}`.startsWith(typed));
+}
+
+/** Whether a line calls one of these bots. It is a message then, however much it looks like a slip for one of Wabi's own commands. */
+export function isForABot(line: string, commands: readonly BotCommand[]): boolean {
+	const name = /^\/([a-z0-9_-]+)(?=[\s@]|$)/i.exec(line.trim())?.[1].toLowerCase();
+	return name !== undefined && commands.some((command) => command.name === name);
 }

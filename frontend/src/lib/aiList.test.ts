@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ago, aiState, disconnectAi, freeName, loadAis, readAis, renameAi, type Ai } from './aiList';
+import { ago, aiState, disconnectAi, freeName, freeNameLike, loadAis, readAis, renameAi, type Ai } from './aiList';
 import en from './i18n/locales/en.json';
 
 // The owner's one table of AIs. It must never leave an AI out silently, and never say that one is
@@ -21,6 +21,11 @@ describe('reading the table', () => {
 
 	test('a member’s computer is told apart from their AIs', () => {
 		expect([one({ kind: 'member', computer: true }), one({ kind: 'member' }), one()].map((ai) => ai.computer)).toEqual([true, false, false]);
+	});
+
+	test('an address says where it posts, and that its channel is gone', () => {
+		expect(one({ kind: 'address', posts: { id: '12', name: 'news' } }).posts).toEqual({ id: '12', name: 'news' });
+		expect([one({ kind: 'address', posts: null }).posts, one().posts]).toEqual([null, null]);
 	});
 
 	test('one row that is not understood is a failure, never a shorter table', () => {
@@ -46,6 +51,7 @@ describe('how an AI stands', () => {
 		expect(aiState(one({ people: [] }))).toBe('waiting');
 		expect(aiState(one({ kind: 'project', people: [] }))).toBe('waiting');
 		expect(aiState(one({ kind: 'key', connections: [], people: [], lastUsedAt: null }))).toBe('on');
+		expect(aiState(one({ kind: 'address', connections: [], people: [] }))).toBe('on');
 	});
 
 	test('a member’s own AI: gone keeper before a pause, a pause before waiting', () => {
@@ -76,6 +82,7 @@ test('a new AI is offered a name nobody has: not the first name of a renamed one
 	expect(freeName('claude', [one({ name: 'Scout', firstName: 'claude' })])).toBe('claude-2');
 	expect(freeName('claude', [one()], ['Claude-2'])).toBe('claude-3');
 	expect(freeName('other', [])).toBe('ai');
+	expect(freeNameLike('dice', [one({ name: 'Dice' })], ['dice-2'])).toBe('dice-3');
 });
 
 test('a refusal comes with the server’s reason, and an unclear answer is not called a failure', async () => {

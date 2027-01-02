@@ -25,6 +25,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
+	import { getServerUrl } from '$lib/serverUrl';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
 	import { wholePlaces } from '$lib/hiddenWords';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
@@ -39,7 +40,7 @@ import type { MediaAlbum } from '$lib/api';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import TextSuggestions from '../TextSuggestions.svelte';
 	import { chatProviders, privateChatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
-	import { loadBotCommands } from '$lib/botCommands';
+	import { isForABot, loadBotCommands, type BotCommand } from '$lib/botCommands';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
@@ -236,7 +237,6 @@ import type { MediaAlbum } from '$lib/api';
 	let composerCharCount = $derived(messageInput.length);
 	let composerCharCounterVisible = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.7);
 	let effectiveChannel = $derived(channelId || $currentChannel);
-	$effect(() => { if (messageInput.startsWith('/') && effectiveChannel) void loadBotCommands(effectiveChannel); });
 	// A spoiler channel forces every outgoing message to be a spoiler, and
 	// the per-message spoiler checkbox is locked on so users can't opt out.
 	let channelForceSpoiler = $derived($channels.find((ch) => ch.id === effectiveChannel)?.forceSpoiler || false);
@@ -248,6 +248,13 @@ import type { MediaAlbum } from '$lib/api';
 	const roomChannel = $derived($channels.find((ch) => ch.id === effectiveChannel) ?? null);
 	const roomType = $derived(composerChannelType(channelType, roomChannel?.type, isDMChannel));
 	const inConversation = $derived(isPrivateConversationType(roomType));
+	/** What the bots here can be told. Asked for anew with every "/" that begins a line; a private chat has none. */
+	let botCommands = $state.raw<BotCommand[]>([]);
+	const beginsCommand = $derived(messageInput.startsWith('/') && !inConversation);
+	$effect(() => {
+		if (!beginsCommand || !draftChannel) return;
+		void loadBotCommands(getServerUrl(), draftChannel).then((found) => { if (found && operationCurrent()) botCommands = found; });
+	});
 	/** An Announcement channel for somebody who is not staff: a sentence instead of the field. */
 	const postingBlocked = $derived(composerPostingBlocked(roomType, $currentUser?.highestRole));
 	const noFiles = $derived(composerNoFiles($currentUser, roomType, roomChannel?.autoDeleteAfter));
@@ -585,7 +592,8 @@ import type { MediaAlbum } from '$lib/api';
 		// The person's own shortcut first, so that it can stand for a command. The field keeps what was typed.
 		const typed = editingMessage || corrected ? messageInput : expandInputWithChatAlias(messageInput);
 		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
-		const settingsCommand = readSettingsCommand(typed);
+		const forABot = isForABot(typed, botCommands);
+		const settingsCommand = forABot ? null : readSettingsCommand(typed);
 		if (settingsCommand) {
 			suggestions?.close();
 			if (explainSettingsCommand(settingsCommand)) return;
@@ -596,7 +604,7 @@ import type { MediaAlbum } from '$lib/api';
 			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
 			return;
 		}
-		const roomLine = asMessage || editingMessage ? null : readRoomLine(typed, userHasModeratorTools($currentUser));
+		const roomLine = asMessage || editingMessage || forABot ? null : readRoomLine(typed, userHasModeratorTools($currentUser));
 		if (roomLine) { await runRoomLine(roomLine); return; }
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
@@ -738,7 +746,7 @@ import type { MediaAlbum } from '$lib/api';
 		} finally { transaction.finish(); recheckRoomPrivacy(); }
 	}
 	/** A line that asks Wabi for something. It is never the caption of a GIF, a photo or a recording. */
-	const forWabi = (typed: string) => Boolean(readSettingsCommand(typed) || readRoomLine(typed, userHasModeratorTools($currentUser)));
+	const forWabi = (typed: string) => !isForABot(typed, botCommands) && Boolean(readSettingsCommand(typed) || readRoomLine(typed, userHasModeratorTools($currentUser)));
 	async function handleGifSelect(event: CustomEvent<string>) {
 		if (isSending || isUploading || !operationCurrent()) return;
 		const submittedInput = messageInput;
@@ -1080,7 +1088,7 @@ import type { MediaAlbum } from '$lib/api';
 				{/if}
 			</div>
 		{/if}
-		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
+		<TextSuggestions bind:this={suggestions} field={textareaElement} {botCommands} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
 			includeGames={!editingMessage} replace={insertSuggestion} />
 		<EditReplyStatus {editingMessage} {replyingTo} roomCovered={channelForceSpoiler} covered={markAsSpoiler && !channelForceSpoiler && !waitingPreviews.length && !isUploading} onCancelEdit={cancelEdit} onCancelReply={cancelReply} onUncover={() => { markAsSpoiler = false; if (!$isMobile) textareaElement?.focus(); }} />
 		{#if waitingPreviews.length > 0}<FileUploadPreview filePreviews={waitingPreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:album={uploadAlbum} {suggestedAlbumName} onAlbumUploadToggle={handleAlbumUploadToggle} onAlbumsWanted={() => { if (!albumsAsked) void loadUploadAlbums(); }} onCancelUpload={() => { waitingFiles.forEach(removeFile); noAlbum(); }} onRemoveFile={removeFile} />{/if}

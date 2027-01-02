@@ -41,3 +41,9 @@ test('a name right after a star or a bar calls that person, and a longer name ca
 	for (const text of ['*@mira waves*', '||@mira did it||', '|@Mira|', '(@mira)', 'hi @mira.', '@mira']) expect(calls(text)).toBe(true);
 	for (const text of ['me@mira', '5@mira', '_@mira', '@mira-lee', '@mira.lee', '@mirabel']) expect(calls(text)).toBe(false);
 });
+
+test('an @ inside an address calls nobody, and one beside it does', () => {
+	const calls = (text: string) => messageMentionsUser({ text } as never, 'mira');
+	for (const text of ['https://example.org/@everyone', 'see https://example.org/(@mira)', 'www.example.org/*@mira', 'HTTP://example.org/@here now', '[x](https://example.org/|@mira)']) expect(calls(text)).toBe(false);
+	for (const text of ['https://example.org/ @mira', '@everyone https://example.org', 'www.example.org\n@mira', 'awww.@here']) expect(calls(text)).toBe(true);
+});

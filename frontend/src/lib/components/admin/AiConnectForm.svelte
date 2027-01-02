@@ -1,14 +1,15 @@
 <script lang="ts">
 	/**
-	 * The + of the table of AIs: the owner picks the app, a name and what the AI may do in which
+	 * "Connect an AI" under the + of the table: the owner picks the app, a name and what the AI may do in which
 	 * room, and types their password once. What comes back is an invite to send; the table shows it.
 	 */
 	import { untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { AI_APPS, aiAppName, createServerAiConnection, type AiApp } from '$lib/aiConnections';
 	import { freeName, type Ai } from '$lib/aiList';
-	import type { BotRoomDeps, BotRoomFailure } from '$lib/botRoomAccess';
+	import { notGiven, type BotRoomDeps } from '$lib/botRoomAccess';
 	import { botRoomList, chooseAll, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
+	import type { JustMade } from '$lib/ordinaryBots';
 	import { channels, serverMembers } from '$lib/socket';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
@@ -19,8 +20,7 @@
 		deps: BotRoomDeps;
 		/** The server and account this form belongs to. */
 		work: () => { origin: string; isCurrent: () => boolean };
-		/** `missed`: channels that were chosen and not saved. Null: none of them reached the server. */
-		onmade: (botUserId: number, missed: BotRoomFailure[] | null, humanLeftOut: boolean) => void;
+		onmade: (made: JustMade) => void;
 		oncancel: () => void;
 	} = $props();
 
@@ -58,17 +58,14 @@
 		try {
 			const made = await createServerAiConnection({ ...mine, app, name: called, password: spent, rooms: wanted }, deps, { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') });
 			if (!mine.isCurrent()) return;
-			const failed = made.rooms?.kind === 'done' ? made.rooms.failed : [];
-			// With every channel chosen, human spaces are left out as expected and are no problem to report.
-			const human = everything && failed.some((room) => room.reason === 'humanSpace');
-			onmade(made.connection.botUserId ?? 0, made.rooms && made.rooms.kind !== 'done' ? null : failed.filter((room) => !everything || room.reason !== 'humanSpace'), human);
+			onmade({ id: made.connection.botUserId ?? 0, ...notGiven(made.rooms, everything) });
 		} catch (cause) {
 			if (mine.isCurrent()) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
 		} finally { busy = false; }
 	}
 </script>
 
-<form onsubmit={create} aria-label={$_('ai_list.add')} aria-busy={busy}>
+<form onsubmit={create} aria-label={$_('bots.connect_ai')} aria-busy={busy}>
 	<div class="apps" role="group" aria-label={$_('pai.which')}>
 		{#each APPS as entry (entry)}<button type="button" class="w-btn" aria-pressed={app === entry} disabled={busy} onclick={() => pick(entry)}>{entry === 'other' ? $_('pai.other') : aiAppName(entry)}</button>{/each}
 	</div>

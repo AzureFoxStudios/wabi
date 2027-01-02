@@ -7,7 +7,8 @@ export interface SuggestionRow {
 	hint?: string;
 	character?: string;
 	emoji?: Emoji;
-	picture?: string;
+	/** Whose it is: shown with its picture, or its first letter. */
+	bot?: { name: string; picture: string };
 }
 export type SuggestionKind = 'mention' | 'emoji' | 'command' | 'search' | 'value';
 export type SuggestionAction = { move: number } | 'accept' | 'close' | null;

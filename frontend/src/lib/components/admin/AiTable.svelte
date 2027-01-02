@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: every AI on this server, one row each, with a + that connects another, a …
-	 * for its settings and a − that ends it. A row is there from the moment its invite is made, and
-	 * says so while nobody has signed in with it. The server says when something changed, whoever did
-	 * it and wherever. Only the owner sees this.
+	 * Server Center › AI and bots: every AI, every bot and every address that posts on this server, one
+	 * row each, with a + that makes another, a … for its settings and a − that ends it. The row of an AI
+	 * is there from the moment its invite is made, and says so while nobody has signed in with it. The
+	 * server says when something changed, whoever did it and wherever. Only the owner sees this.
 	 */
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
@@ -13,9 +13,10 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
-	import type { BotRoomDeps, BotRoomFailure } from '$lib/botRoomAccess';
+	import type { BotRoomDeps } from '$lib/botRoomAccess';
 	import { confirmAction } from '$lib/confirm';
 	import { askAndDecide } from '$lib/ownerAiDecision';
+	import type { JustMade } from '$lib/ordinaryBots';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
@@ -23,7 +24,6 @@
 	import AiConnectForm from './AiConnectForm.svelte';
 	import AiSettings from './AiSettings.svelte';
 	import MakeBotForm from './MakeBotForm.svelte';
-	import MakeAddressForm from './MakeAddressForm.svelte';
 
 	const uid = $props.id();
 
@@ -32,7 +32,8 @@
 	let adding = $state(false), busy = $state(false);
 	let pick = $state<'ai' | 'bot' | 'address' | null>(null);
 	let openId = $state<number | null>(null), unsaved = $state(false);
-	let fresh = $state.raw<{ id: number; missed: BotRoomFailure[] | null; humanLeftOut: boolean } | null>(null);
+	/** What is shown only once stays here until its row is closed, so a list that fails to load does not lose it. */
+	let fresh = $state.raw<JustMade | null>(null);
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
 	let epoch = 0;
@@ -100,11 +101,12 @@
 		if (busy || (!adding && !(await leave()))) return;
 		note = null; adding = !adding; pick = null;
 	}
-	async function made(id: number, missed: BotRoomFailure[] | null, humanLeftOut: boolean): Promise<void> {
+	async function made(now: JustMade): Promise<void> {
+		fresh = now;
 		await load();
-		adding = false; openId = id; fresh = { id, missed, humanLeftOut };
+		adding = false; pick = null; openId = now.id;
 		await tick();
-		document.getElementById(`${uid}-${id}`)?.focus();
+		document.getElementById(`${uid}-${now.id}`)?.focus();
 	}
 
 	/** A member's own AI: pause it, let it go on, or end it for good. */
@@ -124,7 +126,7 @@
 		if (ai.kind === 'member') return decide(ai, 'retire');
 		const mine = work(), t = (key: string) => $_(`ai_list.${key}`, { values: { ai: ai.shown } });
 		note = null;
-		const agreed = await confirmAction({ title: t('disconnect_title'), body: `${t(ai.kind === 'key' ? 'disconnect_key' : 'disconnect_body')} ${t('disconnect_back')}`, confirm: t('disconnect'), cancel: $_('common.cancel'), danger: true });
+		const agreed = await confirmAction({ title: t('disconnect_title'), body: `${t(ai.kind === 'key' || ai.kind === 'address' ? `disconnect_${ai.kind}` : 'disconnect_body')} ${t(ai.kind === 'key' || ai.kind === 'address' ? 'disconnect_back_bot' : 'disconnect_back')}`, confirm: t('disconnect'), cancel: $_('common.cancel'), danger: true });
 		if (!agreed || !mine.isCurrent()) return;
 		busy = true;
 		await ensureFreshAccessToken(mine.origin).catch(() => undefined);
@@ -138,7 +140,6 @@
 
 	function whose(ai: Ai): string {
 		if (ai.kind === 'project') return $_('ai_list.in_project', { values: { project: ai.project?.name ?? '?' } });
-		if (ai.kind === 'address') return $_('ai_list.address');
 		if (ai.kind !== 'member') return $_(`ai_list.${ai.kind}`);
 		if (ai.keeper && ai.keeper.id === me) return $_(ai.computer ? 'ai_list.your_computer' : 'ai_list.yours');
 		return ai.keeper ? $_(ai.computer ? 'ai_list.computer_of' : 'ai_list.of_member', { values: { name: ai.keeper.name ?? $_('member_ai.gone', { values: { id: ai.keeper.id } }) } }) : $_('ai_list.member');
@@ -154,6 +155,7 @@
 	const pausedBy = ({ keeper }: Ai) => (!keeper || keeper.id === me || !keeper.pausedByKeeper ? 'paused_you' : keeper.pausedByOwner ? 'paused_both' : 'paused_member');
 	const people = (ai: Ai) => [...new Set(ai.people.map((person) => person.name ?? '?'))].join(', ');
 	const apps = (ai: Ai) => [...new Set(ai.people.map((person) => person.app).filter(Boolean))].join(', ');
+	const PICKS = [['ai', 'bots.connect_ai'], ['bot', 'bots.make'], ['address', 'bots.address']] as const;
 	const DOT = { on: 'ok', waiting: 'off', paused: 'warn', stopped: 'danger' } as const;
 </script>
 
@@ -176,15 +178,11 @@
 	{:else}
 		{#if adding && !pick}
 			<div class="picks" role="group" aria-label={$_('ai_list.add')}>
-				<button type="button" class="w-btn" onclick={() => (pick = 'ai')}>{$_('bots.connect_ai')}</button>
-				<button type="button" class="w-btn" onclick={() => (pick = 'bot')}>{$_('bots.make')}</button>
-				<button type="button" class="w-btn" onclick={() => (pick = 'address')}>{$_('bots.address')}</button>
-				<button type="button" class="w-btn w-btn--quiet" onclick={() => { adding = false; pick = null; }}>{$_('common.cancel')}</button>
+				{#each PICKS as [what, label] (what)}<button type="button" onclick={() => (pick = what)}><b>{$_(label)}</b><small>{$_(`bots.about_${what}`)}</small></button>{/each}
 			</div>
 		{/if}
-		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(id, missed, human) => void made(id, missed, human)} oncancel={() => { adding = false; pick = null; }} />{/if}
-		{#if adding && pick === 'bot'}<MakeBotForm {deps} {work} onmade={() => void load()} oncancel={() => { adding = false; pick = null; }} />{/if}
-		{#if adding && pick === 'address'}<MakeAddressForm {deps} {work} onmade={() => void load()} oncancel={() => { adding = false; pick = null; }} />{/if}
+		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => (pick = null)} />
+		{:else if adding && pick}<MakeBotForm kind={pick} {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => (pick = null)} />{/if}
 		{#if !ais.length}
 			{#if !adding}<p>{$_('ai_list.none')}</p>{/if}
 		{:else}
@@ -196,13 +194,16 @@
 					<li>
 						<div class="row" class:quiet={state !== 'on'}>
 							<div class="name"><strong><i class="w-dot w-dot--{DOT[state]}" aria-hidden="true"></i><bdi>{ai.shown}</bdi></strong><small>{whose(ai)}{#if at}{' · '}{$_('ai_list.at', { values: { address: at } })}{/if}</small></div>
-							<div><span>{$_('ai_list.count', { values: { count: ai.rooms } })}</span>{#if readOnly(ai)}<small>{readOnly(ai)}</small>{/if}</div>
+							<div>
+								{#if ai.kind === 'address'}<span>{#if ai.posts}<bdi>#{ai.posts.name}</bdi>{:else}{$_('ai_list.count', { values: { count: 0 } })}{/if}</span>
+								{:else}<span>{$_('ai_list.count', { values: { count: ai.rooms } })}</span>{#if readOnly(ai)}<small>{readOnly(ai)}</small>{/if}{/if}
+							</div>
 							<div>
 								{#if state === 'waiting'}<span>{$_('ai_list.waiting')}</span>
 								{:else if state === 'paused'}<span>{$_(`ai_list.${pausedBy(ai)}`)}</span>
 								{:else if state === 'stopped'}<span>{$_('ai_list.stopped')}</span>
 								{:else if ai.people.length}<span><bdi>{people(ai)}</bdi></span>{#if apps(ai)}<small>{apps(ai)}</small>{/if}
-								{:else}<span>{$_('ai_list.own_key')}</span>{/if}
+								{:else if ai.kind !== 'address'}<span>{$_('ai_list.own_key')}</span>{/if}
 							</div>
 							<div>{#if ai.lastUsedAt !== null}<span>{$_('ai_list.used', { values: { ago: ago(ai.lastUsedAt, now, $currentLocale || undefined) } })}</span>{:else if state !== 'waiting'}<span>{$_('ai_list.unused')}</span>{/if}</div>
 							<div class="ends">
@@ -211,7 +212,7 @@
 							</div>
 						</div>
 						{#if open}
-							<AiSettings {ai} {deps} {work} fresh={fresh?.id === ai.id ? fresh : null} onchanged={() => load()} onpause={(pause) => void decide(ai, pause ? 'pause' : 'resume')} bind:unsaved />
+							<AiSettings {ai} {deps} {work} fresh={fresh?.id === ai.id ? fresh : null} onfresh={(now) => (fresh = { id: ai.id, missed: [], humanLeftOut: false, ...now })} onlook={() => void hear()} onchanged={() => load()} onpause={(pause) => void decide(ai, pause ? 'pause' : 'resume')} bind:unsaved />
 						{/if}
 					</li>
 				{/each}
@@ -222,8 +223,11 @@
 
 <style>
 	.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-	.picks { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
-	@media (max-width: 640px) { .picks > button { min-height: 44px; } }
+	.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 8px; }
+	.picks button { display: grid; align-content: start; gap: 4px; padding: 14px 16px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md); background: var(--w-lift); color: var(--w-text); text-align: start; cursor: pointer; }
+	.picks button:hover { background: var(--w-raise); }
+	.picks button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.picks b { font: var(--w-t-label); }
 	p, small { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
 	.problem { color: var(--w-danger); }
 	.news { outline: none; }

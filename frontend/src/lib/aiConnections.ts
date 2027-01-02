@@ -74,10 +74,13 @@ export type AiSetupDeps = {
 };
 export type AiSetupText = { password: string; signIn: string; setup: string };
 
+/** The sentence of a refusal. Any other kind of error comes from the line: nobody knows then whether it was done. */
+export const whyNot = (cause: unknown, unsure: string): string => (cause instanceof Error && cause.name === 'Error' ? cause.message : unsure);
+
 type AiRequest = { origin: string; app: AiApp; password: string };
 
 /** An expired sign-in is renewed first, and a refused one is never reported as a wrong password (question 11). */
-async function prove(input: Pick<AiRequest, 'origin' | 'password'>, deps: AiSetupDeps, text: AiSetupText): Promise<{ token: string; proof: string }> {
+export async function prove(input: Pick<AiRequest, 'origin' | 'password'>, deps: AiSetupDeps, text: AiSetupText): Promise<{ token: string; proof: string }> {
 	const refreshed = await deps.refresh(input.origin).catch(() => false);
 	const token = deps.token(input.origin);
 	if (!token) throw new Error(text.signIn);

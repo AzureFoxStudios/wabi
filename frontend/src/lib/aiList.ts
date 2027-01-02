@@ -1,5 +1,5 @@
 /**
- * The server's AIs as the owner sees them in one table (`/api/bot/ais`, Server Center › AI):
+ * The server's AIs and bots as the owner sees them in one table (`/api/bot/ais`, Server Center › AI and bots):
  * which there are, whose they are, who is signed in, and what the owner does with one. What it
  * may do in which room is in botRoomAccess.ts; a member's own AI is paused and ended through
  * ownerAiRequests.ts.
@@ -7,7 +7,7 @@
 import type { AiApp } from './aiConnections';
 import { revealHidden } from './nameMarks';
 
-/** `server` and `project`: connected by the owner. `member`: a member's own. `key`: a program with a key. */
+/** `server` and `project`: connected by the owner. `member`: a member's own. `key`: a bot, a program with a key. `address`: an address that posts. */
 export type AiKind = 'server' | 'project' | 'member' | 'key' | 'address';
 export type AiKeeper = { id: number; name: string | null; pausedByKeeper: boolean; pausedByOwner: boolean; inGoodStanding: boolean };
 export type Ai = {
@@ -27,6 +27,8 @@ export type Ai = {
 	/** Seconds. */
 	lastUsedAt: number | null;
 	rooms: number; readOnlyRooms: number;
+	/** The one channel of an address; null when it is gone. */
+	posts: { id: string; name: string } | null;
 };
 /** `old`: this server cannot do it yet. */
 export type AiList = { view: 'ready'; ais: Ai[] } | { view: 'old' | 'error' };
@@ -46,7 +48,7 @@ export function readAis(body: unknown): Ai[] | null {
 	const ais: Ai[] = [];
 	for (const row of given.map(fields)) {
 		if (typeof row.botUserId !== 'number' || !text(row.name) || !KINDS.includes(String(row.kind))) return null;
-		const keeper = fields(row.keeper), project = fields(row.project);
+		const keeper = fields(row.keeper), project = fields(row.project), posts = fields(row.posts);
 		ais.push({
 			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true,
 			project: text(project.id) ? { id: String(project.id), name: text(project.name) ?? String(project.id) } : null,
@@ -57,7 +59,8 @@ export function readAis(body: unknown): Ai[] | null {
 			connections: rows(row.connections).flatMap((entry) => (text(entry.id) && text(entry.url) ? [{ id: String(entry.id), app: (text(entry.app) ?? 'other') as AiApp, url: String(entry.url) }] : [])),
 			people: rows(row.people).map((entry) => ({ name: text(entry.name), app: text(entry.app) ?? '', since: count(entry.since) })),
 			lastUsedAt: typeof row.lastUsedAt === 'number' ? row.lastUsedAt : null,
-			rooms: count(row.rooms), readOnlyRooms: count(row.readOnlyRooms)
+			rooms: count(row.rooms), readOnlyRooms: count(row.readOnlyRooms),
+			posts: text(posts.id) ? { id: String(posts.id), name: text(posts.name) ?? String(posts.id) } : null
 		});
 	}
 	return ais.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
@@ -72,8 +75,9 @@ export function aiState(ai: Ai): AiState {
 }
 
 /** The first of "claude", "claude-2" … that nobody here has, to offer as the name of a new one. */
-export function freeName(app: AiApp, ais: readonly Ai[], people: readonly string[] = []): string {
-	const wanted = app === 'other' ? 'ai' : app;
+export const freeName = (app: AiApp, ais: readonly Ai[], people: readonly string[] = []): string => freeNameLike(app === 'other' ? 'ai' : app, ais, people);
+
+export function freeNameLike(wanted: string, ais: readonly Ai[], people: readonly string[] = []): string {
 	const taken = new Set([...people, ...ais.flatMap((ai) => [ai.name, ai.firstName ?? ''])].map((name) => name.toLowerCase()));
 	for (let next = 1; ; next++) {
 		const name = next === 1 ? wanted : `${wanted}-${next}`;

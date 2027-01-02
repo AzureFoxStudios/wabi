@@ -109,7 +109,7 @@
 			onpointermove={event => { if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) selected = item.key; }}
 			onclick={() => onpick(index)}>
 			{#if item.character}<span class="glyph" aria-hidden="true">{item.character}</span>
-			{:else if item.picture}<img class="glyph" src={item.picture} alt="" />
+			{:else if item.bot}<span class="glyph face" aria-hidden="true">{#if item.bot.picture}<img src={item.bot.picture} alt="" />{:else}{item.bot.name.charAt(0).toUpperCase()}{/if}</span>
 			{:else if item.emoji}<span class="glyph"><EmojiPicture emoji={item.emoji} /></span>{/if}
 			<span class="copy">
 				<span class="mention-label">{item.label}</span>
@@ -160,6 +160,8 @@
 	button:hover, button.selected { background: var(--w-raise); }
 	:global(:root[data-char='contrast']) button:is(:hover, .selected) { box-shadow: inset 0 0 0 1px var(--w-line-strong); }
 	.glyph { --picture-size: 24px; flex: none; width: 24px; height: 24px; object-fit: contain; font-size: 20px; line-height: 24px; text-align: center; }
+	.face { overflow: hidden; border-radius: 50%; background: var(--w-raise); font: var(--w-t-caption); line-height: 24px; }
+	.face img { display: block; width: 100%; height: 100%; object-fit: cover; }
 	.copy { flex: 1; min-width: 0; }
 	.mention-label, .mention-detail, .mention-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.mention-label { font: var(--w-t-label); }

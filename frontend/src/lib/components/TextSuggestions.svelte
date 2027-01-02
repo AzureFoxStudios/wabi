@@ -9,7 +9,7 @@
 	import { referenceText } from '$lib/referenceText';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { channels } from '$lib/channelStore';
-	import { botCommands } from '$lib/botCommands';
+	import type { BotCommand } from '$lib/botCommands';
 	import { emojis } from '$lib/emoji-store';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { computeMentionSuggestions, mentionDirectory, referenceSectionsNeeded } from './chat/mentionSuggestions';
@@ -24,12 +24,13 @@
 		value?: string;
 		providers?: readonly SuggestionProvider[];
 		includeGames?: boolean;
+		botCommands?: readonly BotCommand[];
 		/** An editor can expose a line rather than copying its entire document on every key. */
 		read?: () => { before: string; offset: number; provider?: SuggestionProvider } | null;
 		anchor?: () => DOMRect | null;
 		replace?: (start: number, end: number, text: string, item: Completion) => void;
 	}
-	let { field, value = $bindable(''), providers = proseProviders, includeGames = false, read, anchor, replace }: Props = $props();
+	let { field, value = $bindable(''), providers = proseProviders, includeGames = false, botCommands = [], read, anchor, replace }: Props = $props();
 
 	let batch = $state.raw<CompletionBatch | null>(null);
 	let list = $state<SuggestionList>();
@@ -42,7 +43,7 @@
 		if (source.owner !== scope()) { close(); return; }
 		if (source.kind === 'mention') { void $channels; void $users; void $serverMembers; }
 		if (source.kind === 'emoji') void $emojis;
-		if (source.kind === 'command') void $botCommands;
+		if (source.kind === 'command') void botCommands;
 		untrack(source.refresh);
 	});
 	let revision = 0;
@@ -110,7 +111,7 @@
 		const refresh = () => {
 			if (id !== revision || !live?.()) return;
 			const next = complete({
-				before, atEnd: !read && (field as HTMLTextAreaElement)?.value.length === end, catalog: $emojis, hint,
+				before, atEnd: !read && (field as HTMLTextAreaElement)?.value.length === end, catalog: $emojis, hint, botCommands,
 				mentions: () => computeMentionSuggestions(before, before.length,
 					before.includes('@') ? mentionDirectory(listedMembers($serverMembers), $users) : [],
 					$currentUser?.id, undefined, games)

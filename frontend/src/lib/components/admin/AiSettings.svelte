@@ -1,26 +1,36 @@
 <script lang="ts">
 	/**
-	 * What the … of an AI opens, under its row: its name, what it may do in which channel, who is
-	 * signed in and the invite. A member's own AI is paused here too. The server decides everything;
-	 * what is shown as saved is what it lists afterwards.
+	 * What the … of an AI or a bot opens, under its row: its name, what it may do in which channel, who
+	 * is signed in and the invite. A member's own AI is paused here too, a bot gets a new key and an
+	 * address is tried out and renewed. The server decides everything; what is shown as saved is what it
+	 * lists afterwards.
 	 */
 	import { tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { aiAppName, forSmallModel, madeElsewhere, moveAiConnection, reachableFromTheWeb, serverSetupLine, setupLine } from '$lib/aiConnections';
+	import { aiAppName, forSmallModel, madeElsewhere, moveAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, whyNot, type AiSetupText } from '$lib/aiConnections';
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
 	import { promptPassword } from '$lib/confirm';
-	import { channels, currentUser } from '$lib/socket';
+	import { mediaUrl } from '$lib/mediaUrl';
+	import { newAddress, newKey, setPicture, tryAddress, type JustMade, type Place } from '$lib/ordinaryBots';
+	import { uploadProfilePictureFile } from '$lib/profilePictureUpload';
+	import { channels, currentUser, serverMembers } from '$lib/socket';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
 	import BotRoomList from '../BotRoomList.svelte';
+	import BotKey from './BotKey.svelte';
+	import PickPicture from './PickPicture.svelte';
 
-	let { ai, deps, work, fresh = null, onchanged, onpause, unsaved = $bindable(false) }: {
+	let { ai, deps, work, fresh = null, onfresh, onlook, onchanged, onpause, unsaved = $bindable(false) }: {
 		ai: Ai;
 		deps: BotRoomDeps;
-		work: () => { origin: string; isCurrent: () => boolean };
-		/** Just connected: channels that were chosen and not saved (null: none reached the server). */
-		fresh?: { missed: BotRoomFailure[] | null; humanLeftOut: boolean } | null;
+		work: () => Place;
+		/** Just made: what is shown only now, and what was chosen and not saved. */
+		fresh?: JustMade | null;
+		/** There is a new key or a new address to show. */
+		onfresh: (made: Pick<JustMade, 'key' | 'address'>) => void;
+		/** Read the list again without a word. */
+		onlook: () => void;
 		onchanged: () => Promise<void>;
 		onpause: (pause: boolean) => void;
 		/** The owner would lose something by closing this. */
@@ -47,6 +57,9 @@
 	const renamed = $derived(called !== '' && called !== ai.name);
 	$effect(() => { unsaved = planned.length > 0 || renamed; });
 
+	/** A bot or an address: nobody signs in with it, and the owner gives it its picture. */
+	const ordinary = $derived(ai.kind === 'key' || ai.kind === 'address');
+	const face = $derived(mediaUrl($serverMembers.find((member) => member.dbUserId === ai.id)?.profilePicture));
 	const keeper = $derived(ai.keeper);
 	/** The pause this owner sets and lifts: the keeper's one for their own AI. */
 	const paused = $derived(keeper ? (keeper.id === me ? keeper.pausedByKeeper : keeper.pausedByOwner) : false);
@@ -82,7 +95,7 @@
 	}
 	/** Only another AI: the table reads its rows again while this is open, and that changes nothing here. */
 	const id = $derived(ai.id);
-	$effect(() => { id; untrack(() => void load()); });
+	$effect(() => { id; untrack(() => { if (ai.kind !== 'address') void load(); }); });
 
 	/** The button that was pressed may be gone: keep the focus where the news is. */
 	async function say(text: string, error = false) {
@@ -133,26 +146,58 @@
 		}
 	}
 
-	/** The server has another address now: the same AI goes there and gets a new invite. */
-	async function move() {
-		if (saving || !connection || !away) return;
-		const mine = work(), { id } = connection, values = { ai: ai.shown, ...away };
-		const text = { password: $_('bot_rooms.ns_password'), signIn: $_('bot_rooms.ns_signIn'), setup: $_('member_ai.failed') };
+	const text = (): AiSetupText => ({ password: $_('bot_rooms.ns_password'), signIn: $_('bot_rooms.ns_signIn'), setup: $_('member_ai.failed') });
+
+	/** Asks for the password until it is right, does it once, and says what came of it. */
+	async function withPassword(question: { title: string; body: string; confirm: string }, done: string, doIt: (mine: Place, password: string, words: AiSetupText) => Promise<void>) {
+		const mine = work(), words = text();
 		let wrong = '';
 		note = null; failed = [];
 		for (;;) {
-			const password = await promptPassword({ title: $_('ai_list.move_title', { values }), body: wrong || $_('ai_list.move_body', { values }), label: $_('bot_rooms.password'), confirm: $_('ai_list.move_confirm'), cancel: $_('common.cancel') });
+			const password = await promptPassword({ ...question, body: wrong || question.body, label: $_('bot_rooms.password'), cancel: $_('common.cancel') });
 			if (!password || !mine.isCurrent()) return;
 			saving = true;
-			// Any other kind of error comes from the line: nobody knows then whether it was done.
-			wrong = await moveAiConnection({ id, origin: mine.origin, password }, deps, text).then(() => '', (cause: Error) => (cause.name === 'Error' ? cause.message : $_('member_ai.unsure')));
+			wrong = await doIt(mine, password, words).then(() => '', (cause) => whyNot(cause, $_('member_ai.unsure')));
 			if (!mine.isCurrent()) return;
 			saving = false;
-			if (wrong === text.password) continue;
+			if (wrong === words.password) continue;
 			await onchanged();
-			return say(wrong || $_('ai_list.moved', { values }), Boolean(wrong));
+			return say(wrong || done, Boolean(wrong));
 		}
 	}
+
+	/** The server has another address now: the same AI goes there and gets a new invite. */
+	async function move() {
+		if (saving || !connection || !away) return;
+		const { id } = connection, values = { ai: ai.shown, ...away };
+		await withPassword({ title: $_('ai_list.move_title', { values }), body: $_('ai_list.move_body', { values }), confirm: $_('ai_list.move_confirm') }, $_('ai_list.moved', { values }),
+			async (mine, password, words) => { await moveAiConnection({ id, origin: mine.origin, password }, deps, words); });
+	}
+
+	/** A new key for a bot, or a new address: what was there before is dead at once. */
+	async function renew() {
+		if (saving) return;
+		const { id, kind } = ai, what = kind === 'address' ? 'new_address' : 'new_key', values = { name: ai.shown };
+		await withPassword({ title: $_(`bots.${what}_title`, { values }), body: $_(`bots.${what}_body`), confirm: $_(`bots.${what}`) }, $_(`bots.${what}_done`, { values }), async (mine, password, words) => {
+			const made = kind === 'address' ? { address: await newAddress(mine, id, password, deps, words) } : { key: await newKey(mine, id, password, deps, words) };
+			if (mine.isCurrent()) onfresh(made);
+		});
+	}
+
+	async function withoutPassword(done: string, doIt: (mine: Place) => Promise<void>) {
+		if (saving) return;
+		const mine = work();
+		saving = true; note = null; failed = [];
+		const wrong = await doIt(mine).then(() => '', (cause) => whyNot(cause, $_('member_ai.unsure')));
+		if (!mine.isCurrent()) return;
+		saving = false;
+		await say(wrong || done, Boolean(wrong));
+	}
+	const tryIt = () => withoutPassword($_('bots.tried', { values: { room: ai.posts?.name ?? '' } }), (mine) => tryAddress(mine, ai.id, deps, text()));
+	const changePicture = (file: File) => withoutPassword($_('bots.picture_changed'), async (mine) => {
+		const sent = await uploadProfilePictureFile(file);
+		if (mine.isCurrent()) await setPicture(mine, ai.id, sent, deps, text());
+	});
 
 	async function copy(text: string) {
 		try { await navigator.clipboard.writeText(text); copied = text; }
@@ -176,15 +221,32 @@
 	{/if}
 {/snippet}
 
+{#snippet copyable(what: string, label: string)}
+	<pre>{what}</pre>
+	<div class="line"><button type="button" class="w-btn" onclick={() => void copy(what)}>{copied === what ? $_('pai.copied') : label}</button></div>
+{/snippet}
+
 <div class="settings" role="group" aria-label={$_('ai_list.settings_of', { values: { ai: ai.shown } })} aria-busy={saving}>
 	<div class="news" tabindex="-1" bind:this={news}>
 		{#if note}<p class:problem={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>{/if}
 		{#if failed.length}<div class="problem" role="alert"><p>{$_('bot_rooms.not_changed')}</p>{@render missing(failed)}</div>{/if}
 	</div>
 	{#if fresh}
-		{#if fresh.missed === null}<p class="problem" role="alert">{$_('server_ai.rooms_not_sent')}</p>
-		{:else if fresh.missed.length}<div class="problem" role="alert"><p>{$_('server_ai.not_added')}</p>{@render missing(fresh.missed)}</div>{/if}
+		{#if fresh.pictureMissed}<p class="problem" role="alert">{$_('bots.picture_missed')}</p>{/if}
+		{#if fresh.missed === null}<p class="problem" role="alert">{$_(ordinary ? 'bots.rooms_not_sent' : 'server_ai.rooms_not_sent')}</p>
+		{:else if fresh.missed.length}<div class="problem" role="alert"><p>{$_(ordinary ? 'bots.not_added' : 'server_ai.not_added')}</p>{@render missing(fresh.missed)}</div>{/if}
 		{#if fresh.humanLeftOut && !note}<p role="status">{$_('server_ai.human_left_out')}</p>{/if}
+	{/if}
+
+	{#if fresh?.key}{#key fresh.key}<BotKey key={fresh.key} name={ai.name} server={work().origin} used={ai.lastUsedAt} {onlook} />{/key}{/if}
+	{#if fresh?.address}
+		<section>
+			<h3 class="part">{$_('bots.address_ready')}</h3>
+			<p>{$_('bots.address_secret', { values: { room: ai.posts?.name ?? '' } })}</p>
+			{@render copyable(fresh.address.address, $_('bots.copy_address'))}
+			<p>{$_('bots.github_hint')}</p>
+			{@render copyable(fresh.address.github, $_('bots.copy_github'))}
+		</section>
 	{/if}
 
 	{#if ai.computer}<p>{$_('ai_list.computer_hint')}</p>{/if}
@@ -206,12 +268,25 @@
 			<input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-labelledby="{uid}-name" aria-describedby={ai.computer ? undefined : `${uid}-called`} disabled={saving} />
 			{#if renamed}<button type="submit" class="w-btn w-btn--primary" disabled={saving}>{$_('ai_list.rename')}</button>{/if}
 		</form>
-		{#if !ai.computer}<p id="{uid}-called">{$_('ai_list.name_hint', { values: { name: called || ai.name } })}{#if ai.firstName || renamed}{' '}{$_('ai_list.name_both', { values: { name: ai.firstName ?? ai.name } })}{/if}</p>{/if}
+		{#if ordinary}<PickPicture shown={face} name={ai.name} disabled={saving} onpick={(file) => void changePicture(file)} />{/if}
+		{#if ai.kind === 'address'}<p id="{uid}-called">{$_('bots.nobody_calls')}</p>
+		{:else if !ai.computer}<p id="{uid}-called">{$_('ai_list.name_hint', { values: { name: called || ai.name } })}{#if ai.firstName || renamed}{' '}{$_('ai_list.name_both', { values: { name: ai.firstName ?? ai.name } })}{/if}</p>{/if}
 	</section>
 
+	{#if ai.kind === 'address'}
+		<section>
+			<h3 class="part">{$_('bots.one_channel')}</h3>
+			<p>{ai.posts ? $_('bots.posts_in', { values: { room: ai.posts.name } }) : $_('bots.posts_nowhere')}</p>
+			<div class="line">
+				{#if ai.posts}<button type="button" class="w-btn" disabled={saving} onclick={() => void tryIt()}>{$_('bots.try')}</button>{/if}
+				<button type="button" class="w-btn" disabled={saving} onclick={() => void renew()}>{$_('bots.new_address')}…</button>
+			</div>
+		</section>
+	{:else}
 	<section>
 		<h3 class="part">{$_('ai_list.rooms')}</h3>
-		{#if ai.project}<p>{$_('ai_list.only_project')}</p>{:else if keeper}<p>{keeper.id === me ? $_('ai_list.only_you') : $_('ai_list.only_member', { values: { name: keeper.name ?? $_('member_ai.gone', { values: { id: keeper.id } }) } })}</p>{/if}
+		{#if ai.kind === 'key'}{#if !fresh?.key}<p>{$_('bots.hears')}</p>{/if}
+		{:else if ai.project}<p>{$_('ai_list.only_project')}</p>{:else if keeper}<p>{keeper.id === me ? $_('ai_list.only_you') : $_('ai_list.only_member', { values: { name: keeper.name ?? $_('member_ai.gone', { values: { id: keeper.id } }) } })}</p>{/if}
 		{#if problem}
 			<div class="problem" role="alert"><p>{problem === 'unread' ? $_('bot_rooms.unread') : `${$_('bot_rooms.load_failed')} ${$_(`bot_rooms.r_${problem}`)}`}</p><button type="button" class="w-btn" onclick={() => void load()}>{$_('bot_rooms.load_again')}</button></div>
 		{:else if !access}
@@ -227,12 +302,21 @@
 			{/if}
 		{/if}
 	</section>
+	{/if}
 
 	{#if ai.people.length}
 		<section>
 			<h3 class="part">{$_('ai_list.signed_in')}</h3>
 			<ul class="people">{#each ai.people as person, at (at)}<li>{$_('ai_list.person', { values: { name: person.name ?? '?', app: person.app, date: day(person.since) } })}</li>{/each}</ul>
 			{#if connection}<details><summary>{$_('ai_list.invite_more')}</summary><div class="folded">{@render address()}</div></details>{/if}
+		</section>
+	{/if}
+
+	{#if ai.kind === 'key'}
+		<section>
+			<h3 class="part">{$_('bots.key_part')}</h3>
+			<p>{$_('bots.key_lost')}</p>
+			<div class="line"><button type="button" class="w-btn" disabled={saving} onclick={() => void renew()}>{$_('bots.new_key')}…</button></div>
 		</section>
 	{/if}
 

@@ -1,8 +1,8 @@
 import { emoteToken, scanShortcodes, standardEmoji, suggestEmotes } from '$lib/emojiShortcodes';
 import { bundledStickers, stickerToken } from '$lib/stickers/catalog';
 import { getMatchingCommands } from '$lib/commands';
-import { get } from 'svelte/store';
-import { botCommands, matchingBotCommands } from '$lib/botCommands';
+import { matchingBotCommands, type BotCommand } from '$lib/botCommands';
+import { mediaUrl } from '$lib/mediaUrl';
 import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 import type { Emoji } from '$lib/socket-types';
 import type { MentionSuggestion } from '$lib/components/chat/types';
@@ -29,10 +29,12 @@ export interface CompletionContext {
 	catalog: readonly Emoji[];
 	mentions: () => { tokenStart: number; suggestions: MentionSuggestion[] };
 	hint: (item: MentionSuggestion) => string;
+	/** Those of the bots in the channel that is written in. */
+	botCommands?: readonly BotCommand[];
 }
 export type SuggestionProvider = (request: CompletionContext) => CompletionBatch | null;
 
-export const commandProvider: SuggestionProvider = ({ before, atEnd }) => {
+export const commandProvider: SuggestionProvider = ({ before, atEnd, botCommands = [] }) => {
 	// After the name, only the settings commands have choices to list.
 	if (!/^\/[^\s]*$/.test(before) && !(before.startsWith('/') && settingsCommandChoices(before))) return null;
 	return {
@@ -48,12 +50,9 @@ export const commandProvider: SuggestionProvider = ({ before, atEnd }) => {
 					runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
 				};
 			}),
-			...matchingBotCommands(before, get(botCommands)).map((command) => ({
-				key: 'bot-' + command.botUserId + '-' + command.name,
-				label: command.typed,
-				detail: command.description + ' · ' + command.botName,
-				insert: command.typed + ' ',
-				picture: command.picture ?? undefined
+			...matchingBotCommands(before, botCommands).map((command) => ({
+				key: `bot-${command.botUserId}-${command.name}`, label: command.typed, detail: command.description,
+				hint: command.botName, insert: command.typed + ' ', bot: { name: command.botName, picture: mediaUrl(command.picture) }
 			}))
 		]
 	};
