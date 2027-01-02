@@ -73,7 +73,7 @@ async fn watch_together_contract() {
     let mut owen = w.client(w.s.owner).await;
 
     let denied = join(&mut mira, &w.dm).await;
-    assert!(denied.get("error").and_then(Value::as_str).unwrap_or("").contains("private"), "{denied}");
+    assert_eq!(denied["code"], "private", "{denied}");
 
     let first = join(&mut mira, &w.text).await;
     assert_eq!(first["channelId"], w.text);
@@ -84,13 +84,19 @@ async fn watch_together_contract() {
     assert_eq!(playing["playing"], true);
     assert_eq!(playing["title"], "Night walk");
     assert_eq!(playing["control"], "everybody");
+    assert_eq!(playing["positionSec"], 0.0, "position is the one that belongs with atMs: {playing}");
 
     let late_before = join(&mut owen, &w.text).await;
     assert_eq!(late_before["videoId"], ONE);
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     owen.emit("watch-join", json!({ "channelId": w.text })).await;
     let late = state_where(&mut owen, |state| state["videoId"] == ONE).await;
-    assert!(late["positionSec"].as_f64().unwrap_or(0.0) >= 0.3, "late joiner lands at the right second: {late}");
+    let stored = late["positionSec"].as_f64().unwrap_or(-1.0);
+    let at = late["atMs"].as_u64().unwrap();
+    let now = late["serverTimeMs"].as_u64().unwrap();
+    let live = stored + (now.saturating_sub(at) as f64) / 1000.0;
+    assert!(stored < 0.05, "late joiner JSON must not already include the wait: {late}");
+    assert!(live >= 0.3 && live < 2.0, "late joiner lands at the right second: {late} live {live}");
 
     mira.emit("watch-pause", json!({ "channelId": w.text, "positionSec": 12.0 })).await;
     let paused = state_where(&mut owen, |state| state["playing"] == false).await;
@@ -114,7 +120,8 @@ async fn watch_together_contract() {
 
     add(&mut mira, &w.text, THREE, "Third").await;
     let _ = state_where(&mut owen, |state| state["queue"].as_array().map(|q| q.len()) == Some(1)).await;
-    mira.emit("watch-ended", json!({ "channelId": w.text, "videoId": TWO })).await;
+    let item = state_where(&mut mira, |state| state["videoId"] == TWO).await;
+    mira.emit("watch-ended", json!({ "channelId": w.text, "itemId": item["itemId"] })).await;
     let ended = state_where(&mut owen, |state| state["videoId"] == THREE).await;
     assert_eq!(ended["title"], "Third");
 
@@ -123,7 +130,7 @@ async fn watch_together_contract() {
     assert_eq!(starter["starterUserId"], format!("user-{}", w.s.member));
     owen.emit("watch-pause", json!({ "channelId": w.text })).await;
     let refused = owen.event("watch-error").await;
-    assert!(refused["error"].as_str().unwrap_or("").contains("cannot control"), "{refused}");
+    assert_eq!(refused["code"], "not_allowed", "{refused}");
     mira.emit("watch-pause", json!({ "channelId": w.text, "positionSec": 3.0 })).await;
     let _ = state_where(&mut owen, |state| state["playing"] == false).await;
 
@@ -140,12 +147,12 @@ async fn watch_together_contract() {
 
     mira.emit("watch-add", json!({ "channelId": w.text, "videoId": "https://youtu.be/dQw4w9wgGcQ", "title": "no" })).await;
     let bad = mira.event("watch-error").await;
-    assert!(bad["error"].as_str().unwrap_or("").contains("YouTube"), "{bad}");
+    assert_eq!(bad["code"], "bad_id", "{bad}");
 
     w.s.state.wdb.mute_user(&w.text, w.s.owner, w.s.member, i64::MAX).await.unwrap();
     mira.emit("watch-pause", json!({ "channelId": w.text })).await;
     let muted = mira.event("watch-error").await;
-    assert!(muted["error"].as_str().unwrap_or("").to_lowercase().contains("muted"), "{muted}");
+    assert_eq!(muted["code"], "cannot_write", "{muted}");
 
     let outsider_id = w.s.state.wdb.create_user("outsider", None, "registered-test-hash").await.unwrap();
     w.s.state.get_blacklist().await.unwrap().restrict_channel(&w.voice, outsider_id as i64, "ban", None).await.unwrap();
@@ -188,5 +195,67 @@ async fn watch_queue_limits() {
     }
     add(&mut mira, &w.text, "bbbbbbbbbbb", "Too many").await;
     let full = mira.event("watch-error").await;
-    assert!(full["error"].as_str().unwrap_or("").contains("ten"), "{full}");
+    assert_eq!(full["code"], "per_person", "{full}");
+}
+
+#[tokio::test]
+async fn watch_clock_and_pace() {
+    let w = World::new().await;
+    let mut mira = w.client(w.s.member).await;
+    join(&mut mira, &w.text).await;
+    let answer = mira.ask("watch-time", json!({ "t0": 1 })).await;
+    assert_eq!(answer["t0"], 1);
+    assert!(answer["serverTimeMs"].as_u64().unwrap() > 0, "{answer}");
+
+    add(&mut mira, &w.text, ONE, "Night walk").await;
+    let _ = state_where(&mut mira, |state| state["videoId"] == ONE).await;
+    for n in 0..20 {
+        mira.emit("watch-seek", json!({ "channelId": w.text, "positionSec": n as f64 })).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let mut seeks = 0;
+    mira.events.retain(|event| {
+        if event[0] == "watch-state" { seeks += 1; false } else { true }
+    });
+    assert!(seeks <= 4, "twenty jumps in a second must not each go out: {seeks}");
+}
+
+#[tokio::test]
+async fn watch_ended_vote_and_empty_notice() {
+    let w = World::new().await;
+    let mut mira = w.client(w.s.member).await;
+    let mut owen = w.client(w.s.owner).await;
+    join(&mut mira, &w.text).await;
+    join(&mut owen, &w.text).await;
+    add(&mut mira, &w.text, ONE, "Night walk").await;
+    add(&mut mira, &w.text, TWO, "Second").await;
+    let playing = state_where(&mut owen, |state| state["videoId"] == ONE && state["queue"].as_array().map(|q| q.len()) == Some(1)).await;
+
+    owen.emit("watch-mode", json!({ "channelId": w.text, "mode": "starter" })).await;
+    let _ = state_where(&mut mira, |state| state["control"] == "starter").await;
+    owen.emit("watch-ended", json!({ "channelId": w.text, "itemId": playing["itemId"] })).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    owen.emit("watch-join", json!({ "channelId": w.text })).await;
+    let still = state_where(&mut owen, |state| state["videoId"] == ONE).await;
+    assert_eq!(still["videoId"], ONE, "somebody who may not control cannot skip by ending: {still}");
+
+    owen.emit("watch-mode", json!({ "channelId": w.text, "mode": "vote" })).await;
+    let _ = state_where(&mut mira, |state| state["control"] == "vote").await;
+    mira.emit("watch-pause", json!({ "channelId": w.text, "positionSec": 4.0 })).await;
+    let _ = state_where(&mut owen, |state| state["vote"]["action"] == "pause").await;
+    owen.emit("watch-seek", json!({ "channelId": w.text, "positionSec": 20.0 })).await;
+    let busy = owen.event("watch-error").await;
+    assert_eq!(busy["code"], "vote_busy", "{busy}");
+    owen.emit("watch-vote", json!({ "channelId": w.text, "yes": true })).await;
+    let paused = state_where(&mut mira, |state| state["playing"] == false && state["vote"].is_null()).await;
+    assert_eq!(paused["videoId"], ONE);
+
+    mira.emit("watch-leave", json!({ "channelId": w.text })).await;
+    owen.emit("watch-leave", json!({ "channelId": w.text })).await;
+    let mut gone = false;
+    for _ in 0..10 {
+        let notice = owen.event("watch-notice").await;
+        if notice["running"] == false { gone = true; break; }
+    }
+    assert!(gone, "the line goes when nobody is watching");
 }

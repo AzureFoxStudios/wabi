@@ -7,7 +7,8 @@
 	color: var(--w-text);
 }
 .watch-join,
-.watch-idle {
+.watch-idle,
+.watch-empty {
 	margin: auto;
 	max-width: 28rem;
 	padding: var(--space-6, 1.5rem);
@@ -33,41 +34,36 @@
 .watch-stage {
 	display: grid;
 	grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 0.9fr);
+	grid-template-rows: minmax(200px, 1fr) auto auto;
 	gap: 0;
 	min-height: 0;
 	flex: 1;
 }
-.watch--compact .watch-stage {
-	grid-template-columns: 1fr;
-	grid-template-rows: auto 1fr;
-}
-@container stage (max-width: 699px) {
-	.watch-stage {
-		grid-template-columns: 1fr;
-		grid-template-rows: auto 1fr;
-	}
-}
 .watch-player {
+	grid-column: 1;
+	grid-row: 1;
 	position: relative;
-	min-height: 12rem;
+	min-height: 200px;
 	background: var(--w-sink);
 	display: flex;
 	align-items: stretch;
+	aspect-ratio: 16 / 9;
+	max-height: 100%;
 }
-.watch-host,
-.watch-host iframe {
-	width: 100%;
-	height: 100%;
-	min-height: 12rem;
-	border: 0;
-}
-.watch-sound {
-	position: absolute;
-	left: 50%;
-	bottom: 1rem;
-	transform: translateX(-50%);
+.watch-bar {
+	grid-column: 1;
+	grid-row: 2;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.5rem 0.75rem;
+	border-top: var(--w-bw, 1px) solid var(--w-line);
+	background: var(--w-bg);
 }
 .watch-side {
+	grid-column: 2;
+	grid-row: 1 / span 3;
 	display: flex;
 	flex-direction: column;
 	gap: 0.75rem;
@@ -76,9 +72,63 @@
 	border-left: var(--w-bw, 1px) solid var(--w-line);
 	overflow: auto;
 }
+.watch--compact .watch-stage {
+	grid-template-columns: 1fr;
+	grid-template-rows: auto auto auto 1fr;
+}
+.watch--compact .watch-player,
+.watch--compact .watch-bar,
 .watch--compact .watch-side {
+	grid-column: 1;
+}
+.watch--compact .watch-side {
+	grid-row: auto;
 	border-left: 0;
 	border-top: var(--w-bw, 1px) solid var(--w-line);
+}
+@container stage (max-width: 699px) {
+	.watch-stage {
+		grid-template-columns: 1fr;
+		grid-template-rows: auto auto auto 1fr;
+	}
+	.watch-player,
+	.watch-bar,
+	.watch-side {
+		grid-column: 1;
+	}
+	.watch-side {
+		border-left: 0;
+		border-top: var(--w-bw, 1px) solid var(--w-line);
+	}
+}
+.watch-host,
+.watch-host iframe,
+.watch-host > div {
+	width: 100%;
+	height: 100%;
+	min-height: 200px;
+	border: 0;
+}
+.watch-sound {
+	position: absolute;
+	left: 50%;
+	bottom: 1rem;
+	transform: translateX(-50%);
+}
+.watch-seek {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 8rem;
+}
+.watch-seek input {
+	flex: 1;
+}
+.watch-seek__time {
+	font: var(--w-t-small);
+	color: var(--w-mute);
+	white-space: nowrap;
 }
 .watch-controls,
 .watch-vote,
@@ -94,16 +144,42 @@
 	gap: 0.5rem;
 	font: var(--w-t-small);
 	color: var(--w-mute);
+	min-width: 5rem;
 }
 .watch-volume input {
-	flex: 1;
+	width: 5.5rem;
+}
+.watch-who {
+	position: relative;
 }
 .watch-who__body {
+	position: absolute;
+	right: 0;
+	bottom: 2rem;
+	z-index: 2;
 	display: flex;
 	flex-direction: column;
 	gap: 0.35rem;
-	padding: 0.4rem 0 0.2rem;
+	padding: 0.6rem;
+	min-width: 12rem;
+	background: var(--w-bg);
+	border: var(--w-bw, 1px) solid var(--w-line);
 	font: var(--w-t-small);
+}
+.watch-faces {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+	margin-top: 0.4rem;
+}
+.watch-face {
+	width: 1.6rem;
+	height: 1.6rem;
+	border-radius: 999px;
+	display: grid;
+	place-items: center;
+	background: var(--w-sink);
+	font: var(--w-t-micro);
 }
 .watch-queue {
 	list-style: none;
@@ -133,25 +209,27 @@
 	color: var(--w-danger);
 	font: var(--w-t-small);
 }
-.watch-notice {
-	display: flex;
-	align-items: center;
-	gap: 0.6rem;
-	padding: 0.4rem 0.9rem;
-	border-bottom: var(--w-bw, 1px) solid var(--w-line);
-	color: var(--w-mute);
-	font: var(--w-t-small);
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
 }
-.watch-notice strong {
-	color: var(--w-text);
-	font-weight: 500;
-}
-.watch-link-btn {
-	margin-top: 0.35rem;
+@media (prefers-reduced-motion: reduce) {
+	.watch-sound {
+		transition: none;
+	}
 }
 @media (max-width: 699px) {
 	.watch-stage {
 		grid-template-columns: 1fr;
+		grid-template-rows: auto auto auto 1fr;
+	}
+	.watch-player,
+	.watch-bar,
+	.watch-side {
+		grid-column: 1;
 	}
 	.watch-side {
 		border-left: 0;

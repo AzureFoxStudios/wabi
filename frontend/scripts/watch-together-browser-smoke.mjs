@@ -35,8 +35,11 @@ const fakeApi = `
       queueMicrotask(() => this.opts.events?.onReady?.({ target: this }));
     }
     getCurrentTime() { return this.t; }
+    getDuration() { return 240; }
     getPlayerState() { return this.state; }
     getVideoData() { return { video_id: this.videoId }; }
+    getIframe() { return this.el; }
+    setPlaybackRate() {}
     playVideo() { this.state = 1; this.opts.events?.onStateChange?.({ data: 1, target: this }); }
     pauseVideo() { this.state = 2; this.opts.events?.onStateChange?.({ data: 2, target: this }); }
     seekTo(sec) { this.t = Number(sec) || 0; }
@@ -44,7 +47,7 @@ const fakeApi = `
     setVolume(v) { this.volume = v; }
     mute() { this.muted = true; }
     unMute() { this.muted = false; }
-    destroy() { clearInterval(this.timer); }
+    destroy() { clearInterval(this.timer); if (this.el) this.el.remove(); }
   }
   window.YT = { Player };
   window.__watchPlayers = players;
@@ -114,31 +117,29 @@ try {
 	assert.equal(youtubeHits.length, 0, `YouTube was asked before Join: ${youtubeHits.join(', ')}`);
 
 	await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
-	await pageA.getByRole('button', { name: 'Join' }).click();
+	await pageA.getByPlaceholder('Paste a YouTube link').waitFor();
+	if (SHOW) {
+		await mkdir(SHOW, { recursive: true });
+		await pageA.screenshot({ path: `${SHOW}/empty.png` });
+	}
 	await pageA.getByPlaceholder('Paste a YouTube link').fill(`https://www.youtube.com/watch?v=${VIDEO}`);
-	await pageA.getByRole('button', { name: 'Add' }).click();
+	await pageA.getByRole('button', { name: 'Start' }).click();
 	await pageA.locator('[data-watch-view]').waitFor();
 
 	await openWorkspace(pageB, { view: 'watch', label: 'Watch', channel: 'general' });
 	await pageB.getByRole('button', { name: 'Join' }).click();
 	await waitPlayers(pageA, pageB, 0.7, 'after start');
+	const late = await playerTime(pageB);
+	assert.ok(late != null && late < 8, `late joiner landed too far: ${late}`);
 
 	await pageA.getByRole('button', { name: 'Pause' }).click();
 	await pageA.waitForTimeout(400);
-	await pageA.locator('.watch-controls input, .watch-side').first().waitFor();
-	await pageA.evaluate(() => {
-		const field = document.querySelector('.watch-volume input');
-		return field;
-	});
-	// Jump: ask the room to seek by using Skip then Add is wrong; use evaluate to emit seek through the player path.
 	await pageA.getByRole('button', { name: 'Play' }).click();
 	await pageA.waitForTimeout(300);
-	await pageA.evaluate(async () => {
-		const { seekWatch } = await import('/src/lib/watchTogether.ts');
-		const { currentChannel } = await import('/src/lib/channelStore.ts');
-		let id = '';
-		currentChannel.subscribe((value) => { id = value; })();
-		seekWatch(id, 25);
+	await pageA.locator('.watch-seek input').evaluate((el) => {
+		el.value = '25';
+		el.dispatchEvent(new Event('pointerup', { bubbles: true }));
+		el.dispatchEvent(new Event('change', { bubbles: true }));
 	});
 	await waitPlayers(pageA, pageB, 0.7, 'after jump');
 
@@ -149,8 +150,7 @@ try {
 	await deskB.setOffline(true);
 	await pageB.waitForTimeout(15_000);
 	await deskB.setOffline(false);
-	await pageB.waitForTimeout(1500);
-	await pageB.getByRole('button', { name: 'Join' }).click({ timeout: 5000 }).catch(() => {});
+	await pageB.waitForTimeout(2500);
 	await waitPlayers(pageA, pageB, 0.7, 'after dropped line');
 
 	const overflow = async (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -161,7 +161,26 @@ try {
 	if (SHOW) {
 		await mkdir(SHOW, { recursive: true });
 		await app.resize(pageA, { width: 1280, height: 800 });
+		await pageA.getByPlaceholder('Paste a YouTube link').fill('https://www.youtube.com/watch?v=oHg5SJYRHA0');
+		await pageA.getByRole('button', { name: 'Add' }).click();
+		await pageA.locator('.watch-queue li').first().waitFor();
 		await pageA.screenshot({ path: `${SHOW}/computer.png` });
+		await pageA.getByRole('button', { name: 'Beside the chat' }).click();
+		await pageA.waitForTimeout(500);
+		await pageA.screenshot({ path: `${SHOW}/beside.png` });
+		await openWorkspace(pageB, { view: 'messages', label: 'Chat', channel: 'general' });
+		await pageB.locator('[data-watch-notice]').waitFor();
+		await pageB.screenshot({ path: `${SHOW}/notice.png` });
+		const composer = pageB.locator('.composer:visible textarea').first();
+		await composer.fill(`https://www.youtube.com/watch?v=${VIDEO}`);
+		await composer.press('Enter');
+		await pageB.getByRole('button', { name: 'Add to the queue' }).waitFor();
+		await pageB.screenshot({ path: `${SHOW}/link.png` });
+		await pageA.evaluate(() => localStorage.setItem('wabi-theme', JSON.stringify({ theme_id: 'light' })));
+		await pageA.reload();
+		await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
+		await pageA.screenshot({ path: `${SHOW}/light.png` });
+		await app.resize(pageA, { width: 390, height: 844 });
 		await pageA.screenshot({ path: `${SHOW}/phone.png` });
 	}
 

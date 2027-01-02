@@ -248,7 +248,7 @@
 	});
 
 	const addons = $derived($workspaceAddonEnabled);
-	const watchHere = $derived($watchTogetherKnown && channelKind !== 'dm' && channelKind !== 'group');
+	const watchHere = $derived($watchTogetherKnown && (channelKind === 'text' || channelKind === 'voice'));
 	const barIds = $derived(folioBarIds(choices, addons).filter((id) => id !== 'watch' || watchHere));
 	const barViews = $derived(FOLIO_VIEWS.filter((view) => barIds.includes(view.id)));
 	const barGroups = $derived(

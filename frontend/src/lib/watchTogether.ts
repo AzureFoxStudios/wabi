@@ -6,6 +6,8 @@ import { derived, get, writable } from 'svelte/store';
 import { getSocket } from '$lib/socketConnection';
 import { currentChannel } from '$lib/channelStore';
 import { youtubeIdFrom } from './watchId';
+import { betterGuess, type ClockGuess } from './watchClock';
+import { watchViewOpen } from './watchView';
 export { youtubeIdFrom as youtubeIdFromLink };
 export {
 	watchTogetherKnown,
@@ -50,17 +52,38 @@ export type WatchState = {
 
 export const watchRooms = writable<Record<string, WatchState>>({});
 export const watchJoined = writable<Record<string, boolean>>({});
-export const watchError = writable<string | null>(null);
+export const watchError = writable<{ channelId: string; code: string } | null>(null);
 export const watchReceivedAt = writable<Record<string, number>>({});
+export const watchClockGuess = writable<ClockGuess | null>(null);
+export const watchPlayerOwner = writable<'stage' | 'panel' | null>(null);
 
 export const currentWatchRoom = derived([watchRooms, currentChannel], ([rooms, channel]) =>
 	channel ? rooms[channel] ?? null : null
 );
 
 let listening: object | null = null;
+let clockTimer: ReturnType<typeof setInterval> | null = null;
 
 function emit(event: string, payload: Record<string, unknown>): void {
 	getSocket()?.emit(event, payload);
+}
+
+function askClock(): void {
+	const socket = getSocket();
+	if (!socket) return;
+	const sentAt = Date.now();
+	socket.timeout(4_000).emit('watch-time', { t0: sentAt }, (error: unknown, answer?: { serverTimeMs?: number }) => {
+		if (error || typeof answer?.serverTimeMs !== 'number') return;
+		watchClockGuess.update((guess) => betterGuess(guess, sentAt, answer.serverTimeMs!, Date.now()));
+	});
+}
+
+function startClock(): void {
+	askClock();
+	askClock();
+	askClock();
+	if (clockTimer) return;
+	clockTimer = setInterval(askClock, 60_000);
 }
 
 export function listenWatch(): void {
@@ -74,8 +97,10 @@ export function listenWatch(): void {
 		watchJoined.update((all) => ({ ...all, [state.channelId]: true }));
 		watchError.set(null);
 	});
-	socket.on('watch-error', (payload: { error?: string }) => {
-		watchError.set(typeof payload?.error === 'string' ? payload.error : 'Could not watch');
+	socket.on('watch-error', (payload: { channelId?: string; code?: string; error?: string }) => {
+		const channelId = payload?.channelId || get(currentChannel) || '';
+		const code = payload?.code || (payload?.error ? 'cannot_write' : 'cannot_write');
+		watchError.set({ channelId, code });
 	});
 	socket.on('watch-left', (payload: { channelId?: string }) => {
 		if (!payload?.channelId) return;
@@ -92,8 +117,19 @@ export function listenWatch(): void {
 	});
 }
 
+export function afterWatchInit(): void {
+	listenWatch();
+	const channelId = get(currentChannel);
+	if (!channelId) return;
+	if (get(watchViewOpen) || get(watchJoined)[channelId]) {
+		watchJoined.update((all) => ({ ...all, [channelId]: false }));
+		joinWatch(channelId);
+	}
+}
+
 export function joinWatch(channelId: string): void {
 	listenWatch();
+	startClock();
 	emit('watch-join', { channelId });
 }
 
@@ -112,7 +148,7 @@ export function removeWatch(channelId: string, itemId: string): void {
 }
 
 export function moveWatch(channelId: string, itemId: string, toIndex: number): void {
-	emit('watch-move', { channelId, itemId, toIndex });
+	emit('watch-move', { channelId, itemId, to: toIndex });
 }
 
 export function playWatch(channelId: string, positionSec?: number): void {
@@ -131,16 +167,16 @@ export function skipWatch(channelId: string): void {
 	emit('watch-skip', { channelId });
 }
 
-export function endedWatch(channelId: string, videoId: string): void {
-	emit('watch-ended', { channelId, videoId });
+export function endedWatch(channelId: string, itemId: string): void {
+	emit('watch-ended', { channelId, itemId });
 }
 
 export function modeWatch(channelId: string, mode: 'everybody' | 'starter' | 'vote'): void {
 	emit('watch-mode', { channelId, mode });
 }
 
-export function voteWatch(channelId: string, approve: boolean): void {
-	emit('watch-vote', { channelId, approve });
+export function voteWatch(channelId: string, yes: boolean): void {
+	emit('watch-vote', { channelId, yes });
 }
 
 /** Ask YouTube for the title only after the person pressed Watch together. */
@@ -163,6 +199,9 @@ export async function watchTogetherFromLink(channelId: string, url: string): Pro
 	if (!videoId) return;
 	const title = await titleForWatch(videoId);
 	joinWatch(channelId);
+	for (let i = 0; i < 40 && !get(watchJoined)[channelId]; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
 	addWatch(channelId, videoId, title);
 }
 

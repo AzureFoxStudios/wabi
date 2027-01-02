@@ -1,9 +1,14 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import { currentWatchNotice } from '$lib/watchPresence';
-	import { watchWord } from '$lib/watchCopy';
 	import { currentChannel } from '$lib/socket';
+	import { userLookup, getUserByIdentityId } from '$lib/userLookupStore';
+	import { watchViewOpen } from '$lib/watchView';
 
 	const notice = $derived($currentWatchNotice);
+	const watching = $derived($watchViewOpen);
+	const name = $derived(getUserByIdentityId(notice?.startedById ?? undefined, $userLookup)?.username || notice?.startedBy || $_('watch.someone'));
+	const people = $derived((notice?.viewerCount ?? 0) === 1 ? $_('watch.one_person') : $_('watch.n_people', { values: { n: notice?.viewerCount ?? 0 } }));
 
 	async function join(): Promise<void> {
 		if (!$currentChannel) return;
@@ -16,12 +21,12 @@
 	}
 </script>
 
-{#if notice?.running}
+{#if notice?.running && !watching}
 	<div class="watch-notice" data-watch-notice>
 		<span>
-			{watchWord('notice', { name: notice.startedBy || watchWord('someone'), title: notice.title || watchWord('a_video'), n: notice.viewerCount })}
+			{$_('watch.notice', { values: { name, title: notice.title || $_('watch.a_video'), people } })}
 		</span>
-		<button type="button" class="w-btn w-btn--sm" onclick={() => void join()}>{watchWord('join')}</button>
+		<button type="button" class="w-btn w-btn--sm" onclick={() => void join()}>{$_('watch.join')}</button>
 	</div>
 {/if}
 

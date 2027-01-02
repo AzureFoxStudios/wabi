@@ -261,6 +261,7 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
     }
     if denied.is_empty() { return; }
     let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| denied.contains(&p.socket_id)).await;
+    watch_evict_denied(io, state, channel_id, &denied).await;
     announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
 }
 
@@ -366,6 +367,7 @@ pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     if let Err(error) = crate::api::calls::leave_voice_calls(state, user_id).await {
         warn!("[sio] user {user_id} is timed out, but the stored call list could not be updated: {error}");
     }
+    watch_timeout_user(state, user_id).await;
     let Some(io) = io else { return };
     for (channel, gone) in &left {
         announce_voice_roster_evictions(&io, state, channel, gone).await;
@@ -1220,7 +1222,7 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
                 close_empty_private_media_rooms(&state.app, Instant::now()).await;
-                watch_drop_idle().await;
+                watch_drop_idle(&state.app).await;
             }).await;
         }
     })

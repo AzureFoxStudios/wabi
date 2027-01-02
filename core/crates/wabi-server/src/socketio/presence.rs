@@ -201,7 +201,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "roleDefinitions": role_catalog_for(&state, manages_lore_roles(&state, &socket).await)["roles"],
         "voiceState": voice_state,
         "watchTogether": true,
-        "watchNotices": watch_notices_for(&visible_ids).await,
+        "watchNotices": watch_notices_for(&state.app, &visible_ids).await,
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },
     });

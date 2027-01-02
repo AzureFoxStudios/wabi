@@ -32,11 +32,12 @@ export function noteWatchInit(payload: { watchTogether?: unknown; watchNotices?:
 	} else if (payload?.watchTogether !== true) {
 		watchNotices.set({});
 	}
+	void import('./watchTogether').then((watch) => watch.afterWatchInit());
 }
 
 export function watchOfferedFor(channelType: string | null | undefined): boolean {
 	if (!get(watchTogetherKnown)) return false;
-	return channelType === 'text' || channelType === 'voice' || !channelType;
+	return channelType === 'text' || channelType === 'voice';
 }
 
 export function listenWatchNotices(): void {

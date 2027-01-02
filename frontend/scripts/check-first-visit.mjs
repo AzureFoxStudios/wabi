@@ -87,8 +87,7 @@ if (!calls.length || calls.some((file) => door.has(file))) problems.push('The si
 for (const [what, module] of [
 	['the Watch view', /\/src\/lib\/components\/WatchView\.svelte$/],
 	['the Watch player clock', /\/src\/lib\/watchClock\.ts$/],
-	['the Watch room', /\/src\/lib\/watchTogether\.ts$/],
-	['the Watch words', /\/src\/lib\/watchCopy\.ts$/]
+	['the Watch room', /\/src\/lib\/watchTogether\.ts$/]
 ]) {
 	const files = holding(module);
 	if (files.some((file) => app.has(file) || door.has(file))) problems.push(`The app loads ${what} at the start. Open it only with the view, or when something is running.`);

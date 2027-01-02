@@ -13,6 +13,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
     let voice_channels: VoiceChannels = Arc::new(RwLock::new(HashMap::new()));
     *app.voice_channels.write().expect("voice roster handle lock poisoned") =
         Some(Arc::new(voice_channels.clone()));
+    let watch_rooms = crate::watch_together::new_rooms();
+    *app.watch_rooms.write().expect("watch rooms handle lock poisoned") =
+        Some(Arc::new(watch_rooms));
     let state = SioState {
         app,
         connected_users,
@@ -183,6 +186,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
+            socket.on("watch-time", {
+                let s = state.clone();
+                move |socket: SocketRef, Data(data): Data<Value>, ack: AckSender| {
+                    let s = s.clone();
+                    scoped_socket_event(Event::new(Kind::Ordinary, "watch-time", &data), s.app.instance_operations.clone(), socket.clone(), async move { on_watch_time(socket, data, ack).await })
+                }
+            });
             socket.on("watch-join", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {

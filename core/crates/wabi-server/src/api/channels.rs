@@ -873,6 +873,9 @@ async fn delete_channel(
             }
             for channel_id in &deleted_ids {
                 crate::socketio::remove_board_version(&format!("channel:{}", channel_id));
+                if let Some(io) = &io {
+                    crate::socketio::watch_drop_channel(io, &state, channel_id).await;
+                }
             }
             // Each account hears only of the rooms it saw. When one could not
             // be deleted, people are still told about those that are gone.

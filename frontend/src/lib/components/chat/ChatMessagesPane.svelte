@@ -173,6 +173,9 @@
 		{#if !searchInput}
 			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
 		{/if}
+		{#if WatchNoticeLineCmp && $currentWatchNotice?.running}
+			<svelte:component this={WatchNoticeLineCmp} />
+		{/if}
 		{#if roomEmpty && noSignal}
 			<div class="stream-start stream-start--empty">
 				<h2 class="stream-start__title">{roomName}</h2>
@@ -219,9 +222,6 @@
 				<h2 class="stream-start__title stream-start__title--quiet">{$_('messages.no_match', { values: { query: searchInput } })}</h2>
 				<p class="stream-start__desc">{$_('stage.search_help')}</p>
 			</div>
-		{/if}
-		{#if WatchNoticeLineCmp && $currentWatchNotice?.running}
-			<svelte:component this={WatchNoticeLineCmp} />
 		{/if}
 		<MessageList
 			messages={filteredMessages}

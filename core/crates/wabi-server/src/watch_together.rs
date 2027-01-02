@@ -5,9 +5,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+use crate::state::AppState;
 
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
@@ -16,14 +18,24 @@ pub const MAX_QUEUE: usize = 50;
 pub const MAX_PER_PERSON: usize = 10;
 pub const TITLE_CHARS: usize = 200;
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
+pub const HOLD: Duration = Duration::from_secs(60);
+pub const VOTE_LIFE: Duration = Duration::from_secs(30);
 pub const BROADCAST_GAP: Duration = Duration::from_millis(250);
+pub const MAX_POSITION_MS: u64 = 12 * 60 * 60 * 1000;
 
 pub type WatchRooms = Arc<RwLock<HashMap<String, WatchRoom>>>;
 
-static ROOMS: OnceLock<WatchRooms> = OnceLock::new();
+pub fn new_rooms() -> WatchRooms {
+    Arc::new(RwLock::new(HashMap::new()))
+}
 
-pub fn rooms() -> WatchRooms {
-    ROOMS.get_or_init(|| Arc::new(RwLock::new(HashMap::new()))).clone()
+pub fn rooms_of(app: &AppState) -> WatchRooms {
+    app.watch_rooms
+        .read()
+        .expect("watch rooms handle lock poisoned")
+        .clone()
+        .and_then(|rooms| rooms.downcast_ref::<WatchRooms>().cloned())
+        .unwrap_or_else(new_rooms)
 }
 
 pub fn now_ms() -> u64 {
@@ -84,8 +96,10 @@ pub struct Viewer {
 pub struct Vote {
     pub action: String,
     pub position_sec: Option<f64>,
+    pub mode: Option<String>,
     pub yes: HashSet<i64>,
     pub no: HashSet<i64>,
+    pub started: Instant,
 }
 
 #[derive(Clone, Debug)]
@@ -103,18 +117,18 @@ impl Clock {
         if self.playing { self.position_ms.saturating_add(now.saturating_sub(self.at_ms)) } else { self.position_ms }
     }
     pub fn play(&mut self, now: u64, position_ms: Option<u64>) {
-        if let Some(position) = position_ms { self.position_ms = position; }
-        else { self.position_ms = self.position_at(now); }
+        if let Some(position) = position_ms { self.position_ms = position.min(MAX_POSITION_MS); }
+        else { self.position_ms = self.position_at(now).min(MAX_POSITION_MS); }
         self.at_ms = now;
         self.playing = true;
     }
     pub fn pause(&mut self, now: u64, position_ms: Option<u64>) {
-        self.position_ms = position_ms.unwrap_or_else(|| self.position_at(now));
+        self.position_ms = position_ms.unwrap_or_else(|| self.position_at(now)).min(MAX_POSITION_MS);
         self.at_ms = now;
         self.playing = false;
     }
     pub fn seek(&mut self, now: u64, position_ms: u64) {
-        self.position_ms = position_ms;
+        self.position_ms = position_ms.min(MAX_POSITION_MS);
         self.at_ms = now;
     }
 }
@@ -134,6 +148,8 @@ pub struct WatchRoom {
     pub last_broadcast: Instant,
     pub pending: bool,
     pub next_item: u64,
+    pub last_notice: Option<String>,
+    pub ended_yes: HashSet<i64>,
 }
 
 impl WatchRoom {
@@ -152,6 +168,8 @@ impl WatchRoom {
             last_broadcast: Instant::now() - BROADCAST_GAP,
             pending: false,
             next_item: 1,
+            last_notice: None,
+            ended_yes: HashSet::new(),
         }
     }
 
@@ -164,11 +182,21 @@ impl WatchRoom {
     }
 
     pub fn join(&mut self, user_id: i64, username: String, socket_id: String) {
+        let returning = self.viewers.is_empty();
         self.viewers.entry(user_id).and_modify(|viewer| {
             viewer.username = username.clone();
             viewer.sockets.insert(socket_id.clone());
         }).or_insert(Viewer { user_id, username, sockets: HashSet::from([socket_id]) });
+        if returning {
+            if let Some(since) = self.empty_since {
+                if since.elapsed() > HOLD {
+                    let now = now_ms();
+                    self.clock.pause(now, None);
+                }
+            }
+        }
         self.empty_since = None;
+        self.expire_vote();
     }
 
     /// Drop one socket. True when that account is no longer watching.
@@ -202,9 +230,11 @@ impl WatchRoom {
             self.control = Control::Everybody;
             self.vote = None;
         }
+        self.ended_yes.remove(&user_id);
         if self.viewers.is_empty() {
             self.empty_since = Some(Instant::now());
         }
+        self.expire_vote();
     }
 
     pub fn can_control(&self, user_id: i64) -> bool {
@@ -232,9 +262,9 @@ impl WatchRoom {
     /// Start this video if nothing is playing; otherwise put it in the queue.
     /// Returns whether it started now.
     pub fn add(&mut self, video_id: String, title: String, user_id: i64, username: String) -> Result<bool, &'static str> {
-        if self.already_has(&video_id) { return Err("That video is already here"); }
-        if self.queue.len() + usize::from(self.current.is_some()) >= MAX_QUEUE { return Err("The queue is full"); }
-        if self.added_by(user_id) >= MAX_PER_PERSON { return Err("You already added ten videos"); }
+        if self.already_has(&video_id) { return Err("already"); }
+        if self.queue.len() + usize::from(self.current.is_some()) >= MAX_QUEUE { return Err("queue_full"); }
+        if self.added_by(user_id) >= MAX_PER_PERSON { return Err("per_person"); }
         let item = QueueItem { id: self.take_id(), video_id, title, added_by: user_id, added_by_name: username.clone() };
         if self.current.is_none() {
             self.starter_id = Some(user_id);
@@ -250,14 +280,14 @@ impl WatchRoom {
     }
 
     pub fn remove_item(&mut self, item_id: &str, user_id: i64, staff: bool) -> Result<(), &'static str> {
-        let Some(at) = self.queue.iter().position(|item| item.id == item_id) else { return Err("That video is not in the queue") };
-        if !staff && self.queue[at].added_by != user_id { return Err("You can take out only what you added"); }
+        let Some(at) = self.queue.iter().position(|item| item.id == item_id) else { return Err("not_in_queue") };
+        if !staff && self.queue[at].added_by != user_id { return Err("not_yours"); }
         self.queue.remove(at);
         Ok(())
     }
 
     pub fn move_item(&mut self, item_id: &str, to: usize) -> Result<(), &'static str> {
-        let Some(from) = self.queue.iter().position(|item| item.id == item_id) else { return Err("That video is not in the queue") };
+        let Some(from) = self.queue.iter().position(|item| item.id == item_id) else { return Err("not_in_queue") };
         let item = self.queue.remove(from);
         let to = to.min(self.queue.len());
         self.queue.insert(to, item);
@@ -268,17 +298,25 @@ impl WatchRoom {
         self.advance();
     }
 
-    pub fn ended(&mut self, video_id: &str) -> bool {
-        if self.current.as_ref().is_some_and(|item| item.video_id == video_id) {
+    pub fn ended(&mut self, item_id: &str, user_id: i64, may_control: bool) -> Result<bool, &'static str> {
+        let Some(current) = self.current.as_ref() else { return Ok(false) };
+        if current.id != item_id { return Ok(false) }
+        if may_control {
             self.advance();
-            true
+            return Ok(true);
+        }
+        self.ended_yes.insert(user_id);
+        if self.ended_yes.len() >= self.needed_votes() {
+            self.advance();
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
     }
 
     fn advance(&mut self) {
         self.vote = None;
+        self.ended_yes.clear();
         if let Some(next) = (!self.queue.is_empty()).then(|| self.queue.remove(0)) {
             self.starter_id = Some(next.added_by);
             self.starter_name = next.added_by_name.clone();
@@ -297,14 +335,30 @@ impl WatchRoom {
         self.viewer_count() / 2 + 1
     }
 
-    pub fn start_vote(&mut self, user_id: i64, action: String, position_sec: Option<f64>) {
-        let mut vote = Vote { action, position_sec, yes: HashSet::new(), no: HashSet::new() };
+    pub fn expire_vote(&mut self) {
+        if self.vote.as_ref().is_some_and(|vote| vote.started.elapsed() >= VOTE_LIFE) {
+            self.vote = None;
+        }
+    }
+
+    pub fn start_vote(&mut self, user_id: i64, action: String, position_sec: Option<f64>, mode: Option<String>) -> Result<(), &'static str> {
+        self.expire_vote();
+        if let Some(vote) = self.vote.as_ref() {
+            if vote.action == action && vote.mode == mode {
+                self.cast_vote(user_id, true);
+                return Ok(());
+            }
+            return Err("vote_busy");
+        }
+        let mut vote = Vote { action, position_sec, mode, yes: HashSet::new(), no: HashSet::new(), started: Instant::now() };
         vote.yes.insert(user_id);
         self.vote = Some(vote);
         self.settle_vote();
+        Ok(())
     }
 
     pub fn cast_vote(&mut self, user_id: i64, approve: bool) {
+        self.expire_vote();
         let Some(vote) = self.vote.as_mut() else { return };
         vote.yes.remove(&user_id);
         vote.no.remove(&user_id);
@@ -332,8 +386,17 @@ impl WatchRoom {
                 if let Some(position) = vote.position_sec { self.clock.seek(now, sec_to_ms(position)); }
             }
             "skip" => self.skip(),
+            "mode" => {
+                if let Some(mode) = vote.mode.as_deref().and_then(Control::parse) {
+                    self.control = mode;
+                }
+            }
             _ => {}
         }
+    }
+
+    pub fn may_change_mode(&self, user_id: i64, staff: bool) -> bool {
+        staff || self.starter_id == Some(user_id)
     }
 
     pub fn idle_too_long(&self, idle: Duration) -> bool {
@@ -348,8 +411,8 @@ impl WatchRoom {
             "startedBy": self.starter_name,
             "startedById": self.starter_id.map(|id| format!("user-{id}")),
             "viewerCount": self.viewer_count(),
-            "playing": self.clock.playing && self.current.is_some(),
-            "running": self.current.is_some(),
+            "playing": self.clock.playing && self.current.is_some() && !self.viewers.is_empty(),
+            "running": self.current.is_some() && !self.viewers.is_empty(),
         })
     }
 
@@ -362,7 +425,7 @@ impl WatchRoom {
             "itemId": self.current.as_ref().map(|item| item.id.as_str()),
             "addedBy": self.current.as_ref().map(|item| format!("user-{}", item.added_by)),
             "addedByName": self.current.as_ref().map(|item| item.added_by_name.as_str()).unwrap_or(""),
-            "positionSec": self.clock.position_at(now) as f64 / 1000.0,
+            "positionSec": self.clock.position_ms as f64 / 1000.0,
             "atMs": self.clock.at_ms,
             "playing": self.clock.playing,
             "serverTimeMs": now,
@@ -396,6 +459,16 @@ pub fn sec_to_ms(seconds: f64) -> u64 {
 }
 
 pub fn drop_idle(rooms: &mut HashMap<String, WatchRoom>, idle: Duration) {
+    for room in rooms.values_mut() {
+        room.expire_vote();
+        if room.viewers.is_empty() {
+            if let Some(since) = room.empty_since {
+                if since.elapsed() >= HOLD && room.clock.playing {
+                    room.clock.pause(now_ms(), None);
+                }
+            }
+        }
+    }
     rooms.retain(|_, room| !room.idle_too_long(idle));
 }
 
@@ -415,6 +488,16 @@ mod tests {
     fn titles_are_cut_and_kept_as_text() {
         assert_eq!(clip_title("  Hello\nworld  "), "Helloworld");
         assert_eq!(clip_title(&"a".repeat(250)).len(), 200);
+    }
+
+    #[test]
+    fn state_json_keeps_position_and_moment_together() {
+        let mut room = WatchRoom::new("c".into());
+        room.clock = Clock { position_ms: 60_000, at_ms: 1_000, playing: true };
+        let state = room.state();
+        assert_eq!(state["positionSec"], 60.0);
+        assert_eq!(state["atMs"], 1_000);
+        assert!(state["serverTimeMs"].as_u64().unwrap() >= 1_000);
     }
 
     #[test]
@@ -449,6 +532,17 @@ mod tests {
         room.control = Control::Starter;
         room.leave_account(1);
         assert_eq!(room.control, Control::Everybody);
+    }
+
+    #[test]
+    fn notice_goes_when_nobody_is_watching() {
+        let mut room = WatchRoom::new("c".into());
+        room.join(1, "Mira".into(), "s1".into());
+        room.add("dQw4w9wgGcQ".into(), "One".into(), 1, "Mira".into()).unwrap();
+        assert_eq!(room.notice()["running"], true);
+        room.leave_account(1);
+        assert_eq!(room.notice()["running"], false);
+        assert_eq!(room.notice()["viewerCount"], 0);
     }
 
     #[test]

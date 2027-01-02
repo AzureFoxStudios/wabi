@@ -207,6 +207,9 @@ pub struct AppState {
     /// same way: a channel ban or a raised role gate must take the account's
     /// roster slots, which carry signaling and recording consent, with it.
     pub voice_channels: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// Watch-together rooms of this process, installed with the socket layer.
+    /// Two servers in one test process must not share them.
+    pub watch_rooms: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The Socket.IO layer's own state, held weakly and installed the same way:
     /// an HTTP handler that must tell people how somebody looks now builds the
     /// same view a live event would. See `crate::socketio::live_state`.
@@ -898,6 +901,7 @@ impl AppState {
             connected_users: Arc::new(RwLock::new(HashMap::new())),
             group_call_sessions: std::sync::RwLock::new(None),
             voice_channels: std::sync::RwLock::new(None),
+            watch_rooms: std::sync::RwLock::new(None),
             socket_state: std::sync::RwLock::new(None),
             blacklist: RwLock::new(Some(blacklist)),
             server_center,
