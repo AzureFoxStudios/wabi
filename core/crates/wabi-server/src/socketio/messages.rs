@@ -519,7 +519,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         user_id_num, &username, message_view,
     ).await;
     if !e2ee && user_id_num > 0 {
-        crate::bot_inbox::heard_later(state.app.clone(), channel_id.clone(), message_id.clone());
+        crate::bot_inbox::heard_later(&state.app, &channel_id, &message_id);
     }
 }
 

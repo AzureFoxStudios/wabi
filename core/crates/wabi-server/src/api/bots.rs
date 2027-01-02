@@ -20,9 +20,16 @@
 //!
 //! - GET  /api/bot/may-answer?channelId=&replyTo= — bot keys only: what
 //!   send-message would say to an answer now, with nothing taken or logged
+//! - GET  /api/bot/inbox?after=&wait= — bot keys only: what is meant for this bot
+//!   (`crate::bot_inbox`)
+//! - GET, PUT /api/bot/commands — bot keys only: this bot's own commands
+//! - GET  /api/bot/channel-commands?channelId= — people who can open the channel: the
+//!   commands of the bots in it
+//! - POST /api/bot/picture — owner-only, the picture of a bot or an address
+//! - /api/bot/addresses/… — owner-only, addresses that post; see `super::bot_hooks`
 //!
 //! Bot chat posts must reply (`replyTo`) to a recent message in the same
-//! channel that @-mentions the bot; see `crate::bot_policy`. A registered
+//! channel that calls the bot, with an @ or with one of its commands; see `crate::bot_policy`. A registered
 //! member can write that message anywhere, another bot only in a room marked as
 //! an AI space and within the owner's limits; see `crate::bot_conversation`.
 //! No call is needed where the owner allowed unprompted posts, nor in an
@@ -148,34 +155,20 @@ async fn handle_create(
     // Minting a bot key needs a recent owner password step-up (question 11).
     let stepup = stepup_header(&headers)?;
 
-    let username = req.username.trim().to_string();
-    if username.is_empty() {
-        return Err(AppError::BadRequest("Bot username cannot be empty".into()));
-    }
-    if wabidb::projections::users::is_service_bot_name(&username) || state.wdb.get_user_by_username(&username).await?.is_some() {
-        return Err(AppError::BadRequest("Username already taken".into()));
-    }
-
-    // Bots have no password: store a random bcrypt hash so password login
-    // always fails and the account can never be used as a human login.
-    let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
-    // Claiming a name waits for GRANTS, as registration does. Taken before the
-    // owner operation so the order matches registration: GRANTS, then the
-    // instance gate and owner lock it reaches through claim_ownership.
-    let grants_guard = super::invites::GRANTS.lock().await;
+    let username = super::user::account_username(req.username.trim().trim_start_matches('@')).map_err(AppError::BadRequest)?;
     let actor = auth.user_id;
+    // Claiming a name waits for GRANTS, as registration does. The order matches
+    // registration and `ai_connect`: GRANTS, then the membership gate, then the instance
+    // gate and owner lock.
+    let grants_guard = super::invites::GRANTS.lock().await;
+    let membership = state.membership_gate.clone().write_owned().await;
     let made = state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
-            state.sync_name_rule().await;
-            let user_id = state
-                .wdb
-                .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
-                .await?;
-            state.member_ais.forget_reused(user_id);
-            let (bot_token, _record) = first_key(&state, user_id).await?;
+            let _membership = membership;
+            let account = super::ai_list::make_account(&state, &username).await?;
             Ok(Json(BotCreateResponse {
-                bot_user_id: user_id,
-                bot_token,
+                bot_user_id: account.bot,
+                bot_token: account.key,
                 username,
             }))
         })
@@ -186,6 +179,15 @@ async fn handle_create(
         crate::socketio::announce_account(&state, bot.bot_user_id as i64).await;
     }
     made
+}
+
+/// The commands and the address of a bot that is off. Both are dead without this as well:
+/// it only keeps the files short.
+pub(super) fn forget_what_it_was(state: &AppState, bot: u64) {
+    state.bot_commands.forget(bot);
+    if let Err(error) = state.bot_addresses.forget_bot(bot) {
+        tracing::warn!(%error, bot, "the address of a bot that is off is still in bot_addresses.json; it is dead");
+    }
 }
 
 /// The first key of an account that was made a moment ago to be a bot. An account
@@ -235,7 +237,7 @@ async fn handle_rotate(
             if super::member_ai_connect::was_signed_in_by_a_keeper(&state, req.bot_user_id).await {
                 return Err(AppError::Conflict("A member signed this AI in as their own, but bot_requests.json does not name it: put back the right copy of that file. Nobody gets a key for it".into()));
             }
-            if state.bot_addresses.is_address(req.bot_user_id) {
+            if state.bot_addresses.of_bot(req.bot_user_id)?.is_some() {
                 return Err(AppError::Conflict("This is an address that posts: it has no key. Make a new address instead".into()));
             }
             let bot_token = state
@@ -295,8 +297,7 @@ async fn handle_disable(
                     req.bot_user_id
                 )));
             }
-            let _ = state.bot_addresses.forget_bot(req.bot_user_id);
-            state.bot_commands.forget(req.bot_user_id);
+            forget_what_it_was(&state, req.bot_user_id);
             Ok(Json(
                 json!({ "success": true, "botUserId": req.bot_user_id }),
             ))
@@ -510,6 +511,9 @@ pub(super) async fn community_room(state: &AppState, channel_id: &str) -> Result
 /// Why the owner cannot let this bot into this room, or give it more there.
 pub(super) async fn refuse_new_grant(state: &AppState, bot: u64, channel: &wabidb::domain::Channel) -> Result<()> {
     refuse_human_space(state, channel).await?;
+    if state.bot_addresses.of_bot(bot)?.is_some_and(|address| address.channel_id != channel.channel_id) {
+        return Err(AppError::Conflict("An address posts in one channel only. Make another address for this one".into()));
+    }
     match state.member_ais.of(bot) {
         Ok(Some(ai)) if ai.retired => Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
         Ok(_) => Ok(()),
@@ -597,7 +601,7 @@ pub(super) async fn let_connected_ais_in(state: &Arc<AppState>, auth: &AuthUser,
                 state.bot_policy.record(AuditEvent::new(bot, "channel_granted").channel(&channel_id).actor(actor)).await;
             }
         }
-        if any { Ok(()) } else { Err(AppError::BadRequest("No AI is connected to this server yet. Connect one under Server Center > AI.".into())) }
+        if any { Ok(()) } else { Err(AppError::BadRequest("No AI is connected to this server yet. Connect one under Server Center > AI and bots.".into())) }
     }).await
 }
 
@@ -790,6 +794,23 @@ pub(super) async fn may_answer_now(
     }
 }
 
+/// Whether the message of another bot may wake this one (`crate::bot_inbox`): only where it
+/// could answer, and only while the owner's limits for AIs that answer each other leave
+/// room. That holds also for a bot that may post unasked, whose answers have no limit: two
+/// programs of that kind would go on for ever.
+pub(crate) async fn may_be_called_by_a_bot(state: &AppState, auth: &AuthUser, channel: &wabidb::domain::Channel, message: &str) -> Result<bool> {
+    let (bot, room) = (auth.user_id as u64, channel.channel_id.as_str());
+    if may_answer_now(state, auth, room, message, None).await?.is_some() {
+        return Ok(false);
+    }
+    if !state.bot_policy.allows_unprompted(bot, room).await {
+        return Ok(true); // That answer has counted them already.
+    }
+    let Ok((limits, floor, _)) = ai_talk(state, bot, channel, message, state.ai_talk_policy().await).await? else { return Ok(false) };
+    let now = crate::bot_policy::now_micros();
+    Ok(state.bot_conversations.look(bot, room, Call::Ai { message, at: now, limits, floor: &floor }, now).is_ok())
+}
+
 /// The private chat of an AI with the member whose sign-in it works with
 /// (`ai_private_chat`). Never true for a bot that posts with its own key.
 fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
@@ -980,7 +1001,7 @@ async fn store_bot_post(
         },
     )
     .await;
-    crate::bot_inbox::heard_later(state.clone(), req.channel_id.clone(), message_id.clone());
+    crate::bot_inbox::heard_later(&state, &req.channel_id, &message_id);
 
     Ok(Json(BotSendMessageResponse {
         message_id,
@@ -1287,11 +1308,6 @@ pub(super) const ONLY_WHEN_CALLED: &str = "Bot posts must reply (replyTo) to a r
 const NOT_MARKED: &str = "Only a person's message can trigger a bot post here: AIs answer each other only in a room that is marked as an AI space";
 const SWITCHED_OFF: &str = "Only a person's message can trigger a bot post: the server owner has turned off that AIs answer each other";
 
-/// Whether the text @-mentions this bot.
-fn is_called(bot: &wabidb::domain::User, text: &str) -> bool {
-    std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).any(|name| crate::bot_policy::mentions(text, name))
-}
-
 /// What an answer to an AI's message is held to, or why no AI's message may be
 /// answered here.
 /// Last: whether the owner lets members' AIs call their own.
@@ -1324,7 +1340,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
     let at = call.created_at_micros;
     let calls = !call.is_deleted
         && now - at <= crate::bot_policy::TRIGGER_MAX_AGE_MICROS
-        && state.wdb.get_user(bot).await?.is_some_and(|bot| is_called(&bot, &call.content));
+        && state.wdb.get_user(bot).await?.is_some_and(|bot| crate::bot_inbox::calls(state, &bot, &call.content));
     let first = Call::Ai { message, at, limits, floor: &Floor::default() };
     if !calls || !matches!(state.bot_conversations.look(bot, &channel.channel_id, first, now), Ok(()) | Err(crate::bot_conversation::WAIT_FOR_PERSON)) {
         return Ok(Ok((limits, Floor::unknown(), members_call_owners)));
@@ -1424,7 +1440,8 @@ async fn require_trigger<'a>(
         }
         return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }
-    if trigger.author_user_id == bot_user_id {
+    // Whoever has an address is unknown, so what they post is nobody's call.
+    if trigger.author_user_id == bot_user_id || state.bot_addresses.is_address(trigger.author_user_id) {
         return refuse(ONLY_A_PERSON);
     }
     let limited = match (by_bot, ai_talk) {
@@ -1454,9 +1471,18 @@ async fn require_trigger<'a>(
         .get_user(bot_user_id)
         .await?
         .ok_or_else(|| AppError::Forbidden("Bot account is unavailable".into()))?;
-    let names: Vec<&str> = std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).collect();
-    let commanded = crate::bot_inbox::command_calls(state, bot_user_id, &bot.username, bot.handle.as_deref(), &trigger.content).is_some();
-    if !is_called(&bot, &trigger.content) && !commanded {
+    // With an @ or with one of its commands. Somebody else's command ends a conversation as an @ does.
+    let calls = |text: &str| {
+        use crate::bot_policy::Calls;
+        if crate::bot_inbox::calls(state, &bot, text) {
+            Calls::ThisBot
+        } else if crate::bot_policy::calls_somebody(text) || state.bot_commands.is_one(text) {
+            Calls::SomebodyElse
+        } else {
+            Calls::Nobody
+        }
+    };
+    if calls(&trigger.content) != crate::bot_policy::Calls::ThisBot {
         if by_bot {
             return refuse("The trigger message does not @-mention this bot");
         }
@@ -1469,8 +1495,8 @@ async fn require_trigger<'a>(
             .filter(|message| message.author_user_id == trigger.author_user_id
                 && !message.is_deleted
                 && !crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros))
-            .map(|message| (message.created_at_micros, message.content.as_str()));
-        if !crate::bot_policy::follows_a_call(said, &names) {
+            .map(|message| (message.created_at_micros, calls(&message.content)));
+        if !crate::bot_policy::follows_a_call(said) {
             return refuse("The trigger message does not @-mention this bot, and does not follow a message by the same person that does (5 minutes at most between their messages)");
         }
     }

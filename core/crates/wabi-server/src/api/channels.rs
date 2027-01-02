@@ -280,11 +280,16 @@ pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Strin
 /// a live chat, whatever else it is.
 const WITHOUT_CHAT: [&str; 7] = ["forum", "wiki", "gallery", "whiteboard", "incident", "category", "reception"];
 
+/// Whether a room of this kind (`channel_kind_to_type`) has a chat.
+pub(crate) fn has_chat(kind: &str) -> bool {
+    !WITHOUT_CHAT.contains(&kind)
+}
+
 /// `retention_label` as an app is told it with the room: the label, and null where nothing is
 /// deleted by itself, as in the event about changed room settings. `None` when the server cannot
 /// tell, and for a room without a chat. It then goes without it, because no app may guess a time.
 pub(crate) async fn told_retention(state: &AppState, channel_id: &str, kind: &str) -> Option<serde_json::Value> {
-    if WITHOUT_CHAT.contains(&kind) {
+    if !has_chat(kind) {
         return None;
     }
     let exact = state.channel_auto_delete_label.read().await.contains_key(channel_id);
@@ -577,7 +582,7 @@ async fn create_channel(
             AppError::BadRequest(why) | AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => why,
             other => {
                 tracing::warn!(%channel_id, error = %other, "new channel: AI was not let in");
-                "The channel was made, but AI could not be let in. Add it under Server Center > AI.".to_string()
+                "The channel was made, but AI could not be let in. Add it under Server Center > AI and bots.".to_string()
             }
         })
     } else {

@@ -374,13 +374,13 @@ pub fn mask_private_chats(
 }
 
 /// True when `text` @-mentions `name` as a whole word: `@name` not followed by
-/// another handle character. Matching ignores ASCII case.
+/// another handle character, and not inside a web address. Matching ignores ASCII case.
 pub fn mentions(text: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
     let is_handle_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    let lower = text.to_ascii_lowercase();
+    let lower = without_links(text).to_ascii_lowercase();
     let needle = format!("@{}", name.to_ascii_lowercase());
     let mut from = 0;
     while let Some(found) = lower[from..].find(&needle) {
@@ -395,7 +395,7 @@ pub fn mentions(text: &str, name: &str) -> bool {
             Some('.') => !lower[end + 1..].chars().next().is_some_and(is_handle_char),
             Some(c) => !is_handle_char(c),
         };
-        if before_ok && after_ok && !in_a_link(text, start) {
+        if before_ok && after_ok {
             return true;
         }
         from = start + 1;
@@ -403,16 +403,25 @@ pub fn mentions(text: &str, name: &str) -> bool {
     false
 }
 
-/// An @ inside a URL is part of the link, not a call.
-fn in_a_link(text: &str, at: usize) -> bool {
-    let start = text[..at].rfind(|c: char| c.is_whitespace()).map(|i| i + 1).unwrap_or(0);
-    let end = text[at..].find(|c: char| c.is_whitespace()).map(|i| at + i).unwrap_or(text.len());
-    let token = &text[start..end];
-    token.contains("://") || token.starts_with("www.")
+/// The text with every byte of its web addresses a space: an @ in one is part of it and
+/// calls nobody. An address begins with `http://`, `https://` or `www.` and ends at the next
+/// space. The page does the same (`notificationDisplay.ts`).
+pub fn without_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // JavaScript counts U+FEFF as a space too.
+    for word in text.split_inclusive(|c: char| c.is_whitespace() || c == '\u{feff}') {
+        let lower = word.to_ascii_lowercase();
+        let link = if lower.starts_with("www.") { Some(0) } else { ["http://", "https://"].iter().filter_map(|begin| lower.find(begin)).min() };
+        let (before, link) = word.split_at(link.unwrap_or(word.len()));
+        out.push_str(before);
+        out.extend(std::iter::repeat_n(' ', link.len()));
+    }
+    out
 }
 
 /// Whether the text calls anybody with an @, whoever that is.
-fn calls_somebody(text: &str) -> bool {
+pub fn calls_somebody(text: &str) -> bool {
+    let text = without_links(text);
     let mut before = ' ';
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -425,23 +434,29 @@ fn calls_somebody(text: &str) -> bool {
     false
 }
 
+/// Whom a text calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calls {
+    ThisBot,
+    SomebodyElse,
+    Nobody,
+}
+
 /// Whether a message without a call still talks to the bot. `said` is what its
 /// author wrote in the room up to and with that message, newest first, as (time,
-/// text). Their newest call decides: it must name the bot, and no pause since
+/// whom it calls). Their newest call decides: it must be this bot, and no pause since
 /// then may pass `FOLLOW_UP_MICROS`. Calling somebody else ends it.
-pub fn follows_a_call<'a>(said: impl IntoIterator<Item = (i64, &'a str)>, names: &[&str]) -> bool {
+pub fn follows_a_call(said: impl IntoIterator<Item = (i64, Calls)>) -> bool {
     let mut later = None;
-    for (at, text) in said {
+    for (at, calls) in said {
         if later.is_some_and(|later: i64| later.saturating_sub(at) > FOLLOW_UP_MICROS) {
             return false;
         }
-        if names.iter().any(|name| mentions(text, name)) {
-            return true;
+        match calls {
+            Calls::ThisBot => return true,
+            Calls::SomebodyElse => return false,
+            Calls::Nobody => later = Some(at),
         }
-        if calls_somebody(text) {
-            return false;
-        }
-        later = Some(at);
     }
     false
 }
@@ -512,13 +527,26 @@ mod tests {
         assert!(!mentions("@@hermes-bot", "hermes-bot"));
         assert!(!mentions("hermes-bot without an at sign", "hermes-bot"));
         assert!(!mentions("@hermes-bot", ""));
-        assert!(!mentions("see https://medium.com/@hermes-bot/post", "hermes-bot"));
+        for link in ["see https://medium.com/@hermes-bot/post", "(HTTP://x.y/@hermes-bot)", "www.medium.com/@hermes-bot", "a\u{3000}https://x.y/@hermes-bot"] {
+            assert!(!mentions(link, "hermes-bot"), "{link}");
+        }
+        // Only the address itself is left out, not what stands beside it or looks a bit like one.
+        for call in ["https://x.y @hermes-bot", "x://@hermes-bot", "https:// @hermes-bot", "see www.x.y\n@hermes-bot"] {
+            assert!(mentions(call, "hermes-bot"), "{call}");
+        }
     }
 
     #[test]
     fn a_follow_up_needs_no_new_call_until_a_long_pause_or_a_call_to_another() {
         let minute = 60_000_000;
-        let follows = |said: &[(i64, &str)]| follows_a_call(said.iter().map(|(at, text)| (at * minute, *text)), &["claude", "claude-wabi"]);
+        let calls = |text: &str| if ["claude", "claude-wabi"].iter().any(|name| mentions(text, name)) {
+            Calls::ThisBot
+        } else if calls_somebody(text) {
+            Calls::SomebodyElse
+        } else {
+            Calls::Nobody
+        };
+        let follows = |said: &[(i64, &str)]| follows_a_call(said.iter().map(|(at, text)| (at * minute, calls(text))));
         assert!(follows(&[(1, "and tomorrow?"), (0, "@claude what is for dinner?")]));
         assert!(follows(&[(1, "and tomorrow?"), (0, "@chatgpt @Claude-Wabi hello")]));
         // Each message starts the time again, up to the limit itself.

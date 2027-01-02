@@ -1,13 +1,18 @@
 //! What an ordinary bot hears, and the commands it registers.
 //!
-//! A bot with a key does not get the room's chat. It asks
-//! `GET /api/bot/inbox` and is given only messages meant for it: ones that
-//! @-mention it, answers to its own messages, and its own commands, in
-//! community rooms it can open. Private chats and groups never go in.
+//! A bot with a key does not get the room's chat. It asks `GET /api/bot/inbox` and is
+//! given only what is meant for it: messages that @-mention it, answers to its own
+//! messages, and its own commands, in community rooms it can open. Private chats and
+//! groups never go in.
 //!
-//! The inbox is memory only: the last 200 events or 15 minutes, whichever
-//! ends first. Each event is checked again when it is handed out. Commands
-//! live in `<data_dir>/bot_commands.json`, which an older server ignores.
+//! In memory only, and only for a bot that asked in the last 15 minutes: its last 200
+//! events of that time. An event is a message id. What the bot gets is made from the
+//! message as it is when it is handed out, and all rights are asked again then.
+//!
+//! A cursor is this start of the server and a number. One count runs for all bots, so a
+//! number is never given twice, also when what was kept for a bot has gone away.
+//!
+//! Commands live in `<data_dir>/bot_commands.json`, which an older server ignores.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,9 +22,13 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Notify;
-use wabidb::engine::wabi_store::WabiStore;
+use wabidb::{
+    domain::{Message, User},
+    engine::wabi_store::WabiStore,
+};
 
 use crate::{
+    auth_extractor::AuthUser,
     bot_policy::{self, mentions},
     channel_access,
     error::{AppError, Result},
@@ -63,137 +72,144 @@ pub struct CommandFile {
     pub bots: std::collections::BTreeMap<String, Vec<BotCommand>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Event {
-    seq: u64,
+    number: u64,
     at: i64,
     channel_id: String,
     message_id: String,
-    author_id: u64,
-    author_name: String,
 }
 
+/// The newest question of a bot.
 struct Listener {
     generation: u64,
     wake: Arc<Notify>,
 }
 
 struct BotHeard {
-    next: u64,
+    /// Nothing was kept before this number, so an older cursor is unknown.
+    since: u64,
     events: VecDeque<Event>,
-    listener: Option<Listener>,
-    last_asked: i64,
+    listener: Listener,
+    asked: i64,
 }
 
-impl Default for BotHeard {
-    fn default() -> Self {
-        Self { next: 1, events: VecDeque::new(), listener: None, last_asked: bot_policy::now_micros() }
+#[derive(Default)]
+struct Heard {
+    /// The newest number given to an event.
+    last: u64,
+    generations: u64,
+    bots: HashMap<u64, BotHeard>,
+}
+
+impl Heard {
+    /// What is kept for a bot that stopped asking goes away, and so does what is too old.
+    fn sweep(&mut self, now: i64) {
+        let cutoff = now - KEEP_MICROS;
+        self.bots.retain(|_, heard| heard.asked >= cutoff);
+        for heard in self.bots.values_mut() {
+            while heard.events.front().is_some_and(|event| event.at < cutoff) {
+                heard.events.pop_front();
+            }
+        }
     }
+}
+
+/// One question: whose turn it is, where it begins, and what wakes it.
+struct Question {
+    generation: u64,
+    wake: Arc<Notify>,
+    from: u64,
+    fresh: bool,
 }
 
 pub struct BotInbox {
     /// Random mark of this start. A cursor from another start is unknown.
     mark: String,
-    heard: Mutex<HashMap<u64, BotHeard>>,
+    heard: Mutex<Heard>,
 }
 
 impl Default for BotInbox {
     fn default() -> Self {
-        Self { mark: uuid::Uuid::new_v4().simple().to_string(), heard: Mutex::new(HashMap::new()) }
+        Self { mark: uuid::Uuid::new_v4().simple().to_string(), heard: Mutex::default() }
     }
 }
 
 impl BotInbox {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, BotHeard>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Heard> {
         self.heard.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn cursor(&self, seq: u64) -> String {
-        format!("{}:{seq}", self.mark)
+    fn cursor(&self, number: u64) -> String {
+        format!("{}:{number}", self.mark)
     }
 
     fn read_cursor(&self, given: Option<&str>) -> Option<u64> {
-        let given = given.filter(|cursor| !cursor.is_empty())?;
-        let (mark, seq) = given.split_once(':')?;
-        if mark != self.mark {
-            return None;
-        }
-        seq.parse().ok()
+        let (mark, number) = given?.split_once(':')?;
+        (mark == self.mark).then(|| number.parse().ok()).flatten()
     }
 
-    fn enqueue(&self, bot: u64, mut event: Event) {
-        let mut all = self.lock();
-        Self::drop_idle(&mut all);
-        let heard = all.entry(bot).or_default();
-        event.seq = heard.next;
-        heard.next += 1;
-        heard.events.push_back(event);
-        Self::trim(heard);
-        if let Some(listener) = &heard.listener {
-            listener.wake.notify_one();
-        }
+    /// The bots a message could be for: usually none, and then nobody looks any further.
+    fn asked_lately(&self, now: i64) -> Vec<u64> {
+        let mut heard = self.lock();
+        heard.sweep(now);
+        heard.bots.keys().copied().collect()
     }
 
-    fn trim(heard: &mut BotHeard) {
-        let cutoff = bot_policy::now_micros() - KEEP_MICROS;
-        while heard.events.front().is_some_and(|event| event.at < cutoff) {
-            heard.events.pop_front();
-        }
-        while heard.events.len() > KEEP {
-            heard.events.pop_front();
-        }
+    /// Called once a minute, so that what is kept also goes when nothing new is said.
+    pub fn sweep(&self, now: i64) {
+        self.lock().sweep(now);
     }
 
-    fn drop_idle(all: &mut HashMap<u64, BotHeard>) {
-        let cutoff = bot_policy::now_micros() - KEEP_MICROS;
-        for heard in all.values_mut() {
-            if heard.last_asked < cutoff {
-                heard.events.clear();
+    /// The number and its place in the line are given under one lock: put in later, a smaller
+    /// number would be thrown away unread when the bot confirms the bigger one.
+    fn put(&self, bot: u64, channel_id: &str, message_id: &str, now: i64) {
+        let mut heard = self.lock();
+        heard.sweep(now);
+        if !heard.bots.contains_key(&bot) {
+            return;
+        }
+        heard.last += 1;
+        let event = Event { number: heard.last, at: now, channel_id: channel_id.to_owned(), message_id: message_id.to_owned() };
+        if let Some(kept) = heard.bots.get_mut(&bot) {
+            kept.events.push_back(event);
+            if kept.events.len() > KEEP {
+                kept.events.pop_front();
             }
-            Self::trim(heard);
+            kept.listener.wake.notify_one();
         }
     }
 
-    fn take_over(&self, bot: u64) -> (u64, Arc<Notify>) {
-        let mut all = self.lock();
-        Self::drop_idle(&mut all);
-        let heard = all.entry(bot).or_default();
-        heard.last_asked = bot_policy::now_micros();
-        let generation = heard.listener.as_ref().map(|listener| listener.generation + 1).unwrap_or(1);
-        if let Some(old) = heard.listener.take() {
-            old.wake.notify_one();
+    /// A question begins, and every earlier one with the same key ends. Its cursor confirms
+    /// what came before. Without a cursor we know, it begins now.
+    fn begin(&self, bot: u64, after: Option<&str>, now: i64) -> Question {
+        let after = self.read_cursor(after);
+        let mut heard = self.lock();
+        heard.sweep(now);
+        heard.generations += 1;
+        let (generation, last, wake) = (heard.generations, heard.last, Arc::new(Notify::new()));
+        let listener = Listener { generation, wake: wake.clone() };
+        let old = heard.bots.remove(&bot);
+        if let Some(old) = &old {
+            old.listener.wake.notify_one();
         }
-        let wake = Arc::new(Notify::new());
-        heard.listener = Some(Listener { generation, wake: wake.clone() });
-        (generation, wake)
-    }
-
-    fn still_ours(&self, bot: u64, generation: u64) -> bool {
-        self.lock().get(&bot).and_then(|heard| heard.listener.as_ref()).is_some_and(|listener| listener.generation == generation)
-    }
-
-    fn snapshot(&self, bot: u64, after: Option<u64>) -> (u64, bool, Vec<Event>) {
-        let mut all = self.lock();
-        Self::drop_idle(&mut all);
-        let heard = all.entry(bot).or_default();
-        heard.last_asked = bot_policy::now_micros();
-        Self::trim(heard);
-        let latest = heard.next.saturating_sub(1);
-        let Some(after) = after else {
-            return (latest, true, Vec::new());
+        let known = after.and_then(|after| old.filter(|old| (old.since..=last).contains(&after)).map(|old| (after, old)));
+        let (from, fresh, kept) = match known {
+            Some((after, mut old)) => {
+                old.events.retain(|event| event.number > after);
+                (after, false, BotHeard { listener, asked: now, ..old })
+            }
+            None => (last, true, BotHeard { since: last, events: VecDeque::new(), listener, asked: now }),
         };
-        if after > latest {
-            return (latest, true, Vec::new());
-        }
-        let events = heard.events.iter().filter(|event| event.seq > after).cloned().collect();
-        (latest, false, events)
+        heard.bots.insert(bot, kept);
+        Question { generation, wake, from, fresh }
     }
 
-    fn confirm(&self, bot: u64, after: u64) {
-        let mut all = self.lock();
-        if let Some(heard) = all.get_mut(&bot) {
-            heard.events.retain(|event| event.seq > after);
-        }
+    /// What came after `from`, and the newest number there is. `None` when a newer question took over.
+    fn look(&self, bot: u64, generation: u64, from: u64) -> Option<(u64, Vec<Event>)> {
+        let heard = self.lock();
+        let kept = heard.bots.get(&bot).filter(|kept| kept.listener.generation == generation)?;
+        Some((heard.last, kept.events.iter().filter(|event| event.number > from).cloned().collect()))
     }
 }
 
@@ -211,7 +227,18 @@ impl BotCommands {
     }
 
     pub fn has(&self, bot: u64, name: &str) -> bool {
-        self.of(bot).iter().any(|command| command.name == name)
+        self.store.get().is_ok_and(|file| file.bots.get(&bot.to_string()).is_some_and(|all| all.iter().any(|command| command.name == name)))
+    }
+
+    /// Whether this text is a command of any bot, in whatever room.
+    pub fn is_one(&self, text: &str) -> bool {
+        parse_command(text).is_some_and(|(name, ..)| self.store.get().is_ok_and(|file| file.bots.values().flatten().any(|command| command.name == name)))
+    }
+
+    /// The bots that registered any.
+    fn all(&self) -> Vec<(u64, Vec<BotCommand>)> {
+        let file = self.store.get().unwrap_or_default();
+        file.bots.iter().filter_map(|(bot, commands)| Some((bot.parse().ok()?, commands.clone()))).collect()
     }
 
     pub fn set(&self, bot: u64, commands: Vec<BotCommand>) -> Result<()> {
@@ -224,8 +251,11 @@ impl BotCommands {
         }).map_err(sidecar)
     }
 
+    /// A bot that is gone is in no menu, whether or not this could be saved.
     pub fn forget(&self, bot: u64) {
-        let _ = self.set(bot, Vec::new());
+        if let Err(error) = self.set(bot, Vec::new()) {
+            tracing::warn!(%error, bot, "the commands of a bot that is gone are still in bot_commands.json");
+        }
     }
 }
 
@@ -241,7 +271,7 @@ pub fn parse_command(text: &str) -> Option<(String, Option<String>, String)> {
     let rest = line.strip_prefix('/')?;
     let (head, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let (name, named) = match head.split_once('@') {
-        Some((name, bot)) if !bot.is_empty() => (name, Some(bot.to_ascii_lowercase())),
+        Some((name, bot)) if !bot.is_empty() => (name, Some(in_one_word(bot))),
         Some(_) => return None,
         None => (head, None),
     };
@@ -250,6 +280,11 @@ pub fn parse_command(text: &str) -> Option<(String, Option<String>, String)> {
         return None;
     }
     Some((name, named, tail.trim().to_owned()))
+}
+
+/// How a bot is named behind a command: nothing after a space belongs to it any more.
+fn in_one_word(name: &str) -> String {
+    name.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -287,155 +322,162 @@ pub fn checked_commands(raw: &[BotCommand]) -> Result<Vec<BotCommand>> {
     Ok(commands)
 }
 
-/// A command in this text that calls this bot, if any.
-pub fn command_calls(state: &AppState, bot: u64, username: &str, handle: Option<&str>, text: &str) -> Option<(String, String)> {
+/// The command in this text and what follows it, if it calls this bot.
+pub fn command_for(state: &AppState, bot: &User, text: &str) -> Option<(String, String)> {
     let (name, named, rest) = parse_command(text)?;
-    if !state.bot_commands.has(bot, &name) {
-        return None;
+    let meant = named.is_none_or(|named| names(bot).any(|name| in_one_word(name) == named));
+    (meant && state.bot_commands.has(bot.user_id, &name)).then_some((name, rest))
+}
+
+fn names(bot: &User) -> impl Iterator<Item = &str> {
+    std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref())
+}
+
+/// Whether the text calls this bot, with an @ or with one of its commands. Both ways go
+/// through the same rules (`api::bots::require_trigger`).
+pub fn calls(state: &AppState, bot: &User, text: &str) -> bool {
+    names(bot).any(|name| mentions(text, name)) || command_for(state, bot, text).is_some()
+}
+
+/// Why this message is for the bot.
+enum Meant {
+    Command(String, String),
+    Reply,
+    Mention,
+}
+
+async fn meant_for(state: &AppState, bot: &User, message: &Message) -> Result<Option<Meant>> {
+    if let Some((name, rest)) = command_for(state, bot, &message.content) {
+        return Ok(Some(Meant::Command(name, rest)));
     }
-    if let Some(named) = named {
-        let names = std::iter::once(username).chain(handle);
-        if !names.into_iter().any(|known| known.eq_ignore_ascii_case(&named)) {
-            return None;
+    if let Some(id) = message.extras.reply_to.as_deref() {
+        let answered = state.wdb.get_message_typed(id).await?;
+        if answered.is_some_and(|answered| answered.author_user_id == bot.user_id && answered.channel_id == message.channel_id && !answered.is_deleted) {
+            return Ok(Some(Meant::Reply));
         }
     }
-    Some((name, rest))
+    Ok(calls(state, bot, &message.content).then_some(Meant::Mention))
 }
 
-fn ordinary_bots(state: &AppState) -> Vec<u64> {
-    let off = state.bot_registry.switched_off_now();
-    state.bot_registry.ids().into_iter().filter(|bot| !off.contains(bot) && !state.bot_addresses.is_address(*bot)).collect()
+/// A guest's message calls no bot, and neither does what came through an address that posts.
+async fn can_call(state: &AppState, message: &Message) -> Result<Option<User>> {
+    if state.bot_addresses.is_address(message.author_user_id) {
+        return Ok(None);
+    }
+    Ok(state.wdb.get_user(message.author_user_id).await?.filter(|author| !crate::guest_departure::is_guest_row(author)))
 }
 
-/// After a community message is stored, tell every bot it is meant for.
-pub async fn heard(state: &AppState, channel_id: &str, message_id: &str) {
-    let bots = ordinary_bots(state);
-    if bots.is_empty() {
-        return;
-    }
-    let Ok(Some(channel)) = state.wdb.get_channel(channel_id).await else { return };
-    if channel_access::is_conversation(channel.channel_kind) {
-        return;
-    }
-    if crate::ai_spaces::is_human_space(state, &channel).await {
-        return;
-    }
-    let Ok(Some(message)) = state.wdb.get_message_typed(message_id).await else { return };
-    if message.is_deleted || message.is_spoiler || crate::api::e2ee::is_ciphertext(&message.content) {
-        return;
-    }
-    let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
-    if crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros) {
-        return;
-    }
-    let author = match state.wdb.get_user(message.author_user_id).await {
-        Ok(Some(user)) => user,
-        _ => return,
-    };
-    let reply_author = match message.extras.reply_to.as_deref() {
-        Some(id) => state.wdb.get_message_typed(id).await.ok().flatten().filter(|quoted| quoted.channel_id == channel_id && !quoted.is_deleted).map(|quoted| quoted.author_user_id),
-        None => None,
-    };
+/// Put a stored message in the line of every bot it is meant for. Whether the bot gets it is
+/// decided when it asks.
+pub async fn heard(state: &AppState, channel_id: &str, message_id: &str) -> Result<()> {
     let now = bot_policy::now_micros();
-    for bot in bots {
+    let off = state.bot_registry.switched_off_now();
+    let mut here = Vec::new();
+    for bot in state.bot_inbox.asked_lately(now) {
+        if !off.contains(&bot) && channel_access::is_member(state, bot as i64, channel_id).await? {
+            here.push(bot);
+        }
+    }
+    if here.is_empty() {
+        return Ok(());
+    }
+    let Some(channel) = state.wdb.get_channel(channel_id).await? else { return Ok(()) };
+    if channel_access::is_conversation(channel.channel_kind) {
+        return Ok(());
+    }
+    let Some(message) = state.wdb.get_message_typed(message_id).await? else { return Ok(()) };
+    if can_call(state, &message).await?.is_none() {
+        return Ok(());
+    }
+    for bot in here {
         if bot == message.author_user_id {
             continue;
         }
-        if !matches!(channel_access::is_member(state, bot as i64, channel_id).await, Ok(true)) {
-            continue;
+        let Some(account) = state.wdb.get_user(bot).await? else { continue };
+        if meant_for(state, &account, &message).await?.is_some() {
+            state.bot_inbox.put(bot, channel_id, message_id, now);
         }
-        let Ok(Some(account)) = state.wdb.get_user(bot).await else { continue };
-        let meant = command_calls(state, bot, &account.username, account.handle.as_deref(), &message.content).is_some()
-            || reply_author == Some(bot)
-            || mentions(&message.content, &account.username)
-            || account.handle.as_deref().is_some_and(|handle| mentions(&message.content, handle));
-        if !meant {
-            continue;
-        }
-        state.bot_inbox.enqueue(bot, Event {
-            seq: 0, at: now, channel_id: channel_id.to_owned(), message_id: message_id.to_owned(),
-            author_id: author.user_id, author_name: author.username.clone(),
-        });
     }
+    Ok(())
 }
 
-/// Tell the bots after the people already have the message.
-pub fn heard_later(state: Arc<AppState>, channel_id: String, message_id: String) {
+/// `heard` for a message that has gone out to the people already, so nobody waits for it. On a
+/// server where no bot listens this is one look into memory.
+pub fn heard_later(state: &Arc<AppState>, channel_id: &str, message_id: &str) {
+    if state.bot_inbox.asked_lately(bot_policy::now_micros()).is_empty() {
+        return;
+    }
+    let (state, channel_id, message_id) = (state.clone(), channel_id.to_owned(), message_id.to_owned());
     tokio::spawn(async move {
-        heard(&state, &channel_id, &message_id).await;
+        if let Err(error) = heard(&state, &channel_id, &message_id).await {
+            tracing::warn!(%error, "a message could not be put in the line of a bot");
+        }
     });
 }
 
-pub async fn inbox(state: &AppState, auth: &crate::auth_extractor::AuthUser, after: Option<&str>, wait: u64) -> Result<Value> {
+/// How long a question may stay open: below the time limit of every request.
+fn longest_wait() -> u64 {
+    MAX_WAIT.min(crate::app_router::api_time_limit().as_secs().saturating_sub(5))
+}
+
+/// The bot's question. It answers as soon as there is something, and else after `wait` seconds.
+pub async fn inbox(state: &AppState, auth: &AuthUser, after: Option<&str>, wait: u64) -> Result<Value> {
     if !auth.is_bot {
         return Err(AppError::Forbidden("Only bot accounts can use /api/bot/inbox".into()));
     }
-    if state.bot_addresses.is_address(auth.user_id as u64) {
+    let bot = auth.user_id as u64;
+    if state.bot_addresses.is_address(bot) {
         return Err(AppError::Forbidden("An address that posts does not listen".into()));
     }
-    let wait = wait.min(MAX_WAIT);
-    let bot = auth.user_id as u64;
-    let parsed = state.bot_inbox.read_cursor(after);
-    let first = after.filter(|cursor| !cursor.is_empty()).is_none();
-    let unknown = !first && parsed.is_none();
-    let (generation, wake) = state.bot_inbox.take_over(bot);
-    state.member_ai_use.note(bot);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
+    let taken_over = || AppError::Conflict(NEWER_LISTENER.into());
     let mut stop = state.stopping.clone();
-    let mut cursor = if first || unknown {
-        state.bot_inbox.snapshot(bot, Some(0)).0
-    } else {
-        parsed.unwrap()
-    };
-    let began_fresh = first || unknown;
+    let question = state.bot_inbox.begin(bot, after, bot_policy::now_micros());
+    let end = tokio::time::Instant::now() + Duration::from_secs(wait.min(longest_wait()));
+    let mut from = question.from;
     loop {
-        if *stop.borrow() {
-            return Ok(json!({ "events": [], "cursor": state.bot_inbox.cursor(cursor), "fresh": began_fresh }));
-        }
-        if !state.bot_inbox.still_ours(bot, generation) {
-            return Err(AppError::Conflict(NEWER_LISTENER.into()));
-        }
-        if !began_fresh {
-            state.bot_inbox.confirm(bot, cursor);
-        }
-        let notified = wake.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let (latest, unknown_now, pending) = state.bot_inbox.snapshot(bot, Some(cursor));
-        if unknown_now {
-            cursor = latest;
-        }
+        // Before the look: an event that comes right after it still wakes this question.
+        let woken = question.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        state.member_ai_use.note(bot);
+        let (newest, waiting) = state.bot_inbox.look(bot, question.generation, from).ok_or_else(taken_over)?;
         let mut events = Vec::new();
-        for event in pending {
-            if let Some(ready) = still_meant(state, auth, &event).await? {
-                events.push(ready);
+        for event in &waiting {
+            match still_meant(state, auth, event).await {
+                Ok(Some(ready)) => events.push(ready),
+                Ok(None) => {}
+                // The others are still good.
+                Err(error) => tracing::warn!(%error, bot, "one event of a bot could not be handed out"),
             }
         }
-        if !events.is_empty() {
-            let next = events.last().and_then(|event| event["cursor"].as_str()).unwrap_or("0");
-            return Ok(json!({ "events": events, "cursor": next, "fresh": began_fresh }));
+        from = newest;
+        let over = *stop.borrow_and_update() || tokio::time::Instant::now() >= end;
+        if over || !events.is_empty() {
+            // A key that was renewed meanwhile, or a pause, ends it here.
+            drop(auth.admit_current(state).await?);
+            state.bot_inbox.look(bot, question.generation, from).ok_or_else(taken_over)?;
+            // Two messages of one moment can have been put in the other way round.
+            events.sort_by_key(|(place, _)| *place);
+            let events: Vec<Value> = events.into_iter().map(|(_, event)| event).collect();
+            return Ok(json!({ "events": events, "cursor": state.bot_inbox.cursor(newest), "fresh": question.fresh }));
         }
-        if wait == 0 || tokio::time::Instant::now() >= deadline {
-            return Ok(json!({ "events": [], "cursor": state.bot_inbox.cursor(latest.max(cursor)), "fresh": began_fresh }));
-        }
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         tokio::select! {
-            _ = notified => {}
-            _ = tokio::time::sleep(left) => {}
+            _ = woken => {}
+            _ = tokio::time::sleep_until(end) => {}
             _ = stop.changed() => {}
-        }
-        state.member_ai_use.note(bot);
-        let _ = auth.admit_current(state).await?;
-        if !began_fresh {
-            cursor = parsed.unwrap_or(cursor);
         }
     }
 }
 
-async fn still_meant(state: &AppState, auth: &crate::auth_extractor::AuthUser, event: &Event) -> Result<Option<Value>> {
+/// The event as the message is now, and its place in the chat. `None` when the bot may not
+/// have it any more, or when the message no longer calls it.
+async fn still_meant(state: &AppState, auth: &AuthUser, event: &Event) -> Result<Option<(u64, Value)>> {
+    let bot = auth.user_id as u64;
     if state.bots_paused().await {
         return Ok(None);
     }
+    // Every ban and removal takes the writer.
+    let membership = state.membership_gate.clone().read_owned().await;
     let channel = match channel_access::require_access(state, auth.user_id, &event.channel_id).await {
         Ok(channel) => channel,
         Err(AppError::Forbidden(_) | AppError::NotFound(_)) => return Ok(None),
@@ -445,86 +487,83 @@ async fn still_meant(state: &AppState, auth: &crate::auth_extractor::AuthUser, e
         return Ok(None);
     }
     let Some(message) = state.wdb.get_message_typed(&event.message_id).await? else { return Ok(None) };
-    if message.is_deleted || message.channel_id != event.channel_id || message.is_spoiler || crate::api::e2ee::is_ciphertext(&message.content) {
+    if message.is_deleted
+        || message.channel_id != event.channel_id
+        || crate::api::e2ee::is_ciphertext(&message.content)
+        || crate::ai_spaces::is_hidden(crate::ai_spaces::hidden_before(state, &channel).await, message.created_at_micros)
+    {
         return Ok(None);
     }
-    let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
-    if crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros) {
+    let Some(author) = can_call(state, &message).await? else { return Ok(None) };
+    let by_bot = state.bot_registry.is_bot(author.user_id).await;
+    if crate::member_ai_wake::caller_is_out(state, bot, &event.message_id, author.user_id, by_bot, None, &event.channel_id).await? {
         return Ok(None);
     }
-    if crate::member_ai_wake::caller_is_out(state, auth.user_id as u64, &event.message_id, event.author_id, state.bot_registry.is_bot(event.author_id).await, None, &event.channel_id).await? {
+    let Some(account) = state.wdb.get_user(bot).await? else { return Ok(None) };
+    let Some(meant) = meant_for(state, &account, &message).await? else { return Ok(None) };
+    drop(membership);
+    // One program that hears another could go on for ever: it hears only what the owner's
+    // limits for AIs that answer each other leave it.
+    if by_bot && !crate::api::bots::may_be_called_by_a_bot(state, auth, &channel, &event.message_id).await? {
         return Ok(None);
     }
-    let Some(account) = state.wdb.get_user(auth.user_id as u64).await? else { return Ok(None) };
-    let reply_author = match message.extras.reply_to.as_deref() {
-        Some(id) => state.wdb.get_message_typed(id).await.ok().flatten().filter(|quoted| quoted.channel_id == event.channel_id && !quoted.is_deleted).map(|quoted| quoted.author_user_id),
-        None => None,
-    };
-    let command = command_calls(state, auth.user_id as u64, &account.username, account.handle.as_deref(), &message.content);
-    let kind = if command.is_some() {
-        "command"
-    } else if reply_author == Some(auth.user_id as u64) {
-        "reply"
-    } else if mentions(&message.content, &account.username) || account.handle.as_deref().is_some_and(|handle| mentions(&message.content, handle)) {
-        "mention"
-    } else {
-        return Ok(None);
-    };
     let mut row = json!({
-        "cursor": state.bot_inbox.cursor(event.seq),
-        "kind": kind,
+        "kind": match meant { Meant::Command(..) => "command", Meant::Reply => "reply", Meant::Mention => "mention" },
         "channelId": event.channel_id,
         "messageId": event.message_id,
         "text": message.content,
-        "author": { "id": event.author_id, "name": event.author_name },
+        "author": { "id": author.user_id, "name": author.username },
     });
-    if let Some((name, rest)) = command {
+    if let Meant::Command(name, rest) = meant {
         row["command"] = json!(name);
         row["rest"] = json!(rest);
     }
-    Ok(Some(row))
+    Ok(Some((message.commit_seq, row)))
 }
 
-/// Commands of bots in this room, for the `/` menu.
-pub async fn room_commands(state: &AppState, auth: &crate::auth_extractor::AuthUser, channel_id: &str) -> Result<Value> {
+/// Commands of the bots in this room, for the `/` menu: only what works here now.
+pub async fn room_commands(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Value> {
     if auth.is_bot {
         return Err(AppError::Forbidden("Bot commands of a room are for people".into()));
     }
+    let nothing = || Ok(json!({ "commands": [] }));
     let channel = channel_access::require_access(state, auth.user_id, channel_id).await?;
-    if channel_access::is_conversation(channel.channel_kind) {
-        return Ok(json!({ "commands": [] }));
+    let off = state.bot_registry.switched_off_now();
+    let mut bots = state.bot_commands.all();
+    bots.retain(|(bot, _)| !off.contains(bot));
+    // A guest's message calls no bot.
+    if bots.is_empty() || auth.is_guest || channel_access::is_conversation(channel.channel_kind) || state.bots_paused().await {
+        return nothing();
     }
-    let bots = ordinary_bots(state);
-    if bots.is_empty() {
-        return Ok(json!({ "commands": [] }));
-    }
-    let mut listed = Vec::new();
-    let mut counts: HashMap<String, usize> = HashMap::new();
     let mut rows = Vec::new();
-    for bot in bots {
-        if !matches!(channel_access::is_member(state, bot as i64, channel_id).await, Ok(true)) {
+    for (bot, commands) in bots {
+        if !channel_access::is_member(state, bot as i64, channel_id).await? {
             continue;
         }
-        if channel_access::require_access(state, bot as i64, channel_id).await.is_err() {
-            continue;
+        match channel_access::require_participation(state, bot as i64, channel_id).await {
+            Ok(_) => {}
+            Err(AppError::Forbidden(_) | AppError::NotFound(_) | AppError::Restricted { .. }) => continue,
+            Err(error) => return Err(error),
         }
         let Some(user) = state.wdb.get_user(bot).await? else { continue };
-        for command in state.bot_commands.of(bot) {
-            *counts.entry(command.name.clone()).or_default() += 1;
-            rows.push((command, user.username.clone(), user.profile_picture.clone(), bot));
-        }
+        rows.extend(commands.into_iter().map(|command| (command, user.clone())));
     }
-    for (command, username, picture, bot) in rows {
-        let shared = counts.get(&command.name).copied().unwrap_or(0) > 1;
-        listed.push(json!({
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for (command, _) in &rows {
+        *counts.entry(command.name.clone()).or_default() += 1;
+    }
+    rows.sort_by(|(a, one), (b, two)| (&a.name, one.user_id).cmp(&(&b.name, two.user_id)));
+    let listed: Vec<Value> = rows.into_iter().map(|(command, user)| {
+        let shared = counts[&command.name] > 1;
+        json!({
             "name": command.name,
             "description": command.description,
-            "botUserId": bot,
-            "botName": username,
-            "picture": picture,
-            "typed": if shared { format!("/{}@{}", command.name, username) } else { format!("/{}", command.name) },
-        }));
-    }
+            "botUserId": user.user_id,
+            "botName": user.username,
+            "picture": user.profile_picture,
+            "typed": if shared { format!("/{}@{}", command.name, in_one_word(&user.username)) } else { format!("/{}", command.name) },
+        })
+    }).collect();
     Ok(json!({ "commands": listed }))
 }
 
@@ -603,27 +642,113 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_cursor_from_another_start_is_unknown() {
-        let inbox = BotInbox::default();
-        assert!(inbox.read_cursor(Some("57")).is_none());
-        assert!(inbox.read_cursor(Some("other:1")).is_none());
-        let mine = inbox.cursor(3);
-        assert_eq!(inbox.read_cursor(Some(&mine)), Some(3));
+    fn numbers(inbox: &BotInbox, bot: u64, question: &Question, from: u64) -> Option<(u64, Vec<u64>)> {
+        inbox.look(bot, question.generation, from).map(|(newest, events)| (newest, events.iter().map(|event| event.number).collect()))
     }
 
     #[test]
-    fn number_and_putting_in_stay_together() {
+    fn a_cursor_we_do_not_know_begins_now() {
         let inbox = BotInbox::default();
-        let first = Event { seq: 0, at: bot_policy::now_micros(), channel_id: "c".into(), message_id: "a".into(), author_id: 1, author_name: "hana".into() };
-        let second = Event { seq: 0, at: bot_policy::now_micros(), channel_id: "c".into(), message_id: "b".into(), author_id: 1, author_name: "hana".into() };
+        assert!(inbox.begin(7, None, 0).fresh);
+        inbox.put(7, "c", "a", 0);
+        inbox.put(7, "c", "b", 0);
+        for unknown in ["57", "other:1", "other:57", "", "::"] {
+            inbox.put(7, "c", "x", 0);
+            let question = inbox.begin(7, Some(unknown), 0);
+            assert!(question.fresh, "{unknown}");
+            assert!(numbers(&inbox, 7, &question, question.from).unwrap().1.is_empty(), "{unknown}");
+        }
+        // One of this start that says more than was ever given out.
+        assert!(inbox.begin(7, Some(&inbox.cursor(999)), 0).fresh);
+        // And one that is older than what is kept for this bot.
+        assert!(inbox.begin(7, Some(&inbox.cursor(1)), 0).fresh);
+        let question = inbox.begin(7, Some(&inbox.cursor(question_end(&inbox))), 0);
+        assert!(!question.fresh);
+    }
+
+    fn question_end(inbox: &BotInbox) -> u64 {
+        inbox.lock().last
+    }
+
+    /// Many messages at once, and a program that confirms all the time. With the number taken
+    /// under one lock and put in under another, some never arrive.
+    #[test]
+    fn nothing_gets_lost_while_many_write_and_one_confirms() {
+        const WRITERS: u64 = 8;
+        const EACH: u64 = 400;
+        let inbox = BotInbox::default();
+        let mut question = inbox.begin(7, None, 0);
+        let mut got = Vec::new();
         std::thread::scope(|scope| {
-            scope.spawn(|| inbox.enqueue(7, first.clone()));
-            scope.spawn(|| inbox.enqueue(7, second.clone()));
+            for writer in 0..WRITERS {
+                let inbox = &inbox;
+                scope.spawn(move || for n in 0..EACH {
+                    // Never more waiting than are kept.
+                    while inbox.lock().bots[&7].events.len() > KEEP / 2 {
+                        std::thread::yield_now();
+                    }
+                    inbox.put(7, "c", &format!("{writer}-{n}"), 0);
+                });
+            }
+            let started = std::time::Instant::now();
+            while got.len() < (WRITERS * EACH) as usize && started.elapsed() < Duration::from_secs(20) {
+                let (newest, events) = inbox.look(7, question.generation, question.from).unwrap();
+                got.extend(events.into_iter().map(|event| event.message_id));
+                question = inbox.begin(7, Some(&inbox.cursor(newest)), 0);
+                assert!(!question.fresh);
+            }
         });
-        let (_, _, events) = inbox.snapshot(7, Some(0));
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[0].seq, 1);
-        assert_eq!(events[1].seq, 2);
+        assert_eq!(got.len(), (WRITERS * EACH) as usize);
+        assert_eq!(got.iter().collect::<HashSet<_>>().len(), got.len(), "one came twice");
+    }
+
+    #[test]
+    fn a_newer_question_ends_the_older_one_and_takes_over_what_waits() {
+        let inbox = BotInbox::default();
+        let first = inbox.begin(7, None, 0);
+        inbox.put(7, "c", "a", 0);
+        let second = inbox.begin(7, Some(&inbox.cursor(first.from)), 0);
+        assert!(numbers(&inbox, 7, &first, 0).is_none());
+        assert_eq!(numbers(&inbox, 7, &second, second.from), Some((1, vec![1])));
+    }
+
+    #[test]
+    fn only_the_last_two_hundred_are_kept() {
+        let inbox = BotInbox::default();
+        let question = inbox.begin(7, None, 0);
+        for n in 0..250 {
+            inbox.put(7, "c", &n.to_string(), 0);
+        }
+        let (newest, events) = numbers(&inbox, 7, &question, 0).unwrap();
+        assert_eq!((newest, events.len(), events[0]), (250, 200, 51));
+    }
+
+    /// Nothing new is said here: the sweep of every minute does it alone.
+    #[test]
+    fn what_nobody_asks_for_goes_away_by_itself() {
+        let inbox = BotInbox::default();
+        let minute = 60 * 1_000_000;
+        let question = inbox.begin(7, None, 0);
+        inbox.put(7, "c", "old", 0);
+        inbox.put(7, "c", "new", 10 * minute);
+        inbox.sweep(15 * minute);
+        assert_eq!(numbers(&inbox, 7, &question, 0).unwrap().1, [1, 2], "the last moment");
+        // It asked again meanwhile, so only the event that is too old goes.
+        let again = inbox.begin(7, Some(&inbox.cursor(0)), 15 * minute);
+        assert!(!again.fresh);
+        inbox.sweep(15 * minute + 1);
+        assert_eq!(numbers(&inbox, 7, &again, 0).unwrap().1, [2]);
+        inbox.sweep(30 * minute + 1);
+        assert!(inbox.lock().bots.is_empty(), "and then the bot itself");
+        inbox.put(7, "c", "nobody listens", 31 * minute);
+        assert!(inbox.lock().bots.is_empty());
+        // It comes back with its old cursor, and learns that it missed something.
+        assert!(inbox.begin(7, Some(&inbox.cursor(2)), 31 * minute).fresh);
+    }
+
+    #[test]
+    fn a_bot_is_named_in_one_word_behind_a_command() {
+        assert_eq!(in_one_word("My Dice"), "mydice");
+        assert_eq!(parse_command("/roll@MyDice 2d6"), Some(("roll".into(), Some("mydice".into()), "2d6".into())));
     }
 }

@@ -1,4 +1,4 @@
-//! The server's AIs as the owner sees them, in one table (Server Center › AI), and what
+//! The server's AIs as the owner sees them, in one table (Server Center › AI and bots), and what
 //! the owner changes there: what an AI may do in a room, its name, and that it is gone.
 //!
 //! - GET  /api/bot/ais             every AI that is not disconnected or switched off
@@ -281,6 +281,11 @@ async fn row(state: &AppState, user: &User, connections: Vec<(Connection, Vec<Se
         "computer": own.is_some_and(|ai| ai.computer),
         "project": project,
         "keeper": keeper,
+        // An address posts in this one channel and nowhere else.
+        "posts": match state.bot_addresses.of_bot(bot) {
+            Ok(Some(address)) => state.wdb.get_channel(&address.channel_id).await?.map(|channel| json!({ "id": channel.channel_id, "name": channel.name })),
+            _ => None,
+        },
         "connections": connections.iter().map(|(connection, _)| super::ai_connect::view(connection)).collect::<Vec<_>>(),
         "people": people,
         // Seconds. Null: nobody knows, as for a key that was not used since the server started.
@@ -421,14 +426,79 @@ async fn can_come_back(state: &AppState, user: &User) -> bool {
 /// Give a disconnected AI a new key, under this name and in no room, as a new one starts.
 /// Call it under GRANTS and the writer of the membership gate.
 pub(super) async fn wake_up(state: &Arc<AppState>, bot: u64, name: &str) -> Result<String> {
+    // The key itself is dropped here. Only its fingerprint is used.
+    Ok(wake_up_with_key(state, bot, name).await?.1)
+}
+
+async fn wake_up_with_key(state: &Arc<AppState>, bot: u64, name: &str) -> Result<(String, String)> {
+    // It may have been an ordinary bot or an address before.
+    state.bot_addresses.forget_bot(bot)?;
+    state.bot_commands.forget(bot);
     leave_every_room(state, bot).await?;
     if state.wdb.get_user(bot).await?.is_some_and(|user| user.username != name) {
         super::auth::refuse_taken_names_but(state, Some(bot), &[(name, "Name")]).await?;
         state.wdb.update_user(bot, UserUpdate { username: Some(name.to_owned()), ..Default::default() }).await?;
     }
-    // The key itself is dropped here. Only its fingerprint is used.
-    state.bot_registry.rotate(bot).await?;
-    state.bot_registry.fingerprint(bot).await.ok_or_else(|| AppError::Internal("a woken AI has no key".into()))
+    let no_key = || AppError::Internal("a woken AI has no key".into());
+    let key = state.bot_registry.rotate(bot).await?.ok_or_else(no_key)?;
+    Ok((key, state.bot_registry.fingerprint(bot).await.ok_or_else(no_key)?))
+}
+
+/// The account of a bot or an address the owner just made, in no room yet.
+pub(super) struct MadeAccount {
+    pub(super) bot: u64,
+    pub(super) key: String,
+    pub(super) fingerprint: String,
+    new: bool,
+}
+
+impl MadeAccount {
+    /// Something after it failed: nobody gets its key, and what was new leaves nothing behind.
+    pub(super) async fn take_back(self, state: &Arc<AppState>) {
+        if let Err(error) = state.bot_registry.disable(self.bot).await {
+            tracing::error!(%error, bot = self.bot, "a bot that was not finished keeps a key nobody has");
+        }
+        if let Err(error) = leave_every_room(state, self.bot).await {
+            tracing::error!(%error, bot = self.bot, "a bot that was not finished is still in a room");
+        }
+        if let Err(error) = state.bot_addresses.forget_bot(self.bot) {
+            tracing::warn!(%error, bot = self.bot, "an address that was not finished is still in bot_addresses.json; it is dead");
+        }
+        if self.new {
+            super::bots::take_back(state, self.bot).await;
+        }
+    }
+}
+
+/// An account for a bot of the owner's under this name. The name of one that was removed is
+/// not taken: that account comes back with a new key, as it does for an AI.
+/// Call it under GRANTS and the writer of the membership gate.
+pub(super) async fn make_account(state: &Arc<AppState>, name: &str) -> Result<MadeAccount> {
+    state.member_ais.refresh();
+    let accounts = state.wdb.list_users().await?;
+    match holder(state, &accounts, name).await {
+        Holder::Somebody => Err(AppError::BadRequest("Username already taken".into())),
+        Holder::Gone(bot) => {
+            let (key, fingerprint) = wake_up_with_key(state, bot, name).await?;
+            Ok(MadeAccount { bot, key, fingerprint, new: false })
+        }
+        Holder::Nobody => {
+            state.sync_name_rule().await;
+            // Bots have no password: a random one, so that nobody can sign in as it.
+            let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
+            let bot = state.wdb.create_user(name, Some(&name.to_lowercase()), &dummy).await?;
+            state.member_ais.forget_reused(bot);
+            let (key, record) = super::bots::first_key(state, bot).await?;
+            let made = MadeAccount { bot, key, fingerprint: record.token_hash, new: true };
+            // The number of a deleted account can come again.
+            state.bot_commands.forget(bot);
+            if let Err(error) = state.bot_addresses.forget_bot(bot) {
+                made.take_back(state).await;
+                return Err(error);
+            }
+            Ok(made)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -480,8 +550,7 @@ pub(super) async fn end(state: &Arc<AppState>, auth: AuthUser, which: Which) -> 
         }
         // The key first: if anything after it fails, access has still ended.
         state.bot_registry.disable(bot).await?;
-        let _ = state.bot_addresses.forget_bot(bot);
-        state.bot_commands.forget(bot);
+        super::bots::forget_what_it_was(&state, bot);
         let project = own.iter().find_map(|connection| match &connection.reach {
             Reach::Project(channel) => Some(channel.clone()),
             _ => None,
