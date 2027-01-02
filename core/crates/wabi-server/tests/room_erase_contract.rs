@@ -228,10 +228,10 @@ async fn the_answer_counts_the_messages_of_every_room_that_went() {
     assert_eq!(server.state.wdb.list_messages_typed(&kept, 50).await.unwrap().len(), 1);
 }
 
-/// The list of what staff did, as the overview of the admins shows it.
+/// What the overview of the admins says about deleted rooms, the newest first.
 async fn recorded(server: &Server) -> Vec<Value> {
     let stats = ok(server, "GET", "/admin/stats", server.owner, Value::Null).await;
-    stats["recentAudit"].as_array().unwrap().clone()
+    stats["recentAudit"].as_array().unwrap().iter().filter(|line| line["action"] == "channels_deleted").cloned().collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
