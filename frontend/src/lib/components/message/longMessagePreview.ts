@@ -11,7 +11,8 @@ export interface LongMessageStats {
 }
 
 export function shouldPromoteLongMessage(messageType: string, text: string): boolean {
-	if (messageType !== 'text') return false;
+	// Hardly any message is that long, and that is seen without counting its signs one by one.
+	if (messageType !== 'text' || text.length <= LONG_MESSAGE_READER_THRESHOLD) return false;
 	return Array.from(outsideTables(text).trim()).length > LONG_MESSAGE_READER_THRESHOLD;
 }
 

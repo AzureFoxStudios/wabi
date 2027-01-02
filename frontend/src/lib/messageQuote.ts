@@ -20,9 +20,9 @@ export function quotedWords(text: string | null | undefined): string {
  */
 export function quoteState(
 	message: { id: string; text?: string | null; isSpoiler?: boolean },
-	isCovered: (id: string, marked: boolean, roomToo?: boolean) => boolean,
+	isCovered: (message: { id: string; text?: string | null }, marked: boolean, roomToo?: boolean) => boolean,
 	roomCovered = false
 ): 'sealed' | 'covered' | 'open' {
 	if (isE2eeEnvelopeText(message.text)) return 'sealed';
-	return isCovered(message.id, Boolean(message.isSpoiler), roomCovered) ? 'covered' : 'open';
+	return isCovered(message, Boolean(message.isSpoiler), roomCovered) ? 'covered' : 'open';
 }
