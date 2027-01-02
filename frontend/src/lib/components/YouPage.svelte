@@ -206,7 +206,7 @@
 					<li>
 						<button type="button" class="you-row" onclick={takeBackFromDiscord}>
 							<Icon name="micOff" size={18} />
-							<span class="you-row__label">{$_('discord_page.take_back')}</span>
+							<span class="you-row__label">{$_('discord_page.take_back')}<small>{$_('discord_page.take_back_ends')}</small></span>
 						</button>
 					</li>
 				{/if}
@@ -436,6 +436,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.you-row__label small {
+		display: block;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
 	.you-row__value {
 		flex: 0 1 auto;

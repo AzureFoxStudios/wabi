@@ -32,7 +32,13 @@ try {
 	// Not there yet, or cut off while it was written: then it asks once more.
 }
 function keep() {
-	writeFileSync(kept, JSON.stringify([...allowed]));
+	try {
+		writeFileSync(kept, JSON.stringify([...allowed]));
+	} catch (why) {
+		// A full disk, or a file that only lets itself be read. Without the file it asks once more; an old yes never stays in it.
+		say({ unkept: String(why.code ?? why) });
+		try { rmSync(kept, { force: true }); } catch { /* as it was */ }
+	}
 	tellAllowed();
 }
 function allow(what) {
@@ -70,13 +76,23 @@ function ask(kind) {
 	if (saidNo.get(kind) > pressed) return Promise.resolve(false);
 	if (!asking.has(kind)) {
 		const links = [words().allow, words().no].map((word, at) => `<a href="https://pick.invalid/${at}">${word}</a>`);
-		asking.set(kind, choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 136, useContentSize: true, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
+		const question = choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 136, useContentSize: true, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
+			// Nobody waits for it any more, so it says nothing about the next one.
+			if (asking.get(kind) !== question) return false;
+			asking.delete(kind);
 			if (at === 0) allow(kind);
 			else saidNo.set(kind, performance.now());
 			return at === 0;
-		}).finally(() => asking.delete(kind)));
+		});
+		asking.set(kind, question);
 	}
 	return asking.get(kind);
+}
+/** Whoever asked is gone, or the person takes everything back: no question stays on the screen. */
+function dropQuestions() {
+	asking.clear();
+	saidNo.clear();
+	for (const picker of pickers) picker.destroy();
 }
 
 async function mayUse(what, details) {
@@ -94,12 +110,14 @@ async function mayUse(what, details) {
  * It can come up under a hand that is writing or pressing something else: no link has the keyboard until somebody goes
  * there with Tab, and the first moment counts for nothing. */
 let files = 0;
+const pickers = new Set();
 function choose(links, look) {
 	const file = join(folder, `pick-${++files}.html`);
 	writeFileSync(file, readFileSync(join(__dirname, 'pick.html'), 'utf8').replace('<!-- links -->', () => links), { mode: 0o600 });
 	// It comes up on the screen where the person is, and goes with them to another workspace.
 	const { x, y, width, height } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
 	const picker = new BrowserWindow({ ...look, x: Math.round(x + (width - look.width) / 2), y: Math.round(y + (height - look.height) / 2), alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#161a1d', webPreferences: { sandbox: true, javascript: false } });
+	pickers.add(picker);
 	picker.setVisibleOnAllWorkspaces(true);
 	picker.on('page-title-updated', (event) => event.preventDefault());
 	let up;
@@ -117,6 +135,7 @@ function choose(links, look) {
 			if (key.type === 'keyDown' && key.key === 'Escape' && since(up) > 700) picker.close();
 		});
 		picker.on('closed', () => {
+			pickers.delete(picker);
 			rmSync(file, { force: true });
 			done(undefined);
 		});
@@ -279,6 +298,7 @@ app.whenReady().then(() => {
 	page.on('did-navigate', () => {
 		settled = false;
 		for (const child of popped) child.destroy();
+		dropQuestions();
 		say({ up: true });
 	});
 	page.on('did-fail-load', (_, code, why, url, main) => { if (main && code !== -3) say({ trouble: 'line' }); });
@@ -314,6 +334,7 @@ app.whenReady().then(() => {
 		forget: () => {
 			allowed.delete('audio');
 			allowed.delete('video');
+			dropQuestions();
 			keep();
 			page.reload();
 		}

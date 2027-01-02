@@ -55,7 +55,8 @@
 <style>
 	.guest-closing {
 		position: fixed;
-		z-index: calc(var(--z-sticky) + 1);
+		/* The app has a bar more on top, and then the masthead reaches down to here. */
+		z-index: calc(var(--z-dropdown) + 1);
 		/* Under the masthead: two bars on a desktop, one on a phone. */
 		top: calc(env(safe-area-inset-top, 0px) + 104px);
 		left: 50%;

@@ -29,6 +29,8 @@ struct Said {
     link: Option<String>,
     /// What Discord wanted to use and may not, by Chromium's name for it. For the log, when something doesn't work.
     refused: Option<String>,
+    /// Why the person's yes or no is not in its file.
+    unkept: Option<String>,
     /// A file that lies in the downloads folder now, or didn't make it.
     file: Option<FileNews>,
     pressed: bool,
@@ -495,6 +497,9 @@ fn hear(said: Said) {
     }
     if let Some(what) = said.refused {
         log::info!("Discord may not use: {what}");
+    }
+    if let Some(why) = said.unkept {
+        log::warn!("The answer for Discord's microphone is not kept: {why}");
     }
     if said.pressed {
         if let Some(app) = with(|surface| {

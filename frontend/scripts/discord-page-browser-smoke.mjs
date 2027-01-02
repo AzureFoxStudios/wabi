@@ -277,7 +277,7 @@ try {
 	});
 
 	await step('a yes for the microphone can be taken back, and without one there is nothing to take', async () => {
-		const back = page.getByRole('menuitem', { name: 'Forbid mic and camera' });
+		const back = page.getByRole('menuitem', { name: 'Forbid microphone and camera' });
 		await tile().click({ button: 'right' });
 		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
 		assert.equal(await back.count(), 0);
@@ -287,10 +287,13 @@ try {
 		await back.waitFor();
 		await page.locator('.w-toast').first().waitFor({ state: 'detached' });
 		await picture('take-back');
-		// That it ends a call stands at the end, where a line that is too long is cut.
+		await back.getByText("If you're in a call, it ends").waitFor();
+		// A line that is too long would be cut.
 		for (const language of ['en', 'es', 'th']) {
-			const { discord_page: { take_back } } = JSON.parse(await readFile(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url), 'utf8'));
-			assert.ok(await back.locator('.w-menu__label').evaluate((label, text) => { const was = label.textContent; label.textContent = text; const fits = label.scrollWidth <= label.clientWidth; label.textContent = was; return fits; }, take_back), `${language} is cut: ${take_back}`);
+			const { discord_page: { take_back, take_back_ends } } = JSON.parse(await readFile(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url), 'utf8'));
+			for (const [part, text] of [['.menu-label', take_back], ['.menu-hint', take_back_ends]]) {
+				assert.ok(await back.locator(part).evaluate((label, text) => { const was = label.textContent; label.textContent = text; const fits = label.scrollWidth <= label.clientWidth; label.textContent = was; return fits; }, text), `${language} is cut: ${text}`);
+			}
 		}
 		await back.click();
 		assert.deepEqual(await page.evaluate(() => [window.surface.allowed, window.surface.running]), [false, true]);

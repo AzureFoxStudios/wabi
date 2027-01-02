@@ -10,7 +10,7 @@
 	let { device }: { device: DiscordDevice } = $props();
 
 	// It can come up under a hand that is pressing something else, so the first moment counts for nothing.
-	let since = 0;
+	let since = Infinity;
 	$effect(() => {
 		void device;
 		since = performance.now();

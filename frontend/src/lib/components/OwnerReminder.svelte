@@ -108,7 +108,7 @@
 	:global(.owner-reminder) {
 		/* Over the stage it stands in: it covers neither the channel list nor the panel beside the room. */
 		position: absolute;
-		/* Under GuestClosingNotice.svelte (60), which has a time to keep. */
+		/* Under GuestClosingNotice.svelte, which has a time to keep. */
 		z-index: 59;
 		/* Under the masthead: two bars on a desktop, one on a phone. */
 		top: calc(env(safe-area-inset-top, 0px) + 104px);

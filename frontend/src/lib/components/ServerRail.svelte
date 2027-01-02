@@ -358,7 +358,7 @@
 	anchor={discordMenu}
 	items={[
 		{ id: $discordOpen ? 'back' : 'open', label: $_($discordOpen ? 'discord_page.back' : 'discord_page.open') },
-		...($discordNews.allowed ? [{ id: 'take-back', label: $_('discord_page.take_back') }] : []),
+		...($discordNews.allowed ? [{ id: 'take-back', label: $_('discord_page.take_back'), hint: $_('discord_page.take_back_ends') }] : []),
 		{ id: 'end', label: $_('discord_page.close'), disabled: !$discordNews.running },
 		...($discordEngine === 'chromium-after-restart' ? [{ id: 'through-x11', label: $_('discord_page.menu_better') }] : []),
 		...($discordEngine === 'chromium-through-x11' ? [{ id: 'wayland', label: $_('discord_page.menu_wayland') }] : [])

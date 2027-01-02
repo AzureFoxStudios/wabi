@@ -5,8 +5,9 @@
 use super::{cut_boxes, is_discord, stands, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -57,8 +58,9 @@ struct Surface {
     full: bool,
     /// What the person lets it use, "audio" and "video". It lies in a file of Wabi's own.
     allowed: BTreeSet<&'static str>,
-    /// When they said no to it.
-    refused: BTreeMap<&'static str, Instant>,
+    /// What they said no to, and when they last did. It holds until the next press in Discord.
+    refused: BTreeSet<&'static str>,
+    refused_at: Instant,
     questions: Vec<Question>,
     popped: Vec<(HWND, ICoreWebView2Controller)>,
     news: News,
@@ -178,7 +180,7 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
     Ok(Surface {
         app: app.clone(), turn, top, host, page: None, starting: false, place, seen: (0, 0), zoom: 0.0, front: true, typing: true,
         touched: Instant::now(), settled: false, full: false,
-        news: News { running: true, allowed: !allowed.is_empty(), ..News::default() }, allowed, refused: BTreeMap::new(), questions: Vec::new(), popped: Vec::new(),
+        news: News { running: true, allowed: !allowed.is_empty(), ..News::default() }, allowed, refused: BTreeSet::new(), refused_at: Instant::now(), questions: Vec::new(), popped: Vec::new(),
     })
 }
 
@@ -194,9 +196,12 @@ fn kept(app: &AppHandle) -> Option<PathBuf> {
 /// After the answers changed: keeps them, and Wabi's page hears whether there is a question and something to take back.
 fn keep() {
     let Some((app, allowed)) = with(|surface| (surface.app.clone(), surface.allowed.clone())) else { return };
-    let written = kept(&app).map(|file| std::fs::write(file, serde_json::json!(allowed).to_string()));
-    if let Some(Err(error)) = written {
-        log::warn!("The answer for Discord's microphone is not kept: {error}");
+    if let Some(file) = kept(&app) {
+        if let Err(error) = std::fs::write(&file, serde_json::json!(allowed).to_string()) {
+            // A full disk, for one. Without the file it asks once more; an old yes never stays in it.
+            log::warn!("The answer for Discord's microphone is not kept: {error}");
+            let _ = std::fs::remove_file(file);
+        }
     }
     tell_asked();
 }
@@ -217,15 +222,19 @@ fn ask(device: &'static str, args: &ICoreWebView2PermissionRequestedEventArgs) -
             if surface.allowed.contains(device) {
                 return Some(true);
             }
-            // Discord asks several times when somebody joins a call. "Not now" holds for all of them.
-            let since = surface.refused.get(device).map(Instant::elapsed);
-            since.is_some_and(|since| since < Duration::from_secs(if pressed { 5 } else { 60 })).then_some(false)
+            // Discord asks several times when somebody joins a call, and "Not now" holds for all of them. For five seconds
+            // a press from before the question still counts as one; the next one is noticed by the keyboard going there.
+            (surface.refused.contains(device) && !(pressed && surface.refused_at.elapsed() > Duration::from_secs(5))).then_some(false)
         });
         match known {
             Some(Some(true)) => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW),
             Some(None) => {
-                let question = Question { device, args: args.clone(), wait: args.GetDeferral()? };
-                with(|surface| surface.questions.push(question));
+                let mut question = Some(Question { device, args: args.clone(), wait: args.GetDeferral()? });
+                with(|surface| surface.questions.extend(question.take()));
+                // One that nobody can be asked is a no, or Discord would wait for ever.
+                if let Some(question) = question {
+                    question.answer(false);
+                }
                 tell_asked();
                 Ok(())
             }
@@ -241,8 +250,10 @@ pub fn answer(device: &str, allow: bool) {
         if let Some(&Question { device, .. }) = answered.first() {
             if allow {
                 surface.allowed.insert(device);
+                surface.refused.remove(device);
             } else {
-                surface.refused.insert(device, Instant::now());
+                surface.refused.insert(device);
+                surface.refused_at = Instant::now();
             }
         }
         answered
@@ -250,9 +261,16 @@ pub fn answer(device: &str, allow: bool) {
     let Some(answered) = answered.filter(|answered| !answered.is_empty()) else { return };
     keep();
     answered.into_iter().for_each(|one| one.answer(allow));
-    // The press went to Wabi's page, and the person goes on in Discord.
-    with(|surface| surface.typing |= surface.front);
-    take_keys();
+    // The press went to Wabi's page, and the person goes on in Discord. After a no the keyboard stays here: that way the
+    // next press in Discord is noticed.
+    if with(|surface| {
+        let back = surface.front && surface.refused.is_empty();
+        surface.typing |= back;
+        back
+    }) == Some(true)
+    {
+        take_keys();
+    }
 }
 
 /// Whoever asked is gone: the page loads again or closes.
@@ -624,12 +642,6 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
         let page = controller.CoreWebView2()?;
         ground(controller)?;
         guard(&page)?;
-        // Until now WebView2 asked and kept the answer. It would still count, for what Discord embeds too.
-        if let Ok(profile) = page.cast::<ICoreWebView2_13>().and_then(|page| page.Profile()?.cast::<ICoreWebView2Profile4>()) {
-            for kind in [COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_CAMERA] {
-                let _ = profile.SetPermissionState(kind, w!("https://discord.com"), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))));
-            }
-        }
         page.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(|page, _| {
                 if let Some(page) = page {
@@ -721,6 +733,7 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
             &FocusChangedEventHandler::create(Box::new(|_, _| {
                 let app = with(|surface| {
                     (surface.typing, surface.touched) = (true, Instant::now());
+                    surface.refused.clear();
                     surface.app.clone()
                 });
                 if let Some(app) = app {
@@ -742,7 +755,52 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
         with(|surface| (surface.page, surface.starting) = (Some(controller.clone()), false));
         stand();
         show();
-        page.Navigate(&HSTRING::from(START))
+        let start = controller.clone();
+        let start = move || {
+            // Closed or taken back meanwhile: then another page is on its way.
+            if with(|surface| surface.page.as_ref() == Some(&start)) == Some(true) {
+                if let Err(error) = start.CoreWebView2().and_then(|page| page.Navigate(&HSTRING::from(START))) {
+                    trouble(turn, &error);
+                }
+            }
+        };
+        set_back(&page, start);
+    }
+    Ok(())
+}
+
+/// An older version let WebView2 ask and keep the answer. A yes from then would still count, without a question and for
+/// what Discord embeds too. So it is set back, and only after that Discord is loaded.
+fn set_back(page: &ICoreWebView2, start: impl Fn() + 'static) {
+    // SAFETY: as above.
+    let profile = match unsafe { page.cast::<ICoreWebView2_13>().and_then(|page| page.Profile()?.cast::<ICoreWebView2Profile4>()) } {
+        Ok(profile) => profile,
+        Err(error) => {
+            log::warn!("This WebView2 is too old to forget a yes it gave Discord earlier: {error}");
+            return start();
+        }
+    };
+    let kinds = [COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_CAMERA];
+    let open = Cell::new(kinds.len());
+    let done = Rc::new(move |result: windows::core::Result<()>| {
+        if let Err(error) = result {
+            log::warn!("An earlier yes for Discord was not set back: {error}");
+        }
+        open.set(open.get() - 1);
+        if open.get() == 0 {
+            start();
+        }
+    });
+    for kind in kinds {
+        let told = done.clone();
+        let heard = SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+            told(result);
+            Ok(())
+        }));
+        // SAFETY: as above.
+        if let Err(error) = unsafe { profile.SetPermissionState(kind, w!("https://discord.com"), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &heard) } {
+            done(Err(error));
+        }
     }
 }
 
