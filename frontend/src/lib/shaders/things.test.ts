@@ -76,6 +76,20 @@ describe('a model as one thing', () => {
 		bone.position.y = 3;
 		expect(oneMesh(THREE, body, false).middle[1]).toBeCloseTo(3, 4);
 	});
+	test('a second place on a picture comes along', () => {
+		const geometry = box();
+		geometry.setAttribute('uv1', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.uv.count * 2).fill(0.25), 2));
+		expect([...oneMesh(THREE, new THREE.Mesh(geometry), false).uv2!.subarray(0, 2)]).toEqual([0.25, 0.25]);
+		expect(oneMesh(THREE, new THREE.Mesh(box()), false).uv2).toBeUndefined();
+	});
+	test('a triangle with a corner that is not there', () => {
+		const wrong = box();
+		wrong.index!.setX(4, 999);
+		for (const bare of [false, true]) {
+			if (bare) wrong.deleteAttribute('uv');
+			expect(() => oneMesh(THREE, new THREE.Mesh(wrong), false)).toThrow(NoModel);
+		}
+	});
 	test('nothing in it, or numbers that are none', () => {
 		const wrong = box();
 		wrong.attributes.position.setX(0, NaN);

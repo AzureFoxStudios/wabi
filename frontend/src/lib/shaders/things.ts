@@ -8,6 +8,8 @@ export interface Mesh {
 	/** Where `u` grows, and which way round the third direction goes. */
 	tangent: Float32Array;
 	uv: Float32Array;
+	/** A second place on a picture, which few models have. Without one it is 0 everywhere, as in Godot. */
+	uv2?: Float32Array;
 	color?: Float32Array;
 	index: Uint32Array;
 	/** The ball that it fits in. */

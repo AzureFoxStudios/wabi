@@ -9,7 +9,7 @@
 	let big = $state(false);
 	let values = $state<KnobValues>({});
 	let on = $state('');
-	const roomModels = () => modelsInRoom(room, models);
+	const roomModels = (used: string) => $modelsInRoom(room, models, used);
 </script>
 
 <ShaderView {src} {name} {pictures} {models} {roomModels} bind:values bind:on onbig={() => (big = true)} />

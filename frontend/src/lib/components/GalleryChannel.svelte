@@ -78,6 +78,7 @@
 	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { modelHere } from '$lib/shaders/roomModels';
 	import { listedPicture } from '$lib/listedPicture';
 	import { openReaderDocument } from '$lib/readerWorkspace';
 	import { isBookFile } from '$lib/bookFile';
@@ -880,7 +881,7 @@
 		{coveredOutside}
 		{workThing}
 		leaving={$galleryLeavingStore}
-		models={lightboxVisible ? allItems.filter((item) => kindOf(item) === 'model' && !coveredNow(item)).map((item) => ({ src: plainUploadUrl(mediaUrl(item.attachmentUrl)), name: item.attachmentName })) : []}
+		models={lightboxVisible ? allItems.filter((item) => kindOf(item) === 'model' && !coveredNow(item)).flatMap((item) => { const src = modelHere(item.attachmentUrl); return src ? [{ src, name: item.attachmentName }] : []; }) : []}
 		pressed={pressedWork}
 	/>
 </div>

@@ -38,7 +38,8 @@ export class ThingStage {
 			gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
 		};
 		gl.bindVertexArray(this.shape = gl.createVertexArray()!);
-		load(0, 3, mesh.position); load(1, 3, mesh.normal); load(2, 4, mesh.tangent); load(3, 2, mesh.uv); load(4, 2, mesh.uv);
+		load(0, 3, mesh.position); load(1, 3, mesh.normal); load(2, 4, mesh.tangent); load(3, 2, mesh.uv);
+		if (mesh.uv2) load(4, 2, mesh.uv2); else gl.vertexAttrib2f(4, 0, 0);
 		if (mesh.color) load(5, 4, mesh.color); else gl.vertexAttrib4f(5, 1, 1, 1, 1);
 		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
 		gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);

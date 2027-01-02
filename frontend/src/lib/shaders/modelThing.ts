@@ -18,17 +18,18 @@ export async function modelMesh(src: string, name: string, signal: AbortSignal):
 	const bytes = await response.arrayBuffer(), kind = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
 	if (bytes.byteLength > MOST_BYTES) throw new NoModel('model_big');
 	const THREE = await loadThree();
-	let root: any, words = '';
+	let words = '', root: any;
 	try {
 		if (kind === 'obj') root = new (await loadObjLoader())().parse(words = new TextDecoder().decode(bytes));
 		else if (kind === 'stl') root = new THREE.Mesh(new (await loadStlLoader())().parse(bytes));
 		else root = (await readGltf(bytes, src, () => {}, signal)).scene;
+		// Files without directions get one for each triangle from the 3D engine.
+		return oneMesh(THREE, root, kind === 'obj', kind === 'stl' || (kind === 'obj' && !words.includes('\nvn ')));
 	} catch (error) {
+		if (error instanceof NoModel) throw error;
 		console.warn('[shader] the model could not be read', error);
 		throw new NoModel('model_unreadable');
 	}
-	// Files without directions get one for each triangle from the 3D engine.
-	return oneMesh(THREE, root, kind === 'obj', kind === 'stl' || (kind === 'obj' && !words.includes('\nvn ')));
 }
 
 /** Everything in it as one mesh, each part where it stands. `upward`: its pictures begin at the bottom. `facets`: the directions in it are only those of its triangles. */
@@ -46,11 +47,11 @@ export function oneMesh(THREE: any, root: any, upward: boolean, facets = false):
 	if (corners > MOST_CORNERS || drawn > MOST_CORNERS * 3) throw new NoModel('model_big');
 
 	const position = new Float32Array(corners * 3), normal = new Float32Array(corners * 3), uv = new Float32Array(corners * 2), index = new Uint32Array(drawn);
-	const colored = shapes.some(({ geometry }) => geometry.attributes.color), color = colored ? new Float32Array(corners * 4).fill(1) : undefined;
+	const colored = shapes.some(({ geometry }) => geometry.attributes.color), color = colored ? new Float32Array(corners * 4).fill(1) : undefined, uv2 = shapes.some(({ geometry }) => geometry.attributes.uv1) ? new Float32Array(corners * 2) : undefined;
 	const unsure: [number, number][] = [], bare: [number, number][] = [], at = new THREE.Vector3(), turn = new THREE.Matrix3();
 	let first = 0, next = 0;
 	for (const { one, geometry, bare: placeless, count, drawn: all } of shapes) {
-		const { normal: outs, uv: places, color: paint } = geometry.attributes, from = next;
+		const { normal: outs, uv: places, uv1: others, color: paint } = geometry.attributes, from = next;
 		turn.getNormalMatrix(one.matrixWorld);
 		for (let n = 0; n < count; n++) {
 			// As it stands at the start: bones and shape keys included. A copy has the corners in another order.
@@ -58,8 +59,11 @@ export function oneMesh(THREE: any, root: any, upward: boolean, facets = false):
 			at.applyMatrix4(one.matrixWorld).toArray(position, (first + n) * 3);
 			if (outs && !one.isSkinnedMesh) at.fromBufferAttribute(outs, n).applyMatrix3(turn).normalize().toArray(normal, (first + n) * 3);
 			if (places) { uv[(first + n) * 2] = places.getX(n); uv[(first + n) * 2 + 1] = upward ? 1 - places.getY(n) : places.getY(n); }
+			if (others) { uv2![(first + n) * 2] = others.getX(n); uv2![(first + n) * 2 + 1] = upward ? 1 - others.getY(n) : others.getY(n); }
 			if (paint) color!.set([paint.getX(n), paint.getY(n), paint.getZ(n), paint.itemSize > 3 ? paint.getW(n) : 1], (first + n) * 4);
 		}
+		// A triangle with a corner that is not there.
+		for (let n = 0; geometry.index && n < all; n++) if (geometry.index.getX(n) >= count) throw new NoModel('model_unreadable');
 		const mirrored = one.matrixWorld.determinant() < 0, corner = (n: number) => first + (geometry.index ? geometry.index.getX(n) : n);
 		for (let n = 0; n + 2 < all; n += 3) { index[next++] = corner(n); index[next++] = corner(mirrored ? n + 2 : n + 1); index[next++] = corner(mirrored ? n + 1 : n + 2); }
 		if (!outs || facets || one.isSkinnedMesh) unsure.push([from, next]);
@@ -75,7 +79,7 @@ export function oneMesh(THREE: any, root: any, upward: boolean, facets = false):
 	let far = 0;
 	for (const n of index) far = Math.max(far, Math.hypot(position[n * 3] - middle[0], position[n * 3 + 1] - middle[1], position[n * 3 + 2] - middle[2]));
 	for (const [from, to] of bare) laidAround(position, uv, index, from, to, least, size);
-	return { position, normal, tangent: along(position, normal, uv, index), uv, color, index, middle, radius: far || 1 };
+	return { position, normal, tangent: along(position, normal, uv, index), uv, uv2, color, index, middle, radius: far || 1 };
 }
 
 const corner = (all: Float32Array, n: number): number[] => [all[n * 3], all[n * 3 + 1], all[n * 3 + 2]];

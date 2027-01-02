@@ -9,7 +9,7 @@ import { ringGlb, vaseObj } from './fixtures/shaders/models.mjs';
 import { pictureRooms } from './picture-rooms.mjs';
 
 const rooms = await pictureRooms(chromium, 'shader-things', ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-const { register, room, device, open, openRoom, picture, step, tooSmall, errors } = rooms;
+const { register, call, room, device, open, openRoom, picture, step, tooSmall, errors } = rooms;
 const file = async (name) => ({ name, mimeType: '', buffer: await readFile(new URL(`./fixtures/shaders/${name}`, import.meta.url)) });
 const stage = (card, is) => card.locator(`[data-shader-stage="${is}"]`);
 const button = (on, name) => on.getByRole('button', { name, exact: true });
@@ -50,7 +50,7 @@ async function lay(page, card, name) {
 try {
 	const [mira, jonas] = [await register('mira'), await register('jonas')];
 	await room('talk', 'text', mira, jonas);
-	await room('art', 'gallery', mira, jonas);
+	const art = await room('art', 'gallery', mira, jonas);
 	const page = await open(await device(mira)), fetched = [];
 	page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
 	await openRoom(page, 'talk');
@@ -129,6 +129,26 @@ try {
 		const { width, height } = await water.locator('.stage').boundingBox();
 		assert.ok(Math.abs(width / height - 1) < 0.02, `flat again: ${width} × ${height}`);
 	});
+	await step('opened big while it is still coming, it plays there', async () => {
+		let go;
+		const held = new Promise((done) => { go = done; });
+		await page.route('**/uploads/**', async (route) => { await held; await route.continue(); });
+		await post(page, [await file('flag.gdshader')]);
+		const flag = page.locator('.chat-container .shader').last();
+		await flag.scrollIntoViewIfNeeded();
+		await flag.locator('.start').click();
+		await stage(flag, 'coming').waitFor();
+		await button(flag, 'Open big').click();
+		go();
+		const big = page.locator('.viewer .shader--big');
+		await stage(big, 'on').waitFor();
+		await page.waitForTimeout(2500);
+		assert.ok(await button(big, 'Pause').count(), 'it goes on playing there');
+		assert.ok(await stage(flag, 'off').count(), 'and the small one waits');
+		await page.keyboard.press('Escape');
+		await big.waitFor({ state: 'detached' });
+		await page.unroute('**/uploads/**');
+	});
 	await step('a model that is none leaves everything as it was', async () => {
 		await post(page, [await file('pond.gdshader'), { name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('glTF and nothing else') }]);
 		const pond = page.locator('.chat-container .shader').last();
@@ -154,6 +174,14 @@ try {
 		await stage(view, 'on').waitFor();
 		await lay(page, view, 'ring.glb');
 		await picture(page, 'gallery');
+		// Somebody covers that model meanwhile: its name and its shape go.
+		const [album] = (await call(`/albums?scopeType=channel&scopeId=${art}`, 'GET', undefined, mira)).albums;
+		const ring = (await call(`/albums/${album.id}/items`, 'GET', undefined, mira)).items.find((item) => item.attachment_name === 'ring.glb');
+		await call(`/albums/${album.id}/items/${ring.id}/spoiler`, 'PUT', { spoiler: true }, mira);
+		await view.getByRole('button', { name: 'Shown on: Ball' }).waitFor();
+		await stage(view, 'on').waitFor();
+		assert.deepEqual((await choices(page, view)).all, ['Ball', 'Plane', 'Cube']);
+		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 		await page.locator('.viewer').waitFor({ state: 'detached' });
 	});

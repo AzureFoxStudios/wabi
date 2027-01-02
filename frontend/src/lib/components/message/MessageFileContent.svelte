@@ -60,7 +60,7 @@
 	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
 	/** What a shader can paint with: only pictures of its own message. */
 	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
-	$: shaderModels = shaderFiles.length ? gridFiles.filter((file) => modelFamily(file.fileName) === 'mesh' && !isEncryptedAttachment(file)).map((file) => ({ src: plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	$: shaderModels = shaderFiles.length ? gridFiles.filter((file) => modelFamily(file.fileName) === 'mesh' && !isEncryptedAttachment(file) && resolveAttachmentUrl(file.fileUrl).local).map((file) => ({ src: plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
 	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	$: mediaIsSpoiled = effectiveSpoiler && !spoilerRevealed;
 	$: if (!effectiveSpoiler) spoilerRevealed = false;

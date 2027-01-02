@@ -26,7 +26,7 @@
 		pictures?: Beside[];
 		/** Models of the same post, and how to find those of the room. Both only to pick from: none is fetched before. */
 		models?: Beside[];
-		roomModels?: () => Beside[];
+		roomModels?: (used: string) => Beside[];
 		/** What it lies on: `flat`, one of ours, or the address of a model. */
 		on?: string;
 		/** Fills what it is in, with the sliders beside it. */
@@ -55,7 +55,9 @@
 	let box = $state<HTMLElement>();
 	let lines = $state<HTMLElement>();
 	let player: ShaderPlayer | null = null;
-	let inRoom = $state.raw<Beside[]>([]);
+	const inRoom = $derived(plan ? roomModels(on) : []);
+	/** What is drawn now lies on this. */
+	let shows = $state('');
 	let mesh: { of: string; is: Mesh } | null = null;
 	/** Where it is looked at from, as long as it lies on the same thing. */
 	let look: Look | null = null, looked = '';
@@ -107,10 +109,9 @@
 				if (reading.trouble) return fail(reading.trouble);
 				plan = reading.plan;
 				shape = plan.wide ? 16 / 9 : 1;
-				inRoom = roomModels();
 			}
-			if (!on || (on === 'flat' && plan.solid)) on = !plan.solid ? 'flat' : LYING.test(name) ? 'plane' : 'ball';
-			const place = on, lies = place === 'flat' ? null : await meshOf(play, place);
+			if (!on || (on === 'flat' && plan.solid)) on = home(plan);
+			const place = shows = on, lies = place === 'flat' ? null : await meshOf(play, place);
 			if (late()) return;
 			if (lies) shape = 4 / 3;
 			if (looked !== place) { look = null; looked = place; }
@@ -142,11 +143,28 @@
 	}
 	/** Files with these in their names are made to lie. */
 	const LYING = /water|ocean|sea(?![a-z])|wave|pond|pool|puddle|lake|river|grass|meadow|terrain|ground|floor|road|sand|snow|carpet|agua|hierba/i;
+	const home = (of: ShaderPlan) => (!of.solid ? 'flat' : LYING.test(name) ? 'plane' : 'ball');
+	const isOwn = (place: string) => (OWN_THINGS as readonly string[]).includes(place);
+	const modelAt = (place: string) => [...models, ...inRoom].find((one) => one.src === place);
+	// A model that got covered or went away is neither named nor shown any longer.
+	$effect(() => {
+		if (!plan || !shows || shows === 'flat' || isOwn(shows) || modelAt(shows)) return;
+		const place = home(plan);
+		untrack(() => {
+			shows = '';
+			if (stage === 'on' || stage === 'coming') return void lay(place);
+			on = place;
+			still = null;
+		});
+	});
 	async function meshOf(play: typeof import('$lib/shaders/play'), place: string): Promise<Mesh> {
 		if (mesh?.of === place) return mesh.is;
-		const own = (OWN_THINGS as readonly string[]).includes(place), model = [...models, ...inRoom].find((one) => one.src === place);
-		coming = new AbortController();
-		const is = own || !model ? play.ownMesh(own ? (place as OwnThing) : 'ball') : await (await import('$lib/shaders/modelThing')).modelMesh(model.src, model.name, coming.signal);
+		if (isOwn(place)) return (mesh = { of: place, is: play.ownMesh(place as OwnThing) }).is;
+		const model = modelAt(place), { signal } = coming = new AbortController();
+		if (!model) throw new Error('that model is not here any more');
+		const is = await (await import('$lib/shaders/modelThing')).modelMesh(model.src, model.name, signal);
+		// Somebody picked another one meanwhile.
+		signal.throwIfAborted();
 		mesh = { of: place, is };
 		return is;
 	}
@@ -160,7 +178,7 @@
 		still = null;
 		stage = 'off';
 		on = place;
-		if (place === 'flat' || (OWN_THINGS as readonly string[]).includes(place)) return start();
+		if (place === 'flat' || isOwn(place)) return start();
 		// A model that does not come takes nothing away: it goes on with what was there.
 		stage = 'coming';
 		const mine = run;
@@ -175,6 +193,11 @@
 		if (gone || mine !== run) return;
 		stage = 'off';
 		await start();
+	}
+	/** The big one plays instead, so this one stops coming. */
+	function grow() {
+		if (stage === 'coming') { ++run; coming?.abort(); player?.stop(); player = null; stage = 'off'; }
+		onbig?.();
 	}
 	const calm = () => $accessibilityReducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -299,7 +322,7 @@
 				<button type="button" class="w-ibtn" disabled={!open.some((knob) => knob.kind !== 'picture')} onclick={() => void copy()} aria-label={$_('shader.copy')} title={$_('shader.copy')}><Icon name="copy" /></button>
 			{/if}
 			{#if text}<button type="button" class="w-ibtn" aria-pressed={textShown} onclick={() => (textShown = !textShown)} aria-label={$_('shader.text')} title={$_('shader.text')}><Icon name="code" /></button>{/if}
-			{#if onbig}<button type="button" class="w-ibtn" onclick={onbig} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
+			{#if onbig}<button type="button" class="w-ibtn" onclick={grow} aria-label={$_('shader.big')} title={$_('shader.big')}><Icon name="expand" /></button>{/if}
 		</div>
 		{#if things.length && (stage !== 'failed' || trouble?.why.startsWith('model'))}
 			<div class="on">
