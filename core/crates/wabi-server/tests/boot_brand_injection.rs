@@ -472,6 +472,10 @@ async fn every_page_says_that_no_other_site_may_frame_it() {
         assert_eq!(headers["x-content-type-options"], "nosniff", "{path}");
         assert!(!headers.contains_key("x-frame-options"), "{path}");
     }
+    // A player in an app at another address has to hear that a file was refused, or it never asks for a new link.
+    let (status, headers, _) = get(&app, "/uploads/never-was.webm").await;
+    assert!(!status.is_success());
+    assert!(!headers.contains_key("x-content-type-options"));
 }
 
 /// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.
