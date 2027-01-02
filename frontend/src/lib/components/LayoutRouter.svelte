@@ -1,11 +1,15 @@
 <script lang="ts">
   import { homeLayout } from '$lib/layoutStoreStates';
   import MainLayout from './MainLayout.svelte';
+  import CallRecordingSign from './CallRecordingSign.svelte';
+  import CallRecordingCard from './CallRecordingCard.svelte';
 </script>
 
 <div class="layout-root" class:dm-pure={$homeLayout === 'dm-pure'} class:dm-focused={$homeLayout === 'dm-focused'} class:server-browser={$homeLayout === 'server-browser'}>
   <MainLayout {...$$props} on:logout />
 </div>
+<CallRecordingCard />
+<CallRecordingSign />
 
 <style>
   .layout-root {

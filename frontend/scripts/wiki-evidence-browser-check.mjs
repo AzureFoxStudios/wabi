@@ -62,7 +62,7 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 		await wiki.screenshot({ path: scratch + '/wiki-' + name + '.png', animations: 'disabled' });
 	};
 	await search.fill('alt text');
-	await wiki.locator('.wiki-results button').nth(2).waitFor();
+	await wiki.locator('.wiki-results a').nth(2).waitFor();
 	assert.equal(await wiki.locator('.wiki-result-title').first().textContent(), article.title);
 	await search.press('Enter');
 	await wiki.locator('.wiki-article-title').filter({ hasText: article.title }).waitFor();

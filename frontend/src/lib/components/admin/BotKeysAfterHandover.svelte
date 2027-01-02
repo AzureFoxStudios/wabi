@@ -9,7 +9,7 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { askText } from '$lib/ask';
-	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { knowOldBotKeys, loadOldBotKeys, renewBotKey, type OldBotKey, type OldBotKeys } from '$lib/botKeysAfterHandover';
 	import { promptPassword } from '$lib/confirm';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -42,7 +42,7 @@
 	}
 	function clear(): void { list = null; busy = false; note = null; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
-	onMount(() => onAuthSessionCleared(clear));
+	onMount(() => onSignedOutHere(clear));
 	onDestroy(clear);
 
 	async function renew(bot: OldBotKey): Promise<void> {

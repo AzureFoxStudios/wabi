@@ -159,6 +159,13 @@ async fn an_upload_that_is_being_finished_is_not_cleared() {
     s.state.upload_registry.record(&format!("{id}.png"), "a.png", None, Some(s.anna as i64), wabi_server::upload_registry::UploadKind::Attachment, 4).await.unwrap();
     assert_eq!(clear_unfinished(&s.state, Duration::ZERO, true).await, 0);
     assert!(s.file("uploads/.tmp").join(id).exists());
+
+    // They got to their place, and then something else failed. The file stays; what is open is over.
+    let place = s.file(&format!("uploads/{id}.png"));
+    std::fs::rename(s.file("uploads/.tmp").join(id), &place).unwrap();
+    assert_eq!(s.state.upload_state.sessions.read().await.len(), 1);
+    assert_eq!(clear_unfinished(&s.state, Duration::ZERO, true).await, 0);
+    assert!(s.state.upload_state.sessions.read().await.is_empty() && place.exists());
 }
 
 #[tokio::test]

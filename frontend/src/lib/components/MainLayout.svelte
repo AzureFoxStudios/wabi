@@ -8,7 +8,7 @@
 	import GamesHost from '$lib/games/GamesHost.svelte';
 	import OwnPageHost from '$lib/components/profile/OwnPageHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
-	import { openOwnerSetup } from '$lib/adminNavigationState';
+	import { setupWaits } from '$lib/adminNavigationState';
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
@@ -17,6 +17,7 @@
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { startMessageLinks } from '$lib/messageLinks';
 	import { startAskedPlaces } from '$lib/pwa/deepLink';
+	import { startUnsentMessages } from '$lib/unsentNotice';
 	import { forgetAskedPlace, noteAskedPlace, placeWasAsked } from '$lib/askedPlace';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
@@ -25,6 +26,9 @@
 	import Chat from '$lib/components/Chat.svelte';
 import DmConversationView from '$lib/components/DmConversationView.svelte';
 import DmHub from '$lib/components/DmHub.svelte';
+import ComputerChats from '$lib/components/ComputerChats.svelte';
+import ComputerChatText from '$lib/components/ComputerChatText.svelte';
+import { closeComputer, computerView, openComputer, openComputerChat } from '$lib/computerChatsLive';
 	import ChannelSidebar from '$lib/components/ChannelSidebar.svelte';
 	import FloatingPanelHost from '$lib/components/windowing/FloatingPanelHost.svelte';
 	import ServerRail from '$lib/components/ServerRail.svelte';
@@ -33,6 +37,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import MeetingNews from '$lib/meetings/MeetingNews.svelte';
+	import OwnerReminder from '$lib/components/OwnerReminder.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
 	import { accountTokenSubject } from '$lib/apiRequest';
@@ -40,6 +45,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
 	import { remoteFriendRequests, startRemoteFriendRequestPoller } from '$lib/crossServerFriendRequests';
+	import { startFollowNotificationPoller } from '$lib/followNotifier';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { NOTIFICATIONS_ADDON_ID } from '$lib/notificationsWorkspace';
 	import { currentSavedServer } from '$lib/savedServers';
@@ -51,7 +57,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
-	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, switchChannel, type User } from '$lib/socket';
 	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, isMuted, toggleMute, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -63,7 +69,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
 	import { MODEL_VIEWPORT_ADDON_ID } from '$lib/modelViewportTab';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
-	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
+	import { MEDIA_ALBUMS_ADDON_ID, mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
 	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
@@ -85,6 +91,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		mobileNavDestination,
 		nextMobileBackSurface,
 		reconcileMobileSurfaceStack,
+		roomOnStage,
 		shouldRenderMobileNavigation,
 		sidebarFlowWidth,
 		sumUnreadCommunityCount,
@@ -550,6 +557,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		// The picker owns the center only; keep docked DM conversations intact.
 		layoutStore.closeCenterDm();
+		// Its words belong to the channel they stand under, so Media shows that channel's albums again.
+		mediaAlbumsRoom.set('');
 		selectWorkspaceView(view);
 	}
 
@@ -561,8 +570,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
 		selectWorkspaceView('messages');
-		currentChannel.set(channelId);
-		void joinChannel(channelId);
+		switchChannel(channelId);
 	}
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
@@ -615,10 +623,12 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		};
 	});
 	onMount(startRemoteFriendRequestPoller);
+	onMount(startFollowNotificationPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
 	onMount(startMessageLinks);
 	onMount(startAskedPlaces);
+	onMount(startUnsentMessages);
 	onMount(startOldBotKeysNotice);
 	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.
@@ -654,7 +664,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if ($layoutStore.isMobile) {
 		syncMobileSurfaceStack({
 			workspaceOpen: $activeWorkspaceView !== 'messages',
-			conversationOpen: Boolean($layoutStore.centerDmChannelId),
+			conversationOpen: Boolean($layoutStore.centerDmChannelId) || $computerView.open,
 			youOpen: youPageShown,
 			browseOpen: $layoutStore.showMobileChannels,
 			rightOverlayOpen: $layoutStore.rightPanelMode !== 'none',
@@ -693,14 +703,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// ---------------------------------------------------------------- phone root navigation (§8.12)
 	// Each destination puts its place on screen and closes what covered the stage. The nav marks
 	// the destination from what is actually showing (mobileNavDestination), not from the last tap.
-	$: mobileNavActive = mobileNavDestination({
+	$: navPlace = {
 		channelsOpen: $layoutStore.showMobileChannels,
 		youOpen: youPageShown,
 		settingsOpen: showSettings,
 		activeView,
 		workspaceView: $activeWorkspaceView,
 		conversationOpen: Boolean($layoutStore.centerDmChannelId)
-	});
+	};
+	$: mobileNavActive = mobileNavDestination(navPlace);
 	$: mobileNavCounts = {
 		channelsUnread: communityUnread,
 		dmsUnread: totalUnreadDMs,
@@ -743,6 +754,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	}
 
 	function selectMessagesHub(closeConversation = false): void {
+		closeComputer();
 		dockCallForNavigation();
 		// The DM hub is center stage only under the 'messages' view: without this, opening DMs from
 		// another workspace (e.g. Calls) marked DMs in the sidebar but left that workspace on stage.
@@ -758,6 +770,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Friends is a segment of the DM hub (Conversations | Friends, §8.10); the sidebar's Friends
 	// entry and a friend-request toast land here.
 	function openFriendsHub(): void {
+		closeComputer();
 		dockCallForNavigation();
 		selectWorkspaceView('messages');
 		layoutStore.showMobileChannels.set(false);
@@ -815,6 +828,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function handleWabiNavigate(event: Event): void {
 		const detail = (event as CustomEvent).detail || {};
+		if (detail.view === 'settings') {
+			openSettings();
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			requestedSettingsTab = detail.section ?? null;
+			return;
+		}
+		// It would lie over the place somebody goes to.
+		showSettings = false;
 		if (detail.view === 'chat') {
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
@@ -823,8 +844,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
 				layoutStore.closeCenterDm();
-				currentChannel.set(detail.channelId);
-				void joinChannel(detail.channelId);
+				switchChannel(detail.channelId);
 			}
 			return;
 		}
@@ -846,9 +866,19 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			openFriendsHub();
 			return;
 		}
-		if (detail.view === 'settings') { if (detail.section === 'notifications') openNotificationSettings(); else openSettings(); }
 		if (detail.view === 'notifications' || detail.view === 'activity') handleWorkspaceViewSelect('notifications');
 	}
+
+	// A chat of the person's computer lies one step deeper than its list, so it gets a step of its own.
+	let computerChatWas: string | null = null;
+	$: {
+		if ($layoutStore.isMobile && $computerView.chat && !computerChatWas) {
+			try { history.pushState({ wabiMobileSurface: 'computer-chat' }, ''); } catch { /* As above. */ }
+		}
+		computerChatWas = $computerView.chat;
+	}
+	// Any other place takes the stage from it: a conversation, a channel, a workspace.
+	$: if ($computerView.open && ($layoutStore.centerDmChannelId || activeView !== 'dm' || $activeWorkspaceView !== 'messages')) closeComputer();
 
 	function handleMobilePopState(): void {
 		if (!$layoutStore.isMobile) return;
@@ -871,6 +901,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				layoutStore.closeRightPanel();
 				return;
 			case 'conversation':
+				if ($computerView.chat) { openComputerChat(null); return; }
+				closeComputer();
 				layoutStore.closeCenterDm();
 				activeView = 'dm';
 				return;
@@ -915,53 +947,22 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const noticeInput = () => { busy = true; };
 		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
 		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
-		let awaitingOwner = false;
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
+			// Only the owner is told about the set-up. It waits in Admin, and Welcome is for the people who join them.
+			const owner = 'ownerSetupPending' in guide;
+			if (owner) setupWaits.set(guide.ownerSetupPending === true ? server : null);
 			const undisturbed = !busy && !placeWasAsked() && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
-			// Only the owner of a new server is told this: first the set-up, then Welcome.
-			if (guide.ownerSetupPending === true && undisturbed) {
-				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
-				// The rank can take a while on a slow connection: keep noticing until it is here.
-				awaitingOwner = true;
-				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
-					stopNoticing();
-					if (busy || placeWasAsked() || activeView !== entryView) return;
-					welcomeAfterSetup = welcomeNext;
-					openOwnerSetup('first');
-				});
-			} else if (guide.welcomePending && undisturbed && !openedByLink) {
+			if (guide.welcomePending && !owner && undisturbed && !openedByLink) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
-		return () => { stopNoticing(); stopAwaitingOwner(); forgetAskedPlace(); };
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
+		return () => { stopNoticing(); forgetAskedPlace(); };
 	});
-
-	let welcomeAfterSetup = false;
-	let stopAwaitingOwner = () => {};
-	/** The account's rank arrives with the live connection, a moment after the page. */
-	function whenOwnerIsKnown(server: string, then: () => void): () => void {
-		let done = false;
-		const stop = currentUser.subscribe((user) => {
-			if (done || user?.highestRole !== 'owner' || getServerUrl() !== server) return;
-			done = true;
-			then();
-		});
-		return () => { done = true; stop(); };
-	}
-
-	/** The owner finished or skipped the set-up that opened by itself: on to the server. */
-	function leaveFirstSetup(): void {
-		layoutStore.setCenterPanelView('chat');
-		if (!welcomeAfterSetup) return;
-		welcomeAfterSetup = false;
-		serverHubWelcome = true;
-		activeView = 'server';
-	}
 
 	onMount(() => {
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
@@ -989,9 +990,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
 	}
 
-	// The room on screen was closed to this person: without a word it would look like a jump.
-	function announceClosedRoom(event: Event): void {
-		showToast($_('server.room_closed_to_you', { values: { room: (event as CustomEvent<{ name: string }>).detail.name } }), 'info', 12000);
+	// The open room is gone: without a word it would look like a jump. What is in the middle now shows a moment later.
+	async function announceClosedRoom(event: Event): Promise<void> {
+		const { name, deleted, another } = (event as CustomEvent<{ name: string; deleted: boolean; another: boolean }>).detail;
+		await tick();
+		const jumped = another && $centerPanelView !== 'admin' && roomOnStage(navPlace);
+		const words = deleted ? (jumped ? 'server.room_deleted' : 'server.room_gone') : jumped ? 'server.room_closed_to_you' : 'server.room_closed';
+		showToast($_(words, { values: { room: name } }), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
@@ -1503,7 +1508,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 {#if $centerPanelView === 'admin'}
 	{#if AdminCenterStageCmp}
-		<svelte:component this={AdminCenterStageCmp} onFirstSetupClosed={leaveFirstSetup} />
+		<svelte:component this={AdminCenterStageCmp} />
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
@@ -1737,6 +1742,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
+		<OwnerReminder />
 		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
 			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
 			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
@@ -1813,17 +1819,20 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						on:openChannel={(event) => openActivityChannel(event.detail.channelId)}
 						on:settings={openNotificationSettings} />
 				{:else if ($layoutStore.centerDmChannelId || activeView === 'dm') && $activeWorkspaceView !== 'whiteboard'}
-					<div class="center-dm-layout" class:friends-directory={dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
+					<div class="center-dm-layout" class:friends-directory={!$computerView.open && dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
 						<div class="center-dm-list">
-							<DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} />
+							{#if $computerView.open}<ComputerChats />{/if}
+							<div class="center-dm-hub" hidden={$computerView.open}><DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} on:openComputer={() => { layoutStore.closeCenterDm(); activeView = 'dm'; openComputer(); }} /></div>
 						</div>
 						<div class="center-dm-thread">
-							{#if $layoutStore.centerDmChannelId}
+							{#if $computerView.open && $computerView.chat}
+								{#key $computerView.chat}<ComputerChatText chatKey={$computerView.chat} />{/key}
+							{:else if $layoutStore.centerDmChannelId}
 								<DmConversationView context="center" channelIdProp={$layoutStore.centerDmChannelId} otherUserProp={$centerDmOtherUser} channelProp={$centerGroupChannel} on:openSettings={(event) => openSettings(event.detail?.paymentSurface ?? null)} />
 							{:else}
 								<div class="center-dm-empty">
 									<Icon name="dm" size={28} />
-									<span>{$_('main_layout.select_conversation')}</span>
+									<span>{$computerView.open ? $_('computer_chats.pick') : $_('main_layout.select_conversation')}</span>
 								</div>
 							{/if}
 						</div>
@@ -1977,6 +1986,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		border-right: 0;
 	}
 
+	.center-dm-hub {
+		display: contents;
+	}
+	.center-dm-hub[hidden] {
+		display: none;
+	}
+
 	.center-dm-thread {
 		flex: 1;
 		min-width: 0;
@@ -2002,8 +2018,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			flex-basis: 100%;
 			border-right: 0;
 		}
-		.center-dm-list:has(+ .center-dm-thread :global(.dm-conversation)),
-		.center-dm-thread:not(:has(:global(.dm-conversation))) {
+		.center-dm-list:has(+ .center-dm-thread :global(:is(.dm-conversation, .computer-text))),
+		.center-dm-thread:not(:has(:global(:is(.dm-conversation, .computer-text)))) {
 			display: none;
 		}
 	}

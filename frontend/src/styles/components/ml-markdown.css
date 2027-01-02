@@ -55,6 +55,9 @@ small.md-subtext strong {
 	text-decoration-color: color-mix(in srgb, var(--w-accent) 45%, transparent);
 	overflow-wrap: anywhere;
 }
+.markdown-content a strong {
+	color: inherit;
+}
 .markdown-content a:hover {
 	text-decoration-color: currentColor;
 }
@@ -64,7 +67,7 @@ small.md-subtext strong {
 	border-radius: var(--radius-sm);
 }
 /* the person reading is mentioned: same chip, a firmer edge */
-.markdown-content .mention-token-user[data-ref-id='current-user'] {
+:root .mention-token.mention-token-self {
 	border-color: color-mix(in srgb, var(--w-accent) 55%, transparent);
 }
 
@@ -130,6 +133,9 @@ small.md-subtext strong {
 	font-size: 0.88em;
 	overflow-wrap: anywhere;
 	word-break: normal;
+}
+.markdown-content a code {
+	color: inherit;
 }
 
 /* code blocks: sink, hairline, md corners, mono 13/20; only the block scrolls sideways */
@@ -216,6 +222,12 @@ small.md-subtext strong {
 }
 .markdown-content :is(th, td).md-words {
 	min-width: 11em;
+}
+
+/* A picture among the words is no wider than they are. */
+.markdown-content img {
+	max-width: 100%;
+	height: auto;
 }
 
 /* Uploaded emotes stand in the line like a letter, in chat and wherever else a message is drawn

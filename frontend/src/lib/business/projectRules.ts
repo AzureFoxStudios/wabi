@@ -2,6 +2,9 @@
  * Automations of a project: when something happens, one card is made. The server decides who may turn
  * one on and does the work; this holds the shapes, the requests, and the small sums a form needs.
  */
+import { plainUploadText } from '$lib/fileLinks/uploadLinks';
+import { ArrivedBefore, idOf, sameWords, sendChange, sendNew, WorkflowError } from './projectRefusal';
+import { cardNow } from './projectCardApi';
 import { ask } from './projectWorkflow';
 
 export const TRIGGERS = ['schedule', 'form', 'card_finished', 'card_ready', 'card_due', 'review_approved', 'review_changes_requested', 'decision_agreed'] as const;
@@ -21,11 +24,64 @@ export interface Rule {
 }
 export type RuleWords = { name: string; trigger: RuleTrigger; card: RuleCard };
 
+/** What the server takes: questions in a form and characters in one, and all answers together on one card. */
+export const MOST_QUESTIONS = 20, QUESTION_LENGTH = 200, ANSWERS_LENGTH = 32_000;
+/** These answers as the server puts them on a card. */
+const answersText = (rule: Rule, answers: string[]): string => {
+	const questions = rule.trigger.kind === 'form' ? rule.trigger.questions : [];
+	return answers.flatMap((answer, index) => (answer.trim() ? [`**${questions[index]?.label ?? ''}**\n${answer.trim()}`] : [])).join('\n\n');
+};
+/** How much the card made from these answers would hold, its own text included. */
+export const answersLength = (rule: Rule, answers: string[]): number => [...[rule.card.description, answersText(rule, answers)].filter(Boolean).join('\n\n')].length;
+/** The card says these answers, and no others. It is made as the server makes it (project_rules.rs): a long text goes on in the notes. */
+export const answersHold = (rule: Rule, card: { description: string; notes: string }, answers: string[]): boolean => {
+	const first = answers.find((answer) => answer.trim())?.trim().split('\n')[0] ?? '';
+	const all = plainUploadText([rule.card.description.replaceAll('{title}', () => first), answersText(rule, answers)].filter(Boolean).join('\n\n'));
+	return all.startsWith(card.description) && all.slice(card.description.length).trimStart() === card.notes;
+};
+
 const at = (rule: Rule) => `automations/${encodeURIComponent(rule.ruleId)}`;
 export const fetchRules = async (channelId: string) => (await ask<{ automations: Rule[] }>(channelId, 'automations')).automations;
-export const createRule = (channelId: string, operationId: string, words: RuleWords) => ask<Rule>(channelId, 'automations', { operationId, ...words, turnOn: true });
-export const changeRule = (channelId: string, rule: Rule, state: Rule['state'], words?: RuleWords) => ask<Rule>(channelId, at(rule), { expectedRevision: rule.revision, state, ...words }, 'PUT');
-export const fillIn = (channelId: string, rule: Rule, operationId: string, answers: string[]) => ask<Rule>(channelId, `${at(rule)}/form`, { operationId, expectedRevision: rule.revision, answers });
+export const ruleNow = async (channelId: string, id: string) => (await fetchRules(channelId)).find((one) => one.ruleId === id);
+export const ruleHolds = (rule: Rule, words: RuleWords) => sameWords([rule.name, rule.trigger, rule.card], [words.name, words.trigger, words.card]);
+
+export const createRule = (channelId: string, operationId: string, words: RuleWords, correct = true): Promise<Rule> => sendNew(
+	correct,
+	async () => {
+		const made = await ask<Rule>(channelId, 'automations', { operationId, ...words, turnOn: true });
+		// It arrived the first time, and somebody has removed it since.
+		if (made.state === 'deleted') throw new ArrivedBefore();
+		return made;
+	},
+	() => ruleNow(channelId, idOf('rule', operationId)),
+	(there) => ruleHolds(there, words),
+	// Nobody has touched it since: it takes the newer words.
+	async (there) => (there.revision === 1 ? changeRule(channelId, there, 'on', words) : null)
+);
+export const ruleChanged = (now: Rule, revision: number, words: RuleWords): boolean => now.revision === revision + 1 && ruleHolds(now, words);
+/** What the answers sent under this number made. */
+export const answersRun = (rule: Rule, operationId: string): RuleRun | undefined =>
+	rule.runs.find((run) => run.cause === `form:${operationId.replaceAll('-', '').toLowerCase()}` && run.outcome === 'made');
+export const changeRule = (channelId: string, rule: Rule, state: Rule['state'], words?: RuleWords): Promise<Rule> => sendChange(
+	() => ask<Rule>(channelId, at(rule), { expectedRevision: rule.revision, state, ...words }, 'PUT'),
+	// A deleted one is not in the list any more, and that is what was asked.
+	async () => await ruleNow(channelId, rule.ruleId) ?? (state === 'deleted' ? { ...rule, state } : null),
+	(now) => now.state === state && (!words || ruleChanged(now, rule.revision, words))
+);
+/** `unsure`: other answers went out under this number before, and nobody knows whether they arrived. */
+export async function fillIn(channelId: string, rule: Rule, operationId: string, answers: string[], unsure = false): Promise<Rule> {
+	if (unsure) {
+		// The server compares the answers with the card they made. Once somebody has changed that card it can't, and says yes to any.
+		const there = await ruleNow(channelId, rule.ruleId), run = there && answersRun(there, operationId);
+		if (run && (!run.taskId || (await cardNow(channelId, run.taskId))?.revision !== 1)) throw new ArrivedBefore();
+	}
+	try { return await ask<Rule>(channelId, `${at(rule)}/form`, { operationId, expectedRevision: rule.revision, answers }); }
+	catch (cause) {
+		// project_rules.rs says it in these words: the first try arrived, and these answers are others.
+		if (cause instanceof WorkflowError && cause.status === 409 && /sent before/.test(String(cause.answer?.error))) throw new ArrivedBefore();
+		throw cause;
+	}
+}
 
 /** `08:05` as minutes of the day, or `null`. */
 export function minutesOf(time: string): number | null {

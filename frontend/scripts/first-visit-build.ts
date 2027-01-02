@@ -2,20 +2,20 @@
 // Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
-import { doorPart } from '../src/lib/i18n/door/sections';
+import { DOOR_SECTIONS, doorPart, OPENING_SECTIONS } from '../src/lib/i18n/door/sections';
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts. */
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, and the opening page's in opening/*.ts. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const code = /\/src\/lib\/i18n\/door\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/'))?.[1];
+			const [, page, code] = /\/src\/lib\/i18n\/(door|opening)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
-			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')))))});`;
+			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')), page === 'door' ? DOOR_SECTIONS : OPENING_SECTIONS)))});`;
 		}
 	};
 }
@@ -48,8 +48,8 @@ const GROUPS: Group[] = [
 	{ name: 'app', roots: APP }
 ];
 
-/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them. */
-export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
+/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them, and what plays a flow map. */
+export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; flow: string[]; flowWindows: string[]; languages: Record<string, { door: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -99,11 +99,14 @@ export function firstVisitChunks(): Plugin {
 				const door = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/client-optimized\/nodes\/2\.js$/);
 				const join = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/src\/routes\/join\/\+page\.svelte$/);
 				const opening = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/src\/routes\/opening\/\+page\.svelte$/);
-				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/).filter((file) => !door.includes(file));
+				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/).filter((file) => !door.includes(file));
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
 				const languages: VisitFiles['languages'] = { en: { door: [], app: words('en') } };
 				for (const code of ['es', 'th']) languages[code] = { door: filesOf(new RegExp(`/src/lib/i18n/door/${code}\\.ts$`)).filter((file) => !door.includes(file)), app: words(code) };
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, languages } satisfies VisitFiles, null, 2) });
+				// Nobody asks for these on a visit. They are named here so that they can be asked for again (src/lib/flow/load.ts).
+				const flow = filesOf(/\/src\/lib\/flow\/FlowCard\.svelte$/).filter((file) => !door.includes(file) && !app.includes(file));
+				const flowWindows = filesOf(/\/src\/lib\/flow\/FlowMaker\.svelte$/, /\/src\/lib\/flow\/FlowSend\.svelte$/, /\/src\/lib\/flow\/board\.ts$/).filter((file) => ![door, app, flow].some((files) => files.includes(file)));
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, flow, flowWindows, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

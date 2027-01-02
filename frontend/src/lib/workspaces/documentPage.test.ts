@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { currentHeading, documentFacts, documentHeadings, documentOutline, startedLine, wordCount } from './documentPage';
+import { currentHeading, documentFacts, documentHeadings, documentOutline, startedOn, wordCount } from './documentPage';
 
 // The Documents page's CONTENTS, FACTS and meta line (design contract §8.8).
 
@@ -48,10 +48,15 @@ describe('FACTS', () => {
 		expect(wordCount('## The places\n- [ ] Draft one page')).toBe(5);
 		expect(wordCount("Nora's café, 2 min — ok")).toBe(5);
 	});
-	test('reading time rounds to minutes and an empty page reads "—", never "0 min"', () => {
-		expect(documentFacts('', 'markdown', now, now, 'en-GB').reading).toBe('—');
-		expect(documentFacts('word '.repeat(460), 'markdown', now, now, 'en-GB').reading).toBe('2 min');
-		expect(documentFacts('one', 'markdown', now, now, 'en-GB').reading).toBe('1 min');
+	test('Thai has no spaces between words and still has words', () => {
+		expect(wordCount('ฉันชอบอ่านหนังสือ')).toBe(4);
+		expect(wordCount('Wabi กินข้าว 2 times')).toBe(5);
+		expect(wordCount('コーヒー')).toBe(1);
+	});
+	test('reading time rounds to minutes and an empty page has none, never 0', () => {
+		expect(documentFacts('', 'markdown', now, now, 'en-GB').minutes).toBeNull();
+		expect(documentFacts('word '.repeat(460), 'markdown', now, now, 'en-GB').minutes).toBe(2);
+		expect(documentFacts('one', 'markdown', now, now, 'en-GB').minutes).toBe(1);
 	});
 	test('edited today is a time, another day a date; the format is a word', () => {
 		const today = documentFacts('x', 'markdown', new Date(2026, 8, 21, 9, 41).getTime(), now, 'en-GB');
@@ -66,7 +71,7 @@ describe('FACTS', () => {
 describe('meta line', () => {
 	test('"Started" with the weekday and date; the year only when it is another year', () => {
 		const now = new Date(2026, 8, 21).getTime();
-		expect(startedLine(new Date(2026, 8, 19).getTime(), now, 'en-GB')).toBe('Started Saturday 19 September');
-		expect(startedLine(new Date(2025, 8, 19).getTime(), now, 'en-GB')).toBe('Started Friday 19 September 2025');
+		expect(startedOn(new Date(2026, 8, 19).getTime(), now, 'en-GB')).toBe('Saturday 19 September');
+		expect(startedOn(new Date(2025, 8, 19).getTime(), now, 'en-GB')).toBe('Friday 19 September 2025');
 	});
 });

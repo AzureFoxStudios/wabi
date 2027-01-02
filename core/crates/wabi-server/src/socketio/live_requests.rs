@@ -78,6 +78,7 @@ pub async fn live_requests(
     let query = request.uri().query().unwrap_or_default();
     let Some(name) = query.split('&').find_map(|part| part.strip_prefix("sid=")) else {
         let opens = request.method() == Method::GET;
+        request.extensions_mut().insert(engineioxide::visitor::Visitor::default());
         let request = request.map(|body| Body::new(http_body_util::Limited::new(body, STRANGER_REQUEST_BYTES as usize)));
         let answer = next.run(request).await;
         return if opens { hello_for_the_app(&state, answer).await } else { answer };

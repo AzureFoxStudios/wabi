@@ -10,24 +10,27 @@ import { writable } from 'svelte/store';
 const joined: Array<{ channelId: string; options: unknown }> = [];
 const toasts: string[] = [];
 let leaveFails = false;
+/** What was ended, and over which connection: null while the app makes a new one. */
+let connection: object | null, left: unknown[][];
 
 mock.module('./calling', () => ({
 	joinVoiceChannel: async (_socket: unknown, channelId: string, options: unknown) => {
 		joined.push({ channelId, options });
 		return null;
 	},
-	leaveVoiceChannel: async () => {
+	leaveVoiceChannel: async (socket: unknown, channelId: string) => {
 		if (leaveFails) throw new Error('socket closed');
+		left.push([channelId, socket]);
 	},
 	toggleMute: () => {},
 	toggleDeafen: () => {},
 	toggleVideo: async () => {},
-	endCall: () => {},
+	endCall: (socket: unknown) => { left.push(['call', socket]); },
 	isMuted: writable(false),
 	isDeafened: writable(false),
 	isVideoOff: writable(true)
 }));
-mock.module('./socketConnection', () => ({ getSocket: () => ({ connected: true }) }));
+mock.module('./socketConnection', () => ({ getSocket: () => connection }));
 mock.module('./calling_impl_core', () => ({ revokeGroupCall: () => {} }));
 let mayLeave = true;
 mock.module('./callRecording', () => ({ confirmLeaveWhileRecording: async () => mayLeave }));
@@ -35,7 +38,7 @@ mock.module('./workspaceNavigationState', () => ({ selectWorkspaceView: () => {}
 mock.module('./toast', () => ({ showToast: (message: string) => toasts.push(message) }));
 
 const { callSessionManager } = await import('./callSessionManager');
-const { joinVoice, leaveCall, setCallVolume, toggleCallSpeaker } = await import('./callSurfaces');
+const { joinVoice, leaveAllCalls, leaveCall, setCallVolume, toggleCallSpeaker } = await import('./callSurfaces');
 const { sessionSilenced } = await import('./callSessionTypes');
 
 function room(id: string, direction: 'transmit' | 'listen') {
@@ -49,6 +52,8 @@ beforeEach(() => {
 	joined.length = 0;
 	toasts.length = 0;
 	leaveFails = false;
+	connection = { connected: true };
+	left = [];
 });
 
 describe('joinVoice', () => {
@@ -112,5 +117,16 @@ describe('leaveCall', () => {
 		expect(await leaveCall(lounge, 'Studio lounge')).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(toasts).toEqual(["Couldn't leave Studio lounge. Try again."]);
+	});
+
+	it('ends a private call, or all of them, also while the app has no connection', async () => {
+		connection = null;
+		room('lounge', 'transmit');
+		const call = callSessionManager.register({ id: 'direct:user-2', channelId: null, kind: 'direct', name: 'Ann' });
+		expect(await leaveCall(call)).toBe(true);
+		expect([left, toasts]).toEqual([[['call', null]], []]);
+		left = [];
+		await leaveAllCalls();
+		expect(left).toEqual([['lounge', null], ['call', null]]);
 	});
 });

@@ -185,7 +185,7 @@ async function boards(caller, callee) {
 	await says(items[0], /when you open that/, chat);
 	// The server refuses the first of them. It says so, also while the next one goes up.
 	await page.route('**/images', (upload) => upload.fulfill({ status: 413, json: { error: 'File too large' } }), { times: 1 });
-	await Promise.all([page.getByText('File too large').waitFor(), press(items[1])]);
+	await Promise.all([page.getByText('is too large for a board').waitFor(), press(items[1])]);
 	await until('the other one is on it', async () => (await pictures(chat)).length === 4);
 	await callWalk(lab).reconnects(caller);
 	assert.equal(await app('room'), chat, 'the same board after the connection broke');

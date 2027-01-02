@@ -613,7 +613,11 @@ async fn bridge_websocket(
                 Some(Ok(UpstreamMessage::Binary(bytes))) => {
                     if downstream.send(Message::Binary(bytes)).await.is_err() { break; }
                 }
-                Some(Ok(UpstreamMessage::Ping(_))) | Some(Ok(UpstreamMessage::Pong(_))) => {}
+                // It tells the app that the line is alive, and keeps a quiet one open.
+                Some(Ok(UpstreamMessage::Ping(bytes))) => {
+                    if downstream.send(Message::Ping(bytes)).await.is_err() { break; }
+                }
+                Some(Ok(UpstreamMessage::Pong(_))) => {}
                 Some(Ok(UpstreamMessage::Frame(_))) => {}
                 Some(Ok(UpstreamMessage::Close(frame))) => {
                     let frame = frame.map(|frame| axum::extract::ws::CloseFrame {

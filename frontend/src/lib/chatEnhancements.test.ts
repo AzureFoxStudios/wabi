@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { applyChatFilter, chatFilterStore, expandInputWithChatAlias, isLoneAlias, setChatFilterSettings, type ChatFilterSettings } from './chatEnhancements';
+import { applyChatFilter, chatFilterStore, expandInputWithChatAlias, isLoneAlias, pickedAfter, setChatFilterSettings, type ChatFilterSettings } from './chatEnhancements';
 
 const own = (trigger: string, replacement: string, enabled = true) => ({ id: trigger, trigger, replacement, enabled });
 
@@ -74,6 +74,15 @@ describe('the chat filter', () => {
 
 	test('knows words in Thai, whose marks are no letters', () => {
 		expect(filtered('ที่ดิน: https://th.example.org/ที่ดิน #ที่ทำงาน', { terms: ['ที่ดิน', 'งาน'] })).toBe('•••: https://th.example.org/ที่ดิน #ที่ทำงาน');
+	});
+
+	test('says where picked names stand afterwards, and drops one with a covered word in it', () => {
+		const text = 'rumor: @mira and @kai rumor @iris', at = (start: number, end: number) => ({ name: text.slice(start, end), start, end });
+		const { text: shown, pieces } = applyChatFilter(text, 'incoming', settings);
+		expect(shown).toBe('•••: @mira and @••• ••• @iris');
+		const left = pickedAfter([at(7, 12), at(17, 21), at(28, 33)], pieces);
+		expect(left.map(({ name, start, end }) => [name, shown.slice(start, end)])).toEqual([['@mira', '@mira'], ['@iris', '@iris']]);
+		expect(pickedAfter([at(7, 12)], applyChatFilter(text, 'incoming', { ...settings, enabled: false }).pieces)).toEqual([at(7, 12)]);
 	});
 
 	test('covers what others write wherever it stands', () => {

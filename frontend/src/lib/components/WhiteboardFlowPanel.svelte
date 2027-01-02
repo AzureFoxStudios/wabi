@@ -3,7 +3,6 @@
 	import { _ } from '$lib/i18n';
 	import { activeTool, boardStore, elements, selection } from '$lib/whiteboard/boardStore';
 	import type { BoardElement, FlowLinkElement, FlowNodeElement, FlowRole } from '$lib/whiteboard/elementTypes';
-	import { FLOW_COLORS, FLOW_ICONS } from '$lib/whiteboard/flowDraw';
 	import {
 		canLink, FLOW_MAX, FLOW_NODE_HEIGHT, FLOW_NODE_WIDTH, FLOW_ROLES, flowAmount, flowLimit, flowRate, flowStart,
 		isFlowLink, isFlowNode, leadsNowhere, readFlowMap
@@ -11,6 +10,8 @@
 	import { buildStarter, FLOW_STARTERS, type FlowStarter } from '$lib/whiteboard/flowParts';
 	import { freeRoom, showFlow } from '$lib/whiteboard/flowFit';
 	import { flowNameWanted, flowRole, joinFlowNodes, placeFlowNode } from '$lib/whiteboard/flowTool';
+	import FlowForm from '$lib/flow/FlowForm.svelte';
+	import { sendFromBoard } from '$lib/flow/make';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
 
@@ -72,6 +73,12 @@
 		} else edit(el, 'rate', { rate });
 	}
 
+	/** The chosen parts, or the whole map. Nothing else of the board goes along. */
+	function send(): void {
+		const some = nodes.filter((el) => $selection.has(el.id)).map((el) => el.id);
+		void sendFromBoard($elements, (role) => $_(`wb.flow_${role}`), some.length > 1 ? new Set(some) : undefined);
+	}
+
 	/** The middle of what is in view, on the board. */
 	function middle(): { x: number; y: number } {
 		const { viewport } = $boardStore;
@@ -81,7 +88,7 @@
 
 	/** Puts a part down without a pointer: beside the chosen one, or in the middle of what is in view. */
 	function add(): void {
-		const x = node ? node.x + node.width / 2 + FLOW_NODE_WIDTH + 116 : middle().x;
+		const x = node ? node.x + node.width / 2 + FLOW_NODE_WIDTH + 46 : middle().x;
 		let y = node ? node.y + node.height / 2 : middle().y;
 		const taken = () => nodes.some((el) => Math.abs(el.x + el.width / 2 - x) < FLOW_NODE_WIDTH && Math.abs(el.y + el.height / 2 - y) < FLOW_NODE_HEIGHT);
 		while (taken()) y += FLOW_NODE_HEIGHT + 40;
@@ -106,9 +113,9 @@
 	{#if $activeTool === 'flow'}
 		<div class="flow-roles" role="radiogroup" aria-label={$_('wb.flow_parts')}>
 			{#each FLOW_ROLES as role (role)}
-				<label class="flow-role" style:--role={FLOW_COLORS[role]} title={$_(`wb.flow_${role}_tip`)}>
+				<label class="flow-role" title={$_(`wb.flow_${role}_tip`)}>
 					<input type="radio" name="flow-role" value={role} checked={$flowRole === role} onchange={() => flowRole.set(role as FlowRole)} />
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={FLOW_ICONS[role]} /></svg>
+					<FlowForm kind={role} />
 					<span>{$_(`wb.flow_${role}`)}</span>
 				</label>
 			{/each}
@@ -143,6 +150,8 @@
 	{#if node || link}
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => boardStore.deleteElements([(node ?? link)!.id])}><Icon name="trash" size={16} /><span>{$_('common.delete')}</span></button>
 	{/if}
+
+	{#if links.length}<button type="button" class="w-btn" onclick={send}><Icon name="send" size={16} /><span>{$_('flow.send')}</span></button>{/if}
 
 	{#if $activeTool === 'flow'}
 		<details class="flow-starters">
@@ -184,20 +193,13 @@
 		opacity: 0;
 		cursor: pointer;
 	}
-	.flow-role svg {
-		width: 18px;
-		height: 18px;
-		padding: 5px;
-		border-radius: var(--radius-sm);
-		background: var(--role);
-		fill: none;
-		stroke: #fff;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
+	.flow-role :global(svg) {
+		width: 24px;
+		height: 24px;
 	}
 	.flow-role span {
 		max-width: 100%;
+		letter-spacing: -0.04em;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}

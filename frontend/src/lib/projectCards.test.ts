@@ -19,7 +19,7 @@ type Card = Parameters<typeof workerOf>[0];
 
 const card = (taskId: string, atMs: number, more: Partial<Card> = {}): Card => ({
 	taskId, channelId: 'plan', title: taskId, status: 'todo', assigneeUserId: null, createdByUserId: 2,
-	createdAtMicros: atMs * 1000, updatedAtMicros: atMs * 1000, isArchived: false, ...more
+	createdAtMicros: atMs * 1000, updatedAtMicros: atMs * 1000, revision: 1, isArchived: false, ...more
 });
 const ids = (cards: readonly Card[]) => cards.map((item) => item.taskId);
 const realFetch = globalThis.fetch;

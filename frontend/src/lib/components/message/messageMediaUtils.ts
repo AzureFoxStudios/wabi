@@ -125,10 +125,6 @@ export function isModelFile(fileName?: string): boolean {
 	return isModelAttachmentFile(fileName);
 }
 
-export function isBlendFile(fileName?: string): boolean {
-	return Boolean(fileName?.toLowerCase().endsWith('.blend'));
-}
-
 export function isZipFile(fileName?: string): boolean {
 	return Boolean(fileName?.toLowerCase().endsWith('.zip'));
 }

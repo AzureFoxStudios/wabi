@@ -8,6 +8,7 @@
 	import { _ } from '$lib/i18n';
 	import { buildWikiTree, sortWikiPages, wikiLead, wikiWantedPages, type WikiWantedPage } from '$lib/wikiHelpers';
 	import type { WikiPage } from '$lib/wikiStore';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	interface Props {
 		pages: WikiPage[];
@@ -16,10 +17,11 @@
 		heading: Snippet;
 		formatTime: (micros: number) => string;
 		onopen: (page: WikiPage) => void;
+		pageThing: (page: WikiPage) => Thing;
 		/** Starts a page that others already link to; left out for people who cannot write here. */
 		onwrite?: (wanted: WikiWantedPage) => void;
 	}
-	let { pages, titleId, heading, formatTime, onopen, onwrite }: Props = $props();
+	let { pages, titleId, heading, formatTime, onopen, onwrite, pageThing }: Props = $props();
 
 	/** Sub-pages named under their page before "3 more", which opens the page that lists them all. */
 	const CHILDREN = 8;
@@ -41,14 +43,14 @@
 		{#each contents as { page, children } (page.pageId)}
 			{@const lead = wikiLead(page.body)}
 			<li class="wiki-contents-item">
-				<button type="button" class="wiki-contents-page" onclick={() => onopen(page)}>
+				<button type="button" class="wiki-contents-page" use:thing={pageThing(page)} onclick={() => onopen(page)}>
 					<span class="wiki-contents-title">{page.title}</span>
 					{#if lead}<span class="wiki-contents-lead">{lead}</span>{/if}
 				</button>
 				{#if children.length}
 					<ul class="wiki-contents-children">
 						{#each children.slice(0, CHILDREN) as child (child.page.pageId)}
-							<li><button type="button" class="wiki-contents-child" onclick={() => onopen(child.page)}>{child.page.title}</button></li>
+							<li><button type="button" class="wiki-contents-child" use:thing={pageThing(child.page)} onclick={() => onopen(child.page)}>{child.page.title}</button></li>
 						{/each}
 						{#if children.length > CHILDREN}
 							<li><button type="button" class="wiki-contents-child wiki-contents-more" onclick={() => onopen(page)}>{$_('wiki.more_pages', { values: { count: children.length - CHILDREN } })}</button></li>
@@ -65,7 +67,7 @@
 			<p class="w-kicker wiki-start-kicker">{$_('wiki.recently_updated')}</p>
 			<ul class="wiki-start-list">
 				{#each recent as page (page.pageId)}
-					<li><button type="button" class="wiki-start-row" onclick={() => onopen(page)}><span class="wiki-start-row-title">{page.title}</span><span class="wiki-start-time">{formatTime(page.updatedAtMicros)}</span></button></li>
+					<li><button type="button" class="wiki-start-row" use:thing={pageThing(page)} onclick={() => onopen(page)}><span class="wiki-start-row-title">{page.title}</span><span class="wiki-start-time">{formatTime(page.updatedAtMicros)}</span></button></li>
 				{/each}
 			</ul>
 		{/if}

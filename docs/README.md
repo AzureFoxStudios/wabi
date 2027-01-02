@@ -17,7 +17,7 @@ The product is deliberately **not a federated network**: one client may know man
 | Contributing code | [architecture/overview.md](architecture/overview.md), then `../AGENTS.md` |
 | Running it while you work on it | [local-dev.md](local-dev.md) |
 | Working on WabiDB | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
-| Wondering why Wabi exists | [VISION.md](VISION.md) |
+| Wondering why Wabi exists | [VISION.md](VISION.md), then [DESIGN_DIRECTION.md](DESIGN_DIRECTION.md) for ideas, most of them not built yet |
 
 **Status vocabulary:** `Available` means integrated with a real runtime path; `Optional` needs explicit configuration/helper software; `Experimental` is not a production guarantee; `Planned` is design/branch work only. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
@@ -38,6 +38,7 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery |
 | [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | What Authority, helpers and Anchors do, and what several computers cannot do yet |
 | [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps |
+| [architecture/FLOW_MAPS.md](architecture/FLOW_MAPS.md) | Flow maps: how a map runs, its text form, where it plays |
 | [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Built-in add-ons; plugins made by others cannot be loaded today |
 | [architecture/DOMAIN_MODULES.md](architecture/DOMAIN_MODULES.md) | Records and routes supplied by a crate outside this repository (first step) |
 | [architecture/ENGINEERING_STANDARDS.md](architecture/ENGINEERING_STANDARDS.md) | Engineering standards |
@@ -64,7 +65,6 @@ Named-host update runbooks under `deployment/` are operational history for speci
 - [Meetings in a room](features/MEETINGS.md) — asking for an hour together, answers, the knock, the calendar file, and what is stored.
 - [Profile designs](features/PROFILE_DESIGNS.md) and [profile artist guide](features/PROFILE_ARTIST_GUIDE.md) — current creator candidate, viewer controls, export templates and showcase gaps.
 - [addons/](addons/) — curated integration documentation, including Lore.
-- [tauri/](tauri/) — desktop/native client material.
 - [payments/](payments/) — payment design/integration docs.
 - [design/](design/) and [frontend/](frontend/) — UX/design-system documentation.
 
@@ -87,7 +87,7 @@ A dated plan may accurately describe what was true on the day it was written and
 
 ## Historical docs
 
-Old plans, reviews and test reports are still in `plans/`, `reviews/`, `testing/` and `research/`. They say what was true on their day. What left `main` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive), as it was on 31 December 2026. Some pages point to a branch called `docs-history`; that one is not on GitHub.
+Old plans and test reports are still in `plans/`, `testing/` and `research/`. They say what was true on their day. What left `main` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive), as it was on 31 December 2026. Some pages point to a branch called `docs-history`; that one is not on GitHub.
 
 ## Maintenance rules
 

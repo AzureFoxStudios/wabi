@@ -28,9 +28,12 @@
 		type Channel
 	} from '$lib/socket';
 	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { holdOwnBox } from '$lib/composerHandoff';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
+	import { onSentAway } from '$lib/historyRuns';
+	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { activeVoiceChannel, callMode, isInCall, listeningVoiceChannels } from '$lib/callingStateStores';
@@ -44,12 +47,15 @@
 	import { getSearchEngineProvider, openExternalSearch } from '$lib/searchEngineJump';
 	import { currentChatSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
-	import { isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
+	import { liveRenderWindow } from '$lib/liveRenderWindow';
 	import Icon from './ui/Icon.svelte';
 	import ChannelModePlaceholder from './ChannelModePlaceholder.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
+	import LiveDoor from './live/LiveDoor.svelte';
+	import LiveRoomBar from './live/LiveRoomBar.svelte';
 	import { fileDropZone } from './chat/fileDropZone';
 	// Row A of the stage masthead (StageBar) shows the channel header and owns the search field;
 	// this stream filters by its query and reports the result facts back.
@@ -61,6 +67,7 @@
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
+	import { latestStored } from '$lib/historyWindow';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
@@ -70,6 +77,7 @@
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
 	const dispatch = createEventDispatcher();
+	holdOwnBox();
 
 	/**
 	 * Which channel this view shows. Center stage leaves it unset and follows the sidebar's
@@ -102,7 +110,7 @@
 	}
 
 	// Reading back: this view of the room has rows of its own and says where its reader is.
-	$: channelPages = channelUsesChatStream && !isLiveChannel;
+	$: channelPages = channelUsesChatStream && !isLiveRetention(currentChannelData?.autoDeleteAfter);
 	const historyReader = createHistoryReader({
 		center: surface !== 'companion',
 		container: () => chatContainer,
@@ -156,7 +164,38 @@
 	$: { leaveMeetings(); leaveMeetings = hasMeetings ? onScreen(viewChannelId) : () => {}; }
 	onDestroy(() => leaveMeetings());
 	setContext('change-meeting', (meeting: Meeting) => { showMeetings = false; meetingForm = meeting; });
-	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
+	// A room set to Live has a door that says nothing is saved. Behind it is the ordinary chat.
+	$: isLiveChannel = channelUsesChatStream && isLiveRoom(currentChannelData);
+	/** The live room this view is inside of. Another room starts at its own door. */
+	let insideOf = '';
+	$: if (insideOf && insideOf !== viewChannelId) { goOutOf(insideOf); insideOf = ''; }
+	else if (insideOf && currentChannelData && currentChannelData.autoDeleteAfter !== undefined && !isLiveRoom(currentChannelData)) { visitOver(insideOf); insideOf = ''; }
+	$: atLiveDoor = isLiveChannel && insideOf !== viewChannelId;
+	/** At the door nothing is asked for (channelStore.ts). A room that stops being live there is asked like any other. */
+	let doorOf = '';
+	$: if (atLiveDoor) doorOf = viewChannelId;
+	else if (doorOf) {
+		const room = doorOf;
+		doorOf = '';
+		if (room === viewChannelId && !insideOf && currentChannelData && !isLiveRoom(currentChannelData)) void joinChannel(room);
+	}
+	async function enterLive(): Promise<void> {
+		const room = viewChannelId;
+		insideOf = room;
+		const admitted = goInto(room);
+		await scrollToBottom(true);
+		if (!$isMobile) chatComposer?.focus();
+		// Not let in: they have read why, and stand at the door again.
+		if (!(await admitted) && insideOf === room) await leaveLive();
+	}
+	async function leaveLive(): Promise<void> {
+		goOutOf(insideOf);
+		insideOf = '';
+		await tick();
+		chatContainer?.querySelector<HTMLElement>('.live-door button')?.focus();
+	}
+	onDestroy(() => { if (insideOf) goOutOf(insideOf); });
+	onDestroy(onSentAway((room) => { if (room === insideOf) { goOutOf(room); insideOf = ''; } }));
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	$: paymentTargetLabel = (() => {
 		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
@@ -182,7 +221,6 @@
 	// ── Composer bindings ───────────────────────────────────────────────────────
 	let chatComposer: ChatComposer;
 	let replyingTo: Message | null = null;
-	let composerVisible = true;
 	let isTextareaFocused = false;
 
 	function handleReply(message: Message) {
@@ -207,8 +245,9 @@
 	let chatContainer: HTMLElement;
 	let followLatestMessages = true;
 	let scrollChannelId = '';
-	// The query lives in the masthead's search store (StageBar row A); read it here.
-	$: searchInput = companion ? '' : $chatSearch.query;
+	// The query lives in the masthead's search store (StageBar row A); read it here. A live room has no
+	// search field, so words left in it from the room before must not hide what is said.
+	$: searchInput = companion || isLiveChannel ? '' : $chatSearch.query;
 	let filteredMessages: Message[] = [];
 	const MESSAGE_WORKING_SET_LIMIT_EPHEMERAL = 600;
 	const MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE = 1200;
@@ -221,9 +260,10 @@
 	const MAX_FULL_HISTORY_SEARCH_PAGES = 80;
 	let visibleTypingUsers: string[] = [];
 
-	function getWorkingSetLimit(): number {
+	function getWorkingSetLimit(live: boolean): number {
 		// A search looks through everything that was gathered for it.
 		if (searchInput.trim()) return Number.POSITIVE_INFINITY;
+		if (live) return liveRenderWindow();
 		if (currentChannelData?.persistMessages) return MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE;
 		return MESSAGE_WORKING_SET_LIMIT_EPHEMERAL;
 	}
@@ -246,7 +286,7 @@
 		setChatSearchQuery('');
 	}
 
-	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit());
+	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit(isLiveChannel));
 	$: visibleTypingUsers = getVisibleTypingUsers($typingUsers[viewChannelId] || [], $currentUser, $users as User[]);
 	$: if (!searchInput.trim()) fullHistorySearchStatus = '';
 	$: searchBackfillBusy =
@@ -275,9 +315,6 @@
 	function handleConversationScroll(target: HTMLElement): void {
 		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[historyKey];
 		if (chatSurface === 'messages' && !searchInput.trim()) historyReader.scrolled(target);
-		// The composer is structural phone UI. Reading/scrolling messages must
-		// never make the user hunt for the input box again.
-		if ($isMobile) composerVisible = true;
 	}
 
 	$: if (viewChannelId && viewChannelId !== scrollChannelId) {
@@ -292,7 +329,8 @@
 		if (key !== lastSeenNewest) {
 			const sameRoom = lastSeenNewest.startsWith(`${historyKey}|`);
 			lastSeenNewest = key;
-			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
+			// One that was refused earlier only comes last again when the one behind it has arrived.
+			if (sameRoom && newest && newest.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
 		}
 	}
 	$: if (messages.length || pinnedMessages.length || streamMeetings.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
@@ -356,8 +394,8 @@
 	let companionJoinedId = '';
 	$: if (companion && viewChannelId && viewChannelId !== companionJoinedId) {
 		companionJoinedId = viewChannelId;
-		joinChannel(viewChannelId);
-		loadHistory(historyKey, { limit: 50 });
+		void joinChannel(viewChannelId);
+		if (!isLiveChannel) loadHistory(historyKey, { limit: 50 });
 	}
 	// Unread counts skip only the stage's channel, so a companion that is on screen and following
 	// the newest message marks its own channel read.
@@ -365,7 +403,7 @@
 	$: if (companion && viewChannelId && messages.length && followLatestMessages
 		&& typeof document !== 'undefined' && document.visibilityState === 'visible'
 		&& chatContainer?.getClientRects().length) {
-		const readKey = `${viewChannelId}:${messages[messages.length - 1]?.id ?? ''}`;
+		const readKey = `${viewChannelId}:${latestStored(messages)?.id ?? ''}`;
 		if (readKey !== companionReadKey) {
 			companionReadKey = readKey;
 			markChannelAsRead(viewChannelId);
@@ -445,6 +483,7 @@
 		</div>
 	{/if}
 
+	{#if isLiveChannel && !atLiveDoor && chatSurface === 'messages'}<LiveRoomBar onLeave={() => void leaveLive()} />{/if}
 	{#if roomMeetings.length && chatSurface === 'messages'}
 		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = 'ahead')} />
 	{/if}
@@ -457,10 +496,8 @@
 		class:surface-hidden={chatSurface !== 'messages' || (!companion && (currentChannelType === 'lore' || currentChannelType === 'planning') && $activeWorkspaceView === 'messages' && projectChannelMode === 'files')}
 		on:scroll={(e) => handleConversationScroll(e.currentTarget)}
 	>
-		{#if isLiveChannel}
-			{#await import('./live/LiveChannelView.svelte') then module}
-				<svelte:component this={module.default} channel={currentChannelData} />
-			{/await}
+		{#if atLiveDoor && currentChannelData}
+			<LiveDoor channel={currentChannelData} onEnter={() => void enterLive()} />
 		{:else if currentChannelType === 'gallery'}
 			{#await import('./GalleryChannel.svelte') then module}
 				<svelte:component this={module.default} {...kindProps} />
@@ -498,6 +535,7 @@
 				{searchBackfillBusy}
 				currentChannelPersistMessages={canGatherHistory}
 				historyKey={channelPages ? historyKey : ''}
+				arriving={isLiveChannel && $channelHasMoreHistory[viewChannelId] === undefined}
 				onShowResult={searchInput.trim() ? showResult : null}
 				{isFullHistorySearchRunning}
 				{fullHistorySearchPagesLoaded}
@@ -515,7 +553,7 @@
 		{/if}
 	</div>
 
-		{#if $isMobile && !followLatestMessages && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages'}
+		{#if $isMobile && !followLatestMessages && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'}
 			<button
 				type="button"
 				class="mobile-jump-latest"
@@ -531,7 +569,7 @@
 		{/if}
 
 		<!-- No field before the rooms have arrived, or where there is none: what was typed there went nowhere and was gone a moment later. -->
-		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall && $callMode !== 'channel')}
+		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}
@@ -541,7 +579,6 @@
 				draftSurface={companion ? 'panel' : 'channel'}
 				{paymentButtonEnabled}
 				bind:replyingTo
-				bind:composerVisible
 				bind:isTextareaFocused
 				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
 				{hopInto}

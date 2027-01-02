@@ -70,13 +70,12 @@
 					<img
 						src={url}
 						alt={$_('messages.media.embedded_image_alt')}
-						class="embedded-media embedded-image {message.isSpoiler ? 'spoiler' : ''}"
-						data-spoiler={message.isSpoiler ? 'true' : 'false'}
+						class="embedded-media embedded-image"
 						referrerpolicy="no-referrer"
 					/>
 				{:else if plan.direct === 'video'}
 					<!-- svelte-ignore a11y-media-has-caption -->
-					<video controls class="embedded-media embedded-video {message.isSpoiler ? 'spoiler' : ''}" data-spoiler={message.isSpoiler ? 'true' : 'false'}>
+					<video controls class="embedded-media embedded-video">
 						<source src={url} />
 						{$_('messages.viewer.video_not_supported')}
 					</video>
@@ -102,17 +101,12 @@
 			<img
 				src={url}
 				alt={$_('messages.media.embedded_image_alt')}
-				class="embedded-media embedded-image {message.isSpoiler ? 'spoiler' : ''}"
-				data-spoiler={message.isSpoiler ? 'true' : 'false'}
+				class="embedded-media embedded-image"
 				loading="lazy"
 			/>
 		{:else if plan.direct === 'video'}
 			<!-- svelte-ignore a11y-media-has-caption -->
-			<video
-				controls
-				class="embedded-media embedded-video {message.isSpoiler ? 'spoiler' : ''}"
-				data-spoiler={message.isSpoiler ? 'true' : 'false'}
-			>
+			<video controls class="embedded-media embedded-video">
 				<source src={url} />
 				{$_('messages.viewer.video_not_supported')}
 			</video>

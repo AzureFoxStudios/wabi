@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing, uploadThing } from '$lib/context-menu/pictureThing';
 	import { _ } from '$lib/i18n';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -106,8 +108,8 @@
 		{#if attachments.length > 0}
 			<div class="forum-files-gallery" class:has-more={attachments.length > 4}>
 				{#each attachments.slice(0, 4) as attachment, index}
-					<div class="forum-gallery-file-item" class:last-item={index === 3 && attachments.length > 4}>
-						<a href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
+					<div class="forum-gallery-file-item" use:thing={pictureThing({ title: attachment.name, url: attachment.url })} class:last-item={index === 3 && attachments.length > 4}>
+						<a data-thing-link href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
 							<img
 								src={resolveForumFileUrl(attachment.url)}
 								alt={attachment.name}
@@ -127,7 +129,7 @@
 			{#if attachments.length > 4}
 				<div class="forum-file-card-list">
 					{#each attachments.slice(4) as attachment}
-						<a class="forum-file-card" href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
+						<a class="forum-file-card" use:thing={uploadThing(attachment.name, attachment.url)} href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
 							<Icon name="file" size={18} />
 							<span class="forum-file-card-name">{attachment.name}</span>
 							{#if attachment.size}<span class="forum-file-card-size">{formatForumFileSize(attachment.size)}</span>{/if}

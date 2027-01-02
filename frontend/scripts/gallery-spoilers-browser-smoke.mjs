@@ -2,6 +2,8 @@
 // two pictures go up covered, the other person sees neither them nor their names until the first press,
 // the second press opens one, a picture that was open to all is covered for somebody who is looking
 // at the gallery, and the mark is still there after a reload, in the album and at phone width.
+// It also counts what the browser fetches: nothing of a covered picture or film, not even its small
+// copy, until somebody presses, and nothing at all in a room that covers everything.
 // Run from frontend, after a static build: node scripts/gallery-spoilers-browser-smoke.mjs
 // WABI_SPOILER_SHOTS=<folder> keeps pictures of the screen there. WABI_SMOKE_BROWSER=firefox takes Firefox.
 import assert from 'node:assert/strict';
@@ -41,6 +43,10 @@ async function paint(page, count) {
 			for (let x = 0; x <= 960; x += 8) pen.lineTo(x, 380 + layer * 70 + Math.sin(x / (90 - layer * 20) + n + layer) * 46);
 			pen.lineTo(960, 640); pen.fill();
 		}
+		// Grain, as in a photo: a file this large gets a small copy.
+		const grain = pen.getImageData(0, 0, canvas.width, 640);
+		for (let at = 0, seed = n + 1; at < grain.data.length; at++) if (at % 4 < 3) { seed = (seed * 16807) % 2147483647; grain.data[at] += seed % 9 - 4; }
+		pen.putImageData(grain, 0, 0);
 		return canvas.toDataURL('image/png').split(',')[1];
 	}), count)).map(data => Buffer.from(data, 'base64'));
 }
@@ -83,6 +89,25 @@ const shown = (page, name) => page.locator(`.gallery-card[aria-label="Open ${nam
 const TYPES = { png: 'image/png', pdf: 'application/pdf', glb: 'model/gltf-binary', webm: 'video/webm' };
 const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: TYPES[name.split('.').pop()], buffer })));
 
+/** Every file this person's browser asks for, by anybody in it: a page, a worker, a film's next piece. */
+function listen(page) {
+	const asked = [];
+	page.context().on('request', request => { const url = new URL(request.url()); if (url.pathname.startsWith('/uploads/')) asked.push(url.pathname + (url.searchParams.get('size') === 'small' ? ' small' : '')); });
+	return asked;
+}
+/** What was fetched of these files. Each is brought into view first: one further down would wait for that anyway. */
+async function fetchedOf(page, asked, files, places) {
+	for (const place of await page.locator(places).all()) await place.scrollIntoViewIfNeeded();
+	await page.waitForTimeout(900);
+	return [...new Set(asked.filter(one => files.some(file => one.startsWith(file))))].sort();
+}
+/** The address of each file in a room's gallery, by its name. */
+async function filesOf(room, person) {
+	const found = {};
+	for (const album of (await call(`/albums?scopeType=channel&scopeId=${room}`, 'GET', undefined, person)).albums)
+		for (const item of (await call(`/albums/${album.id}/items`, 'GET', undefined, person)).items) found[item.attachment_name] = new URL(item.attachment_url, origin).pathname;
+	return found;
+}
 const loaded = image => image.evaluate(node => node.complete || new Promise(done => { node.onload = node.onerror = done; }));
 
 try {
@@ -99,7 +124,7 @@ try {
 	await shown(page, 'harbour.png').waitFor();
 
 	// The other person has the gallery open while the spoilers go up.
-	const other = await signedIn(reader);
+	const other = await signedIn(reader), asked = listen(other);
 	await openGallery(other);
 	await shown(other, 'lake.png').waitFor();
 	const choice = page.getByRole('switch', { name: 'As spoiler' });
@@ -114,7 +139,10 @@ try {
 	assert.deepEqual(items.filter(item => item.spoiler).map(item => item.attachment_name).sort(), ['ending.png', 'killer.png']);
 	assert.doesNotMatch(await other.locator('.gallery-channel').evaluate(node => node.outerHTML), /ending|killer/, 'nothing on the page says what is under the cover');
 	await other.mouse.move(5, 5);
-	for (const image of await covered(other).locator('img').all()) await loaded(image);
+	const files = await filesOf(room, reader), secret = [files['ending.png'], files['killer.png']];
+	assert.ok((await fetchedOf(other, asked, [files['lake.png']], '.gallery-card')).some(one => one.endsWith(' small')), 'an open picture is fetched, its small copy first');
+	assert.deepEqual(await fetchedOf(other, asked, secret, '.gallery-card'), [], 'the covered ones are not');
+	assert.equal(await covered(other).locator('img, video').count(), 0);
 	await picture(other, 'covered');
 
 	// The first press shows it, the second opens it.
@@ -122,22 +150,25 @@ try {
 	const open = other.locator('.gallery-card').first(), viewer = other.locator('.viewer');
 	assert.match(await open.getAttribute('aria-label'), /^Open (ending|killer)\.png$/);
 	assert.equal(await viewer.count(), 0);
-	assert.equal(await open.locator('img').evaluate(image => getComputedStyle(image).filter), 'none');
+	await loaded(open.locator('img'));
+	const pressed = files[(await open.getAttribute('aria-label')).slice(5)], still = secret.find(file => file !== pressed);
+	assert.deepEqual(await fetchedOf(other, asked, secret, '.gallery-card'), [`${pressed} small`], 'the press fetches the small copy of this one');
 	await open.click();
 	await viewer.waitFor();
 	// The next one is still covered in the viewer, and shown there too by one press.
 	await viewer.getByRole('button', { name: 'Next', exact: true }).click();
 	const cover = viewer.getByRole('button', { name: 'Spoiler. Click to show it', exact: true });
 	await cover.waitFor();
-	await loaded(cover.locator('img'));
+	assert.deepEqual(await fetchedOf(other, asked, [still], '.viewer'), [], 'the next one is not fetched ahead');
 	const lidSize = await cover.boundingBox();
-	assert.ok(lidSize.width > 300 && lidSize.height > 300, `a covered picture has the size of an open one: ${JSON.stringify(lidSize)}`);
+	assert.ok(lidSize.width > 300 && lidSize.height > 300, `the cover in the viewer is a large one: ${JSON.stringify(lidSize)}`);
 	assert.doesNotMatch(await viewer.innerText(), /ending|killer/);
 	await other.waitForTimeout(400);
 	await picture(other, 'viewer');
 	await cover.click();
 	await cover.waitFor({ state: 'detached' });
 	assert.match(await viewer.innerText(), /ending|killer/);
+	assert.ok((await fetchedOf(other, asked, [still], '.viewer')).length > 0, 'the press fetches it');
 	// Somebody who neither added a picture nor runs the gallery cannot take the cover off for the others.
 	await viewer.getByRole('button', { name: 'More actions', exact: true }).click();
 	await other.getByRole('menuitem', { name: 'Copy link', exact: true }).waitFor();
@@ -157,11 +188,14 @@ try {
 	await shown(other, 'lake.png').waitFor({ state: 'detached' });
 
 	// What somebody opened is covered again after a reload.
+	asked.length = 0;
+	const three = [...secret, files['lake.png']];
 	await other.reload();
 	await waitForAppShell(other);
 	await openGallery(other);
 	await covered(other).nth(2).waitFor();
 	assert.equal(await covered(other).count(), 3);
+	assert.deepEqual(await fetchedOf(other, asked, three, '.gallery-card'), []);
 
 	// The Media tab lists the same album: covered in the list and in its own viewer.
 	await openWorkspace(other, { ...WORKSPACES.media, channel: 'art' });
@@ -170,20 +204,20 @@ try {
 	const hidden = rows.filter({ hasText: 'Spoiler' });
 	assert.equal(await hidden.count(), 3);
 	assert.doesNotMatch(await other.locator('.main-content').evaluate(node => node.outerHTML), /ending|killer|lake/);
-	for (const image of await other.locator('.item-row img').all()) await loaded(image);
+	assert.deepEqual(await fetchedOf(other, asked, three, '.item-row, .album-card-preview'), [], 'the album fetches none either, its cover included');
+	assert.ok((await fetchedOf(other, asked, [files['tower.png']], '.item-row')).length > 0);
 	await other.mouse.move(5, 5);
 	await picture(other, 'album');
 	await hidden.first().locator('button.item-preview').click();
 	const album = other.locator('.viewer'), lid = album.getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).first();
-	await loaded(lid.locator('img'));
+	assert.deepEqual(await fetchedOf(other, asked, three, '.viewer, .viewer .thumb'), [], 'nor do its viewer and the strip below');
 	const size = await lid.boundingBox();
-	assert.ok(size.width > 300 && size.height > 300, `a covered picture has the size of an open one: ${JSON.stringify(size)}`);
+	assert.ok(size.width > 300 && size.height > 300, `the cover in the viewer is a large one: ${JSON.stringify(size)}`);
 	await other.waitForTimeout(400);
 	await picture(other, 'album-viewer');
 	await lid.click();
 	await album.locator('.stand img').waitFor();
-	const after = await album.locator('.stand img').boundingBox();
-	assert.ok(Math.abs(after.width - size.width) < 2 && Math.abs(after.height - size.height) < 2, 'nothing moves when the cover comes off');
+	assert.equal(new Set((await fetchedOf(other, asked, three, '.viewer')).map(one => one.split(' ')[0])).size, 1, 'one press, one picture');
 	await other.keyboard.press('Escape');
 	await album.waitFor({ state: 'hidden' });
 
@@ -206,8 +240,12 @@ try {
 	await page.locator('.gallery-hide').click();
 	await add(page, [['verdict.pdf', Buffer.from('%PDF-1.4 made up')], ['weapon.glb', Buffer.from('glTF made up')], ['chase.webm', await film(page)], ['broken.png', Buffer.from('no picture at all')]]);
 	await covered(page).nth(3).waitFor();
+	asked.length = 0;
 	await openGallery(other, 'files');
 	await covered(other).nth(3).waitFor();
+	const kinds = Object.values(await filesOf(more.id ?? more.channel.id, reader));
+	assert.equal(kinds.length, 4);
+	assert.deepEqual(await fetchedOf(other, asked, kinds, '.gallery-card'), [], 'a film, a model and a document wait for the press too');
 	const names = /verdict|weapon|chase|broken/;
 	assert.doesNotMatch(await other.locator('.gallery-channel').evaluate(node => node.outerHTML), names);
 	await other.waitForTimeout(400);
@@ -240,6 +278,26 @@ try {
 		await viewer.getByRole('button', { name: 'Close image viewer', exact: true }).click();
 		await viewer.waitFor({ state: 'hidden' });
 	}
+
+	// A room that covers everything, opened by its address: the page must not fetch before it knows that.
+	const whole = await call('/channels', 'POST', { name: 'vault', channel_type: 'gallery', force_spoiler: true }, owner), vault = whole.id ?? whole.channel.id;
+	await call(`/channels/${vault}/join`, 'POST', undefined, reader);
+	await openGallery(page, 'vault');
+	await add(page, [['plain.png', paintings[0]], ['clip.webm', await film(page)]]);
+	await covered(page).nth(1).waitFor();
+	const all = Object.values(await filesOf(vault, reader));
+	assert.equal(all.length, 2);
+	await openGallery(other, 'vault');
+	await covered(other).nth(1).waitFor();
+	asked.length = 0;
+	await other.reload();
+	await waitForAppShell(other);
+	await openGallery(other, 'vault');
+	await covered(other).nth(1).waitFor();
+	assert.deepEqual(await fetchedOf(other, asked, all, '.gallery-card'), [], 'nothing of a covered room is fetched, a reload included');
+	await picture(other, 'covered-room');
+	await covered(other).first().click();
+	assert.equal(new Set((await fetchedOf(other, asked, all, '.gallery-card')).map(one => one.split(' ')[0])).size, 1, 'one press, one picture');
 
 	assert.deepEqual(errors, []);
 	console.log('gallery spoilers: all steps passed');

@@ -210,6 +210,25 @@ try {
 	assert.notEqual(backupResult.danglingLink.targetId, backupResult.removedId, 'missing imported UUID cannot bind to a destination record');
 	assert.ok(backupResult.collide.noteIds.every(id => !backupResult.originalIds.includes(id)), 'colliding UUIDs remap together');
 	assert.ok(backupResult.cloneLinks.every(link => backupResult.collide.noteIds.includes(link.targetId)));
+	// A title it can't have is no reason to lose the text, whatever the reason is: here a third note links it to a deleted one.
+	const refusedTitle = await a.evaluate(async () => {
+		const { NoteEditor } = await import('/src/lib/notes/editor.ts');
+		const { get } = await import('/node_modules/svelte/src/store/index-client.js');
+		const goal = await window.book.create('Gone goal'), old = await window.book.create('Old name', 'before');
+		await window.book.create('Linking note', '[[Old name]] [[Gone goal]]');
+		const trashed = await window.book.setTrashed(goal.id, goal.revision, true);
+		await window.book.permanentlyDelete(goal.id, trashed.revision);
+		const editor = new NoteEditor(window.book, old);
+		editor.update({ title: 'Gone goal', text: 'new words' });
+		await editor.save();
+		const first = get(editor.state).status;
+		editor.update({ title: 'Free name', text: 'newer words' });
+		await editor.save();
+		const { status } = get(editor.state), { title, text } = await window.book.get(old.id);
+		editor.dispose();
+		return { first, status, title, text };
+	});
+	assert.deepEqual(refusedTitle, { first: 'title', status: 'saved', title: 'Free name', text: 'newer words' });
 	const renameDraft = await a.evaluate(async () => {
 		const { NoteEditor } = await import('/src/lib/notes/editor.ts');
 		const { get } = await import('/node_modules/svelte/src/store/index-client.js');

@@ -6,6 +6,7 @@
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
 	import { isProjectTask } from '$lib/business/projectCalendar';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import {
 		plannerUserById,
@@ -24,13 +25,16 @@
 	export let toggleTaskComplete: (todo: Todo) => void;
 	export let closeModal: () => void;
 	export let openAddModal: (date?: Date) => void;
+	export let menu: Thing | null = null;
+	export let eventThing: (event: CalendarEvent) => Thing;
+	export let lineThing: (task: Todo) => Thing;
 
 	function taskAssigneeId(todo: Todo): number | undefined {
 		return parseAssigneeId(todo.assignedTo) ?? undefined;
 	}
 </script>
 
-<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('common.close')} title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
+<BaseModal isOpen {menu} onClose={closeModal} size="md" closeLabel={$_('common.close')} title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed day-detail-modal">
 		<div class="day-detail-content">
@@ -39,7 +43,7 @@
 					<h4>{$_('day_modal.events')}</h4>
 					<ul class="event-list">
 						{#each selectedDayEvents as event}
-							<li>
+							<li use:thing={eventThing(event)}>
 								<button class="event-detail-item" on:click={() => openEditModal(event)}>
 									<div class="event-color" style="background-color: {event.color || 'var(--w-mute)'}"></div>
 									<div class="event-details">
@@ -73,7 +77,7 @@
 					<h4>{$_('day_modal.tasks_due')}</h4>
 					<ul class="event-list">
 						{#each modalDayTasks as task}
-							<li>
+							<li use:thing={lineThing(task)}>
 								<button class="event-detail-item task-item" on:click={() => toggleTaskComplete(task)}>
 									<div class="event-color" style="background-color: {getPriorityColor(task.priority)}"></div>
 									<div class="event-details">

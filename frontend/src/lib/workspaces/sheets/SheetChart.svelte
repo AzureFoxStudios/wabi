@@ -2,6 +2,7 @@
     /** One chart below the grid: what it draws comes from `charts.ts`, this only paints it. */
     import {_} from '$lib/i18n';
     import Icon from '$lib/components/ui/Icon.svelte';
+    import {thing} from '$lib/context-menu/thing';
     import Menu from '$lib/components/ui/Menu.svelte';
     import {ticks,type ChartKind,type Drawn} from './charts';
 
@@ -36,9 +37,14 @@
     });
     const percent=(share:number)=>`${Math.round(share*1000)/10} %`;
     const summary=$derived(`${name}, ${range}`);
+    const menu=$derived({kind:'chart' as const,title:summary,actions:()=>mine?{
+        own:[{id:'turn',label:$_('office.sheets.chart_turn'),onSelect:onturn}],
+        choices:[{id:'kind',label:$_('office.sheets.chart_change'),options:KINDS.map(item=>({id:item.value,label:$_(item.key),checked:item.value===kind,run:()=>onkind(item.value)}))}],
+        remove:{asks:'undo' as const,label:$_('office.sheets.chart_remove'),run:onremove}
+    }:{}});
 </script>
 
-<section class="sheet-chart" class:collapsed={!open} aria-label={summary}>
+<section class="sheet-chart" class:collapsed={!open} aria-label={summary} use:thing={menu}>
     <div class="sheet-chart__head">
         <button type="button" class="w-btn w-btn--quiet w-btn--sm sheet-chart__toggle" aria-expanded={open} onclick={()=>(open=!open)}><Icon name={open?'chevDown':'chevRight'} size={16} />{name}</button>
         <span class="sheet-chart__note">{range}{#if note} · {note}{/if}{#if data.left.rows} · {$_('office.sheets.chart_left',{values:{count:data.left.rows}})}{/if}{#if data.left.columns} · {$_('office.sheets.chart_left_columns',{values:{count:data.left.columns}})}{/if}{#if kind==='pie'&&data.series.length>1} · {$_('office.sheets.chart_pie_first')}{/if}</span>

@@ -140,7 +140,7 @@ try {
     await page.getByLabel('Invitation link or server address').fill('https://joined.example');
     joinSetup=true;await button('Go on').click();
     await page.getByRole('alert').filter({hasText:'hasn\'t finished setting it up'}).waitFor();
-    assert.equal(calls('host_start'),0);assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),null);
+    assert.equal(calls('host_start'),0);assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),null);
     await page.getByLabel('Invitation link or server address').fill('hello');await button('Go on').click();
     await page.getByRole('alert').filter({hasText:'isn\'t an invitation from Wabi'}).waitFor();assert.doesNotMatch(await page.locator('main').innerText(),/Error|undefined|TypeError/);
     await shot('02-join');await button('Back').click();await title('What do you want to do?');
@@ -166,7 +166,7 @@ try {
     assert.equal(calls('host_account'),1);assert.deepEqual([lastAccount.username,lastAccount.handle,lastAccount.communityName],['Alex','alex','Synthetic friends']);
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('wabi.savedServers.v1')));
     assert.equal(saved.entries[0].url,host.localUrl);assert.equal(saved.entries[0].localAlias,'Synthetic friends');assert.equal(saved.entries[0].lastDbUserId,42);
-    assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),host.localUrl);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),host.localUrl);
     assert.equal(host.sharing,'local');assert.equal(calls('host_invite'),0);await shot('04-ready');
   });
   await check('Inviting asks before it opens to the Wi-Fi, then shows a code and a link without anybody typing an address',async()=>{
@@ -298,7 +298,7 @@ try {
   await check('Invite join clears fragment, creates only remote member, preserves local account scope',async()=>{
     joinSetup=true;const starts=calls('host_start'),accounts=calls('host_account');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Your name',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
     await page.getByRole('heading',{name:'Joined friends',exact:true}).waitFor();await page.getByText('joined.example',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:"hasn't finished setting it up"}).waitFor();assert.equal(new URL(page.url()).pathname,'/join');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),host.localUrl);joinSetup=false;
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:"hasn't finished setting it up"}).waitFor();assert.equal(new URL(page.url()).pathname,'/join');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),host.localUrl);joinSetup=false;
     await page.getByLabel('Your name',{exact:true}).fill('Fixture member');await page.getByText("You'll be @fixturemember here.",{exact:false}).waitFor();await page.getByLabel('Password',{exact:true}).fill('member-password');await page.getByRole('button',{name:'Join',exact:true}).click();await page.getByRole('heading',{name:'Community opened'}).waitFor();
     assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.pendingChannelNavigation.v1')).channelId),'talk','an empty Welcome page is left out');
     assert.equal(calls('host_start'),starts);assert.equal(calls('host_account'),accounts);

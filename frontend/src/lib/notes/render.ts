@@ -2,10 +2,11 @@ import { inkPreview } from './ink';
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { parseNoteLinks } from './links';
+import { flowBlock, onlyFlowClasses } from '../flow/fences';
 
 const escape = (text: string) => text.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
 // Independent instance: Notes must not reconfigure the shared chat renderer.
-const markdown = new Marked({ renderer: { checkbox: ({ checked }) => checked ? '☑ ' : '☐ ', image: ({ text, href }) => inkPreview(href) ? `<img src="${escape(href)}" alt="${escape(text)}"/>` : escape(text) } });
+const markdown = new Marked({ renderer: { code: ({ text, lang }) => flowBlock(lang, text), checkbox: ({ checked }) => checked ? '☑ ' : '☐ ', image: ({ text, href }) => inkPreview(href) ? `<img src="${escape(href)}" alt="${escape(text)}"/>` : escape(text) } });
 /** Local wiki links are resolved by the workspace; Markdown cannot execute HTML. */
 export function renderNote(text: string): string {
 	if (typeof window === 'undefined') return '';
@@ -22,10 +23,11 @@ export function renderNote(text: string): string {
 	}
 	const body = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'img'],
-		ALLOWED_ATTR: ['href', 'title', 'start', 'src', 'alt'],
+		ALLOWED_ATTR: ['href', 'title', 'start', 'src', 'alt', 'class'],
 		ALLOW_DATA_ATTR: false,
 		RETURN_DOM: true
 	});
+	onlyFlowClasses(body);
 	// Only a note's own drawing may show: an <img> typed or imported as HTML would fetch from any host.
 	// The document DOMPurify returns is inert, so nothing has loaded yet.
 	for (const image of body.querySelectorAll('img')) if (!inkPreview(image.getAttribute('src') ?? '')) image.remove();

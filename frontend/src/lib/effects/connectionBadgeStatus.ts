@@ -27,6 +27,14 @@ export function badgeStatus(socketState: ConnectionState, browserOnline: boolean
 	}
 }
 
+/**
+ * A server in somebody's home network: plain http and a private IPv4 address. There a lost connection
+ * is mostly the computer that is off or a phone that left the Wi-Fi. This computer's own address is not one.
+ */
+export function isHomeAddress(server: string): boolean {
+	return /^http:\/\/(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+(:\d+)?\/?$/.test(server);
+}
+
 /** How long a lost connection may take to come back before the badge gets loud. */
 export const HICCUP_MS = 4000;
 
