@@ -5,6 +5,7 @@
 	 * address, appears under the new row (AiSettings.svelte).
 	 */
 	import { onMount, untrack } from 'svelte';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { _ } from '$lib/i18n';
 	import { whyNot } from '$lib/aiConnections';
 	import { freeNameLike, type Ai } from '$lib/aiList';
@@ -87,7 +88,7 @@
 	<label class="field"><span>{$_('ai_list.name')}</span><input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} /></label>
 	{#if kind === 'bot'}
 		{#if closed === null}<p role="status">{$_('bots.rooms_unread')}</p>{/if}
-		<details open={closed === null}>
+		<details use:opensWhen={closed === null}>
 			<summary>{closed === undefined ? $_('bot_rooms.loading') : everyRoom ? $_('bots.all_rooms', { values: { count: offered.length } }) : $_('ai_list.some_rooms', { values: { count: wanted.length, all: offered.length } })} <span>{$_('ai_list.change')}</span></summary>
 			<BotRoomList rooms={offered} {choices} onchoose={(next) => (picked = next)} label={$_('ai_list.rooms')} isNew disabled={busy || closed === undefined} />
 		</details>

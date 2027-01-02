@@ -73,7 +73,7 @@ async function main() {
 			try {
 				await ask('POST', '/api/bot/send-message', { channel_id: event.channelId, replyTo: event.messageId, content: roll(event.text) });
 			} catch (error) {
-				console.error('"' + event.text + '" got no answer: ' + error.message); // The others still get theirs.
+				console.error(JSON.stringify(event.text) + ' got no answer: ' + error.message); // The others still get theirs.
 			}
 		}
 	}
@@ -159,7 +159,7 @@ def main():
             try:
                 ask("POST", "/api/bot/send-message", {"channel_id": event["channelId"], "replyTo": event["messageId"], "content": roll(event["text"])})
             except (Refused, OSError, ValueError) as error:
-                say('"' + event["text"] + '" got no answer: ' + str(error))  # The others still get theirs.
+                say(repr(event["text"]) + " got no answer: " + str(error))  # The others still get theirs.
 
 try:
     main()
