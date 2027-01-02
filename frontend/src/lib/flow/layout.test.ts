@@ -1,26 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 import { FLOW_EXAMPLES } from './examples';
-import { layOut, type Layout, type Rect, type SizeOf } from './layout';
+import { layOut, type Layout, type Rect, type Shape, type SizeOf, type Wire } from './layout';
 import en from '../i18n/locales/en.json';
 import { drawingOf } from './look';
 import { readyToRun } from './engine';
+import { TIP } from './signs';
 import { readFlowText } from './text';
 import { noteOf, wireWords } from './words';
 
 /** About as wide as the real letters, broken into lines where the words end. */
 const sizeOf: SizeOf = (text, style, most) => {
 	const letter = style === 'name' ? 6.9 : 6.2;
-	let line = 0;
-	let lines = 1;
+	let lines = 0;
 	let widest = 0;
-	for (const word of text.split(' ')) {
-		const w = word.length * letter;
-		if (line && line + letter + w > most) {
-			lines++;
-			line = 0;
+	for (const row of text.split('\n')) {
+		let line = 0;
+		lines++;
+		for (const word of row.split(' ')) {
+			const w = word.length * letter;
+			if (line && line + letter + w > most) {
+				lines++;
+				line = 0;
+			}
+			line += (line ? letter : 0) + w;
+			widest = Math.max(widest, line);
 		}
-		line += (line ? letter : 0) + w;
-		widest = Math.max(widest, line);
 	}
 	return { w: Math.ceil(widest), h: lines * 16 };
 };
@@ -104,6 +108,17 @@ test('words on a line are nearer to that line than to any other', () => {
 	console.log(wrong.join('\n'));
 	// Where two lines leave the same small shape side by side there is not always a better place.
 	expect(wrong.length).toBeLessThanOrEqual(3);
+});
+
+test('between two signs that stand close the way stays straight and gets a smaller tip', () => {
+	const map = layOut([{ id: 'a', form: 'store', name: 'A' }, { id: 'b', form: 'step', name: 'B' }] as Shape[], [{ id: 'w', kind: 'flow', from: 'a', to: 'b' }] as Wire[], 300, sizeOf);
+	const small = FLOW_EXAMPLES.flatMap(({ text }) => [300, 316, 328, 360].flatMap((width) => draw(text, width).wires)).filter((wire) => wire.tip.size < TIP[wire.kind]);
+	expect(map.wires[0].tip.size).toBe(TIP.flow);
+	expect(small.length).toBeGreaterThan(0);
+	for (const { points, length, tip } of small) {
+		expect(tip.size).toBeGreaterThanOrEqual(4);
+		expect(Math.hypot(points.at(-2)! - points[0], points.at(-1)! - points[1])).toBeCloseTo(length, 0);
+	}
 });
 
 test('the most a map may hold is laid out before anybody notices', () => {
