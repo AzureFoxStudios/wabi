@@ -7,7 +7,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
-	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { loadBotLog, loadBots, LOG_MOST, LOG_STEP, type BotLog, type ServerBot } from '$lib/botLog';
 	import type { MyAiLogLine } from '$lib/myAi';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -57,7 +57,7 @@
 	}
 	function clear(): void { ticket++; bots = null; botId = null; log = null; limit = LOG_STEP; busy = false; problem = null; }
 	$effect(() => { realm; const shown = open && isOwner; untrack(() => { clear(); if (shown) void loadList(); }); });
-	onMount(() => onAuthSessionCleared(clear));
+	onMount(() => onSignedOutHere(clear));
 	onDestroy(clear);
 
 	function pick(value: string): void {

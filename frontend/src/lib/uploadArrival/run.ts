@@ -6,6 +6,7 @@
  * exactly as long as without it, and if the rest cannot be fetched the plain bar is all there is.
  */
 import { writable, type Readable } from 'svelte/store';
+import { withoutNotice } from '$lib/failedScreenLoad';
 import { storedArrival } from './choice';
 import type { PictureKind } from './kinds';
 
@@ -45,11 +46,8 @@ let fetching: Promise<Views | null> | null = null;
 function fetchViews(): Promise<Views | null> {
 	if (fetching) return fetching;
 	// An animation that is missing is not a screen that is missing: no error notice (failedScreenLoad.ts).
-	const quiet = (event: Event) => event.stopImmediatePropagation();
-	globalThis.addEventListener?.('vite:preloadError', quiet, true);
-	fetching = import('./views')
-		.then((views) => (fetched = views), () => { fetching = null; return null; })
-		.finally(() => globalThis.removeEventListener?.('vite:preloadError', quiet, true));
+	fetching = withoutNotice(() => import('./views'))
+		.then((views) => (fetched = views), () => { fetching = null; return null; });
 	return fetching;
 }
 

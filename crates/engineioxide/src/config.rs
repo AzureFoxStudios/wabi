@@ -85,7 +85,7 @@ impl Default for EngineIoConfig {
             max_buffer_size: 128,
             max_payload: 1e5 as u64, // 100kb
             ws_read_buffer_size: 4096,
-            ws_max_message_size: 8 * 1024 * 1024,
+            ws_max_message_size: 3_000_000,
             transports: TransportType::Polling as u8 | TransportType::Websocket as u8,
         }
     }

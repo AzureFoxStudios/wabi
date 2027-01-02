@@ -28,6 +28,9 @@
 	import ProjectCardEditor from './ProjectCardEditor.svelte';
 	import ProjectSchedule from './ProjectSchedule.svelte';
 	import { fitDayLines } from './calendarFit';
+	import { thing } from '$lib/context-menu/thing';
+	import type { Thing } from '$lib/context-menu/openThing';
+	import { cardThing } from '$lib/business/plannerThings';
 
 	let { channelId }: { channelId: string } = $props();
 
@@ -162,6 +165,15 @@
 		if (!(event.target as Element | null)?.closest('button')) dayOpen = day;
 	}
 
+	const dayThing = (day: Date): Thing => ({
+		kind: 'day',
+		title: fullDate.format(day),
+		actions: () => ({
+			open: { label: $_('thing_menu.open_day'), run: () => { dayOpen = day; } },
+			own: [{ id: 'add', label: $_('spb.new_card'), icon: 'plus', onSelect: () => newCard(day) }]
+		})
+	});
+
 	// ── cards ──
 	function openCard(card: ProjectCard): void {
 		dayOpen = null;
@@ -211,6 +223,7 @@
 	<button
 		type="button"
 		class="cal-pill"
+		use:thing={cardThing(card, { open: () => openCard(card) })}
 		class:is-done={mark === 'done'}
 		class:is-dragged={dragged?.taskId === card.taskId}
 		style:--pill={MARKS[mark]}
@@ -234,7 +247,7 @@
 {/snippet}
 
 {#snippet dayList(day: Date)}
-	<section class="cal-agenda__day" aria-label={fullDate.format(day)}>
+	<section class="cal-agenda__day" aria-label={fullDate.format(day)} use:thing={dayThing(day)}>
 		<div class="cal-agenda__head">
 			<h3 class="cal-agenda__date">{#if sameDay(day, today)}<strong>{$_('messages.day_today')}</strong>{' · '}{/if}{fullDate.format(day)}</h3>
 			{@render addOn(day, true, false)}
@@ -290,6 +303,7 @@
 								class:is-today={sameDay(day, today)}
 								class:is-out={day.getMonth() !== active.getMonth()}
 								data-day={key}
+								use:thing={dayThing(day)}
 								tabindex={key === activeKey ? 0 : -1}
 								aria-pressed={key === activeKey}
 								aria-label={cellLabel(day, on(day).length)}
@@ -325,6 +339,7 @@
 											role="gridcell"
 											tabindex={here ? 0 : -1}
 											data-day={key}
+											use:thing={dayThing(day)}
 											aria-label={cellLabel(day, rows.length)}
 											aria-current={sameDay(day, today) ? 'date' : undefined}
 											onkeydown={(event) => onDayKey(event, day)}

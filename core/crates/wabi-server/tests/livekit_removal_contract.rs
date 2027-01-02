@@ -555,6 +555,18 @@ async fn signing_everybody_out_names_everybody() {
     assert_eq!(job["accountPrefixes"], json!([]));
 }
 
+/// Only what was signed in before a time ends, so whoever came into a call after it stays there.
+#[tokio::test]
+async fn a_sign_out_up_to_a_time_leaves_who_came_into_a_call_later() {
+    let f = Fixture::new().await;
+    let old = f.joined(f.member, &new_sign_in(), &f.channels[0], 1200).await;
+    f.joined(f.owner, &new_sign_in(), &f.channels[0], 60).await;
+    let before = chrono::Utc::now().timestamp() - 600;
+    f.state.revoke_tokens_before(before as u64).await.unwrap();
+    let job = f.only_removal().await;
+    assert_eq!((&job["everyone"], &job["cutoffAt"], &job["identities"]), (&json!(true), &json!(before), &json!([old])), "{job}");
+}
+
 #[tokio::test]
 async fn an_owner_who_recovers_the_server_names_everybody() {
     let f = Fixture::new().await;

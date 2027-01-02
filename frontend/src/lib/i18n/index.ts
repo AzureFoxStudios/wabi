@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { init, locale, addMessages, _ } from 'svelte-i18n';
 import { derived, writable } from 'svelte/store';
-import enDoor from './door/en';
+import enLight from './light/en';
 import { BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
 
 export { registerLanguagePack } from './packs';
@@ -23,6 +23,8 @@ let initialized = false;
 let switchGeneration = 0;
 /** Set once the app behind the sign-in page, or a page of its own, is wanted. */
 let wantsAll = false;
+/** An invitation, which says little: the words of the sign-in page are not wanted yet. */
+let light = false;
 let chosen: string | null = null;
 const whole = new Map<string, Promise<void>>();
 
@@ -34,13 +36,14 @@ function normalizeLocale(input: string | null | undefined): string {
 
 function getInitialLocale(): string {
 	if (!browser) return BASE_LOCALE;
-	return normalizeLocale(localStorage.getItem(LOCALE_STORAGE_KEY));
+	return localStorage.getItem(LOCALE_STORAGE_KEY) ?? BASE_LOCALE;
 }
 
-export function initI18n(): void {
+export function initI18n(forInvitation = false): void {
 	if (initialized) return;
 	initialized = true;
-	addMessages(BASE_LOCALE, enDoor);
+	light = forInvitation;
+	addMessages(BASE_LOCALE, enLight);
 	// English renders immediately; a stored language replaces it as soon as its pack arrives.
 	init({ fallbackLocale: BASE_LOCALE, initialLocale: BASE_LOCALE });
 	appLocaleStore.set(BASE_LOCALE);
@@ -48,11 +51,6 @@ export function initI18n(): void {
 
 	if (browser) {
 		appLocaleStore.subscribe((value) => {
-			try {
-				localStorage.setItem(LOCALE_STORAGE_KEY, normalizeLocale(value));
-			} catch {
-				/* storage unavailable: the choice just won't persist */
-			}
 			// Lets Translator Assist's "same as Wabi" target follow the language live.
 			window.dispatchEvent(new CustomEvent('wabi:locale-changed', { detail: normalizeLocale(value) }));
 			rememberNativeLanguage(normalizeLocale(value));
@@ -70,6 +68,14 @@ function rememberNativeLanguage(code: string): void {
 	void import('@tauri-apps/api/core')
 		.then(({ invoke }) => invoke('set_native_language', { code }))
 		.catch(() => { /* an older desktop build without the command: nothing to remember */ });
+}
+
+/** The layout of every page but an invitation brings these in English (door/en.ts). The language in use follows. */
+export function addDoorWords(english: Parameters<typeof addMessages>[1]): void {
+	addMessages(BASE_LOCALE, english);
+	if (!light) return;
+	light = false;
+	if (!wantsAll && chosen && chosen !== BASE_LOCALE) void setAppLocale(chosen);
 }
 
 /** The whole text of one language, once. A failed download is forgotten, so asking again tries again. */
@@ -106,6 +112,16 @@ export async function loadAllMessages(): Promise<void> {
 	else await english;
 }
 
+/** Only a language that is here is kept. English that stands in for one that could not be loaded is no choice. */
+function keepChoice(code: string): void {
+	if (!browser) return;
+	try {
+		localStorage.setItem(LOCALE_STORAGE_KEY, code);
+	} catch {
+		/* storage unavailable: the choice just won't persist */
+	}
+}
+
 function applyDocumentLanguage(code: string, script: string): void {
 	if (!browser) return;
 	document.documentElement.lang = code;
@@ -121,17 +137,19 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 	chosen = normalizeLocale(nextLocale);
 	const pack = getLanguagePack(nextLocale);
 	if (!pack) {
+		// A stored language whose pack is not here (yet) stays stored.
+		if (nextLocale === BASE_LOCALE) keepChoice(BASE_LOCALE);
 		locale.set(BASE_LOCALE);
 		appLocaleStore.set(BASE_LOCALE);
 		applyDocumentLanguage(BASE_LOCALE, 'latin');
 		return;
 	}
 	try {
-		const messages = wantsAll || !pack.loadDoor
-			? loadWhole(pack.code, pack.load)
-			: pack.loadDoor().then((door) => addMessages(pack.code, door));
+		const part = (light && pack.loadLight) || pack.loadDoor;
+		const messages = wantsAll || !part ? loadWhole(pack.code, pack.load) : part().then((words) => addMessages(pack.code, words));
 		await Promise.all([messages, pack.loadFonts?.()]);
 		if (generation !== switchGeneration) return; // a newer choice won
+		keepChoice(pack.code);
 		locale.set(pack.code);
 		appLocaleStore.set(pack.code);
 		applyDocumentLanguage(pack.code, pack.script);

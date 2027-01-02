@@ -22,6 +22,8 @@
 	import { formatFileLinks, laneLabel, parseFileLinks } from '$lib/business/plannerBoard';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
+	import { thingInForm } from '$lib/context-menu/openThing';
+	import { taskThing } from '$lib/business/plannerThings';
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -101,13 +103,13 @@
 	// Assignee: "Unassigned" or one person from the directory. A saved assignee the directory
 	// does not know (yet) stays listed by name, so opening the dialog never drops it.
 	let assigneeValue = formAssigneeId ? String(formAssigneeId) : '';
-	$: assigneeOptions = buildAssigneeOptions(registeredUsers, formAssigneeId);
-	function buildAssigneeOptions(users: RegisteredUser[], current: number | null): SelectOption[] {
+	$: assigneeOptions = buildAssigneeOptions(registeredUsers, formAssigneeId, getAssigneeName);
+	function buildAssigneeOptions(users: RegisteredUser[], current: number | null, nameOf = getAssigneeName): SelectOption[] {
 		const people = [...users]
 			.sort((a, b) => a.username.localeCompare(b.username))
 			.map((user) => ({ value: String(user.user_id), label: user.username }));
 		if (current && !users.some((user) => user.user_id === current)) {
-			people.unshift({ value: String(current), label: getAssigneeName(current) || $_('kanban_task.member', { values: { id: current } }) });
+			people.unshift({ value: String(current), label: nameOf(current) || $_('kanban_task.member', { values: { id: current } }) });
 		}
 		return [{ value: '', label: $_('kanban_task.unassigned') }, ...people];
 	}
@@ -159,6 +161,7 @@
 	note={isReadOnly ? $_('kanban_task.read_only_note') : ''}
 	initialFocus={FIELD_SELECTOR[initialField]}
 	panelClass="planner-task-dialog"
+	menu={editingTodo && thingInForm(taskThing(editingTodo, { open: () => {} }))}
 >
 	<form id="planner-task-form" class="ptd-form" on:submit|preventDefault={submit} novalidate use:watchScroll>
 		<div class="ptd-field">

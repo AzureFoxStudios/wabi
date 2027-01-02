@@ -37,7 +37,7 @@ pub fn publication_gate<'a>(state: &'a AppState, channel_id: &str) -> &'a RwLock
     gate_of(&state.channel_publication_gates, channel_id)
 }
 
-fn gate_of<'a, T>(gates: &'a [T], channel_id: &str) -> &'a T {
+pub(crate) fn gate_of<'a, T>(gates: &'a [T], channel_id: &str) -> &'a T {
     let mut hash = DefaultHasher::new();
     channel_id.hash(&mut hash);
     &gates[(hash.finish() % gates.len() as u64) as usize]

@@ -1,5 +1,5 @@
-import { browser } from '$app/environment';
-import { get, writable } from 'svelte/store';
+import { get } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 
 type PersonalPinMap = Record<string, string[]>;
 
@@ -22,33 +22,7 @@ function sanitizePinMap(input: unknown): PersonalPinMap {
 	return map;
 }
 
-function safeReadPinMap(): PersonalPinMap {
-	if (!browser) return {};
-	try {
-		const raw = localStorage.getItem(PERSONAL_PINS_STORAGE_KEY);
-		if (!raw) return {};
-		return sanitizePinMap(JSON.parse(raw));
-	} catch {
-		return {};
-	}
-}
-
-function safeWritePinMap(map: PersonalPinMap): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(PERSONAL_PINS_STORAGE_KEY, JSON.stringify(sanitizePinMap(map)));
-	} catch {
-		// best-effort persistence
-	}
-}
-
-export const personalPinsStore = writable<PersonalPinMap>(safeReadPinMap());
-
-if (browser) {
-	personalPinsStore.subscribe((map) => {
-		safeWritePinMap(map);
-	});
-}
+export const personalPinsStore = listOfAllWindows<PersonalPinMap>(PERSONAL_PINS_STORAGE_KEY, sanitizePinMap, {});
 
 export function getPersonalPinsForChannel(
 	channelId: string,

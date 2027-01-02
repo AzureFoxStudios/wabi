@@ -4,7 +4,7 @@
 	import { switchChannel } from '$lib/channelStore';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getApiBase } from '$lib/api/utils';
-	import { getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
+	import { getStoredDbUserId, onSignedOutHere } from '$lib/authSession';
 	import { _ } from '$lib/i18n';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import LoreProjectWorkspace from './LoreProjectWorkspace.svelte';
@@ -21,7 +21,7 @@
 	let context = $derived(JSON.stringify([server, account, sessionEpoch, chosen?.id]));
 	onMount(() => {
 		try { remembered = localStorage.getItem('wabi:lastLoreChannelId'); } catch { /* Storage can be disabled. */ }
-		return onAuthSessionCleared(() => { sessionEpoch++; });
+		return onSignedOutHere(() => { sessionEpoch++; });
 	});
 	function select(id: string) {
 		remembered = id;

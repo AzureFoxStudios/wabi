@@ -67,6 +67,8 @@ test('days a month apart go on month by month', () => {
 
 test('a day kept as text stays a day', () => {
 	expect(inputs(['2026-12-30'], 3)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02']);
+	expect(inputs(["'2026-12-30"], 3)).toEqual(["'2026-12-31", "'2027-01-01", "'2027-01-02"]);
+	expect(inputs(["'2026-11-30", "'2026-12-31"], 2)).toEqual(["'2027-01-31", "'2027-02-28"]);
 	const filled = (text: string, tag = 'en-US') => fillValues([text], 2, false, (one) => saysMoment(one, wayOf(tag))).map((cell) => cell.input);
 	for (const text of ['08:59', '23:59', '08:59:59', '30/12/2026', '30.12.2026', '30/12/26', '30 Dec 2026', '30 Dec 26', 'Dec 30 2026', 'Dec 30, 2026', '2026/12/30', "'08:59", "'30/12/2026", 'Mon 08:59', '09:00-17:00']) expect(filled(text)).toEqual([text, text]);
 	expect(filled('30 de diciembre de 2026', 'es')).toEqual(Array(2).fill('30 de diciembre de 2026'));

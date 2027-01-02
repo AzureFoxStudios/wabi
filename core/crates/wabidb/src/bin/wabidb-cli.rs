@@ -1,7 +1,8 @@
 //! `wabidb-cli`: look at the data of a server, from a terminal.
 //!
-//! Every command only reads, and works while the server runs. The exit code is 0
-//! when all is well, 1 when it is not, and 2 when the command makes no sense.
+//! Every command only reads. It works while the server runs, and on a backup that
+//! cannot be written to. The exit code is 0 when all is well, 1 when it is not, and
+//! 2 when the command makes no sense.
 
 use std::path::Path;
 use std::process::ExitCode;

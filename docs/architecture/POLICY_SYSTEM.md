@@ -245,8 +245,8 @@ to it after the first sign-in: numbered parts with a count, in place of the Admi
   file can name admins too.
 - `ownerSetupPending` in `server_center.json` says that it is still to be offered; missing reads as
   no. Only the owner is told, and only the owner clears it, with
-  `POST /api/server-center/owner-setup/done`. It opens until Finish or Skip, and after that only
-  from "Review set-up choices" on the Rules overview.
+  `POST /api/server-center/owner-setup/done`. Admin › Overview offers it until Finish or Skip (it opens by itself only after
+  "Plan them first"); after that it opens only from "Review set-up choices" on the Rules overview.
 - It does not cover every rule. `owner_setup_recipes.json` in the server's test fixtures says for each
   rule how it is saved, or why it has no step.
 

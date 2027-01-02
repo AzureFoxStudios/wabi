@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { limitName, limitWindow, loadAiLimits, type AiLimits, type AiLimitWindow } from '$lib/aiLimits';
-	import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 
@@ -24,7 +24,7 @@
 		const timer = setInterval(() => { if (!document.hidden) void load(place); }, 30_000);
 		return () => clearInterval(timer);
 	});
-	onMount(() => onAuthSessionCleared(() => { limits = null; }));
+	onMount(() => onSignedOutHere(() => { limits = null; }));
 
 	/** With the date when a weekday alone could mean today or a week from now. */
 	const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', ...(Math.abs(at - Date.now()) > 72_000_000 ? { day: 'numeric', month: 'short' } : {}) });

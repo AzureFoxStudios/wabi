@@ -1,7 +1,7 @@
 //! A consent-gated native save path for workspace exports. No arbitrary path,
 //! URL, shell command, persistent file grant or document upload is accepted.
 #[path = "workspace_export_io.rs"]
-mod disk;
+pub(crate) mod disk;
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 #[cfg(not(mobile))]

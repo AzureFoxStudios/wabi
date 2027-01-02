@@ -21,7 +21,8 @@ pub(super) struct Header {
     /// Domain modules with rows in the file, with their versions.
     pub domains: BTreeMap<String, u32>,
     /// Which way of counting the votes in the forum were counted with. Nothing
-    /// from before there were two.
+    /// from before there were two, and when that version could not count the
+    /// votes from before again and kept what it had.
     pub forum_version: Option<u32>,
 }
 
@@ -77,6 +78,7 @@ impl<'de> Visitor<'de> for Snapshot<'_, '_> {
         #[derive(serde::Deserialize)]
         struct Mark {
             version: u32,
+            kept_saved_below: Option<u64>,
         }
         let state = self.0;
         let (mut header, mut watermark, mut tables) = (Header::default(), None, false);
@@ -87,7 +89,8 @@ impl<'de> Visitor<'de> for Snapshot<'_, '_> {
                 "domains" => header.domains = map.next_value()?,
                 "core_projections" => {
                     let marks: BTreeMap<String, Mark> = map.next_value()?;
-                    header.forum_version = marks.get("forum").map(|mark| mark.version);
+                    let counted = marks.get("forum").filter(|mark| mark.kept_saved_below.is_none());
+                    header.forum_version = counted.map(|mark| mark.version);
                 }
                 "indexes" => {
                     tables = true;

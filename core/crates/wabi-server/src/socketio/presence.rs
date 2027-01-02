@@ -191,7 +191,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         Value::Object(map)
     };
 
-    let init = json!({
+    let mut init = json!({
         "channels": channels,
         "users": online_users,
         "serverMembers": server_members,
@@ -202,6 +202,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },
     });
+    crate::message_repeats::announce(&mut init);
 
     // Broadcast arrival to all other connected sockets, unless the account is
     // Invisible: a new tab must not reveal it is online. The presence is read
@@ -513,7 +514,19 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let status_message = updates.status_message.clone().or(current.status_message);
     let has_user_patch = updates.username.is_some() || updates.color.is_some() || updates.profile_picture.is_some()
         || updates.username_font.is_some() || updates.bio.is_some() || updates.status_message.is_some();
+    let refuse = |error: crate::error::AppError, otherwise: &str| match error {
+        crate::error::AppError::TooMuch { code, message, .. } => {
+            let _ = socket.emit("profile-update-failed", &json!({
+                "code": code, "reason": message, "profileRequestId": request_id,
+            }));
+        }
+        _ => fail(otherwise),
+    };
     if has_user_patch {
+        if let Err(error) = crate::writing_limits::admit_profile(&state.app, db_user_id).await {
+            refuse(error, "failed to persist profile");
+            return;
+        }
         if updates.username.is_some() {
             state.app.sync_name_rule().await;
         }
@@ -528,9 +541,9 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         }
     }
     if let Some((_, serialized)) = &media_patch {
-        if let Err(error) = state.app.wdb.upsert_user_layout(db_user_id as u64, serialized).await {
+        if let Err(error) = crate::api::user::store_settings(&state.app, db_user_id, serialized).await {
             warn!("[sio] profile media save failed: {}", error);
-            fail(if has_user_patch {
+            refuse(error, if has_user_patch {
                 "profile fields were saved, but profile media could not be saved; retry the media change"
             } else { "failed to persist profile media" });
             return;
@@ -731,6 +744,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     crate::api::voice_policy::remove_socket_admissions(&state.app.config.data_dir, &socket_id);
     crate::api::voice_self_state::remove_socket(&socket_id);
     wabidb_header_cache_forget_socket(&socket_id);
+    signs_forget_device(&socket_id);
     let departed_stable = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let account_still_connected = io.sockets().iter().any(|other|
         other.id != socket.id && other.connected()
@@ -744,22 +758,18 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         peers
     };
 
-    // Recording transparency cleanup (2026-08-27 round 5): a disconnected
-    // recorder stops recording — tell the members of every channel they
-    // recorded so no stale REC badge survives on other screens.
-    // A direct-call recorder's audience is the DM peer. The recorder's own
-    // stable-id room is always added, so this never becomes a namespace-wide
-    // emit (socketioxide treats an empty room list as "every socket").
-    if let Some(entry) = recording_presence_remove(&socket_id) {
-        let mut rooms = recording_presence_departure_rooms(&state, &entry).await;
-        if entry.scope == "direct" {
-            if account_still_connected {
-                rooms.extend(dm_link_peers(&departed_stable));
-            } else {
-                rooms.extend(direct_call_peers.iter().cloned());
-            }
+    // A lost connection does not end a recording at once: the page records on
+    // for a minute while it looks for a new one, so the sign has to stay as
+    // well. An older page cannot take its recording up again and is taken off
+    // now.
+    if let Some(entry) = recording_presence_get(&socket_id) {
+        let audience = recording_presence_audience(&state, &entry).await;
+        recording_presence_keep_told(&socket_id, audience);
+        if entry.recording_id.is_empty() {
+            end_lost_recording(&io, &socket_id).await;
+        } else {
+            end_recording_later(&io, &socket_id);
         }
-        broadcast_recording_presence(&io, &entry, false, rooms).await;
     }
 
     let departed = {
@@ -1019,17 +1029,16 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        use wabidb::projections::messages::MessagePageCursor::Latest;
-        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_page(&channel_id, Latest, SNAPSHOT + 1).await {
-            Ok((mut messages, older)) => {
-                let found = messages.len();
-                messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-                // One more than is sent tells whether there is anything older. Of a message
-                // that nobody can read only the page knows.
-                has_more = messages.len() > SNAPSHOT || (older && messages.len() == found);
-                if messages.len() > SNAPSHOT {
-                    messages.remove(0);
-                }
+        let page = async {
+            let (mut messages, mut more) = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::Latest, SNAPSHOT, PAGE_BYTES).await?;
+            let found = messages.len();
+            messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+            more = more && messages.len() == found && older_is_shown(&state, &channel_id, cutoff, &messages).await?;
+            wabidb::error::Result::Ok((messages, more))
+        };
+        let typed_msgs: Vec<_> = match page.await {
+            Ok((messages, more)) => {
+                has_more = more;
                 messages
             }
             Err(error) => {
@@ -1054,7 +1063,11 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             return;
         }
     };
+    if is_live {
+        all = crate::latest_messages::newest_to_send(all, PAGE_BYTES);
+    }
     attach_reactions(&state, &socket, &mut all).await;
+    answered(&socket, &all);
     let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": has_more });
     if let Err(e) = socket.emit("channel-messages", &payload) {
         warn!("[sio] channel-messages failed: {}", e);
@@ -1082,6 +1095,8 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .unwrap_or_default();
         drop(session);
         let Ok(msgs) = crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await else { return; };
+        let msgs = crate::latest_messages::newest_to_send(msgs, PAGE_BYTES);
+        answered(&socket, &msgs);
         let snap = json!({ "channelId": channel_id.clone(), "messages": msgs });
         let _ = socket.emit("live-buffer-snapshot", &snap);
     }

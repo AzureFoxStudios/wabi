@@ -26,6 +26,13 @@ describe('composer upload: Stop', () => {
 		expect(withdrawn).toBeLessThan(upload.indexOf('draftOwner.beginSend()'));
 	});
 
+	test('what was not posted is looked after also when they are in another room by then', () => {
+		const posting = upload.indexOf('await sendComposerBatch(');
+		const after = upload.indexOf('if (result.reason) await notPosted(submitted.files, draftChannel);');
+		expect(after).toBeGreaterThan(posting);
+		expect(after).toBeLessThan(upload.indexOf('if (!operationCurrent()) return;', posting));
+	});
+
 	test('every locale has the words, and they say what is true about the server', () => {
 		for (const locale of [en, es, th]) {
 			for (const key of ['stop', 'stop_label', 'stopping'] as const) expect(typeof locale.chat.upload[key]).toBe('string');

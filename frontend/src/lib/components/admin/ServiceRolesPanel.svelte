@@ -4,7 +4,7 @@
     import { onMount, untrack } from 'svelte';
     import { activeServerUrl } from '$lib/serverUrl';
     import { currentUser, connected } from '$lib/socket';
-    import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
+    import { getAuthToken, authSessionGeneration, onSignedOutHere } from '$lib/authSession';
     import { serviceRoleServicesLocked } from '$lib/adminRankAffordances';
     import { serviceAccessRequest, type ServiceRole, type ServiceAccessSnapshot } from '$lib/api/serviceAccess';
     let snapshot = $state<ServiceAccessSnapshot | null>(null);
@@ -13,7 +13,7 @@
     let sessionVersion = $state(0);
     let epoch = 0;
     const canEdit = $derived($connected && ['owner', 'admin'].includes($currentUser?.highestRole || ''));
-    onMount(() => onAuthSessionCleared(() => { epoch++; sessionVersion++; snapshot = null; }));
+    onMount(() => onSignedOutHere(() => { epoch++; sessionVersion++; snapshot = null; }));
     $effect(() => {
         const server = $activeServerUrl, actor = $currentUser?.dbUserId, enabled = canEdit, version = sessionVersion;
         untrack(() => { epoch++; snapshot = null; error = ''; notice = ''; newName = ''; renameId = ''; deleteId = ''; busy = false; if (enabled && actor) void request(); });

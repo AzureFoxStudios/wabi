@@ -2,7 +2,7 @@
 	JumpPalette (design contract §7.24, D12, D13): Ctrl K, one keyboard path to any channel,
 	person, workspace or action, with the truth labels of §9 carried into the rows.
 
-	Mounted once by routes/+layout.svelte (lazily, on first use) and driven by `lib/jumpPalette.ts`:
+	Mounted once by routes/(app)/+layout.svelte (lazily, on first use) and driven by `lib/jumpPalette.ts`:
 	anything opens it with `openPalette()`, the layout's Ctrl K listener toggles it. Ranking, groups,
 	match ranges and truth labels come from `lib/jumpIndex.ts`; this component only maps the live
 	stores onto that index, renders it and performs the jump.
@@ -64,9 +64,9 @@
 		type JumpPersonInput,
 		type JumpResult,
 		type JumpStep,
-		type OfficeAddonState,
-		type PendingPaletteKey
+		type OfficeAddonState
 	} from '$lib/jumpIndex';
+	import type { PendingPaletteKey } from '$lib/jumpKeys';
 	import { buildMixedRoot, splitRootSections } from '$lib/components/sidebar/channelSidebarHelpers';
 	import { channels, currentChannel } from '$lib/channelStore';
 	import { openChannel } from '$lib/channelNavigation';

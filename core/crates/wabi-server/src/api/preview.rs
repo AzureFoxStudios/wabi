@@ -24,6 +24,11 @@ use crate::state::AppState;
 const PREVIEW_MAX_BYTES: usize = 2 * 1024 * 1024; // 2 MB
 const IMAGE_PROXY_MAX_BYTES: usize = 10 * 1024 * 1024; // 10 MB
 
+/// What every Wabi server tells a website it reads a link from. The address explains the program, not
+/// this server, so it has to be one that stays Wabi's own.
+const WHO_ASKS: &str =
+    "Mozilla/5.0 (compatible; WabiBot/1.0; +https://github.com/AzureFoxStudios/wabi)";
+
 pub(crate) struct OutboundTarget {
     pub(crate) url: Url,
     pub(crate) address: SocketAddr,
@@ -143,10 +148,7 @@ async fn get_following_redirects(
         let client = pinned_client(&target, timeout_ms)?.build()?;
         let response = client
             .get(target.url.clone())
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (compatible; WabiBot/1.0; +https://wabi.chat)",
-            )
+            .header("User-Agent", WHO_ASKS)
             .header("Accept", accept)
             .send()
             .await
@@ -725,10 +727,7 @@ async fn fetch_oembed(raw_url: &str) -> Result<OembedResponse> {
     let response = pinned_client(&target, OEMBED_FETCH_TIMEOUT_MS)?
         .build()?
         .get(target.url)
-        .header(
-            "User-Agent",
-            "Mozilla/5.0 (compatible; WabiBot/1.0; +https://wabi.chat)",
-        )
+        .header("User-Agent", WHO_ASKS)
         .header("Accept", "application/json")
         .send()
         .await?

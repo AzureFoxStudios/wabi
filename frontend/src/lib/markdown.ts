@@ -1,21 +1,20 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
 import { marked, Marked, Renderer, Tokenizer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
-// Prism grammar components are loaded by $lib/prism (see that module for why
-// they must not be statically imported here).
-import Prism from '$lib/prism';
 import DOMPurify from 'dompurify';
 import { neutralizeRemoteMediaHtml } from '$lib/privacy/remoteMedia';
-import katex from 'katex';
-// Phase 4 boot optimization: these stylesheets ship with THIS module (off the
+import { colorCode, colorsLater, hasColors } from './codeColors';
+import { placeFormulas } from './formulas';
+// Phase 4 boot optimization: this stylesheet ships with THIS module (off the
 // login boot path) instead of +layout.svelte's eager graph.
-import 'katex/dist/katex.min.css';
 import '$lib/prism-theme.css';
 import { emojis } from './emoji-store';
 import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
+import { flowBlock } from './flow/fences';
 import { readTable } from './messageTables';
+import { BLOCK, holdsPlace, holdUnderCovers, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -32,7 +31,7 @@ let emojiCacheVersion = 0;
 let emoteCacheVersion = 0;
 let emojiByName = new Map<string, { name: string; url: string }>();
 
-function clearMarkdownRenderCache(): void {
+export function clearMarkdownRenderCache(): void {
 	markdownRenderCache.clear();
 }
 
@@ -105,32 +104,28 @@ const renderer = {
   code(token: any) {
     const code = token.text;
     let lang = token.lang;
+    // The block that holds the place of a hidden one is not there itself.
+    if (!code && holdsPlace(lang ?? '')) return escapeHtml(lang);
+    // A flow map: lib/flow/show.ts draws it over these lines.
+    const map = flowBlock(lang, code);
+    if (map) return map;
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {
       lang = languageAliases[lang.toLowerCase()];
     }
 
-    if (lang && Prism.languages[lang]) {
-      try {
-        const highlighted = Prism.highlight(code, Prism.languages[lang], lang);
-        return `<pre class="language-${lang}"><code class="language-${lang}">${highlighted}</code></pre>`;
-      } catch (e) {
-        console.error('Prism highlighting failed for', lang, ':', e);
-        const escaped = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        return `<pre class="language-${lang}"><code class="language-${lang}">${escaped}</code></pre>`;
-      }
-    }
-    const escaped = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return `<pre><code>${escaped}</code></pre>`;
+    // Code with no end reaches over hidden words. Colored, their place would fall apart.
+    if (lang && hasColors(lang) && !holdsPlace(code)) return `<pre class="language-${lang}"><code class="language-${lang}">${colorCode(code, lang)}</code></pre>`;
+    return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
-  link(token: any) {
+  link(this: any, token: any) {
     const href = token?.href || '';
     const title = token?.title ? ` title="${escapeHtml(String(token.title))}"` : '';
-    const text = token?.text || href;
-    if (!isSafeUrl(href)) {
-      return escapeHtml(text);
-    }
+    // An address that is its own words is no Markdown.
+    const text = token.autolink || !token.text ? escapeHtml(token.text || href) : this.parser.parseInline(token.tokens);
+    // The words alone, as a link would show them.
+    if (!isSafeUrl(href)) return text;
     return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${title}>${text}</a>`;
   }
 };
@@ -262,7 +257,7 @@ const chatTableRenderer = {
   },
   tablecell(this: any, cell: Tokens.TableCell) {
     const tag = cell.header ? 'th' : 'td';
-    const classes = [cell.align === 'right' ? 'md-end' : cell.align === 'center' ? 'md-center' : '', cell.text.length > 24 ? 'md-words' : ''].filter(Boolean).join(' ');
+    const classes = [cell.align === 'right' ? 'md-end' : cell.align === 'center' ? 'md-center' : '', cell.text.length > 24 || holdsPlace(cell.text) ? 'md-words' : ''].filter(Boolean).join(' ');
     return `<${tag}${classes ? ` class="${classes}"` : ''}>${this.parser.parseInline(cell.tokens)}</${tag}>`;
   }
 };
@@ -317,175 +312,147 @@ function isSafeUrl(url: string): boolean {
 	return SAFE_URL_PROTOCOLS.test(trimmed);
 }
 
-type MathSlot = { token: string; tex: string; displayMode: boolean };
+/** @everyone, @here and @all call whoever reads them. */
+export const mentionsEverybody = (name: string): boolean => /^(everyone|here|all)$/i.test(name);
 
-/**
- * Protect fenced + inline code so math extractors never touch $ inside code.
- * Returns text with code regions replaced by opaque tokens, plus restore map.
- */
-function protectCodeRegions(text: string): {
-	text: string;
-	restorations: Array<{ token: string; original: string }>;
-} {
-	const restorations: Array<{ token: string; original: string }> = [];
-	let i = 0;
-
-	const stash = (original: string): string => {
-		const token = `WABI_CODE_${i++}_X`;
-		restorations.push({ token, original });
-		return token;
-	};
-
-	// Fenced code first (``` ... ```), then inline `...`
-	let out = text.replace(/```[\s\S]*?```/g, (m) => stash(m));
-	out = out.replace(/`[^`\n]+`/g, (m) => stash(m));
-	return { text: out, restorations };
+/** The class of a mention that calls the person reading, as Activity counts them (notificationDisplay.ts). */
+function selfMention(name: string, reader?: string): string {
+	return reader && (mentionsEverybody(name) || name.toLowerCase() === reader.toLowerCase()) ? ' mention-token-self' : '';
 }
 
-function restoreCodeRegions(
-	text: string,
-	restorations: Array<{ token: string; original: string }>
-): string {
-	let out = text;
-	// Restore in reverse so nested-looking tokens stay stable
-	for (let i = restorations.length - 1; i >= 0; i--) {
-		const { token, original } = restorations[i];
-		out = out.split(token).join(original);
+/** A tag, also one that somebody typed. No tag holds another one, so that very many `<` are looked at once each. */
+const TAG = /<\/?[a-z][^<>"]*(?:"[^"]*"[^<>"]*)*>/gi;
+
+const OBJECT_LABELS: Record<string, string> = { gallery_work: 'Gallery', forum_post: 'Forum', wiki_page: 'Wiki', place: 'Map' };
+
+/** What somebody picked from a list, as the chip that opens it. */
+function chipHtml({ entity, original }: Chip, reader?: string): string {
+	const { kind } = entity;
+	const shown = OBJECT_LABELS[kind] ? `${OBJECT_LABELS[kind]} · ${entity.label}` : entity.displayText || original || entity.label;
+	const place = kind === 'place'
+		? `data-place-id="${escapeHtml(entity.targetId)}" ` +
+			`data-place-layer-id="${escapeHtml(entity.layerId || '')}" ` +
+			`data-place-poi-id="${escapeHtml(entity.poiId || '')}" ` +
+			`data-place-name="${escapeHtml(entity.label)}" `
+		: '';
+	return `<span class="mention-token mention-token-${kind}${kind === 'user' ? selfMention(entity.targetId, reader) : ''}" ${place}` +
+		`data-ref-kind="${escapeHtml(kind)}" ` +
+		`data-ref-id="${escapeHtml(entity.targetId)}" ` +
+		`data-ref-label="${escapeHtml(entity.label)}">` +
+		`${escapeHtml(shown)}</span>`;
+}
+
+/** What a quote or a list puts in front of a line. */
+const LINE_SIGNS = /^(?:[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/;
+
+/**
+ * The lines of a block of code, from ```js to ```, without the signs of the quote or list it stands in:
+ * `signs`, as far as they were typed there too. What is left in front of the code is its own.
+ */
+function blockLines(block: string, signs: string): string[] {
+	const [first, ...lines] = block.split('\n');
+	// The closing ``` stand on a line of their own, behind the code or, in a hidden block, nowhere.
+	const [, last, end] = /^([\s\S]*?)(`{3,})?$/.exec(lines.pop()!)!;
+	const alone = !/[^\s>]/.test(last);
+	let code = !alone ? [...lines, last] : end ? [...lines, `${last}\``] : lines;
+	const quoted = (line: string) => /^[ \t]*>/.test(line);
+	for (let depth = signs.split('>').length; depth > 1; depth--) {
+		if (!code.every((line) => !line.trim() || quoted(line)) && !(alone && quoted(last))) break;
+		code = code.map((line) => line.replace(/^[ \t]*>[ \t]?/, ''));
+	}
+	// The blank behind a > is part of the sign.
+	const room = signs.length - signs.lastIndexOf('>') - (signs.includes('>') ? 2 : 1);
+	if (room > 0) {
+		code = code.map((line) => line.replace(/^[ \t]+/, (blanks) => blanks.replace(/\t/g, '    ')));
+		const typed = code.reduce((least, line) => (line.trim() ? Math.min(least, line.search(/\S/)) : least), room);
+		code = code.map((line) => line.slice(typed));
+	}
+	if (alone && end) code.pop();
+	return [first, ...code, /^`+/.exec(first)![0]];
+}
+
+/**
+ * Puts the blocks of code back, each on lines of its own as in Discord, and its closing ``` too. Words
+ * beside a block go to another line, or Markdown takes them for code, and the code for words. Every line of
+ * a block gets the signs of the quote or list it stands in: a line without them would end that, and all that
+ * follows would be code. Of a hidden block only its place goes there: `hide` keeps the block and says which.
+ */
+function putBlocksBack(text: string, typed: (part: string) => string, chat: boolean, hide: (token: string, block: string) => number | undefined): string {
+	let out = '';
+	let next = '';
+	for (const [at, part] of text.split(new RegExp(`(${BLOCK})`)).entries()) {
+		if (at % 2 === 0) {
+			// marked loses the line right below a quote in a quote that ends with a block.
+			if (/>.*>/.test(next) && /^\r?\n[ \t]*[^\s>]/.test(part)) out += '\n';
+			out += (/^.*\S/.test(part) ? next : '') + part;
+			next = '';
+			continue;
+		}
+		const line = out.slice(out.lastIndexOf('\n') + 1);
+		const [own] = LINE_SIGNS.exec(line)!;
+		// The same place in the next line. In a message `>>> ` stands once for all of them.
+		const signs = (chat ? own.replace(/>>>[ \t]+/, '') : own).replace(/\t/g, (_tab, at: number) => ' '.repeat(4 - (at % 4))).replace(/[^\s>]/g, ' ');
+		next = `\n${signs}`;
+		const lines = blockLines(typed(part), signs);
+		const piece = hide(part, lines.join('\n'));
+		if (piece !== undefined && line.includes('|')) {
+			// A row of a table is one line.
+			out += placeOf(piece);
+			next = '';
+		} else out += (line === own ? '' : next) + (piece === undefined ? lines : placeOfBlock(piece)).join(next);
 	}
 	return out;
 }
 
-/**
- * Extract TeX math to opaque placeholders before marked mangles _, *, \\.
- * Supports $$...$$, $...$, \\[...\\], \\(...\\), and \\begin{env}...\\end{env}.
- * Caller must protect code regions first.
- */
-function extractMathPlaceholders(text: string): { text: string; slots: MathSlot[] } {
-	const slots: MathSlot[] = [];
-	let out = text;
-
-	const take = (tex: string, displayMode: boolean): string => {
-		const token = `WABIMATH${slots.length}X`;
-		slots.push({ token, tex, displayMode });
-		return token;
-	};
-
-	// Display $$...$$ (non-greedy, allow newlines)
-	out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex: string) => take(tex, true));
-
-	// \\[ ... \\]
-	out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, tex: string) => take(tex, true));
-
-	// \\begin{env}...\\end{env}
-	out = out.replace(
-		/\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}/g,
-		(m) => take(m, true)
-	);
-
-	// \\( ... \\)
-	out = out.replace(/\\\(([\s\S]+?)\\\)/g, (_m, tex: string) => take(tex, false));
-
-	// Inline $...$ — single-line, non-empty, no leading/trailing space inside
-	// Avoid currency like $5 by requiring a non-digit start after $
-	out = out.replace(
-		/(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g,
-		(_m, tex: string) => take(tex, false)
-	);
-	// Single-char math: $x$
-	out = out.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, (_m, tex: string) => take(tex, false));
-
-	return { text: out, slots };
-}
-
-function renderMathSlots(html: string, slots: MathSlot[]): string {
-	if (!slots.length) return html;
-	let out = html;
-	for (const slot of slots) {
-		let rendered: string;
-		try {
-			rendered = katex.renderToString(slot.tex, {
-				throwOnError: false,
-				displayMode: slot.displayMode,
-				output: 'html',
-				strict: 'ignore'
-			});
-		} catch {
-			rendered = `<code class="katex-error">${escapeHtml(slot.tex)}</code>`;
-		}
-		// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
-		out = out.split(slot.token).join(rendered);
-	}
-	return out;
-}
-
-function injectMessageEntityPlaceholders(
-	text: string,
-	entities: MessageEntity[] = []
-): { preparedText: string; replacements: Array<{ token: string; html: string }> } {
-	if (!entities.length) {
-		return {
-			preparedText: text,
-			replacements: []
-		};
-	}
-
-	const sorted = [...entities]
-		.sort((a, b) => a.start - b.start || a.end - b.end);
-
-	let cursor = 0;
-	let prepared = '';
-	const replacements: Array<{ token: string; html: string }> = [];
-
-	sorted.forEach((entity, index) => {
-		if (
-			entity.start < cursor ||
-			entity.start < 0 ||
-			entity.end <= entity.start ||
-			entity.end > text.length
-		) {
-			return;
-		}
-
-		const objectLabels: Record<string, string> = { gallery_work: 'Gallery', forum_post: 'Forum', wiki_page: 'Wiki', place: 'Map' };
-		const displayText = objectLabels[entity.kind] ? `${objectLabels[entity.kind]} · ${entity.label}` : entity.displayText || text.slice(entity.start, entity.end) || entity.label;
-		const token = `WABI_ENTITY_${index}_${entity.targetId.toUpperCase()}`;
-		const kind = entity.kind;
-
-		let html: string;
-		if (kind === 'place') {
-			html =
-				`<span class="mention-token mention-token-${kind}" ` +
-				`data-place-id="${escapeHtml(entity.targetId)}"` +
-				`data-place-layer-id="${escapeHtml(entity.layerId || '')}" ` +
-				`data-place-poi-id="${escapeHtml(entity.poiId || '')}" ` +
-				`data-place-name="${escapeHtml(entity.label)}" ` +
-				`data-ref-kind="${escapeHtml(kind)}" ` +
-				`data-ref-id="${escapeHtml(entity.targetId)}" ` +
-				`data-ref-label="${escapeHtml(entity.label)}">` +
-				`${escapeHtml(displayText)}` +
-				`</span>`;
-		} else {
-			html =
-				`<span class="mention-token mention-token-${kind}" ` +
-				`data-ref-kind="${escapeHtml(kind)}" ` +
-				`data-ref-id="${escapeHtml(entity.targetId)}" ` +
-				`data-ref-label="${escapeHtml(entity.label)}">` +
-				`${escapeHtml(displayText)}` +
-				`</span>`;
-		}
-
-		prepared += text.slice(cursor, entity.start);
-		prepared += token;
-		replacements.push({ token, html });
-		cursor = entity.end;
-	});
-
-	prepared += text.slice(cursor);
-	return {
-		preparedText: prepared,
-		replacements
-	};
-}
+/** What a message may hold once it is drawn. */
+const MESSAGE_HTML = {
+	ALLOWED_TAGS: [
+		'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
+		'p',
+		'br',
+		'strong',
+		'em',
+		'u',
+		's',
+		'del',
+		'code',
+		'pre',
+		'a',
+		'img',
+		'blockquote',
+		'ul',
+		'ol',
+		'li',
+		'h1',
+		'h2',
+		'h3',
+		'h4',
+		'h5',
+		'h6',
+		'hr',
+		'span',
+		'small'
+	],
+	ALLOWED_ATTR: [
+		'href',
+		'src',
+		'alt',
+		'class',
+		'title',
+		'target',
+		'rel',
+		'data-spoiler',
+		'data-place-id',
+		'data-place-layer-id',
+		'data-place-poi-id',
+		'data-place-name',
+		'data-ref-kind',
+		'data-ref-id',
+		'data-ref-label'
+	],
+	FORBID_TAGS: ['style', 'script'],
+	FORBID_ATTR: ['style', 'onerror', 'onload']
+};
 
 export type ParseMessageOptions = {
 	/** A document (wiki, forum, journal): its own Markdown, and tables that fit the page. Chat draws a table in a box that scrolls. */
@@ -496,11 +463,13 @@ export type ParseMessageOptions = {
 	 * device (privacy/contentEgress.ts). Custom emoji served by this server still render.
 	 */
 	remoteImages?: boolean;
+	/** The name of the person reading: a mention of them stands out (`mention-token-self`). */
+	reader?: string;
 };
 
 export function parseMessage(text: string, entities: MessageEntity[] = [], options: ParseMessageOptions = {}): string {
 	const remoteImages = options.remoteImages !== false;
-	const cacheKey = `${emojiCacheVersion}:${emoteCacheVersion}:${options.allowTables ? 'tables' : 'chat'}:${remoteImages ? 'img' : 'noimg'}:${text}:${entities.length > 0 ? JSON.stringify(entities) : ''}`;
+	const cacheKey = `${emojiCacheVersion}:${emoteCacheVersion}:${options.allowTables ? 'tables' : 'chat'}:${remoteImages ? 'img' : 'noimg'}:${options.reader ?? ''}:${text}:${entities.length > 0 ? JSON.stringify(entities) : ''}`;
 	const cached = markdownRenderCache.get(cacheKey);
 	if (cached !== undefined) {
 		markdownRenderCache.delete(cacheKey);
@@ -508,133 +477,91 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		return cached;
 	}
 
-	const { preparedText, replacements } = injectMessageEntityPlaceholders(text, entities);
-	text = preparedText;
+	// What was picked, code and formulas step aside while the marks in the words are read: a $, a # or
+	// a || in code is code.
+	const { text: withoutChips, chips } = takeChips(text, entities);
+	const { text: withoutCode, code } = takeCode(withoutChips);
+	const { text: withoutMath, math } = takeMath(withoutCode);
+	// A ` that begins no code finds no partner in Markdown either.
+	const plain = putBack(code.filter(({ original }) => original === '`').map(({ token }) => ({ token, original: '\\`' })))(withoutMath);
+	const codeBack = putBack(code);
+	const asTyped = putBack([...chips, ...code, ...math]);
 
-	// 1) Protect code so math extractors never rewrite $ inside fences/backticks
-	const codeProtected = protectCodeRegions(text);
-	text = codeProtected.text;
-
-	// 2) Extract math → opaque tokens (before marked mangles TeX)
-	const mathExtracted = extractMathPlaceholders(text);
-	text = mathExtracted.text;
-	const mathSlots = mathExtracted.slots;
-
-	// The path as words: no sign in it is an emphasis, a mention or a room.
-	text = readableCodeReferences(text, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`);
-	// 3) Mentions while code is still protected (C1) — never rewrite #/@ inside fences/backticks
-	text = text.replace(
-		/(^|[\s(])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
-		(_match, prefix: string, mention: string) =>
-			`${prefix}<span class="mention-token">@${mention}</span>`
-	);
-	// Clickable #channel (no space after # → not a markdown header).
+	// Clickable @name and #channel (no space after #, so not a markdown header). A name may stand right
+	// after a star or a bar that has a second one behind it, as in *@mira waves*: the server reads it as a
+	// mention there too. In "*@example.com" there is no name.
 	// MessageList routes data-ref-kind=channel → navigateToRef; name→id resolve stays there.
-	text = text.replace(
-		/(^|[\s(])#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
-		(_match, prefix: string, name: string) =>
-			`${prefix}<span class="mention-token mention-token-channel" ` +
-			`data-ref-kind="channel" ` +
-			`data-ref-id="${escapeHtml(name)}" ` +
-			`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
-	);
-
-	// 4) Restore code regions for marked/Prism
-	text = restoreCodeRegions(text, codeProtected.restorations);
-
-	// Preprocess spoiler tags ||text|| before markdown parsing
-	// Replace with span that can be clicked to reveal
-	text = text.replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" data-spoiler="true">$1</span>');
-
-	// Discord-style code block preprocessing: ensure closing ``` is on its own line
-	// Matches: ```lang\ncode``` and converts to: ```lang\ncode\n```
-	text = text.replace(/```(\w+)\n([\s\S]*?)```/g, (match, lang, code) => {
-		// If code doesn't end with newline, add one before closing backticks
-		if (!code.endsWith('\n')) {
-			return '```' + lang + '\n' + code + '\n```';
+	const linked = (part: string) =>
+		// The path as words: no sign in it is an emphasis, a mention or a room.
+		readableCodeReferences(part, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`)
+			.replace(
+				/(^|[\s(]|\*(?=[^*\n]*[^\s*]\*)|\|(?=[^|\n]*\|))@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
+				(_match, prefix: string, mention: string) =>
+					`${prefix}<span class="mention-token${selfMention(mention, options.reader)}">@${mention}</span>`
+			)
+			.replace(
+				/(^|[\s(]|\*(?=[^*\n]*[^\s*]\*)|\|(?=[^|\n]*\|))#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
+				(_match, prefix: string, name: string) =>
+					`${prefix}<span class="mention-token mention-token-channel" ` +
+					`data-ref-kind="channel" ` +
+					`data-ref-id="${escapeHtml(name)}" ` +
+					`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
+			);
+	// ||words|| can be clicked to reveal them. Each piece is drawn on its own and put in at the end, so that
+	// nothing in it takes the marks for its own, nothing before it ends in it, and no line around it uncovers it.
+	const pieces: string[] = [];
+	/** Which of them are blocks of code, by what stands in for the block. */
+	const hiddenBlocks = new Map<string, number>();
+	text = mapPieces(plain, ({ words, index, block }) => {
+		if (block) {
+			hiddenBlocks.set(words, index);
+			return words;
 		}
-		return match;
-	});
+		pieces[index] = codeBack(linked(words));
+		return placeOf(index);
+	}, linked);
+	text = codeBack(putBlocksBack(text, codeBack, !options.allowTables, (token, block) => {
+		const piece = hiddenBlocks.get(token);
+		if (piece !== undefined) pieces[piece] = block;
+		return piece;
+	}));
 
-	// First, parse markdown - use parseInline for single-line or parse for multi-line
-	let html: string;
-	try {
-		cellsLeft = CHAT_TABLE_CELLS;
-		const result = (options.allowTables ? documentMarked : messageMarked).parse(text, { async: false });
-		html = typeof result === 'string' ? result : String(result);
-	} catch (e) {
-		console.error('Markdown parse error:', e);
-		html = text; // Fallback to plain text
-	}
+	const parser = options.allowTables ? documentMarked : messageMarked;
+	/** Markdown to HTML that is safe to show: the message, or one hidden piece of it with fewer tags allowed. */
+	const draw = (words: string, pieceTags?: string[]): string => {
+		let html: string;
+		try {
+			html = String(pieceTags ? parser.parseInline(words, { async: false }) : parser.parse(words, { async: false }));
+		} catch (e) {
+			console.error('Markdown parse error:', e);
+			html = words; // Fallback to plain text
+		}
+		// In a tag, as the address of a link, a name or a formula is what was typed. Drawn, it would end the tag.
+		if (chips.length > 0 || math.length > 0) html = html.replace(TAG, (tag) => tag.replace(STAND_IN, (token) => escapeHtml(asTyped(token))));
+		for (const chip of chips) html = html.split(chip.token).join(chipHtml(chip, options.reader));
+		// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
+		return DOMPurify.sanitize(html, pieceTags ? { ...MESSAGE_HTML, ALLOWED_TAGS: pieceTags } : MESSAGE_HTML);
+	};
+	cellsLeft = CHAT_TABLE_CELLS;
+	const around = draw(text);
+	const blocks = new Set(hiddenBlocks.values());
+	const clean = holdUnderCovers(pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
+		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink)))));
 
-
-	for (const replacement of replacements) {
-		html = html.split(replacement.token).join(replacement.html);
-	}
-
-	// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
-	const clean = DOMPurify.sanitize(html, {
-		ALLOWED_TAGS: [
-			'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
-			'p',
-			'br',
-			'strong',
-			'em',
-			'u',
-			's',
-			'del',
-			'code',
-			'pre',
-			'a',
-			'img',
-			'blockquote',
-			'ul',
-			'ol',
-			'li',
-			'h1',
-			'h2',
-			'h3',
-			'h4',
-			'h5',
-			'h6',
-			'hr',
-			'span',
-			'small'
-		],
-		ALLOWED_ATTR: [
-			'href',
-			'src',
-			'alt',
-			'class',
-			'title',
-			'target',
-			'rel',
-			'data-spoiler',
-			'data-place-id',
-			'data-place-layer-id',
-			'data-place-poi-id',
-			'data-place-name',
-			'data-ref-kind',
-			'data-ref-id',
-			'data-ref-label'
-		],
-		FORBID_TAGS: ['style', 'script'],
-		FORBID_ATTR: ['style', 'onerror', 'onload']
-	});
+	// The formulas go in AFTER sanitize; they draw themselves (formulas.ts), as code colors itself (codeColors.ts)
+	const withMath = placeFormulas(colorsLater(clean), math.map(({ token, tex, displayMode }) => ({ token, tex: asTyped(tex), displayMode, source: asTyped(token) })), STAND_IN);
 
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).
-	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
-
-	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
-	const withMath = renderMathSlots(kept, mathSlots);
+	// Last of all: what looks like a formula in the address of a picture is part of that address.
+	const kept = remoteImages ? withMath : neutralizeRemoteMediaHtml(withMath, { noAudioVideo: true });
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {
-		markdownRenderCache.set(cacheKey, withMath);
+		markdownRenderCache.set(cacheKey, kept);
 		pruneMarkdownRenderCache();
 	}
-	return withMath;
+	return kept;
 }
 
 /**

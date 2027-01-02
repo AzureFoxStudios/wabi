@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
-import { changePictures, lookAssets, onDemandAssets } from './on-demand-assets.mjs';
+import { changePictures, lookAssets, onDemandAssets, openingPictures } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -72,14 +72,12 @@ if (env.STATIC_BUILD) {
 	for (const part of ['door', 'join', 'opening']) visit[part] = visit[part].filter((file) => !named.includes(file));
 	// For the lines that show how much is still missing.
 	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), opening: await bytes([...named, ...visit.opening]), app: await bytes(visit.app) };
-	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
+	for (const words of Object.values(visit.languages)) { words.size = await bytes(words.app); words.doorSize = await bytes(words.door); }
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
-	// The start screen shows before the app's stylesheets are here (the script in src/app.html).
-	const sheet = /<link href="(\/_app\/immutable\/[^"]+\.css)" rel="stylesheet">/g;
-	if (!sheet.test(page)) throw new Error('[build] index.html names its stylesheets in another way now: they would keep the start screen empty');
-	await writeFile(pagePath, page
-		.replace(sheet, '<link href="$1" rel="preload" as="style"><link href="$1" rel="stylesheet" media="print" data-wabi-look>')
-		.replace(visitMarker, () => JSON.stringify(visit)));
+	// The script in src/app.html brings each page its stylesheets, so that the start screen shows before they are here.
+	if (/rel="stylesheet"/.test(page)) throw new Error('[build] index.html names a stylesheet itself now: it would keep the start screen empty. Import it in a layout below src/routes/ instead of the outermost one.');
+	for (const [name, styles] of Object.entries(visit.styles)) if (!styles.length) throw new Error(`[build] The first visit has no stylesheets for: ${name}`);
+	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
 	await rm(visitPath);
 
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
@@ -87,7 +85,7 @@ if (env.STATIC_BUILD) {
 	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
 	// The 3D engine, the pictures of the looks and those in What's new stay out as well: they are stored
 	// when somebody uses them.
-	const onDemand = new Set([...changePictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
+	const onDemand = new Set([...changePictures(files), ...openingPictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
 	const offline = [...first, ...files.filter((file) => !first.includes(file) && !onDemand.has(file) && !/\.(?:woff|ttf)$/.test(file))];
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');

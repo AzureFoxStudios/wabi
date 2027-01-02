@@ -1,3 +1,5 @@
+import { clampZoom } from './coords';
+
 export interface WhiteboardViewport {
 	x: number;
 	y: number;
@@ -20,7 +22,7 @@ export function panBy(state: BoardState, dx: number, dy: number): BoardState {
 }
 
 export function zoomTo(state: BoardState, zoom: number, cx: number, cy: number): BoardState {
-	const clamped = Math.max(0.1, Math.min(10, zoom));
+	const clamped = clampZoom(zoom);
 	const ratio = clamped / state.viewport.zoom;
 	return {
 		...state,

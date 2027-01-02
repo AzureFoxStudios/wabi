@@ -21,7 +21,8 @@ use super::{
 };
 use crate::command::{EventToWrite, RoomOwnerPrecondition};
 use crate::error::{Result, WabiError};
-use crate::store::{end_of_prefix, rows, ProjectionState};
+use crate::store::rows::{self, Table};
+use crate::store::{end_of_prefix, ProjectionState};
 use serde::{Deserialize, Serialize};
 
 pub const TABLE: &str = "deleted_rooms";
@@ -425,7 +426,7 @@ fn members_of(state: &ProjectionState, _table: &str, room: &str, most: usize) ->
 }
 
 fn version_of(state: &ProjectionState, _table: &str, room: &str, _most: usize) -> Result<usize> {
-    state.write(|sql| rows::delete_membership_version(sql, room.as_bytes()))
+    state.remove_row_of(Table::ChannelMembershipVersions, room.as_bytes()).map(usize::from)
 }
 
 fn restrictions_of(state: &ProjectionState, table: &str, room: &str, most: usize) -> Result<usize> {

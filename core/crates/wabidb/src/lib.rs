@@ -20,7 +20,7 @@
 //! `docs/architecture/STORAGE_FORMAT.md` describes the file and
 //! `docs/architecture/PERSISTENCE_MODEL.md` what the server can rely on.
 //!
-//! Until the end of 2026 the engine kept a log of all events, with the tables
+//! Until January 2027 the engine kept a log of all events, with the tables
 //! beside it. `import` brings such a folder over at the first start.
 
 pub mod command;

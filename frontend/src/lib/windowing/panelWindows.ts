@@ -5,7 +5,7 @@
  */
 import { derived, get, writable, type Readable } from 'svelte/store';
 import { isDesktopTauri } from '$lib/tauri-platform';
-import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
+import { activeServerUrl, getServerUrl, leavingFor, normalizeServerUrl } from '$lib/serverUrl';
 import { accountTokenSubject } from '$lib/apiRequest';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import { getAuthToken, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
@@ -161,17 +161,32 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 	}).then((off) => { if (stopped) off(); else stop = off; })
 		.catch((error) => console.warn('[panelWindows] Windows of their own are unavailable:', error));
 	const stopEnding = onAuthSessionCleared((server) => {
-		leaving.clear();
+		if (normalizeServerUrl(server) === normalizeServerUrl(getServerUrl())) leaving.clear();
 		for (const entry of get(windows)) {
 			if (normalizeServerUrl(entry.server) !== normalizeServerUrl(server)) continue;
 			entry.reply({ type: 'ended', server });
 			forget(entry.id);
 		}
 	});
+	// This window goes to another server, or its own moved to another address.
+	const goneTo = (url: string): void => {
+		const server = normalizeServerUrl(url);
+		for (const entry of get(windows)) {
+			if (normalizeServerUrl(entry.server) === server) continue;
+			entry.reply({ type: 'elsewhere' });
+			forget(entry.id);
+		}
+	};
+	const stopMoving = activeServerUrl.subscribe(goneTo);
+	// Only once the page goes. A window that does not hear it any more asks the new page (roll call).
+	const leavePage = (): void => { const next = get(leavingFor); if (next) goneTo(next); };
+	window.addEventListener('pagehide', leavePage);
 	return () => {
 		stopped = true;
 		stop?.();
 		stopEnding();
+		stopMoving();
+		window.removeEventListener('pagehide', leavePage);
 		leaving.clear();
 		windows.set([]);
 	};

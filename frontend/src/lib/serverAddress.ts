@@ -1,7 +1,7 @@
 /**
  * Addresses of servers as people type them, before the app itself is loaded. A server may give its
  * community a place of its own (`WABI_COMMUNITY_PATH=test`): the community opens at `/test`, and `/`
- * is the opening page (`routes/opening`). What a browser shows for it then is an address such as
+ * is the opening page (`routes/(app)/opening`). What a browser shows for it then is an address such as
  * `https://host/test`; the server is what comes before it. Only the server's own answer decides that:
  * an ordinary path and a reverse-proxy prefix stay as typed. Small on purpose: the invitation,
  * hosting, sign-in and opening pages use it.
@@ -67,4 +67,17 @@ export async function communityServerBefore(address: string, request: Ask = fetc
 	const advertised = await communityPathAt(server, request);
 	if (advertised === undefined) return 'unreachable';
 	return advertised === `/${word}` ? server : null;
+}
+
+/**
+ * The server behind an address somebody typed for it. A word at the end is either the community's own
+ * place (`https://host/test`: the server comes before it) or where a proxy puts Wabi (`https://host/wabi`:
+ * it belongs to the address). Whoever answers decides, and both are asked at once. Null when nobody
+ * answers: kept as typed, a community's place would be saved as a server that never lets anybody in.
+ */
+export async function serverMeantBy(address: string, request: Ask = fetch): Promise<string | null> {
+	const itself = new URL(address).pathname === '/' ? null : communityPathAt(address, request);
+	const before = await communityServerBefore(address, request);
+	if (before !== 'unreachable') return before ?? address;
+	return (await itself) === undefined ? null : address;
 }

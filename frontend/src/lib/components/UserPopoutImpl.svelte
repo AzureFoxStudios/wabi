@@ -48,7 +48,7 @@
 	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import { roleBadgeLabel } from '$lib/badges';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
-	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
+	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, statusNow, type NoteProblemKind } from './userPopoutModel';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { requestLiveRoleChange, selectAssignableRoles } from './userListHelpers';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
@@ -165,8 +165,7 @@
 		(user && $users.find((candidate) => sameProfileIdentity(candidate, user))) ||
 		(user && $serverMembers.find((candidate) => sameProfileIdentity(candidate, user))) || user || null;
 	$: if (isOpen && liveUser) void loadHandle(liveUser);
-	$: popoutStatus = liveUser?.status || user?.status || 'offline';
-	$: presence = presenceOf(popoutStatus);
+	$: presence = presenceOf(statusNow(liveUser, $currentUser, $users));
 	$: presenceWord = $_(presenceLabelKey(presence));
 	/** Identity ink for the stamp and the name (§5.5); a CSS-variable color inherits the text color. */
 	$: identityColor = (() => {
@@ -315,7 +314,8 @@
 
 	/** Enter saves (Shift Enter is a new line); Esc puts the saved text back. */
 	function handleNoteKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			void saveUserNoteDraft();
 		} else if (event.key === 'Escape' && userNoteDraft !== userNote) {
@@ -363,6 +363,7 @@
 	}
 
 	function handleNicknameKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			saveLocalNickname();
@@ -548,7 +549,7 @@
 	}
 
 	async function handleScreenShare() {
-		if (!user || !$socket || user.id === get(currentUser)?.id) return;
+		if (!user || user.id === get(currentUser)?.id) return;
 		try {
 			await startScreenShare($socket);
 			closePopout();
@@ -653,9 +654,9 @@
 		return candidate.dbUserId ? 'member' : 'guest';
 	}
 
-	function getUserTopRoleLabel(candidate: User): string {
+	function getUserTopRoleLabel(candidate: User, labels = roleLabelMap): string {
 		const roleName = getUserTopRoleName(candidate);
-		return roleLabelMap[roleName] || roleName;
+		return labels[roleName] || roleName;
 	}
 
 	onMount(() => {
@@ -709,11 +710,11 @@
 				<span>{liveUser?.username ?? ''}</span>
 			{/if}
 			{#if pronouns}<span class="pop-pronouns">{pronouns}</span>{/if}
-			{#if roleWord}<span class="w-role" title={liveUser ? getUserTopRoleLabel(liveUser) : ''}>{roleWord}</span>{/if}
+			{#if roleWord}<span class="w-role" title={liveUser ? getUserTopRoleLabel(liveUser, roleLabelMap) : ''}>{roleWord}</span>{/if}
 		</p>
 		<p class="pop-presence">
 			<span class="pop-presence__dot" data-presence={presence} aria-hidden="true"></span>
-			<span class="pop-presence__text">{presenceWord}{#if liveUser?.statusMessage} · {liveUser.statusMessage}{/if}</span>
+			<span class="pop-presence__text">{[presenceWord, liveUser?.statusMessage].filter(Boolean).join(' · ')}</span>
 		</p>
 		{#if localNickname}
 			<p class="pop-aside">{$_('upop.nickname_here')} · {liveUser?.username ?? ''}</p>
@@ -766,7 +767,7 @@
 	{#if withBadges}{@render badges()}{/if}
 	<dl class="w-pop__facts pop-facts">
 		<dt>{$_('upop.role')}</dt>
-		<dd>{liveUser ? [getUserTopRoleLabel(liveUser), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>
+		<dd>{liveUser ? [getUserTopRoleLabel(liveUser, roleLabelMap), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>
 		{#if joinedLine}
 			<dt>{$_('user.popout.member_since')}</dt>
 			<dd>{joinedLine}</dd>

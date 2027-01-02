@@ -14,9 +14,10 @@
 import JSZip from 'jszip';
 import { zipLimits } from '../zipLimits';
 import { escapeCellPipes } from '../../editor/tableCell';
+import { Told, type Phrase } from '../said';
 import { elements, firstElement, parseXml, XmlError, type XmlElement } from './xml';
 
-export interface DocxImport { markdown: string; warnings: string[]; /** The text of a leading Title paragraph, which becomes the document's name. */ title?: string }
+export interface DocxImport { markdown: string; warnings: Phrase[]; /** The text of a leading Title paragraph, which becomes the document's name. */ title?: string }
 
 const MAX_FILE = 12 * 1024 * 1024;
 
@@ -42,7 +43,7 @@ const on = (element: XmlElement | undefined) => !!element && !['0', 'false', 'of
 function readXml(text: string | null, what: string): XmlElement | null {
 	if (text === null) return null;
 	try { return parseXml(text); } catch (error) {
-		if (error instanceof XmlError) throw new Error(`This Word file could not be read (${what}): ${error.message}`);
+		if (error instanceof XmlError) throw new Told(`This Word file could not be read (${what}): ${error.message}`, 'office.words.no_word');
 		throw error;
 	}
 }
@@ -381,15 +382,14 @@ function convertBody(ctx: Context, body: XmlElement): string {
 }
 
 export async function docxToMarkdown(buffer: ArrayBuffer): Promise<DocxImport> {
-	if (buffer.byteLength > MAX_FILE) throw new Error('Word files are limited to 12 MB.');
-	zipLimits(buffer);
+	if (buffer.byteLength > MAX_FILE) throw new Told('Word files are limited to 12 MB.', 'office.words.too_large', { max: 12 });
 	let zip: JSZip;
-	try { zip = await JSZip.loadAsync(buffer); } catch { throw new Error('This is not a valid Word (.docx) file.'); }
+	try { zipLimits(buffer); zip = await JSZip.loadAsync(buffer); } catch (error) { console.error('[documents] file', error); throw new Told('This is not a valid Word (.docx) file.', 'office.words.no_word'); }
 	const text = async (path: string) => (await zip.file(path)?.async('string')) ?? null;
 	const main = readXml(await text('word/document.xml'), 'document');
-	if (!main || main.name !== 'w:document') throw new Error('This is not a Word document (.docx).');
+	if (!main || main.name !== 'w:document') throw new Told('This is not a Word document (.docx).', 'office.words.no_word');
 	const body = firstElement(main, 'w:body');
-	if (!body) throw new Error('This Word document has no content.');
+	if (!body) throw new Told('This Word document has no content.', 'office.words.no_text');
 
 	const ctx: Context = { rels: new Map(), styles: new Map(), nums: new Map(), formats: new Map(), starts: new Map(), overrides: new Map(), counters: new Map(), pictures: 0 };
 	const relRoot = readXml(await text('word/_rels/document.xml.rels'), 'relationships');
@@ -398,10 +398,10 @@ export async function docxToMarkdown(buffer: ArrayBuffer): Promise<DocxImport> {
 	parseNumbering(readXml(await text('word/numbering.xml'), 'numbering'), ctx);
 
 	const markdown = convertBody(ctx, body);
-	const warnings: string[] = [];
-	if (ctx.pictures) warnings.push(`${ctx.pictures} picture${ctx.pictures === 1 ? ' was' : 's were'} not imported.`);
-	if (zip.file('word/comments.xml')) warnings.push('Comments were not imported.');
-	if (zip.file('word/footnotes.xml') || zip.file('word/endnotes.xml')) warnings.push('Footnotes and endnotes were not imported.');
-	if (!markdown.trim()) warnings.push('No text was found in this document.');
+	const warnings: Phrase[] = [];
+	if (ctx.pictures) warnings.push({ key: 'office.words.left_pictures', values: { count: ctx.pictures } });
+	if (zip.file('word/comments.xml')) warnings.push({ key: 'office.words.left_comments' });
+	if (zip.file('word/footnotes.xml') || zip.file('word/endnotes.xml')) warnings.push({ key: 'office.words.left_footnotes' });
+	if (!markdown.trim()) warnings.push({ key: 'office.words.no_text' });
 	return { markdown, warnings, title: ctx.title };
 }

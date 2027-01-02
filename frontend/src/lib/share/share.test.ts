@@ -116,11 +116,21 @@ describe('what another app shares in', () => {
 		const saved = new Map<string, string>();
 		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
 		const first = item({ id: 'first' }), later = item({ id: 'later' });
-		expect(claimShared([first], 'server 1', storage)).toEqual({ mine: [first], others: [] });
+		expect(claimShared([first], 'server 1', storage)).toEqual({ mine: [first], others: [], waiting: [] });
 		// The page looks before the items are read, too.
 		claimShared([], 'server 2', storage);
-		expect(claimShared([first, later], 'server 2', storage)).toEqual({ mine: [later], others: [first] });
-		expect(claimShared([later], 'server 2', storage)).toEqual({ mine: [later], others: [] });
+		expect(claimShared([first, later], 'server 2', storage)).toEqual({ mine: [later], others: [first], waiting: [] });
+		expect(claimShared([later], 'server 2', storage)).toEqual({ mine: [later], others: [], waiting: [] });
+	});
+
+	test('what an account of another server has seen waits there and is not deleted', () => {
+		const saved = new Map<string, string>();
+		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
+		const first = item({ id: 'first' });
+		claimShared([first], 'https://a.example 1', storage);
+		// The same account number, but another server.
+		expect(claimShared([first], 'https://b.example 1', storage)).toEqual({ mine: [], others: [], waiting: [first] });
+		expect(claimShared([first], 'https://a.example 1', storage)).toEqual({ mine: [first], others: [], waiting: [] });
 	});
 
 	test('a message box takes all of it or gives it back', () => {
@@ -204,6 +214,13 @@ describe('several pictures and videos in one message', () => {
 		const previews = [entry('v.mp4', 'video/mp4'), entry('1.jpg', 'image/jpeg'), entry('2.jpg', 'image/jpeg'), entry('w.mp4', 'video/mp4'), entry('3.jpg', 'image/jpeg')];
 		const kept = enforcePreviewBudget(previews, previews.map(({ file }) => file), 2);
 		expect(kept.files.map((file) => file.name)).toEqual(['v.mp4', '1.jpg', '2.jpg', 'w.mp4']);
+		expect(kept.dropped).toBe(1);
+	});
+
+	test('what waits in the card stays when more come, also a photo from the camera that is already one too many', () => {
+		const previews = ['1.jpg', '2.jpg', 'camera.jpg', 'new.jpg'].map((name) => entry(name, 'image/jpeg'));
+		const kept = enforcePreviewBudget(previews, previews.map(({ file }) => file), 2, 3);
+		expect(kept.files.map((file) => file.name)).toEqual(['1.jpg', '2.jpg', 'camera.jpg']);
 		expect(kept.dropped).toBe(1);
 	});
 });

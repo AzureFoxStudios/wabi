@@ -73,6 +73,22 @@ export function commitDirection(key: 'Enter' | 'Tab', shift: boolean): Direction
 	return shift ? 'left' : 'right';
 }
 
+/**
+ * The column a list goes back to with Enter: where the first Tab began, or further left if Shift+Tab went past it.
+ * `began` is null as long as nobody pressed Tab since the last click, arrow or Enter.
+ */
+export function tabbedFrom(began: number | null, from: number, landed: number): number {
+	return Math.min(began ?? from, landed);
+}
+
+/**
+ * Where Enter goes after Tabs: the next row, in the column where they began. Not at the edge of the sheet, and not
+ * into a joined block that stands in this row too: whatever is typed next would replace what was typed just now.
+ */
+export function backTo(from: Pos, next: Pos, began: number, joined: RangeBounds | undefined): Pos {
+	return began < 0 || next.r === from.r || (joined && joined.r0 <= from.r && joined.r1 >= from.r) ? next : { r: next.r, c: began };
+}
+
 /** The area grown until every joined block it touches lies in it whole. */
 export function around(area: RangeBounds, joined: readonly RangeBounds[]): RangeBounds {
 	let grown = area;

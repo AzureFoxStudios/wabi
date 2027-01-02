@@ -65,10 +65,21 @@ fn own_memory() -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// Other tests in this process take and give back memory meanwhile, so it counts when one
-    /// try out of ten shows it.
+    /// It measures what the whole process has, and with `cargo test` all other tests of the library
+    /// run in the same one. So it starts this program once more for itself alone.
     #[test]
     fn freed_memory_goes_back_although_something_behind_it_is_in_use() {
+        const ALONE: &str = "WABI_TEST_RUNS_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let test = format!("{module}::freed_memory_goes_back_although_something_behind_it_is_in_use");
+            let mut program = std::process::Command::new(std::env::current_exe().unwrap());
+            let ran = program.args(["--exact", &test, "--nocapture"]).env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout) + String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+
         const MEGABYTE: u64 = 1024 * 1024;
         let mut seen = Vec::new();
         for _ in 0..10 {

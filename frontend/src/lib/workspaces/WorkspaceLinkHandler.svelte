@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { linkAnchor } from './anchors';
+    import { linkAnchor } from './anchorLinks';
     import { openWorkspace, type Tool } from './bridge';
     onMount(()=>{
         const url=new URL(window.location.href);

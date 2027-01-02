@@ -167,6 +167,7 @@ export {
 export {
 	listMediaAlbums,
 	createMediaAlbum,
+	checkMediaAlbum,
 	listMediaAlbumItems,
 	addMediaAlbumItem,
 	reorderMediaAlbumItems,

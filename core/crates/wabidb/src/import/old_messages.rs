@@ -1,94 +1,17 @@
-//! Messages as they were stored before layout 2 of the database: each as one
-//! encoded record, once by its id (`messages`) and once more in the order of its
-//! room (`message_versions`). The versions with a log did that, and so did layout 1.
+//! The messages of layout 1 ([`super::layout_one::messages`]) in the form of layout 2, and back.
 //!
-//! Only this file knows the old form. It takes the messages from the two tables
-//! ([`bring_over`]) or from a log ([`FromTheLog`]), and writes the two tables for
-//! the way back ([`write`]).
+//! A database of layout 1 gets them when it is opened ([`upgrade`]), and the files of a version with
+//! a log get them as the last step of their move, which makes a database of layout 1 first. On the
+//! way back the two tables of the old form are written again ([`write`]).
 
 use super::cannot;
+use super::layout_one::messages::{decode, encode, key, place_in, version_key, OldMessage};
 use crate::error::{Result, WabiError};
-use crate::format::versioned::{self, RecordFormat};
-use crate::projections::handler::{DurableEvent, Projection};
-use crate::projections::messages::{
-    DeletedBy, FileAttachmentRecord, MessageExtras, MessageRecord, CLEARED, CREATED, DELETED, EDITED,
-};
+use crate::projections::messages::{DeletedBy, FileAttachmentRecord, MessageExtras, MessageRecord};
 use crate::store::messages::{self as rows, Found};
-use crate::store::{sql_error, Opened, ProjectionState};
-use rusqlite::{params, Connection};
+use crate::store::{sql_error, Opened};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-
-/// The record. The fields are in the order in which they came. Never change it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct OldMessage {
-    pub message_id: String,
-    pub channel_id: String,
-    pub author_user_id: u64,
-    pub author_device_id: String,
-    pub created_at_micros: i64,
-    pub body: String,
-    pub idempotency_key: Option<String>,
-    pub edit_history: Vec<(i64, String)>,
-    pub edited_at_micros: Option<i64>,
-    pub is_deleted: bool,
-    // The oldest records end here.
-    pub is_spoiler: bool,
-    /// Address, name and size.
-    pub files: Vec<(String, String, u64)>,
-    // Version 1 ends here, and what was written before there were versions.
-    pub is_pinned: bool,
-    pub reply_to: Option<String>,
-    pub gif_url: Option<String>,
-    pub emoji_url: Option<String>,
-    pub emoji_name: Option<String>,
-    pub entities_json: Option<String>,
-}
-
-const FORMAT: RecordFormat = RecordFormat::new(*b"MESG", "messages projection");
-
-/// How many fields the oldest records lack, and version 1. In each of these
-/// fields "nothing" is one zero byte.
-const OLDEST_LACKS: usize = 8;
-const VERSION_1_LACKS: usize = 6;
-
-pub(crate) fn decode(bytes: &[u8]) -> Result<OldMessage> {
-    versioned::decode(
-        &FORMAT,
-        bytes,
-        |version, body| match version {
-            1 => Some(decode_without(&[VERSION_1_LACKS], body)),
-            2 => Some(decode_without(&[0], body)),
-            _ => None,
-        },
-        |body| decode_without(&[VERSION_1_LACKS, OLDEST_LACKS], body),
-    )
-}
-
-fn corrupt(detail: impl Into<String>) -> WabiError {
-    WabiError::Corrupt { location: FORMAT.location.into(), detail: detail.into() }
-}
-
-/// A record that lacks one of these numbers of fields at its end.
-fn decode_without(lacks: &[usize], body: &[u8]) -> Result<OldMessage> {
-    let filled = [body, &[0; OLDEST_LACKS]].concat();
-    let (message, left) = postcard::take_from_bytes(&filled)
-        .map_err(|error| corrupt(format!("postcard decode failed: {error}")))?;
-    match OLDEST_LACKS.checked_sub(left.len()) {
-        Some(lacked) if lacks.contains(&lacked) => Ok(message),
-        _ => Err(corrupt("a message has more or fewer fields than its version")),
-    }
-}
-
-/// The bytes that the last version with a log wrote.
-pub(crate) fn encode(message: &OldMessage) -> Vec<u8> {
-    let mut bytes = versioned::encode(&FORMAT, 2, message);
-    let texts = [&message.reply_to, &message.gif_url, &message.emoji_url, &message.emoji_name, &message.entities_json];
-    if !message.is_pinned && texts.iter().all(|text| text.is_none()) {
-        bytes[versioned::HEADER_LEN - 1] = 1;
-        bytes.truncate(bytes.len() - VERSION_1_LACKS);
-    }
-    bytes
-}
 
 impl From<OldMessage> for MessageRecord {
     /// What this version keeps of it. Of a deleted one that is nothing that anybody
@@ -154,26 +77,6 @@ impl From<MessageRecord> for OldMessage {
 
 // ---- The two tables --------------------------------------------------------
 
-/// The key of a message in `messages`.
-pub(super) fn key(room: &str, message_id: &str) -> Vec<u8> {
-    let (room_length, id_length) = ((room.len() as u64).to_le_bytes(), (message_id.len() as u64).to_le_bytes());
-    [&room_length, room.as_bytes(), &id_length, message_id.as_bytes()].concat()
-}
-
-/// Its key in `message_versions`. The rows of a room are in the order of their
-/// times, and those of one moment in the order of their changes.
-fn version_key(room: &str, created: i64, seq: u64, message_id: &str) -> Vec<u8> {
-    let (room_length, id_length) = ((room.len() as u64).to_le_bytes(), (message_id.len() as u64).to_le_bytes());
-    [&room_length, room.as_bytes(), &created.to_be_bytes(), &seq.to_be_bytes(), &id_length, message_id.as_bytes()].concat()
-}
-
-/// The time and the number of the change in such a key.
-fn place_in(version_key: &[u8], room: &str) -> Option<(i64, u64)> {
-    let (_, place) = version_key.split_at_checked(8 + room.len())?;
-    let (created, rest) = place.split_first_chunk()?;
-    Some((i64::from_be_bytes(*created), u64::from_be_bytes(*rest.first_chunk()?)))
-}
-
 /// A record that nobody can read, as the `rest` of a row of today. It keeps no server
 /// from its update. The message stays what it was: it has its place, its author and its
 /// time, it goes when that is over, and no list shows it, because
@@ -237,9 +140,60 @@ fn each(sql: &Connection, table: &str, mut each: impl FnMut(&str, &str, &[u8]) -
     Ok(())
 }
 
+/// What the two tables have of a message: its record, and the message in it when it can be
+/// read. Both have the same one. In a file that was copied while it changed they can contradict
+/// each other. Then `latest`, the one from `messages`, counts if it is of this message, and
+/// otherwise the last one that has a place in the room.
+fn record_of(
+    sql: &Connection,
+    old: &str,
+    (room, id): (&str, &str),
+    latest: Option<Vec<u8>>,
+) -> Result<(Vec<u8>, Option<OldMessage>)> {
+    let read = |record: &Vec<u8>| decode(record).ok().filter(|it| it.channel_id == room && it.message_id == id);
+    if let Some(message) = latest.as_ref().and_then(read) {
+        return Ok((latest.unwrap_or_default(), Some(message)));
+    }
+    let find = format!(
+        "SELECT record FROM {old}message_versions WHERE channel_id = ?1 AND message_id = ?2 ORDER BY key DESC LIMIT 1"
+    );
+    let placed: Option<Vec<u8>> = sql
+        .prepare_cached(&find)
+        .and_then(|mut statement| statement.query_row([room, id], |row| row.get(0)).optional())
+        .map_err(sql_error)?;
+    let message = placed.as_ref().and_then(read);
+    let record = if message.is_some() { placed } else { latest.or(placed) };
+    Ok((record.unwrap_or_default(), message))
+}
+
+/// The message with this id in the tables of today.
+fn find(sql: &Connection, (room, id): (&str, &str)) -> Result<Option<Found>> {
+    match rows::room(sql, room)? {
+        Some(room) => rows::find_in(sql, room, id),
+        None => Ok(None),
+    }
+}
+
+/// How many messages there are today, also deleted ones.
+fn count(sql: &Connection) -> Result<i64> {
+    let both = "SELECT (SELECT count(*) FROM main.messages) + (SELECT count(*) FROM main.deleted_messages)";
+    sql.query_row(both, [], |row| row.get(0)).map_err(sql_error)
+}
+
 /// Take the messages from two tables of the old form, in the order in which the
 /// pages of a room had them. `old` is how the names of the tables begin.
 pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
+    let take = |room: &str, id: &str, latest: Option<(i64, Vec<u8>)>, (created, seq): (i64, u64)| -> Result<()> {
+        let (author, latest) = latest.unzip();
+        let (record, message) = record_of(sql, old, (room, id), latest)?;
+        if let Some(message) = message {
+            return store(sql, message, seq);
+        }
+        tracing::warn!("message {id} of room {room} cannot be read, and could not before; it stays as it is");
+        let (rest, flags) = (Some(Unreadable::rest(&record)), rows::flag::MAY_NAME_FILES);
+        let (id, author) = (id.to_owned(), author.unwrap_or(0) as u64);
+        rows::put(sql, room, Found::There(rows::Stored { id, author, created, flags, rest, ..rows::Stored::default() }))
+    };
     let mut statement = sql
         .prepare(&format!(
             "SELECT version.key, version.channel_id, version.message_id, latest.author_user_id, latest.record \
@@ -254,23 +208,34 @@ pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
         };
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, latest))
     };
-    let mut found = statement.query([]).map_err(sql_error)?;
+    let (mut found, mut only_placed) = (statement.query([]).map_err(sql_error)?, 0);
     while let Some(row) = found.next().map_err(sql_error)? {
         let (key, room, id, latest) = read(row).map_err(sql_error)?;
-        let (author, record) =
-            latest.ok_or_else(|| corrupt(format!("message {id} of room {room} is only in one of its two tables")))?;
-        let (created, seq) =
-            place_in(&key, &room).ok_or_else(|| corrupt(format!("message {id} of room {room} has a key that is too short")))?;
-        match decode(&record) {
-            Ok(message) => store(sql, message, seq)?,
-            Err(error) => {
-                tracing::warn!("message {id} of room {room} cannot be read, and could not before; it stays as it is: {error}");
-                let rest = Some(Unreadable::rest(&record));
-                let flags = rows::flag::MAY_NAME_FILES;
-                let message = rows::Stored { id, author: author as u64, created, flags, rest, ..rows::Stored::default() };
-                rows::put(sql, &room, Found::There(message))?;
-            }
+        if latest.is_none() && find(sql, (&room, &id))?.is_none() {
+            only_placed += 1;
         }
+        take(&room, &id, latest, place_in(&key, &room).unwrap_or_default())?;
+    }
+    let there: i64 =
+        sql.query_row(&format!("SELECT count(*) FROM {old}messages"), [], |row| row.get(0)).map_err(sql_error)?;
+    if count(sql)? - only_placed == there {
+        return Ok(());
+    }
+    // No page showed the others. They go to the end of their rooms.
+    let mut statement = sql
+        .prepare(&format!(
+            "SELECT channel_id, message_id, author_user_id, record FROM {old}messages AS latest WHERE NOT EXISTS \
+             (SELECT 1 FROM {old}message_versions AS version \
+              WHERE version.channel_id = latest.channel_id AND version.message_id = latest.message_id) ORDER BY key"
+        ))
+        .map_err(sql_error)?;
+    let mut found = statement.query([]).map_err(sql_error)?;
+    while let Some(row) = found.next().map_err(sql_error)? {
+        let read = || -> rusqlite::Result<(String, String, (i64, Vec<u8>))> {
+            Ok((row.get(0)?, row.get(1)?, (row.get(2)?, row.get(3)?)))
+        };
+        let (room, id, latest) = read().map_err(sql_error)?;
+        take(&room, &id, Some(latest), (0, 0))?;
     }
     Ok(())
 }
@@ -278,90 +243,38 @@ pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
 /// How the messages differ from the ones in two tables of the old form. `None`:
 /// each of them is there with everything that is kept of it, and there is no other.
 pub(super) fn difference(sql: &Connection, old: &str) -> Result<Option<String>> {
-    let (mut before, mut other) = (0, None);
-    let find = |room: &str, id: &str| match rows::room(sql, room)? {
-        Some(room) => rows::find_in(sql, room, id),
-        None => Ok(None),
-    };
-    each(sql, &format!("{old}messages"), |room, id, record| {
-        let is_same = match decode(record) {
-            Ok(message) => {
-                let wanted = MessageRecord::from(message);
-                let found = find(&wanted.channel_id, &wanted.message_id)?;
-                let found = found.map(|found| MessageRecord::of(wanted.channel_id.clone(), found)).transpose()?;
-                found.is_some_and(|found| found == wanted)
-            }
-            Err(_) => match find(room, id)? {
-                Some(Found::There(found)) => Unreadable::record(&found) == record,
+    let compare = |table: &str, is_latest: bool| -> Result<(i64, Option<String>)> {
+        let (mut messages, mut other) = (0, None);
+        each(sql, table, |room, id, record| {
+            let (record, message) = record_of(sql, old, (room, id), is_latest.then(|| record.to_vec()))?;
+            let is_same = match (message, find(sql, (room, id))?) {
+                (Some(wanted), Some(found)) => MessageRecord::of(room.to_owned(), found)? == MessageRecord::from(wanted),
+                (None, Some(Found::There(found))) => Unreadable::record(&found) == record,
                 _ => false,
-            },
-        };
-        before += 1;
-        if !is_same {
-            other = Some(format!("message {id} is not the same"));
-        }
-        Ok(is_same)
-    })?;
-    if other.is_some() {
-        return Ok(other);
-    }
-    let now: i64 = sql
-        .query_row(
-            "SELECT (SELECT count(*) FROM main.messages) + (SELECT count(*) FROM main.deleted_messages)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    Ok((now != before).then(|| format!("there were {before} messages, and now there are {now}")))
-}
-
-/// The number of the last change that a message has in a file of the old form, and its
-/// record. `None` when it is not there, or when its two rows do not say the same: that is
-/// what a file looks like that was copied while it changed.
-fn latest(old: &Connection, room: &str, id: &str) -> Result<Option<(u64, Vec<u8>)>> {
-    let mut found = None::<(u64, Vec<u8>)>;
-    (|| -> rusqlite::Result<()> {
-        let mut statement = old.prepare_cached(
-            "SELECT version.key, latest.record FROM messages AS latest JOIN message_versions AS version \
-             ON version.record = latest.record \
-             WHERE latest.key = ?1 AND version.channel_id = ?2 AND version.message_id = ?3",
-        )?;
-        let mut rows = statement.query(params![key(room, id), room, id])?;
-        while let Some(row) = rows.next()? {
-            let (key, record): (Vec<u8>, Vec<u8>) = (row.get(0)?, row.get(1)?);
-            let seq = place_in(&key, room).map(|(_, seq)| seq);
-            if let Some(seq) = seq.filter(|seq| found.as_ref().is_none_or(|(last, _)| last < seq)) {
-                found = Some((seq, record));
+            };
+            messages += 1;
+            if !is_same {
+                other = Some(format!("message {id} is not the same"));
             }
+            Ok(is_same)
+        })?;
+        Ok((messages, other))
+    };
+    let only_placed = format!(
+        "{old}message_versions AS version WHERE NOT EXISTS (SELECT 1 FROM {old}messages AS latest \
+         WHERE latest.channel_id = version.channel_id AND latest.message_id = version.message_id) \
+         GROUP BY channel_id, message_id"
+    );
+    let mut before = 0;
+    for (table, is_latest) in [(format!("{old}messages"), true), (only_placed, false)] {
+        let (messages, other) = compare(&table, is_latest)?;
+        if other.is_some() {
+            return Ok(other);
         }
-        Ok(())
-    })()
-    .map_err(sql_error)?;
-    Ok(found)
-}
-
-pub(super) fn last_change(old: &Connection, room: &str, id: &str) -> Result<Option<u64>> {
-    Ok(latest(old, room, id)?.map(|(seq, _)| seq))
-}
-
-/// The first of the changes that deleted everything in a room which left a message there: one
-/// that is older, and not deleted. `changes` are in order.
-pub(super) fn not_cleared(old: &Connection, room: &str, changes: &[u64]) -> Result<Option<u64>> {
-    let ids: Vec<String> = old
-        .prepare_cached("SELECT DISTINCT message_id FROM message_versions WHERE channel_id = ?1")
-        .and_then(|mut statement| statement.query_map([room], |row| row.get(0))?.collect())
-        .map_err(sql_error)?;
-    let mut found = None::<u64>;
-    for id in ids {
-        let Some((last, record)) = latest(old, room, &id)? else { continue };
-        let next = changes.get(changes.partition_point(|change| *change <= last)).copied();
-        let is_first = next.is_some_and(|next| found.is_none_or(|found| next < found));
-        // One that cannot be read is no doubt.
-        if is_first && decode(&record).is_ok_and(|message| !message.is_deleted) {
-            found = next;
-        }
+        before += messages;
     }
-    Ok(found)
+    let now = count(sql)?;
+    Ok((now != before).then(|| format!("there were {before} messages, and now there are {now}")))
 }
 
 /// Write the messages of the database `here` into two tables of the old form.
@@ -397,13 +310,8 @@ pub(super) fn write(here: &Connection, old: &Connection) -> Result<()> {
 
 /// Bring a database of layout 1 up to layout 2: the two tables of the old form
 /// become the ones of today. All of it, or nothing.
-pub(crate) fn upgrade(opened: &Opened) -> Result<()> {
-    if opened.layout != 1 {
-        return Ok(());
-    }
-    let began = std::time::Instant::now();
-    tracing::warn!("the messages get a new form in the database now, once. Do not stop the server");
-    let done = opened.change(opened.readers.applied_commit_seq(), |state| {
+pub(super) fn bring_up(opened: &Opened) -> Result<()> {
+    opened.change(opened.readers.applied_commit_seq(), |state| {
         state.write(|sql| {
             let run = |text: &str| sql.execute_batch(text).map_err(sql_error);
             run("ALTER TABLE messages RENAME TO old_messages; ALTER TABLE message_versions RENAME TO old_message_versions")?;
@@ -412,8 +320,17 @@ pub(crate) fn upgrade(opened: &Opened) -> Result<()> {
             super::check(difference(sql, "old_")?)?;
             run("DROP TABLE old_messages; DROP TABLE old_message_versions; PRAGMA user_version = 2")
         })
-    });
-    match done {
+    })
+}
+
+/// [`bring_up`] for a server that had such a database, at its start.
+pub(crate) fn upgrade(opened: &Opened) -> Result<()> {
+    if opened.layout != 1 {
+        return Ok(());
+    }
+    let began = std::time::Instant::now();
+    tracing::warn!("the messages get a new form in the database now, once. Do not stop the server");
+    match bring_up(opened) {
         Ok(()) => {
             tracing::warn!("the messages have their new form, after {:.1} s", began.elapsed().as_secs_f64());
             Ok(())
@@ -441,66 +358,10 @@ pub(crate) fn unreadable(sql: &Connection, mut cannot_be_read: impl FnMut(String
     })
 }
 
-// ---- The changes in a log --------------------------------------------------
-
-/// What the changes of messages in a log do. Each brings the whole message as it
-/// was after the change.
-pub(super) struct FromTheLog;
-
-/// The message that a `message_created` change brings.
-pub(super) fn created(event: &DurableEvent) -> Result<OldMessage> {
-    let mut message = decode(&event.payload)?;
-    // The first versions left it to the number of the change.
-    if message.message_id.trim().is_empty() {
-        message.message_id = format!("msg_{:x}", event.commit_seq);
-    }
-    Ok(message)
-}
-
-impl Projection for FromTheLog {
-    fn event_type(&self) -> &str {
-        CREATED
-    }
-
-    fn event_types(&self) -> Vec<&str> {
-        vec![CREATED, EDITED, DELETED, CLEARED]
-    }
-
-    fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        if event.event_type == CLEARED {
-            return clear(event, state);
-        }
-        let mut message = if event.event_type == CREATED { created(event)? } else { decode(&event.payload)? };
-        message.is_deleted |= event.event_type == DELETED;
-        state.write(|sql| store(sql, message, event.commit_seq))
-    }
-}
-
-/// `channel_messages_cleared`: every message of a room was deleted.
-fn clear(event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Cleared {
-        channel_id: String,
-        cleared_at_micros: i64,
-    }
-    let clear: Cleared = serde_json::from_slice(&event.payload)
-        .map_err(|error| corrupt(format!("a change that empties a room cannot be read: {error}")))?;
-    if clear.channel_id.is_empty() || clear.channel_id != event.stream_id {
-        return Err(corrupt("a change that empties a room is in the stream of another one"));
-    }
-    state.write(|sql| match rows::room(sql, &clear.channel_id)? {
-        Some(room) => {
-            let reason = DeletedBy::Unknown as i64;
-            rows::delete(sql, room, clear.cleared_at_micros, event.commit_seq, reason).map(drop)
-        }
-        None => Ok(()),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::versioned;
     use crate::import::back;
     use std::path::Path;
 
@@ -696,6 +557,36 @@ mod tests {
         assert!(decode(&record("c")).is_err());
         here.execute("ATTACH DATABASE ?1 AS back", [second.to_str().unwrap()]).unwrap();
         assert_eq!(difference(&here, "back.").unwrap(), None);
+    }
+
+    /// Such a file was copied while it changed. Where the log has the messages they come from
+    /// there, and where it does not, this is what is left of them.
+    #[test]
+    fn two_tables_that_contradict_each_other_give_all_that_they_have() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old");
+        let there = [("room", "a"), ("room", "b"), ("room", "c"), ("other", "d"), ("room", "e")];
+        let there = there.into_iter().zip(1..).map(|((room, id), seq)| (seq, message(room, id, seq as i64 * 10)));
+        old_file(&file, &there.collect::<Vec<_>>());
+        let old = Connection::open(&file).unwrap();
+        old.execute_batch(
+            "DELETE FROM messages WHERE message_id = 'a';
+             DELETE FROM message_versions WHERE message_id IN ('b', 'd');
+             UPDATE messages SET record = (SELECT record FROM messages WHERE message_id = 'e') WHERE message_id = 'c'",
+        )
+        .unwrap();
+        drop(old);
+        let here = brought_over(&file);
+        // Nothing says where `b` stood.
+        assert_eq!((room(&here, "room"), room(&here, "other")), (["a", "c", "e", "b"].map(String::from).to_vec(), vec!["d".into()]));
+        for id in ["a", "b", "c", "d", "e"] {
+            let Found::There(found) = rows::find(&here, id).unwrap().remove(0).1 else { panic!("{id}") };
+            assert_eq!(found.body, format!("words of {id}"));
+            here.execute_batch("SAVEPOINT one").unwrap();
+            assert_eq!(here.execute("DELETE FROM messages WHERE id = ?1", [id]).unwrap(), 1);
+            assert!(difference(&here, "old.").unwrap().is_some(), "{id}");
+            here.execute_batch("ROLLBACK TO one; RELEASE one").unwrap();
+        }
     }
 
     #[test]

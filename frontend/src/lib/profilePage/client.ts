@@ -3,7 +3,7 @@
  * there is a page and which version (`profilePage.rev`), so an unchanged page is not asked for twice.
  */
 import { get, writable } from 'svelte/store';
-import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { authSessionGeneration, getAuthToken, onAuthSessionCleared, onSignedOutHere } from '$lib/authSession';
 import { currentUser } from '$lib/presenceIdentity';
 import { saveProfilePatch } from '$lib/profileSave';
 import { getServerUrl } from '$lib/serverUrl';
@@ -59,4 +59,4 @@ export async function removeProfilePage(userId: number): Promise<void> {
 
 /** Your own full profile, opened from anywhere; `edit` opens it with the tools out. */
 export const ownPageRequest = writable<{ edit: boolean } | null>(null);
-onAuthSessionCleared(() => ownPageRequest.set(null));
+onSignedOutHere(() => ownPageRequest.set(null));

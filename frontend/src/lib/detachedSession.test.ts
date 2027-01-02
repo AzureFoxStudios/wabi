@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 
@@ -40,6 +41,7 @@ globals.fetch = async (url: string) => { calls.push(String(url)); return answer(
 
 const auth = await import('./authSession');
 const refresh = await import('./api/authRefresh');
+const { goToServerOnLoad, leavingFor, setConfiguredServerUrl } = await import('./serverUrl');
 const { startPanelWindows, isWindowed, focusPanelWindow } = await import('./windowing/panelWindows');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -54,8 +56,7 @@ describe('the main window lends', () => {
 		await settle();
 	};
 	beforeEach(async () => {
-		localStorage.setItem('wabi.serverUrl', SERVER);
-		localStorage.setItem('wabi.serverUrlRemember', 'true');
+		setConfiguredServerUrl(SERVER, true);
 		calls = [];
 		replies.length = 0;
 		docked.length = 0;
@@ -135,6 +136,17 @@ describe('the main window lends', () => {
 		expect(seen).toHaveLength(1);
 	});
 
+	test('going to another server tells the windows, but only once this page really goes', async () => {
+		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: SERVER });
+		goToServerOnLoad('https://b.example');
+		expect([replies, isWindowed('users')]).toEqual([[], true]);
+		win.fire('pagehide', {});
+		expect(replies).toEqual([{ type: 'elsewhere' }]);
+		expect(isWindowed('users')).toBe(false);
+		win.fire('pageshow', { persisted: true });
+		expect(get(leavingFor)).toBeNull();
+	});
+
 	test('a window left over from another account is ended instead of listed; one that has no token yet is listed', async () => {
 		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
 		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: SERVER, account: '8' });
@@ -168,7 +180,7 @@ describe('the main window lends', () => {
 	test('what is typed in a window it told to close comes here before that window goes', async () => {
 		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
 		const { composerDraftRealm, composerDrafts } = await import('./composerDraftState');
-		const draft = { text: 'not sent yet', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null };
+		const draft = { text: 'not sent yet', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', album: null, reply: null, editing: null };
 		const typed = (realm = composerDraftRealm()) => ({ realm, filesLeft: 0, drafts: [{ kind: 'chat', channel: 'c1', surface: 'panel', draft }] });
 		await say({ type: 'hello', id: 'detached-1', panelId: 'channel:c1', server: SERVER });
 		await say({ type: 'drafts', id: 'detached-1', drafts: typed() }); // nobody asked it to close
@@ -186,6 +198,18 @@ describe('the main window lends', () => {
 		expect(docked).toEqual(['channel:c1']);
 		expect(composerDrafts.all()).toEqual([{ channel: 'c1', surface: 'panel', value: draft }]);
 		composerDrafts.clear();
+	});
+
+	test('drafts in the forum and the wiki go with a sign-out of this server, not of another one', async () => {
+		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
+		const { forumDrafts } = await import('./forumDraftState');
+		const { wikiDrafts } = await import('./wikiDraftState');
+		forumDrafts.open('f1', () => true, 'panel').save({ title: 'Half a post' } as never);
+		wikiDrafts.open('w1', () => true, 'panel').save({ newPageTitle: 'Half a page' } as never);
+		auth.clearAuthSession('https://b.example');
+		expect([forumDrafts.all().length, wikiDrafts.all().length]).toEqual([1, 1]);
+		auth.clearAuthSession(SERVER);
+		expect([forumDrafts.all().length, wikiDrafts.all().length]).toEqual([0, 0]);
 	});
 
 	test('a wiki page that would push another one out stays in its window, which hears why', async () => {
@@ -218,8 +242,7 @@ describe('a detached window borrows', () => {
 		};
 		win.opener = main;
 		win.name = 'detached-9';
-		localStorage.setItem('wabi.serverUrl', SERVER);
-		localStorage.setItem('wabi.serverUrlRemember', 'true');
+		setConfiguredServerUrl(SERVER, true);
 		// A pop-up starts with a copy of its opener's sessionStorage.
 		auth.setAuthToken(null, SERVER);
 		refresh.setRefreshToken('refresh-copied', SERVER);

@@ -1,4 +1,6 @@
 import { passwordWaitText } from '../passwordWait';
+import { ApiRequestSessionChangedError } from '../apiRequest';
+import { isKeyOfAnotherServer } from '../authSession';
 
 /**
  * Re-prove the signed-in account's password and receive a short-lived step-up
@@ -6,6 +8,7 @@ import { passwordWaitText } from '../passwordWait';
  * answers 401, which must not trigger the session-refresh retry path.
  */
 export async function requestStepupToken(server: string, accessToken: string, password: string): Promise<string> {
+	if (isKeyOfAnotherServer(accessToken, server)) throw new ApiRequestSessionChangedError();
 	const response = await fetch(`${server}/api/auth/stepup`, {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },

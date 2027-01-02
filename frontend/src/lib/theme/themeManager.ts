@@ -11,6 +11,7 @@ import type { Theme } from './themes';
 import { applyLook } from './looks';
 import { applyRoles } from './roles';
 import type { BackgroundImage, CustomTheme, ThemePreferences } from '../../types/theme';
+import { keyOfAccount } from '../authSession';
 import { applyAccessibilitySettings, getStoredAccessibilitySettings } from '../accessibility';
 
 /**
@@ -249,9 +250,9 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): voi
  * Also carries the theme-agnostic `background_image` when present so a
  * top-level background paints instantly on boot (any theme).
  */
-export function loadThemeFromLocalStorage(): (ThemePreferences & { background_image?: BackgroundImage | null }) | null {
+export function loadThemeFromLocalStorage(key = 'wabi-theme'): (ThemePreferences & { background_image?: BackgroundImage | null }) | null {
 	try {
-		const saved = localStorage.getItem('wabi-theme');
+		const saved = localStorage.getItem(key);
 		if (!saved) return null;
 
 		return JSON.parse(saved);
@@ -266,15 +267,19 @@ export function loadThemeFromLocalStorage(): (ThemePreferences & { background_im
  * Optional third arg persists the theme-agnostic background alongside the
  * theme snapshot. Backward compatible — old two-arg callers still work.
  * `record` carries the rest of the theme record (name font, moving background).
+ * 'wabi-theme' is the last look of this device, for the first paint. An account also has a copy of its own.
  */
 export function saveThemeToLocalStorage(themeId: string, customTheme?: any, backgroundImage?: BackgroundImage | null, record: Partial<ThemePreferences> = {}): void {
 	try {
-		localStorage.setItem('wabi-theme', JSON.stringify({
+		const saved = JSON.stringify({
 			...record,
 			theme_id: themeId,
 			custom_theme: customTheme || null,
 			...(backgroundImage !== undefined ? { background_image: backgroundImage } : {})
-		}));
+		});
+		localStorage.setItem('wabi-theme', saved);
+		const ofAccount = keyOfAccount('wabi-theme');
+		if (ofAccount) localStorage.setItem(ofAccount, saved);
 	} catch (error) {
 		console.error('[ThemeManager] Failed to save theme to localStorage:', error);
 	}
