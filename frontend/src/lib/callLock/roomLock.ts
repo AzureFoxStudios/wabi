@@ -174,7 +174,7 @@ export class RoomLock extends GroupLock {
 		this.fresh.add(socket);
 		const before = this.members.get(socket), member = this.comes(user, socket, readCard(card));
 		if (!member) return;
-		if (member === before) this.of(member).wanted ||= typeof member.card === 'string'; // they came in once more, maybe with another card
+		if (member === before && typeof member.card === 'string') Object.assign(this.of(member), { wanted: true, wantedAt: -Infinity }); // they came in once more, maybe with another card
 		void this.next(async () => {
 			await this.meets(member);
 			if (!this.told || this.members.get(socket) !== member) return;
