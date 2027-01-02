@@ -81,7 +81,8 @@ export async function captureScope():Promise<Scope>{
     if(!owner.isCurrent())throw new WorkspaceError(401,'Account changed while opening the workspace.');
     return {scopeId:owner.scopeId,server,isCurrent:()=>owner.isCurrent()&&getServerUrl().replace(/\/$/,'')===server};
 }
-export class WorkspaceError extends Error {constructor(public status:number,message:string){super(message);}}
+/** `code` names a limit that was reached (limitRefusal.ts). */
+export class WorkspaceError extends Error {constructor(public status:number,message:string,public code?:string){super(message);}}
 
 export async function request<T>(scope:Scope,path:string,body?:unknown,method?:string,signal?:AbortSignal):Promise<T>{
     const current=()=>{if(!scope.isCurrent())throw new WorkspaceError(401,'Account or server changed. Local work is retained.');};
@@ -118,7 +119,7 @@ export async function request<T>(scope:Scope,path:string,body?:unknown,method?:s
         try {value=JSON.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();}
         catch {throw new WorkspaceError(response.ok?502:response.status,'Server did not return workspace data.');}
         current();
-        if(!response.ok)throw new WorkspaceError(response.status,String(typeof value.error==='string'?value.error:typeof value.message==='string'?value.message:`Workspace request failed (${response.status})`).slice(0,2000));
+        if(!response.ok)throw new WorkspaceError(response.status,String(typeof value.error==='string'?value.error:typeof value.message==='string'?value.message:`Workspace request failed (${response.status})`).slice(0,2000),typeof value.code==='string'?value.code:undefined);
         return value as T;
     } finally {clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
@@ -126,7 +127,7 @@ const disposers=new Map<ArtifactKind,Set<()=>Promise<void>>>();
 export function registerWorkspaceDisposer(kind:ArtifactKind,fn:()=>Promise<void>){let set=disposers.get(kind);if(!set)disposers.set(kind,set=new Set());set.add(fn);return()=>set!.delete(fn);}
 export async function closeWorkspaceKind(kind:ArtifactKind){for(const fn of [...(disposers.get(kind)||[])])await fn();}
 export interface AudienceSlide{id:string;title:string;body:string;layout:string;image:string|null;design?:import('./scene').SlideDesign;}
-export interface AudienceState{id:string;controller:number;canControl:boolean;generation:number;sequence:number;slideId:string;edition:string;slides:AudienceSlide[]|null;sourceSequence:number;blank:boolean;paused:boolean;ended:boolean;aspect:number;controllerConnected?:boolean;pointer?:{x:number;y:number;slideId:string}|null;}
+export interface AudienceState{id:string;controller:number;canControl:boolean;generation:number;sequence:number;slideId:string;edition:string;slides:AudienceSlide[]|null;sourceSequence:number;blank:boolean;paused:boolean;ended:boolean;aspect:number;controllerConnected?:boolean;controllerLost?:boolean;pointer?:{x:number;y:number;slideId:string}|null;}
 export function workspaceToolFromTab(tab:string|null|undefined):Tool|null {
     const id=tab?.startsWith('addon:workspace-')?tab.slice('addon:workspace-'.length):'';
     return ['documents','sheets','present','audience'].includes(id)?id as Tool:null;

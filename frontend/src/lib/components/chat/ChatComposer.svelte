@@ -30,6 +30,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { emoteToken, scanShortcodes } from '$lib/emojiShortcodes';
 	import { loadPlaceRegistry, rebaseMessageEntitiesForText, reconcileMessageEntities, splitEntitiesForChunks } from '$lib/placeRegistry';
 	import AudioRecorder from '../AudioRecorder.svelte';
+	import { recordingEnding } from '../audioRecorderEngine';
 	import CameraCapture from '../CameraCapture.svelte';
 	import EditReplyStatus from './EditReplyStatus.svelte';
 	import { buildDefaultUploadAlbumName, buildPreviewEntries, enforcePreviewBudget, formatFileMb, getMediaAlbumScope, isAlbumEligibleFile, revokePreviewUrl } from './fileHandlers';
@@ -43,6 +44,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
+	import { makeFlowIn } from '$lib/flow/make';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -305,6 +307,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Phones have no emoji key in the field (the keyboard has emoji); the picker's GIFs stay here.
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
+		if (!editingMessage) items.push({ id: 'flow', label: $_('flow.map'), icon: 'flow', onSelect: addFlowMap });
 		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
@@ -316,6 +319,7 @@ import type { MediaAlbum } from '$lib/api';
 		showMediaMenu = false;
 		ensureEmojiPickerLoaded();
 	}
+	function addFlowMap(): void { makeFlowIn(textareaElement, (text) => { messageInput = text; syncComposerEntities(); }); }
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
@@ -868,7 +872,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }
 	async function handlePhotoCapture(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.photo_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showCameraCapture = false; showMediaMenu = false; }
-	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const ext = blob.type.includes('webm') ? 'weba' : 'm4a'; const file = new File([blob], `audio-${Date.now()}.${ext}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showAudioRecorder = false; showMediaMenu = false; }
+	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `audio-${Date.now()}.${recordingEnding(blob.type)}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showAudioRecorder = false; showMediaMenu = false; }
 	function ensureEmojiPickerLoaded(): void { if (EmojiPickerComponent || emojiPickerLoadPromise) return; emojiPickerLoadFailed = false; emojiPickerLoadPromise = import('../EmojiPicker.svelte').then(mod => { EmojiPickerComponent = mod.default; }).catch(err => { console.error('Failed to load EmojiPicker:', err); emojiPickerLoadFailed = true; }).finally(() => { emojiPickerLoadPromise = null; }); }
 	// The attach menu (ui/Menu) closes itself on an outside click, Esc or Tab.
 	function handleGlobalClick(event: MouseEvent) {

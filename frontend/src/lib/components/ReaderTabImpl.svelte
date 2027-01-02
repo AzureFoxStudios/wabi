@@ -21,10 +21,15 @@
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
-		prepareReaderCodeBlocks, highlightReaderCodeBlocks,
+		prepareReaderCodeBlocks, highlightReaderCodeBlocks, readerText,
 		highlightReaderSearch, clearReaderSearch, scrollReaderToElement, readerPageMetrics,
 		type ReaderAnchor, type ReaderHeading, type ReaderCodeBlock
 	} from './readerDocumentTools';
+	import { flowMaps } from '$lib/flow/show';
+	import { keptOf } from '$lib/readerDocuments';
+	import { forwardHint } from '$lib/privacy/contentEgress';
+	import { keptNow } from '$lib/readerKept';
+	import { e2eeStatusRevision } from '$lib/dm/dmE2eeState';
 	import {
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
 		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
@@ -97,6 +102,9 @@
 	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
 	const post = $derived($readerSelection?.post);
+	// A map in a kept message is not sent on from here either, for the reason it has in its room right now.
+	const origin = $derived($readerSelection ? keptOf($readerSelection) : null);
+	const kept = $derived(keptNow(origin, $channels, $e2eeStatusRevision));
 	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
 	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
@@ -162,7 +170,7 @@
 			lastAnchor = saved;
 			void tick().then(async () => {
 				if (cancelled) return;
-				wordCount = content ? countWords(content.textContent || '') : 0;
+				wordCount = content ? countWords(readerText(content)) : 0;
 				outline = content ? prepareReaderDocument(content) : [];
 				codeBlocks = content ? prepareReaderCodeBlocks(content, selection.format, selection.language, projectContext) : [];
 				if (content && codeBlocks.length) await highlightReaderCodeBlocks(content);
@@ -316,6 +324,8 @@
 		layout = layout === 'scroll' ? 'paged' : 'scroll';
 		try { localStorage.setItem('wabi:reader:layout:v1', layout); } catch { /* optional preference */ }
 		await tick();
+		// A flow map is another element now.
+		if (body && !isImageMode) blocks = readerBlocks(body);
 		if (viewport) restoreReaderAnchor(viewport, blocks, anchor, horizontal);
 		updateMetrics();
 	}
@@ -507,7 +517,7 @@
 		}
 		if (event.ctrlKey || event.metaKey || event.altKey || target?.closest('input,textarea,select,[contenteditable="true"]')) return;
 		if (event.key.toLowerCase() === 'f' && $readerSelection) { focusMode = !focusMode; settingsOpen = false; return; }
-		if (target?.closest('button,a')) return;
+		if (target?.closest('button,a,summary')) return;
 		if (event.key === 'PageDown' || event.key === 'PageUp' || (horizontal && ['ArrowLeft', 'ArrowRight', ' '].includes(event.key))) {
 			event.preventDefault(); movePage(event.key === 'PageUp' || event.key === 'ArrowLeft' || event.shiftKey ? -1 : 1);
 		} else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); seek(event.key === 'Home' ? 0 : 100); }
@@ -608,7 +618,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown')) }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

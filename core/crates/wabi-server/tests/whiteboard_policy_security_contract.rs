@@ -491,13 +491,16 @@ async fn drawing(app: &Router, state: &AppState, uid: u64, board: &str, changes:
 async fn save(socket: &mut SocketClient, board: &str, base: u64, change: Value) -> Value {
     let id = uuid::Uuid::new_v4().to_string();
     socket.emit("whiteboard:save", json!({"boardId":board, "saveId":id, "base":base, "change":change})).await;
-    for _ in 0..40 {
+    // By the clock: forty round trips inside one process are over before a busy disk has stored anything.
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    while tokio::time::Instant::now() < until {
         if let Some(at) = socket.events.iter().position(|event| {
             matches!(event[0].as_str(), Some("whiteboard:ack" | "whiteboard:error")) && event[1]["saveId"] == id.as_str()
         }) {
             return socket.events.remove(at)[1].clone();
         }
         socket.barrier().await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
     panic!("no answer to a save");
 }

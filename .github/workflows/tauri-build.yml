@@ -52,6 +52,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
+          scripts/linux-appimage-media/parts.sh "$RUNNER_TEMP/media-parts"
+          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-parts" >> "$GITHUB_ENV"
 
       - name: Setup icons
         run: node scripts/setup-icons.js

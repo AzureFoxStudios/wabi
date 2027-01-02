@@ -89,7 +89,7 @@ const STARTERS: Record<FlowStarter, { parts: Place[]; links: Join[] }> = {
 /** A ready-made map around (cx, cy). `name` and `thing` give the words in the reader's language. */
 export function buildStarter(starter: FlowStarter, cx: number, cy: number, zIndex: number, name: (key: string) => string, thing: (key: string) => string): BoardElement[] {
 	const { parts, links } = STARTERS[starter];
-	const stepX = FLOW_NODE_WIDTH + 140;
+	const stepX = FLOW_NODE_WIDTH + 46;
 	const stepY = FLOW_NODE_HEIGHT + 66;
 	const midCol = Math.max(...parts.map(([, , col]) => col)) / 2;
 	const midRow = Math.max(...parts.map(([, , , row]) => row)) / 2;

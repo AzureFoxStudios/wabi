@@ -1,57 +1,57 @@
-import type { BoardElement, FlowLinkElement, FlowNodeElement, FlowRole } from './elementTypes';
-import {
-	FLOW_LINK_LABEL_SIZE,
-	FLOW_ROLES,
-	flowCurveOf,
-	flowCurvePoint,
-	flowLinkLabel,
-	flowLinkLabelHalfWidth,
-	isFlowLink,
-	isFlowNode,
-	readFlowMap,
-	type FlowCurve,
-	type FlowMap
-} from './flowMap';
+import { bar, INTO_TIP, outline, TIP, tokenPath, TOKENS, type Token } from '$lib/flow/signs';
+import { contrastRatio, mixHex, toHex } from '$lib/theme/roles';
+import type { BoardElement, FlowLinkElement, FlowNodeElement } from './elementTypes';
+import { FLOW_LINK_LABEL_SIZE, flowCurveOf, flowCurvePoint, flowLabelSpot, flowLinkLabelHalfWidth, flowLinkWords, flowSpots, isFlowLink, isFlowNode, readFlowMap, type FlowCurve, type FlowMap, type FlowSpot } from './flowMap';
 import { startFlow, type FlowState } from './flowSim';
 
 // ---------------------------------------------------------------------------
-// What flow maps look like. One list of shapes, drawn on a canvas or written as SVG.
+// What flow maps look like: the signs of `$lib/flow/signs`, in thin lines on the
+// paper of the board. One list of shapes, drawn on a canvas or written as SVG.
 // ---------------------------------------------------------------------------
 
-/** Dark enough for white icons, and never the only sign: every kind has its own icon. */
-export const FLOW_COLORS: Record<FlowRole, string> = {
-	source: '#0f766e',
-	store: '#1d4ed8',
-	step: '#b45309',
-	exit: '#4b5563',
-	goal: '#7e22ce'
-};
-/** Readable on white and on dark paper. */
-const LINK_COLOR = '#64748b';
-const INK = '#1f2937';
 const SELECT = '#6366f1';
 export const FLOW_FONT = 'ui-sans-serif, system-ui, sans-serif';
 
-/** Drawn on 24 by 24, as lines. */
-export const FLOW_ICONS: Record<FlowRole, string> = {
-	source: 'M12 21v-9M12 12C12 8 9 5 4 5c0 5 3 7 8 7M12 14c0-3 3-6 8-6 0 4-3 6-8 6',
-	store: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4',
-	step: 'M4 7h9M4 17h9M13 4v16l7-8z',
-	exit: 'M10 4H5v16h5M10 12h10M16 8l4 4-4 4',
-	goal: 'M6 21V4M6 5h12l-3 4 3 4H6'
-};
+/** What is drawn with on one colour of paper. */
+interface Inks {
+	text: string;
+	/** Lines, amounts and every other small word. */
+	mute: string;
+	warn: string;
+	alert: string;
+	/** What travels: a colour and a form for each thing. */
+	tokens: readonly string[];
+}
+const ON_LIGHT = { text: '#1f2937', warn: '#92400e', alert: '#b91c1c', tokens: ['#0f766e', '#b45309', '#7e22ce', '#1d4ed8'] };
+const ON_DARK = { text: '#eef2f4', warn: '#fcd34d', alert: '#fca5a5', tokens: ['#2dd4bf', '#fbbf24', '#d8b4fe', '#93c5fd'] };
+const inks = new Map<string, Inks>();
+
+function inksOn(paper: string): Inks {
+	let known = inks.get(paper);
+	if (!known) {
+		const set = contrastRatio(ON_LIGHT.text, paper) >= contrastRatio(ON_DARK.text, paper) ? ON_LIGHT : ON_DARK;
+		const mute = mixHex(set.text, paper, 0.3);
+		// On paper of a middling grey there is nothing between the ink and what nobody can read.
+		const legible = (color: string) => (contrastRatio(color, paper) >= 3 ? color : set.text);
+		known = { text: set.text, mute: contrastRatio(mute, paper) >= 4.5 ? mute : set.text, warn: legible(set.warn), alert: legible(set.alert), tokens: set.tokens.map(legible) };
+		// Whoever drags through a colour field passes hundreds of them.
+		if (inks.size > 50) inks.clear();
+		inks.set(paper, known);
+	}
+	return known;
+}
 
 type FlowShape =
-	| { k: 'rect'; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: string; sw?: number }
-	| { k: 'icon'; d: string; x: number; y: number; size: number; stroke: string }
-	| { k: 'text'; text: string; x: number; y: number; size: number; weight: number; fill: string; align: 'left' | 'center' }
-	| { k: 'curve'; c: FlowCurve; stroke: string; sw: number }
-	| { k: 'poly'; points: [number, number][]; fill: string };
+	/** A path around (x, y). */
+	| { k: 'path'; d: string; x: number; y: number; fill?: string; stroke?: string; sw?: number }
+	| { k: 'text'; text: string; x: number; y: number; size: number; weight: number; fill: string; align: 'left' | 'center'; /** The paper around the letters, so that no line runs through them. */ halo?: string }
+	| { k: 'curve'; c: FlowCurve; stroke: string; sw: number };
 
 type Measure = (text: string, size: number, weight: number) => number;
 const guess: Measure = (text, size) => text.length * size * 0.56;
 
 const fontOf = (size: number, weight: number) => `${weight} ${size}px ${FLOW_FONT}`;
+const LINE = 1.6;
 
 /** Breaks between words where it can, and ends in "…" where it must. */
 export function fitFlowLabel(text: string, width: number, lines: number, measure: (text: string) => number): string[] {
@@ -80,157 +80,199 @@ export function fitFlowLabel(text: string, width: number, lines: number, measure
 	return out;
 }
 
-function nodeShapes(el: FlowNodeElement, figure: string, measure: Measure): FlowShape[] {
-	const role: FlowRole = FLOW_ROLES.includes(el.role) ? el.role : 'store';
-	const color = FLOW_COLORS[role];
-	const x = Math.min(el.x, el.x + el.width);
-	const y = Math.min(el.y, el.y + el.height);
-	const w = Math.abs(el.width);
-	const h = Math.abs(el.height);
-	const shapes: FlowShape[] = [{ k: 'rect', x: x + 1, y: y + 1, w: Math.max(0, w - 2), h: Math.max(0, h - 2), r: Math.min(12, h / 4), fill: '#ffffff', stroke: color, sw: 2 }];
-	const tile = Math.min(38, h - 16);
-	const hasTile = w >= 96 && tile >= 16;
-	if (hasTile) {
-		shapes.push({ k: 'rect', x: x + 12, y: y + (h - tile) / 2, w: tile, h: tile, r: 9, fill: color });
-		shapes.push({ k: 'icon', d: FLOW_ICONS[role], x: x + 12 + tile * 0.2, y: y + (h - tile * 0.6) / 2, size: tile * 0.6, stroke: '#ffffff' });
-	}
-	const left = hasTile ? x + tile + 22 : x + 10;
-	const width = x + w - 10 - left;
-	const figureH = figure ? 24 : 0;
-	const rows = Math.max(1, Math.floor((h - 14 - figureH) / 17));
-	const label = typeof el.label === 'string' ? el.label : '';
-	const lines = fitFlowLabel(label, width, rows, (text) => measure(text, 14, 600));
-	let top = y + (h - lines.length * 17 - figureH) / 2;
-	for (const line of lines) {
-		shapes.push({ k: 'text', text: line, x: left, y: top + 8.5, size: 14, weight: 600, fill: INK, align: 'left' });
-		top += 17;
-	}
-	if (figure) shapes.push({ k: 'text', text: fitFlowLabel(figure, width, 1, (text) => measure(text, 19, 700))[0], x: left, y: top + 13, size: 19, weight: 700, fill: color, align: 'left' });
-	return shapes;
-}
-
-function linkShapes(el: FlowLinkElement): FlowShape[] {
-	const c = flowCurveOf(el);
-	if (!c) return [];
-	const angle = Math.atan2(c.y2 - c.cy, c.x2 - c.cx);
-	const head = (turn: number): [number, number] => [c.x2 - 12 * Math.cos(angle + turn), c.y2 - 12 * Math.sin(angle + turn)];
-	const mid = flowCurvePoint(c, 0.5);
-	const half = flowLinkLabelHalfWidth(el);
-	// The line stops inside the arrow head, so that its blunt end does not stick out.
-	const end = { ...c, x2: c.x2 - 6 * Math.cos(angle), y2: c.y2 - 6 * Math.sin(angle) };
-	return [
-		{ k: 'curve', c: end, stroke: LINK_COLOR, sw: 2.5 },
-		{ k: 'poly', points: [[c.x2, c.y2], head(0.45), head(-0.45)], fill: LINK_COLOR },
-		{ k: 'rect', x: mid.x - half, y: mid.y - 11, w: half * 2, h: 22, r: 11, fill: '#ffffff', stroke: LINK_COLOR, sw: 1.5 },
-		{ k: 'text', text: flowLinkLabel(el), x: mid.x, y: mid.y + 0.5, size: FLOW_LINK_LABEL_SIZE, weight: 600, fill: INK, align: 'center' }
-	];
-}
-
 // ---------------------------------------------------------------------------
-// The number on a part
+// The numbers, and what else is different from one moment to the next
 // ---------------------------------------------------------------------------
 
-/** What each part shows, by id: what it makes, holds, or has collected. */
-export function flowFigures(map: FlowMap, state: FlowState): Map<string, string> {
-	const figures = new Map<string, string>();
-	for (const part of map.parts.values()) {
-		if (part.role === 'source') figures.set(part.id, `+${part.rate}`);
-		else if (part.role === 'step') {
-			const ins = map.ins.get(part.id) ?? [];
+/** One part as it stands right now. */
+interface FlowSight {
+	spot: FlowSpot;
+	/** The number in a circle. */
+	inside: string;
+	/** A small grey line by the name. */
+	beside: string;
+}
+
+/** All that is needed to draw a map: its signs, and the paper they are on. */
+export interface FlowLook {
+	paper: string;
+	parts: ReadonlyMap<string, FlowSight>;
+}
+
+let mostWords = (limit: number): string => `≤ ${limit}`;
+/** How "9 at most" is said, in the language of whoever looks at the board. */
+export function setFlowMostWords(say: (limit: number) => string): void {
+	mostWords = say;
+	resting = new WeakMap();
+}
+
+function sights(map: FlowMap, spots: ReadonlyMap<string, FlowSpot>, state: FlowState): Map<string, FlowSight> {
+	const parts = new Map<string, FlowSight>();
+	for (const [id, spot] of spots) {
+		const part = map.parts.get(id);
+		if (!part) {
+			parts.set(id, { spot, inside: '', beside: '' });
+		} else if (part.role === 'source') {
+			parts.set(id, { spot, inside: '', beside: `+${part.rate}` });
+		} else if (part.role === 'step') {
+			const ins = map.ins.get(id) ?? [];
 			const needed = ins.reduce((sum, link) => sum + link.amount, 0);
 			const held = ins.reduce((sum, link) => sum + Math.min(link.amount, state.held.get(link.id) ?? 0), 0);
-			figures.set(part.id, needed ? `${held} / ${needed}` : '');
+			parts.set(id, { spot, inside: '', beside: needed ? `${held} / ${needed}` : '' });
 		} else {
-			const have = state.have.get(part.id) ?? (part.role === 'store' ? part.start : 0);
-			figures.set(part.id, part.limit === Infinity || part.role !== 'store' ? String(have) : `${have} / ${part.limit}`);
+			const have = state.have.get(id) ?? (part.role === 'store' ? part.start : 0);
+			if (part.role === 'exit') parts.set(id, { spot, inside: '', beside: have ? String(have) : '' });
+			else parts.set(id, { spot, inside: String(have), beside: part.role === 'store' && part.limit !== Infinity ? mostWords(part.limit) : '' });
 		}
 	}
-	return figures;
+	return parts;
 }
 
-const resting = new WeakMap<readonly BoardElement[], Map<string, string>>();
+let resting = new WeakMap<readonly BoardElement[], FlowLook>();
 
-/** The numbers before anybody presses play. */
-export function restingFigures(elements: readonly BoardElement[]): Map<string, string> {
+/** The map on this paper: as a run stands, or as it starts. */
+export function flowLook(elements: readonly BoardElement[], under = '', state?: FlowState | null): FlowLook {
+	const paper = toHex(under) ?? '#ffffff';
+	if (state) {
+		const map = readFlowMap(elements);
+		return { paper, parts: sights(map, flowSpots(elements), state) };
+	}
 	const known = resting.get(elements);
-	if (known) return known;
+	if (known?.paper === paper) return known;
 	const map = readFlowMap(elements);
-	const figures = flowFigures(map, startFlow(map));
-	resting.set(elements, figures);
-	return figures;
+	const look = { paper, parts: known?.parts ?? sights(map, flowSpots(elements), startFlow(map)) };
+	resting.set(elements, look);
+	return look;
 }
 
 /** Part of what says that a layer has to be drawn again. */
-export function flowDrawKey(el: BoardElement, figures: ReadonlyMap<string, string>): string {
-	if (isFlowNode(el)) return `:${figures.get(el.id) ?? ''}`;
+export function flowDrawKey(el: BoardElement, look: FlowLook): string {
+	if (isFlowNode(el)) {
+		const sight = look.parts.get(el.id);
+		return sight ? `:${sight.inside},${sight.beside},${sight.spot.side},${sight.spot.turn ?? ''},${look.paper}` : '';
+	}
 	const c = flowCurveOf(el);
-	return c ? `:${c.x1},${c.y1},${c.cx},${c.cy},${c.x2},${c.y2}` : '';
+	return c ? `:${c.x1},${c.y1},${c.cx},${c.cy},${c.x2},${c.y2},${look.paper}` : '';
+}
+
+// ---------------------------------------------------------------------------
+// Parts and links
+// ---------------------------------------------------------------------------
+
+/** The name of a part and its small line, one under the other, and where a further line would stand. */
+function wordsOf(el: FlowNodeElement, { spot, beside }: FlowSight, paper: string, measure: Measure): { shapes: FlowShape[]; foot: { x: number; y: number; align: 'left' | 'center' } } {
+	const ink = inksOn(paper);
+	const step = spot.form === 'step';
+	// Words grow with a large sign, but a small one keeps words that can be read.
+	const by = Math.min(4, Math.max(1, spot.scale));
+	const size = (step ? 12 : 13) * by;
+	const line = size * 1.25;
+	const small = 12 * by;
+	const width = spot.side === 'right' ? Math.max(84, Math.abs(el.width) * 0.6) : Math.max(60, Math.abs(el.width));
+	const rows = fitFlowLabel(typeof el.label === 'string' ? el.label : '', width, 2, (text) => measure(text, size, 400)).map((text) => ({ text, size, high: line, fill: step ? ink.mute : ink.text }));
+	if (beside) rows.push({ text: beside, size: small, high: small * 1.3, fill: ink.mute });
+	const high = rows.reduce((sum, row) => sum + row.high, 0);
+	const align = spot.side === 'right' ? 'left' : 'center';
+	const x = spot.side === 'right' ? spot.x + spot.w + 10 * by : spot.x;
+	const gap = 7 * by;
+	// A triangle that points up has more room over it than its height says.
+	let y = spot.side === 'right' ? spot.y - high / 2 : spot.side === 'above' ? spot.y - spot.h - gap * 0.6 - high : spot.y + spot.h + gap;
+	const shapes = rows.map((row): FlowShape => {
+		y += row.high;
+		return { k: 'text', text: row.text, x, y: y - row.high / 2, size: row.size, weight: 400, fill: row.fill, align, halo: paper };
+	});
+	return { shapes, foot: { x, y: spot.side === 'above' ? spot.y + spot.h + gap : y, align } };
+}
+
+function nodeShapes(el: FlowNodeElement, sight: FlowSight | undefined, paper: string, measure: Measure): FlowShape[] {
+	if (!sight) return [];
+	const { spot, inside } = sight;
+	const { form, x, y, w, h, turn } = spot;
+	const ink = inksOn(paper);
+	const sw = LINE * Math.min(3, Math.max(1, spot.scale));
+	const shapes: FlowShape[] = [{ k: 'path', d: outline(form, w, h, turn), x, y, fill: paper, stroke: ink.text, sw }];
+	if (form === 'step') shapes.push({ k: 'path', d: bar(w, h, turn), x, y, stroke: ink.text, sw });
+	if (inside) {
+		const size = 20 * spot.scale;
+		const wide = measure(inside, size, 600);
+		shapes.push({ k: 'text', text: inside, x, y, size: Math.round(size * Math.min(1, (w * 1.6) / (wide || 1)) * 10) / 10, weight: 600, fill: ink.text, align: 'center' });
+	}
+	return [...shapes, ...wordsOf(el, sight, paper, measure).shapes];
+}
+
+function linkShapes(el: FlowLinkElement, paper: string): FlowShape[] {
+	const c = flowCurveOf(el);
+	if (!c) return [];
+	const ink = inksOn(paper);
+	const angle = Math.atan2(c.y2 - c.cy, c.x2 - c.cx);
+	const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+	const long = Math.min(TIP.flow, Math.hypot(c.x2 - c.x1, c.y2 - c.y1) / 2);
+	// The line stops inside its tip, so that its blunt end does not stick out.
+	const end = { ...c, x2: c.x2 - (long - INTO_TIP) * cos, y2: c.y2 - (long - INTO_TIP) * sin };
+	const side = (by: number) => `${num((-long * cos) + by * sin)} ${num((-long * sin) - by * cos)}`;
+	const shapes: FlowShape[] = [
+		{ k: 'curve', c: end, stroke: ink.mute, sw: LINE },
+		{ k: 'path', d: `M0 0L${side(long / 2)}L${side(-long / 2)}Z`, x: c.x2, y: c.y2, fill: ink.mute }
+	];
+	const text = flowLinkWords(el);
+	if (text) shapes.push({ k: 'text', text, ...flowLabelSpot(c, flowLinkLabelHalfWidth(el)), size: FLOW_LINK_LABEL_SIZE, weight: 400, fill: ink.mute, align: 'center', halo: paper });
+	return shapes;
 }
 
 // ---------------------------------------------------------------------------
 // Canvas
 // ---------------------------------------------------------------------------
 
-const iconPaths = new Map<string, Path2D>();
+const paths = new Map<string, Path2D>();
 
-function paint(ctx: CanvasRenderingContext2D, shapes: FlowShape[]): void {
+function paint(ctx: CanvasRenderingContext2D, shapes: readonly FlowShape[]): void {
+	ctx.lineJoin = 'round';
+	ctx.lineCap = 'round';
 	for (const s of shapes) {
-		switch (s.k) {
-			case 'rect':
-				ctx.beginPath();
-				ctx.roundRect(s.x, s.y, s.w, s.h, s.r);
-				if (s.fill) { ctx.fillStyle = s.fill; ctx.fill(); }
-				if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.sw ?? 1; ctx.stroke(); }
-				break;
-			case 'icon': {
-				let path = iconPaths.get(s.d);
-				if (!path) iconPaths.set(s.d, (path = new Path2D(s.d)));
-				ctx.save();
-				ctx.translate(s.x, s.y);
-				ctx.scale(s.size / 24, s.size / 24);
-				ctx.strokeStyle = s.stroke;
-				ctx.lineWidth = 2;
-				ctx.lineCap = 'round';
-				ctx.lineJoin = 'round';
-				ctx.stroke(path);
-				ctx.restore();
-				break;
+		if (s.k === 'path') {
+			let path = paths.get(s.d);
+			if (!path) {
+				if (paths.size > 500) paths.clear();
+				paths.set(s.d, (path = new Path2D(s.d)));
 			}
-			case 'text':
-				ctx.font = fontOf(s.size, s.weight);
-				ctx.fillStyle = s.fill;
-				ctx.textAlign = s.align;
-				ctx.textBaseline = 'middle';
-				ctx.fillText(s.text, s.x, s.y);
-				break;
-			case 'curve':
-				ctx.strokeStyle = s.stroke;
-				ctx.lineWidth = s.sw;
-				ctx.lineCap = 'round';
-				ctx.beginPath();
-				ctx.moveTo(s.c.x1, s.c.y1);
-				ctx.quadraticCurveTo(s.c.cx, s.c.cy, s.c.x2, s.c.y2);
-				ctx.stroke();
-				break;
-			case 'poly':
-				ctx.fillStyle = s.fill;
-				ctx.beginPath();
-				s.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-				ctx.closePath();
-				ctx.fill();
-				break;
+			ctx.save();
+			ctx.translate(s.x, s.y);
+			if (s.fill) { ctx.fillStyle = s.fill; ctx.fill(path); }
+			if (s.stroke) { ctx.strokeStyle = s.stroke; ctx.lineWidth = s.sw ?? LINE; ctx.stroke(path); }
+			ctx.restore();
+		} else if (s.k === 'text') {
+			ctx.font = fontOf(s.size, s.weight);
+			ctx.textAlign = s.align;
+			ctx.textBaseline = 'middle';
+			if (s.halo) { ctx.strokeStyle = s.halo; ctx.lineWidth = s.size * 0.4; ctx.strokeText(s.text, s.x, s.y); }
+			ctx.fillStyle = s.fill;
+			ctx.fillText(s.text, s.x, s.y);
+		} else {
+			ctx.strokeStyle = s.stroke;
+			ctx.lineWidth = s.sw;
+			ctx.beginPath();
+			ctx.moveTo(s.c.x1, s.c.y1);
+			ctx.quadraticCurveTo(s.c.cx, s.c.cy, s.c.x2, s.c.y2);
+			ctx.stroke();
 		}
 	}
 }
 
+const measureOn = (ctx: CanvasRenderingContext2D): Measure => (text, size, weight) => {
+	ctx.font = fontOf(size, weight);
+	return ctx.measureText(text).width;
+};
+
 /** Draws one part or one laid out link where it stands on the board. */
-export function drawFlowElement(ctx: CanvasRenderingContext2D, el: BoardElement, figures: ReadonlyMap<string, string>): void {
-	const measure: Measure = (text, size, weight) => {
-		ctx.font = fontOf(size, weight);
-		return ctx.measureText(text).width;
-	};
-	if (isFlowNode(el)) paint(ctx, nodeShapes(el, figures.get(el.id) ?? '', measure));
-	else if (isFlowLink(el)) paint(ctx, linkShapes(el));
+export function drawFlowElement(ctx: CanvasRenderingContext2D, el: BoardElement, look: FlowLook): void {
+	if (isFlowNode(el)) paint(ctx, nodeShapes(el, look.parts.get(el.id), look.paper, measureOn(ctx)));
+	else if (isFlowLink(el)) paint(ctx, linkShapes(el, look.paper));
+}
+
+/** The words alone, for the top: the frame around a selected part runs through them. */
+export function drawFlowWords(ctx: CanvasRenderingContext2D, el: FlowNodeElement, look: FlowLook): void {
+	const sight = look.parts.get(el.id);
+	if (sight) paint(ctx, wordsOf(el, sight, look.paper, measureOn(ctx)).shapes);
 }
 
 /** A selected link has no box to drag, so the line itself is marked. */
@@ -243,64 +285,92 @@ export function drawFlowLinkSelected(ctx: CanvasRenderingContext2D, link: BoardE
 	ctx.restore();
 }
 
+/**
+ * Which thing each link carries, as a number. What goes into a store and what comes out of it is the
+ * same, whatever it is called on the way: "3 cards" in, "1 card" out. A source and a step make something new.
+ */
+export function flowThings(links: readonly FlowLinkElement[], nodes: readonly FlowNodeElement[]): Map<string, number> {
+	const stores = new Set(nodes.filter((el) => el.role !== 'source' && el.role !== 'step').map((el) => el.id));
+	const same = new Map<string, string>();
+	const first = (key: string): string => {
+		let at = key;
+		while (same.has(at)) at = same.get(at)!;
+		return at;
+	};
+	const join = (a: string, b: string) => { if (first(a) !== first(b)) same.set(first(b), first(a)); };
+	const keyOf = (el: FlowLinkElement) => `link ${el.id}`;
+	for (const el of links) {
+		const name = typeof el.resource === 'string' ? el.resource.trim().toLowerCase() : '';
+		if (name) join(`name ${name}`, keyOf(el));
+		if (stores.has(el.fromId)) join(`part ${el.fromId}`, keyOf(el));
+		if (stores.has(el.toId)) join(`part ${el.toId}`, keyOf(el));
+	}
+	const numbers = new Map<string, number>();
+	return new Map(links.map((el) => {
+		const key = first(keyOf(el));
+		return [el.id, numbers.get(key) ?? numbers.set(key, numbers.size).get(key)!];
+	}));
+}
+
 /** Never more than this many dots on one link: the numbers say how much it was. */
 const MAX_DOTS = 5;
 
 /** `along` runs from 0 to 1 while a round is on its way. */
-export function drawFlowDots(ctx: CanvasRenderingContext2D, links: readonly BoardElement[], moved: ReadonlyMap<string, number>, colors: ReadonlyMap<string, string>, along: number): void {
+export function drawFlowDots(ctx: CanvasRenderingContext2D, links: readonly BoardElement[], moved: ReadonlyMap<string, number>, things: ReadonlyMap<string, number>, along: number, paper: string): void {
+	const ink = inksOn(paper);
 	for (const el of links) {
 		if (!isFlowLink(el)) continue;
 		const c = flowCurveOf(el);
 		const n = Math.min(MAX_DOTS, moved.get(el.id) ?? 0);
 		if (!c || !n) continue;
+		const thing = things.get(el.id) ?? 0;
+		const token: Token = TOKENS[thing] ?? 'plain';
 		for (let i = 0; i < n; i++) {
 			// One after the other, and all of them there at the end.
 			const lag = n > 1 ? (i / (n - 1)) * 0.4 : 0;
 			const t = Math.min(1, Math.max(0, (along - lag) / (1 - (n > 1 ? 0.4 : 0))));
 			if (t <= 0 || t >= 1) continue;
-			const p = flowCurvePoint(c, t * t * (3 - 2 * t));
-			ctx.beginPath();
-			ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-			ctx.fillStyle = colors.get(el.fromId) ?? LINK_COLOR;
-			ctx.fill();
-			ctx.strokeStyle = '#ffffff';
-			ctx.lineWidth = 2;
-			ctx.stroke();
+			paint(ctx, [{ k: 'path', d: tokenPath(token), ...flowCurvePoint(c, t * t * (3 - 2 * t)), fill: ink.tokens[thing] ?? ink.mute, stroke: paper, sw: 1.5 }]);
 		}
 	}
 }
 
 export interface FlowHint { text: string; tone: 'warn' | 'alert' }
 
-/** Tags on the lower edge of a part. They stay readable when the board is zoomed out. */
-export function drawFlowHints(ctx: CanvasRenderingContext2D, el: FlowNodeElement, hints: readonly FlowHint[], zoom: number): void {
+/** A word of warning under the name of a part. It stays readable when the board is zoomed out. */
+export function drawFlowHints(ctx: CanvasRenderingContext2D, el: FlowNodeElement, hints: readonly FlowHint[], look: FlowLook, zoom: number): void {
+	const sight = look.parts.get(el.id);
+	if (!sight) return;
+	const { foot } = wordsOf(el, sight, look.paper, measureOn(ctx));
 	const size = Math.max(12, 10 / zoom);
-	const h = size * 1.6;
-	let y = el.y + el.height - h / 2;
-	for (const hint of hints) {
-		ctx.font = fontOf(size, 700);
-		const w = ctx.measureText(hint.text).width + size * 1.4;
-		const cx = el.x + el.width / 2;
-		paint(ctx, [
-			{ k: 'rect', x: cx - w / 2, y, w, h, r: h / 2, fill: hint.tone === 'alert' ? '#b91c1c' : '#fde68a', stroke: '#ffffff', sw: size / 8 },
-			{ k: 'text', text: hint.text, x: cx, y: y + h / 2, size, weight: 700, fill: hint.tone === 'alert' ? '#ffffff' : '#78350f', align: 'center' }
-		]);
-		y += h;
-	}
+	paint(ctx, hints.map(({ text, tone }, i): FlowShape => ({ k: 'text', text, x: foot.x, y: foot.y + size * 1.3 * (i + 0.5), size, weight: 600, fill: inksOn(look.paper)[tone], align: foot.align, halo: look.paper })));
 }
 
-/** Where a new link is pulled out of a part. */
-export const flowHandleOf = (el: FlowNodeElement): { x: number; y: number } => ({ x: el.x + el.width, y: el.y + el.height / 2 });
-/** How far around it a press still counts. On a small drawing the part itself stays free to be moved. */
-export const flowHandleReach = (el: FlowNodeElement, zoom: number): number => Math.min(18 / zoom, el.width / 4);
+// ---------------------------------------------------------------------------
+// The handle that pulls out a link
+// ---------------------------------------------------------------------------
+
+/** Beside the sign, or under it where its name stands beside it. A step has it at its tip. */
+export function flowHandleOf({ x, y, h, scale, side, turn }: FlowSpot): { x: number; y: number } {
+	if (turn === 'up') return { x, y: y - h - 18 * scale };
+	if (side === 'right') return { x, y: y + h + 18 * scale };
+	return { x: x + 52 * scale * (turn === 'left' ? -1 : 1), y };
+}
+/** Whether a press there pulls a link out. The sign itself stays free to be moved, however small it is drawn. */
+export function onFlowHandle(spot: FlowSpot, x: number, y: number, zoom: number): boolean {
+	const handle = flowHandleOf(spot);
+	const beside = Math.abs(x - spot.x) > spot.w || Math.abs(y - spot.y) > spot.h;
+	return beside && Math.hypot(x - handle.x, y - handle.y) <= Math.min(18 / zoom, 44 * spot.scale);
+}
 export const canGive = (el: FlowNodeElement): boolean => el.role !== 'exit' && el.role !== 'goal';
 
-export function drawFlowHandle(ctx: CanvasRenderingContext2D, el: FlowNodeElement, zoom: number): void {
-	const { x, y } = flowHandleOf(el);
-	const r = Math.min(9 / zoom, el.height / 5);
+export function drawFlowHandle(ctx: CanvasRenderingContext2D, spot: FlowSpot, zoom: number): void {
+	const { x, y } = flowHandleOf(spot);
+	const r = Math.min(9 / zoom, 15 * spot.scale);
+	const at = (n: number) => num(n * r);
 	paint(ctx, [
-		{ k: 'rect', x: x - r, y: y - r, w: r * 2, h: r * 2, r, fill: SELECT, stroke: '#ffffff', sw: r / 4.5 },
-		{ k: 'icon', d: 'M6 12h12M13 7l5 5-5 5', x: x - r * 0.75, y: y - r * 0.75, size: r * 1.5, stroke: '#ffffff' }
+		{ k: 'path', d: outline('store', r, r), x, y, fill: SELECT, stroke: '#ffffff', sw: r / 4.5 },
+		{ k: 'path', d: `M${at(-0.4)} 0H${at(0.4)}M${at(0.08)} ${at(-0.32)}L${at(0.4)} 0L${at(0.08)} ${at(0.32)}`, x, y, stroke: '#ffffff', sw: r / 8 }
 	]);
 }
 
@@ -308,21 +378,23 @@ export function drawFlowHandle(ctx: CanvasRenderingContext2D, el: FlowNodeElemen
 // SVG
 // ---------------------------------------------------------------------------
 
-const num = (n: number) => String(Math.round(n * 100) / 100 || 0);
+function num(n: number): string {
+	return String(Math.round(n * 100) / 100 || 0);
+}
 const xml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The same drawing as SVG, moved by (-vx, -vy). */
-export function flowElementToSvg(el: BoardElement, figures: ReadonlyMap<string, string>, vx: number, vy: number): string {
-	const shapes = isFlowNode(el) ? nodeShapes(el, figures.get(el.id) ?? '', guess) : isFlowLink(el) ? linkShapes(el) : [];
+export function flowElementToSvg(el: BoardElement, look: FlowLook, vx: number, vy: number): string {
+	const paper = xml(look.paper);
+	const shapes = isFlowNode(el) ? nodeShapes(el, look.parts.get(el.id), look.paper, guess) : isFlowLink(el) ? linkShapes(el, look.paper) : [];
 	const X = (n: number) => num(n - vx);
 	const Y = (n: number) => num(n - vy);
+	const colour = (value: string) => (value === look.paper ? paper : value);
 	return shapes.map((s) => {
 		switch (s.k) {
-			case 'rect': return `<rect x="${X(s.x)}" y="${Y(s.y)}" width="${num(s.w)}" height="${num(s.h)}" rx="${num(s.r)}" fill="${s.fill ?? 'none'}"${s.stroke ? ` stroke="${s.stroke}" stroke-width="${num(s.sw ?? 1)}"` : ''}/>`;
-			case 'icon': return `<path transform="translate(${X(s.x)} ${Y(s.y)}) scale(${num(s.size / 24)})" d="${s.d}" fill="none" stroke="${s.stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
-			case 'text': return `<text x="${X(s.x)}" y="${Y(s.y)}" font-family="${FLOW_FONT}" font-size="${s.size}" font-weight="${s.weight}" fill="${s.fill}" dominant-baseline="central"${s.align === 'center' ? ' text-anchor="middle"' : ''}>${xml(s.text)}</text>`;
+			case 'path': return `<path transform="translate(${X(s.x)} ${Y(s.y)})" d="${s.d}" fill="${s.fill ? colour(s.fill) : 'none'}"${s.stroke ? ` stroke="${colour(s.stroke)}" stroke-width="${num(s.sw ?? LINE)}" stroke-linejoin="round" stroke-linecap="round"` : ''}/>`;
+			case 'text': return `<text x="${X(s.x)}" y="${Y(s.y)}" font-family="${FLOW_FONT}" font-size="${num(s.size)}" font-weight="${s.weight}" fill="${s.fill}" dominant-baseline="central"${s.align === 'center' ? ' text-anchor="middle"' : ''}${s.halo ? ` stroke="${paper}" stroke-width="${num(s.size * 0.4)}" stroke-linejoin="round" paint-order="stroke"` : ''}>${xml(s.text)}</text>`;
 			case 'curve': return `<path d="M${X(s.c.x1)} ${Y(s.c.y1)}Q${X(s.c.cx)} ${Y(s.c.cy)} ${X(s.c.x2)} ${Y(s.c.y2)}" fill="none" stroke="${s.stroke}" stroke-width="${num(s.sw)}" stroke-linecap="round"/>`;
-			case 'poly': return `<polygon points="${s.points.map(([x, y]) => `${X(x)},${Y(y)}`).join(' ')}" fill="${s.fill}"/>`;
 		}
 	}).join('\n');
 }

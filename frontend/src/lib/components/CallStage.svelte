@@ -15,7 +15,7 @@
 	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
-	import { localScreenShareSessionId } from '$lib/callingStateStores';
+	import { cameraFacing, localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
 	import { computeSpatialPosition, loadSpatialSeats, sortByUserId } from '$lib/callingSpatialRuntime';
@@ -26,6 +26,7 @@
 	import { resolveUserDisplayColor } from '$lib/accessibility';
 	import { inkFor } from '$lib/theme/identity';
 	import { stampColumns, visibleStamps, voiceStateWord } from '$lib/callShell';
+	import { stampInitial } from './userPopoutModel';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { callThing } from '$lib/context-menu/callThing';
 	import { thing } from '$lib/context-menu/thing';
@@ -123,10 +124,6 @@
 	let screenEntries = $derived(
 		mergedScreenEntries.filter((entry) => entry.isLocal || participantIds.has(entry.ownerId))
 	);
-
-	function initial(username: string): string {
-		return (username || '?').trim().charAt(0).toUpperCase();
-	}
 
 	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
 	let hasMedia = $derived(screenEntries.length > 0 || cameraEntries.length > 0 || Boolean(localCamera));
@@ -243,7 +240,7 @@
 		{#if who}
 			<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(who.avatarUrl)} style={$inkFor(who.color)}>
 				{#if who.avatarUrl}<img class="cstage-stamp__img" src={mediaUrl(who.avatarUrl)} alt="" />
-				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{initial(who.username || who.userId)}</span>{/if}
+				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(who.username || who.userId)}</span>{/if}
 			</span>
 		{/if}
 	</span>
@@ -272,7 +269,7 @@
 							{#if p.avatarUrl}
 								<img class="cstage-stamp__img" src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span class="cstage-stamp__initial" aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 							{#if p.isMuted}
 								<span class="cstage-mark cstage-mark--muted" aria-hidden="true"><Icon name="micOff" size={14} /></span>
@@ -304,7 +301,7 @@
 						{#if p.avatarUrl}
 							<img src={mediaUrl(p.avatarUrl)} alt="" />
 						{:else}
-							<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+							<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 						{/if}
 					</span>
 					<span class="cstage-chip__name">{p.username || p.userId}</span>
@@ -338,7 +335,7 @@
 						{@const trouble = troubles?.get('own:camera')}
 						{@const menu = callThing({ title: $_('call_stage.you'), userId: 'local' })}
 						<div use:thing={menu} class="cstage-tile cstage-tile-local">
-							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror />{/if}
+							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror={$cameraFacing !== 'environment'} />{/if}
 							<span class="cstage-tile-label"><span>{$_('call_stage.you')}</span>{@render words(trouble)}</span>
 							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
 						</div>
@@ -410,7 +407,7 @@
 							{#if p.avatarUrl}
 								<img src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 						</span>
 						<span class="cstage-seat-name">{p.username || p.userId}</span>

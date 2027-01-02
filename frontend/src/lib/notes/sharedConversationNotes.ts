@@ -3,6 +3,7 @@ import { askBeforeLeaving } from '$lib/askBeforeLeaving';
 import { tryRefresh } from '$lib/api/authRefresh';
 import { getServerUrl } from '$lib/serverUrl';
 import { e2eeClientRealmKey, encryptMessageForChannel, prepareIncomingE2eeMessage } from '$lib/e2ee';
+import { limitRefusalText } from '$lib/limitRefusal';
 import type { Message } from '$lib/socket-types';
 
 export type SharedNoteWire = {
@@ -122,7 +123,7 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
 		throw new SharedNoteError('Shared notes need an updated Wabi server. Ask the operator to update it, then retry.');
 	}
 	// `error` is a sentence the server wrote for the reader (api/conversation_notes.rs).
-	if (!response.ok) throw new SharedNoteError(typeof value?.error === 'string' && value.error ? value.error : `Shared notes request failed (${response.status}).`, response.status);
+	if (!response.ok) throw new SharedNoteError(limitRefusalText(value) ?? (typeof value?.error === 'string' && value.error ? value.error : `Shared notes request failed (${response.status}).`), response.status);
 	if (getServerUrl().replace(/\/+$/, '') !== realm.server || authSessionGeneration(realm.server) !== realm.generation) {
 		throw new SharedNoteError('The account or server changed while loading shared notes.');
 	}

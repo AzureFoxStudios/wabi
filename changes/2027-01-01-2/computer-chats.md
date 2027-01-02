@@ -1,7 +1,6 @@
 ---
 kind: new
 area: DMs
-headline: Your T3 Code chats in your DMs
 picture: computer-chats.webp
 picture-text: The chats of a computer in the DMs, one of them open beside the list
 ---

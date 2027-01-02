@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { addMessages, locale } from 'svelte-i18n';
+import { clearAuthSession } from './authSession';
 import { displayEnhancementSettingsStore } from './displayEnhancements';
 import { galleryRef, listedGalleryRef, sharedGalleryRef } from './galleryRef';
 import type { GalleryItem } from './galleryStore';
+import { getServerUrl } from './serverUrl';
 import { coverAgain, isCovered, isCoveredForAll, uncover } from './spoilers';
 
 const before = get(displayEnhancementSettingsStore);
@@ -15,6 +17,12 @@ test('a marked picture is covered until this person opens it, and again when it 
 	uncover('a');
 	expect(covered()).toEqual([false, true, false]);
 	coverAgain('a');
+	expect(covered()).toEqual([true, true, false]);
+	// The sign-in ends, however it does: the next person on this device has opened nothing.
+	uncover('a');
+	clearAuthSession('https://another.example');
+	expect(covered()).toEqual([false, true, false]);
+	clearAuthSession(getServerUrl());
 	expect(covered()).toEqual([true, true, false]);
 });
 

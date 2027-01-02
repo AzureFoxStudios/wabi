@@ -78,7 +78,7 @@
 	filter: invert(1);
 }
 
-/* Daylight keeps the stock black mark legible; uploaded logos remain untouched. */
+/* Daylight keeps the stock black mark legible. An uploaded logo is none of these: see inkLogo.ts. */
 html[data-mode='light'] .login-container .login-logo-invert {
 	filter: none;
 }

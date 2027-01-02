@@ -86,7 +86,7 @@
 		<div class="stand" use:zoom.frame role="group" use:thing={openedThing(itemThing(item))}>
 			{#key item.id}
 				{#if hidden}
-					<button type="button" class="lid" aria-label={$_('gallery.show_spoiler')} on:click={() => onUncover(item)}><SpoilerCover on hug>{@render picture(item)}</SpoilerCover></button>
+					<button type="button" class="lid" aria-label={$_('gallery.show_spoiler')} on:click={() => onUncover(item)}><SpoilerCover on own /></button>
 				{:else if isVideoAlbumItem(item)}
 					<video controls autoplay playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /><track kind="captions" /></video>
 				{:else}
