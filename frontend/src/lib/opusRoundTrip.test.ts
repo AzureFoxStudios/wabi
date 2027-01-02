@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { A_HEAD, headerFirst, numberByKind } from './oggPages';
 import { VOICE_SHAPES, type VoiceShape } from './relayAudioCapture';
 
 /** Execute the shipped worker glue AND real libopus WASM with a minimal
@@ -18,7 +19,7 @@ async function codec(kind: 'encoder' | 'decoder') {
 	// Bun's VM var binding does not preserve an injected Module property.
 	runInNewContext('var Module={wasmBinary:wasmBytes};\n' + readFileSync(new URL(`${kind}Worker.min.js`, root), 'utf8'), scope);
 	await scope.Module.mainReady;
-	return { outputs, send: async (data: any) => {
+	return { scope, outputs, send: async (data: any) => {
 		scope.onmessage({ data });
 		for (let n = 0; n < 4; n++) await Promise.resolve();
 	} };
@@ -75,6 +76,57 @@ test('real Opus pages -> real decoder -> actual playback processor preserve a co
 	expect(Math.sqrt(energy / played)).toBeGreaterThan(0.2);
 	expect(Math.sqrt(energy / played)).toBeLessThan(0.35);
 	await encoder.send({ command: 'close' });
+});
+
+test('an encoder that gives sound before the header: sent in order it is whole, and as an older app sent it, it is heard too', async () => {
+	/** A tone. So many of its pieces come before the encoder is asked for the header. */
+	const speak = async (before: number, pieces: number) => {
+		const encoder = await codec('encoder');
+		await encoder.send({ command: 'init', encoderSampleRate: 48000, originalSampleRate: 48000, numberOfChannels: 1, encoderFrameSize: 20, maxFramesPerPage: 2, serial: 7 });
+		for (let frame = 0; frame <= 2 * pieces; frame++) {
+			if (frame === 2 * before) await encoder.send({ command: 'getHeaderPages' });
+			await encoder.send({ command: 'encode', buffers: [Float32Array.from({ length: 960 }, (_, i) => 0.4 * Math.sin(2 * Math.PI * 440 * (frame * 960 + i) / 48000))] });
+		}
+		const { Module, module: { exports: { OggOpusEncoder } } } = encoder.scope, sums = new OggOpusEncoder({}, Module);
+		return { pages: encoder.outputs.filter((m) => m.message === 'page').map((m) => m.page as Uint8Array),
+			/** By the encoder's own count. */
+			whole: (page: Uint8Array) => sums.getChecksum(page.map((byte, at) => at >= 22 && at < 26 ? 0 : byte)) === new DataView(page.buffer).getUint32(22, true) };
+	};
+	const heard = async (pages: Uint8Array[]) => {
+		const decoder = await codec('decoder');
+		await decoder.send({ command: 'init', decoderSampleRate: 48000, outputBufferSampleRate: 48000, bufferLength: 960 });
+		for (const page of pages) await decoder.send({ command: 'decode', pages: page });
+		const pcm = decoder.outputs.filter(Array.isArray).flatMap((channels) => [...channels[0]] as number[]);
+		return { seconds: pcm.length / 48000, loud: Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length) };
+	};
+	const numbers = (pages: Uint8Array[]) => pages.map((page) => new DataView(page.buffer).getUint32(18, true));
+	const inTime = await speak(0, 25);
+	for (const before of [1, 2, 12]) {
+		const { pages, whole } = await speak(before, 25), sent: Uint8Array[] = [];
+		expect(String.fromCharCode(...pages[before].subarray(28, 36))).toBe('OpusHead'); // that is how it comes
+		const send = headerFirst((page) => { sent.push(page); });
+		for (const page of pages) send(page.slice());
+		expect(sent.slice(0, 2)).toEqual(inTime.pages.slice(0, 2));
+		expect(numbers(sent)).toEqual(sent.map((_, place) => place));
+		expect(sent.map(whole)).toEqual(sent.map(() => true));
+		const old = pages.map((page) => page.slice());
+		for (const page of old) numberByKind(page);
+		expect(numbers(old).map((number) => number > 1)).toEqual(old.map((_, place) => place !== before && place !== before + 1));
+		for (const way of [sent, [A_HEAD, ...old]]) {
+			const { seconds, loud } = await heard(way);
+			expect(seconds).toBeGreaterThan(0.95);
+			expect(loud).toBeWithin(0.25, 0.3); // a sine of 0.4
+		}
+	}
+	// In time nothing is touched, and only the last ones of what was there too early go out.
+	const row = (pages: Uint8Array[], early?: number) => {
+		const sent: Uint8Array[] = [], send = headerFirst((page) => { sent.push(page); }, early);
+		for (const page of pages) send(page);
+		return sent;
+	};
+	expect(row(inTime.pages.map((page) => page.slice()))).toEqual(inTime.pages);
+	const { pages } = await speak(12, 25), sent = row(pages, 5);
+	expect([sent.length, sent[2]]).toEqual([pages.length - 7, pages[7]]);
 });
 
 test('a thin voice takes much less room, and the same decoder goes on with it in the middle of a word', async () => {

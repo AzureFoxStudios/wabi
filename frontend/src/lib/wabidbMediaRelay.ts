@@ -10,6 +10,7 @@
  */
 
 import { InOrder } from './inOrder';
+import { A_HEAD, numberByKind } from './oggPages';
 import { pieceMsOf, RelayAudioCapture, type VoiceShape } from './relayAudioCapture';
 import { NativeRelayCapture, NativeRelayPlayback, nativeVoiceEnabled } from './nativeVoice';
 // Decoder worker + its sibling wasm, resolved through the bundler so the
@@ -51,10 +52,9 @@ function getDecoderWorkerUrl(): string {
  * True when `pages` contains an Ogg page with the BOS (beginning-of-stream)
  * header flag set — the page opus-recorder's decoder requires before it
  * allocates its buffers. Mirrors the worker's own check: "OggS" magic
- * followed by the header_type byte, bit 1 = BOS. Gates mid-stream pages we
- * can't decode anyway (a late join / reconnect that missed the sender's
- * header pages) so they drop with a counter instead of throwing
- * "this.decoderBuffer is undefined" inside the worker on every frame.
+ * followed by the header_type byte, bit 1 = BOS. A voice whose head never
+ * came gets one of ours (A_HEAD): without any the worker would throw
+ * "this.decoderBuffer is undefined" on every frame.
  */
 export function oggHasBosPage(pages: Uint8Array): boolean {
 	for (let i = 0; i + 6 <= pages.length; i++) {
@@ -157,8 +157,8 @@ export interface WabidbMediaRelayDiagnostics {
   lostPackets: number;
   /** EMA of inter-arrival deviation (ms) — a stability proxy, not RFC3550. */
   jitterMs: number;
-  /** Pages dropped because the sender's BOS header pages never arrived
-   * (late join / reconnect race) — undecodable by contract, not lost wire. */
+  /** The first two pieces of a voice that held sound and no head: an older app
+   * sent them out of order, or the server kept the wrong ones. */
   droppedHeaderless: number;
   /** Envelopes that failed envelope parsing (shape mismatch / corruption). */
   droppedParseFail: number;
@@ -740,9 +740,12 @@ export class WabidbMediaRelay {
     const user = normalizeStableUserId(userId);
     if (!screen && seq > 1 && !this.unplayedSince.has(user)) this.unplayedSince.set(user, Date.now()); // the first two are the header
     try {
-      const pages = base64ToUint8Array(payload);
+      const pages = base64ToUint8Array(payload), begins = oggHasBosPage(pages);
+      numberByKind(pages);
       let state = this.userDecoders.get(key);
-      if (oggHasBosPage(pages)) {
+      // Without its head a voice can be played as well. But not the first two pieces: of somebody who spoke before, a server
+      // may have kept two with old sound in them.
+      if (begins || (!state && seq > 1)) {
         const playback = this.userPlaybackChains.get(key)?.worklet.port;
         // Every encoder restart creates a new stream. Ignore late messages
         // from the retired worker and discard PCM from the previous stream.
@@ -754,6 +757,7 @@ export class WabidbMediaRelay {
           this.renderedMicSamples.delete(key);
           playback?.postMessage({ type: 'reset' });
           state = this.initializeUserDecoder(key, userId, screen);
+          if (!begins) state.worker.postMessage({ command: 'decode', pages: A_HEAD });
         }
         playback?.postMessage({ type: 'pieces', ms: this.pieceMs.get(key) });
       }
