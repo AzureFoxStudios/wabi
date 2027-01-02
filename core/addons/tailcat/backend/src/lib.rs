@@ -361,6 +361,8 @@ impl TailcatManager {
                 let _ = tokio::time::timeout_at(until, keeper).await;
             }
         }
+        // A listener that was just starting may have asked for it once more.
+        self.stop_forwarder().await;
     }
 
     /// Spawn the forwarder + monitor exactly once.
@@ -710,7 +712,6 @@ impl TailcatManager {
 
     async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Child> {
         self.probe_binary_version().await;
-        let pipe_port = self.pipe_port();
         let addr_file = self.store.dir().join("addr.txt");
         let _ = std::fs::remove_file(&addr_file);
         // Before the lock: the first one asks the relays, which takes a while.
@@ -732,7 +733,7 @@ impl TailcatManager {
             "No allowed device keys. Register or allow a device before connecting."
         );
         self.mend_forwarder().await?;
-        let mut cmd = self.serve_command(&own_key, &allow.keys, pipe_port);
+        let mut cmd = self.serve_command(&own_key, &allow.keys, self.pipe_port());
         cmd.env("TAILCAT_ADDR_FILE", &addr_file);
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
@@ -1057,7 +1058,10 @@ impl TailcatManager {
                 inner.address = Some(address);
                 inner.last_error.take_if(|error| *error == *NO_ADDRESS);
             }
-            None => inner.last_error = Some(NO_ADDRESS.into()),
+            // What is wrong already says more, and does not go away with the address.
+            None => {
+                inner.last_error.get_or_insert_with(|| NO_ADDRESS.into());
+            }
         }
     }
 
@@ -1500,7 +1504,13 @@ mod lifecycle_tests {
         manager.register_key(7, "a".repeat(64), None).await.unwrap();
         let status = comes_true(&manager, 8, |status| status.address.as_deref() == Some("tcLATE")).await;
         assert_eq!(status.last_error, None);
-        assert_eq!(manager.inner.read().await.listener_generation, 1, "nobody inside was cut off for it");
+        let generation = manager.inner.read().await.listener_generation;
+        assert_eq!(generation, 1, "nobody inside was cut off for it");
+        // What is wrong with an account stays, whether the address comes or not.
+        manager.inner.write().await.last_error = Some("an account".into());
+        manager.publish_listener_result(generation, None).await;
+        manager.publish_listener_result(generation, Some("tcLATE".into())).await;
+        assert_eq!(manager.status().await.last_error.as_deref(), Some("an account"));
         manager.shutdown().await;
     }
 
@@ -1517,7 +1527,11 @@ mod lifecycle_tests {
         drop(taken);
         comes_true(&manager, 10, |status| status.running && status.last_error.is_none()).await;
         tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect("the members' way in is there");
-        manager.shutdown().await;
+        // A listener that was just starting when the server stopped leaves nothing open.
+        let late = { let manager = manager.clone(); async move { tokio::time::sleep(GOODBYE / 2).await; manager.mend_forwarder().await } };
+        let (_, late) = tokio::join!(manager.shutdown(), late);
+        late.unwrap();
+        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect_err("shut with the server");
     }
 
     /// A saved key that cannot be read is never replaced and never retried in a
