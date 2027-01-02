@@ -32,6 +32,13 @@ export interface DiscordPlace {
 
 const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, trouble: null };
 
+/**
+ * What shows it. `system` is the desktop's own web engine, the weaker one; two answers say why it is that one: on
+ * Wayland Chromium needs Wabi to start once more, and some systems forbid Chromium to lock its pages in.
+ */
+export type DiscordEngine = 'chromium' | 'chromium-through-x11' | 'chromium-after-restart' | 'forbidden' | 'system';
+export const discordEngine = writable<DiscordEngine>('system');
+
 /** This app can show it. A browser and a phone can't, and have no button for it. */
 export const discordThere = writable(false);
 /** It is in front. */
@@ -57,7 +64,11 @@ export function startDiscord(): () => void {
 		}
 		if (over) return;
 		discordNews.set(await invoke<DiscordNews>('discord_news'));
+		discordEngine.set(await invoke<DiscordEngine>('discord_engine'));
+		const waited = await invoke<boolean>('discord_was_waited_for');
+		if (over) return;
 		discordThere.set(true);
+		if (waited) openDiscord();
 	})().catch((error) => console.warn('[discord] the app did not answer', error));
 	return () => {
 		over = true;
@@ -94,6 +105,14 @@ export const placeDiscord = (place: DiscordPlace) => invoke<void>('discord_place
 
 /** Once more after trouble. A page that stopped starts over, signed in as before. */
 export const tryDiscordAgain = () => invoke<void>('discord_again');
+
+/** On Wayland: Wabi starts once more, with its window through X11, where Chromium can stand in it, or without again. */
+export const startAgainForDiscord = (throughX11: boolean) => invoke<void>('discord_start_again', { throughX11 });
+
+const TOLD = 'wabi.discord.engine';
+/** Whether the person has read why it is the weaker engine here. Asked once for each reason. */
+export const toldAboutEngine = (engine: DiscordEngine) => (engine !== 'forbidden' && engine !== 'chromium-after-restart') || localStorage.getItem(TOLD) === engine;
+export const rememberEngine = (engine: DiscordEngine) => localStorage.setItem(TOLD, engine);
 
 /** A press into Discord's surface is a press beside whatever Wabi has open. The page itself never sees it. */
 function pressedOutside(): void {

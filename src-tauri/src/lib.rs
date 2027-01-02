@@ -1,9 +1,11 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
     // Before GTK or any thread exists: these may set an environment variable.
     // The second one asks what the first one chose.
     #[cfg(target_os = "linux")]
-    linux_window::choose_backend();
+    linux_window::choose_backend(&context.config().identifier);
     #[cfg(target_os = "linux")]
     linux_media::apply_rendering_workarounds();
     #[cfg(target_os = "linux")]
@@ -48,8 +50,6 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
 
-    #[allow(unused_mut)]
-    let mut context = tauri::generate_context!();
     #[cfg(target_os = "linux")]
     linux_window::start_with_gtk_frame(context.config_mut());
 
@@ -111,6 +111,9 @@ pub fn run() {
             commands::open_model_viewer,
             pop_out::open_panel_window,
             discord_page::discord_there,
+            discord_page::discord_engine,
+            discord_page::discord_was_waited_for,
+            discord_page::discord_start_again,
             discord_page::discord_open,
             discord_page::discord_place,
             discord_page::discord_hide,

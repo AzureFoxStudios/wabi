@@ -23,12 +23,22 @@ mod webkit;
 /// Chromium where it can stand in Wabi's window, otherwise the system's own engine.
 #[cfg(target_os = "linux")]
 mod surface {
-    use super::{chromium, webkit, News, Place};
+    use super::{chromium, discord_engine, webkit, News, Place};
     pub const THERE: bool = true;
     /// Asked once: it stays the same as long as Wabi runs. Main thread only.
     fn in_chromium() -> bool {
         thread_local!(static CHOICE: bool = chromium::possible());
         CHOICE.with(|choice| *choice)
+    }
+    pub fn engine() -> &'static str {
+        use crate::linux_window as window;
+        match (in_chromium(), discord_engine::forbidden()) {
+            (true, _) if window::is_through_x11() => "chromium-through-x11",
+            (true, _) => "chromium",
+            (_, true) => "forbidden",
+            _ if discord_engine::possible() && window::could_go_through_x11() => "chromium-after-restart",
+            _ => "system",
+        }
     }
     pub fn open(app: &tauri::AppHandle, place: Place) -> Result<(), String> { if in_chromium() { chromium::open(app, place) } else { webkit::open(app, place) } }
     pub fn place(place: Place) { if in_chromium() { chromium::place(place) } else { webkit::place(place) } }
@@ -42,6 +52,7 @@ mod surface {
     use super::Place;
     const NOT_HERE: &str = "Discord's page is not in this app yet";
     pub const THERE: bool = false;
+    pub fn engine() -> &'static str { "system" }
     pub fn open(_: &tauri::AppHandle, _: Place) -> Result<(), String> { Err(NOT_HERE.into()) }
     pub fn place(_: Place) {}
     pub fn hide() {}
@@ -170,6 +181,43 @@ fn free_name(folder: &std::path::Path, wanted: &str) -> std::path::PathBuf {
 #[tauri::command]
 pub fn discord_there() -> bool {
     surface::THERE
+}
+
+/// What shows it: `chromium`, `chromium-through-x11` (the person chose that for
+/// Wayland), or the `system`'s own engine. That one is the weaker of the two, and
+/// two answers say why it is that one: `chromium-after-restart` and `forbidden`.
+#[tauri::command]
+pub fn discord_engine() -> &'static str {
+    surface::engine()
+}
+
+/// Wabi has just started again to show Discord better, and the person waits for it. Says so once.
+#[tauri::command]
+pub fn discord_was_waited_for() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_window::just_changed()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Wayland only: from now on Wabi's window goes through X11, or no longer does.
+#[tauri::command]
+pub async fn discord_start_again(app: tauri::AppHandle, through_x11: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_window::go_through_x11(&app, through_x11)?;
+        crate::updater::end_services(&app).await;
+        app.restart();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, through_x11);
+        Err("Only on Linux".into())
+    }
 }
 
 /// Commands that are not `async` run on the main thread, where windows live.

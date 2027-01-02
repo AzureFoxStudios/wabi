@@ -21,7 +21,7 @@ await call('/server-center/owner-setup/done', {}, owner);
 const boats = (await call('/channels', { name: 'boats', channel_type: 'text' }, owner)).id;
 for (let line = 1; line <= 60; line++) await call('/messages', { channel_id: boats, content: `Line ${line} about the raft` }, owner);
 
-function theApp() {
+function theApp(engine) {
 	const surface = (window.surface = { told: [], shown: false, running: false, ready: false });
 	const heard = new Map();
 	const calls = new Map();
@@ -31,6 +31,9 @@ function theApp() {
 	surface.up = () => { surface.ready = true; surface.say('discord-news', news()); };
 	const commands = {
 		discord_there: () => true,
+		discord_engine: () => engine,
+		discord_was_waited_for: () => localStorage.getItem('check-waited') === '1',
+		discord_start_again: ({ throughX11 }) => { surface.again = throughX11; throw new Error('this check can’t start again'); },
 		discord_news: news,
 		discord_open: ({ place }) => { Object.assign(surface, { shown: true, running: true, place }); surface.told.push(place); return news(); },
 		discord_place: ({ place }) => { surface.place = place; surface.told.push(place); },
@@ -55,11 +58,11 @@ function theApp() {
 
 const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 const errors = [];
-async function signedIn(app) {
+async function signedIn(app, engine = 'chromium') {
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'en-US' })).newPage();
 	page.setDefaultTimeout(20_000);
 	page.on('pageerror', (error) => errors.push(error.message));
-	if (app) await page.addInitScript(theApp);
+	if (app) await page.addInitScript(theApp, engine);
 	await page.addInitScript(({ origin, person }) => {
 		if (location.origin !== origin || sessionStorage.getItem('fixture-seeded')) return;
 		sessionStorage.setItem('fixture-seeded', '1');
@@ -260,6 +263,54 @@ try {
 		await page.locator('.discord-stage').waitFor({ state: 'detached' });
 		const { shown, running } = await surface();
 		assert.deepEqual([shown, running], [false, false]);
+	});
+
+	await step('on Wayland it asks once whether Wabi may start again, and opens nothing before', async () => {
+		await page.context().close();
+		page = await signedIn(true, 'chromium-after-restart');
+		await tile().click();
+		await page.getByText('has to restart').waitFor();
+		await page.waitForTimeout(900);
+		assert.equal((await surface()).running, false);
+		await picture('asks');
+		await page.getByRole('button', { name: 'Restart Wabi' }).click();
+		await page.getByText('couldn’t restart').or(page.getByText("couldn't restart")).first().waitFor();
+		assert.equal(await page.evaluate(() => window.surface.again), true);
+		await page.getByRole('button', { name: 'Open it without' }).click();
+		await settled();
+		assert.equal((await surface()).shown, true);
+		await tile().click();
+		await tile().click();
+		await settled();
+		assert.equal((await surface()).shown, true, 'the answer is kept');
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Run Discord in Chromium' }).waitFor();
+		await picture('asks-menu');
+	});
+
+	await step('a system that locks Chromium out gets one honest line', async () => {
+		await page.context().close();
+		page = await signedIn(true, 'forbidden');
+		await tile().click();
+		await page.getByText('simpler engine').waitFor();
+		await picture('forbidden');
+		await page.locator('.discord-stage').getByRole('button', { name: 'Open Discord' }).click();
+		await settled();
+		assert.equal((await surface()).shown, true);
+	});
+
+	await step('after the restart Discord opens by itself, and the way back is in the menu', async () => {
+		await page.context().close();
+		page = await signedIn(true, 'chromium-through-x11');
+		await page.evaluate(() => localStorage.setItem('check-waited', '1'));
+		await page.reload();
+		await page.locator('.discord-stage').waitFor();
+		await settled();
+		assert.equal((await surface()).shown, true);
+		await tile().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Back to Wayland' }).click();
+		await page.waitForTimeout(300);
+		assert.equal(await page.evaluate(() => window.surface.again), false);
 	});
 	assert.deepEqual(errors, []);
 } finally {

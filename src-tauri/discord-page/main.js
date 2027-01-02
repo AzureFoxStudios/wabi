@@ -134,7 +134,18 @@ app.whenReady().then(() => {
 	page.on('will-navigate', stay);
 	page.on('will-redirect', (event) => event.isMainFrame && stay(event));
 
-	page.on('did-navigate', () => say({ up: true }));
+	// A notification that is pressed makes Discord go to its room, and that is all Chromium lets anybody notice. So the
+	// app hears that Discord went to another room, never to which. The first one after loading is Discord's own doing.
+	let settled = false;
+	page.on('did-navigate-in-page', (_, url, main) => {
+		if (!main || !new URL(url).pathname.startsWith('/channels/')) return;
+		if (settled) say({ moved: true });
+		settled = true;
+	});
+	page.on('did-navigate', () => {
+		settled = false;
+		say({ up: true });
+	});
 	page.on('did-fail-load', (_, code, why, url, main) => { if (main && code !== -3) say({ trouble: 'line' }); });
 	page.on('render-process-gone', () => say({ trouble: 'stopped' }));
 	page.on('page-title-updated', (_, title) => say({ title }));

@@ -46,7 +46,8 @@
 		type SavedServerView
 	} from '$lib/savedServers';
 	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
-	import { discordNews, discordOpen, discordThere, endDiscord, leaveDiscord, openDiscord } from '$lib/discord/discordPage';
+	import { toast } from '$lib/toast';
+	import { discordEngine, discordNews, discordOpen, discordThere, endDiscord, leaveDiscord, openDiscord, startAgainForDiscord } from '$lib/discord/discordPage';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -351,7 +352,9 @@
 	anchor={discordMenu}
 	items={[
 		{ id: $discordOpen ? 'back' : 'open', label: $_($discordOpen ? 'discord_page.back' : 'discord_page.open') },
-		{ id: 'end', label: $_('discord_page.close'), disabled: !$discordNews.running }
+		{ id: 'end', label: $_('discord_page.close'), disabled: !$discordNews.running },
+		...($discordEngine === 'chromium-after-restart' ? [{ id: 'through-x11', label: $_('discord_page.menu_better') }] : []),
+		...($discordEngine === 'chromium-through-x11' ? [{ id: 'wayland', label: $_('discord_page.menu_wayland') }] : [])
 	]}
 	gap={0}
 	align={$railSide === 'right' ? 'end' : 'start'}
@@ -361,6 +364,7 @@
 		discordMenu = null;
 		if (id === 'end') endDiscord();
 		else if (id === 'back') leaveDiscord();
+		else if (id === 'through-x11' || id === 'wayland') void startAgainForDiscord(id === 'through-x11').catch(() => toast($_('discord_page.no_restart'), { tone: 'error' }));
 		else openDiscord();
 	}}
 />

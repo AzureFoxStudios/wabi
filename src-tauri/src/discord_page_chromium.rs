@@ -3,7 +3,7 @@
 //! Wabi's as a child, in a frame that is cut out where Wabi covers it. When it
 //! ends, all of its memory is back. Wayland has no way to put one program's
 //! window into another's; there `discord_page_linux.rs` does the work.
-use super::{discord_engine as engine, unread, way_of, News, Place, Way, NEWS, PRESSED, START};
+use super::{discord_engine as engine, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
 use gtk::{cairo, gdk, glib, prelude::*};
 use serde::Deserialize;
 use std::{
@@ -11,7 +11,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use x11_dl::xlib;
@@ -26,6 +26,8 @@ struct Said {
     trouble: Option<String>,
     link: Option<String>,
     pressed: bool,
+    /// Discord went to another of its rooms.
+    moved: bool,
     /// A video takes the whole window.
     full: Option<bool>,
 }
@@ -48,6 +50,8 @@ struct Surface {
     front: bool,
     /// The keyboard was in Discord when it was last in front.
     typing: bool,
+    /// When somebody last did something with it here.
+    touched: Instant,
     full: bool,
     news: News,
 }
@@ -126,7 +130,7 @@ pub fn open(app: &AppHandle, place: Place) -> Result<(), String> {
         SURFACE.with(|slot| *slot.borrow_mut() = Some(surface));
         begin();
     }
-    with(|surface| (surface.front, surface.typing) = (true, true));
+    with(|surface| (surface.front, surface.typing, surface.touched) = (true, true, Instant::now()));
     self::place(place);
     show();
     Ok(())
@@ -156,7 +160,7 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
     TURN.set(turn);
     Ok(Surface {
         app: app.clone(), turn, window, wabi, frame, orders: None, page: None, place, seen: (0, 0), zoom: 1.0,
-        front: true, typing: true, full: false, news: News { running: true, ..News::default() },
+        front: true, typing: true, touched: Instant::now(), full: false, news: News { running: true, ..News::default() },
     })
 }
 
@@ -373,6 +377,7 @@ fn hear(said: Said) {
         show();
     }
     if said.up {
+        with(|surface| surface.touched = Instant::now());
         tell(|news| (news.ready, news.trouble) = (true, None));
         show();
     }
@@ -396,12 +401,16 @@ fn hear(said: Said) {
     }
     if said.pressed {
         if let Some(app) = with(|surface| {
-            surface.typing = true;
+            (surface.typing, surface.touched) = (true, Instant::now());
             surface.app.clone()
         }) {
             say(&app, PRESSED, ());
         }
+        crate::linux_window::somebody_sees_it();
         take_keys();
+    }
+    if said.moved {
+        come_forward();
     }
     if let Some(full) = said.full {
         if let Some(window) = with(|surface| {
@@ -412,6 +421,23 @@ fn hear(said: Said) {
         }
         stand();
     }
+}
+
+/// Discord goes to another room while nobody is at it: one of its notifications
+/// was pressed. Somebody who has just left may still have pressed a room.
+fn come_forward() {
+    let Some((app, page, window, front)) = with(|surface| {
+        let left = surface.news.ready && surface.touched.elapsed() > Duration::from_secs(5);
+        left.then(|| (surface.app.clone(), surface.page, surface.window.clone(), surface.front))
+    })
+    .flatten() else { return };
+    let mut here = window.is_active();
+    x11(|xlib, display| here |= page.is_some_and(|page| has_keys(xlib, display, page)));
+    if front && here {
+        return;
+    }
+    crate::desktop::show_main(&app);
+    say(&app, WANTED, ());
 }
 
 fn has_keys(xlib: &xlib::Xlib, display: *mut xlib::Display, page: xlib::Window) -> bool {
@@ -563,7 +589,7 @@ fn show() {
 pub fn hide() {
     give_keys_back();
     let Some(wabi) = with(|surface| {
-        surface.front = false;
+        (surface.front, surface.touched) = (false, Instant::now());
         surface.wabi.clone()
     }) else { return };
     show();

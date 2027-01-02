@@ -21,11 +21,19 @@ const PACKAGE: Option<(&str, &str)> = None;
 /// Chromium locks every page in with a room of its own (a user namespace). Some
 /// systems forbid that to programs they don't know. It never runs without.
 pub fn possible() -> bool {
+    PACKAGE.is_some() && !locked_out()
+}
+
+/// There would be one for this computer, but the system doesn't let it lock its pages in.
+pub fn forbidden() -> bool {
+    PACKAGE.is_some() && locked_out()
+}
+
+fn locked_out() -> bool {
     let says = |path: &str, value: &str| std::fs::read_to_string(path).is_ok_and(|text| text.trim() == value);
-    PACKAGE.is_some()
-        && !says("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1")
-        && !says("/proc/sys/kernel/unprivileged_userns_clone", "0")
-        && !says("/proc/sys/user/max_user_namespaces", "0")
+    says("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1")
+        || says("/proc/sys/kernel/unprivileged_userns_clone", "0")
+        || says("/proc/sys/user/max_user_namespaces", "0")
 }
 
 /// The program, once all of it is there.

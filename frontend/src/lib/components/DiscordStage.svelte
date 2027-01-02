@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { coverPage } from '$lib/effects/presence';
-	import { discordNews, hideDiscord, placeDiscord, showDiscord, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
+	import { discordEngine, discordNews, hideDiscord, placeDiscord, rememberEngine, showDiscord, startAgainForDiscord, toldAboutEngine, tryDiscordAgain, type DiscordPlace } from '$lib/discord/discordPage';
 	import { whatCovers, type Box } from '$lib/discord/whatCovers';
 
 	/** The parts of Wabi it stands over. */
@@ -16,6 +16,27 @@
 	let missing = $state(false);
 	const trouble = $derived(missing ? 'stopped' : $discordNews.trouble);
 	const up = $derived($discordNews.ready && !trouble);
+	/** Before the first time, when it would be the weaker engine: why, and what can be done. */
+	let asks = $state(!toldAboutEngine($discordEngine));
+	let starting = $state(false);
+	let noStart = $state(false);
+
+	function openAnyway(): void {
+		rememberEngine($discordEngine);
+		asks = false;
+		look();
+	}
+	async function startAgain(): Promise<void> {
+		starting = true;
+		noStart = false;
+		try {
+			await startAgainForDiscord(true);
+		} catch (error) {
+			console.warn('[discord] Wabi did not start again', error);
+			noStart = true;
+			starting = false;
+		}
+	}
 
 	function room(): Box | null {
 		const main = stack?.getBoundingClientRect();
@@ -43,6 +64,7 @@
 		stage.style.top = `${top - (home?.top ?? 0)}px`;
 		stage.style.width = `${width}px`;
 		stage.style.height = `${height}px`;
+		if (asks) return false;
 		// Until something of Discord is there, all of the place is ours.
 		const { cuts, dim } = up ? whatCovers(stage, box) : { cuts: [box], dim: 0 };
 		const place: DiscordPlace = { left, top, width, height, pageWidth: window.innerWidth, cuts, dim };
@@ -150,7 +172,16 @@
 </script>
 
 <section class="discord-stage" aria-label="Discord" bind:this={stage}>
-	{#if trouble}
+	{#if asks}
+		<p class="why">{$_($discordEngine === 'forbidden' ? 'discord_page.forbidden' : 'discord_page.better')}</p>
+		{#if noStart}<p role="alert">{$_('discord_page.no_restart')}</p>{/if}
+		<div class="ways">
+			{#if $discordEngine !== 'forbidden'}
+				<button type="button" class="w-btn w-btn--primary" disabled={starting} onclick={startAgain}>{$_('discord_page.restart')}</button>
+			{/if}
+			<button type="button" class="w-btn" disabled={starting} onclick={openAnyway}>{$_($discordEngine === 'forbidden' ? 'discord_page.open' : 'discord_page.simple')}</button>
+		</div>
+	{:else if trouble}
 		<p>{$_(trouble === 'line' ? 'discord_page.no_answer' : 'discord_page.stopped')}</p>
 		<button type="button" class="w-btn" onclick={again}>{$_('discord_page.again')}</button>
 	{:else if !up}
@@ -186,5 +217,17 @@
 	}
 	p {
 		margin: 0;
+	}
+	.why {
+		max-width: 46ch;
+		padding: 0 20px;
+		text-align: center;
+		text-wrap: pretty;
+	}
+	.ways {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px;
 	}
 </style>
