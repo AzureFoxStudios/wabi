@@ -109,6 +109,8 @@ From browser to browser each offer and answer is signed for the one person it go
 
 Whoever records says so in every piece and in every signed description, besides the sign that the server passes on. Over the server it is there with the next piece, and whoever wants to hide it has to hold all of them back. From browser to browser it goes with a description, which is sent for it at once and passes the server: nobody can make one up, but a server that cheats can hold it back or send an older one again.
 
+The others see the sign while the server or the lock says so, and each of the two takes back only its own word (`callRecordingPresence.ts`).
+
 ## Where it sits
 
 What locks a call is not part of the app's first load. `callLocks.ts` brings it (`callLock/parts.ts`) with the first ring or the first call from here, and is the only file that may: everybody else takes types and nothing more, and `scripts/check-first-visit.mjs` fails otherwise. It is there before anything of a call goes out. When it gets lost on the way, the call does not begin, and the next try asks for the file again.
