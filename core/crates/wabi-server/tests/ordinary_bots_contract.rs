@@ -987,12 +987,12 @@ async fn a_poll_from_an_address_is_like_any_other() {
     let w = world().await;
     let (dice, room, mut cursor) = dice(&w).await;
     let (path, _) = address(&w, "news", &room).await;
-    for body in [
-        json!({"text": "/poll Where do we eat?"}),
-        json!({"content": poll_block("Who throws, @dice?", "2099-01-04T20:00Z")}),
-        json!({"text": poll_block("Who threw?", "2026-01-04T20:00Z")}),
+    for (body, taken) in [
+        (json!({"text": "/poll Where do we eat?"}), 200),
+        (json!({"content": poll_block("Who throws, @dice?", "2099-01-04T20:00Z")}), 204),
+        (json!({"text": poll_block("Who threw?", "2026-01-04T20:00Z")}), 200),
     ] {
-        assert_eq!(post_to(&w, &path, body).await.0, 200);
+        assert_eq!(post_to(&w, &path, body).await.0, taken);
     }
     hears_nothing(&w, &dice, &mut cursor, "an address calls no bot, with a poll neither").await;
     let said = w.state.wdb.list_messages_typed(&room, 10).await.unwrap();
