@@ -103,7 +103,7 @@ export async function oneChannel(server: string, name: string): Promise<void> {
 
 function pictureFile(address: string): File {
 	const [head, body] = address.split(','), type = /^data:([^;]+)/.exec(head)?.[1] ?? 'image/png';
-	return new File([Uint8Array.from(atob(body), (letter) => letter.charCodeAt(0))], `server.${type.split('/')[1]}`, { type });
+	return new File([Uint8Array.from(atob(body), (letter) => letter.charCodeAt(0))], `place-picture.${type.split('/')[1]}`, { type });
 }
 type Look = Record<string, unknown>;
 async function hangPicture(server: string, token: string, picture: string): Promise<void> {

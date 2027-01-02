@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import QRCode from 'qrcode';
+	import { copyToClipboard } from '$lib/clipboard';
 	import { _ } from '$lib/i18n';
 
 	let { link, message = '', first = false, alt, scan, ongiven }: { link: string; message?: string; first?: boolean; alt?: string; scan?: string; ongiven?: () => void } = $props();
@@ -28,7 +29,7 @@
 	});
 	async function copy(which: 'message' | 'link') {
 		copied = byHand = '';
-		try { await navigator.clipboard.writeText(which === 'message' ? message : link); copied = which; ongiven?.(); }
+		try { await copyToClipboard(which === 'message' ? message : link); copied = which; ongiven?.(); }
 		catch { (which === 'message' ? letter : field)?.select(); byHand = which; }
 	}
 </script>
