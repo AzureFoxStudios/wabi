@@ -14,6 +14,8 @@ const WAITS_MS = [3_000, 6_000, 12_000];
 export const SLOW_MS = 10_000;
 /** Asked to play and still standing: the browser wants a click first. */
 export const STANDS_STILL_MS = 1_500;
+/** What the first start takes, as long as nobody knows better. */
+const STARTS_IN_SEC = 0.7;
 /** Faster or slower for this long and still apart: then it jumps after all. */
 const TRIED_RATE_MS = 12_000;
 
@@ -92,7 +94,7 @@ export function createSteer() {
 			movedAt = now;
 			// It was made at the second of the room: what is missing at first is what loading takes here.
 			const late = room.at - player.at;
-			if (!playedOnce && room.playing && late > 0 && late < 10) took = late;
+			if (!playedOnce && target === null && room.playing && late > 0 && late < 10) took = late;
 			playedOnce = true;
 			askedAt = null;
 			stoppedHere = false;
@@ -124,6 +126,12 @@ export function createSteer() {
 			if (!inSight && player.state === YT.paused && !stoppedHere) {
 				movedAt = now;
 				return {};
+			}
+			// The first start in the middle of it: right away where the others will be by then.
+			if (!playedOnce && askedAt === null && gap > 1 && player.state !== YT.ended && !live()) {
+				askedAt = now;
+				took = STARTS_IN_SEC;
+				return { ...jump(now, player, room), play: true };
 			}
 			askedAt ??= now;
 			return player.state === YT.ended ? { seek: room.at, play: true } : { play: true };

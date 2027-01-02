@@ -2,8 +2,8 @@
  * Watch together at the first load: whether this server knows it, which channels are watching
  * something, and where this device watches. The room, the player and the view load later.
  */
-import { derived, get, writable } from 'svelte/store';
-import { channels, currentChannel } from '$lib/channelStore';
+import { get, writable } from 'svelte/store';
+// Nothing of the app in here: the connection loads this file, and the app's stores load the connection.
 
 export type WatchNotice = {
 	channelId: string;
@@ -27,11 +27,6 @@ export const watchPlace = writable<WatchPlace | null>(null);
 
 /** Text and voice channels. A private chat never: the server would learn what people watch there. */
 export const watchKind = (channelType: string | null | undefined): boolean => channelType === 'text' || channelType === 'voice';
-
-/** Whether Watch has a place in the channel that is open. */
-export const watchOffered = derived([watchTogetherKnown, channels, currentChannel], ([$known, $channels, $channel]) =>
-	$known === true && watchKind($channels.find((one) => one.id === $channel)?.type)
-);
 
 export function noteWatchInit(payload: { watchTogether?: unknown; watchNotices?: unknown }): void {
 	const known = payload.watchTogether === true;

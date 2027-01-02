@@ -46,6 +46,7 @@ type YouTubeWindow = { YT?: Partial<YouTubeApi>; YTConfig?: unknown; onYouTubeIf
 const PATIENCE_MS = 15_000;
 const TICK_MS = 500;
 let fetching: Promise<YouTubeApi> | null = null;
+let tries = 0;
 
 /** YouTube's own script, once. When it doesn't come, nothing of it stays, so "Try again" really does. */
 function youTube(): Promise<YouTubeApi> {
@@ -68,7 +69,8 @@ function youTube(): Promise<YouTubeApi> {
 			resolve(page.YT as YouTubeApi);
 		};
 		script.onerror = giveUp;
-		script.src = 'https://www.youtube.com/iframe_api';
+		// Another address each time: asked for the same one, the browser would only wait for the request that hangs.
+		script.src = `https://www.youtube.com/iframe_api${tries++ ? `?again=${tries}` : ''}`;
 		document.head.append(script);
 	});
 	return fetching;
@@ -255,7 +257,7 @@ export function createWatchPlayer(options: Options) {
 		begin();
 		ours(2_000);
 		const { at, playing } = options.room();
-		const video = { videoId: entry.videoId, startSeconds: Math.floor(at) };
+		const video = { videoId: entry.videoId, startSeconds: at };
 		player.setPlaybackRate(1);
 		if (playing) player.loadVideoById(video);
 		else player.cueVideoById(video);

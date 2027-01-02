@@ -75,7 +75,7 @@
 	import type { Channel, User } from '$lib/socket-types';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
-	import { watchOffered } from '$lib/watchPresence';
+	import { watchKind, watchTogetherKnown } from '$lib/watchPresence';
 	import type { WorkspaceViewKey } from '$lib/components/chat/types';
 	import { layoutStore } from '$lib/layoutStore';
 	import { openProfilePanel } from '$lib/profilePanelNavigation';
@@ -281,7 +281,7 @@
 			activeView: $activeWorkspaceView,
 			currentChannelName: $channels.find((channel) => channel.id === $currentChannel)?.name ?? null,
 			canOpenWhiteboard: Boolean($currentChannel),
-			canWatch: $watchOffered,
+			canWatch: $watchTogetherKnown === true && watchKind($channels.find((channel) => channel.id === $currentChannel)?.type),
 			unreadChannels: Object.values($channelUnreadCounts).filter((count) => count > 0).length
 		})
 	);

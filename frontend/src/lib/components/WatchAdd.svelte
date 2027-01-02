@@ -45,6 +45,10 @@
 		width: 100%;
 		margin: 0;
 	}
+	/* As high as the field. */
+	.watch-add > .w-btn {
+		height: auto;
+	}
 	.watch-add__wrong {
 		grid-column: 1 / -1;
 		margin: 0;

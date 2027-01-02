@@ -80,14 +80,12 @@
 		display: flex;
 		flex: none;
 	}
-	/* A mouse or the keyboard brings them out; a finger has neither, so there they stay. */
+	/* A mouse or the keyboard brings them out, and until then the title has their room. A finger has neither, so there they stay. */
 	@media (hover: hover) and (pointer: fine) {
-		.watch-queue__acts {
+		.watch-queue__row:not(:hover, :focus-within) .watch-queue__acts {
+			width: 0;
+			overflow: hidden;
 			opacity: 0;
-			transition: opacity var(--w-dur-1) var(--w-ease);
-		}
-		.watch-queue__row:is(:hover, :focus-within) .watch-queue__acts {
-			opacity: 1;
 		}
 	}
 </style>

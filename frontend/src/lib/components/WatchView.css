@@ -175,11 +175,16 @@
 	.watch-video {
 		width: min(100%, max(calc((100cqh - 15rem) * 16 / 9), 356px));
 	}
+	.watch-bar {
+		padding-inline: 0;
+	}
 	.watch-side {
 		padding: 0 0 24px;
 	}
-	.watch-about {
-		padding-inline: 8px;
+	.watch-about,
+	.watch-word,
+	.watch-vote {
+		padding-inline: 0;
 	}
 }
 
@@ -209,7 +214,7 @@
 	container: watch-bar / inline-size;
 	flex: none;
 	width: 100%;
-	padding: 6px 8px 8px;
+	padding: 6px 16px 8px;
 	box-sizing: border-box;
 }
 :root input[type='range'].w-range.watch-bar__line {
@@ -240,7 +245,7 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	margin-top: 2px;
+	margin: 2px -8px 0; /* The signs stand where the line begins and ends, not their buttons. */
 }
 :root input[type='range'].w-range.watch-bar__volume {
 	flex: none;

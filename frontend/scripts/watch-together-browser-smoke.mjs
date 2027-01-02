@@ -1,220 +1,345 @@
-// Two people watch one made-up video: same second after start, jump, a 5 s stutter and a 15 s
-// dropped line. Nothing goes to YouTube before Join. Phone and computer, no sideways scrolling.
+// Watch together, as people use it: the real app and server, several signed-in people and a made-up YouTube
+// that loads, stutters and refuses like the real one (made-up-youtube.mjs). Here: the same second for
+// everybody, whatever happens to a line or a player, and who may do what. How it looks, and where it
+// shows, is in watch-look-browser-smoke.mjs.
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace } from './smoke-shell.mjs';
-
-const VIDEO = 'dQw4w9wgGcQ';
-const SHOW = process.env.WABI_WATCH_SHOW || '';
-
-const fakeApi = `
-(() => {
-  const players = [];
-  class Player {
-    constructor(el, opts) {
-      this.el = typeof el === 'string' ? document.getElementById(el) : el;
-      this.opts = opts || {};
-      this.videoId = this.opts.videoId;
-      this.t = 0;
-      this.state = -1;
-      this.volume = 80;
-      this.muted = false;
-      this.stutterUntil = 0;
-      this.timer = setInterval(() => {
-        if (this.state === 1 && Date.now() >= this.stutterUntil) this.t += 0.2;
-      }, 200);
-      players.push(this);
-      if (this.el) {
-        this.el.dataset.fakePlayer = '1';
-        this.el.style.background = '#243038';
-        this.el.style.minHeight = '180px';
-        this.el.textContent = 'Made-up picture';
-      }
-      queueMicrotask(() => this.opts.events?.onReady?.({ target: this }));
-    }
-    getCurrentTime() { return this.t; }
-    getDuration() { return 240; }
-    getPlayerState() { return this.state; }
-    getVideoData() { return { video_id: this.videoId }; }
-    getIframe() { return this.el; }
-    setPlaybackRate() {}
-    playVideo() { this.state = 1; this.opts.events?.onStateChange?.({ data: 1, target: this }); }
-    pauseVideo() { this.state = 2; this.opts.events?.onStateChange?.({ data: 2, target: this }); }
-    seekTo(sec) { this.t = Number(sec) || 0; }
-    loadVideoById(id) { this.videoId = typeof id === 'string' ? id : id?.videoId; this.t = 0; this.playVideo(); }
-    setVolume(v) { this.volume = v; }
-    mute() { this.muted = true; }
-    unMute() { this.muted = false; }
-    destroy() { clearInterval(this.timer); if (this.el) this.el.remove(); }
-  }
-  window.YT = { Player };
-  window.__watchPlayers = players;
-  window.__watchStutter = (ms) => { for (const p of players) p.stutterUntil = Date.now() + ms; };
-  if (typeof window.onYouTubeIframeAPIReady === 'function') window.onYouTubeIframeAPIReady();
-})();
-`;
-
-async function installFake(page, youtubeHits) {
-	await page.addInitScript(fakeApi);
-	await page.route(/youtube(?:-nocookie)?\.com|youtu\.be|ytimg\.com|googlevideo\.com/i, async (route) => {
-		youtubeHits.push(route.request().url());
-		if (route.request().url().includes('iframe_api')) {
-			await route.fulfill({ status: 200, contentType: 'application/javascript', body: fakeApi });
-			return;
-		}
-		await route.fulfill({ status: 204, body: '' });
-	});
-}
-
-async function playerTime(page) {
-	return page.evaluate(() => window.__watchPlayers?.[0]?.getCurrentTime?.() ?? null);
-}
-
-async function waitPlayers(a, b, within, label) {
-	for (let i = 0; i < 40; i++) {
-		const ta = await playerTime(a);
-		const tb = await playerTime(b);
-		if (ta != null && tb != null && Math.abs(ta - tb) <= within) return [ta, tb];
-		await a.waitForTimeout(150);
-	}
-	assert.fail(`${label}: ${await playerTime(a)} vs ${await playerTime(b)}`);
-}
+import { linkTo } from './made-up-youtube.mjs';
+import { goTo, inParts, together, until, wait, watcher } from './watch-page.mjs';
 
 const app = await startApp(chromium);
-const youtubeHits = [];
+const { part, allRight } = inParts(app);
+/** A room of its own per part: nothing of the last one is left in it. */
+let rooms = 0;
+const people = {};
+async function room() {
+	const name = `films-${++rooms}`;
+	const made = await app.api('/channels', { token: people.mira.token, body: { name, channel_type: 'text' } });
+	assert.equal(made.status, 200, JSON.stringify(made.body));
+	return made.body.id;
+}
+async function starts(who, channel, video) {
+	await who.open(channel);
+	await who.view.getByPlaceholder('Paste a YouTube link').fill(linkTo(video));
+	await who.button('Start').click();
+	await until(`${video} plays`, async () => (await who.state()) === 1);
+}
+async function joins(who, channel) {
+	await who.open(channel);
+	await who.button('Join').click();
+	await until('it plays for whoever joined', async () => (await who.state()) === 1);
+}
+const peopleIn = (who) => who.view.locator('.watch-faces .watch-face').count();
+
 try {
-	const mira = await app.api.register('mira');
-	const owen = await app.api.register('owen');
-	const deskA = await app.device();
-	const deskB = await app.device();
-	await deskA.addInitScript(fakeApi);
-	await deskB.addInitScript(fakeApi);
-	await deskA.route(/youtube(?:-nocookie)?\.com|youtu\.be|ytimg\.com|googlevideo\.com/i, async (route) => {
-		youtubeHits.push(route.request().url());
-		if (route.request().url().includes('iframe_api')) {
-			await route.fulfill({ status: 200, contentType: 'application/javascript', body: fakeApi });
-			return;
-		}
-		await route.fulfill({ status: 204, body: '' });
+	for (const name of ['mira', 'owen', 'nam', 'lea']) people[name] = await app.api.register(name);
+	const mira = await watcher(app, people.mira);
+	const owen = await watcher(app, people.owen);
+
+	await part('1 who comes late lands at the same second, and nothing asks YouTube before that', async () => {
+		const id = await room();
+		await goTo(owen.page, id);
+		await starts(mira, id, 'nightwalk01');
+		const notice = owen.page.locator('[data-watch-notice]');
+		await notice.getByText('mira is watching Night walk through the old town, no talking, 1 person').waitFor();
+		await owen.page.locator(`[data-channel-id="${id}"]`).getByTitle('Watching together').waitFor();
+		await wait(5_000); // what the double counting was: these five seconds again
+		assert.deepEqual(owen.tube.asked, [], 'YouTube was asked before Join');
+		await notice.getByRole('button', { name: 'Join' }).click();
+		await until('it plays for whoever joined', async () => (await owen.state()) === 1);
+		await together('after joining', [mira, owen], { ms: 4_000 });
+		assert.ok((await owen.second()) > 5, 'from the middle, not from the start');
+		await until('two people', async () => (await peopleIn(mira)) === 2);
+		// Watching, this person gets no line about it.
+		await owen.button('Beside the chat').click();
+		await owen.page.locator('.composer:visible').first().waitFor();
+		await wait(600);
+		assert.equal(await notice.count(), 0, 'whoever watches gets no line above the messages');
 	});
-	await deskB.route(/youtube(?:-nocookie)?\.com|youtu\.be|ytimg\.com|googlevideo\.com/i, async (route) => {
-		youtubeHits.push(route.request().url());
-		if (route.request().url().includes('iframe_api')) {
-			await route.fulfill({ status: 200, contentType: 'application/javascript', body: fakeApi });
-			return;
-		}
-		await route.fulfill({ status: 204, body: '' });
+
+	await part('4 one pull at the line is one jump, and the arrows add up', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('before the jump', [mira, owen]);
+		const jumps = () => mira.line.count('watch-press', { action: 'seek' });
+		const box = await mira.position.boundingBox();
+		const to = (part) => [box.x + box.width * part, box.y + box.height / 2];
+		const pull = async (...parts) => {
+			await mira.page.mouse.move(...to(parts[0]));
+			await mira.page.mouse.down();
+			for (const part of parts) await mira.page.mouse.move(...to(part), { steps: 6 });
+		};
+		await pull(0.02, 0.3, 0.5);
+		assert.equal(jumps(), 0, 'nothing goes out while it is pulled');
+		assert.match(await mira.position.getAttribute('aria-valuetext'), /^12:\d\d of 24:30$/);
+		await mira.page.mouse.up();
+		await together('after the jump', [mira, owen], { ms: 6_000 });
+		assert.ok(Math.abs((await owen.second()) - 735) < 25, `to the middle, not ${await owen.second()}`);
+		assert.equal(jumps(), 1, 'one pull, one jump');
+
+		// Pulled away and back to where it was: the browser says no "change" then, and the handle must not stay in the hand.
+		await pull(0.5, 0.7, 0.5);
+		await mira.page.mouse.up();
+		await wait(300);
+		assert.ok(jumps() <= 2);
+		const shown = () => mira.position.inputValue().then(Number);
+		const before = await shown();
+		await until('the line goes on by itself', async () => (await shown()) >= before + 2, 5_000);
+
+		const count = jumps(), here = await mira.second();
+		await mira.position.focus();
+		for (let i = 0; i < 4; i++) await mira.page.keyboard.press('ArrowRight');
+		await until('one jump for four presses', () => jumps() === count + 1, 3_000);
+		await wait(900);
+		assert.equal(jumps(), count + 1);
+		await together('after the arrows', [mira, owen], { ms: 6_000 });
+		assert.ok(Math.abs((await owen.second()) - here - 20) < 5, `20 seconds on: ${here} became ${await owen.second()}`);
 	});
-	const pageA = await app.tab(deskA, mira);
-	const pageB = await app.tab(deskB, owen);
 
-	await pageA.locator('[data-channel-id]').first().click({ timeout: 20_000 }).catch(() => {});
-	await openWorkspace(pageA, { view: 'messages', label: 'Chat', channel: 'general' });
-	await openWorkspace(pageB, { view: 'messages', label: 'Chat', channel: 'general' });
-
-	assert.equal(youtubeHits.length, 0, `YouTube was asked before Join: ${youtubeHits.join(', ')}`);
-
-	await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
-	await pageA.getByPlaceholder('Paste a YouTube link').waitFor();
-	if (SHOW) {
-		await mkdir(SHOW, { recursive: true });
-		await pageA.screenshot({ path: `${SHOW}/empty.png` });
-	}
-	await pageA.getByPlaceholder('Paste a YouTube link').fill(`https://www.youtube.com/watch?v=${VIDEO}`);
-	await pageA.getByRole('button', { name: 'Start' }).click();
-	await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 20_000 });
-
-	await openWorkspace(pageB, { view: 'messages', label: 'Chat', channel: 'general' });
-	await pageB.locator('[data-watch-notice]').waitFor({ timeout: 20_000 });
-	await openWorkspace(pageB, { view: 'watch', label: 'Watch', channel: 'general' });
-	try {
-		await pageB.getByRole('button', { name: 'Join' }).waitFor({ timeout: 20_000 });
-	} catch (error) {
-		console.log('B watch view:', await pageB.locator('[data-watch-view]').innerText().catch(() => 'missing'));
-		throw error;
-	}
-	await pageB.getByRole('button', { name: 'Join' }).click();
-	await pageB.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 20_000 });
-	await waitPlayers(pageA, pageB, 0.7, 'after start');
-	const late = await playerTime(pageB);
-	assert.ok(late != null && late < 8, `late joiner landed too far: ${late}`);
-
-	await pageA.getByRole('button', { name: 'Pause' }).click();
-	await pageA.waitForTimeout(400);
-	await pageA.getByRole('button', { name: 'Play' }).click();
-	await pageA.waitForTimeout(300);
-	await pageA.locator('.watch-seek input').evaluate((el) => {
-		el.value = '25';
-		el.dispatchEvent(new Event('pointerup', { bubbles: true }));
-		el.dispatchEvent(new Event('change', { bubbles: true }));
+	await part('play and pause reach everybody, at the same picture', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('at first', [mira, owen]);
+		await owen.button('Pause').click();
+		await until('both stand', async () => (await mira.state()) === 2 && (await owen.state()) === 2);
+		await until('at the same picture', async () => Math.abs((await mira.second()) - (await owen.second())) < 0.35, 4_000);
+		await mira.button('Play').click();
+		await together('after going on', [mira, owen]);
 	});
-	await waitPlayers(pageA, pageB, 0.7, 'after jump');
 
-	await pageB.evaluate(() => window.__watchStutter(5000));
-	await pageB.waitForTimeout(5200);
-	await waitPlayers(pageA, pageB, 0.7, 'after stutter');
+	await part('6 a stutter of five seconds, and a line that needs three for every jump', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('at first', [mira, owen]);
+		let before = await owen.calls('seekTo');
+		await owen.machine('stutter', 5_000);
+		await wait(4_500);
+		assert.equal(await owen.calls('seekTo'), before, 'left alone while it loads');
+		await together('after the stutter', [mira, owen], { ms: 9_000 });
+		assert.ok((await owen.calls('seekTo')) - before <= 2, 'one jump, perhaps a second');
 
-	await deskB.setOffline(true);
-	await pageB.waitForTimeout(15_000);
-	await deskB.setOffline(false);
-	await pageB.waitForTimeout(2500);
-	await waitPlayers(pageA, pageB, 0.7, 'after dropped line');
+		await owen.set({ jumpMs: 3_000 });
+		before = await owen.calls('seekTo');
+		await mira.position.fill('600');
+		await mira.position.blur();
+		await together('with a slow line', [mira, owen], { ms: 25_000 });
+		assert.ok((await owen.calls('seekTo')) - before <= 3, `${(await owen.calls('seekTo')) - before} jumps on a slow line`);
+		await owen.set({ jumpMs: 200 });
+	});
 
-	const overflow = async (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-	assert.ok((await overflow(pageA)) <= 1, 'computer sideways scroll');
-	await app.resize(pageA, { width: 390, height: 844 });
-	assert.ok((await overflow(pageA)) <= 1, 'phone sideways scroll');
+	await part('the word about a slow line comes after ten seconds and goes with the trouble', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('at first', [mira, owen]);
+		const word = owen.view.getByText('Your line is slow. It catches up by itself.');
+		await owen.machine('stutter', 13_000);
+		await wait(8_000);
+		assert.equal(await word.count(), 0, 'not for a short one');
+		await word.waitFor({ timeout: 5_000 });
+		await together('after the long stutter', [mira, owen], { ms: 15_000 });
+		await until('the word is gone', async () => !(await word.count()), 1_500);
+	});
 
-	if (SHOW) {
-		await mkdir(SHOW, { recursive: true });
-		await app.resize(pageA, { width: 1440, height: 900 });
-		await pageA.getByRole('button', { name: 'People' }).click().catch(() => {});
-		await pageA.getByPlaceholder('Paste a YouTube link').fill('https://www.youtube.com/watch?v=oHg5SJYRHA0');
-		await pageA.getByPlaceholder('Paste a YouTube link').press('Enter');
-		await pageA.locator('.watch-queue li').first().waitFor();
-		await pageA.screenshot({ path: `${SHOW}/computer.png` });
-		await pageA.getByRole('button', { name: 'Beside the chat' }).click({ force: true });
-		await pageA.waitForTimeout(500);
-		await pageA.screenshot({ path: `${SHOW}/beside.png` });
-		await pageA.locator('[data-watch-notice]').waitFor({ timeout: 20_000 });
-		await pageA.screenshot({ path: `${SHOW}/notice.png` });
-		const composer = pageA.locator('.composer:visible textarea').first();
-		await composer.fill(`https://www.youtube.com/watch?v=${VIDEO}`);
-		await composer.press('Enter');
-		await pageA.getByRole('button', { name: 'Add to the queue' }).waitFor();
-		await pageA.screenshot({ path: `${SHOW}/link.png` });
-		await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
-		if (await pageA.getByRole('button', { name: 'Bring it here' }).count()) {
-			await pageA.getByRole('button', { name: 'Bring it here' }).click();
+	await part('2 fifteen seconds without a line, and back in by itself', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await until('two people', async () => (await peopleIn(mira)) === 2);
+		owen.line.cut();
+		await until('the other one is gone for the rest', async () => (await peopleIn(mira)) === 1, 8_000);
+		await mira.position.fill('900');
+		await mira.position.blur();
+		await wait(13_000);
+		owen.line.mend();
+		await until('two people again', async () => (await peopleIn(mira)) === 2, 25_000);
+		await together('after the dropped line', [mira, owen], { ms: 8_000 });
+		assert.ok((await owen.second()) > 900, 'what happened in between counts too');
+	});
+
+	await part('3 and 7 an empty queue, and then another video', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await mira.add('mountains02');
+		await owen.view.getByText('Three days over the pass').waitFor();
+		await mira.button('Next video').click();
+		await until('the next one', async () => (await owen.view.locator('.watch-title').innerText()) === 'Three days over the pass');
+		await together('after skipping', [mira, owen]);
+		await mira.button('Next video').click();
+		await mira.view.getByText('Nothing is playing').waitFor();
+		await until('no player left', async () => (await mira.frames()) + (await owen.frames()) === 0);
+		await owen.add('short000004');
+		await until('a player again', async () => (await mira.state()) === 1 && (await owen.state()) === 1);
+		await together('after an empty queue', [mira, owen]);
+		// It ends by itself, for everybody, once.
+		await mira.add('nightwalk01');
+		await mira.add('mountains02');
+		await until('the one after the short one', async () => (await owen.view.locator('.watch-title').innerText()).startsWith('Night walk'), 20_000);
+		await wait(1_500);
+		assert.equal(await mira.view.locator('.watch-queue__row').count(), 1, 'both said it was over, and only one went');
+		await together('after the end of one', [mira, owen]);
+	});
+
+	await part('5 a phone that locks its screen stops for itself only; a press on the video counts', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('at first', [mira, owen]);
+		const pressed = () => owen.line.count('watch-press');
+		const from = pressed();
+		const sight = (state) => owen.page.evaluate((state) => {
+			Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}, state);
+		await sight('hidden');
+		await owen.machine('machinePauses');
+		await wait(4_000);
+		assert.equal(await mira.state(), 1, 'it goes on for the others');
+		assert.equal(await owen.state(), 2, 'and the phone is left alone');
+		assert.equal(pressed(), from, 'nothing was told to the others');
+		await sight('visible');
+		await together('after looking again', [mira, owen], { ms: 6_000 });
+		// In sight too the machine stops a player (a call comes in): only whoever pressed in the frame meant it.
+		await owen.machine('machinePauses');
+		await together('after a stop nobody asked for', [mira, owen], { ms: 6_000 });
+		assert.equal(pressed(), from);
+
+		await wait(1_200);
+		await owen.view.locator('iframe').click();
+		await until('a press on the video stops it for both', async () => (await mira.state()) === 2 && (await owen.state()) === 2, 4_000);
+		assert.equal(pressed(), from + 1);
+		await wait(1_200);
+		await owen.view.locator('iframe').click();
+		await together('and the next one goes on', [mira, owen], { ms: 6_000 });
+	});
+
+	await part('8 a browser that wants a click before there is sound', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		for (const blocked of ['event', 'silent']) {
+			const nam = await watcher(app, people.nam, { settings: { blocked } });
+			await joins(nam, id);
+			const word = nam.view.getByText('The browser starts it without sound.');
+			await word.waitFor({ timeout: 5_000 });
+			const silent = () => nam.page.evaluate(() => window.__yt.players[0].silent);
+			assert.equal(await silent(), true);
+			await together(`without sound (${blocked})`, [mira, nam]);
+			await nam.view.locator('.watch-word').getByRole('button', { name: 'Sound on' }).click();
+			await until('there is sound', async () => !(await silent()));
+			await until('and the word is gone', async () => !(await word.count()), 2_000);
+			await together('with sound', [mira, nam]);
+			await nam.context.close();
 		}
-		await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 15_000 });
-		await pageA.evaluate(async () => {
-			const manager = await import('/src/lib/theme/themeManager.ts');
-			const themes = await import('/src/lib/theme/themes.ts');
-			manager.applyTheme(themes.THEMES.light);
-		});
-		await pageA.waitForTimeout(300);
-		await pageA.screenshot({ path: `${SHOW}/light.png` });
-		await pageA.evaluate(async () => {
-			const manager = await import('/src/lib/theme/themeManager.ts');
-			const themes = await import('/src/lib/theme/themes.ts');
-			manager.applyTheme(themes.THEMES['wabi-ink']);
-		});
-		await app.resize(pageA, { width: 390, height: 844 });
-		await openWorkspace(pageA, { view: 'watch', label: 'Watch', channel: 'general' });
-		if (await pageA.getByRole('button', { name: 'Bring it here' }).count()) {
-			await pageA.getByRole('button', { name: 'Bring it here' }).click();
-		}
-		await pageA.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 15_000 });
-		await pageA.screenshot({ path: `${SHOW}/phone.png` });
-	}
+	});
 
-	console.log('watch-together browser check ok');
-} catch (error) {
-	await app.failed();
-	throw error;
+	await part('9 YouTube does not come, or this video does not', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		const lea = await watcher(app, people.lea);
+		lea.tube.script.comes = false;
+		await lea.open(id);
+		await lea.button('Join').click();
+		await lea.view.getByText("YouTube doesn't load here.").waitFor({ timeout: 20_000 });
+		assert.match(await lea.view.getByRole('link', { name: 'Open in YouTube' }).getAttribute('href'), /watch\?v=nightwalk01&t=\d+s$/);
+		lea.tube.script.comes = true;
+		await lea.button('Try again').click();
+		await until('now it comes', async () => (await lea.state()) === 1);
+		await together('after trying again', [mira, lea]);
+
+		await mira.add('forbidden05');
+		await mira.add('mountains02');
+		await lea.view.getByText('Three days over the pass').waitFor();
+		await mira.button('Next video').click();
+		for (const who of [mira, lea]) await who.view.getByText("This video can't be played here.").waitFor();
+		await lea.view.locator('.watch-video').getByRole('button', { name: 'Next video' }).click();
+		await until('the one after it', async () => (await mira.state()) === 1 && (await lea.state()) === 1);
+		await together('after one that is forbidden', [mira, lea]);
+		await lea.context.close();
+	});
+
+	await part('11 the channel is taken away in the middle', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await until('two people', async () => (await peopleIn(mira)) === 2);
+		const gate = await app.api(`/server-center/channel-gates/${id}`, { token: people.mira.token, method: 'PUT', body: { minRole: 'moderator' } });
+		assert.equal(gate.status, 200, JSON.stringify(gate.body));
+		await until('no player any more', async () => (await owen.frames()) === 0, 5_000);
+		await until('one person', async () => (await peopleIn(mira)) === 1, 5_000);
+		assert.equal(await mira.state(), 1);
+	});
+
+	await part('12 by vote, and by one person', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await together('at first', [mira, owen]);
+		await mira.control('By vote');
+		await owen.view.getByText('By vote: a button asks the others first.').waitFor();
+		await owen.button('Pause').click();
+		await owen.view.getByText('owen wants to pause.').waitFor();
+		await mira.view.getByText('owen wants to pause.').waitFor();
+		assert.equal(await owen.button('Yes').count(), 0, 'whoever asked said yes already');
+		assert.equal(await mira.state(), 1, 'nothing happens before the others said something');
+		// Another wish doesn't throw this one away.
+		await mira.button('Next video').click();
+		await mira.view.getByText('One question at a time.').waitFor();
+		await mira.button('Yes').click();
+		await until('both stand', async () => (await mira.state()) === 2 && (await owen.state()) === 2);
+		// And from there it goes on the same way.
+		await owen.button('Play').click();
+		await mira.view.getByText('owen wants to play on.').waitFor();
+		await mira.button('Yes').click();
+		await together('after the vote', [mira, owen]);
+
+		await mira.control('mira');
+		await owen.view.getByText('mira controls it').waitFor();
+		assert.ok(await owen.button('Pause').isDisabled());
+		assert.ok(await owen.position.isDisabled());
+		// YouTube's own press can't be forbidden; the player goes back to what the room does.
+		const from = owen.line.count('watch-press');
+		await wait(1_200);
+		await owen.view.locator('iframe').click();
+		await together('whatever one presses in the video', [mira, owen], { ms: 8_000 });
+		assert.equal(owen.line.count('watch-press'), from);
+	});
+
+	await part('13 what goes wrong is said in the language of the page, and goes away', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await joins(owen, id);
+		await app.setLanguage(owen.page, 'es');
+		const field = owen.view.locator('.watch-add input');
+		await field.fill(linkTo('nightwalk01'));
+		await field.press('Enter');
+		const said = owen.view.locator('.watch-word--wrong');
+		await said.waitFor();
+		const spanish = await owen.page.evaluate(async () => (await fetch('/src/lib/i18n/locales/es.json?raw')).text());
+		assert.ok(spanish.includes(await said.innerText()), `Spanish, not: ${await said.innerText()}`);
+		await until('it goes away', async () => !(await said.count()), 9_000);
+		assert.equal(await mira.view.locator('.watch-word--wrong').count(), 0, 'nobody else hears of it');
+		await app.setLanguage(owen.page, 'en');
+	});
+
+	await part('14 the last one leaves', async () => {
+		const id = await room();
+		await starts(mira, id, 'nightwalk01');
+		await goTo(owen.page, id);
+		const notice = owen.page.locator('[data-watch-notice]'), sign = owen.page.locator(`[data-channel-id="${id}"]`).getByTitle('Watching together');
+		await notice.waitFor();
+		await sign.waitFor();
+		await goTo(mira.page, id);
+		await until('the line and the sign go', async () => (await notice.count()) + (await sign.count()) === 0, 5_000);
+		assert.equal(await mira.frames(), 0);
+	});
+
+	allRight();
+	console.log('watch-together: everybody at the same second');
 } finally {
 	await app.stop();
 }
