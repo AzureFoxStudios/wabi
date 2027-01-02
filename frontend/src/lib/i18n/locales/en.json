@@ -4978,7 +4978,6 @@
   },
   "crp": {
     "sign_in": "Sign in again to manage server rules.",
-    "request_failed": "Rules request failed ({status}).",
     "load_failed": "The rules didn’t load.",
     "publish_failed": "The rules weren’t saved.",
     "title": "House rules",

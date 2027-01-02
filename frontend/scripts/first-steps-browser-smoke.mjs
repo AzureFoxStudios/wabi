@@ -82,6 +82,8 @@ for (const [locale, size] of [['en-US', [320, 568]], ['es-ES', [320, 568]], ['th
 		page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/api/')) writes.push(request.url()); });
 		const at = (number) => page.waitForFunction((number) => document.querySelector('.first-steps h1 .sr-only')?.textContent.includes(`${number}`) && document.activeElement?.tagName === 'H1', number);
 		const fits = async (what) => {
+			// A page slides in from the side, which takes longer on a busy computer.
+			await page.evaluate(() => Promise.allSettled(document.querySelector('.leaf').getAnimations().map((one) => one.finished)));
 			await picture(what);
 			const wide = await page.evaluate(() => { const edge = document.querySelector('.page').getBoundingClientRect().right + 0.5; return [...document.querySelectorAll('.page *:not(.sr-only)')].filter((one) => !one.matches('input[type=radio]') && one.getBoundingClientRect().right > edge).map((one) => one.outerHTML.slice(0, 120)); });
 			assert.deepEqual(wide, [], `${what} fits`);
@@ -249,12 +251,16 @@ await part('lost link', { at: '10.0.0.5' }, async ({ page, context, steps, next,
 });
 
 for (const [name, door, size, link] of [['link', 'invite', [1180, 700], /^http:\/\/10\.0\.0\.5:\d+\/join#invite=[0-9a-f]{64}$/], ['address', 'open', [390, 760], /^http:\/\/10\.0\.0\.5:\d+$/]]) {
-	await part(name, { size, at: '10.0.0.5' }, async ({ page, steps, next, title, answer, picture }) => {
+	await part(name, { size, at: '10.0.0.5' }, async ({ page, open, address, steps, next, title, answer, picture }) => {
+		// A server at home on plain http: the browser keeps its clipboard from the page, and the older way copies.
+		if (name === 'address') await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
 		await answer({ door, purpose: 'empty' }); await next(); await title('is ready');
 		await steps.locator('.copy code', { hasText: link }).waitFor(); await steps.locator('.copy button').click(); await picture('ready');
 		// A long link stays in its card, and the page doesn't move sideways to show the rest of it.
 		assert.deepEqual(await steps.locator('section').evaluateAll((cards) => cards.flatMap((card) => [...card.querySelectorAll('*')].filter((one) => one.getBoundingClientRect().right > card.getBoundingClientRect().right).map((one) => one.className || one.tagName))), [], 'it all fits in its card');
-		await waitForState(page, async (words) => await navigator.clipboard.readText() === words, await steps.locator('.copy code').textContent());
+		const copied = await steps.locator('.copy code').textContent(); await steps.getByRole('button', { name: 'Copied' }).waitFor();
+		const reader = name === 'address' ? await open() : page; if (reader !== page) { await reader.goto(`${address}/icon-192.png`); await reader.bringToFront(); }
+		await waitForState(reader, async (words) => await navigator.clipboard.readText() === words, copied);
 	});
 }
 await browser.close();

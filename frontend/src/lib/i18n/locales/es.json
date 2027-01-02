@@ -4978,7 +4978,6 @@
   },
   "crp": {
     "sign_in": "Vuelve a iniciar sesión para gestionar las reglas del servidor.",
-    "request_failed": "La solicitud de reglas falló ({status}).",
     "load_failed": "Las normas no se han cargado.",
     "publish_failed": "Las normas no se han guardado.",
     "title": "Normas de la casa",
