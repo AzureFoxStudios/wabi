@@ -161,6 +161,11 @@ async function drainOnce(): Promise<void> {
 				catch { messageDeliveries.unconfirm(sock, { channelId, clientMessageId }); return; }
 				continue;
 			}
+			if (eventName === 'add-emoji-reaction') {
+				// A vote in a poll that has ended meanwhile. After the end none counts, and none goes out.
+				const { until } = action.payload as { until?: string };
+				if (until && Date.parse(until) <= Date.now()) { await db.markSynced(action.id); continue; }
+			}
 			if (isKeptDelete(action)) {
 				// It stays until the server has answered: the line can go while it is on its way.
 				const payload = action.payload as DeletePayload;
@@ -173,9 +178,7 @@ async function drainOnce(): Promise<void> {
 				held.add(room!);
 				continue;
 			}
-			// A vote in a poll that has ended meanwhile. After the end none counts, and none goes out.
-			const { until } = (action.payload ?? {}) as { until?: string };
-			if (!until || Date.parse(until) > Date.now()) sock.emit(eventName, action.payload);
+			sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
 		} catch (error) {
 			// This device could not read or write what it holds. That keeps back what was written in the same room, and nothing else.
