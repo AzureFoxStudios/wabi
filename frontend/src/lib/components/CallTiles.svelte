@@ -237,7 +237,7 @@
 		else queueMicrotask(() => roomEl?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(next)}"]`)?.focus());
 	}
 
-	function watchVideo(id: string, node: HTMLVideoElement) {
+	function watchVideo(node: HTMLVideoElement, id: string) {
 		videos[id] = node;
 		const read = () => {
 			if (node.videoWidth > 0 && node.videoHeight > 0) aspects = { ...aspects, [id]: node.videoWidth / node.videoHeight };
