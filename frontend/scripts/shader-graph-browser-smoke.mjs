@@ -16,11 +16,13 @@ const canvas = (card) => card.locator('.stage').screenshot();
 const boxOf = (big, title) => big.locator('[data-box]').filter({ has: big.page().locator('.head', { hasText: new RegExp(`^${title}$`) }) });
 
 async function post(page, files) {
+	const before = await page.locator('.chat-container .shader').count();
 	await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles(files);
 	await page.locator('.chat-container .staged-file__name').first().waitFor();
 	await page.locator('.chat-container [contenteditable=true], .chat-container textarea').first().press('Enter');
 	await page.locator('.chat-container .staged-file__name').first().waitFor({ state: 'detached' });
-	const card = page.locator('.chat-container .shader').last();
+	// Not the last one: on a busy machine that is still the one before.
+	const card = page.locator('.chat-container .shader').nth(before);
 	await card.scrollIntoViewIfNeeded();
 	return card;
 }

@@ -63,10 +63,13 @@ async fn run(addr: String, pipe_port: u16) {
     let proxy_port = listener.local_addr().unwrap().port();
     let (tx, rx) = tokio::sync::watch::channel(false);
     let target = format!("server.tailcat:{pipe_port}");
+    let way = app_lib::tailcat_proxy::Way::new(|| true);
+    way.listens_at(socks_port);
+    let (_ways, way) = tokio::sync::watch::channel(Some(way));
     tokio::spawn(app_lib::tailcat_proxy::run(
         listener,
         target,
-        socks_port,
+        way,
         // Open: this checks the way to the server, not who may use it.
         app_lib::tailcat_proxy::Door::new(proxy_port, "smoke".into(), tokio::sync::watch::channel(true).1, rx),
     ));

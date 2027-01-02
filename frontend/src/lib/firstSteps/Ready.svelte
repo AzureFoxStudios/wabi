@@ -6,10 +6,10 @@
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { getAuthToken } from '$lib/authSession';
 	import { copyToClipboard } from '$lib/clipboard';
-	import { canShareServerAddress, createInviteLink, withdrawUnanswered } from '$lib/inviteLink';
+	import { newNumber } from '$lib/invitationAsk';
+	import { serverWay } from '$lib/invitationWay';
 	import { inGroups, makeRecoveryCodes } from '$lib/recoveryCodes';
 	import { saveToComputer } from '$lib/workspaces/fileExport';
-	import { noAnswer } from '$lib/signingIn';
 	import { lacking, type Plan } from './plan';
 
 	let { server, plan, password, oninvited }: { server: string; plan: Plan; /** Empty after a reload: then the codes wait in Wabi. */ password: string; oninvited: () => void } = $props();
@@ -17,11 +17,11 @@
 
 	const DAYS = 7;
 	// svelte-ignore state_referenced_locally
-	const shareable = canShareServerAddress(server);
+	const way = serverWay(server), shareable = way.works;
 	let link = $state('');
 	let linkState = $state<'asked' | 'making' | 'made' | 'failed'>('making');
-	/** When a link was asked for whose answer never came. */
-	let unanswered = 0;
+	/** Asked for again with the same number, the server gives the link whose answer got lost. */
+	const once = newNumber();
 	let codes = $state.raw<string[]>([]);
 	let codesState = $state<'closed' | 'making' | 'open'>('closed');
 	let problem = $state('');
@@ -35,10 +35,11 @@
 	async function makeLink(): Promise<void> {
 		if (link) return;
 		linkState = 'making';
-		const key = await token(), at = Date.now();
-		if (unanswered) await withdrawUnanswered(server, key, unanswered, DAYS * 24);
-		try { link = (await createInviteLink(server, key, fetch, DAYS * 24)).link; linkState = 'made'; unanswered = 0; oninvited(); }
-		catch (error) { linkState = 'failed'; unanswered = noAnswer(error) || (error as Error)?.name === 'TimeoutError' ? at : 0; }
+		try {
+			const made = await way.make({ whom: '', people: '1', time: `${DAYS * 24}`, once });
+			link = way.write(made, { until: made.expiresAt * 1000, places: 1 })?.link ?? '';
+			linkState = 'made'; oninvited();
+		} catch { linkState = 'failed'; }
 	}
 	async function showCodes(): Promise<void> {
 		codesState = 'making'; problem = '';

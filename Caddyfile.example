@@ -44,8 +44,9 @@ YOUR_DOMAIN {
     header {
         # HTTP Strict Transport Security — force HTTPS for 1 year
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        # Prevent MIME-type sniffing
-        X-Content-Type-Options "nosniff"
+        # X-Content-Type-Options is not here: Wabi sends it itself. On every answer
+        # it hides from an app at another address (the desktop app, a phone) that a
+        # file was refused, and a video whose link has ended stops for good.
         # Prevent clickjacking
         X-Frame-Options "DENY"
         # XSS filter for older browsers

@@ -525,6 +525,29 @@ impl AppState {
         })
     }
 
+    /// The same for a guest, who has no password: proof that the sign-in they
+    /// came with still counts. `None` when the account has a password already.
+    pub(crate) async fn guest_proof(&self, actor: &AuthUser) -> Result<Option<PasswordProof>> {
+        if actor.is_bot || actor.user_id <= 0 || actor.iat < 0 {
+            return Err(denied());
+        }
+        let guard = self.revocations.read().await;
+        ensure_human_principal(self, actor.user_id).await?;
+        if guard.is_revoked(&actor.jti, actor.user_id, actor.iat) {
+            return Err(denied());
+        }
+        let user = self
+            .wdb
+            .get_user(actor.user_id as u64)
+            .await?
+            .filter(|user| user.is_active)
+            .ok_or_else(denied)?;
+        Ok((actor.is_guest && user.password_hash.is_empty()).then(|| PasswordProof {
+            hash: user.password_hash,
+            watermark: guard.account_watermark(actor.user_id),
+        }))
+    }
+
     /// Commit the password and its session denial in ONE command, using the
     /// established UserRecord and revocation delta schemas. Every credential
     /// writer uses this serialization boundary; profile events carry no hash.
@@ -547,8 +570,10 @@ impl AppState {
                 let _membership = state.membership_gate.read().await;
                 let mut guard = revocations.write_owned().await;
                 let owner = state.owner_user_id.read().await;
+                // Only a guest has no password yet, and gets the first one this way.
                 if actor.is_bot
-                    || actor.is_guest
+                    || actor.is_guest != proof.hash.is_empty()
+                    || (actor.is_guest && admin_reset)
                     || actor.iat < 0
                     || guard.is_revoked(&actor.jti, actor.user_id, actor.iat)
                     || guard.account_watermark(target) != proof.watermark
@@ -619,6 +644,8 @@ impl AppState {
                     vec![password_event(current, password_hash)],
                 )
                 .await?;
+                // A guest who just became a member is one in the list of people too.
+                state.wdb.invalidate_roster();
                 state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 // The cut this change made, read under the same write guard: a

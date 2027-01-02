@@ -199,6 +199,10 @@ Today's server loads no plugins made by others. The add-ons that exist are part 
 
 The community's name, tagline, icon, banner and colour are public, because the sign-in page shows them. So is the Reference Desk: its text, posters, help link and starting room can be read by anyone while nothing is saved. In `main` since 24 December 2026 (built 22 December 2026) the owner or an admin can switch that off in Admin › Branding; the server then sends the desk only to people signed in, guests included. An uploaded desk picture still opens for anyone who has its link.
 
+## What an invitation notes down
+
+Built 2 January 2027. For each link the server keeps who it is for (if the owner wrote that down), how often it was opened, when it was last opened, and which accounts came in with it. Beside that it keeps a random number the owner's page made up for the link, so that a lost answer does not make a second one. It does not keep who opened it: no address, no device. Only the owner sees this, and the list says so. Removing a link from the list deletes it; an account that came in stays. Backups made before still hold it.
+
 ## Local-first customization
 
 Wabi deliberately keeps some customization device-local. Local visual effects, imported pointer textures/shaders, and similar preferences should not require uploading personal assets to the community server merely to customize one user's client.

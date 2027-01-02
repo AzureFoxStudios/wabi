@@ -18,7 +18,8 @@
     # ------------------------------------------------------------------
     header {
         Strict-Transport-Security "max-age=31536000"
-        X-Content-Type-Options "nosniff"
+        # No X-Content-Type-Options: Wabi sends it itself, and leaves it off a refused
+        # file. With it, a video in the desktop app stops for good when its link ends.
         X-Frame-Options "DENY"
         X-XSS-Protection "1; mode=block"
         Referrer-Policy "strict-origin-when-cross-origin"

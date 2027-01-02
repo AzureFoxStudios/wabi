@@ -27,7 +27,7 @@ export function mergeVisibleMembers(current: User[], payload: unknown): User[] {
 	const merged = current.map((user) => {
 		const update = incoming.get(user.id);
 		incoming.delete(user.id);
-		return update ? { ...user, ...update, nameOnly: undefined } : user;
+		return update ? { ...user, ...update, nameOnly: update.nameOnly } : user;
 	});
 	return [...merged, ...incoming.values()];
 }

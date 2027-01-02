@@ -96,6 +96,15 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 			listThing: () => ({ kind: 'spot_list', title: 'Lunch', actions: () => ({ open: nothing, share: { label: 'Put in chat', run: nothing }, rename: nothing, remove: { label: 'Delete list', asks: 'undo', run: nothing } }) })
 		} };
 	},
+	invitation: async () => {
+		const nothing = () => {};
+		const { readInvitation } = await import('$lib/invitations');
+		return { component: import('$lib/components/invitations/InvitationRow.svelte'), props: {
+			one: readInvitation({ id: 'i1', state: 'waiting', expiresAt: noon() / 1000 + 86_400, uses: 1, used: 0, copy: 'ready', for: 'Mia', madeAt: noon() / 1000 - 3600, opened: 0 }),
+			busy: false, copied: false, shown: null, noCopy: '', hasCard: () => false,
+			oncopy: nothing, onshow: nothing, onchange: async () => true, ontakeback: nothing, onremove: nothing, onperson: nothing
+		} };
+	},
 	place: async () => {
 		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');
 		const nothing = () => {};

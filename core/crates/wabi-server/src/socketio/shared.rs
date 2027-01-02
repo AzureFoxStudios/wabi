@@ -40,6 +40,14 @@ pub fn shared_connected_users() -> ConnectedUsers {
         .unwrap_or_else(|| Arc::new(RwLock::new(HashMap::new())))
 }
 
+/// Who is connected, as others may know it: whoever is Invisible is not among them.
+pub(crate) async fn people_here(app: &AppState) -> HashSet<i64> {
+    let Some(state) = live_state(app) else { return HashSet::new(); };
+    let connected = state.connected_users.read().await;
+    connected.values()
+        .filter(|user| user.presence != UserPresence::Invisible).filter_map(|user| user.db_user_id).collect()
+}
+
 /// Count people, not transports: a member with two tabs is online once.
 pub async fn connected_user_count() -> u64 {
     shared_connected_users().read().await.values()
@@ -1035,15 +1043,13 @@ pub const CONNECTED_USER_STALE_AFTER_MICROS: i64 = 5 * 60 * 1_000_000;
 #[allow(dead_code)]
 pub const GUEST_REAP_GRACE_MICROS: i64 = 5 * 60 * 1_000_000;
 
-/// Hard-temporary guests: tombstone-delete every guest account (empty
-/// password hash) that has no live socket and is past the creation grace
-/// window. This is the safety net for disconnects `on_disconnect` missed
-/// (crash, network loss, stale-socket sweep) and doubles as the boot sweep:
-/// run shortly after startup it clears every accumulated `Guest_*` row,
-/// since no guest can be connected before the listener accepts sockets.
+/// End the guest accounts nobody comes back to: 24 hours after the guest was
+/// first found gone, or at once when nobody can come back (`guest_places`).
+/// Runs every minute and shortly after the start, so a crash or a restart
+/// leaves no guest behind for good.
 ///
-/// Returns the number of accounts reaped. Registered users are never
-/// touched — the empty-password-hash check is the guard.
+/// Returns how many it ended. Members are never touched: a guest has no
+/// password, and `end_guest` looks again before it deletes.
 pub async fn reap_disconnected_guests(state: &SioState) -> usize {
     let now_micros = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1077,37 +1083,48 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
             socket.extensions.get::<SioIdentity>().map(|identity| identity.user_id)));
     }
 
-    let io = state.app.socket_io();
-    let mut reaped = 0;
-    for user in users {
-        if !user.password_hash.is_empty() {
-            continue; // registered account — keep forever
-        }
-        if connected.contains(&(user.user_id as i64)) {
-            continue; // live session
-        }
-        if now_micros - user.created_at_micros < GUEST_REAP_GRACE_MICROS {
-            continue; // fresh account, socket may still be on its way
-        }
-        // No socket layer means no connected client to tell.
-        let deleted = match &io {
-            Some(io) => delete_user_announcing_groups(state, io, user.user_id).await,
-            None => state.app.wdb.delete_user(user.user_id).await,
-        };
-        match deleted {
-            Ok(()) => {
-                state.app.livekit_removals().guest_deleted(user.user_id as i64);
-                reaped += 1;
-            }
-            Err(e) => {
-                tracing::warn!("[guest-reap] delete_user {} failed: {}", user.user_id, e)
-            }
+    let (here, gone): (Vec<_>, Vec<_>) = users.into_iter()
+        .filter(crate::guest_departure::is_guest_row)
+        .partition(|user| connected.contains(&(user.user_id as i64))
+            // Just made: its connection may still be on its way.
+            || now_micros - user.created_at_micros < GUEST_REAP_GRACE_MICROS);
+    let ids = |rows: &[wabidb::domain::User]| rows.iter().map(|user| user.user_id as i64).collect::<HashSet<i64>>();
+    let mut over: HashSet<i64> = state.app.guest_places.look(&ids(&here), &ids(&gone), now_micros).into_iter().collect();
+    for user in &gone {
+        if crate::guest_places::nobody_comes_back(&state.app, user).await { over.insert(user.user_id as i64); }
+    }
+    let mut ended = 0;
+    for guest in over {
+        if end_guest(state, guest).await { ended += 1; }
+    }
+    if ended > 0 {
+        tracing::info!("[guest-reap] ended {ended} guest account(s) nobody came back to");
+    }
+    ended
+}
+
+/// Delete a guest's account, unless it got a password in the meantime: then it
+/// is a member's. Both hold GRANTS, so they never cross. Nobody may call this
+/// with the membership gate: GRANTS comes first.
+pub(crate) async fn end_guest(state: &SioState, guest: i64) -> bool {
+    let _grants = crate::api::invites::GRANTS.lock().await;
+    let _membership = state.app.membership_gate.read().await;
+    match state.app.wdb.get_user(guest as u64).await {
+        Ok(Some(row)) if crate::guest_departure::is_guest_row(&row) => {}
+        Ok(_) => return false,
+        Err(error) => {
+            warn!("[guest-reap] guest {guest} could not be read: {error}");
+            return false;
         }
     }
-    if reaped > 0 {
-        tracing::info!("[guest-reap] tombstoned {reaped} disconnected guest account(s)");
-    }
-    reaped
+    // No socket layer means no connected client to tell.
+    let deleted = match state.app.socket_io() {
+        Some(io) => delete_user_announcing_groups(state, &io, guest as u64).await,
+        None => state.app.wdb.delete_user(guest as u64).await,
+    };
+    if let Err(error) = &deleted { warn!("[guest-reap] guest {guest} could not be deleted: {error}"); }
+    if deleted.is_ok() { state.app.livekit_removals().guest_deleted(guest); }
+    deleted.is_ok()
 }
 
 /// The live socket state for code that holds only `AppState`; `None` when no
@@ -2300,6 +2317,67 @@ mod socket_event_admission_tests {
             event_budgets: Default::default(),
         };
         (directory, state, socket, io, channel, claims)
+    }
+
+    /// GRANTS comes before the membership gate everywhere. A closing connection that
+    /// waited for GRANTS with the gate in hand would stop the whole server as soon as
+    /// somebody held GRANTS and waited for the gate.
+    #[tokio::test]
+    async fn a_visit_that_ends_does_not_wait_for_grants_with_the_membership_gate() {
+        let (directory, app_state, app, _, _, mut claims) = fixture_app().await;
+        let guests_get_in = r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#;
+        std::fs::write(directory.path().join("admin_policies.json"), guests_get_in).unwrap();
+        let guest = app_state.wdb.create_user("Guest_leaving", None, "").await.unwrap();
+        claims.sub = guest.to_string();
+        claims.is_guest = true;
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(app_state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap();
+        let open = transport(&app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={}", handshake["sid"].as_str().unwrap());
+        transport(&app, Method::POST, &path, format!("40{}", json!({"token": token}))).await;
+        let answer = within_connect_deadline(async {
+            loop {
+                let read = read_connect_batch(&transport(&app, Method::GET, &path, String::new()).await, &mut Vec::new());
+                if let Some(answer) = read.answer { return answer; }
+            }
+        })
+        .await;
+        assert!(answer.starts_with("40"), "{answer}");
+        transport(&app, Method::POST, &path, "42[\"join\",\"ignored\"]".into()).await;
+        let here = |wanted: bool| {
+            let state = live_state(&app_state).unwrap();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while state.connected_users.read().await.values().any(|user| user.db_user_id == Some(guest as i64)) != wanted {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the connection did not get there");
+            }
+        };
+        here(true).await;
+
+        let grants = crate::api::invites::GRANTS.lock().await;
+        app_state.guest_places.visit_ended(guest as i64);
+        transport(&app, Method::POST, &path, "41".into()).await;
+        here(false).await;
+        let gate = tokio::time::timeout(Duration::from_secs(5), app_state.membership_gate.write()).await;
+        assert!(gate.is_ok(), "the closing connection kept the gate while it waited for GRANTS");
+        drop(gate);
+        drop(grants);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while app_state.wdb.get_user(guest).await.unwrap().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the visit did not end");
     }
 
     #[tokio::test]

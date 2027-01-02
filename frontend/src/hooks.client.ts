@@ -6,7 +6,7 @@ import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from
 import { isFailedModuleLoad } from '$lib/failedScreenLoad';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
-import { noServerYet } from '$lib/serverUrl';
+import { getConfiguredServerUrl, noServerYet } from '$lib/serverUrl';
 import { installTunnelDoor } from '$lib/tunnelDoor';
 import { isShowcaseMode } from '$lib/showcase/mode';
 
@@ -31,7 +31,7 @@ async function begin(): Promise<void> {
 		(await import('$lib/outsideLinks')).installOutsideLinks();
 		// First of all requests: over private access none gets through without the key.
 		const { invoke } = await import('@tauri-apps/api/core');
-		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow());
+		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow(), { url: getConfiguredServerUrl(), open: (port) => invoke('tailcat_open', { port }), end: () => invoke('tailcat_disconnect') });
 	} else if (getTauriPlatform() === 'android') {
 		// Its window lets no other site in (own_page.rs): a link there would do nothing.
 		(await import('$lib/outsideLinks')).installOutsideLinks();

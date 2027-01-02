@@ -12,9 +12,15 @@
 //!     cannot provide a fresh allowance. The listener exposes no stable
 //!     remote member identity, so members share this creation quota.
 //!
-//! Binds 127.0.0.1 only. Websockets (socket.io) tunnel via hyper upgrades.
+//! What a caller says about other proxies (`x-forwarded-for` and its like) ends
+//! here too: nobody stands between this hop and the server.
+//!
+//! Takes both of this computer's own addresses (`on_this_computer`): the program
+//! hands over to `localhost`, and tries `::1` before 127.0.0.1. Websockets (socket.io) tunnel via hyper upgrades.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::task::Poll;
 
 use bytes::Bytes;
 use http::{header, Request, Response, StatusCode};
@@ -27,10 +33,13 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 pub const PIPE_AUTH_HEADER: &str = "x-wabi-pipe-auth";
 pub const PIPE_CLIENT_HEADER: &str = "x-wabi-pipe-client";
+
+/// Says which requests a door lets through; the others never reach the server.
+pub type Gate = fn(&http::Method, &str) -> bool;
 
 type BoxBody = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
 
@@ -38,6 +47,15 @@ fn empty() -> BoxBody {
     http_body_util::Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
+}
+
+fn refused() -> Response<BoxBody> {
+    let said = Bytes::from_static(br#"{"error":"An invitation opens only what joining needs"}"#);
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(http_body_util::Full::new(said).map_err(|never| match never {}).boxed())
+        .expect("static response")
 }
 
 /// Headers that must not be forwarded verbatim between the two HTTP hops,
@@ -58,12 +76,72 @@ fn is_hop_by_hop(name: &http::HeaderName, upgrading: bool) -> bool {
     )
 }
 
-/// Run the forwarder until the shutdown watch fires.
+/// What only a proxy in front of the server may say. The app on the other side is none.
+fn names_another_proxy(name: &http::HeaderName) -> bool {
+    let name = name.as_str();
+    name.starts_with("x-forwarded-")
+        || matches!(
+            name,
+            "forwarded" | "x-real-ip" | "x-client-ip" | "true-client-ip" | "cf-connecting-ip"
+        )
+}
+
+/// This port on both of this computer's own addresses, so that nobody else can hold
+/// the one this forwarder does not. A computer without `::1` has one only. Port 0
+/// takes any that is free on both.
+pub async fn on_this_computer(port: u16) -> std::io::Result<Vec<TcpListener>> {
+    let mut tries = 0;
+    loop {
+        let first = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, first.local_addr()?.port())).await {
+            Ok(second) => return Ok(vec![first, second]),
+            // Linux, macOS and Windows say "no such kind of address" in numbers of their own.
+            Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable
+                || matches!(error.raw_os_error(), Some(97 | 47 | 10047)) =>
+            {
+                tracing::debug!("[tailcat] this computer has no ::1 ({error})");
+                return Ok(vec![first]);
+            }
+            Err(error) => {
+                tries += 1;
+                if port != 0 || tries == 20 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+async fn next_caller(listeners: &[TcpListener]) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    std::future::poll_fn(|cx| {
+        for listener in listeners {
+            if let Poll::Ready(caller) = listener.poll_accept(cx) {
+                return Poll::Ready(caller);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// Closes whatever comes, until `shutdown` is dropped.
+async fn turn_away(listeners: &[TcpListener], mut shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
+    loop {
+        tokio::select! {
+            told = shutdown.changed() => if told.is_err() { return Ok(()) },
+            caller = next_caller(listeners) => if caller.is_err() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            },
+        }
+    }
+}
+
+/// Run the forwarder until the shutdown watch fires and is dropped (`run_gated`).
 pub async fn run(
     listen: SocketAddr,
     target: SocketAddr,
     pipe_auth_token: String,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::bind(listen).await?;
     run_listener(listener, target, pipe_auth_token, shutdown).await
@@ -73,21 +151,48 @@ pub async fn run_listener(
     listener: TcpListener,
     target: SocketAddr,
     pipe_auth_token: String,
+    shutdown: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    run_gated(vec![listener], target, pipe_auth_token, None, Arc::default(), shutdown).await
+}
+
+/// `run_listener`, for a door that lets only some requests through. `hang_up`
+/// ends every connection that is open and goes on taking new ones.
+///
+/// `shutdown` has two steps. With `true` every connection ends and every new one is
+/// closed at once, but the port stays taken; it is let go when the sender is dropped.
+/// The program hands over to this port for as long as it runs, so it has to end in between.
+pub async fn run_gated(
+    listeners: Vec<TcpListener>,
+    target: SocketAddr,
+    pipe_auth_token: String,
+    gate: Option<Gate>,
+    hang_up: Arc<Notify>,
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     tracing::info!(
         "[tailcat] tagging forwarder listening on {} -> {target}",
-        listener.local_addr()?
+        listeners.iter().filter_map(|one| one.local_addr().ok()).map(|at| at.to_string()).collect::<Vec<_>>().join(" and ")
     );
     let client: Client<HttpConnector, BoxBody> = Client::builder(TokioExecutor::new()).build_http();
+    // Every connection ends when this is sent, or dropped.
+    let (mut end, mut ended) = watch::channel(false);
     loop {
         tokio::select! {
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
+            told = shutdown.changed() => {
+                if told.is_err() {
                     return Ok(());
                 }
+                if *shutdown.borrow() {
+                    let _ = end.send(true);
+                    return turn_away(&listeners, shutdown).await;
+                }
             }
-            accepted = listener.accept() => {
+            _ = hang_up.notified() => {
+                let _ = end.send(true);
+                (end, ended) = watch::channel(false);
+            }
+            accepted = next_caller(&listeners) => {
                 let (stream, peer) = match accepted {
                     Ok(v) => v,
                     Err(e) => {
@@ -100,8 +205,8 @@ pub async fn run_listener(
                 // No trailing slash: request paths arrive absolute ("/api/...")
                 // and a "//api/..." double slash 404s in the target router.
                 let target_http = format!("http://{target}");
-                let mut connection_stop = shutdown.clone();
-                let request_stop = shutdown.clone();
+                let mut connection_stop = ended.clone();
+                let request_stop = ended.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
                         let client = client.clone();
@@ -109,6 +214,9 @@ pub async fn run_listener(
                         let target_http = target_http.clone();
                         let request_stop = request_stop.clone();
                         async move {
+                            if gate.is_some_and(|open| !open(req.method(), req.uri().path())) {
+                                return Ok(refused());
+                            }
                             Ok::<_, std::convert::Infallible>(
                                 proxy_with_shutdown(client, target_http, token, peer, req, request_stop).await,
                             )
@@ -126,6 +234,7 @@ pub async fn run_listener(
     }
 }
 
+#[cfg(test)]
 async fn proxy(
     client: Client<HttpConnector, BoxBody>,
     target: String,
@@ -197,6 +306,7 @@ async fn proxy_inner(
             || name == header::HOST
             || name == PIPE_AUTH_HEADER
             || name == PIPE_CLIENT_HEADER
+            || names_another_proxy(name)
         {
             continue;
         }
@@ -257,7 +367,6 @@ mod tests {
     use http_body_util::BodyExt;
     use hyper::body::Incoming as IncomingBody;
     use hyper::service::service_fn;
-    use std::net::SocketAddr as SA;
 
     /// Target server that echoes back the pipe headers it received.
     async fn echo_headers_target() -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
@@ -285,6 +394,7 @@ mod tests {
                             .and_then(|v| v.to_str().ok())
                             .unwrap_or("<missing>")
                             .to_string();
+                        let auth = if parts.headers.contains_key("x-forwarded-for") { format!("<proxied>{auth}") } else { auth };
                         // Echo the path too: a forwarder that mangles the
                         // path (e.g. double slash) must fail this test.
                         let path = parts.uri.path().to_string();
@@ -300,6 +410,101 @@ mod tests {
             }
         });
         Ok((addr, handle))
+    }
+
+    /// Before the listener behind it starts again: whoever is connected hears
+    /// it at once, and can come straight back.
+    #[tokio::test]
+    async fn hanging_up_ends_what_is_open_and_lets_the_next_one_in() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let hang_up = Arc::new(Notify::new());
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(run_gated(vec![listener], target, "token".into(), None, hang_up.clone(), stopped));
+        for _ in 0..2 {
+            let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+            open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await.unwrap();
+            let mut answer = [0u8; 12];
+            open.read_exact(&mut answer).await.unwrap();
+            assert_eq!(&answer, b"HTTP/1.1 200");
+            hang_up.notify_one();
+            let mut rest = Vec::new();
+            let end = tokio::time::timeout(std::time::Duration::from_secs(5), open.read_to_end(&mut rest));
+            assert!(end.await.is_ok(), "the connection stayed open");
+        }
+    }
+
+    /// The program behind it may still run for a moment, and nobody else gets what it brings.
+    #[tokio::test]
+    async fn told_to_stop_it_turns_everybody_away_and_keeps_the_port_until_it_is_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = watch::channel(false);
+        let forwarder = tokio::spawn(run_gated(vec![listener], target, "token".into(), None, Arc::default(), stopped));
+        let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+        open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await.unwrap();
+        let mut answer = [0u8; 12];
+        open.read_exact(&mut answer).await.unwrap();
+        stop.send(true).unwrap();
+        for mut caller in [open, tokio::net::TcpStream::connect(address).await.unwrap()] {
+            let _ = caller.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await;
+            let mut rest = Vec::new();
+            let end = tokio::time::timeout(std::time::Duration::from_secs(5), caller.read_to_end(&mut rest));
+            end.await.expect("the connection stayed open").ok();
+            assert!(!String::from_utf8_lossy(&rest).contains("HTTP/1.1"), "nothing is answered any more");
+        }
+        assert!(TcpListener::bind(address).await.is_err(), "the port stays taken");
+        drop(stop);
+        tokio::time::timeout(std::time::Duration::from_secs(5), forwarder).await.unwrap().unwrap().unwrap();
+        TcpListener::bind(address).await.expect("the port is free");
+    }
+
+    /// `localhost` is tried at `::1` first, so that one has to be this forwarder's too.
+    #[tokio::test]
+    async fn both_own_addresses_lead_to_this_server_or_the_port_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_err() {
+            return;
+        }
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listeners = on_this_computer(0).await.unwrap();
+        let port = listeners[0].local_addr().unwrap().port();
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(run_gated(listeners, target, "token".into(), None, Arc::default(), stopped));
+        for address in [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))] {
+            let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+            open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n").await.unwrap();
+            let mut answer = String::new();
+            open.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.contains(&format!("token|{}", address.ip()).replace("::1", "[::1]")), "{answer}");
+        }
+        let held = loop {
+            let held = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.unwrap();
+            let port = held.local_addr().unwrap().port();
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+                break held;
+            }
+        };
+        assert!(on_this_computer(held.local_addr().unwrap().port()).await.is_err(), "somebody else has half of it");
+    }
+
+    #[test]
+    fn only_a_proxy_of_the_server_may_name_an_address() {
+        for (name, drop) in [
+            ("x-forwarded-for", true),
+            ("X-Forwarded-Proto", true),
+            ("forwarded", true),
+            ("x-real-ip", true),
+            ("cf-connecting-ip", true),
+            ("authorization", false),
+            ("x-forward", false),
+        ] {
+            assert_eq!(names_another_proxy(&name.parse().unwrap()), drop, "{name}");
+        }
     }
 
     #[tokio::test]
@@ -324,6 +529,7 @@ mod tests {
                     .uri(format!("http://{fwd_addr}/probe"))
                     .header(PIPE_AUTH_HEADER, "caller-forged-token")
                     .header(PIPE_CLIENT_HEADER, "caller-chosen-identity")
+                    .header("x-forwarded-for", "198.51.100.1")
                     .body(empty())
                     .unwrap(),
             )
@@ -338,7 +544,7 @@ mod tests {
             "path must be preserved, got: {text}"
         );
 
-        tx.send(true).unwrap();
+        drop(tx);
         let _ = fwd.await;
     }
 }

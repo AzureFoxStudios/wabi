@@ -163,6 +163,17 @@ describe('profile ⋯ menu (§8.9)', () => {
 		expect(other.filter((entry) => entry.icon === 'shield').map((entry) => entry.id)).toEqual(['ban']);
 	});
 
+	test('a guest is sent away, not banned', () => {
+		let gone = 0;
+		const rows = buildProfileMenu(input({ canManageRoles: true, sendAway: { label: 'Send away', run: () => { gone++; } } }));
+		expect(rows.at(-1)).toMatchObject({ id: 'send-away', label: 'Send away', danger: true });
+		expect(rows.some((entry) => entry.id === 'ban' || entry.id?.startsWith('role-'))).toBe(false);
+		rows.at(-1)!.onSelect!();
+		expect(gone).toBe(1);
+		// Whoever may not ban may not do this either.
+		for (const may of [{}, { canManageRoles: true, canBan: false }]) expect(ids({ ...may, sendAway: { label: 'Send away', run: () => {} } })).not.toContain('send-away');
+	});
+
 	test('a peer role change shows the role rows but no ban or unban row', () => {
 		// An admin on another admin with the owner's switch on: role rows only; bans stay the owner's.
 		for (const isBanned of [false, true]) {

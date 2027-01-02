@@ -217,6 +217,8 @@ One Authority holds the state of a community. Wabi does not copy it to another r
 
 See [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md).
 
+Code for copying the database between computers and for voting which one takes over was built into every server until 30 December 2026, switched off, unfinished and never used. It was taken out. These settings do nothing any more: `WABIDB_EXPERIMENTAL_REPLICATION`, `WABIDB_PEER_ENDPOINT`, `WABIDB_SYNC_INTERVAL_MS`, `WABIDB_ALLOW_PRIVATE_HTTP`, `WABIDB_REPLICATE_SIDECARS`, `WABI_SYNC_TOKEN`, `WABI_CHECKPOINT_PEER_VERIFY_CONFIG` and `WABI_RECOVERY_PUBLISHER_CONFIG`. Gone with it: the routes `/api/sync` and `/api/standby`, the operator routes `peer-verifications` and `publications`, the start option `--recovery-node-config`, the program `wabi-db-replica-dev`, the backup tool's commands `seal-passive-move` and `activate-passive` and its option `--passive-replica`, and pairing codes for the helper roles `standby` and `backup`. The last state is kept under the Git tag `takeover-code-2026-12-30`.
+
 ## 7. Operator sequence
 
 For a new server:

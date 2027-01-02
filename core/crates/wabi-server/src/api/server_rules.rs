@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 use std::{path::Path, sync::Arc};
 
 use super::{addons, auth, boosters, payments, server_center, user, workspace};
-use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}, upload_links};
+use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}, upload_links, upload_share};
 
 const POLICIES: &str = "admin_policies.json";
 const CENTER: &str = "server_center.json";
@@ -67,7 +67,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     // Members sign their AI apps in to one of these; there is no server-wide
     // setting for that.
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
-    ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
+    ("invitations", "per_item", "settings:admin", &["join-invites-v1.json", "join-invites-notes.json"]),
     ("forum_labels", "per_item", "none", &["forum_extras.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),
     ("lore_git_backups", "per_item", "lore", &["lore_backups.json"]),
@@ -385,6 +385,10 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .on_off(false, erased == Some(true))
         .read_as(policies.switch("erase_deleted_message_files", "eraseFromDisk"))
         .owner_only());
+    rows.push(Rule::new("safety", "upload_share", "admin_policies.json#upload_share", "admin:storage")
+        .number(upload_share::Share::DEFAULT.percent, upload_share::current(data_dir).await.percent, 100)
+        .read_as(policies.reading(upload_share::KEY, |saved| upload_share::Share::read(saved).is_some()))
+        .owner_only());
     let center = center.ok();
     rows.push(statement("analytics", "server_center.json#privacy.analyticsMode", &["off", "local_aggregate"],
         center.as_ref().map(|center| center.analytics_mode.as_str())));
@@ -623,9 +627,9 @@ mod tests {
     /// Files that hold what people did or made, or what machines are paired:
     /// no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "job_queue.json",
+        "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "guest-places.json", "job_queue.json",
         "media_rooms.json", "node_registry.json", "owner_handover.json", "staff-password-resets-v1.json",
-        "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
+        "tailcat/invitations.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
     /// The same for fields of the files that hold settings too.
     const DATA_FIELDS: &[&str] = &[

@@ -11,6 +11,7 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import {
@@ -175,7 +176,7 @@
 				body: formData
 			});
 			if (!response.ok) {
-				uploadError = $_('chat_bg.upload_rejected');
+				uploadError = limitRefusalText(await response.json().catch(() => null)) ?? $_('chat_bg.upload_rejected');
 				return;
 			}
 			const result = await response.json().catch(() => ({}));

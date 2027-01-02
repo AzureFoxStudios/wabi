@@ -348,6 +348,7 @@ async fn upload_whiteboard_image(
                 .wdb
                 .room_owner_precondition(&channel_id, "upload_whiteboard_image")?;
 
+            let _share = crate::upload_share::admit_bytes(&state, user_id, file_data.len() as u64).await?;
             state
                 .upload_registry
                 .publish_bytes(
@@ -468,6 +469,7 @@ async fn upload_whiteboard_font(
                 .wdb
                 .room_owner_precondition(&channel_id, "upload_whiteboard_font")?;
 
+            let _share = crate::upload_share::admit_bytes(&state, user_id, file_data.len() as u64).await?;
             state
                 .upload_registry
                 .publish_bytes(
@@ -576,6 +578,11 @@ async fn list_whiteboard_fonts(
                     Some(v) => v,
                     None => continue,
                 };
+                // Nobody could load it.
+                let registry = &state.upload_registry;
+                if registry.is_revoked(&file_name_str).await || registry.is_lost(&file_name_str).await {
+                    continue;
+                }
                 let family = font_family_from_filename(&recovered);
                 let mime_type = std::path::Path::new(&recovered)
                     .extension()
@@ -664,6 +671,12 @@ async fn serve_whiteboard_file(
         return Ok(Response::builder()
             .status(StatusCode::GONE)
             .body(Body::from("File has been revoked"))
+            .unwrap());
+    }
+    if state.upload_registry.is_lost(&file_id).await {
+        return Ok(Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("This file is not on the server any more"))
             .unwrap());
     }
 

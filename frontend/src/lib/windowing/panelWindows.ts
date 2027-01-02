@@ -7,7 +7,7 @@ import { derived, get, writable, type Readable } from 'svelte/store';
 import { isDesktopTauri } from '$lib/tauri-platform';
 import { activeServerUrl, getServerUrl, leavingFor, normalizeServerUrl } from '$lib/serverUrl';
 import { accountTokenSubject } from '$lib/apiRequest';
-import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
+import { ensureFreshAccessToken, getRefreshToken, tryRefresh } from '$lib/api/authRefresh';
 import { getAuthToken, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
 import { listenAsMain, tokenMark, type Reply, type ToMain } from './windowLink';
 
@@ -86,8 +86,8 @@ async function lend(server: string, refused: string): Promise<{ token: string | 
 	const wasCurrent = refused === tokenMark(held);
 	const renewed = wasCurrent ? await tryRefresh(base) : await ensureFreshAccessToken(base, { skewMs: 3 * 60_000, timeoutMs: 12_000 });
 	const token = getAuthToken(base);
-	// A guest has nothing to renew with, so a refused guest token is the end of the visit.
-	return { token: token && tokenMark(token) !== refused ? token : null, ended: !token || (guest && wasCurrent && !renewed), guest };
+	// A guest's token that cannot be renewed is the end of the visit.
+	return { token: token && tokenMark(token) !== refused ? token : null, ended: !token || (guest && wasCurrent && !renewed && !getRefreshToken(base)), guest: isTemporaryGuestSession(base) };
 }
 
 /** The save window for a file of a listed window. It belongs to this window, so this one comes forward for it. */

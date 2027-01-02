@@ -14,7 +14,9 @@ mod socket_connect;
 #[path = "fixtures/private_chat_server.rs"]
 #[allow(dead_code)]
 mod private_chat_server;
+use axum::http::StatusCode;
 use private_chat_server::Server;
+use serde_json::json;
 
 /// Whoever has the old file open still reads all of it after a save: the save put
 /// a new file in its place. A save over the old file empties it first, and a stop
@@ -155,8 +157,6 @@ async fn a_damaged_list_switches_nothing_on_and_is_not_written_over() {
 
 #[tokio::test]
 async fn an_admin_sees_damaged_lists_and_the_owner_is_not_locked_out() {
-    use axum::http::StatusCode;
-    use serde_json::json;
     let s = Server::start().await;
     assert_eq!(s.call("POST", "/addons/steam/switch", s.owner, json!({"enabled": true})).await.0, StatusCode::OK);
     assert_eq!(s.get("/admin/server-rules", s.admin).await.1["unreadableFiles"], json!([]));
@@ -209,5 +209,17 @@ async fn a_list_repaired_while_the_server_runs_is_used_at_the_next_switch() {
             assert_eq!((now.get("steam"), now.get("game-sync")), (repaired.map(|_| true), Some(true)));
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing damaged is kept: there was nothing");
+    }
+}
+
+/// An open app doesn't ask by the clock whether an add-on was switched: it is told, without a value.
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_an_addon_tells_every_app() {
+    let server = Server::start().await;
+    let mut anna = server.socket(server.anna).await;
+    for on in [true, false] {
+        let (status, answer) = server.call("POST", "/addons/project-workers/switch", server.owner, json!({"enabled": on})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(anna.first(&["addons-updated"]).await.1, json!({}));
     }
 }

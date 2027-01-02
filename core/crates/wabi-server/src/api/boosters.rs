@@ -365,7 +365,7 @@ fn filename(path: &str) -> Result<&str> {
 }
 async fn file_access(state: &AppState, user: i64, path: &str) -> Result<PathBuf> {
     let name = filename(path)?;
-    if state.upload_registry.is_revoked(name).await {
+    if state.upload_registry.is_revoked(name).await || state.upload_registry.is_lost(name).await {
         return Err(denied());
     }
     let meta = state.upload_registry.get(name).await.ok_or_else(denied)?;

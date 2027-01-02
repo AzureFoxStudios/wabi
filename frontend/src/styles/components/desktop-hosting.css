@@ -212,38 +212,6 @@
 	height: 38px;
 }
 
-/* ---------- a link to scan or to send ---------- */
-.invite-code > p {
-	margin: 0;
-	color: var(--w-mute);
-	font: var(--w-t-chat);
-}
-/* Its place is kept while the picture is drawn. Black on white in every theme: a camera has to read it. */
-.invite-code .invitation-qr {
-	width: 240px;
-	height: 240px;
-	margin-block: 16px;
-	overflow: hidden;
-	border-radius: var(--radius-md);
-}
-.invite-code .invitation-qr > img {
-	display: block;
-	width: 100%;
-	height: 100%;
-}
-.invite-code__link {
-	display: flex;
-	gap: 8px;
-}
-.invite-code__link > input {
-	flex: 1;
-	min-width: 0;
-	font: var(--w-t-mono);
-}
-.invite-code__link > .w-btn {
-	flex: none;
-	height: 38px;
-}
 .desktop-communities .confirmation {
 	padding: 0 24px 24px;
 }
@@ -510,14 +478,32 @@
 	font: var(--w-t-ui);
 }
 .one-thing > .w-notice,
+.one-thing .ended,
 .one-thing > .invite-code {
 	margin-top: 20px;
+}
+.one-thing .w-notice.new-place {
+	margin-top: 16px;
+}
+.desktop-communities .switches-on,
+.one-thing p.new-place {
+	margin: 8px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-wrap: pretty;
+}
+.community-list .switches-on {
+	flex-basis: 100%;
 }
 .one-thing > .under-button {
 	margin-top: 12px;
 	color: var(--w-mute);
 	font: var(--w-t-small);
 	text-wrap: pretty;
+}
+.desktop-communities .by-itself {
+	display: flex;
+	margin: 16px auto 0;
 }
 .one-thing .code-waiting {
 	display: flex;

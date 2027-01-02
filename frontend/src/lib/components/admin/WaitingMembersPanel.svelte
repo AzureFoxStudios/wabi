@@ -78,7 +78,7 @@
 		</div>
 		{#if list.on}
 			{#if !list.members.length}<p>{$_('waiting_members.none')}</p>
-			{:else if !$listedRoles.length}<p>{$_('group_links.no_roles')}</p>
+			{:else if !$listedRoles.length}<p>{$_('waiting_members.no_roles')}</p>
 			{:else}
 				<ul>
 					{#each list.members as member (member.userId)}

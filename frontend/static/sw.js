@@ -477,10 +477,12 @@ async function uploadHandler(request, event) {
     kept = await cache.match(key, ANY_COPY);
   } catch { /* No room or no storage: then every file comes from the server. */ }
   const response = await revocableMediaHandler(request, kept && kept.headers.get('etag'));
-  if (kept && response.status === 304) return kept;
+  // The server does not have it any more, and nobody deleted it: a copy on this device stays.
+  const lost = response.headers.get('x-wabi-file') === 'lost';
+  if (kept && (response.status === 304 || lost)) return kept;
   if (cache && mayKeep(response)) {
     event.waitUntil(keepMedia(cache, key, response.clone(), cleared).catch(() => {}));
-  } else if (cache && [401, 403, 404, 410].includes(response.status)) {
+  } else if (cache && !lost && [401, 403, 404, 410].includes(response.status)) {
     // The answer is about the photo, whichever of the two was asked for.
     event.waitUntil(Promise.all([photo, photo + SMALL].map((address) => cache.delete(address, ANY_COPY))).catch(() => {}));
   } else if (kept && response.ok) {

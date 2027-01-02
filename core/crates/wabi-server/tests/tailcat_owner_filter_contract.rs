@@ -8,10 +8,11 @@
 //! `WABI_TAILCAT_BINARY` changes cannot race that file's tests. Every test here
 //! that sets the variable holds `ENV_LOCK` for its whole run.
 
-#[path = "fixtures/fake_program.rs"]
-mod fake_program;
+#[path = "fixtures/fake_tailcat.rs"]
+mod fake_tailcat;
+use fake_tailcat::write_mock_binary;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -59,37 +60,6 @@ fn test_config(data_dir: &Path) -> ServerConfig {
             recordings_channel_name: None,
         },
     }
-}
-
-/// Mock `tailcat` (copied from tailcat_private_access_contract.rs): `serve`
-/// records its args, writes a fake address blob and sleeps.
-fn write_mock_binary(dir: &Path, args_log: &Path) -> PathBuf {
-    let path = dir.join("tailcat-mock.sh");
-    let script = format!(
-        "#!/usr/bin/env bash\n\
-if [ \"$1\" = \"version\" ]; then echo \"v0.4.0-mock\"; exit 0; fi\n\
-if [ \"$1\" = \"serve\" ]; then\n\
-  shift\n\
-  seen_positional=0\n\
-  for arg in \"$@\"; do\n\
-    if [[ \"$arg\" == --* ]]; then\n\
-      if [ \"$seen_positional\" = \"1\" ]; then\n\
-        echo \"mock: flag after positional arg: $arg\" >&2\n\
-        exit 1\n\
-      fi\n\
-    else\n\
-      seen_positional=1\n\
-    fi\n\
-  done\n\
-  echo \"$@\" >> \"{}\"\n\
-  printf 'tcMOCKADDRESS1234567890' > \"$TAILCAT_ADDR_FILE\"\n\
-  exec sleep 600\n\
-fi\n\
-exit 1\n",
-        args_log.display()
-    );
-    fake_program::install_program(&path, script);
-    path
 }
 
 async fn open(data_dir: &Path) -> (Arc<AppState>, i64, i64) {
@@ -324,6 +294,21 @@ async fn guest_bot_and_missing_account_keys_never_reach_the_listener() {
         !args.contains(&nodekey('f')),
         "a blocked device reached the listener: {args}"
     );
+
+    // 5) Switched on once more, as every invitation does it: nothing happens while the list is
+    // the same, and a device that was blocked meanwhile goes.
+    for _ in 0..50 {
+        if state.tailcat.status().await.running { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let before = spawn_count(&args_log);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(spawn_count(&args_log), before, "nobody is hung up on for nothing");
+    write_keys(&data_dir, &[record("member-key", member, 'd', false), record("other-key", member, 'e', true)]);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    let args = wait_for_spawn_after(&args_log, before, "switched on again with another list").await;
+    assert!(args.contains(&nodekey('e')) && !args.contains(&nodekey('d')), "{args}");
 
     state.tailcat.set_enabled(false, owner).await.unwrap();
     state.tailcat.shutdown().await;

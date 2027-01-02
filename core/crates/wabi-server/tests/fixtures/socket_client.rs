@@ -77,6 +77,11 @@ impl Client {
         Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
     }
 
+    /// The connection ends, as when somebody closes the tab.
+    pub async fn leave(&self) {
+        Self::transport(&self.app, Method::POST, &self.path(), "41".into()).await;
+    }
+
     /// An event that the server answers with an ack, without waiting for it.
     pub async fn emit_for_answer(&self, name: &str, payload: Value) {
         Self::transport(&self.app, Method::POST, &self.path(), format!("421{}", json!([name, payload]))).await;

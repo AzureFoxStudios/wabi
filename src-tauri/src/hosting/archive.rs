@@ -46,11 +46,13 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 fn digest(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    // One bad spot on the disk is enough, and then the host has to know which file it is.
+    let unreadable = |error: std::io::Error| format!("{} cannot be read: {error}", path.display());
+    let mut file = fs::File::open(path).map_err(unreadable)?;
     let mut hash = Sha256::new();
     let mut buf = [0_u8; 64 * 1024];
     loop {
-        let len = file.read(&mut buf).map_err(|e| e.to_string())?;
+        let len = file.read(&mut buf).map_err(unreadable)?;
         if len == 0 {
             break;
         }
@@ -1284,6 +1286,21 @@ mod tests {
         let link = t.0.join("alias");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert!(private_dir(&link).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = Temporary::new();
+        let data = t.data();
+        let file = data.join("photo.png");
+        write_private(&file, b"photo").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&file).is_ok() {
+            return; // root may read everything
+        }
+        let refused = snapshot(&data, &t.0.join("1")).unwrap_err();
+        assert!(refused.contains(&format!("{} cannot be read", file.display())), "{refused}");
     }
     #[cfg(unix)]
     #[test]

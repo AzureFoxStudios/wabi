@@ -18,8 +18,7 @@
 	import GuestAccessOpeningRow from './GuestAccessOpeningRow.svelte';
 	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
 	import { DEFAULT_DEPARTURE, departureOutcome, departureQuery, type GuestDeparture } from './guestDeparture';
-	import InviteLinkRow from './InviteLinkRow.svelte';
-	import GroupLinksRow from './GroupLinksRow.svelte';
+	import ServerInvitations from '$lib/components/invitations/ServerInvitations.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { closesGuestAccess, guestSwitchView, guestsAllowed, joinModeOf, policyForJoinMode, saveRefusalKey, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
 	import { guestAccessOpening } from '$lib/policySwitches';
@@ -185,12 +184,13 @@
 						/>
 					</div>
 				</div>
-				{#if joinMode === 'invite'}
-					<InviteLinkRow role={$currentUser?.highestRole} />
-				{/if}
-				{#if isOwner && (joinMode === 'invite' || joinMode === 'open')}
-					<GroupLinksRow />
-				{/if}
+				<div class="w-srow admin-join__invitations">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$t('invitations.title')}</p>
+						{#if isOwner}<div class="admin-join__list">{#key joinMode === 'closed'}<ServerInvitations />{/key}</div>
+						{:else}<p class="w-srow__hint">{$t('invitations.only_owner')}</p>{/if}
+					</div>
+				</div>
 				<div class="w-srow">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="admin-join-guest">{label('login.wizard.join_guest_label', 'Allow guest access')}</p>
@@ -411,5 +411,13 @@
 			border-left: 0;
 			border-top: var(--w-bw) solid var(--w-line);
 		}
+	}
+	/* A list needs the whole width. */
+	.admin-join__invitations {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.admin-join__list {
+		margin-top: 10px;
 	}
 </style>

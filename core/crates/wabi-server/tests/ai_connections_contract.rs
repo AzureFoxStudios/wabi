@@ -16,6 +16,7 @@ use wabi_server::{
     auth_extractor::{JwtClaims, STEPUP_TTL_SECONDS},
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     state::AppState,
+    upload_limits::room_for_tests,
 };
 use wabidb::{
     domain::{ChannelKind, MemberRole},
@@ -87,6 +88,9 @@ struct World {
 }
 
 async fn world() -> World {
+    // One person's share is half of what is free. These tests announce up to 10 GB, and the test
+    // folder often sits on a small disk, so the waiting cap would never be the one that answers.
+    room_for_tests(100 * 1024 * 1024 * 1024);
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let owner = state.wdb.create_user("owner", None, "x").await.unwrap();
