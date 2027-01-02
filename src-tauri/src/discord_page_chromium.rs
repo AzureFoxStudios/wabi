@@ -195,7 +195,49 @@ fn watch(window: &gtk::ApplicationWindow, wabi: &gtk::Widget) {
                 take_keys();
             }
         });
+        soon_over_wabi();
         glib::Propagation::Proceed
+    });
+    window.connect_focus_out_event(|_, _| {
+        soon_over_wabi();
+        glib::Propagation::Proceed
+    });
+}
+
+/// A dialog that opens takes the keyboard from Wabi, and may come up a moment later than that.
+fn soon_over_wabi() {
+    for wait in [0, 250, 1000] {
+        glib::timeout_add_local_once(Duration::from_millis(wait), dialogs_over_wabi);
+    }
+}
+
+/// The dialog that picks a file for Discord says it belongs to Chromium's window. That one stands inside of Wabi's and
+/// the desktop doesn't know it, so a press on Wabi would bury the dialog, and as long as it is open Discord takes no
+/// press at all. So it is told that it belongs to Wabi's window, and stays above it.
+fn dialogs_over_wabi() {
+    let Some((Some(page), Some(top))) = with(|surface| (surface.page, surface.window.window())) else { return };
+    let top = xid(&top);
+    x11(|xlib, display| {
+        // SAFETY: numbers of our own to write into, and a list that is freed again. A window that is gone by now is an
+        // error the trap around this takes.
+        unsafe {
+            let list = (xlib.XInternAtom)(display, c"_NET_CLIENT_LIST".as_ptr(), xlib::False);
+            let (mut kind, mut format, mut count, mut rest, mut data) = (0, 0, 0, 0, std::ptr::null_mut());
+            let root = (xlib.XDefaultRootWindow)(display);
+            let answer = (xlib.XGetWindowProperty)(display, root, list, 0, 4096, xlib::False, xlib::XA_WINDOW, &mut kind, &mut format, &mut count, &mut rest, &mut data);
+            if answer != i32::from(xlib::Success) || data.is_null() {
+                return;
+            }
+            if format == 32 {
+                for &window in std::slice::from_raw_parts(data.cast::<xlib::Window>(), count as usize) {
+                    let mut owner = 0;
+                    if (xlib.XGetTransientForHint)(display, window, &mut owner) != 0 && owner == page {
+                        (xlib.XSetTransientForHint)(display, window, top);
+                    }
+                }
+            }
+            (xlib.XFree)(data.cast());
+        }
     });
 }
 

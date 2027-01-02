@@ -51,7 +51,7 @@ const asking = new Map();
 function ask(kind) {
 	if (!asking.has(kind)) {
 		const links = [words().allow, words().no].map((word, at) => `<a href="https://pick.invalid/${at}"${at ? '' : ' autofocus'}>${word}</a>`);
-		asking.set(kind, choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 170, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
+		asking.set(kind, choose(`<p>${words()[kind]}</p>${links.join('')}`, { width: 420, height: 112, useContentSize: true, title: 'Discord', resizable: false, minimizable: false }).then((at) => {
 			if (at === 0) allow(kind);
 			return at === 0;
 		}).finally(() => asking.delete(kind)));
