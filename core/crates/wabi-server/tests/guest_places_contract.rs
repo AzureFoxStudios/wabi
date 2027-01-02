@@ -192,7 +192,8 @@ async fn a_guest_who_keeps_the_place_is_the_same_account_as_a_member() {
     // Nobody renews the visit, and a second try says that it is done. Another window of the guest hears why.
     let (status, said) = ask(&s, "/auth/refresh", "", json!({"refreshToken": guest.refresh})).await;
     assert_eq!((status, said["error"].as_str().unwrap().contains("This place is kept already")), (StatusCode::UNAUTHORIZED, true), "{said}");
-    // The access token they kept it with ends by itself within a quarter of an hour. Until then it is a guest's.
+    // The access token they kept it with ends by itself within a quarter of an hour. Until then it gets
+    // no step-up and changes no password, even with the right one.
     assert_eq!(s.get("/user/me", &guest.bearer()).await.0, StatusCode::OK);
     assert!(!s.call("POST", "/auth/stepup", &guest.bearer(), json!({"password": PASSWORD})).await.0.is_success());
     assert!(!s.call("POST", "/auth/change-password", &guest.bearer(), json!({"currentPassword": PASSWORD, "newPassword": "Another-fixture-3200!"})).await.0.is_success());

@@ -1622,8 +1622,9 @@ async fn handle_stepup(
         (user, revocations.account_watermark(auth.user_id))
     };
 
-    // Guests (empty password hash) cannot perform step-up; they have no password.
-    if user_row.password_hash.is_empty() {
+    // Guests cannot perform step-up; they have no password. The sign-in of a visit stays
+    // a guest's until it runs out, also once the place was kept.
+    if auth.is_guest || user_row.password_hash.is_empty() {
         return Err(AppError::Unauthorized(
             "this account has no password; step-up unavailable".into(),
         ));

@@ -1117,8 +1117,9 @@ number, name, messages and rooms. The join rules are those for a new account at 
 raid mode, the limit for sign-ups), read again after the password was hashed, and an invitation is used up as in a sign-up. It
 runs under the same lock as the sweep that deletes guests, so an account is either kept or gone. Every other token of
 the guest stops working at once, and so does the refresh token it was asked with. The access token it was asked with
-runs out by itself, within 15 minutes, as after a member's own change of password; until then it can do what a guest
-can and nothing more. The answer carries a member's pair. Another window of the same guest that asks for a renewal
+runs out by itself, within 15 minutes, as after a member's own change of password. Until then it renews nothing,
+changes no password and gets no step-up, even with the right password. In everyday things the server goes by the
+account and not by the token, so there it can do what the new member can. The answer carries a member's pair. Another window of the same guest that asks for a renewal
 hears that the place is kept; it goes on with the member's sign-in if the browser remembers it, and asks for the
 password otherwise. A second try answers 409 and never changes the
 password. Contract: `tests/guest_places_contract.rs`.
