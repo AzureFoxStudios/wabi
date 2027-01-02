@@ -420,6 +420,7 @@ export async function owner({ page, open, stop, phone, world }) {
 	const plus = async () => { await open.rooms(); await page.locator('.sb-sec-add').click(); await page.getByRole('menuitem').first().waitFor(); };
 	await stop('Making rooms', 'What can be made', plus);
 	await stop('Making rooms', 'A new room', async () => { await plus(); await page.getByRole('menuitem', { name: 'New channel' }).click(); await page.locator('.create-channel-dialog').waitFor(FIRST); });
+	await stop('Making rooms', 'A new room in a folder', async () => { await open.rooms(); await page.locator('.category-row').filter({ hasText: 'The game', visible: true }).locator('.category-add').click(); await page.locator('.create-channel-dialog').waitFor(FIRST); });
 	const room = page.locator('.channel-settings'), openRoom = async () => {
 		await open.room('general');
 		await page.evaluate((channelId) => dispatchEvent(new CustomEvent('wabi:channel-settings', { detail: { channelId } })), world.rooms.general);
