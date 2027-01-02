@@ -399,20 +399,20 @@
 		expandedFolderIds = next;
 	}
 
-	function isFolderExpanded(folderId: string): boolean {
-		return !mobile || expandedFolderIds.has(folderId);
+	function isFolderExpanded(folderId: string, phone = mobile, openIds = expandedFolderIds): boolean {
+		return !phone || openIds.has(folderId);
 	}
 
-	function shouldRenderGroupMembers(item: SavedServerRailItem): boolean {
-		return item.kind !== 'folder' || isFolderExpanded(item.folder.id);
+	function shouldRenderGroupMembers(item: SavedServerRailItem, phone = mobile, openIds = expandedFolderIds): boolean {
+		return item.kind !== 'folder' || isFolderExpanded(item.folder.id, phone, openIds);
 	}
 
 	function avatarText(server: SavedServerView): string {
 		return server.effectiveName.charAt(0).toUpperCase();
 	}
 
-	function getServerFollowUnreadCount(serverUrl: string): number {
-		return $followUnreadCountsByServer[serverUrl] || 0;
+	function getServerFollowUnreadCount(serverUrl: string, counts: Record<string, number> = $followUnreadCountsByServer): number {
+		return counts[serverUrl] || 0;
 	}
 
 	function cancelMobileMove(): void {
@@ -742,36 +742,36 @@
 		cancelMobileMove();
 	}
 
-	function isMovingServer(url: string): boolean {
-		return mobileMove?.kind === 'server' && mobileMove.serverUrl === url;
+	function isMovingServer(url: string, move = mobileMove): boolean {
+		return move?.kind === 'server' && move.serverUrl === url;
 	}
 
-	function isMovingFolder(itemId: string): boolean {
-		return mobileMove?.kind === 'folder' && mobileMove.itemId === itemId;
+	function isMovingFolder(itemId: string, move = mobileMove): boolean {
+		return move?.kind === 'folder' && move.itemId === itemId;
 	}
 
-	function isGroupPreview(itemId: string, position: 'before' | 'after'): boolean {
+	function isGroupPreview(itemId: string, position: 'before' | 'after', preview = mobileDropPreview): boolean {
 		return (
-			mobileDropPreview?.kind === 'group-position' &&
-			mobileDropPreview.itemId === itemId &&
-			mobileDropPreview.position === position
+			preview?.kind === 'group-position' &&
+			preview.itemId === itemId &&
+			preview.position === position
 		);
 	}
 
-	function isJoinFolderPreview(itemId: string): boolean {
-		return mobileDropPreview?.kind === 'join-folder' && mobileDropPreview.itemId === itemId;
+	function isJoinFolderPreview(itemId: string, preview = mobileDropPreview): boolean {
+		return preview?.kind === 'join-folder' && preview.itemId === itemId;
 	}
 
-	function isRowPreview(serverUrl: string, position: 'before' | 'after'): boolean {
+	function isRowPreview(serverUrl: string, position: 'before' | 'after', preview = mobileDropPreview): boolean {
 		return (
-			mobileDropPreview?.kind === 'row-position' &&
-			mobileDropPreview.serverUrl === serverUrl &&
-			mobileDropPreview.position === position
+			preview?.kind === 'row-position' &&
+			preview.serverUrl === serverUrl &&
+			preview.position === position
 		);
 	}
 
-	function isMakeFolderPreview(serverUrl: string): boolean {
-		return mobileDropPreview?.kind === 'make-folder' && mobileDropPreview.serverUrl === serverUrl;
+	function isMakeFolderPreview(serverUrl: string, preview = mobileDropPreview): boolean {
+		return preview?.kind === 'make-folder' && preview.serverUrl === serverUrl;
 	}
 
 	$: if (mobile && !mobileFolderStateInitialized) {
@@ -887,10 +887,10 @@
 					<div
 						class="switcher-group"
 						class:in-folder={item.kind === 'folder'}
-						class:move-selected={isMovingFolder(item.id)}
-						class:drop-before={mobile && isGroupPreview(item.id, 'before')}
-						class:drop-after={mobile && isGroupPreview(item.id, 'after')}
-						class:drop-join={mobile && isJoinFolderPreview(item.id)}
+						class:move-selected={isMovingFolder(item.id, mobileMove)}
+						class:drop-before={mobile && isGroupPreview(item.id, 'before', mobileDropPreview)}
+						class:drop-after={mobile && isGroupPreview(item.id, 'after', mobileDropPreview)}
+						class:drop-join={mobile && isJoinFolderPreview(item.id, mobileDropPreview)}
 						data-drop-group-id={mobile ? item.id : undefined}
 						data-drop-group-kind={mobile ? item.kind : undefined}
 						data-drop-group-folder-id={mobile && item.kind === 'folder' ? item.folder.id : undefined}
@@ -902,7 +902,7 @@
 									<button
 										type="button"
 										class="switcher-folder-toggle"
-										aria-expanded={isFolderExpanded(item.folder.id)}
+										aria-expanded={isFolderExpanded(item.folder.id, mobile, expandedFolderIds)}
 										use:longpress={{ duration: 430, cancelOnMove: 18, onLongPress: (event) => startMobileFolderMove(item, event) }}
 										on:click={() => handleFolderHeaderTap(item.folder.id)}
 									>
@@ -962,19 +962,19 @@
 							</div>
 						{/if}
 
-						{#if shouldRenderGroupMembers(item)}
+						{#if shouldRenderGroupMembers(item, mobile, expandedFolderIds)}
 							<div class="switcher-rows">
 								{#each groupMembers(item) as server (server.url)}
-									{@const unread = getServerFollowUnreadCount(server.url)}
+									{@const unread = getServerFollowUnreadCount(server.url, $followUnreadCountsByServer)}
 									{@const under = !server.isActive && waitsToBeOpened(server.url) ? $_('switcher.waits') : serverHostLabel(server.url)}
 									<div
 										class="switcher-row"
 										class:active={server.isActive}
 										class:editing={editingUrl === server.url}
-										class:move-selected={isMovingServer(server.url)}
-										class:drop-before={mobile && isRowPreview(server.url, 'before')}
-										class:drop-after={mobile && isRowPreview(server.url, 'after')}
-										class:drop-make-folder={mobile && isMakeFolderPreview(server.url)}
+										class:move-selected={isMovingServer(server.url, mobileMove)}
+										class:drop-before={mobile && isRowPreview(server.url, 'before', mobileDropPreview)}
+										class:drop-after={mobile && isRowPreview(server.url, 'after', mobileDropPreview)}
+										class:drop-make-folder={mobile && isMakeFolderPreview(server.url, mobileDropPreview)}
 										data-drop-row-url={mobile ? server.url : undefined}
 										data-drop-row-item-id={mobile ? item.id : undefined}
 										data-drop-row-item-kind={mobile ? item.kind : undefined}
@@ -1058,7 +1058,7 @@
 
 										{#if mobile && mobileMove?.kind === 'server' && !mobileDragState}
 											<div class="switcher-move-targets switcher-move-targets--row">
-												{#if isMovingServer(server.url)}
+												{#if isMovingServer(server.url, mobileMove)}
 													<span class="w-tag">{$_('switcher.moving_tag')}</span>
 												{:else}
 													<button type="button" class="w-btn w-btn--sm" on:click={() => moveMobileServerRelativeToServer(server, item, 'before')}>{$_('lore_history.before')}</button>

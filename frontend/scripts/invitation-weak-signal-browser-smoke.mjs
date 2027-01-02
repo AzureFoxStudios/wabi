@@ -6,7 +6,8 @@
 // - the next start screen speaks to somebody who has just joined, and makes room for the app, also when
 //   the end of that page comes long after everything else;
 // - a stylesheet that gets lost comes again by itself, and one that is gone from the server holds nothing up;
-//   for a script, "Try again" brings the page with the invitation back;
+// - a script that gets lost: the page starts over by itself, still with the invitation. One that stays away ends
+//   in "Try again", which does the same;
 // - no signal at all after "Join": the page stays and goes on by itself, and Back does not lead to it;
 // - an invitation to another server counts only there, never under this address;
 // - "I'm somebody else" signs the first person out.
@@ -95,7 +96,9 @@ try {
 
 		// Somebody types, and the app's files begin to come: the first half of each, then nothing more.
 		await page.locator('#new-name').waitFor();
+		assert.deepEqual([...asked].filter((path) => /\/nodes\//.test(path) && !html.includes(path)), [], 'and none is found out about later');
 		assert.equal(await page.locator('link[data-wabi-look]').evaluateAll((links) => links.every((link) => link.media === 'all')), true, 'the page has its styles');
+		assert.equal(await page.locator('#new-name').evaluate((field) => getComputedStyle(field).borderTopWidth), '1px', 'the field has its edge before anything of the app is here');
 		trouble = (path) => app.includes(path) ? 'half' : undefined;
 		await page.locator('#new-name').fill('Mia');
 		await until('typing starts the download', () => waiting.size >= 4);
@@ -136,17 +139,39 @@ try {
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		await page.locator('#new-name').waitFor();
 		const looks = await page.locator('link[data-wabi-look]').evaluateAll((links) => links.map((link) => [new URL(link.href).pathname, link.media, link.sheet?.cssRules.length > 0]));
-		assert.ok(looks.length && looks.every(([path, media, rules]) => cut.get(path) === 3 && media === 'all' && rules), JSON.stringify(looks));
+		assert.equal(looks.length, files.styles.join.length);
+		assert.ok(looks.every(([path, media, rules]) => cut.get(path) === 3 && media === 'all' && rules), JSON.stringify(looks));
 		letGo();
 		await page.context().close();
 	}
 
 	{ // One that is gone from the server: the page opens without it.
-		const { page } = await phone(), gone = /<link href="([^"]+)"[^>]* data-wabi-look>/.exec(html)[1];
+		const { page } = await phone(), [gone] = files.styles.join;
 		trouble = (path) => path === gone ? 'gone' : undefined;
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		await page.locator('#new-name').waitFor();
 		letGo();
+		await page.context().close();
+	}
+
+	{ // Some browsers ask again for a lost script by themselves. The page is open then, and nothing loads it anew under somebody's hands.
+		const { page } = await phone(), kept = [];
+		let hold = true;
+		await page.route('**/_app/immutable/**', async (route) => {
+			if (hold && route.request().resourceType() === 'fetch') await new Promise((go) => kept.push(go));
+			await route.continue();
+		});
+		// What such a browser says about the first try, before the app's own code runs.
+		await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { void Promise.reject(new TypeError('Importing a module script failed.')); }));
+		await page.goto(await invite(), { waitUntil: 'commit' });
+		await page.locator('#new-name').waitFor();
+		await until('the start had begun to look after its files', () => kept.length > 0);
+		await page.evaluate(() => { window.before = true; });
+		hold = false;
+		for (const go of kept) go();
+		await page.waitForTimeout(3000);
+		assert.equal(await page.evaluate(() => window.before), true, 'the page stays');
+		assert.ok(await page.locator('#new-name').isVisible(), 'with its form');
 		await page.context().close();
 	}
 
@@ -203,20 +228,68 @@ try {
 		await page.context().close();
 	}
 
-	// A script that gets lost: no browser asks for it again by itself, so the page says so. Without the first of
-	// these nothing starts. Without the second, the invitation's own, everything does and ends in an error page.
+	{ // From a page of the app to an invitation and back, as the desktop app does it: each has its own sheets, so the app loads anew.
+		const { page, broken } = await phone();
+		const go = async (to) => {
+			await page.evaluate((to) => { window.before = true; const link = Object.assign(document.createElement('a'), { href: to, id: 'go' }); document.querySelector('.app-content-layer, .public-page').append(link); link.click(); }, to);
+			await page.waitForURL((url) => url.pathname === to, { waitUntil: 'commit' });
+		};
+		const anew = () => page.evaluate(() => !window.before).catch(() => false);
+		await page.goto(`http://${home}/privacy`);
+		await page.locator('.public-page').waitFor();
+		await go('/join');
+		await page.getByRole('heading', { name: 'Open your invitation again' }).waitFor();
+		assert.equal(await anew(), false, 'the way there is one inside the page');
+		await page.goBack();
+		await until('Back loads the app anew', anew);
+		await page.locator('.public-page').waitFor();
+		assert.equal(new URL(page.url()).pathname, '/privacy');
+		await go('/join');
+		await page.getByRole('heading', { name: 'Open your invitation again' }).waitFor();
+		await go('/terms');
+		await until('so does a link', anew);
+		await page.locator('.public-page').waitFor();
+
+		// An address that leads nowhere has no layout around it, and the way out of it loads anew too.
+		await page.goto(`http://${home}/nowhere/at/all`);
+		await page.locator('#error-title').waitFor();
+		await page.evaluate(() => { window.before = true; });
+		await page.getByRole('navigation').getByRole('link', { name: 'Privacy' }).click();
+		await until('a link on the error page loads anew', anew);
+		await page.locator('.public-page').waitFor();
+		assert.deepEqual(broken, []);
+		await page.context().close();
+	}
+
+	// A script that gets lost: no browser asks for it again by itself, so the page fetches it and starts over, and says
+	// so when that takes long. Without the first of these nothing starts. Without the second, the invitation's own,
+	// everything does and would end in an error page.
 	for (const script of [/"(\/_app\/immutable\/entry\/app\.[^"]+\.js)"/.exec(html)[1], files.join.find((path) => /\/nodes\/(?![01]\.)[^/]+\.js$/.test(path))]) {
 		const { page, start } = await phone();
 		trouble = (path) => path === script ? 'cut' : undefined;
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		const lost = start.getByText('Part of this page got lost on the way.', { exact: true });
 		await lost.waitFor();
-		if (script.includes('/nodes/')) await page.locator('#error-title').waitFor({ state: 'attached' }); // behind the start screen
-		assert.ok(await lost.isVisible());
+		assert.equal(await page.locator('#error-title').count(), 0, 'no error page');
 		assert.equal(await start.getByText('Work offline', { exact: true }).isVisible(), false);
 		letGo();
-		await start.getByRole('button', { name: 'Try again' }).click();
 		await page.locator('#new-name').waitFor(); // the form: the page still has the invitation
+		await page.context().close();
+	}
+
+	{ // One that stays away although the server answers: three more starts, then the page stands still, and its button works.
+		const { page, start } = await phone(), script = files.join.find((path) => /\/nodes\/(?![01]\.)[^/]+\.js$/.test(path));
+		let starts = 0;
+		page.on('domcontentloaded', () => starts++);
+		trouble = (path) => path === script ? 'gone' : undefined;
+		await page.goto(await invite(), { waitUntil: 'commit' });
+		const lost = start.getByText('Part of this page got lost on the way.', { exact: true });
+		for (let wait = 0; !(starts === 4 && await lost.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
+		await page.waitForTimeout(3000);
+		assert.equal(starts, 4, 'the page does not start over for ever');
+		letGo();
+		await start.getByRole('button', { name: 'Try again' }).click();
+		await page.locator('#new-name').waitFor();
 		await page.context().close();
 	}
 	console.log('PASS: an invitation on a weak signal');

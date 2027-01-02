@@ -122,10 +122,34 @@ export function isEncryptedImageAttachment(attachment: {
 	);
 }
 
-/** A covered message shows a picture or a film as a blur. Any other file would say its name. */
+/** The name of the cover over one picture or film of a message. */
+export const attachmentCover = (messageId: string, file: { fileUrl?: string }): string => `${messageId}/${file.fileUrl}`;
+
+/** In a covered message each picture and each film has a plate of its own (MediaCover.svelte). Any other file waits with the message. */
 export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
 	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);
 	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
+}
+
+/** Everything a message of files could draw or ask about: its list, and its own file, which may have another name than the same one in the list. */
+export function filesOf<File extends Partial<FileAttachment>>(message: Partial<FileAttachment> & { files?: (File | null | undefined)[] }): Partial<FileAttachment>[] {
+	const files = (message.files ?? []).filter((file): file is File => Boolean(file));
+	return files.length === 0 || (message.fileUrl && (message.fileName || !files.some((file) => file.fileUrl === message.fileUrl))) ? [message, ...files] : files;
+}
+
+/**
+ * The addresses of a message's files that the gate for other servers has to ask about (RemoteMediaGate.svelte),
+ * as `remoteAttachmentUrls` reads them: everything that could be drawn, its own file as well as its list,
+ * whichever of the two is drawn. `waits` says which has a cover of its own that is still closed: the gate would
+ * print its address, and behind its cover it loads nothing. An album draws its files without covers.
+ */
+export function filesToAskFor<File extends Partial<FileAttachment>>(
+	message: Partial<FileAttachment> & { files?: (File | null | undefined)[] },
+	isAlbum: boolean,
+	waits: (file: Partial<FileAttachment>) => boolean
+): { fileUrl?: string; files: (File | null | undefined)[] } {
+	const asks = (file: Partial<FileAttachment> | null | undefined) => isAlbum || !file || !waits(file);
+	return { fileUrl: asks(message) ? message.fileUrl : undefined, files: (message.files ?? []).filter(asks) };
 }
 
 export function getFileIcon(fileName?: string): string {
@@ -148,7 +172,7 @@ export function getFileIcon(fileName?: string): string {
 /** Short mono label for a file: its extension in capitals ("PDF", "BLEND"), or FILE when it has none. */
 export function fileExtLabel(fileName?: string): string {
 	const ext = fileName?.includes('.') ? fileName.split('.').pop() || '' : '';
-	return /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
+	return /^[a-z0-9]{1,8}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
 }
 
 export function formatFileSize(bytes?: number): string {

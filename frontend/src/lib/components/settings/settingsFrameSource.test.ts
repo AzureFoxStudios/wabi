@@ -161,7 +161,7 @@ describe('Appearance', () => {
 });
 
 test('every place that opens Settings at a page names it the way the listener reads it', () => {
-	const callers = ['../../../routes/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
+	const callers = ['../../../routes/(app)/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
 	for (const caller of callers) {
 		// A bare string was ignored, so the low-power notice's link opened Profile.
 		expect(read(caller)).not.toMatch(/'wabi:open-settings', \{ detail: '/);

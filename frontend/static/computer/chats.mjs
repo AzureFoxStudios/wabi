@@ -1,10 +1,11 @@
 // The T3 Code chats of this computer, for its owner's eyes in Wabi: the names while they look at
 // the list, and the text of a chat while they have it open. Reads only, and never for an AI.
 // Which projects may be shown is decided here, on this computer.
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { webLink } from './dispatch.mjs';
-import { head } from './words.mjs';
+import { exact, head, stamp } from './words.mjs';
 
 const LOOK = 8000; // Between two looks at the list while somebody has it open.
 const MOST = 250;
@@ -16,6 +17,11 @@ const GRACE = 120_000; // A linked machine that is silent this long is named, an
 const READING = 6000; // For all texts of one call together: orders must not wait for a chat.
 const REST = 30_000;
 const LATER = Symbol('later');
+/** What a chat does right now, in one word. Never what it does it with: a command can hold a secret. */
+const NOW = { assistant_message: 'writing', command_execution: 'command', file_change: 'files', file_search: 'search', web_search: 'search', dynamic_tool: 'tool', subagent: 'tool' };
+const size = (text) => [...text].length; // As Wabi counts.
+/** Says which words a piece goes on from, so that Wabi never hangs it onto others. */
+const mark = (text) => text && createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 export const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
 /** T3 Code hands out a message while it is still being written, and marks it. */
@@ -65,6 +71,17 @@ const doing = (thread) => thread.waitingForInput ? 'asks' : RUNNING.has(thread.s
 /** Whether the person chose this project on this computer. A project of the same number on another machine is another one. */
 export const shows = (show, thread) => show === 'all' || (Array.isArray(show) && show.some((project) => project.id === thread.projectId && (project.env ?? null) === (thread.env ?? null)));
 
+const twice = (all) => new Set(all).size < all.length;
+/**
+ * A question as the person can answer it in Wabi. None when only T3 Code can: an answer from Wabi has to have room
+ * to say so, and it names questions and options by their words, so none of them may be there twice.
+ */
+function answerable(id, questions) {
+	const form = { id, questions: questions.map(({ id, question, options = [], multiSelect, minSelections, required }) => ({
+		id, text: question, options: options.map(({ label, description }) => ({ label, about: description && description !== label ? description : '' })), several: !!multiSelect, least: minSelections ?? 1, must: required !== false,
+	})) };
+	return questions.length && questions.length <= 10 && !questions.some(exact) && !twice(questions.map(({ id }) => id)) && !questions.some(({ options = [] }) => twice(options.map(({ label }) => label))) && bytes(form) <= 12_000 ? form : null;
+}
 /** A machine without a chosen project is none of Wabi's business, not even that it is away. */
 export const asked = (show, env) => show === 'all' || (Array.isArray(show) && show.some((project) => project.env === env));
 
@@ -85,14 +102,27 @@ export class Shown {
 export class Reader {
 	constructor({ shown, t3, log, SignedOut }) {
 		Object.assign(this, { shown, t3, log, SignedOut, show: null });
-		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
+		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.bit = 1; this.carried = 0; this.skip = false; this.unsure();
+		// Of the open chats: the answer that is being written, what Wabi has of it, and what it gets with this call.
+		this.now = new Map(); this.gave = new Map(); this.giving = new Map(); this.acts = new Map(); this.forms = new Map(); this.grows = false; this.grew = 0; this.grewAt = 0;
 	}
 	/** Nobody knows what arrived: the next names are a whole list again. */
 	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; this.partly = false; }
 	/** Wabi did not take it: nobody looks, as far as is known, until it says so again. */
-	refused() { this.unsure(); this.wanted = null; this.answered.clear(); }
+	refused() { this.unsure(); this.wanted = null; this.answered.clear(); this.halt(); }
+	/** Nothing half-written is kept, here or for the next call. */
+	halt() { this.now.clear(); this.gave.clear(); this.giving.clear(); this.acts.clear(); this.forms.clear(); }
 	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
-	lost() { this.unsure(); if (this.carried > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
+	lost() {
+		this.unsure();
+		if (this.carried + this.grew <= LEAST) return;
+		const least = LEAST / ROOM, less = (part) => Math.max(least, part / 4);
+		this.skip = true;
+		// A growing answer has a size of its own and gets smaller first: a finished one is not cut short because of it.
+		if (this.carried <= LEAST || (this.grew > LEAST && this.bit > least)) this.bit = less(this.bit); else this.part = less(this.part);
+	}
+	/** Words came a moment ago in a chat that somebody reads. */
+	get grown() { return this.active && this.now.size > 0 && Date.now() - this.grewAt < 10_000; }
 	get active() { return Date.now() >= this.restUntil && (!!this.wanted?.looking || !!this.wanted?.open.length); }
 	/** Somebody looks at an empty page. */
 	get due() { return this.active && !this.blind && !!this.show && (!this.base || this.partly || this.wanted.open.some((open) => !this.answered.has(open.key) || (open.before !== null && !open.trouble))); }
@@ -149,20 +179,20 @@ export class Reader {
 
 	/** What a call brings along, beside a report of `spent` bytes. */
 	async bring(spent = 0) {
-		this.sending = null; this.carried = 0; this.mine = [];
+		this.sending = null; this.carried = 0; this.grew = 0; this.mine = []; this.quiet = false;
 		const { show, told } = this.shown.read();
 		this.telling = null;
 		if (!told) {
 			// Chosen anew: Wabi drops everything from before, and only then hears what may be shown now.
-			this.telling = { show }; this.show = null; this.rows = new Map(); this.read = false; this.lookedAt = 0; this.unsure();
+			this.telling = { show }; this.show = null; this.rows = new Map(); this.read = false; this.lookedAt = 0; this.unsure(); this.halt();
 			return { shown: false, names: null, pages: [] };
 		}
 		this.show = show;
-		if (!show) return { shown: false, names: null, pages: [] };
+		if (!show) { this.halt(); return { shown: false, names: null, pages: [] }; }
 		if (this.active) await this.look();
 		const silent = this.blind ? { silent: true } : {};
 		if (!this.active) return { shown: true, ...silent, names: null, pages: [] };
-		if (this.skip) { this.skip = false; return { shown: true, ...silent, names: null, pages: [] }; }
+		if (this.skip) { this.skip = false; this.quiet = true; return { shown: true, ...silent, names: null, pages: [] }; }
 		let room = Math.min(ROOM * this.part, CALL - spent);
 		this.room = room;
 		const names = this.wanted.looking ? this.names(Math.min(NAMES, room - 3000)) : null;
@@ -172,21 +202,24 @@ export class Reader {
 		const turn = ({ key }) => this.turns.get(key) ?? 0;
 		for (const open of this.wanted.open.slice(0, 3).sort((a, b) => turn(a) - turn(b))) {
 			const row = this.rows.get(open.key);
-			if (!row) continue; // Not on the list: not read, whoever asks.
+			if (!row) { this.now.delete(open.key); continue; } // Not on the list: not read, whoever asks.
 			const machine = row.thread.env ?? 'here', left = until - Date.now();
+			const read = { over: false };
 			let page;
 			try {
 				// One that was silent a moment ago does not hold up the others.
 				if (this.rests.get(machine) > Date.now()) throw new Error('No answer');
 				if (left < 1000) continue;
 				this.turns.set(open.key, Date.now());
-				page = await within(this.page(open, row.thread, room - 1000, !names && !pages.length), left);
+				page = await within(this.page(open, row.thread, room - 1000, !names && !pages.length, read), left);
 				this.rests.delete(machine);
 			} catch (error) {
+				read.over = true;
 				if (error instanceof this.SignedOut) throw error;
 				const rests = this.rests.get(machine) > Date.now();
 				if (!error.refused && !rests && left < READING * 0.75) continue; // The others took the time, that says nothing about this one.
 				if (!error.refused && !rests) this.rests.set(machine, Date.now() + REST);
+				this.now.delete(open.key);
 				const trouble = error.refused ? 'refused' : 'no_answer'; // The app has the words.
 				page = trouble === open.trouble && open.before === null ? null : { key: open.key, messages: [], before: open.before, earlier: null, question: open.question, trouble };
 			}
@@ -194,36 +227,49 @@ export class Reader {
 			this.answered.add(open.key);
 			if (page) { pages.push(page); room -= bytes(page); }
 		}
+		// Chosen anew while T3 Code was read: nothing of that goes out. The next call says that it changed.
+		const chosen = this.shown.read();
+		if (!chosen.told || JSON.stringify(chosen.show) !== JSON.stringify(show)) { this.halt(); this.sending = null; this.mine = []; this.quiet = true; return { shown: true, ...silent, names: null, pages: [] }; }
 		const brought = { shown: true, ...silent, names, pages };
 		this.carried = bytes(brought);
 		return brought;
 	}
 
-	async page(open, { threadId, env, projectId }, room, alone) {
+	async page(open, { threadId, env, projectId }, room, alone, read = { over: false }) {
 		const place = { threadId, ...(env ? { environmentId: env } : {}) };
 		const forward = open.before === null && open.after !== null;
-		let from = open.after, messages = [], thread, earlier = null;
+		let from = open.after, messages = [], thread, earlier = null, writes = null;
 		const mine = new Map(); // Written in Wabi: shown there as the person's, without the line for the chat.
 		for (let tries = 0; tries < 5; tries++) {
 			const got = await this.t3.tool('t3_thread_read', { ...place, maxCharsPerItem: 20_000, limit: PAGE, ...(forward ? { afterPosition: from } : open.before !== null ? { beforePosition: open.before } : {}) });
+			if (read.over) return null; // Nobody waits for it any more, and things may have changed.
 			({ thread } = got);
-			if (thread.projectId !== undefined && thread.projectId !== projectId) return null; // Moved: the next list says whether it may be shown.
+			if (thread.projectId !== undefined && thread.projectId !== projectId) { this.now.delete(open.key); return null; } // Moved: the next list says whether it may be shown.
 			const items = [...got.items].sort((a, b) => a.position - b.position);
 			// Up to the first one that is still being written: what comes after it follows when it is whole.
 			const half = items.findIndex((item) => !written(item) && item.runId === thread.activeRunId);
+			writes = items[half] ?? null;
 			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => {
 				const own = item.type === 'user_message' && item.messageId ? this.own?.(item, open.key) : null, line = own ? head(own.by, own.number) : '';
 				if (own) mine.set(item.position, own.number);
 				return {
 					position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
-					text: clip((line && item.text.startsWith(line) ? item.text.slice(line.length) : item.text).trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
+					text: clip((!own ? item.text : item.text.startsWith(line) ? item.text.slice(line.length) : item.text.replaceAll(` ${stamp(own.by, own.number)}`, '')).trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
 				};
 			});
 			if (!forward) earlier = got.earlierPosition != null;
 			if (messages.length || half >= 0 || !forward || !got.hasMore || got.nextPosition == null) break;
 			from = got.nextPosition;
 		}
-		const question = thread.pendingRequestCount ? await this.asks(place) : null;
+		const asked = thread.pendingRequestCount ? await this.asks(place) : null, question = asked?.text ?? null;
+		if (read.over) return null;
+		if (asked && (question !== open.question || (asked.form?.id ?? null) !== open.form)) {
+			// It can have moved to another project while its question was read.
+			const { thread } = await this.t3.tool('t3_thread_read', { ...place, limit: 1, maxCharsPerItem: 1 });
+			if (read.over) return null;
+			if (thread.projectId !== undefined && thread.projectId !== projectId) { this.now.delete(open.key); this.forms.delete(open.key); return null; }
+		}
+		if (asked?.form) this.forms.set(open.key, asked.form); else this.forms.delete(open.key);
 		if (question) room -= bytes(question);
 		if (room < 0 && !alone) return LATER;
 		// The newest of a first page, the oldest of what is new: the rest comes with the next report.
@@ -238,21 +284,73 @@ export class Reader {
 			}
 			kept.push(message); room -= size;
 		}
+		if (open.before === null) this.grow(open.key, place, thread, forward && kept.length < messages.length ? null : writes);
 		for (const { position } of kept) if (mine.has(position)) this.mine.push({ key: open.key, position, number: mine.get(position) });
 		if (!kept.length && question === open.question && !open.trouble && earlier === null) return null;
 		return { key: open.key, messages: forward ? kept : kept.reverse(), before: open.before, earlier, question, trouble: null };
 	}
+	/** T3 Code gives an answer out while it is written, in whole paragraphs or not at all, as the person set it there. */
+	grow(key, place, thread, item) {
+		if (!this.grows) return;
+		const text = item?.type === 'assistant_message' ? clip(item.text, 20_000).trim() : '';
+		const works = !!thread.activeRunId && !thread.pendingRequestCount;
+		const doing = !works ? null : text ? 'writing' : this.act(key, place, thread);
+		if (!works || text) this.acts.delete(key);
+		if (text && text !== this.now.get(key)?.text) this.grewAt = Date.now();
+		if (text || doing) this.now.set(key, { position: text ? item.position : null, text, doing }); else this.now.delete(key);
+	}
+	/** What it did when T3 Code was last asked. Asked again beside the round: nothing waits for it. */
+	act(key, place, { projectId }) {
+		const act = this.acts.get(key) ?? { doing: 'thinking', asking: false };
+		this.acts.set(key, act);
+		if (!act.asking) {
+			act.asking = true;
+			within(this.t3.tool('t3_thread_read', { ...place, view: 'activity', limit: 1, maxCharsPerItem: 1 }), READING).then(({ items, thread }) => {
+				// It may have moved to another project just now.
+				act.doing = thread?.projectId === projectId && items[0] && !written(items[0]) ? NOW[items[0].type] ?? 'thinking' : 'thinking';
+			}).catch(() => undefined).finally(() => { act.asking = false; });
+		}
+		return act.doing;
+	}
+	/** For one call: only what Wabi does not have yet, and as much as there is room for. The rest comes with the next ones. */
+	growing(most) {
+		this.giving = new Map(); this.grew = 0;
+		if (!this.grows) return {};
+		if (this.quiet) { this.giving = new Map(this.gave); return { quiet: true }; } // Says nothing about it: what Wabi shows stays.
+		let room = Math.min(most, ROOM * Math.min(this.part, this.bit) - this.carried);
+		const growing = (this.wanted?.open ?? []).flatMap(({ key }) => {
+			const now = this.now.get(key), had = this.gave.get(key);
+			if (!now || !this.rows.has(key)) return [];
+			const on = had && had.position === now.position && now.text.startsWith(had.text) ? had.text : '';
+			let more = now.text.slice(on.length);
+			while (more && bytes(more) > room) more = room < 100 ? '' : clip(more, Math.floor(more.length * Math.min(0.9, room / bytes(more))));
+			room -= bytes(more);
+			// Written anew, and no room for any of it: the old words stand until there is.
+			const gets = !more && now.text && !on && had ? had : { position: now.position, text: on + more };
+			this.giving.set(key, gets);
+			const from = gets === had ? had.text : on;
+			return [{ key, position: gets.position, from: size(from), after: mark(from), text: more, doing: now.doing }];
+		});
+		this.grew = bytes(growing);
+		return { growing };
+	}
 	async asks(place) {
 		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', ...place });
-		if (!requestIds.length) return '?permission'; // The app has the words.
+		if (!requestIds.length) return { text: '?permission' }; // The app has the words.
 		const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', ...place, requestId: requestIds[0] });
-		return clip(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'), 8000) || '?elsewhere';
+		const text = clip(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'), 8000) || '?elsewhere';
+		return { text, form: answerable(requestIds[0], questions) };
 	}
 
 	/** What Wabi answered to it. An older Wabi says nothing about chats. */
-	took(answer) {
+	took(answer, missing) {
+		// An older Wabi says nothing about it, and gets nothing. Of those it names it lacks the beginning.
+		this.grows = Array.isArray(missing);
+		this.gave = new Map([...this.giving].filter(([key]) => this.grows && !missing.includes(key)));
+		for (const key of this.now.keys()) if (!answer?.open?.some((open) => open.key === key)) this.now.delete(key);
 		// The line took a big one: more again next time.
-		if (this.carried > this.room / 2) this.part = Math.min(1, this.part * 2);
+		if (this.carried + this.grew > this.room / 2) this.part = Math.min(1, this.part * 2);
+		if (this.carried + this.grew > ROOM * this.bit / 2) this.bit = Math.min(1, this.bit * 2);
 		if (answer?.error) { if (this.refusal !== answer.error) this.log('Wabi does not take the chats:', answer.error); this.refusal = answer.error; this.refused(); this.restUntil = Date.now() + 60_000; return; }
 		this.refusal = null;
 		if (answer && this.telling) {

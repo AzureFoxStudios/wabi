@@ -1,5 +1,6 @@
 import { tick } from 'svelte';
 import { CLOSED, copiedText, COVER_TURNED } from '$lib/copiedText';
+import { loadHeld } from '$lib/hiddenWords';
 
 export { CLOSED };
 
@@ -78,7 +79,7 @@ export function opensHidden(page: HTMLElement, { label, changed }: { label: stri
 		const target = event.target as Element;
 		const cover = target.closest<HTMLElement>('.spoiler[data-spoiler="true"]');
 		if (!cover || spoilerKeepsClick(cover, false, target)) return;
-		cover.classList.toggle('revealed');
+		if (cover.classList.toggle('revealed')) loadHeld(cover);
 		dress(cover);
 		// A closed cover takes the press from the link under it.
 		event.preventDefault();

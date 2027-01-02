@@ -42,7 +42,7 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/chat/ChatHeader.svelte: pinned', why: later },
 	{ where: 'lib/components/lore/LoreCommitLog.svelte: changed', why: 'What one version changed: the row shows the change beside it, the file itself is in Files.' },
 	{ where: 'lib/components/lore/LoreProjectWorkspace.svelte: SECTIONS', why: goes },
-	{ where: 'lib/components/message/MessageFileContent.svelte: (allFilesShown ? message.files : message.files.slice(0, 4))', why: later },
+	{ where: 'lib/components/message/MessageFileContent.svelte: (allFilesShown ? gridFiles : gridFiles.slice(0, 4))', why: later },
 	{ where: 'lib/components/message/RemoteMediaGate.svelte: urls', why: outside },
 	{ where: 'lib/components/profile/ProfileBlock.svelte: links', why: outside },
 	{ where: 'lib/components/settings/SettingsParts.svelte: parts', why: goes },
@@ -51,7 +51,7 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/games/GamesWorkspace.svelte: draft', why: 'The row unfolds its own settings; the shelf on the profile has the menu.' },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
-	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
+	{ where: 'routes/(app)/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
 	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer: opening it is all there is to do in the list, writing happens in the chat.' },
-	{ where: 'routes/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
+	{ where: 'routes/(app)/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
 ];
