@@ -20,6 +20,7 @@
 	import { isPicture } from '$lib/business/projectReviews';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
+	import { attachmentCover, hasOwnCover } from '$lib/components/message/messageItemUtils';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
@@ -46,8 +47,10 @@
 	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString($dateLocale, { year: 'numeric', month: 'short', day: 'numeric' });
 	/** By the server, or because this person hides everything on it: then the words wait here too. */
 	const roomOf = (hit: Hit) => $channels.find((room) => String(room.id) === hit.roomId);
+	/** A picture or film in a message has a cover of its own, as in the chat. Any other file waits with its message. */
+	const coverOf = (hit: Hit) => hit.workId ?? (hit.kind === 'file' && hasOwnCover({ fileName: hit.title }, false) ? attachmentCover(hit.id, { fileUrl: hit.link }) : hit.id);
 	const isHidden = (hit: Hit) => Boolean(hit.covered) || hit.state === 'spoiler'
-		|| ((hit.kind === 'message' || hit.kind === 'file') && $isCovered(hit.workId ?? hit.id, false, roomOf(hit)?.forceSpoiler === true));
+		|| ((hit.kind === 'message' || hit.kind === 'file') && $isCovered(coverOf(hit), false, roomOf(hit)?.forceSpoiler === true));
 	/** A server from before this finds a picture of an album and does not say whether it is covered. Then it is not loaded here. */
 	const tellsCovers = (hit: Hit) => Boolean(hit.workId || hit.state);
 	function standing(hit: Hit): string {

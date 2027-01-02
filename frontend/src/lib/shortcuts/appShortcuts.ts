@@ -25,7 +25,7 @@ export interface ShortcutArea {
 export const UNLISTED_NOTE =
 	'Only keys that are bound today and have been checked are listed. Calls, the whiteboard, maps and the gallery viewer have their own key handling that is not listed yet.';
 
-// MainLayout.svelte, routes/+page.svelte, jumpIndex.ts.
+// MainLayout.svelte, routes/(app)/+page.svelte, jumpIndex.ts.
 const GENERAL: ShortcutArea = {
 	id: 'general',
 	title: 'Anywhere in Wabi',

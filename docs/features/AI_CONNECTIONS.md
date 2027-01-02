@@ -396,7 +396,11 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     The list holds 250 chats at most and says how many more there are. Of one chat 600 messages or 400 KB are held.
     Whoever runs the server could read along while it is open, and the page says so.
   - Only you get them. No AI does, not yours either: `list_coding_sessions` is another list, and no order can name one of these chats.
-  - What an AI is still writing is not passed on. A message comes when it is finished.
+  - An answer shows while it is being written, in the chat that is open, and a line says what the chat does: thinks, writes, runs a
+    command, works on files, looks something up, uses a tool. Never which command or file. Only the new piece goes over the line, a page asks one thing
+    at a time, and the finished message takes the place of the growing one. What is not finished is in memory only, like the rest.
+    T3 Code hands answers out in whole paragraphs. Somebody who set it there to show an answer when it is done gets it that way here too.
+    It needs the newest program on the computer; with an older one a message comes when it is finished.
   - Words from a chat are shown as plain text: no pictures, no links of theirs.
   - The list sends only what changed, about every eight seconds while somebody looks.
 - **Writing into a chat from there** is a choice of its own. After the projects that may show, the program asks which of them you
@@ -414,7 +418,13 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     `read_my_persons_words`, for which its AI needs its own connection to this Wabi server. It gets the words, when they were written and for which chat.
     Only the AIs of that same member get an answer, for a day at most (only the newest 200 messages or 1 MB are kept), and it rests on that member's sign-in and on whoever runs the server.
     The answer says how far it counts: for everyday things. Deleting, money and keys need the person in T3 Code itself.
-  - A question or a request for permission is still answered in T3 Code.
+  - A question of the chat is answered there too, with its options or in own words, all parts together. T3 Code sets no mark of its own on
+    an answer and takes one answer only, so each carries who gave it in Wabi and the number to look it up by. A question that
+    takes only its exact options has no room for that, and neither has a bare number, date or address: those are answered in T3 Code, and so is a request
+    for permission. Looked up by its number, an answer comes with what was asked, and it says that the chat wrote the questions and
+    the person only the answers. Wabi puts that together from the question it showed, not from what the page sends. A question with two parts or two options
+    of the same words is answered in T3 Code as well. What waits is for the computer that showed the question: another one of the
+    member, or an older program that cannot answer, does not get it. T3 Code adds the question and its answer to the chat as a message, and Wabi shows that one as the person's.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
