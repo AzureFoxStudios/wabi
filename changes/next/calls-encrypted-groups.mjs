@@ -1,5 +1,5 @@
 /** Theo calls his group in a small window. Nora and Jun pick up on computers of their own: all of them make their keys, as everybody's apps do. */
-export const look = { width: 560, height: 480 };
+export const look = { width: 560, height: 440 };
 export default async ({ page, open, visit }) => {
 	const others = [await visit('nora'), await visit('jun')];
 	await open.chat('Secret level');
