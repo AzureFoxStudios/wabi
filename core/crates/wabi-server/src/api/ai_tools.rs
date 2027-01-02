@@ -324,6 +324,9 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
         other => words(other),
     })?;
     name_people(&server, &mut out).await;
+    if name == "read_chat" {
+        super::ai_polls::attach(&server, &mut out).await;
+    }
     say_if_empty(name, &mut out);
     if matches!(connection.reach, Reach::Project(_)) {
         // This kind of connection was given the cards and the wiki, not the forum.
