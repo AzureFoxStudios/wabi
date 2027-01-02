@@ -57,7 +57,7 @@ const FORGET_MS = 600_000;
 /** What a room has to know of a connection besides. */
 interface About {
 	/** Before or after the key of now was used for the first time (`order`). */
-	readonly came: number;
+	came: number;
 	/** Its card was asked for at this moment. `wanted`: it has to be, for what waits for it or because it may be another one now. */
 	wantedAt: number;
 	wanted: boolean;
@@ -125,7 +125,7 @@ export class RoomLock extends GroupLock {
 	protected override stateOf(member: Member): LockState {
 		const { device } = member, { needsSince, lacksSince } = this.of(member), since = lacksSince ?? needsSince;
 		const lacks = since !== null && this.now() - since >= MOMENT_MS;
-		return lacks || device?.keys.size || device?.changed || (device && !device.accepted) ? super.stateOf(member) : 'locked';
+		return lacks || device?.keys.size || (device && !device.accepted) ? super.stateOf(member) : 'locked';
 	}
 
 	protected override get patience(): number { return Math.max(super.patience, this.asksAfter); }
@@ -263,6 +263,12 @@ export class RoomLock extends GroupLock {
 		while (!this.over && this.now() < until && unknown().length) await new Promise<void>((done) => this.curious.push(done));
 	}
 	private wakes(): void { for (const done of this.curious.splice(0)) done(); }
+
+	/** A new device counts from the yes on, as if it came only now: what was said before is not for it. */
+	override accept(): void {
+		for (const one of this.all) if (one.device && !one.device.accepted) this.of(one).came = ++this.order;
+		super.accept();
+	}
 
 	// ---------------------------------------------------------------------------
 	// The own key, and who gets it

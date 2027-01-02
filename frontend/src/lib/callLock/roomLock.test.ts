@@ -192,6 +192,27 @@ describe('a voice room', () => {
 		expect(b.lock!.view).toEqual({ state: 'locked' });
 	});
 
+	test('a key that got lost is asked for, also when they say a word only now and then', async () => {
+		const { call, people: [a, b] } = await voices(8);
+		call.speaks = (words, from, to) => (from === a && to === b ? null : words);
+		await says(a, 'one');
+		await call.wait(2_500); // the word has waited for its key, and is given up
+		call.speaks = (words) => words;
+		await says(a, 'two');
+		await call.wait(2_500);
+		expect([call.said.filter(({ words }) => words.ask).map(({ from, to }) => [from, to]), b.words, b.lock!.view]).toEqual([[[b, a.socket]], ['two'], { state: 'locked' }]);
+	});
+
+	test('with very many people it takes longer until all keys are here, and so long nobody is said to be missing', async () => {
+		const { call, people: [a] } = await voices(2);
+		for (let more = 0; more < 90; more++) a.lock!.joined(`user-${100 + more}`, `their line ${more}`, true); // and their cards do not come
+		await says(a, 'hello');
+		await call.wait(20_000);
+		expect(a.state).toBe('waiting');
+		await call.wait(5_000);
+		expect(a.state).toBe('missing');
+	});
+
 	test('words about pictures: the key goes to whoever shows one, and to nobody else', async () => {
 		const { call, people: [a, b, c, d] } = await voices(4);
 		b.send({ kind: 'video', seq: 3, payload: spoken('picture'), ended: true });
@@ -378,6 +399,17 @@ describe('the people in a voice room', () => {
 		await says(c, 'from c');
 		await says(a, 'from a');
 		expect([a.lock!.view, c.lock!.view, theirs.words, c.words]).toEqual([{ state: 'left-out', who: 'user-2' }, { state: 'locked' }, ['from c'], ['from a']]);
+	});
+
+	test('where the person wants to be asked, a new device gets no key until they say yes, and who speaks reads it', async () => {
+		const call = room(), a = call.person('user-1', await device('mine', { takesNew: false })), b = call.person('user-2', await device('b'));
+		for (const one of [a, b]) await one.enters();
+		await says(a, 'one');
+		expect([a.lock!.view, b.words]).toEqual([{ state: 'new-device', who: 'user-2' }, []]);
+		a.lock!.accept();
+		await settled();
+		await says(a, 'two');
+		expect([a.lock!.view, b.words]).toEqual([{ state: 'locked' }, ['two']]);
 	});
 
 	test('the server hands over a card that is not theirs: they get no key, and the one who speaks reads that something is missing', async () => {
