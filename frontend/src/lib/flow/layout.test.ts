@@ -87,7 +87,7 @@ test('words on a line are nearer to that line than to any other', () => {
 	for (const { key, text } of FLOW_EXAMPLES) for (const width of [328, 394, 515, 611, 760]) {
 		const { doc } = readFlowText(text);
 		const net = readyToRun(doc);
-		const { shapes, wires } = drawingOf(doc, { note: (part) => noteOf(doc, part, {}, voice), wire: (i) => wireWords(doc, doc.links[i], {}, voice, net.share[net.linkIndex.get(doc.links[i].id) ?? -1]) });
+		const { shapes, wires } = drawingOf(doc, { note: (part) => noteOf(doc, part, {}, voice), wire: (i) => wireWords(doc, doc.links[i], {}, voice) });
 		const map = layOut(shapes, wires, width, sizeOf);
 		for (const wire of map.wires) {
 			const { label } = wire;

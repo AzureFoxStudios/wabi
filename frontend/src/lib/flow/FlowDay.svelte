@@ -31,7 +31,7 @@
 			last = at;
 			// A name at the very edge moves in; its dot stays where it is.
 			const middle = (at / whole) * width;
-			return { v, name: visit.name, at, low, nudge: Math.max(0, 34 - middle) - Math.max(0, middle + 34 - width), long: doc.round ? playTime((rounds * doc.round) / 60, words) : String(rounds), size: Math.min(26, 13 + Math.sqrt((rounds * (doc.round || 60)) / 60) * 1.5) };
+			return { v, name: visit.name, at, low, nudge: Math.max(0, 34 - middle) - Math.max(0, middle + 34 - width), long: doc.round ? playTime((rounds * doc.round) / 60, words) : String(rounds), size: Math.min(40, 10 + Math.sqrt((rounds * (doc.round || 60)) / 60) * 4.8) };
 		});
 	});
 	const lower = $derived(visits.some((visit) => visit.low));
@@ -127,7 +127,7 @@
 					{:else if row.kind === 'ticks'}
 						{#each row.marks as at (at)}<span class="tick" class:is-now={inDay >= at && inDay < at + row.every!} style:left={percent(at)} style:width="calc({percent(Math.min(row.every!, whole - at))} - 3px)"></span>{/each}
 					{:else}
-						{#each row.marks as at, i (i)}<span class="mark" class:is-past={inDay >= at} style:left={percent(at)}></span>{/each}
+						{#each row.marks as at, i (i)}<span class="mark" style:left={percent(at)}></span>{/each}
 					{/if}
 				</div>
 			</div>
@@ -188,13 +188,13 @@
 		align-items: end;
 	}
 	.row--visits .track {
-		height: 66px;
+		height: 76px;
 	}
 	.row--visits .label {
-		padding-bottom: 5px;
+		padding-bottom: 11px;
 	}
 	.row--visits.is-low .track {
-		height: 98px;
+		height: 108px;
 	}
 	.visit {
 		position: absolute;
@@ -225,21 +225,21 @@
 	.visit__dot {
 		display: grid;
 		place-items: center;
-		height: 28px;
+		height: 40px;
 	}
 	.visit__dot::before {
 		content: '';
 		box-sizing: border-box;
 		width: var(--size);
 		height: var(--size);
-		border: 1.7px solid var(--w-text);
+		border: 1.6px solid var(--w-text);
 		border-radius: 50%;
-		background: var(--flow-fill);
+		background: var(--flow-paper);
 		transition: background var(--w-dur-2) var(--w-ease);
 	}
 	.visit.is-now .visit__dot::before {
 		border: 3px solid var(--flow-1);
-		background: color-mix(in srgb, var(--flow-1) 30%, var(--flow-paper));
+		background: color-mix(in srgb, var(--flow-1) 35%, var(--flow-paper));
 	}
 	.visit:focus-visible {
 		outline: 2px solid var(--flow-1);
@@ -256,8 +256,7 @@
 		padding: 0 7px;
 		overflow: hidden;
 		border-radius: 4px;
-		background: color-mix(in srgb, var(--flow-2) 34%, var(--flow-paper));
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--flow-2) 65%, var(--flow-paper));
+		background: color-mix(in srgb, var(--flow-2) 35%, var(--flow-paper));
 		font-size: calc(12px * var(--w-fs));
 		line-height: 18px;
 		text-overflow: ellipsis;
@@ -265,18 +264,17 @@
 		transition: background var(--w-dur-2) var(--w-ease);
 	}
 	.bar.is-now {
-		background: color-mix(in srgb, var(--flow-2) 46%, var(--flow-paper));
-		box-shadow: inset 0 0 0 2px var(--flow-2);
+		background: color-mix(in srgb, var(--flow-2) 55%, var(--flow-paper));
 	}
 	.tick {
 		position: absolute;
 		top: 1px;
 		height: 14px;
 		border-radius: 3px;
-		background: color-mix(in srgb, var(--w-text) 20%, var(--flow-paper));
+		background: color-mix(in srgb, var(--w-mute) 45%, var(--flow-paper));
 	}
 	.tick.is-now {
-		background: color-mix(in srgb, var(--w-text) 44%, var(--flow-paper));
+		background: var(--w-mute);
 	}
 	.mark {
 		position: absolute;
@@ -284,11 +282,7 @@
 		width: 10px;
 		height: 10px;
 		margin-left: -5px;
-		box-sizing: border-box;
-		border: 1.7px solid var(--flow-1);
 		border-radius: 50%;
-	}
-	.mark.is-past {
 		background: var(--flow-1);
 	}
 	.hour {
@@ -313,9 +307,8 @@
 		position: absolute;
 		top: 0;
 		bottom: 18px;
-		width: 2px;
-		margin-left: -1px;
-		border-radius: 1px;
+		width: 1.5px;
+		margin-left: -0.75px;
 		background: var(--w-text);
 	}
 	@container (max-width: 470px) {
@@ -344,10 +337,10 @@
 			height: 16px;
 		}
 		.row--visits .track {
-			height: 66px;
+			height: 76px;
 		}
 		.row--visits.is-low .track {
-			height: 98px;
+			height: 108px;
 		}
 	}
 </style>

@@ -4,7 +4,7 @@
  import { boardStore, elements } from '$lib/whiteboard/boardStore';
  import { renderElements } from '$lib/whiteboard/boardRenderer';
  import { getSelectionBBox } from '$lib/whiteboard/coords';
- import { restingFigures } from '$lib/whiteboard/flowDraw';
+ import { flowLook } from '$lib/whiteboard/flowDraw';
  import { placeFlowLinks } from '$lib/whiteboard/flowMap';
  import { renderRasterLayer, hydrateRasterLayer } from '$lib/whiteboard/rasterLayers';
  import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
@@ -22,7 +22,7 @@
   const zoom = Math.min(84 / Math.max(bounds.width, 1), 60 / Math.max(bounds.height, 1), 2);
   const view = { x: bounds.x - (96 / zoom - bounds.width) / 2, y: bounds.y - (72 / zoom - bounds.height) / 2, zoom };
   if (layer.mode === 'raster') renderRasterLayer(ctx, layer.id, view);
-  renderElements(ctx, content, view, [{ ...layer, visible: true, opacity: 1 }], restingFigures($elements));
+  renderElements(ctx, content, view, [{ ...layer, visible: true, opacity: 1 }], flowLook($elements));
  }
  $: $elements, layer, ready, draw();
  $: if (ready && layer.mode === 'raster') void hydrateRasterLayer(get(boardStore).boardId, layer).then(draw).catch(() => {});
