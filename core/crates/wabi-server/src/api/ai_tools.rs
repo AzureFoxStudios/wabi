@@ -253,7 +253,8 @@ async fn rooms_for(state: &AppState, bot: &AuthUser, member: &Member, name: &str
         return Ok(vec![]);
     }
     if let Some(id) = args["roomId"].as_str() {
-        if let Some(room) = bots::room_shared_with(state, bot, member, id).await? {
+        // Only a yes counts. What is wrong otherwise, the look at all of them says.
+        if let Ok(Some(room)) = bots::room_shared_with(state, bot, member, id).await {
             return Ok(vec![room]);
         }
     }

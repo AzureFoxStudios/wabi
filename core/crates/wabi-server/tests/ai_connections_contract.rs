@@ -1179,6 +1179,17 @@ async fn a_question_about_one_room_looks_at_no_other() {
     assert!(!r.refused("sync_computer", &json!({})).await.starts_with(cannot));
 }
 
+/// With a damaged row about who is in the room, the answer is the same as for any closed room.
+#[tokio::test]
+async fn only_a_yes_of_the_look_at_one_room_counts() {
+    let r = rooms().await;
+    let key = wabidb::projections::channel_members::encode_key(&r.chat, r.bot);
+    r.w.state.wdb.engine().change_tables(move |tables| wabidb::projections::channel_members::insert_raw_for_tests(tables, &key, &[255])).await.unwrap();
+    let damaged = r.refused("read_chat", &json!({"roomId": r.chat})).await;
+    assert!(damaged.starts_with(NOT_OPEN), "{damaged}");
+    assert_eq!(r.refused("read_chat", &json!({"roomId": "ch_none"})).await, damaged);
+}
+
 #[tokio::test]
 async fn a_whole_server_ai_searches_all_its_rooms_at_once_and_no_other() {
     let r = rooms().await;
