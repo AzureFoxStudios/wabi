@@ -3,7 +3,7 @@
  */
 import { get } from 'svelte/store';
 import { currentChannel } from '$lib/channelStore';
-import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
+import { composerDrafts, draftOf } from '$lib/composerDraftState';
 import { channelMessages } from '$lib/messageStore';
 import { currentUser } from '$lib/presenceIdentity';
 
@@ -22,9 +22,8 @@ export function appShows(room: string, messages: string[]): 'all' | 'nearly' | '
 
 /** Puts what somebody was writing into the app's own field. */
 export function goOnWriting(room: string, text: string, focused: boolean): void {
-	const empty: ComposerDraft = { text: '', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null };
 	// 'channel' is what Chat.svelte calls its own field.
-	if (text) composerDrafts.bring(room, 'channel', (here) => ({ ...(here ?? empty), text: here?.text ? `${here.text}\n${text}` : text }));
+	if (text) composerDrafts.bring(room, 'channel', (here) => here ? { ...here, text: here.text ? `${here.text}\n${text}` : text } : draftOf(text));
 	if (!focused) return;
 	const field = box();
 	field?.focus({ preventScroll: true });

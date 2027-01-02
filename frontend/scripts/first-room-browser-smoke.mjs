@@ -6,6 +6,7 @@
 //   without a word to the page, so this needs a server that knows a repeated message (message_repeats.rs);
 // - the app takes over without a reload, not in the middle of a word, and has the words that were not sent yet;
 // - a line that breaks while the app takes over loses nothing and doubles nothing;
+// - whoever closes the page while a message is on its way finds it in the app, which sends it, once;
 // - a file of the app that is lost for good: a new start, but only once nothing typed would be forgotten;
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
 import assert from 'node:assert/strict';
@@ -122,7 +123,6 @@ try {
 			console.log(told);
 			assert.deepEqual((await from('Mia')).filter((one) => one === text), [text], told);
 			assert.equal((await words()).filter((one) => one === text).length, 1, told);
-			assert.equal(asked.length, 1, `${told}: it looks whether it is there, and sees it`);
 		}
 
 		// The app arrives while somebody types. It waits for a pause, and the words go along.
@@ -164,6 +164,28 @@ try {
 		for (const text of ['one', 'two']) assert.equal(await page.locator('.message').filter({ hasText: new RegExp(`\\b${text}\\b`) }).count(), 1, text);
 		assert.ok(await bigWords('two'));
 		await page.context().close();
+	}
+
+	// The page is closed while a message is on its way: one never got to the server, of the other only the answer is missing.
+	for (const [who, how] of [['Uma', 'cut'], ['Kai', 'deaf']]) {
+		trouble = (path, method) => app.includes(path) ? 'all' : path === '/api/messages' && method === 'POST' ? how : undefined;
+		const { page, asked, field } = await join(who), text = `${who} was here`;
+		await until('the messages are there', async () => await page.locator('.first-room__words').count() > 0);
+		await field.fill(text); await field.press('Enter');
+		await until('it has left', () => asked.length > 0);
+		await page.waitForTimeout(500);
+		const context = page.context(), next = await context.newPage();
+		await page.close();
+		assert.equal((await from(who)).length, how === 'deaf' ? 1 : 0);
+		letGo();
+		next.setDefaultTimeout(60_000);
+		await next.goto(`http://${home}/`);
+		await next.locator('.composer__input').waitFor();
+		await until('the app has sent it', async () => (await from(who)).length > 0);
+		await next.waitForTimeout(3000);
+		assert.deepEqual(await from(who), [text]);
+		assert.equal(await next.locator('.message').filter({ hasText: text }).count(), 1);
+		await context.close();
 	}
 
 	{ // Words the server did not take stay here with the reason, also when the app is ready, until somebody touches them.

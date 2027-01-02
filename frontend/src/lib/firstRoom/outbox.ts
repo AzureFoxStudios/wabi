@@ -6,9 +6,10 @@
  * leads to none of those). That something can't be written down never stops a message: then it is only in this page.
  */
 import { groupMembership } from '$lib/groupAccess';
-import { openWabiDB } from '$lib/wabidb';
+import { getWabiDB, openWabiDB } from '$lib/wabidb';
 import type { Outbox } from './talk';
 
+const queue = async () => { await openWabiDB(); return getWabiDB()!; };
 /** A disk that does not answer holds no message up for longer than that. */
 const PATIENCE_MS = 1000;
 const atMost = (work: Promise<unknown>) => Promise.race([
@@ -16,7 +17,7 @@ const atMost = (work: Promise<unknown>) => Promise.race([
 ]);
 
 export const outboxOf = (channelId: string): Outbox => ({
-	note: (clientMessageId, text, knows) => atMost(openWabiDB().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))),
-	there: (clientMessageId, messageId, timestamp) => atMost(openWabiDB().then((db) => db.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), { status: 'synced', as: { messageId, timestamp } }))),
-	back: (clientMessageId) => atMost(openWabiDB().then((db) => db.takeMessage(channelId, clientMessageId)))
+	note: (clientMessageId, text, knows) => atMost(queue().then((db) => db.noteAttempt({ channelId, text, type: 'text', clientMessageId }, knows, true))),
+	there: (clientMessageId, messageId, timestamp) => atMost(queue().then((db) => db.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), { status: 'synced', as: { messageId, timestamp } }))),
+	back: (clientMessageId) => atMost(queue().then((db) => db.takeMessage(channelId, clientMessageId)))
 });

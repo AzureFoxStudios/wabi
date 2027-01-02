@@ -10,8 +10,9 @@ beforeEach(async () => { server.run = 'run 1'; await openPage(); });
 test('the page closes while a message is on its way: the app sends the same one again, and it stands there once', async () => {
 	await hall.note(NAME, 'hello', 'run 1');
 	await load();
-	expect(rows().map(({ text }) => text)).toEqual(['hello']);
 	const line = await arrive();
+	line.receive('channel-messages', { channelId: 'hall', messages: [] });
+	expect(rows().map(({ text }) => text)).toEqual(['hello']);
 	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello', type: 'text', clientMessageId: NAME }]);
 	line.receive('message-accepted', accepted);
 	await settle();
@@ -23,6 +24,7 @@ test('without the word of the server the app does not send it again by itself, a
 	await hall.note(NAME, 'hello', undefined);
 	await load();
 	const line = await arrive();
+	line.receive('channel-messages', { channelId: 'hall', messages: [] });
 	expect(line.all('message')).toEqual([]);
 	expect(rows().map(({ text }) => text)).toEqual(['hello']);
 	expect(kept.size).toBe(1);
