@@ -14,16 +14,26 @@ const FALLBACK_MS = 60_000;
 
 type RoomSocket = { on: (event: string, fn: (payload?: unknown) => void) => void; off: (event: string, fn: (payload?: unknown) => void) => void };
 
-export interface RoomWatchOptions {
-	kind: RoomChangeKind;
-	/** The room on screen now. */
-	channelId: () => string | null | undefined;
+export interface WatchOptions {
+	/** What the server says when something changed. */
+	event: string;
+	/** Is this one meant for this page? */
+	meant?: (payload?: unknown) => boolean;
+	/** False while there is nothing on the screen to look for. */
+	wanted?: () => boolean;
 	/** True while a reload would get in the person's way; the look then waits for `settled()`. */
-	busy: () => boolean;
+	busy?: () => boolean;
 	/** One quiet reload. `false` means it was set aside and is still due. */
 	look: () => Promise<unknown>;
 	gatherMs?: number;
+	/** The slow look. Without it there is none. */
 	fallbackMs?: number;
+}
+
+export interface RoomWatchOptions extends Omit<WatchOptions, 'event' | 'meant' | 'wanted'> {
+	kind: RoomChangeKind;
+	/** The room on screen now. */
+	channelId: () => string | null | undefined;
 }
 
 export interface RoomWatch {
@@ -32,7 +42,21 @@ export interface RoomWatch {
 	stop(): void;
 }
 
-export function watchRoom({ kind, channelId, busy, look, gatherMs = GATHER_MS, fallbackMs = FALLBACK_MS }: RoomWatchOptions): RoomWatch {
+export function watchRoom({ kind, channelId, fallbackMs = FALLBACK_MS, ...rest }: RoomWatchOptions): RoomWatch {
+	return watchServer({
+		event: ROOM_CHANGED,
+		meant: (payload) => {
+			const change = payload as { channelId?: unknown; kind?: unknown } | null | undefined;
+			return change?.kind === kind && !!change.channelId && change.channelId === channelId();
+		},
+		wanted: () => !!channelId(),
+		fallbackMs,
+		...rest
+	});
+}
+
+/** Looks when the server says so, after the connection was away, and when the app comes back to the front. */
+export function watchServer({ event, meant = () => true, wanted = () => true, busy = () => false, look, gatherMs = GATHER_MS, fallbackMs }: WatchOptions): RoomWatch {
 	let due = false;
 	let running = false;
 	let stopped = false;
@@ -45,7 +69,7 @@ export function watchRoom({ kind, channelId, busy, look, gatherMs = GATHER_MS, f
 		gathering = setTimeout(() => { gathering = null; void run(); }, gatherMs);
 	}
 	async function run() {
-		if (stopped || running || !due || !channelId() || busy() || hidden()) return;
+		if (stopped || running || !due || !wanted() || busy() || hidden()) return;
 		due = false;
 		running = true;
 		try {
@@ -59,16 +83,13 @@ export function watchRoom({ kind, channelId, busy, look, gatherMs = GATHER_MS, f
 		gather();
 	}
 
-	const onChange = (payload?: unknown) => {
-		const change = payload as { channelId?: unknown; kind?: unknown } | null | undefined;
-		if (change?.kind === kind && !!change.channelId && change.channelId === channelId()) request();
-	};
+	const onChange = (payload?: unknown) => { if (meant(payload)) request(); };
 	let bound: RoomSocket | null = null;
 	const stopSocket = socket.subscribe((next: RoomSocket | null) => {
 		if (next === bound) return;
-		bound?.off(ROOM_CHANGED, onChange);
+		bound?.off(event, onChange);
 		bound = next ?? null;
-		bound?.on(ROOM_CHANGED, onChange);
+		bound?.on(event, onChange);
 	});
 	// Whatever happened while the connection was away was not announced to this page.
 	let wasConnected: boolean | null = null;
@@ -78,7 +99,7 @@ export function watchRoom({ kind, channelId, busy, look, gatherMs = GATHER_MS, f
 	});
 	const onVisible = () => { if (!hidden()) request(); };
 	if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-	const fallback = setInterval(request, fallbackMs);
+	const fallback = fallbackMs ? setInterval(request, fallbackMs) : undefined;
 
 	return {
 		settled() { if (due) gather(); },
@@ -88,7 +109,7 @@ export function watchRoom({ kind, channelId, busy, look, gatherMs = GATHER_MS, f
 			clearInterval(fallback);
 			stopSocket();
 			stopConnected();
-			bound?.off(ROOM_CHANGED, onChange);
+			bound?.off(event, onChange);
 			bound = null;
 			if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
 		}

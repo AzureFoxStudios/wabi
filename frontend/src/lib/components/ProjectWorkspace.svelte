@@ -1,25 +1,34 @@
+<script lang="ts" module>
+	import { laterPart } from '$lib/laterPart';
+	/** The board is what a project opens with. The other pages come when somebody opens them (laterPart.ts). */
+	const later = {
+		calendar: laterPart(() => import('./business/ProjectCalendar.svelte'), import.meta.url),
+		briefing: laterPart(() => import('./business/ProjectBriefing.svelte'), import.meta.url),
+		decisions: laterPart(() => import('./business/ProjectDecisions.svelte'), import.meta.url),
+		reviews: laterPart(() => import('./business/ProjectReviews.svelte'), import.meta.url),
+		workroom: laterPart(() => import('./business/ProjectWorkroom.svelte'), import.meta.url),
+		search: laterPart(() => import('./business/ProjectSearch.svelte'), import.meta.url),
+		rules: laterPart(() => import('./business/ProjectRules.svelte'), import.meta.url),
+		wiki: laterPart(() => import('./WikiChannel.svelte'), import.meta.url),
+		forum: laterPart(() => import('./ForumChannel.svelte'), import.meta.url),
+		gallery: laterPart(() => import('./GalleryChannel.svelte'), import.meta.url),
+		files: laterPart(() => import('./LoreWorkspace.svelte'), import.meta.url),
+		connections: laterPart(() => import('./ProjectConnections.svelte'), import.meta.url)
+	};
+</script>
+
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { channels, currentChannel } from '$lib/socket';
 	import { switchChannel } from '$lib/channelStore';
     import { currentUser } from '$lib/presenceIdentity';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
-	import ProjectCalendar from './business/ProjectCalendar.svelte';
-	import ProjectBriefing from './business/ProjectBriefing.svelte';
-	import ProjectDecisions from './business/ProjectDecisions.svelte';
-	import ProjectReviews from './business/ProjectReviews.svelte';
-	import ProjectWorkroom from './business/ProjectWorkroom.svelte';
 	import BaseModal from './BaseModal.svelte';
-	import ProjectSearch from './business/ProjectSearch.svelte';
-	import ProjectRules from './business/ProjectRules.svelte';
-	import WikiChannel from './WikiChannel.svelte';
-	import ForumChannel from './ForumChannel.svelte';
-	import GalleryChannel from './GalleryChannel.svelte';
-	import LoreWorkspace from './LoreWorkspace.svelte';
-    import ProjectConnections from './ProjectConnections.svelte';
 	import { dropProjectDraft, projectDraftNews, projectDrafts, settleArrived, textOf, wordsOf } from '$lib/business/projectDrafts.svelte';
 	import { projectChannelBar, toggleProjectChannelBar } from '$lib/projectChrome';
     import { fetchPluginInventory } from '$lib/addonInventory';
+    import { watchServer } from '$lib/roomChanges';
+	import { askUntilThere } from '$lib/loadLater';
     import { getServerUrl } from '$lib/serverUrl';
     import { pendingNav } from '$lib/pendingNav';
     import { onMount, tick, untrack } from 'svelte';
@@ -31,6 +40,7 @@
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import UnfinishedLine from './ui/UnfinishedLine.svelte';
+	import Later from './ui/Later.svelte';
 	let { discussionActive = false, discussionAvailable = false, onDiscussionChange = () => {} }: {
 		discussionActive?: boolean;
 		discussionAvailable?: boolean;
@@ -55,17 +65,26 @@
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
-    onMount(()=>{
-        let disposed=false;
-        const refresh=async()=>{
-            const origin=getServerUrl();const inventory=await fetchPluginInventory();
-            if(disposed || origin!==getServerUrl())return;
-            connectionsEnabled=!!inventory?.some(a=>a.id==='project-workers' && a.enabled===true);
-            if(!connectionsEnabled && tab==='connections')tab='plan';
-        };
-        void refresh();const poll=setInterval(()=>{if(document.visibilityState==='visible')void refresh();},15000);
-        return()=>{disposed=true;clearInterval(poll);};
-    });
+	/** Whether the page "Connections" is there. The server says when an add-on is switched (addons.rs). */
+	onMount(() => {
+		let disposed = false;
+		const look = async () => {
+			const origin = getServerUrl();
+			let tries = 0;
+			const inventory = await askUntilThere(async () => {
+				const list = await fetchPluginInventory();
+				if (!list) throw new Error('no list');
+				return list;
+			}, () => !disposed && origin === getServerUrl() && tries++ < 4);
+			// No answer is not "switched off": the page somebody is on stays until the server says so.
+			if (disposed || !inventory || origin !== getServerUrl()) return;
+			connectionsEnabled = inventory.some((addon) => addon.id === 'project-workers' && addon.enabled === true);
+			if (!connectionsEnabled && tab === 'connections') tab = 'plan';
+		};
+		void look();
+		const watch = watchServer({ event: 'addons-updated', look });
+		return () => { disposed = true; watch.stop(); };
+	});
 	let projects = $derived(($channels as ProjectChannel[]).filter(channel => channel.type === 'planning' || channel.type === 'lore'));
 	let selected = $derived(projects.find(channel => channel.id === $currentChannel)
 		?? projects.find(channel => channel.id === remembered) ?? projects[0]);
@@ -326,9 +345,11 @@
 			</div>
 		</div>
 		{#if searchRoom === selected.id}
+			<Later part={later.search}>{#snippet children(ProjectSearch)}
 			<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} initialFocus="input[type=search]" onClose={closeSearch}>
 				<ProjectSearch channelId={selected.id} bind:filters={searchFilters} onNavigate={() => searchRoom = null} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 			</BaseModal>
+			{/snippet}</Later>
 		{/if}
 		{#if discussionActive}<p class="discussion-intro">{$_('pw.discussion_desc')}</p>{/if}
 		{#if !discussionActive}<div class="project-content">
@@ -340,17 +361,17 @@
 						{#if unfinished.length > 3 && !allUnfinished}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (allUnfinished = true)}>{$_('drafts.more', { values: { n: unfinished.length - 3 } })}</button>{/if}
 					</div>{/if}
 					<SharedProjectBoard channelId={selected.id} {openTaskId} {openNew} onOpened={() => { openTaskId = null; openNew = false; }} />
-				{:else if tab === 'briefing'}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
-				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} {wanted} onOpenCard={openCard} />
-				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} {wanted} onOpenCard={openCard} />
-				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} {wanted} onOpenCard={openCard} />
-				{:else if tab === 'calendar'}<ProjectCalendar channelId={selected.id} />
-				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
-				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
-				{:else if tab === 'forum'}<ForumChannel channelId={selected.id} draftSurface="project" />
-				{:else if tab === 'gallery'}<GalleryChannel channelId={selected.id} />
-				{:else if selected.type === 'lore'}<LoreWorkspace />
+				{:else if tab === 'briefing'}<Later part={later.briefing}>{#snippet children(ProjectBriefing)}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />{/snippet}</Later>
+				{:else if tab === 'decisions'}<Later part={later.decisions}>{#snippet children(ProjectDecisions)}<ProjectDecisions channelId={selected.id} {wanted} onOpenCard={openCard} />{/snippet}</Later>
+				{:else if tab === 'reviews'}<Later part={later.reviews}>{#snippet children(ProjectReviews)}<ProjectReviews channelId={selected.id} {wanted} onOpenCard={openCard} />{/snippet}</Later>
+				{:else if tab === 'workroom'}<Later part={later.workroom}>{#snippet children(ProjectWorkroom)}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />{/snippet}</Later>
+				{:else if tab === 'automations'}<Later part={later.rules}>{#snippet children(ProjectRules)}<ProjectRules channelId={selected.id} {wanted} onOpenCard={openCard} />{/snippet}</Later>
+				{:else if tab === 'calendar'}<Later part={later.calendar}>{#snippet children(ProjectCalendar)}<ProjectCalendar channelId={selected.id} />{/snippet}</Later>
+				{:else if tab === 'connections' && connectionsEnabled}<Later part={later.connections}>{#snippet children(ProjectConnections)}<ProjectConnections channelId={selected.id} />{/snippet}</Later>
+				{:else if tab === 'wiki'}<Later part={later.wiki}>{#snippet children(WikiChannel)}<WikiChannel channelId={selected.id} draftSurface="project" />{/snippet}</Later>
+				{:else if tab === 'forum'}<Later part={later.forum}>{#snippet children(ForumChannel)}<ForumChannel channelId={selected.id} draftSurface="project" />{/snippet}</Later>
+				{:else if tab === 'gallery'}<Later part={later.gallery}>{#snippet children(GalleryChannel)}<GalleryChannel channelId={selected.id} />{/snippet}</Later>
+				{:else if selected.type === 'lore'}<Later part={later.files}>{#snippet children(LoreWorkspace)}<LoreWorkspace />{/snippet}</Later>
 				{:else}<SharedProjectBoard channelId={selected.id} />{/if}
 			{/key}
 		</div>{/if}

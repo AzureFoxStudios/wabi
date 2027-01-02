@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { connected, socket } from './socketConnectionState';
-import { ROOM_CHANGED, watchRoom, type RoomWatch, type RoomWatchOptions } from './roomChanges';
+import { ROOM_CHANGED, watchRoom, watchServer, type RoomWatch, type RoomWatchOptions } from './roomChanges';
 
 type Handler = (payload?: unknown) => void;
 function fakeSocket() {
@@ -146,4 +146,24 @@ test('a hidden window does not ask; it looks when it is shown again', async () =
 	} finally {
 		(globalThis as { document?: unknown }).document = before;
 	}
+});
+
+test('a page that listens for a word of the server asks when it comes and after a lost connection, and never by the clock', async () => {
+	const heard = new Map<string, Handler>();
+	socket.set({ on: (event: string, fn: Handler) => { heard.set(event, fn); }, off: (event: string) => { heard.delete(event); } });
+	connected.set(true);
+	let looks = 0;
+	watch = watchServer({ event: 'addons-updated', look: async () => { looks += 1; }, gatherMs: GATHER });
+	expect([...heard.keys()]).toEqual(['addons-updated']);
+	await settledTime();
+	expect(looks).toBe(0);
+	heard.get('addons-updated')!({});
+	await settledTime();
+	expect(looks).toBe(1);
+	connected.set(false);
+	connected.set(true);
+	await settledTime();
+	expect(looks).toBe(2);
+	watch.stop();
+	expect(heard.size).toBe(0);
 });
