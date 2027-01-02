@@ -23,7 +23,6 @@
 	// Hears a sign-out in another window, also while no panel here needs notes.
 	import '$lib/notes/scope';
 	import { panelCount } from '$lib/panelStage';
-	import { ensurePrismGrammars } from '$lib/prism';
 	import { currentUser, disconnect, initSocket } from '$lib/socket';
 	import { initializeTheme, syncThemeToLocalStorage, watchThemeChanges } from '$lib/theme/initTheme';
 	import { startTimedThemeModeScheduler } from '$lib/timedThemeMode';
@@ -96,8 +95,6 @@
 				detachedEnded.set('signed_out');
 				return;
 			}
-			await ensurePrismGrammars();
-			if (gone) return;
 			initSocket(username, token);
 			const registered = Boolean(getStoredDbUserId());
 			await initializeTheme(registered);

@@ -22,6 +22,12 @@ export function isE2eeEnvelopeText(text: unknown): boolean {
 	return typeof text === 'string' && text.startsWith(E2EE_MESSAGE_PREFIX);
 }
 
+/** An envelope, and not words that somebody began like one. */
+export function isE2eeEnvelope(text: string): boolean {
+	if (!isE2eeEnvelopeText(text)) return false;
+	try { return JSON.parse(text.slice(E2EE_MESSAGE_PREFIX.length))?.constructor === Object; } catch { return false; }
+}
+
 export function isE2eeObserved(message: unknown): boolean {
 	return Boolean(message && typeof message === 'object' && (message as Record<symbol, unknown>)[E2EE_OBSERVED] === true);
 }
@@ -38,9 +44,18 @@ export function isE2eeObserved(message: unknown): boolean {
 export const E2EE_READ: unique symbol = Symbol('wabi.e2eeRead');
 
 /** This client read the message; false for one it could not open. */
-export const isE2eeRead = (message: object): boolean => E2EE_READ in message;
+export const isE2eeRead = (message: object): boolean => (message as Record<symbol, unknown>)[E2EE_READ] !== undefined;
 
 type ReadRecord = { envelope: string; fields: Record<string, unknown> };
+
+/** The text of a message as the server has it: its envelope where it is sealed, also when the row shows what was in it. */
+export const wireTextOf = (message: { text?: unknown }): string =>
+	isE2eeEnvelopeText(message.text) ? String(message.text) : ((message as Record<symbol, unknown>)[E2EE_READ] as ReadRecord | undefined)?.envelope ?? String(message.text ?? '');
+
+/** For which members of a group an envelope was sealed (its membership revision). */
+export function sealedForGroup(wireText: string): string | undefined {
+	try { return JSON.parse(wireText.slice(E2EE_MESSAGE_PREFIX.length)).membershipRevision; } catch { return undefined; }
+}
 
 /** What an envelope holds beside the words and the kind of the message: one list, for sealing and for opening. */
 const SEALED_FIELDS = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'];

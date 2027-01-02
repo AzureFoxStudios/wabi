@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { clampReaderProgress, findReaderMatches, readerPageMetrics } from './readerDocumentTools';
+import Prism, { whenGrammarsHere } from '$lib/prism';
+import { SmallElement } from '../../../test/smallPage';
+import { clampReaderProgress, findReaderMatches, highlightReaderCodeBlocks, readableCode, readerPageMetrics } from './readerDocumentTools';
 
 describe('reader search', () => {
 	test('empty queries do not allocate highlights', () => {
@@ -58,5 +60,42 @@ describe('reader progress and real reflowed page counts', () => {
 	test('overscroll stays inside the document', () => {
 		expect(readerPageMetrics(-80, 2400, 800)).toEqual({ current: 1, total: 3 });
 		expect(readerPageMetrics(3000, 2400, 800)).toEqual({ current: 3, total: 3 });
+	});
+});
+
+describe('code with hidden words in it', () => {
+	const cover = (open = false) => new SmallElement('span', { class: open ? 'spoiler revealed' : 'spoiler', 'data-spoiler': 'true' }, ['"Rose"']);
+	const block = (...inside: (SmallElement | string)[]) => new SmallElement('pre', { class: 'reader-code-block' }, [new SmallElement('code', {}, ['const answer = ', ...inside, ';'])]);
+
+	test('keeps its covers instead of colors', () => {
+		const page = new SmallElement('div', {}, [block('"lamp"'), block(cover()), block(cover(true))]);
+		for (const pre of page.querySelectorAll('pre')) Object.assign(pre, { dataset: { readerCode: 'javascript' } });
+		highlightReaderCodeBlocks(page as never);
+		const drawn = page.querySelectorAll('code') as (SmallElement & { innerHTML?: string })[];
+		expect(drawn[0].innerHTML).toContain('token');
+		expect(drawn.slice(1).map((code) => [code.innerHTML, code.querySelectorAll('.spoiler').length])).toEqual([[undefined, 1], [undefined, 1]]);
+	});
+	test('only a block whose language is still to come waits for it, and no longer than somebody reads', async () => {
+		const page = globalThis as { document?: unknown; getSelection?: unknown }, before = { document: page.document, getSelection: page.getSelection };
+		Object.assign(page, { document: { addEventListener() {}, removeEventListener() {} }, getSelection: () => null });
+		try {
+			const read = (...languages: string[]) => {
+				const blocks = languages.map((readerCode) => Object.assign(block('"lamp"'), { dataset: { readerCode } }));
+				return { end: highlightReaderCodeBlocks(new SmallElement('div', {}, blocks) as never), colored: () => blocks.map((pre) => String((pre.querySelector('code') as { innerHTML?: string } | null)?.innerHTML ?? '').includes('token')) };
+			};
+			const aMoment = () => new Promise((done) => setTimeout(done, 30));
+			const others = read('javascript', 'plain', 'kotlin'), closed = read('rust');
+			closed.end();
+			await aMoment();
+			expect([others.colored(), closed.colored(), typeof Prism.languages.rust]).toEqual([[true, false, false], [false], 'undefined']);
+			const open = read('css', 'rust');
+			await new Promise<void>(whenGrammarsHere);
+			expect([open.colored(), closed.colored()]).toEqual([[true, true], [false]]);
+		} finally { Object.assign(page, before); }
+	});
+	test('says ••• for them in the list of code and in a copy, and for all of it under a cover', () => {
+		const hidden = new SmallElement('span', { class: 'spoiler', 'data-spoiler': 'true' }, [block('"Rose"')]);
+		expect([block(cover()), block(cover(true)), block('1'), hidden.querySelector('pre')!].map((pre) => readableCode(pre as never)))
+			.toEqual(['const answer = •••;', 'const answer = "Rose";', 'const answer = 1;', '•••']);
 	});
 });

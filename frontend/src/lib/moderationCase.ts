@@ -1,5 +1,5 @@
 import { canManageServer } from './adminNavigation';
-import { looksLikePrivateConversationId } from './dm/dmE2eeState';
+import { looksLikePrivateConversationId } from './e2eeChannelPolicy';
 import type { Translate } from './i18n/translate';
 
 export type CaseActionKind = 'server_ban' | 'channel_ban' | 'channel_timeout' | 'lift_server_ban' | 'lift_channel_ban' | 'lift_channel_timeout';

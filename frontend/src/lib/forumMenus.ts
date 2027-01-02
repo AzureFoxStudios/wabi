@@ -6,17 +6,14 @@
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import type { ObjectRefRecord } from './objectRefRegistry';
 import { openShareModal } from './shareStore';
-import { buildShareLink, buildShareRefText, copyToClipboard } from './shareToChannel';
-
-function copy(text: string): void {
-	void copyToClipboard(text).catch((error) => console.warn('[forum] copy failed', error));
-}
+import { buildShareLink, buildShareRefText } from './shareToChannel';
+import { copyOrSay } from './clipboard';
 
 export function forumShareItems(record: ObjectRefRecord, extra: MenuEntry[] = []): MenuEntry[] {
 	const items: MenuEntry[] = [
 		{ id: 'share', label: 'Share to channel…', icon: 'share', onSelect: () => openShareModal(record) },
-		{ id: 'copy-link', label: 'Copy link', icon: 'link', onSelect: () => copy(buildShareLink(record)) },
-		{ id: 'copy-ref', label: 'Copy reference', icon: 'copy', onSelect: () => copy(buildShareRefText(record)) }
+		{ id: 'copy-link', label: 'Copy link', icon: 'link', onSelect: () => void copyOrSay(buildShareLink(record)) },
+		{ id: 'copy-ref', label: 'Copy reference', icon: 'copy', onSelect: () => void copyOrSay(buildShareRefText(record)) }
 	];
 	if (extra.length === 0) return items;
 	return [...items, { id: 'owner-actions', type: 'separator' }, ...extra];

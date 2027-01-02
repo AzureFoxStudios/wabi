@@ -1,20 +1,24 @@
 import { expect, test } from 'bun:test';
-import { documentMarked, extractMathPlaceholders, messageMarked, unknownTagsAsText } from './markdown';
+import { takeMath } from './hiddenWords';
+import { documentMarked, messageMarked, unknownTagsAsText } from './markdown';
 
 test('every way to write a formula is found, and money is none', () => {
-	const found = (text: string) => { const { text: rest, slots } = extractMathPlaceholders(text); return [rest, slots.map(({ tex, displayMode, source }) => [tex, displayMode, source])]; };
-	expect(found(String.raw`a $x$, $x+y$ and \(z\)`)).toEqual(['a WABIMATH2X, WABIMATH1X and WABIMATH0X', [['z', false, String.raw`\(z\)`], ['x+y', false, '$x+y$'], ['x', false, '$x$']]]);
-	expect(found('$$a\nb$$ \\[c\\]')).toEqual(['WABIMATH0X WABIMATH1X', [['a\nb', true, '$$a\nb$$'], ['c', true, '\\[c\\]']]]);
+	const found = (text: string) => {
+		const { text: rest, math } = takeMath(text);
+		return [math.reduce((words, { token }, index) => words.replace(token, `<${index}>`), rest), math.map(({ tex, displayMode, original }) => [tex, displayMode, original])];
+	};
+	expect(found(String.raw`a $x$, $x+y$ and \(z\)`)).toEqual(['a <2>, <0> and <1>', [['x+y', false, '$x+y$'], ['z', false, String.raw`\(z\)`], ['x', false, '$x$']]]);
+	expect(found('$$a\nb$$ \\[c\\]')).toEqual(['<0> <1>', [['a\nb', true, '$$a\nb$$'], ['c', true, '\\[c\\]']]]);
 	expect(found('Costs $5 and then $7.')).toEqual(['Costs $5 and then $7.', []]);
 });
 
 test('a formula inside the signs of another is a part of it', () => {
 	const matrix = String.raw`\begin{pmatrix}a\end{pmatrix}`;
-	expect(extractMathPlaceholders(`$${matrix}$`)).toMatchObject({ text: 'WABIMATH1X', slots: [{}, { tex: matrix, displayMode: false, source: `$${matrix}$` }] });
-	expect(extractMathPlaceholders(String.raw`\(${matrix}+1\)`).slots.at(-1)?.tex).toBe(`${matrix}+1`);
+	expect(takeMath(`$${matrix}$`).math).toMatchObject([{ tex: matrix, displayMode: false, original: `$${matrix}$` }]);
+	expect(takeMath(String.raw`\(${matrix}+1\)`).math.map(({ tex }) => tex)).toEqual([`${matrix}+1`]);
 	// A message that names them itself could grow without end that way.
 	const names = Array.from({ length: 60 }, (_, index) => `$a WABIMATH${index - 1}X WABIMATH${index - 1}X b$`).join(' ');
-	expect(JSON.stringify(extractMathPlaceholders(names).slots).length).toBeLessThan(60 * 300);
+	expect(JSON.stringify(takeMath(names).math).length).toBeLessThan(60 * 300);
 });
 
 test('what only looks like a tag stays readable, and HTML stays HTML', () => {
@@ -77,4 +81,9 @@ test('a long page of short paragraphs holds nobody up', () => {
 test('small text and the long quote end their own paragraph and are found in later ones', () => {
 	expect(render('a\n\nb\n-# c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<small class="md-subtext">c</small>\n<p>d</p>');
 	expect(render('a\n\nb\n>>> c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<blockquote>\n<p>c</p>\n<p>d</p>\n</blockquote>');
+});
+
+test('code without a language shows an entity as it was typed', () => {
+	expect(render('```\n&lt;b&gt; &amp;\n```')).toBe('<pre><code>&amp;lt;b&amp;gt; &amp;amp;</code></pre>');
+	expect(render('```nolang\n<b> &amp;\n```')).toBe('<pre><code>&lt;b&gt; &amp;amp;</code></pre>');
 });

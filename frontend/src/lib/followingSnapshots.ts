@@ -2,7 +2,9 @@ import { browser } from '$app/environment';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { Channel, Message } from './socket-types';
 import { followingPreferences } from './following';
+import { isStoredRow } from './historyWindow';
 import { listOfAllWindows } from './listOfAllWindows';
+import { quotedWords } from './messageQuote';
 import { normalizeServerUrl } from './serverUrl';
 
 const FOLLOW_SNAPSHOTS_STORAGE_KEY = 'wabi.followingSnapshots.v1';
@@ -35,7 +37,8 @@ type FollowSnapshotState = Record<string, Record<string, FollowedChannelSnapshot
 const DEFAULT_STATE: FollowSnapshotState = {};
 
 function summarizeMessage(message: Message): string {
-	const text = String(message.text || '').trim();
+	// Hidden words go before the cut: half of a pair of marks would hide nothing.
+	const text = quotedWords(message.text).trim();
 	if (text) {
 		return text.slice(0, MAX_PREVIEW_TEXT_LENGTH);
 	}
@@ -221,10 +224,11 @@ export function syncFollowedChannelSnapshot(
 	messages: Message[],
 	unreadCount = 0
 ): void {
-	const previewMessages = messages
+	const stored = messages.filter(isStoredRow);
+	const previewMessages = stored
 		.slice(-MAX_PREVIEW_MESSAGES)
 		.map((message) => toPreviewMessage(message));
-	const lastMessage = messages[messages.length - 1];
+	const lastMessage = stored.at(-1);
 	if (previewMessages.length > 0) previews.update((all) => ({ ...all, [previewKey(serverUrl, channel.id)]: previewMessages }));
 
 	followSnapshots.update((state) =>

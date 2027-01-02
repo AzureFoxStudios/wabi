@@ -25,24 +25,14 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { tick } from 'svelte';
-	import { get } from 'svelte/store';
-	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
-	import { _removeOptimisticMessage, isUnsentRow } from '$lib/messageStore';
-	import { showToast } from '$lib/toast';
+	import { isUnsentRow } from '$lib/messageStore';
+	import { intoOwnBox, refusedEditActs, unsentActs } from '$lib/unsentActions';
+	import type { RefusedEdit } from '$lib/messageEdits';
 
 	export let message: Message;
 	export let messageDomId = '';
 	$: notOnServer = isUnsentRow(message);
-	const removeRow = () => _removeOptimisticMessage(currentChannel, message.id);
-	/** The text goes back into the message box; the row goes once the box has it. */
-	async function takeBack(): Promise<void> {
-		try { stageComposerHandoff(currentChannel, message.text, () => true); } catch { showToast($_('delivery.box_closed'), 'error'); return; }
-		const waiting = get(composerHandoff);
-		await tick();
-		if (waiting && get(composerHandoff)?.id === waiting.id) { dismissComposerHandoff(waiting.id); showToast($_('delivery.box_closed'), 'error'); return; }
-		removeRow();
-	}
+	const takeBack = intoOwnBox();
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
@@ -72,10 +62,12 @@
 	export let roleDefinitions: any[];
 	export let channels: Channel[];
 	export let currentUser: User | undefined;
-	export let users: User[];
 	export let emojis: Emoji[];
 	export let editingMessageId: string | null;
 	export let editText: string;
+	/** The last edit of this message, if the server did not take it. */
+	export let refusedEdit: RefusedEdit | undefined = undefined;
+	export let onEditAgain: (message: Message, words: string) => void = () => {};
 	export let mobileActionsMessageId: string | null;
 	export let albumAnnouncementUploadName: string | null;
 	export let highlightedMessageId: string | null;
@@ -100,7 +92,6 @@
 	export let onEnlargeVideo: (url: string) => void;
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
-	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
 	export let onOpenMapPanel: (placeId: string, options: any) => void;
 	export let onOpenFullMapTab: (placeId: string, options: any) => void;
 	export let onOpenPreferredMapSurface: (placeId: string, options: any) => void;
@@ -325,7 +316,7 @@
 		/>
 		<!-- Reply Preview -->
 		{#if replyToMsg}
-			<MessageReplyPreview {replyToMsg} {onJumpToMessage} />
+			<MessageReplyPreview {replyToMsg} {onJumpToMessage} channelId={currentChannel} />
 		{:else if quoteCanLoad && message.replyTo}
 			<!-- The quoted message is not among the rows held here; pressing it loads it. -->
 			<MessageReplyPreview quotedId={message.replyTo} {onJumpToMessage} />
@@ -334,6 +325,7 @@
 		<!-- Message Content or Edit Mode -->
 		{#if editingMessageId === message.id}
 			<MessageEditForm
+				messageId={message.id}
 				{editText}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
@@ -342,6 +334,7 @@
 			<MessageContent
 				{message}
 				{messageText}
+				filtered={filteredMessage.pieces}
 				{albumAnnouncementUploadName}
 				{translatedText}
 				{translationLoading}
@@ -363,7 +356,6 @@
 				{onEnlargeVideo}
 				{onImageContextMenu}
 				{onDownloadAttachment}
-				{onOpenBlendImportSettings}
 					{onHandleMarkdownContentClick}
 					{LinkPreviewComponent}
 					{ensureLinkPreviewLoaded}
@@ -377,17 +369,27 @@
 		<MessageDeliveryRow
 			{ownMessage}
 			deliveryState={message.deliveryState}
+			deliveryOutcome={message.deliveryOutcome}
 			deliveryError={message.deliveryError}
-			onTakeBack={notOnServer && message.text?.trim() ? takeBack : undefined}
-			onRemove={notOnServer ? removeRow : undefined}
+			acts={notOnServer ? unsentActs(currentChannel, message, takeBack) : null}
 		/>
+		{#if refusedEdit && editingMessageId !== message.id}
+			<MessageDeliveryRow
+				{ownMessage}
+				deliveryState="failed"
+				deliveryOutcome="rejected"
+				deliveryError={$_('delivery.edit_not_saved', { values: { reason: refusedEdit.reason } })}
+				words={refusedEdit.words}
+				acts={refusedEditActs(refusedEdit, canEdit ? (words) => onEditAgain(message, words) : undefined)}
+			/>
+		{/if}
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow
 				persistenceState={message.persistenceState}
 				persistenceError={message.persistenceError}
 			/>
 		{/if}
-		<MessageReactions {message} {currentUser} {users} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
+		<MessageReactions {message} {currentUser} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
 	</div>
 </div>
 {/if}

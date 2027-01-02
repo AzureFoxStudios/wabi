@@ -28,7 +28,8 @@ export async function resolveDmEntry(options: {
 	return { ok: true, channelId: result.channelId, existing: false };
 }
 
-export type DeleteDmResult = { ok: true; queued?: boolean } | { ok: false; error: string };
+/** `unanswered`: no word from the server, so it may be deleted all the same. Otherwise `error` is what the server said. */
+export type DeleteDmResult = { ok: true; queued?: boolean } | { ok: false; error: string; unanswered?: boolean };
 
 type DmDeletionSocket = {
 	on(event: string, handler: (payload: any) => void): unknown;
@@ -65,7 +66,7 @@ export function awaitDmDeletion(
 			if (payload?.channelId !== channelId) return;
 			finish({ ok: false, error: payload?.error || 'Failed to delete DM' });
 		};
-		const timeout = setTimeout(() => finish({ ok: false, error: 'Timed out deleting DM' }), timeoutMs);
+		const timeout = setTimeout(() => finish({ ok: false, error: 'Timed out deleting DM', unanswered: true }), timeoutMs);
 		sock.on('dm-deleted', handleDeleted);
 		sock.on('dm-error', handleError);
 		sock.emit('delete-dm', { channelId });
