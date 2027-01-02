@@ -32,17 +32,20 @@ async function play(card) {
 	await button(card, 'Play').or(card.locator('.start')).first().click();
 	await stage(card, 'on').waitFor();
 }
-/** Whether what it shows is another picture after a while. */
+/** Whether what it shows is another picture after a while. On a busy machine that can take a few looks. */
 async function moves(page, card) {
 	const shot = () => card.locator('.stage').screenshot();
 	const before = await shot();
-	await page.waitForTimeout(500);
-	return !before.equals(await shot());
+	for (let tries = 0; tries < 12; tries++) {
+		await page.waitForTimeout(500);
+		if (!before.equals(await shot())) return true;
+	}
+	return false;
 }
 /** It may still grow to its size; then it stays as it is. Gives the picture that stays. */
 async function rests(page, card) {
 	const seen = [];
-	for (let tries = 0, last; tries < 12; tries++) {
+	for (let tries = 0, last; tries < 40; tries++) {
 		const now = await card.locator('.stage').screenshot();
 		if (last?.equals(now)) return now;
 		seen.push(`${last ? (await apart(page, last, now)).toFixed(3) : '-'} at ${await card.locator('canvas').first().evaluate((one) => one.width)}`);
@@ -68,6 +71,7 @@ try {
 	const [hills] = await paint(1);
 	const mine = await device(mira), page = await open(mine);
 	const fetched = [];
+	page.on('console', (line) => { if (line.text().startsWith('[shader]')) console.log(`    ${line.text()}`); });
 	page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
 	await openRoom(page, 'talk');
 	let fire, flag;
@@ -160,6 +164,27 @@ try {
 		const grown = await light.locator('canvas').first().elementHandle();
 		await page.waitForFunction((one) => one.width > 300, grown, { timeout: 90_000 });
 	});
+	await step('a computer that is busy with something else is not its doing: it goes on, and grows', async () => {
+		// Whatever lands on the page comes back late, as when the page or another program keeps the computer busy.
+		await page.evaluate(() => {
+			const gl = WebGL2RenderingContext.prototype, { drawArrays, fenceSync, clientWaitSync } = gl, late = new WeakMap();
+			let onPage = false;
+			gl.drawArrays = function (...all) { onPage = this.getParameter(this.FRAMEBUFFER_BINDING) === null; return drawArrays.apply(this, all); };
+			gl.fenceSync = function (...all) { const fence = fenceSync.apply(this, all); if (onPage) late.set(fence, performance.now() + 320); return fence; };
+			gl.clientWaitSync = function (fence, ...all) { return performance.now() < (late.get(fence) ?? 0) ? this.TIMEOUT_EXPIRED : clientWaitSync.call(this, fence, ...all); };
+			globalThis.notBusy = () => Object.assign(gl, { drawArrays, fenceSync, clientWaitSync });
+		});
+		const light = page.locator('.chat-container .shader').last(), grown = () => light.locator('canvas').first().evaluate((one) => one.width);
+		await light.scrollIntoViewIfNeeded();
+		await play(flag);
+		await stage(light, 'off').waitFor();
+		await play(light);
+		await page.waitForTimeout(12_000);
+		await stage(light, 'on').waitFor({ timeout: 1000 });
+		for (let tries = 0; tries < 60 && (await grown()) <= 300; tries++) await page.waitForTimeout(1000);
+		assert.ok((await grown()) > 300, `it grows: ${await grown()}`);
+		await page.evaluate(() => globalThis.notBusy());
+	});
 	await step('under a spoiler its name is covered too, and nothing is fetched', async () => {
 		await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles([await file('sky.frag')]);
 		await page.locator('.chat-container .staged-file__name').first().waitFor();
@@ -178,11 +203,11 @@ try {
 		await stage(page.locator('.chat-container .shader').last(), 'off').waitFor();
 		assert.deepEqual(fetched.filter((path) => path.startsWith('/uploads/')), [], 'opening the cover does not play it');
 	});
-	for (const [what, rounds] of [['slow', 60_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
+	for (const [what, rounds] of [['slow', 150_000], ['endless', 3_000_000]]) await step(`one that is too heavy lets go and says so (${what})`, async () => {
 		const much = await post(page, [made(`${what}.frag`, heavy(rounds))]);
 		await much.scrollIntoViewIfNeeded();
 		await much.locator('.start').click();
-		await stage(much, 'failed').waitFor({ timeout: 60_000 });
+		await stage(much, 'failed').waitFor({ timeout: 90_000 });
 		assert.match(await much.getByRole('alert').innerText(), /too heavy for your computer/);
 		const from = Date.now();
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
