@@ -29,11 +29,15 @@ function allow(what) {
 	allowed.add(what);
 	writeFileSync(kept, JSON.stringify([...allowed]));
 }
-/** Chromium asks for these only after a press, or they take nothing. */
-const FREE = ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
+/** They take nothing from the person. */
+const FREE = ['clipboard-sanitized-write', 'fullscreen', 'speaker-selection'];
+/** The clipboard is read for Discord's own "Paste", so only right after somebody pressed something there. Chromium
+ * itself would let the page read it at any time once it may. */
+let touched = -Infinity;
+const mayPaste = (what) => what === 'clipboard-read' && performance.now() - touched < 3000;
 
 async function mayUse(window, what, details) {
-	if (FREE.includes(what)) return true;
+	if (FREE.includes(what) || mayPaste(what)) return true;
 	if (what === 'notifications') {
 		allow(what);
 		return true;
@@ -105,16 +109,17 @@ app.whenReady().then(() => {
 	const page = window.webContents;
 	const { session } = page;
 
-	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || what === 'media' || allowed.has(what)));
+	session.setPermissionCheckHandler((_, what, origin) => isDiscord(origin) && (FREE.includes(what) || mayPaste(what) || what === 'media' || allowed.has(what)));
 	session.setPermissionRequestHandler((asking, what, answer, details) => {
 		if (!isDiscord(details.requestingUrl ?? asking.getURL())) return answer(false);
 		if (what !== 'display-capture') return mayUse(window, what, details).then(answer, () => answer(false));
 		// Two ways to the screen ask for this, and nothing tells them apart before the yes. After it, the one that
 		// browsers have goes on to our picker, still inside `answer`. Electron's own older one (`chromeMediaSource`)
-		// would take the whole screen with no question at all, so that page ends here, before it gets a picture.
+		// would take the whole screen with no question at all, so that page's process is ended on the spot, before it
+		// gets a picture. (`forcefullyCrashRenderer` lets it run on for ten seconds.)
 		picking = false;
 		answer(true);
-		if (!picking) page.forcefullyCrashRenderer();
+		if (!picking) process.kill(page.getOSProcessId(), 'SIGKILL');
 	});
 	let picking = false;
 	session.setDisplayMediaRequestHandler((request, answer) => {
@@ -159,7 +164,12 @@ app.whenReady().then(() => {
 	page.on('did-fail-load', (_, code, why, url, main) => { if (main && code !== -3) say({ trouble: 'line' }); });
 	page.on('render-process-gone', () => say({ trouble: 'stopped' }));
 	page.on('page-title-updated', (_, title) => say({ title }));
-	page.on('before-mouse-event', (_, mouse) => { if (mouse.type === 'mouseDown') say({ pressed: true }); });
+	page.on('before-mouse-event', (_, mouse) => {
+		if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') return;
+		touched = performance.now();
+		if (mouse.type === 'mouseDown') say({ pressed: true });
+	});
+	page.on('before-input-event', (_, key) => { if (key.type === 'keyDown') touched = performance.now(); });
 	page.on('enter-html-full-screen', () => say({ full: true }));
 	page.on('leave-html-full-screen', () => say({ full: false }));
 
