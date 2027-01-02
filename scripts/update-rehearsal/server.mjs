@@ -54,6 +54,9 @@ export async function freePort() {
 }
 const isFree = port => new Promise(done => { const test = net.createServer(); test.once('error', () => done(false)); test.listen(port, '127.0.0.1', () => test.close(() => done(true))); });
 
+/** The trial itself failed. That says nothing about the server. */
+export class TrialFailed extends Error {}
+
 const running = new Set();
 /** Only the servers this run started. */
 export const killAll = () => { for (const child of running) child.kill('SIGKILL'); };
@@ -86,7 +89,7 @@ export async function open(program, home, { env, seconds = 300, dataDir = `${hom
 	await mkdir(home, { recursive: true });
 	const port = await portOf(home);
 	// Another server on this port would answer in the place of the one that is meant.
-	assert.ok(await isFree(port), `Port ${port} is taken by another program; ${home} has to have it to itself.`);
+	if (!await isFree(port)) throw new TrialFailed(`Port ${port} is taken by another program; ${home} has to have it to itself.`);
 	const began = performance.now();
 	const child = spawn(program, ['--data-dir', dataDir, '--host', '127.0.0.1', '--port', String(port)], {
 		cwd: home, env: serverSettings(home, env), stdio: ['ignore', 'pipe', 'pipe']
@@ -110,7 +113,7 @@ export async function open(program, home, { env, seconds = 300, dataDir = `${hom
 		await pause(5);
 	}
 	child.kill('SIGKILL');
-	throw new Error(`The server was not ready after ${seconds} seconds; see ${home}/process-${starts}.log`);
+	throw new TrialFailed(`The server was not ready after ${seconds} seconds; see ${home}/process-${starts}.log`);
 }
 
 export async function start(program, home, options) {

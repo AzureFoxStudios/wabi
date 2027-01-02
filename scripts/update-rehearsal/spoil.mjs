@@ -4,9 +4,12 @@
 import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { changeDatabase as database, changeRows as table, rowsOf } from './stored.mjs';
 
+/** Damage that is none would be noticed by nobody, or by chance. */
+const isSpoiled = changed => { if (!changed) throw new Error('nothing was spoiled'); };
 const json = async (home, name, change) => {
-	const path = `${home}/data/${name}`, value = JSON.parse(await readFile(path));
+	const path = `${home}/data/${name}`, value = JSON.parse(await readFile(path)), before = JSON.stringify(value);
 	change(value);
+	isSpoiled(JSON.stringify(value) !== before);
 	await writeFile(path, JSON.stringify(value));
 };
 const segments = async (home, room, kind = 'channel') => (await readdir(`${home}/data/wabidb/streams/${kind}/${room}`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith('.wseg')).map(entry => `${entry.parentPath}/${entry.name}`);
@@ -14,7 +17,7 @@ const file = world => world.files.pdf.url.split('/').pop();
 // Beside the codes the table has one row that only says that it is in use; the server writes that one again.
 const isCode = ({ key }) => Buffer.from(key, 'hex').toString().startsWith('code:');
 /** Takes out the first of these entries. */
-const takeOut = (entries, wanted) => { const at = entries.findIndex(wanted); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); };
+const takeOut = (entries, wanted) => { const at = entries.findIndex(wanted); isSpoiled(at >= 0); entries.splice(at, 1); };
 
 /** Damage to the log, and to what lies beside the database. */
 export const SPOILERS = {
@@ -26,14 +29,14 @@ export const SPOILERS = {
 	'retention': async (home, world) => { await json(home, 'channel_retention.json', value => { value.channels[world.rooms.week] = '30d'; value.epochs[world.rooms.week].at(-1).label = '30d'; }); return 'how long one room keeps its messages'; },
 	'push': async home => { await json(home, 'web_push.json', value => { for (const key of Object.keys(value)) if (Array.isArray(value[key])) value[key] = []; else if (value[key] && typeof value[key] === 'object') value[key] = {}; }); return 'the phones that get notifications'; },
 	'note': async home => { await json(home, 'conversation_notes.json', value => { value.notes.pop(); }); return 'one shared note'; },
-	'bot-log': async home => { const path = `${home}/data/bot_audit.jsonl`; const lines = (await readFile(path, 'utf8')).trim().split('\n'); await writeFile(path, `${lines.slice(0, -2).join('\n')}\n`); return 'the last two lines of the bot log'; },
+	'bot-log': async home => { const path = `${home}/data/bot_audit.jsonl`; const lines = (await readFile(path, 'utf8')).trim().split('\n'); isSpoiled(lines.length > 2); await writeFile(path, `${lines.slice(0, -2).join('\n')}\n`); return 'the last two lines of the bot log'; },
 	'upload': async (home, world) => { await rm(`${home}/uploads/${file(world)}`); return 'one uploaded file'; },
 	'upload-byte': async (home, world) => { const path = `${home}/uploads/${file(world)}`; const bytes = await readFile(path); bytes[9] ^= 1; await writeFile(path, bytes); return 'one bit of an uploaded file'; },
 	'face': async (home, world) => { await rm(`${home}/uploads/${world.ids.face_member_03.split('/').pop()}`); return 'one profile picture'; },
-	'blob': async home => { for (const name of await readdir(`${home}/data/blobs`, { recursive: true, withFileTypes: true })) if (name.isFile()) await rm(`${name.parentPath}/${name.name}`); return 'the file kept by its fingerprint'; },
+	'blob': async home => { const files = (await readdir(`${home}/data/blobs`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()); isSpoiled(files.length); for (const name of files) await rm(`${name.parentPath}/${name.name}`); return 'the file kept by its fingerprint'; },
 	'log-byte': async (home, world) => { const [path] = await segments(home, world.rooms.long); const bytes = await readFile(path); bytes[bytes.length >> 1] ^= 1; await writeFile(path, bytes); return 'one bit in the log of the long room, which no screen shows'; },
 	'extra-bot-key': async home => { await json(home, 'bots.json', value => { value['made-up extra'] = { made: 'up' }; }); return 'something nobody put into the list of bots'; },
-	'timeout-end': async home => { const path = `${home}/data/blacklist.txt`; const text = await readFile(path, 'utf8'); await writeFile(path, text.replace(/\d(?=\D*$)/, digit => String((Number(digit) + 1) % 10))); return 'the end of a timeout'; },
+	'timeout-end': async home => { const path = `${home}/data/blacklist.txt`; const text = await readFile(path, 'utf8'), later = text.replace(/\d(?=\D*$)/, digit => String((Number(digit) + 1) % 10)); isSpoiled(later !== text); await writeFile(path, later); return 'the end of a timeout'; },
 	'open-key-file': async home => { await chmod(`${home}/data/wabidb/root_key`, 0o644); return 'the root key, readable for everybody on the machine'; },
 	'voice-rule': async (home, world) => { await json(home, 'voice_policies.json', value => { value.channels[world.rooms.voice_muted].entryMode = 'open'; }); return 'a muted voice room, opened'; }
 };
@@ -55,19 +58,19 @@ export const SPOILERS_TABLES = {
 	'mute': async home => { await table(home, 'mutes', entries => entries.pop()); return 'one staff mute'; },
 	'badge': async home => { await table(home, 'user_badges', entries => entries.pop()); return 'one badge'; },
 	'author': async (home, world) => { await database(home, 'update messages set author_user_id = ? where message_id = ?', world.people.member_30.id, world.messages.question.id); return 'who wrote one message, in the column the server searches by'; },
-	'open-again': async (home, world) => { const name = world.files.withdrawn.url.split('/').pop(); await table(home, 'upload_revocations', entries => { const hex = Buffer.from(name).toString('hex'); const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that a file was withdrawn'; },
+	'open-again': async (home, world) => { const name = world.files.withdrawn.url.split('/').pop(); await table(home, 'upload_revocations', entries => { const hex = Buffer.from(name).toString('hex'); const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); isSpoiled(at >= 0); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that a file was withdrawn'; },
 	'old-text': async (home, world) => { await database(home, "update messages set record = cast(replace(hex(record), hex('made-up'), hex('MADE-UP')) as blob) where key = (select key from messages where channel_id = ? order by key limit 1)", world.rooms.long); return 'the text of the oldest message'; }
 };
 
 /** Damage to what the new version stored, done after it was used (use-new.mjs). `base` is the data from before the update. */
 export const SPOILERS_AFTER = {
 	'voter': async home => { await table(home, 'forum_votes', entries => entries.pop()); return 'who gave one vote'; },
-	'vote-count': async (home, world, base) => { const old = await rowsOf(base, 'forum_posts'), hexes = world.ids.votePosts.map(id => Buffer.from(id).toString('hex')); await table(home, 'forum_posts', entries => { const other = ({ key, value }) => hexes.some(hex => key.endsWith(hex)) && old.some(before => before.key === key && before.value !== value); const now = entries.find(other); if (!now) throw new Error('nothing was spoiled'); now.value = old.find(({ key }) => key === now.key).value; }); return 'one score, as it was before the update'; },
+	'vote-count': async (home, world, base) => { const old = await rowsOf(base, 'forum_posts'), hexes = world.ids.votePosts.map(id => Buffer.from(id).toString('hex')); await table(home, 'forum_posts', entries => { const other = ({ key, value }) => hexes.some(hex => key.endsWith(hex)) && old.some(before => before.key === key && before.value !== value); const now = entries.find(other); isSpoiled(now); now.value = old.find(({ key }) => key === now.key).value; }); return 'one score, as it was before the update'; },
 	'album-order': async (home, world, base) => { const old = await rowsOf(base, 'album_items'); const hex = Buffer.from(world.ids.items[1]).toString('hex'); const before = old.find(({ key }) => key.endsWith(hex)); await table(home, 'album_items', entries => { entries.find(({ key }) => key === before.key).value = before.value; }); return 'the place of one picture in an arranged album'; },
-	'closed-file': async (home, world) => { const name = world.files.use_once.url.split('/').pop(), hex = Buffer.from(name).toString('hex'); await table(home, 'upload_revocations', entries => { const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that the file of a deleted message is closed'; },
+	'closed-file': async (home, world) => { const name = world.files.use_once.url.split('/').pop(), hex = Buffer.from(name).toString('hex'); await table(home, 'upload_revocations', entries => { const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); isSpoiled(at >= 0); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that the file of a deleted message is closed'; },
 	'still-used-file': async (home, world) => { await rm(`${home}/uploads/${world.files.use_album.url.split('/').pop()}`); return 'a file whose message is gone and whose album still shows it'; },
 	'erased-later': async home => { await rm(`${home}/data/upload_closings.json`); return 'which closed file still has to be erased'; },
-	'erase-log': async home => { await writeFile(`${home}/data/erased_message_files.jsonl`, ''); return 'the list of erased files'; },
+	'erase-log': async home => { const path = `${home}/data/erased_message_files.jsonl`; isSpoiled((await readFile(path)).length); await writeFile(path, ''); return 'the list of erased files'; },
 	'erase-switch': async home => { await json(home, 'admin_policies.json', value => { delete value.erase_deleted_message_files; }); return "the owner's switch to erase files"; }
 };
 
