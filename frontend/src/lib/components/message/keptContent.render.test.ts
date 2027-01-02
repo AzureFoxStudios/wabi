@@ -47,7 +47,7 @@ function renderMessage(message: Record<string, unknown>, channel: { id: string; 
 			onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
 			onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
 			onEnlargeImage: noop, onEnlargeVideo: noop, onImageContextMenu: noop, onDownloadAttachment: noop,
-			onOpenBlendImportSettings: noop, onHandleMarkdownContentClick: noop,
+			onHandleMarkdownContentClick: noop,
 			LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop
 		}
 	}).body;
@@ -235,6 +235,26 @@ describe('Albums tab', () => {
 		expect(tabRequests.filter((url) => url.includes('/api/albums'))).toEqual([]);
 		// It asks for the room's status itself, so it does not wait on another surface.
 		expect(tabRequests.some((url) => url.endsWith('/api/e2ee/channels/dm-1'))).toBe(true);
+	});
+
+	test('it shows the chat it was opened from, then the private chat in the middle, then the channel', async () => {
+		const socket = await import('$lib/socket');
+		const { centerDmChannelId } = await import('$lib/layoutStoreStates');
+		const { mediaAlbumsRoom } = await import('$lib/mediaAlbumsWorkspace');
+		const { default: Tab } = await import('../media-albums/MediaAlbumsTabImpl.svelte');
+		const garden = { id: 'group-1', type: 'group', name: 'Garden club' };
+		const whose = (variant: 'full' | 'compact') => render(Tab as any, { props: { variant } }).body.match(/class="scope-label">([^<]*)/)?.[1];
+		socket.channels.set([TEXT, DM, garden] as any);
+		socket.currentChannel.set(TEXT.id);
+		expect(whose('full')).toContain(TEXT.name);
+		centerDmChannelId.set(DM.id);
+		expect(whose('full')).toContain(DM.name);
+		mediaAlbumsRoom.set(garden.id);
+		// The panel beside the stage follows the stage.
+		expect(whose('compact')).toContain(DM.name);
+		expect(whose('full')).toContain('Garden club');
+		centerDmChannelId.set(null);
+		mediaAlbumsRoom.set('');
 	});
 
 	test('a shared channel keeps the create controls and starts loading its albums', async () => {

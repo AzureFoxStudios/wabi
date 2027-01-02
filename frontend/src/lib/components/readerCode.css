@@ -128,6 +128,11 @@
 	justify-content: space-between;
 }
 
+/* The bar above a block is dark in every look. This list has the colors of the page. */
+.reader-redesign .reader-code-nav-top .reader-code-language {
+	color: var(--reader-chrome-text);
+}
+
 .reader-redesign .reader-code-nav-top small {
 	flex: 0 0 auto;
 	color: var(--reader-chrome-muted);

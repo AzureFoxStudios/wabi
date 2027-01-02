@@ -10,11 +10,15 @@
   import { brandName } from '$lib/branding';
   import { isTauriRuntime } from '$lib/tauri-platform';
   import { getWabiDB } from '$lib/wabidb';
-  import type { ScopeStatus } from '$lib/wabidb/types';
+  import { groupMembership } from '$lib/groupAccess';
+  import { refusedEdits } from '$lib/messageEdits';
+  import { unsentMessages } from '$lib/unsentMessages';
+  import type { EditPayload, QueuedAction, ScopeStatus } from '$lib/wabidb/types';
   import Icon from './ui/Icon.svelte';
+  import UnsentMessagesList from './UnsentMessagesList.svelte';
 
   let scopes = $state<ScopeStatus[]>([]);
-  let queueCounts = $state({ pending: 0, failed: 0, synced: 0 });
+  let queue = $state.raw<QueuedAction[]>([]);
   let ready = $state(false);
   let working = $state(false);
   let error = $state('');
@@ -28,25 +32,32 @@
   /** The member-facing scopes: chat sends can be switched; required app actions are a fact. */
   const chatScope = $derived(scopes.find((scope) => scope.scopeId === 'corechat') ?? null);
   const otherScopes = $derived(scopes.filter((scope) => scope.scopeId !== 'corechat' && scope.scopeId !== 'system' && scope.userControl !== 'always'));
-  const queueWords = $derived(
-    queueCounts.failed
-      ? (queueCounts.failed === 1 ? $_('storage_settings.failed_one', { values: { count: queueCounts.failed } }) : $_('storage_settings.failed_many', { values: { count: queueCounts.failed } }))
-      : queueCounts.pending
-        ? (queueCounts.pending === 1 ? $_('storage_settings.pending_one', { values: { count: queueCounts.pending } }) : $_('storage_settings.pending_many', { values: { count: queueCounts.pending } }))
-        : $_('storage_settings.nothing_waiting')
-  );
+  /** Everything but what has a place in the list below: this account's messages, and its edits that were not saved. */
+  const actions = $derived(queue.filter((action) => !$unsentMessages.some(({ id }) => id === action.id)
+    && !(action.type === 'edit-message' && action.status === 'failed' && (action.payload as EditPayload).messageId in $refusedEdits)));
+  const failed = $derived(actions.filter((action) => action.status === 'failed'));
+  const pending = $derived(actions.length - failed.length);
+  const canRetry = $derived(failed.some((action) => action.retryable !== false && action.attemptedAt === undefined));
+  const notSaved = $derived(Object.keys($refusedEdits).length);
+  const queueWords = $derived([
+    $unsentMessages.length ? $_('storage_settings.messages_here', { values: { count: $unsentMessages.length } }) : '',
+    notSaved ? $_('storage_settings.edits_here', { values: { count: notSaved } }) : '',
+    failed.length
+      ? (failed.length === 1 ? $_('storage_settings.failed_one', { values: { count: failed.length } }) : $_('storage_settings.failed_many', { values: { count: failed.length } }))
+      : pending
+        ? (pending === 1 ? $_('storage_settings.pending_one', { values: { count: pending } }) : $_('storage_settings.pending_many', { values: { count: pending } }))
+        : ''
+  ].filter(Boolean).join(' ') || $_('storage_settings.nothing_waiting'));
 
   async function refreshQueue() {
     const db = getWabiDB();
     if (!db) { ready = false; return; }
-    const queue = await db.listQueue();
+    const all = await db.listQueue();
     if (!mounted) return;
     scopes = db.listScopes();
-    queueCounts = {
-      pending: queue.filter(action => action.status === 'pending').length,
-      failed: queue.filter(action => action.status === 'failed').length,
-      synced: queue.filter(action => action.status === 'synced').length,
-    };
+    // What another account or server has waiting here is not this person's, and does not go out while they are signed in.
+    const realm = groupMembership.realm();
+    queue = all.filter((action) => action.status !== 'synced' && (!action.authority || action.authority.realm === realm));
     ready = true;
   }
 
@@ -87,7 +98,8 @@
   onMount(() => {
     mounted = true;
     void run();
-    return () => { mounted = false; };
+    const stop = getWabiDB()?.onChange(() => void refreshQueue().catch((cause) => console.warn('[Storage] could not read the queue:', cause)));
+    return () => { mounted = false; stop?.(); };
   });
 </script>
 
@@ -164,11 +176,14 @@
           <button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={working} aria-busy={working} onclick={() => run()}>
             {$_('storage_settings.check_again')}
           </button>
-          <button type="button" class="w-btn w-btn--sm" disabled={working || !ready || queueCounts.failed === 0} onclick={retry}>
-            {$_('storage.offline.retry.button')}
-          </button>
+          {#if canRetry}
+            <button type="button" class="w-btn w-btn--sm" disabled={working || !ready} onclick={retry}>
+              {$_('storage.offline.retry.button')}
+            </button>
+          {/if}
         </div>
       </div>
+      <UnsentMessagesList />
     </div>
     <p class="storage-settings__note">{$_('storage_settings.always_wait')}</p>
   </section>

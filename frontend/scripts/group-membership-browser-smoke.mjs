@@ -35,7 +35,8 @@ try {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
-    const body = path.endsWith('/join') ? { joined: true, channelId: path.split('/').at(-2) } : {};
+    const body = path.endsWith('/join') ? { joined: true, channelId: path.split('/').at(-2) }
+      : path.startsWith('/api/e2ee/channels/') ? { enabled: false, devices: [], missingUserIds: [], keyEnvelopes: [] } : {};
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__group_membership`);
@@ -152,9 +153,11 @@ try {
   });
   assert.equal(await sent('message'), undefined);
   await page.evaluate(async () => { window.__group.init(window.__group.group('5')); await window.__group.drain(); });
+  // Open words that waited for a group leave only once the server has said that the group is not encrypted.
+  await page.waitForFunction(() => window.__group.sent().some(([event]) => event === 'message'));
   const message = await sent('message'); assert.equal(message.clientMessageId, 'fresh-draft');
   let queue = await page.evaluate(() => window.__group.queueState());
-  assert.notEqual(queue.find(action => action.payload.clientMessageId === 'fresh-draft').status, 'synced');
+  assert.equal(queue.find(action => action.payload.clientMessageId === 'fresh-draft').status, 'pending');
   await page.evaluate(() => window.__group.drain());
   assert.equal(await page.evaluate(() => window.__group.sent().filter(([event]) => event === 'message').length), 1);
   assert.equal(queue.find(action => action.id === 'legacy-leave').retryable, false);
@@ -173,10 +176,10 @@ try {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const queue = await window.__group.queueState();
-      if (queue.find(action => action.payload.clientMessageId === 'fresh-draft')?.status === 'synced') return;
+      if (!queue.some(action => action.payload.clientMessageId === 'fresh-draft')) return; // the server has it, nothing of it stays here
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    throw new Error('Message acceptance did not commit the synced queue state');
+    throw new Error('An accepted message stayed in the queue of this device');
   });
   await page.evaluate(() => window.__group.queue('send-message', 'revoked-draft'));
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '7' });
@@ -203,7 +206,7 @@ try {
   await page.route('**/api/channels/group-test/join', route => new Promise(resolve => {
     releaseJoin = () => resolve(route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ joined: true, channelId: 'group-test' }) }));
   }));
-  await page.evaluate(() => window.__group.joinChannel('group-test'));
+  await page.evaluate(() => { void window.__group.joinChannel('group-test'); }); // it ends only when this script lets the answer through
   for (let n = 0; !releaseJoin && n < 100; n++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(releaseJoin);
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '9' });

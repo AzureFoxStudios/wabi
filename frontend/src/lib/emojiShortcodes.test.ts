@@ -55,6 +55,15 @@ describe('standard emoji names', () => {
 		expect(computeUnicodeEmojiConversion(typed, [{ ...item, url: '/openmoji/png/1F602.png' }], both).convertedText.endsWith('😂😂')).toBe(true);
 	});
 
+	// Such a character arrives as nothing, or as an empty box.
+	test('no name stands for a character that no device can draw', () => {
+		const names = [...'abcdefghijklmnopqrstuvwxyz'].flatMap((letter) => suggestStandardEmoji(letter, 5000).map((row) => row.name));
+		expect(names.filter((name) => /[\ue000-\uf8ff]/.test(standardEmoji(name) ?? ''))).toEqual([]);
+		expect(finish(':windows: :artstation:')).toBe(':windows: :artstation:');
+		const both = { convertDefault: true, convertOpenmoji: true };
+		expect(computeUnicodeEmojiConversion(':openmoji_E000: :openmoji_1F95A:', bundled, both).convertedText).toBe(':openmoji_E000: \u{1F95A}');
+	});
+
 	test('suggestions begin with the exact name', () => {
 		expect(suggestStandardEmoji('joy', 8).map((row) => row.name)[0]).toBe('joy');
 		expect(suggestStandardEmoji('', 8)).toEqual([]);

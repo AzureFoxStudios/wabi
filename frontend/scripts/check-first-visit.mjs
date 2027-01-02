@@ -76,13 +76,16 @@ if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/li
 // Big parts that only a few screens need. One import in a file of the app is enough to bring them along for everybody.
 for (const [what, module, instead] of [
 	['what shared documents need (yjs)', /\/node_modules\/yjs\//, 'The app reads references with src/lib/workspaces/anchorLinks.ts.'],
-	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.']
+	['what draws formulas (KaTeX)', /\/node_modules\/katex\/dist\/katex\.m?js$/, 'src/lib/formulas.ts brings it with the first formula.'],
+	['the languages that color code (Prism)', /\/src\/lib\/prismGrammars\.ts$/, 'src/lib/codeColors.ts brings them with the first block of code.']
 ]) {
 	const files = holding(module);
 	if (!files.length) problems.push(`No file holds ${what}: this check no longer finds what it should measure.`);
 	if (files.some((file) => app.has(file) || door.has(file))) problems.push(`The app loads ${what} at the start. ${instead}`);
 }
 if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
+const words = holding(/\/src\/lib\/hiddenWords\.ts$/);
+if (!words.length || words.some((file) => door.has(file))) problems.push('The sign-in page loads what reads the words of messages (src/lib/hiddenWords.ts), or that file is gone. It asks about notifications with src/lib/notificationPermission.ts, which brings nothing else.');
 if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
 const calls = holding(/\/src\/lib\/calling_impl_core\.ts$/);
 if (!calls.length || calls.some((file) => door.has(file))) problems.push('The sign-in page loads what carries a call (src/lib/calling_impl_core.ts), or that file is gone. What the first page needs too, like src/lib/socket.ts, imports it where it is used.');

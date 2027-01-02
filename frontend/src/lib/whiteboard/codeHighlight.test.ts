@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { ensurePrismGrammars } from '../prism';
+import { whenGrammarsHere } from '../prism';
 import { highlightCodeLines, normalizeCodeLanguage, tokenColor, CODE_TEXT_COLOR } from './codeHighlight';
 
 // Production loads grammars asynchronously before rendering code cards.
-beforeAll(async () => { await ensurePrismGrammars(); });
+beforeAll(async () => { await new Promise<void>(whenGrammarsHere); });
 
 describe('normalizeCodeLanguage', () => {
 	test('maps aliases', () => {

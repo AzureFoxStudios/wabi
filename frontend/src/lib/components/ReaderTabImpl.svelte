@@ -18,10 +18,11 @@
 	import { openMessage } from '$lib/messageLinks';
 	import { renderPost } from '$lib/posts/postHtml';
 	import { getLongMessageStats } from './message/longMessagePreview';
+	import { opensHidden, readableText } from './message/spoilerClick';
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
-		prepareReaderCodeBlocks, highlightReaderCodeBlocks, readerText,
+		prepareReaderCodeBlocks, highlightReaderCodeBlocks, readableCode, readerText,
 		highlightReaderSearch, clearReaderSearch, scrollReaderToElement, readerPageMetrics,
 		type ReaderAnchor, type ReaderHeading, type ReaderCodeBlock
 	} from './readerDocumentTools';
@@ -153,7 +154,7 @@
 		html;
 		if (!selection || !view || (selection.contentType !== 'images' && !content)) return;
 		return untrack(() => {
-			let cancelled = false;
+			let cancelled = false, endColors = () => {};
 			clearTimeout(saveTimer);
 			activeDocumentKey = selection.docKey;
 			restoring = true;
@@ -173,8 +174,7 @@
 				wordCount = content ? countWords(readerText(content)) : 0;
 				outline = content ? prepareReaderDocument(content) : [];
 				codeBlocks = content ? prepareReaderCodeBlocks(content, selection.format, selection.language, projectContext) : [];
-				if (content && codeBlocks.length) await highlightReaderCodeBlocks(content);
-				if (cancelled) return;
+				if (content && codeBlocks.length) endColors = highlightReaderCodeBlocks(content);
 				blocks = content ? readerBlocks(content) : Array.from(view.querySelectorAll<HTMLElement>('.reader-image-page'));
 				contentHasTitle = !!content?.querySelector('h1');
 				if (selection.format === 'code' && codeBlocks.length) sidebarTab = 'code';
@@ -187,6 +187,7 @@
 			});
 			return () => {
 				cancelled = true;
+				endColors();
 				clearTimeout(saveTimer);
 				if (activeDocumentKey === selection.docKey) persistPosition();
 			};
@@ -383,7 +384,7 @@
 		const existing = bookmarks.find((mark) => mark.anchor.block === anchor.block && Math.abs(mark.anchor.offset - anchor.offset) < 0.05);
 		if (existing) removeReaderBookmark($readerSelection.docKey, existing.id);
 		else {
-			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : (blocks[anchor.block]?.textContent?.trim().slice(0, 100) || displayTitle);
+			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : ((blocks[anchor.block] && readableText(blocks[anchor.block]).trim().slice(0, 100)) || displayTitle);
 			addReaderBookmark($readerSelection.docKey, label, anchor);
 		}
 	}
@@ -488,8 +489,7 @@
 		const copy = event.target.closest<HTMLButtonElement>('.reader-code-copy');
 		if (copy) {
 			const pre = copy.closest('pre');
-			const text = pre?.querySelector('code')?.textContent || '';
-			try { await navigator.clipboard.writeText(text); copy.textContent = $_('lpanel.copied'); }
+			try { await navigator.clipboard.writeText(pre ? readableCode(pre) : ''); copy.textContent = $_('lpanel.copied'); }
 			catch { copy.textContent = $_('rti.copy_failed'); }
 			setTimeout(() => { if (copy.isConnected) copy.textContent = $_('lore_viewer.copy'); }, 1500);
 			return;
@@ -618,7 +618,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown')) }} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown')) }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

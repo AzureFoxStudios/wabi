@@ -2,19 +2,17 @@ import { expect, test } from 'bun:test';
 import {
 	PREVIEW_TITLE,
 	buildJumpIndex,
-	bufferedPaletteKey,
 	flattenSections,
 	formatEdited,
 	highlightParts,
-	isTextEntry,
 	jumpSteps,
 	matchJump,
-	paletteKeyAction,
 	presenceOf,
 	searchJump,
 	type JumpIndexInput,
 	type JumpItem
 } from './jumpIndex';
+import { bufferedPaletteKey, isTextEntry, paletteKeyAction } from './jumpKeys';
 
 const NOW = new Date(2026, 8, 21, 9, 42).getTime();
 

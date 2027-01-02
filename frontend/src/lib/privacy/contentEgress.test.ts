@@ -284,8 +284,8 @@ describe('translation', () => {
 });
 
 describe('server-readable actions', () => {
-	test('albums, forward, Lore and Blender import are blocked for kept content with the right reason', () => {
-		for (const action of ['album', 'forward', 'lore', 'blend'] as const) {
+	test('albums, forward and Lore are blocked for kept content with the right reason', () => {
+		for (const action of ['album', 'forward', 'lore'] as const) {
 			expect(serverReadableActionBlock(action, decrypted(), null)).toContain('Wabi sent or received this message with experimental encryption (not independently verified)');
 			expect(serverReadableActionBlock(action, { text: 'plain' }, 'checking')).toContain('still checking');
 			expect(serverReadableActionBlock(action, { text: 'plain' }, null)).toBeNull();

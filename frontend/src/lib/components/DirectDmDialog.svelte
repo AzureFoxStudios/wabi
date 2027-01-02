@@ -63,7 +63,6 @@
 		endDirectDm();
 		step = 'choose';
 		pasted = '';
-		draft = '';
 		copyNote = '';
 	}
 
@@ -96,13 +95,20 @@
 	}
 
 	async function send(): Promise<void> {
-		if (!draft.trim() || tooLong) return;
-		const text = filterOutgoing(draft);
-		if (text !== null && await sendDirectMessage(text)) draft = '';
+		const typed = draft;
+		if (!typed.trim() || tooLong) return;
+		const text = filterOutgoing(typed);
+		if (text === null) return;
+		// Out of the field at once: a second press would send the same words again.
+		draft = '';
+		// Whatever goes wrong here ends the chat. The words wait in the field for the next one.
+		if (!(await sendDirectMessage(text))) draft = draft ? `${typed}\n${draft}` : typed;
 	}
 
 	function composerKey(event: KeyboardEvent): void {
-		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+		// Enter that ends a word of an input method is not Enter. Safari says so by 229 only.
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			void send();
 		}
