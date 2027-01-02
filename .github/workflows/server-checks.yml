@@ -137,8 +137,9 @@ jobs:
       - name: A room shows the same messages after a restart
         run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
 
+      # In a folder on the disk: it counts what reaches one, and TMPDIR above lies in memory.
       - name: What a message costs the disk, and that everybody gets it
-        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --check
+        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --folder "$RUNNER_TEMP" --check
 
       # ------------------------------------------------------------------
       # Placeholder: future "deploy to a test box + smoke wabi.chat"

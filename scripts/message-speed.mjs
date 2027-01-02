@@ -201,10 +201,12 @@ async function join_(who, room) {
 	await members.get(entry);
 }
 
+/** Goes on from one part to the next: a number that an account used before in the same room is a repeat to the server, and nobody hears of it again. */
+let counter = 0;
 /** Each writer sends the next message when the last one was accepted. */
 async function measure(name, { of, readers, writers, forMs, every = 0, most = Infinity }) {
 	const sent = new Map(), accepted = [], first = [], all = [];
-	let refused = 0, counter = 0;
+	let refused = 0;
 	const marker = Buffer.from('"clientMessageId":"');
 	const onMessage = (data, start, size) => {
 		const now = performance.now(), found = data.indexOf(marker, start);
@@ -228,9 +230,9 @@ async function measure(name, { of, readers, writers, forMs, every = 0, most = In
 	}
 	await Promise.all(opening);
 	await sleep(1500);
-	const before = { processor: processor(), heap: heap(), written: written() }, began = performance.now();
+	const before = { processor: processor(), heap: heap(), written: written() }, began = performance.now(), last = counter + most;
 	await Promise.all(groups.flatMap(group => group.writers.map(async client => {
-		while (performance.now() < began + forMs && counter < most) {
+		while (performance.now() < began + forMs && counter < last) {
 			const id = String(++counter).padStart(12, '0');
 			const answer = Promise.race([
 				client.once('message-accepted', value => value.clientMessageId === id).then(() => true),
