@@ -216,7 +216,7 @@ async fn check(state: &AppState, who: &Who, new: Option<&str>) -> Result<()> {
     if fits(percent, room, most, sent, coming) {
         return Ok(());
     }
-    // It is close. Only a closed file can have been erased, and nobody noted how large a small copy is.
+    // It is close. Only a closed or lost file can have been gone, and nobody noted how large a small copy is.
     let uploads = PathBuf::from(&state.config.uploads_dir);
     let (mut stored, mut look) = (blobs, Vec::new());
     for file in &files {

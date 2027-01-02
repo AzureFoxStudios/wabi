@@ -3,7 +3,7 @@
 use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use wabi_server::upload_limits::room_for_tests;
+use wabi_server::{lost_uploads::look_again, upload_limits::room_for_tests};
 
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
@@ -309,6 +309,26 @@ async fn a_deleted_file_counts_while_it_is_on_the_disk() {
     free(80);
     assert_eq!(code(begin(&s, s.anna, 31).await), full("own_files_full"));
     assert_eq!(begin(&s, s.anna, 30).await.0, StatusCode::OK);
+    room_for_tests(u64::MAX);
+}
+
+/// A file the server cannot find is not on the disk, so it does not fill the share.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_file_does_not_fill_the_share() {
+    let _turn = TURN.lock().await;
+    let s = Server::start().await;
+    let hall = community_room(&s, "hall").await;
+    free(100);
+    let (status, begun) = begin_in(&s, &hall, s.anna, 50, None).await;
+    assert_eq!(status, StatusCode::OK, "{begun}");
+    let name = finish(&s, s.anna, 50, &begun).await;
+    free(50);
+    assert_eq!(code(begin(&s, s.anna, 1).await), full("own_files_full_kept"));
+
+    std::fs::remove_file(s.file("uploads").join(&name)).unwrap();
+    look_again(&s.state).await;
+    assert!(s.state.upload_registry.is_lost(&name).await);
+    assert_eq!(begin(&s, s.anna, 25).await.0, StatusCode::OK);
     room_for_tests(u64::MAX);
 }
 

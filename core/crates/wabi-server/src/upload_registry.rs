@@ -75,7 +75,7 @@ impl UploadMeta {
     }
 }
 
-/// What a file takes on the disk. A `closed` one can have been erased.
+/// What a file takes on the disk. A `closed` one can have been erased, and so can one that is lost.
 pub(crate) struct FileSize {
     pub name: String,
     pub size: u64,
@@ -380,7 +380,13 @@ impl UploadRegistry {
         let guard = self.inner.read().await;
         guard.files.values()
             .filter(|meta| meta.uploader_id.is_some_and(&whose))
-            .map(|meta| FileSize { closed: guard.revoked.contains(&meta.filename), name: meta.filename.clone(), size: meta.size })
+            .map(|meta| FileSize {
+                closed: guard.revoked.contains(&meta.filename)
+                    || guard.lost.contains_key(&meta.filename)
+                    || guard.away.contains_key(&meta.filename),
+                name: meta.filename.clone(),
+                size: meta.size,
+            })
             .collect()
     }
 
