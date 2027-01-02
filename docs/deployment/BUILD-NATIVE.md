@@ -34,6 +34,8 @@ node scripts/build-desktop-host.mjs
 bunx @tauri-apps/cli@2.12.6 build --ci -- --locked
 ```
 
+On Linux the AppImage needs one more step before the last command, see [Media parts of the AppImage](#media-parts-of-the-appimage).
+
 On macOS, use `node scripts/build-desktop-host.mjs --target universal-apple-darwin` and stage both pinned Tailcat architectures as in the release workflow. The `build-desktop-host` step compiles and stages the Authority bundled in desktop installers. Tauri's `beforeBuildCommand` then builds the frontend with its native configuration. Do not substitute adapter-node output. See [Fresh install](FRESH_INSTALL.md) for the standalone server path.
 
 Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-tauri/target/release/bundle/`; universal macOS bundles use `src-tauri/target/universal-apple-darwin/release/bundle/`.
@@ -48,7 +50,7 @@ Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-taur
 
 The [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) gets new Linux and Windows files after a merge into `main`; the Mac file can be older. On 1 January 2027:
 
-- **The AppImage has no microphone and no sound, and it ends when a video plays.** The `.deb` does not have this. Point people to the `.deb` or `.rpm`.
+- **Point people to the `.deb` or `.rpm`.** The AppImage has no camera, and some videos of phones play in it without sound or not at all, see [Media parts of the AppImage](#media-parts-of-the-appimage). Files from before this was written have no microphone and no sound either, and end when a video plays.
 - One person has tried the Windows app, on Windows 11 ([#575](https://github.com/AzureFoxStudios/wabi/pull/575)). Nobody has tried the Mac app.
 - The Android file is a debug build with a new throw-away key each time. It cannot be installed over the one before.
 
@@ -131,3 +133,23 @@ See [Release candidates](RELEASE_CANDIDATE.md) for checksums, build identity and
 ### Fedora packaging diagnostics
 
 A successful Rust compile does not prove installer creation. The AppImage GTK plugin also needs the development metadata for librsvg, Ayatana appindicator and its dependencies. On recent Fedora libraries, linuxdeploy's bundled strip utility may reject `.relr.dyn`; upstream supports `NO_STRIP=1` for diagnosis ([linuxdeploy issue 72](https://github.com/linuxdeploy/linuxdeploy/issues/72)). This does not establish compatibility with older distributions. Use the pinned Ubuntu CI build for distributable Linux candidates, then test installation on the target devices.
+
+### Media parts of the AppImage
+
+The AppImage brings its own WebKitGTK, and that engine only finds the media parts (GStreamer plugins) that are packed with it: without them there is no microphone, no sound and no video, whatever the computer has. `bundleMediaFramework` in `src-tauri/tauri.conf.json` packs them, and `GSTREAMER_PLUGINS_DIR` names the folder they come from. `scripts/linux-appimage-media/parts.sh` fills that folder with the ones Wabi needs. For a build by hand:
+
+```bash
+sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
+scripts/linux-appimage-media/parts.sh /tmp/media-parts       # Fedora: … /tmp/media-parts /usr/lib64/gstreamer-1.0
+GSTREAMER_PLUGINS_DIR=/tmp/media-parts bunx @tauri-apps/cli build …
+```
+
+Without the variable the bundler takes every media part of an Ubuntu or Debian computer, the ones under the GPL too, and stops on Fedora, which keeps them elsewhere.
+
+`scripts/linux-appimage-media/smoke.sh FILE.AppImage` runs the engine out of the finished file with a made-up microphone: it has to hear the tone, make sound, read a sound in one go, pack the pictures of a call and play a video. It also looks for parts that are not on the list, and for libraries they need that are not in the file. Run it in a container or on a build machine, never on the computer you sit at: of the packages it needs (`smoke.sh --packages`), PulseAudio pushes out the sound of PipeWire.
+
+`.deb` and `.rpm` use the engine and the media parts of the system and need none of this.
+
+The `.deb` recommends `gstreamer1.0-libav`: without it no video and no voice recording from a phone (MP4, M4A) plays on a fresh Linux Mint. `apt install ./FILE.deb` takes it along; Mint's own installer, which opens on a double click, does not. It must not become a requirement: the app updates itself with `dpkg -i`, which fetches nothing. Where the package is missing, such an update stops half-way, and `apt` refuses everything until `apt --fix-broken install`.
+
+Known limits of the AppImage, as measured with the finished file: a video from an iPhone (HEVC) and a voice recording from a phone (M4A) do not play, other videos from phones (H.264) have no sound, because AAC is not packed. Its camera does not work: WebKitGTK 2.50 asks PipeWire's part for something that came with PipeWire 0.3.64, and Ubuntu 22.04, where the file is built, has 0.3.48. Untried: a shared screen, a USB camera without PipeWire, and a call between two people.

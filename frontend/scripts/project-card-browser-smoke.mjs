@@ -203,8 +203,12 @@ try {
 		ok('the obstacle and the question can be taken off again, and Enter in the title saves');
 
 		await page.getByRole('button', { name: 'Print the new price list', exact: true }).click();
+		const preview = form.getByRole('textbox', { name: 'Preview saved handoff' });
+		await form.locator('summary', { hasText: 'Preview saved handoff' }).click();
+		await preview.waitFor();
 		await form.getByRole('button', { name: 'Copy handoff' }).click();
 		await form.getByText('Saved handoff copied.').waitFor();
+		assert.equal(await preview.isVisible(), true, 'the preview somebody opened stays open');
 		assert.equal(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).blockedReason, 'Waiting for the final soup prices');
 		await field('#card-notes').fill('Half a thought');
 		await page.keyboard.press('Escape');

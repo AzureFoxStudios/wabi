@@ -1,6 +1,6 @@
 import type { Routed } from './layout';
 import { countAt, type FlowTape } from './tape';
-import type { Token } from './look';
+import type { Token } from './signs';
 
 // ---------------------------------------------------------------------------
 // The things on their way along the lines. The run itself is long decided; this

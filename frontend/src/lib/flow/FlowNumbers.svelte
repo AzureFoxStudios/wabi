@@ -43,7 +43,7 @@
 	.numbers dd {
 		margin: 0;
 		color: var(--w-text);
-		font: 600 calc(27px * var(--w-fs)) / calc(33px * var(--w-fs)) var(--w-sans);
+		font: 600 calc(26px * var(--w-fs)) / calc(31px * var(--w-fs)) var(--w-sans);
 		font-variant-numeric: tabular-nums;
 	}
 	.is-long dd {
@@ -51,7 +51,7 @@
 	}
 	.numbers dt {
 		color: var(--w-mute);
-		font: var(--w-t-small);
+		font: 400 calc(13px * var(--w-fs)) / calc(19px * var(--w-fs)) var(--w-sans);
 		text-wrap: balance;
 	}
 </style>

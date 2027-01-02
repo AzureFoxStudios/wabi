@@ -156,7 +156,9 @@ try {
 
 	const pretend = (change) => b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => {
 		const answer = await route.fetch(), body = await answer.json();
-		change(body); await route.fulfill({ response: answer, json: body });
+		change(body);
+		// Taken away while the server was answering: then the browser has let the request through by itself.
+		await route.fulfill({ response: answer, json: body }).catch((error) => { if (!String(error).includes('already handled')) throw error; });
 	});
 
 	// ---- Full, and room again ----

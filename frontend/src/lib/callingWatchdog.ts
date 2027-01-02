@@ -212,11 +212,12 @@ class TransportWatchdog {
 		}
 	}
 
-	/** Missing evidence is unhealthy; the /ws control connection alone cannot establish readiness. */
+	/** Whether the call can go on over what it rides on, which is not always the first choice of the settings.
+	 *  Missing evidence is unhealthy; the /ws control connection alone cannot establish readiness. */
 	private async probe(): Promise<boolean> {
 		const opts = this.opts;
 		if (!opts) return false;
-		return (globalThis as any).__wabidbProbePrimary?.(this.primary) ?? false;
+		return (globalThis as any).__wabidbProbePrimary?.(this.current) ?? false;
 	}
 }
 
