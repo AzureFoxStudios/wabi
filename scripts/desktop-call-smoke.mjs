@@ -71,16 +71,16 @@ async function api(path, body, token) {
 	return response.json();
 }
 
-/** The made-up sound card of an app: a microphone that says one tone, and speakers. On a machine with a lot to do it may end while it
- *  starts: so it gets three tries, and what it said is printed. Without "realtime" nobody ends it for taking too long over something.
- *  Gives back how to ask whether it is still there. */
+/** The made-up sound card of an app: a microphone that says one tone, and speakers. It gets no message bus: a PulseAudio takes its name
+ *  there, and on a machine that has a bus the second one would end at once, because the first has the name. It gets three tries, and
+ *  what it said is printed. Gives back how to ask whether it is still there. */
 async function soundCard(name, home, tone, env) {
 	for (let tries = 1; ; tries++) {
 		let said = '', ended = '';
 		await rm(join(home, 'sound'), { force: true });
 		const card = start('pulseaudio', ['-n', '--daemonize=no', '--exit-idle-time=-1', '--log-level=info', '--realtime=no', '--high-priority=no', '--no-cpu-limit=yes',
 			'-L', `module-native-protocol-unix auth-anonymous=1 socket=${home}/sound`,
-			'-L', `module-sine-source source_name=microphone frequency=${tone}`, '-L', 'module-null-sink sink_name=speakers'], env, ['ignore', 'pipe', 'pipe']);
+			'-L', `module-sine-source source_name=microphone frequency=${tone}`, '-L', 'module-null-sink sink_name=speakers'], { ...env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' }, ['ignore', 'pipe', 'pipe']);
 		for (const stream of [card.stdout, card.stderr]) stream.on('data', (text) => { said = `${said}${text}`.slice(-3000); });
 		card.on('error', (error) => { ended = error.message; });
 		card.on('exit', (code, signal) => { ended ||= `it ended with ${signal ?? code}`; });
