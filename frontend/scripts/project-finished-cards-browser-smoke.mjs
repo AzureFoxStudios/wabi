@@ -178,25 +178,31 @@ try {
 	ok('the Table shows the text of the chosen card, and a search finds words in all of them');
 
 	if (process.env.LINE) {
+		// Four looks: the code of the board comes over the line too, and then it is in the browser's store already.
 		const line = await context.newCDPSession(page), got = new Map();
 		await line.send('Network.enable');
-		line.on('Network.responseReceived', ({ requestId, response }) => { if (response.url.includes(`/projects/${room}/`)) got.set(requestId, { path: response.url.split(room)[1] }); });
-		line.on('Network.loadingFinished', ({ requestId, encodedDataLength, timestamp }) => Object.assign(got.get(requestId) ?? {}, { kB: +(encodedDataLength / 1000).toFixed(1), at: timestamp }));
-		for (const old of [false, true]) {
+		line.on('Network.responseReceived', ({ requestId, response }) => { const url = new URL(response.url); if (url.protocol.startsWith('http')) got.set(requestId, { path: (url.pathname + url.search).replace(room, '…'), stored: response.fromDiskCache || response.fromPrefetchCache }); });
+		line.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => Object.assign(got.get(requestId) ?? {}, { kB: +(encodedDataLength / 1000).toFixed(1), ms: Date.now() }));
+		// Not by catching requests: Playwright switches the browser's store off for that.
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await page.addInitScript(() => { if (!sessionStorage.getItem('as-it-was')) return; const real = window.fetch; window.fetch = (what, how) => real(typeof what === 'string' ? what.replace('?texts=open', '') : what, how); });
+		for (const [name, old, stored] of [['now, first time', false, false], ['as it was, first time', true, false], ['now', false, true], ['as it was', true, true]]) {
 			// The address leads back to where somebody was, and the board must not be here before the line gets slow.
 			await page.locator('.channel-sidebar-container').getByText('general', { exact: true }).filter({ visible: true }).first().click();
 			await page.locator('.project-tabs').waitFor({ state: 'detached' });
+			if (!stored) await line.send('Network.clearBrowserCache');
+			await page.evaluate((old) => (old ? sessionStorage.setItem('as-it-was', '1') : sessionStorage.removeItem('as-it-was')), old);
 			await page.reload(); await waitForAppShell(page);
 			assert.equal(await page.locator('.project-tabs').count(), 0);
+			await page.waitForTimeout(5000);
 			got.clear();
-			if (old) await page.route(/\/tasks\?texts=open$/, (route) => route.continue({ url: route.request().url().replace('?texts=open', '') }));
-			await page.waitForTimeout(3000);
 			await line.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 12_500, uploadThroughput: 6_250 });
 			const began = Date.now();
 			await open();
 			const seen = (Date.now() - began) / 1000;
 			await page.waitForTimeout(12_000);
-			console.log(`line  ${old ? 'as it was' : 'now'}: the cards stand there after ${seen.toFixed(1)} s`, JSON.stringify([...got.values()].map(({ path, kB }) => [path, kB])));
+			const came = [...got.values()].filter(({ stored }) => !stored).sort((a, b) => (b.kB ?? 0) - (a.kB ?? 0));
+			console.log(`line  ${name}: the cards stand there after ${seen.toFixed(1)} s, ${came.reduce((sum, { kB }) => sum + (kB ?? 0), 0).toFixed(0)} kB came`, came.slice(0, 12).map(({ path, kB, ms }) => `${path.split('/').slice(-2).join('/')} ${kB} kB ${((ms - began) / 1000).toFixed(1)} s`).join(', '));
 			await line.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 		}
 	}
