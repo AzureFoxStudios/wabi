@@ -322,15 +322,16 @@ describe('a file that says where it was taken', () => {
 		expect(get(activeTransfers).map(({ fileName }) => fileName)).toEqual(['two.mp4']);
 	});
 
-	test('goes nowhere when somebody else is signed in by the time they answer', async () => {
+	test('goes nowhere when somebody else is signed in by the time they answer, and that person is asked about none that still waits', async () => {
+		const asked: string[] = [];
 		let done = () => {};
-		look = (picked) => new Promise((go) => { done = () => go(picked); });
-		const going = send(file('hello'));
+		look = (picked) => new Promise((go) => { asked.push(picked.name); done = () => go(picked); });
+		const going = [send(file('hello', 'hello.mp4')), send(file('and this', 'this.mp4'))];
 		await settled();
 		currentUser.set({ id: 'socket-9', dbUserId: 9, username: 'tomo' } as never);
 		done();
-		await going;
-		expect([get(activeTransfers), said]).toEqual([[], []]);
+		await Promise.all(going);
+		expect([asked, get(activeTransfers), said]).toEqual([['hello.mp4'], [], []]);
 	});
 });
 

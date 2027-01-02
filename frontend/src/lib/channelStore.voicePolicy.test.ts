@@ -20,7 +20,7 @@ mock.module('./serverUrl', () => ({ getServerUrl: () => server, resolveServerUrl
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
-const { channels, fetchVoicePolicy } = await import('./channelStore');
+const { channels, fetchVoicePolicy, persistLastChannel, readLastChannel } = await import('./channelStore');
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
   server = 'https://one.example'; account = '1'; generation += 1; token = 'one';
@@ -51,6 +51,21 @@ test('current session hydrates the Authority policy', async () => {
     await fetchVoicePolicy('voice');
     expect(get(channels)[0].voiceSettings?.entryMode).toBe('muted');
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('somebody else signs in in another window of this browser: what this window hears about a voice room still counts, and its last room stays its own', () => {
+  token = `h.${btoa(JSON.stringify({ sub: '1' }))}.s`;
+  socketStore.set({ ...fakeSocket });
+  account = '2';
+  heard.get('channel-updated')!({ channelId: 'voice', voiceSettings: { userLimit: 4 } });
+  expect(get(channels)[0].voiceSettings?.userLimit).toBe(4);
+  const kept = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value) } });
+  try {
+    persistLastChannel('voice');
+    token = token.replace(btoa(JSON.stringify({ sub: '1' })), btoa(JSON.stringify({ sub: '2' })));
+    expect(readLastChannel()).toBeNull();
+  } finally { delete (globalThis as { localStorage?: unknown }).localStorage; }
 });
 
 test('the rules of a voice room are asked for once it is joined, and a refusal is not repeated', async () => {

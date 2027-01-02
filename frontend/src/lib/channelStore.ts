@@ -12,7 +12,7 @@ import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
-import { API_TIMEOUT_MS } from './apiRequest';
+import { accountTokenSubject, API_TIMEOUT_MS } from './apiRequest';
 import { lineFailed } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
@@ -34,8 +34,11 @@ export const pinnedChannels = writable<Channel[]>([]);
 export const NO_ROOM_YET = 'general';
 export const currentChannel = writable<string>(NO_ROOM_YET);
 
+/** Whose window this is. Each window has a sign-in of its own; what the browser remembers is shared by all of them. */
+const accountHere = (): string | number | null => accountTokenSubject(getAuthToken()) ?? (getStoredDbUserId() || getStoredUsername());
+
 function lastChannelStorageKey(): string {
-	return accountPreferenceKey('last-channel', getServerUrl(), getStoredDbUserId() || getStoredUsername() || 'guest');
+	return accountPreferenceKey('last-channel', getServerUrl(), accountHere() || 'guest');
 }
 const hydratedVoicePolicies = new Set<string>();
 /** Voice rooms whose rules the server refused: not joined. Asked again once they are. */
@@ -82,7 +85,7 @@ function updatePinnedChannels(): void {
 }
 
 function voicePolicyKey(channelId: string): string {
-	return JSON.stringify([getServerUrl(), getStoredDbUserId() || getStoredUsername(), authSessionGeneration(), channelId]);
+	return JSON.stringify([getServerUrl(), accountHere(), authSessionGeneration(), channelId]);
 }
 
 /**

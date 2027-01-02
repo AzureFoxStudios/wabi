@@ -30,6 +30,10 @@ describe('a room set to Live', () => {
 		// A visit ends with its view: another room, another page, a closed panel.
 		expect(chat).toContain("$: if (insideOf && insideOf !== viewChannelId) { goOutOf(insideOf); insideOf = ''; }");
 		expect(chat).toContain('onDestroy(() => { if (insideOf) goOutOf(insideOf); });');
+		// Nothing is kept there, so the stream does not ask the server how long.
+		const list = readFileSync(new URL('../MessageList.svelte', import.meta.url), 'utf8');
+		expect(list.match(/void refreshRetentionEpochs\(/g)).toHaveLength(1);
+		expect(list).toContain('if (!isLiveRoom(activeMessageChannel)) void refreshRetentionEpochs(');
 		// Words typed into the search of another room must not hide what is said here.
 		expect(chat).toContain("$: searchInput = companion || isLiveChannel ? '' : $chatSearch.query;");
 	});
