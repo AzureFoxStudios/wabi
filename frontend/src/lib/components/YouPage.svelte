@@ -27,7 +27,7 @@
 	import { clearActiveCustomStatusPreset } from '$lib/customStatusPresets';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import type { YouSettingsPage } from '$lib/mobileShellModel';
-	import { discordThere, openDiscord } from '$lib/discord/discordPage';
+	import { discordNews, discordThere, endDiscord, openDiscord } from '$lib/discord/discordPage';
 
 	interface Props {
 		/** Open Settings on a page, or on its list of pages (null). */
@@ -202,6 +202,14 @@
 						<Icon name="chevRight" size={16} class="you-row__chev" />
 					</button>
 				</li>
+				{#if $discordNews.running}
+					<li>
+						<button type="button" class="you-row" onclick={endDiscord}>
+							<Icon name="x" size={18} />
+							<span class="you-row__label">{$_('discord_page.close')}</span>
+						</button>
+					</li>
+				{/if}
 			{/if}
 			<li>
 				<button type="button" class="you-row" onclick={() => onopensettings(null)}>

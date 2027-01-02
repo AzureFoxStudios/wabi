@@ -318,6 +318,12 @@
 					{/if}
 				</button>
 			</Tooltip>
+			{#if $discordNews.running}
+				<!-- Always there to be found, also in the middle of a call. -->
+				<button type="button" class="discord-end" aria-label={$_('discord_page.close')} title={$_('discord_page.close')} on:click={endDiscord}>
+					<Icon name="x" size={12} /><span aria-hidden="true">{$_('common.close')}</span>
+				</button>
+			{/if}
 		</div>
 	{/if}
 

@@ -107,7 +107,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
-	import { discordOpen, discordThere, leaveDiscord, startDiscord } from '$lib/discord/discordPage';
+	import { discordByItself, discordOpen, discordThere, leaveDiscord, startDiscord } from '$lib/discord/discordPage';
 	import { signOutOfShell } from '$lib/signOut';
 
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
@@ -842,6 +842,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: discordShown = $discordOpen && DiscordStageCmp !== null;
 	$: if ($discordOpen) enterDiscord();
 	$: if (!$discordOpen) discordOver = '';
+	// Opened by itself at the start, the room arrives under it: nobody asked for Wabi.
+	$: if (discordOver && $discordByItself) discordOver = stagePlace;
 	$: if (discordOver && (stagePlace !== discordOver || $channelCallPanelOpen || $centerPanelView === 'admin')) leaveDiscord();
 	function enterDiscord(): void {
 		if (discordOver) return;

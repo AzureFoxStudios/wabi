@@ -90,7 +90,7 @@ const step = async (name, run) => {
 		await picture('failed').catch(() => {});
 	}
 };
-const tile = () => page.locator('.rail-apart button');
+const tile = () => page.locator('.rail-apart .server-pill');
 const surface = () => page.evaluate(() => { const { told, shown, running, place } = window.surface; return { times: told.length, shown, running, place }; });
 const box = (selector) => page.locator(selector).first().evaluate((part) => { const at = part.getBoundingClientRect(); return [at.left, at.top, at.width, at.height]; });
 /** What was told last, once it has stopped changing. */
@@ -263,7 +263,22 @@ try {
 		await settled();
 	});
 
-	await step('“Close Discord” ends it', async () => {
+	await step('while it runs, “Close” stands under its tile and ends it', async () => {
+		const close = page.locator('.rail-apart').getByRole('button', { name: 'Close Discord' });
+		await close.waitFor();
+		await picture('close');
+		const [, , width, height] = await box('.rail-apart .discord-end');
+		assert.ok(width >= 24 && height >= 24, `${width}x${height}`);
+		await tile().click();
+		await close.click();
+		await close.waitFor({ state: 'detached' });
+		const { shown, running } = await surface();
+		assert.deepEqual([shown, running], [false, false]);
+		await tile().click();
+		await settled();
+	});
+
+	await step('“Close Discord” in its menu ends it', async () => {
 		await tile().click({ button: 'right' });
 		await page.getByRole('menuitem', { name: 'Close Discord' }).click();
 		await page.locator('.discord-stage').waitFor({ state: 'detached' });

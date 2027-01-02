@@ -70,13 +70,26 @@ export function startDiscord(): () => void {
 		const waited = await invoke<boolean>('discord_was_waited_for');
 		if (over) return;
 		discordThere.set(true);
-		if (waited) openDiscord();
+		if (waited) openByItself();
 	})().catch((error) => console.warn('[discord] the app did not answer', error));
 	return () => {
 		over = true;
 		for (const stop of stops) stop();
 		leaveDiscord();
 	};
+}
+
+/** It opened at the start, after Wabi started again for it, and nobody has pressed anything in Wabi since. */
+export const discordByItself = writable(false);
+function openByItself(): void {
+	const pressed = (event: Event) => {
+		if (!event.isTrusted) return;
+		for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, pressed, true);
+		discordByItself.set(false);
+	};
+	for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, pressed, true);
+	discordByItself.set(true);
+	openDiscord();
 }
 
 export function openDiscord(): void {
