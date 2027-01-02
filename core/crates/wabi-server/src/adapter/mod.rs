@@ -28,6 +28,7 @@ pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
 pub(crate) use group_commands::is_group_name;
+pub(crate) mod meetings;
 mod message_writes;
 mod messages_page;
 pub(crate) use messages_page::PAGE_BYTES;
@@ -40,6 +41,7 @@ pub(crate) mod project_runs;
 pub(crate) mod room_changes;
 pub(crate) mod wiki_checks;
 
+pub use meetings::MeetingFields;
 pub use project_tasks::ProjectTaskFields;
 
 /// Adapter from the WabiClient method shape to wabidb commands.
@@ -53,6 +55,10 @@ pub struct WdbAdapter {
     roster_revision: AtomicU64,
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
+    meeting_write: tokio::sync::Mutex<()>,
+    /// Goes up with every saved meeting; `meetings_now` is what was read at one of its values.
+    meetings_saved: AtomicU64,
+    meetings_now: std::sync::Mutex<Option<(u64, Arc<Vec<wabidb::projections::meetings::MeetingRecord>>)>>,
     wiki_write: tokio::sync::Mutex<()>,
     /// A change of an incident reads its record and writes it back whole.
     incident_write: tokio::sync::Mutex<()>,
@@ -244,6 +250,9 @@ impl WdbAdapter {
             roster_revision: AtomicU64::new(0),
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
+            meeting_write: tokio::sync::Mutex::new(()),
+            meetings_saved: AtomicU64::new(0),
+            meetings_now: Default::default(),
             wiki_write: tokio::sync::Mutex::new(()),
             incident_write: tokio::sync::Mutex::new(()),
             message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),

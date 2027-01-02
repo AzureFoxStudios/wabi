@@ -589,6 +589,10 @@ wabi-server --data-dir data/wabi-server --write-older-files ../older
 docker compose run --rm wabi-server --data-dir /data --write-older-files /data/older
 ```
 
+### Going back after somebody made a meeting
+
+From the version with [meetings](../features/MEETINGS.md) (January 2027) to the one before it, which has the one database too: nothing has to be changed. Stop the server in the ordinary way and start the older one. It shows no meetings and knocks for none. It leaves their tables in the database alone (`meetings` and `meeting_answers`), so the next newer version has every meeting again. Tried on 2 January 2027 on a copy of a real server, back and forward again.
+
 ### What changes by itself with the update of December 2026
 
 In `main` since 24 December 2026, with [the repairs of 25 December](../audits/2026-12-25-fresh-review.md), which came after `638e0ee9`. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
