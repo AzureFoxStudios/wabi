@@ -25,6 +25,8 @@ async function post(page, files) {
 	return card;
 }
 async function openBig(page, card, words = 'Show the graph') {
+	// A card that just failed gets shorter and the list settles. Nobody is as quick as this check, so it waits for that.
+	for (let was = NaN, y = -1; was !== y;) { was = y; await page.waitForTimeout(400); ({ y } = await button(card, words).boundingBox()); }
 	await button(card, words).click();
 	const big = page.locator('.viewer .shader--big');
 	await big.locator('[data-box]').first().waitFor();
