@@ -68,7 +68,8 @@
 	onMount(() => {
 		me = getStoredDbUserId(getServerUrl());
 		void load();
-		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving, look: () => load(true) });
+		// Who is at work is not announced and runs out by itself, so this page looks every minute.
+		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving, look: () => load(true), fallbackMs: 60_000 });
 		return () => live?.stop();
 	});
 	async function run(work: () => Promise<unknown>): Promise<boolean> {

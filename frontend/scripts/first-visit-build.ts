@@ -160,7 +160,7 @@ const GROUPS: Group[] = [
 ];
 
 /** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the small room after it, the opening page, the app behind them, and what plays a flow map. */
-export interface VisitFiles { door: string[]; join: string[]; room: string[]; opening: string[]; app: string[]; flow: string[]; flowWindows: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[]; later: string[] }> }
+export interface VisitFiles { door: string[]; join: string[]; room: string[]; opening: string[]; app: string[]; flow: string[]; flowWindows: string[]; parts: Record<string, number[]>; partFiles: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[]; later: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -245,7 +245,23 @@ export function firstVisitChunks(): Plugin {
 				// Nobody asks for these on a visit. They are named here so that they can be asked for again (src/lib/flow/load.ts).
 				const flow = filesOf(/\/src\/lib\/flow\/FlowCard\.svelte$/).filter((file) => !door.includes(file) && !app.includes(file));
 				const flowWindows = filesOf(/\/src\/lib\/flow\/FlowMaker\.svelte$/, /\/src\/lib\/flow\/FlowSend\.svelte$/, /\/src\/lib\/flow\/board\.ts$/).filter((file) => ![door, app, flow].some((files) => files.includes(file)));
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, room, opening, app, flow, flowWindows, styles, languages } satisfies VisitFiles, null, 2) });
+				// The same for every piece that comes when somebody opens it (src/lib/laterPart.ts): what it needs on top of the app, by its own file.
+				const parts: VisitFiles['parts'] = {}, partFiles: string[] = [];
+				for (const id of this.getModuleIds()) {
+					if (!isSource(id.replaceAll('\\', '/'))) continue;
+					const asked = [...readFileSync(id.replace(/\?.*/, ''), 'utf8').matchAll(/\blaterPart\(\(\) => import\('([^']+)'\)/g)].map((match) => match[1].split('/').at(-1) as string);
+					for (const name of asked) {
+						const piece = this.getModuleInfo(id)?.dynamicallyImportedIds.find((one) => one.replaceAll('\\', '/').endsWith(`/${name}`));
+						if (!piece) { this.error(`First visit: ${id} brings ${name} later, but the bundler does not know it`); }
+						const module = new RegExp(`${piece.replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+						const files = filesOf(module).filter((file) => !door.includes(file) && !app.includes(file)).map((file) => {
+							if (!partFiles.includes(file)) partFiles.push(file);
+							return partFiles.indexOf(file);
+						});
+						for (const chunk of chunks) if (chunk.facadeModuleId === piece || Object.hasOwn(chunk.modules, piece)) parts[`/${chunk.fileName}`] = files;
+					}
+				}
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, room, opening, app, flow, flowWindows, parts, partFiles, styles, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

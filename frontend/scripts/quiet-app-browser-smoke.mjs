@@ -1,6 +1,7 @@
 // What the open app asks the server for by itself while nobody touches it. On a weak line every one of those
-// requests is in the way of a message, and on a phone each wakes the radio. So nothing asks by the clock more
-// than once a minute, and an open room stays under a small number of bytes.
+// requests is in the way of a message, and on a phone each wakes the radio. So nothing asks by the clock for what
+// the server says by itself: a page looks once more a minute after it opened, and then every ten minutes. Only the
+// Workroom looks every minute, because nobody announces who is at work.
 // It starts an empty server of its own and opens the same app in several places at once.
 // MINUTES=10 looks for that long and prints everything that was asked; without it a little over two minutes.
 import assert from 'node:assert/strict';
@@ -125,7 +126,8 @@ async function look(name, go) {
 	const times = rows.reduce((sum, [, one]) => sum + one.times, 0);
 	console.log(`\n${name}: ${times} requests, ${(total / 1000).toFixed(1)} kB; live connection ${live.in + live.out} words, ${((live.inBytes + live.outBytes) / 1000).toFixed(1)} kB ${JSON.stringify(live.names)}`);
 	for (const [what, { times, bytes, sent, when }] of rows) console.log(`   ${times} x ${what}: ${(bytes / 1000).toFixed(1)} kB here, ${(sent / 1000).toFixed(1)} kB there, after ${when.slice(0, 8).join(', ')}${when.length > 8 ? ', …' : ''} s`);
-	for (const [what, { times }] of rows) if (times > Math.ceil(MINUTES)) problems.push(`${name}: ${what} ${times} times in ${MINUTES} minutes`);
+	const often = name.includes('Workroom') ? Math.ceil(MINUTES) : 1 + Math.floor(MINUTES / 10);
+	for (const [what, { times }] of rows) if (times > often) problems.push(`${name}: ${what} ${times} times in ${MINUTES} minutes`);
 	await context.close();
 }
 
@@ -138,7 +140,7 @@ try {
 	}));
 	assert.deepEqual(errors, []);
 	assert.deepEqual(problems, []);
-	console.log('\nall fine: nothing asks by the clock more than once a minute');
+	console.log('\nall fine: nothing asks by the clock that the server would say by itself');
 } catch (error) {
 	console.error(error.message);
 	process.exitCode = 1;

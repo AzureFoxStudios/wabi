@@ -118,6 +118,17 @@ test('an older server without the event: the slow look and a reconnect still bri
 	expect(again.looks.count).toBe(1);
 });
 
+test('after something happened a page looks once more, in case the answer got lost, and then rarely', async () => {
+	const real = setTimeout, slow: number[] = [];
+	globalThis.setTimeout = ((run: () => void, ms = 0) => { if (ms < 1000) return real(run, ms); slow.push(ms); return real(run, GATHER * 3); }) as typeof setTimeout;
+	try {
+		const { looks } = open({ fallbackMs: 600_000 });
+		await wait(GATHER * 5);
+		expect(looks.count).toBeGreaterThan(0);
+		expect(slow.slice(0, 2)).toEqual([60_000, 600_000]);
+	} finally { watch?.stop(); globalThis.setTimeout = real; }
+});
+
 test('a new connection is listened to, the old one is let go, and a closed page stops', async () => {
 	const { wire, looks } = open();
 	const next = fakeSocket();

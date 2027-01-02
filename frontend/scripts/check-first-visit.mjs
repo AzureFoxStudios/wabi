@@ -80,6 +80,12 @@ for (const [name, limit] of Object.entries(LIMITS)) {
 	if (files.length > limit.files || kB > limit.kB) problems.push(`${name}: ${files.length} files and ${kB.toFixed(0)} kB are over the limit of ${limit.files} files and ${limit.kB} kB.`);
 }
 if (!door.size || !app.size || !room.size || !project.length || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
+// Whatever a page brings later has to be named with all it needs, or a lost file of it never comes again.
+if (Object.keys(visit.parts ?? {}).length < 14) problems.push('index.html does not name the files of the pieces that come later (src/lib/laterPart.ts).');
+for (const [piece, files] of Object.entries(visit.parts ?? {})) {
+	const named = new Set(files.map((at) => plain(visit.partFiles[at])));
+	for (const file of withImports([plain(piece)])) if (!named.has(file) && !app.has(file) && !door.has(file)) problems.push(`index.html does not name ${file}, which ${piece} needs.`);
+}
 // Signing in asks for the push client by itself, once. A browser never asks again for a file of a page
 // that it lost that way, so if the app needed the same file, it would stay shut (first-visit-browser-smoke.mjs).
 const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));

@@ -1,7 +1,7 @@
 /**
  * Keeps an open forum, wiki, gallery or board up to date. The server says "something changed in
  * this room" and nothing more; the page then reads again through the ordinary, access-checked API.
- * A slow look every minute covers a missed event and a server too old to send one.
+ * A look a minute later covers an answer that got lost, and a slow one an event that did.
  */
 import { connected, socket } from './socketConnectionState';
 
@@ -10,7 +10,8 @@ export const ROOM_CHANGED = 'room-content-changed';
 
 /** Changes this close together lead to one look. */
 const GATHER_MS = 250;
-const FALLBACK_MS = 60_000;
+const AGAIN_MS = 60_000;
+const FALLBACK_MS = 10 * 60_000;
 
 type RoomSocket = { on: (event: string, fn: (payload?: unknown) => void) => void; off: (event: string, fn: (payload?: unknown) => void) => void };
 
@@ -26,7 +27,7 @@ export interface WatchOptions {
 	/** One quiet reload. `false` means it was set aside and is still due. */
 	look: () => Promise<unknown>;
 	gatherMs?: number;
-	/** The slow look. Without it there is none. */
+	/** How often to look when nothing was heard. Without it only the occasions count. */
 	fallbackMs?: number;
 }
 
@@ -83,7 +84,18 @@ export function watchServer({ event, meant = () => true, wanted = () => true, bu
 		gather();
 	}
 
-	const onChange = (payload?: unknown) => { if (meant(payload)) request(); };
+	/** The look may have failed on the way, and not every page can say so: one more a minute later, then the slow ones. */
+	let slow: ReturnType<typeof setTimeout> | undefined;
+	function lookLater(ms: number) {
+		clearTimeout(slow);
+		if (!stopped && fallbackMs) slow = setTimeout(() => { request(); lookLater(fallbackMs); }, Math.min(ms, fallbackMs));
+	}
+	function occasion() {
+		request();
+		lookLater(AGAIN_MS);
+	}
+
+	const onChange = (payload?: unknown) => { if (meant(payload)) occasion(); };
 	let bound: RoomSocket | null = null;
 	const stopSocket = socket.subscribe((next: RoomSocket | null) => {
 		if (next === bound) return;
@@ -94,19 +106,20 @@ export function watchServer({ event, meant = () => true, wanted = () => true, bu
 	// Whatever happened while the connection was away was not announced to this page.
 	let wasConnected: boolean | null = null;
 	const stopConnected = connected.subscribe((now) => {
-		if (now && wasConnected === false) request();
+		if (now && wasConnected === false) occasion();
 		wasConnected = now;
 	});
-	const onVisible = () => { if (!hidden()) request(); };
+	const onVisible = () => { if (!hidden()) occasion(); };
 	if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-	const fallback = fallbackMs ? setInterval(request, fallbackMs) : undefined;
+	// Something may have changed between the page's own first read and this moment.
+	lookLater(AGAIN_MS);
 
 	return {
 		settled() { if (due) gather(); },
 		stop() {
 			stopped = true;
 			if (gathering !== null) clearTimeout(gathering);
-			clearInterval(fallback);
+			clearTimeout(slow);
 			stopSocket();
 			stopConnected();
 			bound?.off(event, onChange);
