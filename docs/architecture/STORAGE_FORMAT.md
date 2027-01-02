@@ -147,12 +147,13 @@ That version had three things: the log, messages, channels and members in
 **When the log has every change, everything comes from it.** That is so when its index names
 all of them, from the first to the last one that any of the files knows, when none was left out
 on purpose, and when every one can be read. (A number that is missing in the middle of an index
-file was given to a change that failed. Most of those were refused before they wrote anything.
-When there are events of one, and the saved tables are newer, it can also be that the index has
-lost it. They know that, so such a log does not count as whole. Neither does one where a number
-is missing between two files: there nobody can tell.) The two files with saved tables are
-witnesses then (`import/witness.rs`). Each says which change is the last one in it, and when
-the new tables are at that change, every saved row is looked for in them:
+file was given to a change that failed. Most of those were refused before they wrote anything,
+and nothing is left of them. When there are events of one, the index can also have lost it, so
+such a log does not count as whole. Saved tables that are newer know which of the two it was.
+When they are older, the change is not done, and the server says so at every start. Neither is a
+log whole when a number is missing between two files: there nobody can tell.) The two files with
+saved tables are witnesses then (`import/witness.rs`). Each says which change is the last one in
+it, and when the new tables are at that change, every saved row is looked for in them:
 
 - It is there and says the same. Fields count, not bytes: older versions wrote some rows
   differently.
@@ -261,13 +262,16 @@ What is missing in the log matters only when it is newer than the saved tables. 
   (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
   what a copy left that broke off. An empty server would belong to whoever comes first. So
   would one without its first changes: when nobody owns the server in what is there, or the
-  owner's account is not there, the move is refused, whatever the settings say. Only a log that
-  has every number shows that nobody ever owned it: guests could use a server before anybody had
-  signed up.
+  owner's account is not there, the move is refused, whatever the settings say. A server that
+  nobody ever owned comes over, because guests could use one before anybody had signed up. It is
+  one when nothing says that a change may be missing, and when there are only guests on it
+  (accounts without a password, and the one that every server made for itself until December
+  2026) or the log has every single number.
 - No `wabidb`, or an empty one, beside small files that name accounts: refused before
   anything is made there (`bootstrap_guard::check_beside`).
 
 (tests: `what_the_saved_tables_have_does_not_need_the_log`,
+`a_change_without_a_name_after_the_saved_tables_is_told`,
 `saved_tables_without_what_they_say_are_not_used`, `nobody_has_everything`,
 `tables_that_the_older_version_saved_after_a_hole_are_not_used`,
 `a_room_whose_deletion_is_missing_is_no_fault`, `a_bad_place_on_the_disk_is_damage`,

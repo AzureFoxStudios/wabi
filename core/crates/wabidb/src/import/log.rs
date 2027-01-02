@@ -478,8 +478,7 @@ pub(super) struct Gap {
     /// changes can be missing too.
     without_file: bool,
     /// It is in the middle of a file. Changes that failed leave that, when a disk was full for
-    /// example, and it is no reason for doubt. But the index may also have lost them, and the
-    /// saved tables know it then.
+    /// example. But the index may also have lost them, and only saved tables that are newer know.
     pub(super) failed: bool,
 }
 
@@ -491,11 +490,6 @@ impl Gap {
 }
 
 impl Streams {
-    /// Whether a change up to this one has events and no name in the index.
-    pub(super) fn has_unnamed_up_to(&self, seq: u64) -> bool {
-        self.unnamed.range(..=seq).next().is_some()
-    }
-
     /// The changes with these numbers that have events.
     fn gap(&self, numbers: Range<u64>, stopped: u64, without_file: bool) -> Option<Gap> {
         if numbers.is_empty() {

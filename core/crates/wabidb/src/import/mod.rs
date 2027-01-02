@@ -582,8 +582,9 @@ impl Doubt {
         let more = why.len().saturating_sub(MOST);
         let more = if more > 0 { format!(", and {more} more") } else { String::new() };
         let means = if self.lost.is_empty() {
-            "Either a power cut stopped the older version before it was done, or a part of its files was missing. \
-             Look whether messages are missing; a backup may have them"
+            "Either a power cut or a full disk stopped the older version before it was done, or a part of its files \
+             was missing. Look whether messages are missing, or something is there again that was deleted. A backup \
+             may have the rest"
         } else {
             "So changes are missing. What was deleted with one of them is there again, and roles, members of private \
              groups and passwords can be older ones: look at those first. A backup may have the missing changes"
@@ -695,14 +696,9 @@ impl Older {
         self.in_the_snapshot().max(in_the_model)
     }
 
-    /// Whether the log has every change, as far as anybody can see. One that has events and no
-    /// name in the index can have failed, or the index has lost it. The saved tables know that
-    /// when they are newer.
+    /// Whether the log has every change, as far as anybody can see.
     fn log_is_whole(&self) -> bool {
-        self.log.names_all_up_to(self.found)
-            && !self.streams.has_unnamed_up_to(self.newest_saved())
-            && self.log.last_left_out() == 0
-            && self.doubt(0).told().is_none()
+        self.log.names_all_up_to(self.found) && self.log.last_left_out() == 0 && self.doubt(0).told().is_none()
     }
 
     /// Whether it says anything to compare the log with the saved tables. Not when something is
@@ -711,10 +707,12 @@ impl Older {
         self.log.first() == Some(1) && self.log.last_left_out() == 0 && self.doubt(0).lost.is_empty()
     }
 
-    /// Whether the log shows that nobody ever owned this server. One that only guests have been
-    /// on is like that.
-    fn nobody_ever_owned_it(&self, doubt: &Doubt) -> bool {
-        self.log.names_every_number() && self.log.last_left_out() == 0 && doubt.told().is_none()
+    /// Whether nobody ever owned this server. Whoever signs up first does, so one that only guests
+    /// have been on is like that. With anybody else on it the log has to have every number: the
+    /// change that is not there can have been the one that named the owner.
+    fn nobody_ever_owned_it(&self, new: &ProjectionState, doubt: &Doubt) -> Result<bool> {
+        let has_all = self.log.last_left_out() == 0 && doubt.told().is_none();
+        Ok(has_all && (self.log.names_every_number() || only_had_guests(new)?))
     }
 
     /// What is missing in the log counts only when it is newer than the saved tables, which
@@ -734,7 +732,9 @@ impl Older {
         if let Some(file) = log.empty_file() {
             doubt.note(format!("there is no change in {file}, a file of the index of the log"), false);
         }
-        let gaps: Vec<&Gap> = self.gaps.iter().filter(|gap| !gap.failed).collect();
+        // In the middle of a file most of them failed. The saved tables know when the index has lost
+        // one instead, but not of one that is newer.
+        let gaps: Vec<&Gap> = self.gaps.iter().filter(|gap| !gap.failed || gap.last > whole_up_to).collect();
         if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
             let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
             doubt.note(
@@ -982,7 +982,7 @@ fn fill(
             return Err(incomplete(&what));
         }
         if looked.messages >= new.writer.read(|sql| rows::count(sql, Table::Messages))? {
-            let why = format!("{what}. Everything came from the log, which has more messages");
+            let why = format!("{what}. Everything came from the log, which has at least as many messages");
             return Ok(Filled::WithoutThem(Mistrust { why, is_lost: true }));
         }
         doubt.note(format!("{what}. They were used as they are, because they have more messages"), true);
@@ -1027,7 +1027,7 @@ fn fill(
 
 /// What the new database says about itself, and a last look at it. Returns what is in it.
 fn complete(start: &Start, new: &Opened, older: &Older, doubt: &Doubt) -> Result<String> {
-    if !older.nobody_ever_owned_it(doubt) {
+    if !older.nobody_ever_owned_it(&new.writer, doubt)? {
         if let Some(why) = without_an_owner(&new.writer)? {
             let way = format!("{FROM_A_BACKUP}. {ONLY_GUESTS}. {}", begin_again(start.data_dir));
             return Err(cannot(why, &way));
@@ -1068,6 +1068,19 @@ fn without_an_owner(state: &ProjectionState) -> Result<Option<&'static str>> {
         }
         Some(_) => None,
     })
+}
+
+/// Whether nobody owns this server and nobody in it has a password, which is what guests are
+/// like. Until December 2026 every server also made one account for itself.
+fn only_had_guests(state: &ProjectionState) -> Result<bool> {
+    let mut somebody = owner::OwnerProjection::get_owner(state)?.is_some();
+    state.for_each("users", |_, row| {
+        let is_a_guest = |user: users::UserRecord| {
+            user.password_hash.is_empty() || user.username == users::SERVICE_BOT_NAME
+        };
+        somebody |= !users::decode_record(row).is_ok_and(is_a_guest);
+    })?;
+    Ok(!somebody)
 }
 
 /// Whether changes were lost in the move, and nobody has been signed out for it yet. One of

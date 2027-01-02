@@ -2000,17 +2000,32 @@ fn let_one_fail(folder: &Path, before_it_wrote_anything: bool) {
     }
 }
 
-/// A change that failed before it was saved can have left events. Its number is missing in
-/// the middle of a file, and nothing is wrong.
+/// A change that failed before it was saved can have left events. Its number is missing in the
+/// middle of a file, and nothing is wrong: the saved tables are newer, and do not have it.
 #[tokio::test]
 async fn a_change_that_failed_is_no_reason_for_doubt() {
-    for folder in FOLDERS {
-        for before_it_wrote_anything in [false, true] {
-            let dir = old(folder);
-            let_one_fail(dir.path(), before_it_wrote_anything);
-            let engine = no_fault_in(dir.path(), WRITTEN).await;
-            assert_same(&rows(engine.projection_state()), &expected(), "without it");
-        }
+    for (folder, before_it_wrote_anything) in [("stopped", false), ("stopped", true), ("cut_off", true)] {
+        let dir = old(folder);
+        let_one_fail(dir.path(), before_it_wrote_anything);
+        let engine = no_fault_in(dir.path(), WRITTEN).await;
+        assert_same(&rows(engine.projection_state()), &expected(), "without it");
+    }
+}
+
+/// When it is newer than the saved tables, nobody can tell it from one that the index has lost. It
+/// does not come over, and somebody has to look: here a room that it deleted is there again.
+#[tokio::test]
+async fn a_change_without_a_name_after_the_saved_tables_is_told() {
+    for (seq, entry, room_is_back) in [(61, 10, true), (62, 11, false)] {
+        let dir = old("cut_off");
+        take_out(&index(dir.path(), 3), entry);
+        let engine = Arc::new(open(dir.path()).await);
+        let room = channels::ChannelProjection::stored_record(engine.projection_state(), "ch_old").unwrap();
+        assert_eq!(room.is_some(), room_is_back, "without change {seq}");
+        assert!(!engine.must_sign_everybody_out().unwrap(), "{seq}");
+        let told = why(forget(&engine).await.unwrap());
+        assert!(told.contains(&format!("does not name 1 change(s) from {seq} to {seq}")), "{told}");
+        assert!(told.contains("something is there again that was deleted"), "{told}");
     }
 }
 
@@ -2666,26 +2681,61 @@ async fn an_owner_who_came_back_with_a_code_is_no_fault() {
     assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), Some(7));
 }
 
-/// Guests could use a server before anybody had signed up. Only a log with every change shows
-/// that nobody ever did: on any other one the next person to sign up would own it.
+/// Guests could use a server before anybody had signed up, and every server had an account of its
+/// own then. Whoever signs up first owns it. So when somebody has, and nobody owns it, a change
+/// that is not there can be the reason.
 #[tokio::test]
 async fn a_server_that_nobody_ever_owned_comes_over() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("global/commit-index")).unwrap();
-    let guest = users::UserRecord { password_hash: String::new(), is_registered: false, ..crate::tests::golden_records::user() };
-    add_change(dir.path(), 1, &[("users", "user_registered", &users::encode_record(&guest))]);
-    add_message(dir.path(), 2);
-    let one_is_missing = tempfile::tempdir().unwrap();
-    copy(dir.path(), one_is_missing.path());
-    let engine = Arc::new(open(dir.path()).await);
-    assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), None);
-    assert_eq!(engine.projection_state().index_len("users").unwrap(), 1);
-    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
-
-    skip_a_number(one_is_missing.path(), 2);
-    let refused = WabiDbEngine::open(config(one_is_missing.path())).await.unwrap_err().to_string();
-    assert!(refused.contains("nobody owns this server in what is there"), "{refused}");
-    assert!(refused.contains("start the older version once more, sign up there"), "{refused}");
+    const NOBODY: &str = "nobody owns this server in what is there";
+    let account = |username: &str, password_hash: &str| {
+        let (username, password_hash) = (username.to_owned(), password_hash.to_owned());
+        let user = users::UserRecord { username, handle: None, password_hash, ..crate::tests::golden_records::user() };
+        ("users", "user_registered", users::encode_record(&user))
+    };
+    let (guest, person) = (account("a guest", ""), account("a person", "hashed"));
+    let owner = ("server_meta", "owner_claimed", br#"{"owner_user_id":77}"#.to_vec());
+    let nothing: Change = |_| {};
+    let one_was_refused: Change = |folder| {
+        add_message(folder, 5);
+        in_one_file(folder, 0..=3);
+    };
+    let nobody_knows_one: Change = |folder| skip_a_number(folder, 3);
+    // Who is there beside the account of the server, what is missing in the log, and why it does
+    // not come over.
+    let cases = [
+        (&guest, nothing, None),
+        (&guest, one_was_refused, None),
+        (&guest, nobody_knows_one, None),
+        (&guest, lack_perhaps_some, Some(NOBODY)),
+        (&person, nothing, None),
+        (&person, one_was_refused, Some(NOBODY)),
+        (&person, nobody_knows_one, Some(NOBODY)),
+        (&owner, one_was_refused, Some("the account of the owner is not in what is there")),
+    ];
+    for (number, ((stream, event_type, payload), lacks, refused)) in cases.into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("global/commit-index")).unwrap();
+        let (_, _, bot) = account(users::SERVICE_BOT_NAME, "hashed");
+        add_change(dir.path(), 1, &[("users", "user_registered", &bot)]);
+        add_change(dir.path(), 2, &[(stream, event_type, payload)]);
+        add_message(dir.path(), 3);
+        lacks(dir.path());
+        match (WabiDbEngine::open(config(dir.path())).await, refused) {
+            (Ok(engine), None) => {
+                let engine = Arc::new(engine);
+                assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), None);
+                assert_eq!(engine.projection_state().index_len("users").unwrap(), 2, "case {number}");
+                assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "case {number}");
+            }
+            (Err(error), Some(why)) => {
+                let told = error.to_string();
+                assert!(told.contains(why), "case {number}: {told}");
+                assert!(told.contains("start the older version once more, sign up there"), "case {number}: {told}");
+            }
+            (Ok(_), Some(_)) => panic!("case {number} came over"),
+            (Err(error), None) => panic!("case {number}: {error}"),
+        }
+    }
 }
 
 /// The index has lost an entry in the middle of a file. To the log that looks like a change that
@@ -2905,7 +2955,7 @@ async fn nobody_has_everything() {
     let all = of_tables(&expected(), |table| table == "messages").len();
     // What is wrong, what the tables lack, what shows that the log does not have everything
     // either, and where everything comes from when somebody decides to go on.
-    const THE_LOG: &str = "Everything came from the log, which has more messages";
+    const THE_LOG: &str = "Everything came from the log, which has at least as many messages";
     const M_LAST: &str = "change 54 (message_created) is not in the saved tables";
     const NO_NAME: &str = "its index does not name all changes that they have, or may have";
     fn add_a_page(folder: &Path) {
@@ -2915,7 +2965,7 @@ async fn nobody_has_everything() {
             rows_of(json, "wiki_pages").push(page);
         });
     }
-    let cases: [(&str, Change, &str, &str, &str); 11] = [
+    let cases: [(&str, Change, &str, &str, &str); 12] = [
         (
             "only the tables have a new password, and the index does not name it",
             |folder| {
@@ -2950,6 +3000,17 @@ async fn nobody_has_everything() {
                 lose_message(folder, "m-last");
             },
             M_LAST,
+            "nothing in it says what change 64 was",
+            THE_LOG,
+        ),
+        (
+            "a room that was deleted is there again, and nobody can tell what one of the changes was",
+            |folder| {
+                bring_back_the_room(folder);
+                skip_a_number(folder, WRITTEN);
+                saved_with(folder, WRITTEN + 2);
+            },
+            "change 61 (channel_deleted) is not in the saved tables",
             "nothing in it says what change 64 was",
             THE_LOG,
         ),
@@ -3103,7 +3164,7 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
 /// cannot be read.
 #[tokio::test]
 async fn a_room_whose_deletion_is_missing_is_no_fault() {
-    let cases: [(Change, &str); 3] = [
+    let cases: [(Change, &str); 4] = [
         (|folder| std::fs::remove_file(index(folder, 1)).unwrap(), "00000001.widx is missing"),
         // Another change has its number.
         (
@@ -3113,6 +3174,14 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
                 saved_with(folder, 64);
             },
             "change 64 is in it twice, and not the same",
+        ),
+        // Nothing at all is there of change 64.
+        (
+            |folder| {
+                skip_a_number(folder, WRITTEN);
+                saved_with(folder, WRITTEN + 2);
+            },
+            "",
         ),
         (
             |folder| {
