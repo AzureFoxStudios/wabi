@@ -1036,9 +1036,11 @@
 						if (calm) shell.dataset.bootState = 'stalled';
 					}, 5000);
 				};
+				// What the browsers say when a script stays away. Safari names a web page in its place by its MIME type.
+				const scriptLost = ({ reason }) => /import|MIME type/i.test(reason?.message);
 				const watchForLoss = () => {
 					window.addEventListener('error', ({ target }) => { if (target.rel === 'modulepreload') showLoss(); }, true);
-					window.addEventListener('unhandledrejection', ({ reason }) => { if (/import/i.test(reason?.message)) showLoss(); });
+					window.addEventListener('unhandledrejection', (event) => { if (scriptLost(event)) showLoss(); });
 				};
 
 				// Many browsers never ask again for a script they lost, until the page is loaded anew: one lost file
@@ -1081,7 +1083,7 @@
 				// Until the app's own code runs, nobody else notices. From then on it says itself what it cannot do without.
 				let appRuns = false;
 				window.addEventListener('wabi:boot-gate', () => { appRuns = true; });
-				window.addEventListener('unhandledrejection', ({ reason }) => { if (!appRuns && /import/i.test(reason?.message)) window.__wabiLostFile(); });
+				window.addEventListener('unhandledrejection', (event) => { if (!appRuns && scriptLost(event)) window.__wabiLostFile(); });
 
 				const enterReconnectMode = () => {
 					const shell = getShell();

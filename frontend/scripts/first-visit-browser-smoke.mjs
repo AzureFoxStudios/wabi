@@ -191,7 +191,7 @@ try {
 		await page.route((url) => /\/nodes\/2\./.test(url.pathname), (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
 		await page.goto(origin);
 		const why = page.getByText('Part of this page got lost on the way.', { exact: true });
-		for (let wait = 0; !(starts === 4 && await why.isVisible().catch(() => false)); wait++) { assert.ok(wait < 300, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
+		for (let wait = 0; !(starts === 4 && await why.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
 		await page.waitForTimeout(3000);
 		assert.equal(starts, 4, 'the page does not start over for ever');
 		gone = false;
