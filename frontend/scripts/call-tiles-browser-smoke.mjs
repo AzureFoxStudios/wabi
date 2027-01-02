@@ -395,9 +395,11 @@ try {
 		await phone.touchscreen.tap(...middle((await calm(phone)).room));
 		await until('everybody is back', async () => !of(await look(phone), cat.stable).fills);
 		await videosStayed(phone, 4);
-		await phone.setViewportSize({ width: 740, height: 360 });
-		await inSight(phone, 4, 'a phone on its side', { used: 0.6 });
-		await phone.setViewportSize({ width: 390, height: 844 });
+		for (const [width, height] of [[740, 360], [844, 390], [667, 375], [915, 412]]) {
+			await phone.setViewportSize({ width, height });
+			await inSight(phone, 4, `a phone on its side, ${width} by ${height}`, { used: 0.6 });
+			await phone.setViewportSize({ width: 390, height: 844 }); await calm(phone); // it is turned from there
+		}
 		await nobody();
 	}, { fresh: false });
 
