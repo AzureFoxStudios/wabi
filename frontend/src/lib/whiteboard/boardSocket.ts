@@ -11,12 +11,14 @@ import {
 	type WhiteboardPresencePayload,
 	type WhiteboardSnapshotPayload
 } from './boardTypes';
+import type { BoardChange } from './boardChange';
 
 export interface WhiteboardJoinedPayload {
 	boardId: string;
 	channelId?: string;
 	document: WhiteboardDocument;
-	capability: { read: boolean; write: boolean; flowRuns?: boolean } | string;
+	/** `changes`: this server takes a save of only what changed. `maxBytes`: the most it keeps of one board. */
+	capability: { read: boolean; write: boolean; flowRuns?: boolean; changes?: boolean; maxBytes?: number } | string;
 }
 
 export interface WhiteboardLeftPayload {
@@ -28,12 +30,25 @@ export interface WhiteboardAckPayload {
 	patchId: string;
 	version: number;
 	boardId?: string;
+	/** The save of only what changed that this is the answer to. `differs`: what the server kept is not quite what was sent. */
+	saveId?: string;
+	differs?: boolean;
+}
+
+/** Somebody else saved this. The board has this version with it. */
+export interface WhiteboardSavedPayload {
+	boardId: string;
+	version: number;
+	change: BoardChange;
 }
 
 export interface WhiteboardEventHandlers {
 	onJoined?: (payload: WhiteboardJoinedPayload) => void;
 	onLeft?: (payload: WhiteboardLeftPayload) => void;
 	onSnapshot?: (payload: WhiteboardSnapshotPayload) => void;
+	onSaved?: (payload: WhiteboardSavedPayload) => void;
+	/** A live change was left out because too many came at once. */
+	onLeftOut?: (payload: { boardId: string }) => void;
 	onPresence?: (payload: WhiteboardPresencePayload) => void;
 	onPatch?: (payload: WhiteboardPatchPayload) => void;
 	onCursor?: (payload: WhiteboardCursorPayload) => void;
@@ -52,7 +67,9 @@ function clientClass(): 'tauri' | 'web' {
 function emitWhiteboardJoin(boardId: string): void {
 	const socket = getSocket();
 	if (!socket || !boardId.trim()) return;
-	socket.emit('whiteboard:join', { boardId: boardId.trim(), clientClass: clientClass() });
+	// With `changes` others' saves come as only what changed. The marks on a drawing (cadReviewSync.ts) do not understand that.
+	const changes = !boardId.trim().startsWith('cad-review:');
+	socket.emit('whiteboard:join', { boardId: boardId.trim(), clientClass: clientClass(), ...(changes ? { changes } : {}) });
 }
 
 function rejoinActiveBoards(): void {
@@ -131,6 +148,15 @@ export function saveWhiteboardSnapshot(boardId: string, document: WhiteboardDocu
 	socket.emit('whiteboard:snapshot', { boardId: boardId.trim(), document });
 }
 
+/** Save only what changed since the board had the version `base`. The answer names `saveId`. */
+export function saveWhiteboardChange(boardId: string, saveId: string, base: number, change: BoardChange): void {
+	const socket = getSocket();
+	if (!socket || !boardId.trim()) return;
+	// Never a whole board from before once this server takes changes.
+	unconfirmed.delete(boardId.trim());
+	socket.emit('whiteboard:save', { boardId: boardId.trim(), saveId, base, change });
+}
+
 export function sendWhiteboardPatch(boardId: string, patch: unknown): void {
 	const socket = getSocket();
 	if (!socket || !boardId.trim()) return;
@@ -169,6 +195,8 @@ export function subscribeWhiteboardEvents(handlers: WhiteboardEventHandlers): ()
 		addListener('whiteboard:joined', handlers.onJoined);
 		addListener('whiteboard:left', handlers.onLeft);
 		addListener('whiteboard:snapshot', handlers.onSnapshot);
+		addListener('whiteboard:saved', handlers.onSaved);
+		addListener('whiteboard:left-out', handlers.onLeftOut);
 		addListener('whiteboard:presence', handlers.onPresence);
 		addListener('whiteboard:patch', handlers.onPatch);
 		addListener('whiteboard:cursor', handlers.onCursor);

@@ -15,6 +15,7 @@ For an authorized Planning or Lore channel `CHANNEL_ID`:
 | Operation | Endpoint | Body |
 | --- | --- | --- |
 | List cards, including archived records | `GET /api/projects/CHANNEL_ID/tasks` | none |
+| Only the cards that changed since the newest change you have | `GET /api/projects/CHANNEL_ID/tasks?changedSince=UPDATED_AT_MICROS` | none; answers `{ onlyChanged: true, tasks, revisions }`, where `revisions` is the sum of the revisions of all cards. If yours do not add up to it, read the whole list |
 | List current project members for the assignee picker | `GET /api/projects/CHANNEL_ID/members` | none |
 | Claim an unassigned unfinished card | `POST /api/projects/CHANNEL_ID/tasks/TASK_ID/claim` | `expectedRevision`; actor comes from authentication |
 | Human revision history / estimate burndown | `GET /api/projects/CHANNEL_ID/history` | none; forbidden for bots |
@@ -76,9 +77,9 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 | Ask for one | `POST /api/projects/CHANNEL_ID/reviews` | `operationId` UUID, `title`, `kind`, optional `summary`, `items`, `checks`, `taskId` |
 | Bring it back changed (a new round) | `PUT /api/projects/CHANNEL_ID/reviews/REVIEW_ID` | `expectedRevision` and the same fields |
 | Approve, ask for changes, comment | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/verdicts` | `expectedRevision`, `verdict` (`approve`, `request_changes`, `comment`), `note` |
-| Take it back | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision` |
+| Take it back, or say what the work went in with | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision`, optional `wentInWith` such as `commit 1a2b3c4` |
 
-- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict changes that. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
+- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict approves it or asks for changes. A `withdrawn` one with `wentInWith` was taken over; the page shows "Went in with …", which is not an approval. While a person wants changes, an AI can neither take its work back nor say that it went in: it brings a new round first. After that it can, also before anybody has looked at the new round. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
 - A person can approve work they brought themselves. The page shows both names, so it is not hidden, and a small team is not stuck.
 - **Approving does nothing else.** It does not merge, publish, finish a card or move a Lore line. It also does not lock the thing behind a link: what a web address shows can change after the approval.
 - A new round sets the state back to `open`. What was said before stays readable with its round and no longer counts.
@@ -154,6 +155,7 @@ An open Board, Calendar, Wiki, Forum or Gallery shows what somebody else wrote w
 - **Where it comes from.** One place, `WdbAdapter::note_room_change` (`adapter/room_changes.rs`), called after the commit, so writes by people, bots, AI connections and the Project worker are all covered. A new event type for one of these pages must be added to its list. The sending runs on its own task (`socketio/room_changes.rs`): it cannot delay or fail a write.
 - **What the page does.** `frontend/src/lib/roomChanges.ts` gathers changes that come close together into one quiet reload. While a wiki page or a card is being edited, or the person's own change is being saved, the reload waits until that is done, so an outdated save is still refused with 409.
 - **When an event is missed.** The page also looks once a minute, when its window is shown again and when the connection comes back. That is also how it works with an older server that does not send the event.
+- **What goes over the line.** The whole list of a project's cards comes once. After that `frontend/src/lib/business/cardReads.ts` asks only for the cards that changed, for every place that shows them (Board, Calendar, Discussion, Activity, My Planner). Each answer has two sums over all cards; when they do not fit what the page has, it reads the whole list again, and so does Refresh. The page keeps the last four projects in memory, or more while they have 3,000 cards together, and forgets them at sign-out or when the server refuses. The history behind the overview and the burndown comes once as well: a card is its own newest version (`cardHistory.ts`).
 
 ## Cards in the conversation
 

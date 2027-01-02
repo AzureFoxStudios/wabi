@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { findAlbumRoom } from './albums';
+import { checkMediaAlbum, findAlbumRoom } from './albums';
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -19,4 +19,23 @@ test('an album names its room; one that is gone or closed names none, and a fail
 	for (const id of ['alb_2', 'alb_3', 'alb_4']) expect(await findAlbumRoom('token', id)).toBeNull();
 	await expect(findAlbumRoom('token', 'alb_5')).rejects.toThrow();
 	expect(asked).toHaveLength(5);
+});
+
+test('a look for an album waits for no more than the status, a few seconds at most, and ends with Stop', async () => {
+	const nobody = () => new Promise<Response>(() => {});
+	/** Their words never come to an end. */
+	const answers = [200, 404].map((status) => async () => new Response(new ReadableStream({ pull() {} }), { status }));
+	globalThis.fetch = (() => (answers.shift() ?? nobody)()) as unknown as typeof fetch;
+	const look = (stop?: AbortSignal) => checkMediaAlbum('token', 1, stop).then(() => 'there', (error) => error.status ?? error.name);
+	expect([await look(), await look()]).toEqual(['there', 404]);
+
+	const stop = new AbortController();
+	const stopped = look(stop.signal);
+	stop.abort();
+	expect(await stopped).toBe('AbortError');
+
+	const real = globalThis.setTimeout, waits: number[] = [];
+	globalThis.setTimeout = ((end: () => void, ms: number) => { waits.push(ms); return real(end, 1); }) as unknown as typeof setTimeout;
+	try { expect(await look()).toBe('RequestTimeoutError'); } finally { globalThis.setTimeout = real; }
+	expect(waits).toEqual([5000]);
 });

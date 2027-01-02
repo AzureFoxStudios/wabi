@@ -4,6 +4,7 @@
  * components so the order, the seal on moderation rows and the copy can be tested without a DOM.
  */
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+import type { User } from '$lib/socket-types';
 
 export type Presence = 'online' | 'away' | 'busy' | 'offline';
 
@@ -24,14 +25,21 @@ export function presenceOf(status: string | null | undefined): Presence {
 	}
 }
 
+/** Who is not connected is offline: the list of members keeps the status somebody left with. */
+export const statusNow = (person: User | null, self: User | null, connected: readonly User[]): string =>
+	(person && (person === self || connected.includes(person)) && person.status) || 'offline';
+
 /** Locale key of the presence word ("Online", "Away", "Do not disturb", "Offline"). */
 export function presenceLabelKey(presence: Presence): string {
 	return presence === 'online' ? 'user.status.online' : `user.status.${presence}`;
 }
 
+/** What people see as one character: a flag, or a face with everything that belongs to it, is made of several. */
+const FIRST_CHARACTER = /^(?:\p{RI}{2}|\p{ExtPict}(?:\uFE0F|\p{EMod}|\u200D\p{ExtPict})*|.)/su;
+
 /** One initial for the stamp (§7.12), from the first character of the shown name. */
 export function stampInitial(name: string | null | undefined): string {
-	const first = Array.from((name ?? '').trim())[0];
+	const first = FIRST_CHARACTER.exec((name ?? '').trim())?.[0];
 	return first ? first.toLocaleUpperCase() : '?';
 }
 

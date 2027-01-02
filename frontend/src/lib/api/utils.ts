@@ -1,7 +1,7 @@
-import { getServerUrl } from '../serverUrl';
+import { getServerUrl, goesToNobody } from '../serverUrl';
 import { tryRefresh } from './authRefresh';
-import { getAuthToken, getStoredDbUserId, authSessionGeneration, onAuthSessionCleared } from '../authSession';
-import { createApiRequester, accountTokenSubject } from '../apiRequest';
+import { getAuthToken, getStoredDbUserId, authSessionGeneration, isKeyOfAnotherServer, onAuthSessionCleared } from '../authSession';
+import { createApiRequester, accountTokenSubject, RequestTimeoutError } from '../apiRequest';
 export { API_TIMEOUT_MS, PATIENT_TIMEOUT_MS, RequestTimeoutError, RETRY_DELAYS_MS, type RequestWithTimeout } from '../apiRequest';
 
 export const getApiBase = () => getServerUrl();
@@ -16,13 +16,14 @@ export const LAUNCH_PAGE_TIMEOUT_MS = 5000;
 
 export const RETRYABLE_STATUS = new Set([502, 503, 504]);
 export const fetchWithTimeout = createApiRequester({
-	fetch: (url, options) => fetch(url, options),
+	fetch: (url, options) => (goesToNobody(url) ? Promise.reject(new TypeError('No server picked yet')) : fetch(url, options)),
 	base: getApiBase,
 	session: server => {
 		const token = getAuthToken(server);
 		return { token, generation: authSessionGeneration(server), accountId: getStoredDbUserId(server)?.toString() ?? accountTokenSubject(token) };
 	},
 	refresh: tryRefresh,
+	isKeyOfAnotherServer,
 	onSessionCleared: onAuthSessionCleared,
 });
 
@@ -37,7 +38,8 @@ export function isJsonContentType(response: Response): boolean {
  * SPA fallback often returns 200 text/html for missing API routes — never
  * call response.json() on that (SyntaxError @ col 1).
  *
- * Returns null for non-JSON / empty / parse failure (callers treat as missing).
+ * Returns null for non-JSON / empty / parse failure (callers treat as missing). An answer that
+ * broke off is not a missing one: that error goes on to the caller.
  * safeJsonParse keeps the older {} fallback for admin error bodies.
  */
 export async function parseApiJson(response: Response): Promise<unknown | null> {
@@ -58,13 +60,15 @@ export async function parseApiJson(response: Response): Promise<unknown | null> 
 			} catch {
 				return null;
 			}
-		} catch {
+		} catch (error) {
+			if (error instanceof RequestTimeoutError) throw error;
 			return null;
 		}
 	}
 	try {
 		return await response.json();
-	} catch {
+	} catch (error) {
+		if (error instanceof RequestTimeoutError) throw error;
 		return null;
 	}
 }

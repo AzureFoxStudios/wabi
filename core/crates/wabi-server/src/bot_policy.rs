@@ -29,7 +29,7 @@ pub const TRIGGER_MAX_AGE_MICROS: i64 = 15 * 60 * 1_000_000;
 /// as no pause between their own messages is longer than this.
 pub const FOLLOW_UP_MICROS: i64 = 5 * 60 * 1_000_000;
 /// How far back in a room a follow-up looks for its call.
-pub const FOLLOW_UP_LOOKBACK: u64 = 100;
+pub const FOLLOW_UP_LOOKBACK: usize = 100;
 /// Rotate the audit log when it grows past this size.
 pub const AUDIT_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Most audit entries returned by one read.
@@ -67,7 +67,8 @@ pub struct AuditEvent {
     /// `created` (a new bot),
     /// `member_ai_approved`, `member_ai_retired` (a member's own AI),
     /// `wake_settings_changed` (who may call it, by its keeper or the owner),
-    /// `ai_connected`, `ai_disconnected` (its keeper made or ended an address for an app),
+    /// `ai_connected` (its keeper made an address for an app, or the owner moved the server's
+    /// AI to the server's new address), `ai_disconnected` (its keeper ended one),
     /// `member_ai_paused`, `member_ai_resumed` (by its keeper or the owner; a
     /// `channel_revoked` can also be staff who took it out of a room),
     /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,

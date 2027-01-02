@@ -33,7 +33,8 @@ import { ensureFreshAccessToken } from './authRefresh';
 
 // Same-page-load request dedupe for public config endpoints. Module state →
 // per page-load only; no persistence, no cross-user leakage (responses are
-// public). Only local (no-baseUrl) variants go through this — cross-server
+// public). Only local (no-baseUrl) variants go through this, each under the
+// server it asked: another one can be picked on the sign-in page. Cross-server
 // probes in savedServerActions must never be deduped against the local one.
 type SharedEntry = { expiresAt: number; promise: Promise<unknown> };
 const sharedCache = new Map<string, SharedEntry>();
@@ -57,7 +58,7 @@ function sharedRequest<T>(key: string, ttlMs: number, run: () => Promise<T>): Pr
 }
 
 export async function getLaunchPageConfig(): Promise<LaunchPageConfig | null> {
-	return sharedRequest('launch-page', 15_000, () => getLaunchPageConfigFrom(null, PATIENT_TIMEOUT_MS));
+	return sharedRequest(`launch-page ${getApiBase()}`, 15_000, () => getLaunchPageConfigFrom(null, PATIENT_TIMEOUT_MS));
 }
 
 export async function getLaunchPageConfigFrom(baseUrl?: string | null, timeoutMs = LAUNCH_PAGE_TIMEOUT_MS): Promise<LaunchPageConfig | null> {
@@ -129,7 +130,7 @@ export async function getPublicBackendEndpointsFrom(baseUrl?: string | null): Pr
 }
 
 export async function getSetupStatus(): Promise<SetupStatus> {
-	return sharedRequest('setup-status', 10_000, async () => {
+	return sharedRequest(`setup-status ${getApiBase()}`, 10_000, async () => {
 		try {
 			const res = await fetchWithTimeout(`${getApiBase()}/api/setup/status`, {
 				timeoutMs: PATIENT_TIMEOUT_MS

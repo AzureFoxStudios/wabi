@@ -160,6 +160,21 @@ describe('the switch is wired where the plan puts it', () => {
 		expect(text).toContain('also removes what others, you included, added to it');
 	});
 
+	test('the short line names the worst, and the whole text is one press away and beside the password', () => {
+		const { rnp } = JSON.parse(read('i18n/locales/en.json')) as { rnp: Record<string, string> };
+		for (const text of [rnp.peer_short, rnp.peer_short_admin]) {
+			expect(text.split(' ').length).toBeLessThan(55);
+			for (const danger of ['demote', 'delete', 'password', 'private messages']) expect(text).toContain(danger);
+		}
+		const row = read('components/admin/StaffPeerActionsRow.svelte');
+		const fold = row.match(/<details>[\s\S]*?<\/details>/)?.[0] ?? '', form = row.match(/<form[\s\S]*?<\/form>/)?.[0] ?? '';
+		for (const key of ['peer_hint', 'peer_hint_admin', 'peer_warning', 'peer_warning_admin']) expect(fold).toContain(`'rnp.${key}'`);
+		expect(row).toMatch(/id="staff-peer-actions-hint">\{\$_\(isOwner \? 'rnp\.peer_short' : 'rnp\.peer_short_admin'\)\}/);
+		expect(form).toContain('aria-describedby="staff-peer-actions-warning"');
+		expect(form.indexOf("'rnp.peer_warning'")).toBeGreaterThan(-1);
+		expect(form.indexOf("'rnp.peer_warning'")).toBeLessThan(form.indexOf('type="password"'));
+	});
+
 	test('a failed turn-on tells a wrong password apart and otherwise shows the server value', () => {
 		const row = read('components/admin/StaffPeerActionsRow.svelte');
 		const catchBlock = row.match(/\} catch \(error\) \{[\s\S]*?\} finally \{/)?.[0] ?? '';
@@ -208,7 +223,7 @@ describe('the switch is wired where the plan puts it', () => {
 		const en = load('en');
 		for (const name of ['es', 'th']) {
 			const locale = load(name);
-			for (const key of ['peer_label', 'peer_hint', 'peer_hint_admin', 'peer_warning', 'peer_error', 'peer_owner_only']) {
+			for (const key of ['peer_label', 'peer_short', 'peer_short_admin', 'peer_hint', 'peer_hint_admin', 'peer_warning', 'peer_error', 'peer_owner_only']) {
 				expect(locale.rnp[key].length).toBeGreaterThan(0);
 				expect(locale.rnp[key], `${name}.rnp.${key} is an untranslated English copy`).not.toBe(en.rnp[key]);
 			}

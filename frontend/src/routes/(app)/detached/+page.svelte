@@ -23,11 +23,11 @@
 	// Hears a sign-out in another window, also while no panel here needs notes.
 	import '$lib/notes/scope';
 	import { panelCount } from '$lib/panelStage';
-	import { ensurePrismGrammars } from '$lib/prism';
 	import { currentUser, disconnect, initSocket } from '$lib/socket';
 	import { initializeTheme, syncThemeToLocalStorage, watchThemeChanges } from '$lib/theme/initTheme';
 	import { startTimedThemeModeScheduler } from '$lib/timedThemeMode';
 	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { leaveDraftsToOtherWindow } from '$lib/draftShelf';
 	import { draftsToMove, hasUnsent } from '$lib/windowing/windowDrafts';
 	import { askBeforeClosing, closeSelf } from '$lib/windowing/windowLink';
 	import { canAccessWorkspacePanel } from '$lib/workspacePanels';
@@ -55,17 +55,21 @@
 		if ($detachedEnded) disconnect();
 	});
 
+	/** What the main window got last. */
+	let moved: ReturnType<typeof draftsToMove> = null;
 	onMount(() => {
 		const stopAsking = askBeforeClosing(hasUnsent, () => confirmAction({
 			title: $_('detached.close_title'), body: $_('detached.close_text'), confirm: $_('detached.close'), cancel: $_('common.cancel'), danger: true
 		}));
 		const stopHolding = holdDrafts({
-			typed: () => draftsToMove(isDesktopTauri()),
+			typed: () => (moved = draftsToMove(isDesktopTauri())),
 			close: async () => {
 				// Taken down first: an editor in it may ask about its own words, which the main window has.
 				ready = false;
 				await tick();
 				await stopAsking();
+				// The main window has the forum's words now, and keeps them itself.
+				leaveDraftsToOtherWindow('forum', moved?.drafts.filter(({ kind }) => kind === 'forum') ?? []);
 				await closeSelf();
 			}
 		});
@@ -91,8 +95,6 @@
 				detachedEnded.set('signed_out');
 				return;
 			}
-			await ensurePrismGrammars();
-			if (gone) return;
 			initSocket(username, token);
 			const registered = Boolean(getStoredDbUserId());
 			await initializeTheme(registered);

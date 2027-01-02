@@ -9,7 +9,6 @@ import {
 	getLocalWabiAccountKey,
 	type LocalWabiAccountRecord
 } from './localWabiAccounts';
-import { importProfilePictureToCurrentServer } from './profilePictureUpload';
 import { getServerUrl } from './serverUrl';
 
 export interface LocalWabiProfileImportSelection {
@@ -113,6 +112,8 @@ export async function applyLocalWabiProfileImport(
 	if (selection.profilePicture) {
 		if (preview.importableFields.includes('profilePicture')) {
 			try {
+				// Only here: the sign-in page reads this file too, and would bring along all that a picture needs on its way out.
+				const { importProfilePictureToCurrentServer } = await import('./profilePictureUpload');
 				const uploadedProfilePictureUrl = await importProfilePictureToCurrentServer(
 					preview.source.profilePictureSnapshot || '',
 					preview.source.serverUrl

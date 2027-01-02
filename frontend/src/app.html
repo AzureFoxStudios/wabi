@@ -12,7 +12,8 @@
 		<meta name="theme-color" content="#101315" data-wabi-theme-color />
 		<!-- One more when the server changes so that versions already on people's devices no longer work with it (static/sw.js). -->
 		<meta name="wabi-breaks-older" content="1" />
-		<meta name="description" content="Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review." />
+		<meta name="description" content="A free chat app with calls, boards and galleries. It lives on a computer one of you runs, with no company in between." />
+		<!-- wabi-link-preview -->
 		<title data-wabi-brand-title>Wabi</title>
 		<script>
 			// What the app counts on, and some browsers leave out. First of all scripts.
@@ -63,6 +64,19 @@
 						}
 					} catch (_) {}
 				} catch (_) {}
+			})();
+		</script>
+		<script>
+			// A first visit starts in the first language of this device that Wabi has (lib/i18n/packs.ts; a test
+			// compares the list). It stands here because the next script, the start screen and the app all read
+			// it. Whoever chose a language, or was here before, keeps theirs.
+			(() => {
+				try {
+					if (localStorage.getItem('wabi_locale')) return;
+					const has = ['en', 'es', 'th'];
+					const wanted = (navigator.languages || [navigator.language]).map((tag) => tag.toLowerCase().split('-')[0]).find((code) => has.includes(code));
+					if (wanted) localStorage.setItem('wabi_locale', wanted);
+				} catch (_) { /* no storage: English */ }
 			})();
 		</script>
 		<script>
@@ -143,7 +157,7 @@
 					patience();
 					try {
 						const response = await fetch(href, { priority: 'low', signal: hangs.signal });
-						if (!response.ok) throw new Error(`${response.status} for ${href}`);
+						if (!response.ok) throw Object.assign(new Error(`${response.status} for ${href}`), { status: response.status });
 						const reader = response.body.getReader();
 						for (let part; !(part = await reader.read()).done; listening.forEach((tell) => tell())) {
 							file.bytes += part.value.length;
@@ -176,6 +190,8 @@
 					listening.add(hear);
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
 				};
+				// Somebody comes near a flow map, or opens a window that makes or sends one.
+				window.__wabiFetchFlow = (windows) => Promise.all([...files.flow, ...(windows ? files.flowWindows : [])].map(bring));
 				if (!page) return window.__wabiStyles.forEach(ask);
 				window.__wabiStartSize = page === files.opening ? files.size.opening : files.size.join; // for the line on the start screen of these two
 				// The door first: it opens the live connection while the others are still arriving.
@@ -341,6 +357,11 @@
 				width: 64px;
 				height: 64px;
 				object-fit: contain;
+			}
+			/* Plain black or white ink, turned where it would vanish. */
+			html:not([data-boot-mode='light']) .wabi-boot-shell__logo[data-ink='black'],
+			html[data-boot-mode='light'] .wabi-boot-shell__logo[data-ink='white'] {
+				filter: invert(1);
 			}
 
 			.wabi-boot-shell__mono {
@@ -828,6 +849,7 @@
 				try {
 					var loc = localStorage.getItem('wabi_locale');
 					var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
+					window.__wabiLostWords = (calm[loc] || calm.en).lost;
 					// src/routes/join/+page.svelte leaves the mark.
 					var kind = /^\/join\/?$/.test(location.pathname) ? 'invited' : window.__wabiPageAt(location) === '/opening' ? 'opening' : sessionStorage.getItem('wabi.join.joined') ? 'joined' : '';
 					if (kind) {
@@ -944,6 +966,7 @@
 					const shell = getShell();
 					if (!shell || shell.classList.contains('is-hidden')) return;
 					if (shell.dataset.bootState === 'reconnect') return;
+					if (lostFile) return showLoss();
 					const status = getStatus();
 					if (calm) {
 						if (status && shell.dataset.bootState !== 'stalled') status.textContent = calm.slow;
@@ -973,12 +996,13 @@
 					if (calm && event?.detail?.failed) return showLoss();
 					clearStall();
 					sessionStorage.removeItem('wabi.join.joined');
+					sessionStorage.removeItem('wabi.start.again');
 					shell.classList.add('is-hidden');
 					window.setTimeout(() => shell.remove(), 300);
 				};
 
 				// A page with an invitation passes no gates, so the rail follows the files that have really
-				// arrived. One of them lost is the end of it: many browsers do not ask for it again.
+				// arrived.
 				const followFiles = () => {
 					const seen = new Set();
 					let here = 0;
@@ -997,7 +1021,7 @@
 					if (!shell || shell.classList.contains('is-hidden')) return;
 					shell.dataset.bootState = 'stalled';
 					const status = getStatus();
-					if (status) status.textContent = calm.lost;
+					if (status) status.textContent = window.__wabiLostWords;
 				};
 				// A minute without another file: then "Try again" may ask for the whole page, and an invitation, whose
 				// address still has the link, gets the button. Sooner that would throw away what is half here.
@@ -1019,10 +1043,50 @@
 						if (calm) shell.dataset.bootState = 'stalled';
 					}, 5000);
 				};
-				const watchForLoss = () => {
-					window.addEventListener('error', ({ target }) => { if (target.rel === 'modulepreload') showLoss(); }, true);
-					window.addEventListener('unhandledrejection', ({ reason }) => { if (/import/i.test(reason?.message)) showLoss(); });
+				// What the browsers say when a script stays away. Safari names a web page in its place by its MIME type.
+				const scriptLost = ({ reason }) => /import|MIME type/i.test(reason?.message);
+
+				// Many browsers never ask again for a script they lost, until the page is loaded anew: one lost file
+				// was the end of a start. So its files are asked for until they are on the device, and then the page
+				// loads again by itself. Three times at most, because a mistake in a file looks just the same, and
+				// only where the count outlives the page: with all cookies blocked (the first script) it does not.
+				let lostFile = false;
+				const untilHere = async (href) => {
+					for (;;) {
+						// A phone that changes from Wi-Fi to mobile data leaves requests hanging that neither end nor fail.
+						const hangs = new AbortController();
+						const patience = setTimeout(() => hangs.abort(), 60_000);
+						try {
+							const answer = await fetch(href, { signal: hangs.signal });
+							// An answer like 404: the server has another version by now, and the next page names its files.
+							if (answer.status < 500) return await answer.arrayBuffer();
+						} catch (_) { /* lost once more */ } finally { clearTimeout(patience); }
+						await new Promise((again) => setTimeout(again, 2000));
+					}
 				};
+				const startAgain = async () => {
+					const times = Number(sessionStorage.getItem('wabi.start.again')) + 1;
+					if (times > 3 || !(sessionStorage instanceof Storage)) return showLoss();
+					try { sessionStorage.setItem('wabi.start.again', times); } catch (_) { return showLoss(); }
+					// Only the files of this build: what a browser add-on puts into a page may never answer.
+					for (const { href } of document.querySelectorAll('link[href*="/_app/immutable/"]')) await untilHere(href);
+					window.location.reload();
+				};
+				// Says whether that was the end of a start. Then the app waits for the next one instead of showing an
+				// error page (src/hooks.client.ts). An invitation is in the address, so it is still there after that.
+				window.__wabiLostFile = () => {
+					const shell = getShell();
+					if (!shell || shell.classList.contains('is-hidden')) return false;
+					if (!lostFile) {
+						lostFile = true;
+						startAgain();
+					}
+					return true;
+				};
+				// Until the app's own code runs, nobody else notices. From then on it says itself what it cannot do without.
+				let appRuns = false;
+				window.addEventListener('wabi:boot-gate', () => { appRuns = true; });
+				window.addEventListener('unhandledrejection', (event) => { if (!appRuns && scriptLost(event)) window.__wabiLostFile(); });
 
 				const enterReconnectMode = () => {
 					const shell = getShell();
@@ -1060,9 +1124,35 @@
 					shell.dataset.bootMark = mark;
 				};
 
+				// The rule of inkOf in lib/actions/inkLogo.ts (its test compares the two), before the app is there.
+				const inkOf = (pixels) => {
+					let seen = 0, empty = 0, black = 0, white = 0;
+					for (let at = 0; at < pixels.length; at += 4) {
+						if (pixels[at + 3] < 32) { empty++; continue; }
+						if (pixels[at + 3] < 128) continue;
+						seen++;
+						const high = Math.max(pixels[at], pixels[at + 1], pixels[at + 2]);
+						const low = Math.min(pixels[at], pixels[at + 1], pixels[at + 2]);
+						if (high < 48) black++;
+						else if (low > 216) white++;
+					}
+					if (empty < (pixels.length / 4) * 0.1 || seen < 8) return '';
+					return black > seen * 0.97 ? 'black' : white > seen * 0.97 ? 'white' : '';
+				};
+
 				const setLogoState = (state) => {
 					const shell = getShell();
 					if (!shell) return;
+					if (state === 'loaded') {
+						const logo = getLogo();
+						delete logo.dataset.ink;
+						try {
+							const draw = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }).getContext('2d');
+							draw.drawImage(logo, 0, 0, 32, 32);
+							const ink = inkOf(draw.getImageData(0, 0, 32, 32).data);
+							if (ink) logo.dataset.ink = ink;
+						} catch { /* A picture of another server can't be read: it stays as it is. */ }
+					}
 					shell.dataset.bootLogo = state;
 					updateMark();
 				};
@@ -1256,7 +1346,10 @@
 				// Try again: let the app re-attempt the connection if it is listening,
 				// and clear the stall so the rail resumes if the socket recovers.
 				document.getElementById('wabi-boot-retry')?.addEventListener('click', () => {
-					if (calm || standsStill) return window.location.reload();
+					if (calm || lostFile || standsStill) {
+						sessionStorage.removeItem('wabi.start.again');
+						return window.location.reload();
+					}
 					const shell = getShell();
 					if (shell && shell.dataset.bootState === 'stalled') shell.dataset.bootState = 'default';
 					armStall();
@@ -1265,7 +1358,6 @@
 
 				// First real paint: shell gate already done, session active. Reveal the
 				// step list only after a beat so a fast boot never sees the sequence.
-				if (calm) watchForLoss();
 				watchForStandstill();
 				if (/^(invited|opening)$/.test(getShell()?.dataset.bootCalm)) followFiles();
 				else paintGate(1);

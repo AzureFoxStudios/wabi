@@ -530,7 +530,17 @@ async fn one_account_writes_so_much_in_wikis_and_forums_in_an_hour() {
 /// Save a board of so many bytes; the code of the refusal, if any.
 async fn draw(lines: &mut Lines, board: &str, version: u64, bytes: usize) -> Option<String> {
     let document = json!({"boardId": board, "version": version, "elements": [{"id": "one", "type": "text", "text": "a".repeat(bytes)}]});
-    lines.send(Message::Text(format!("42{}", json!(["whiteboard:snapshot", {"boardId": board, "document": document}])).into())).await.unwrap();
+    saved(lines, board, version, json!(["whiteboard:snapshot", {"boardId": board, "document": document}])).await
+}
+
+/// The same as only what changed.
+async fn draw_change(lines: &mut Lines, board: &str, version: u64, bytes: usize) -> Option<String> {
+    let change = json!({"elements": [{"id": "one", "put": {"id": "one", "type": "text", "text": "a".repeat(bytes)}}]});
+    saved(lines, board, version, json!(["whiteboard:save", {"boardId": board, "saveId": "s", "base": version, "change": change}])).await
+}
+
+async fn saved(lines: &mut Lines, board: &str, version: u64, save: Value) -> Option<String> {
+    lines.send(Message::Text(format!("42{save}").into())).await.unwrap();
     loop {
         let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came");
         let line = line.unwrap_or_else(|| panic!("cut at {board} {version}")).unwrap();
@@ -566,9 +576,11 @@ async fn a_board_counts_only_what_it_grows_by() {
         assert!(kept < 20, "boards without end");
     };
     assert_eq!((refusal.as_str(), kept), ("too_much_written", 9));
+    assert_eq!(draw_change(&mut anna, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await.as_deref(), Some("too_much_written"));
     // What is there is still drawn on, and made smaller.
-    assert_eq!(draw(&mut anna, &own, 15, 1_900_000).await, None);
-    assert_eq!(draw(&mut anna, &own, 16, 10).await, None);
+    assert_eq!(draw_change(&mut anna, &own, 15, 1_900_000).await, None);
+    assert_eq!(draw(&mut anna, &own, 16, 1_900_000).await, None);
+    assert_eq!(draw(&mut anna, &own, 17, 10).await, None);
     let mut ben = websocket(&s, s.ben).await;
     assert_eq!(draw(&mut ben, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await, None);
 }
@@ -609,6 +621,7 @@ async fn a_room_keeps_marks_on_a_thousand_drawings() {
     }
     let mut anna = websocket(&s, s.anna).await;
     assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:new"), 0, 10).await.as_deref(), Some("too_many_reviews"));
+    assert_eq!(draw_change(&mut anna, &format!("cad-review:{hall}:new"), 0, 10).await.as_deref(), Some("too_many_reviews"));
     assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:7"), 1, 10).await, None);
     assert_eq!(draw(&mut anna, &format!("channel:{hall}"), 0, 10).await, None);
     assert_eq!(draw(&mut anna, &format!("cad-review:{office}:new"), 0, 10).await, None);

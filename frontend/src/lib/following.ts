@@ -1,5 +1,5 @@
-import { browser } from '$app/environment';
-import { derived, get, writable } from 'svelte/store';
+import { derived, get } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 import { normalizeServerUrl, resolveServerUrl } from './serverUrl';
 
 const FOLLOWING_STORAGE_KEY = 'wabi.following.v1';
@@ -66,26 +66,6 @@ function sanitizeFollowingState(raw: unknown): FollowingState {
 	return nextState;
 }
 
-function loadFollowingState(): FollowingState {
-	if (!browser) return DEFAULT_STATE;
-	try {
-		const raw = localStorage.getItem(FOLLOWING_STORAGE_KEY);
-		if (!raw) return DEFAULT_STATE;
-		return sanitizeFollowingState(JSON.parse(raw));
-	} catch {
-		return DEFAULT_STATE;
-	}
-}
-
-function persistFollowingState(state: FollowingState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(FOLLOWING_STORAGE_KEY, JSON.stringify(state));
-	} catch {
-		// Best effort only.
-	}
-}
-
 function getActiveServerUrl(): string {
 	return normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url;
 }
@@ -115,13 +95,7 @@ function updateServerPreferences(
 	return nextState;
 }
 
-export const followingPreferences = writable<FollowingState>(loadFollowingState());
-
-if (browser) {
-	followingPreferences.subscribe((value) => {
-		persistFollowingState(value);
-	});
-}
+export const followingPreferences = listOfAllWindows<FollowingState>(FOLLOWING_STORAGE_KEY, sanitizeFollowingState, DEFAULT_STATE);
 
 export const currentServerFollowedChannels = derived(
 	followingPreferences,

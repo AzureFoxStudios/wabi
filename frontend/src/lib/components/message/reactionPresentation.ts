@@ -1,4 +1,5 @@
 import type { User } from '$lib/socket-types';
+import { getUserByIdentityId, type UserLookup } from '$lib/userLookupStore';
 
 type ReactionUser = Pick<User, 'id' | 'dbUserId' | 'username'>;
 
@@ -18,14 +19,14 @@ function matchesUser(id: string, user: ReactionUser): boolean {
  */
 export function reactionPresentation(
 	userIds: string[],
-	users: ReactionUser[],
+	people: UserLookup,
 	currentUser: ReactionUser | null | undefined,
 	unknownLabel: string
 ): { userReacted: boolean; tooltip: string } {
 	return {
 		userReacted: Boolean(currentUser) && userIds.some((id) => matchesUser(id, currentUser!)),
 		tooltip: userIds.map((id) => {
-			const user = users.find((candidate) => matchesUser(id, candidate)) ??
+			const user = getUserByIdentityId(identityKey(id), people) ??
 				(currentUser && matchesUser(id, currentUser) ? currentUser : undefined);
 			return user?.username || unknownLabel;
 		}).join(', ')

@@ -1009,6 +1009,9 @@ async fn drawing_and_an_upload_stop_when_the_room_becomes_an_announcement_channe
         .await;
     let body = member.event("whiteboard:error").await;
     assert_eq!(body["code"], "ANNOUNCEMENT_STAFF_ONLY", "{body}");
+    member.emit("whiteboard:save", json!({"boardId": board, "saveId": "s", "base": 0, "change": {}})).await;
+    let body = member.event("whiteboard:error").await;
+    assert_eq!((&body["code"], &body["saveId"]), (&json!("ANNOUNCEMENT_STAFF_ONLY"), &json!("s")), "{body}");
     let (status, body) = request(
         &app, Method::POST, "/upload/resumable/complete", &credential, None,
         json!({"uploadId": upload["uploadId"], "uploadToken": upload["uploadToken"]}),
@@ -1205,7 +1208,7 @@ async fn a_member_is_told_the_board_is_read_only_and_labels_no_file_with_the_roo
         let mut client = Client::connect(&app, &token(&state, uid)).await;
         client.emit("whiteboard:join", json!({"boardId": format!("channel:{channel}")})).await;
         let joined = client.event("whiteboard:joined").await;
-        assert_eq!(joined["capability"], json!({"read": true, "write": may, "flowRuns": true}), "{uid} {channel}");
+        assert_eq!(joined["capability"], json!({"read": true, "write": may, "flowRuns": true, "changes": false, "maxBytes": 2 * 1024 * 1024}), "{uid} {channel}");
         let (status, body) = request(
             &app, Method::POST, &format!("/blobs/upload?channelId={channel}"),
             &format!("Bearer {}", token(&state, uid)), None, json!({"canary": uid}),

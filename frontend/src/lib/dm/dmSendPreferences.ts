@@ -1,48 +1,64 @@
 /**
- * Two standing choices, kept on this device, that remove a pause before sending in a DM or group.
+ * Two standing choices that remove a pause before sending in a DM or group.
  *
- * - Update keys automatically (on by default). When a participant's device list changes, the
+ * - Update keys automatically (on by default), kept for this device. When a participant's device list changes, the
  *   conversation needs a new key before the next send. With this on, Wabi accepts the devices the
  *   server lists and updates the key by itself instead of stopping to ask. The server already
  *   decides which devices are listed and nothing lets a member check them yet
  *   (docs/ENCRYPTION_STATUS.md, reason 2), so the manual step added a click, not a check.
  *
- * - Start new conversations server-readable (off by default). A new conversation waits as
+ * - Start new conversations server-readable (off by default), kept for one account on one server,
+ *   because it lets the operator of that server read. A new conversation waits as
  *   "Encryption pending" until everyone's devices are ready. With this on, this member's standing
  *   choice is the server-readable fallback: it is made for them as the conversation opens, and the
  *   conversation is labelled "Server-readable by choice". Every other member still chooses for
  *   themselves, and a conversation that already has encryption on is never changed.
  */
-import { get, writable, type Writable } from 'svelte/store';
+import { derived, get, writable, type Readable } from 'svelte/store';
+import { keyOfAccount, onAuthSessionCleared } from '$lib/authSession';
 import { canKeepKeys } from '$lib/canKeepKeys';
+import { currentUser } from '$lib/presenceIdentity';
 import type { E2eeRoomStatus } from '$lib/e2ee';
 
-function stored(key: string, fallback: boolean): { store: Writable<boolean>; set: (value: boolean) => void } {
-	let initial = fallback;
-	try {
-		const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
-		if (raw === '1') initial = true;
-		else if (raw === '0') initial = false;
-	} catch { /* the default stands */ }
-	const store = writable<boolean>(initial);
-	return {
-		store,
-		set(value: boolean) {
-			try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* lasts for this session only */ }
-			store.set(value);
-		}
-	};
+const AUTO_KEYS = 'wabi.dm.autoUpdateKeys';
+const READABLE = 'wabi.dm.readableByDefault';
+
+function kept(key: string): string | null {
+	try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(key); } catch { return null; }
+}
+function keep(key: string, value: boolean): void {
+	try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* lasts for this session only */ }
 }
 
-const autoKeys = stored('wabi.dm.autoUpdateKeys', true);
-const readable = stored('wabi.dm.readableByDefault', false);
-
-export const dmAutoUpdateKeys = autoKeys.store;
-export const setDmAutoUpdateKeys = autoKeys.set;
+const autoKeys = writable(kept(AUTO_KEYS) !== '0');
+export const dmAutoUpdateKeys: Readable<boolean> = autoKeys;
+export function setDmAutoUpdateKeys(value: boolean): void { keep(AUTO_KEYS, value); autoKeys.set(value); }
 /** For the send path, which is not a component. */
-export function autoUpdateKeysChosen(): boolean { return get(autoKeys.store); }
-export const dmReadableByDefault = readable.store;
-export const setDmReadableByDefault = readable.set;
+export function autoUpdateKeysChosen(): boolean { return get(autoKeys); }
+
+// Without a server in its name it cannot say whom it was meant for.
+try { globalThis.localStorage?.removeItem(READABLE); } catch { /* nothing kept */ }
+
+/** Chosen in this window, in case the device keeps nothing. */
+const chosenHere = new Map<string, boolean>();
+const again = writable({});
+export const dmReadableByDefault: Readable<boolean> = derived([currentUser, again], () => {
+	const key = keyOfAccount(READABLE);
+	return key ? chosenHere.get(key) ?? kept(key) === '1' : false;
+});
+export function setDmReadableByDefault(value: boolean): void {
+	const key = keyOfAccount(READABLE);
+	if (!key) return;
+	chosenHere.set(key, value);
+	keep(key, value);
+	again.set({});
+}
+onAuthSessionCleared(() => again.set({}));
+globalThis.window?.addEventListener?.('storage', (event) => {
+	if (!event.key?.startsWith(`${READABLE}:`)) return;
+	chosenHere.delete(event.key);
+	again.set({});
+});
 
 export type AutomaticGateAction = 'rekey' | 'server-readable';
 

@@ -7,7 +7,8 @@
 	role=alert for errors. Only one toast shows at a time, so they never overlap. The regions
 	exist before the first toast is rendered into them, so even the first one is announced.
 	Hover or focus pauses the timer; Esc closes the toast while focus is inside it, and focus
-	goes back to where it came from when the toast closes under it.
+	goes back to where it came from when the toast closes under it. A toast that appears under a
+	mouse nobody moves is not hovered: otherwise it would stay, and no later one would be seen.
 
 	Placement: bottom-center, 16px above the composer or the phone nav (§7.14). Surfaces mark
 	those bars with `data-toast-anchor`; each new toast sits 16px above the highest visible
@@ -168,7 +169,8 @@
 	<div
 		class="w-toast"
 		class:leaving={item.leaving}
-		onpointerenter={() => item && queue.pause(item.id, 'hover')}
+		onpointerenter={(event) => item && event.pointerType !== 'mouse' && queue.pause(item.id, 'hover')}
+		onpointermove={() => item && queue.pause(item.id, 'hover')}
 		onpointerleave={() => item && queue.resume(item.id, 'hover')}
 		onfocusin={(event) => item && onFocusIn(event, item.id)}
 		onfocusout={(event) => item && onFocusOut(event, item.id)}

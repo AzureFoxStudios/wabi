@@ -299,8 +299,10 @@ Native smoke uses `WEBKIT_DISABLE_DMABUF_RENDERER=1` and re-shows the hidden
 window through IPC. Default GPU/Wayland behavior and actual tray interaction
 are therefore still unverified. Tauri does not emit Linux tray click events;
 the existing tray menu's Settings item shows the window, and desktops without
-a tray need separate acceptance. Production AppImage media-framework bundling
-also remains a release decision/test, not a passed calling or playback claim.
+a tray need separate acceptance. The AppImage packs the media parts its web
+engine needs, and CI listens to and looks at the finished file (see
+[Build native clients](BUILD-NATIVE.md#media-parts-of-the-appimage)). A call
+between two people on real devices is still to be tried with it.
 See the official [Linux packaging](https://v2.tauri.app/distribute/debian/),
 [AppImage](https://v2.tauri.app/distribute/appimage/) and
 [tray behavior](https://v2.tauri.app/learn/system-tray/) documentation.

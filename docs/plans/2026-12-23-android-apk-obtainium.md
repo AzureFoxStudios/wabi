@@ -2,6 +2,8 @@
 
 **Prepared 23 December 2026, on the audit branch. Nothing is published, no key was made.** The guide in part 3 becomes true on the day part 1 is done; until then it must not go to the README.
 
+**30 December 2026:** the means for points 1 and 2 of part 1 are there for the development build: `scripts/make-android-key.sh` for the owner and the signing in `mobile-native-build.yml` ([how it works](../deployment/BUILD-NATIVE.md#phone-builds-and-pwa)). The key itself is made when the owner runs the script. Still open: a release build (this one can be looked into with a cable), higher numbers, and the file with a release.
+
 ## Today
 
 | | v0.8.0 (15 November) | `dev` (22 December) |

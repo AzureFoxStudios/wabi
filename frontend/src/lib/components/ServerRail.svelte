@@ -18,6 +18,7 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { desktopServerRailWidth } from '$lib/serverSwitcherLayout';
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -37,6 +38,7 @@
 		moveSavedServerToFolder,
 		reorderSavedServerRailItem,
 		savedServerRailItems,
+		staysOn,
 		switchToSavedServer,
 		reorderSavedServer,
 		type SavedServerFolderView,
@@ -218,7 +220,7 @@
 
 	/** The server you are on opens the saved servers; any other one switches to it. */
 	function handleServerSelect(server: SavedServerView): void {
-		if (server.isActive) dispatch('manage');
+		if (staysOn(server)) dispatch('manage');
 		else switchToSavedServer(server.url);
 	}
 
@@ -235,6 +237,7 @@
 			src={server.effectiveIconUrl}
 			alt=""
 			class={cell ? 'folder-grid-image' : 'server-avatar-image'}
+			use:inkLogo
 			on:error={() => markImageBroken(server.effectiveIconUrl)}
 		/>
 	{:else}

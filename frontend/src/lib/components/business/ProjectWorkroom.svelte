@@ -4,18 +4,22 @@
 	nothing stands under its own heading, because nobody knows more than that.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { getStoredDbUserId } from '$lib/authSession';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { whyNot } from '$lib/business/projectRefusal';
 	import { fetchMembers, WorkflowError, type CardLine } from '$lib/business/projectWorkflow';
 	import type { ProjectMember } from '$lib/business/sharedCards';
-	import { answerOffer, checkIn, checkOut, DOINGS, fetchOpenCards, fetchWorkroom, inOrder, minutesAgo, offerCard, type Doing, type Handover, type Workroom } from '$lib/business/projectWorkroom';
+	import { answerOffer, checkIn, checkOut, DOINGS, fetchOpenCards, fetchWorkroom, inOrder, minutesAgo, type Doing, type Handover, type Workroom } from '$lib/business/projectWorkroom';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import DraftNote from '$lib/components/ui/DraftNote.svelte';
+	import { keepForm, projectDrafts } from '$lib/business/projectDrafts.svelte';
+	import OfferForm from './OfferForm.svelte';
 
 	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
 	const id = $props.id();
@@ -27,15 +31,10 @@
 	let problem = $state('');
 	let saving = $state(false);
 	let me = $state<number | null>(null);
-	let doing = $state<string>('working');
-	let doingCard = $state('');
-	let note = $state('');
-	let offering = $state(false);
-	let operationId = '';
-	let offered = $state('');
-	let toUser = $state('');
-	let done = $state('');
-	let left = $state('');
+	/** What this person is about to say of themselves. */
+	const said = $state({ doing: 'working', card: '', note: '' });
+	const saying = untrack(() => keepForm(channelId, 'checkin', said));
+	let offering = $state(untrack(() => projectDrafts.places(channelId).includes('offer')));
 	let live: RoomWatch | undefined;
 
 	const names = $derived(Object.fromEntries(members.map((member) => [member.id, member.name])));
@@ -78,16 +77,16 @@
 		problem = '';
 		try { await work(); return true; }
 		catch (cause) {
-			const status = cause instanceof WorkflowError ? cause.status : 0;
-			problem = status === 409 ? $_('pflow.wr_changed') : status === 403 ? $_('pflow.rv_not_allowed') : $_('pflow.rv_save_failed');
+			problem = whyNot(cause, { changed: $_('pflow.wr_changed') });
 			return false;
 		} finally { saving = false; void load(true); }
 	}
-	const say = () => run(() => checkIn(channelId, { state: doing as Doing, note: note.trim(), ...(doingCard ? { taskId: doingCard } : {}) }));
-	function startOffer(): void { offering = true; operationId = crypto.randomUUID(); offered = ''; toUser = ''; done = ''; left = ''; }
-	async function sendOffer(): Promise<void> {
-		if (!offered || !left.trim()) return;
-		if (await run(() => offerCard(channelId, { operationId, taskId: offered, ...(toUser ? { toUserId: Number(toUser) } : {}), done: done.trim(), left: left.trim() }))) offering = false;
+	async function say(): Promise<void> {
+		const words = { state: said.doing as Doing, note: said.note.trim(), ...(said.card ? { taskId: said.card } : {}) };
+		await run(() => saying.send({ what: 'state', ...words }, () => checkIn(channelId, words)));
+	}
+	async function sendOffer(send: () => Promise<unknown>): Promise<void> {
+		if (await run(send)) offering = false;
 	}
 	const answer = (row: Handover, words: 'accept' | 'decline' | 'take_back') => run(() => answerOffer(channelId, row, words));
 </script>
@@ -101,11 +100,12 @@
 	{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 	{:else if data}
 		<form class="me" aria-label={$_('pflow.wr_me')} onsubmit={(event) => { event.preventDefault(); void say(); }}>
-			<Select label={$_('pflow.wr_i')} heading={$_('pflow.wr_i')} options={DOINGS.map((value) => ({ value, label: $_(`pflow.wr_doing_${value}`) }))} bind:value={doing} />
-			<Select label={$_('pflow.wr_card')} heading={$_('pflow.wr_card')} options={cardOptions} bind:value={doingCard} />
-			<input class="w-field" maxlength="300" aria-label={$_('pflow.wr_note')} placeholder={$_('pflow.wr_note')} bind:value={note} />
+			<Select label={$_('pflow.wr_i')} heading={$_('pflow.wr_i')} options={DOINGS.map((value) => ({ value, label: $_(`pflow.wr_doing_${value}`) }))} bind:value={said.doing} />
+			<Select label={$_('pflow.wr_card')} heading={$_('pflow.wr_card')} options={cardOptions} bind:value={said.card} />
+			<input class="w-field" maxlength="300" aria-label={$_('pflow.wr_note')} placeholder={$_('pflow.wr_note')} bind:value={said.note} />
 			<button type="submit" class="w-btn w-btn--primary" disabled={saving}>{$_('pflow.wr_say')}</button>
 			{#if mine}<button type="button" class="w-btn w-btn--quiet" disabled={saving} onclick={() => void run(() => checkOut(channelId))}>{$_('pflow.wr_stop')}</button>{/if}
+			{#if saying.written && said.note.trim()}<DraftNote kept={saying.kept} />{/if}
 		</form>
 		{#if problem}<Notice title={problem} />{/if}
 		<section aria-labelledby="{id}-people">
@@ -121,15 +121,9 @@
 			{:else}<p class="meta">{$_('pflow.wr_nobody')}</p>{/each}
 		</section>
 		<section aria-labelledby="{id}-offers">
-			<header><h3 id="{id}-offers">{$_('pflow.wr_offers')}</h3>{#if !offering}<button type="button" class="w-btn w-btn--sm" onclick={startOffer}><Icon name="plus" size={14} />{$_('pflow.wr_offer')}</button>{/if}</header>
+			<header><h3 id="{id}-offers">{$_('pflow.wr_offers')}</h3>{#if !offering}<button type="button" class="w-btn w-btn--sm" onclick={() => (offering = true)}><Icon name="plus" size={14} />{$_('pflow.wr_offer')}</button>{/if}</header>
 			{#if offering}
-				<form class="offer-form" aria-label={$_('pflow.wr_offer')} onsubmit={(event) => { event.preventDefault(); void sendOffer(); }}>
-					<Select label={$_('pflow.wr_card')} heading={$_('pflow.wr_card')} options={cardOptions.slice(1)} placeholder={$_('pflow.wr_pick')} bind:value={offered} />
-					<Select label={$_('pflow.wr_to')} heading={$_('pflow.wr_to')} options={toOptions} bind:value={toUser} />
-					<div><label class="w-label" for="{id}-done">{$_('pflow.wr_done')}</label><textarea id="{id}-done" class="w-field" rows="2" maxlength="2000" bind:value={done}></textarea></div>
-					<div><label class="w-label" for="{id}-left">{$_('pflow.wr_left')}</label><textarea id="{id}-left" class="w-field" rows="2" maxlength="2000" required bind:value={left}></textarea></div>
-					<footer><button type="submit" class="w-btn w-btn--primary" disabled={saving || !offered || !left.trim()}>{$_('pflow.wr_send')}</button><button type="button" class="w-btn w-btn--quiet" onclick={() => (offering = false)}>{$_('common.cancel')}</button></footer>
-				</form>
+				<OfferForm {channelId} cards={cardOptions.slice(1)} people={toOptions} {saving} onsend={(send) => void sendOffer(send)} oncancel={() => (offering = false)} />
 			{/if}
 			{#each data.offers as row (row.handoverId)}
 				<div class="offer">
@@ -191,10 +185,7 @@
 	.note { font: var(--w-t-small); white-space: pre-wrap; }
 	.note b { color: var(--w-mute); font-weight: 500; }
 	.offer { display: grid; justify-items: start; gap: 4px; padding: 10px 0; border-bottom: var(--w-bw) solid var(--w-line); }
-	.offer-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 8px 0 16px; }
-	.offer-form > div { display: flex; flex-direction: column; width: 100%; }
-	textarea.w-field { font: var(--w-t-ui); }
-	footer, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+	.actions { display: flex; flex-wrap: wrap; gap: 8px; }
 	.actions { margin-top: 4px; }
 	.silent { font: var(--w-t-ui); }
 	.link, a { padding: 0; border: 0; background: none; color: var(--w-text); font: var(--w-t-ui); text-align: start; text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }

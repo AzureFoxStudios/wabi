@@ -79,6 +79,13 @@ test('sheets that were undone don’t use up the places for sheets', () => {
 	for (const { value } of [...sheet.sheets(a)].map(([, value]) => ({ value })).filter(({ value }) => value.get('removed'))) (value.get('ops') as Y.Map<unknown>).set('x', { cell: 'a|b', input: '1', parents: [] });
 	expect(() => sheet.newSheet(a, 'One more', origin)).toThrow();
 });
+test('nor do they when a formula of a file, kept as text, names them', () => {
+	const { a, origin, undo } = two(sheet.initialize);
+	(sheet.orderedSheets(a)[0].value.get('ops') as Y.Map<unknown>).set('x', { id: 'x', cell: 'a|b', input: "=SUM({1,2}*'Notes'!A1)", cached: 3, parents: [] });
+	for (let i = 0; i < 40; i++) { sheet.newSheet(a, 'Notes', origin); undo.undo(); }
+	expect(sheet.sheets(a).size).toBe(20);
+	expect(shown(a)).toEqual(['Sheet 1']);
+});
 test('a new slide nobody wrote on is not on the list of removed ones', () => {
 	const { a, origin, undo } = two(deck.initialize);
 	deck.newSlide(a, {}, undefined, origin); undo.undo();

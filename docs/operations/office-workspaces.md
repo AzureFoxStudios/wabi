@@ -1,6 +1,6 @@
 # Documents, Sheets, and Present operations
 
-This guide describes the feature implementation on PR #236. It is not release acceptance evidence. Use the latest checkpoint and exact-commit CI results to determine readiness; a queued test is not a passing test.
+How Documents, Sheets and Present work for whoever runs a server. All three are live and count as a preview: what was tried is in the [project status](../PROJECT_STATUS.md). Documents stays a Markdown editor on purpose, without fonts, sizes or underline; that and the other choices are in the [plan of 16 November 2026](../plans/2026-11-16-office-ux-parity-plan.md).
 
 ## Independent installation and data ownership
 
@@ -46,7 +46,7 @@ Present includes ordinary slide templates and native object layouts. Native obje
 
 Speaker notes are device-private and separated from the shared deck. Hidden slides and removed objects are excluded from the public audience rendition. Unused legacy slide body/image fields are not included in canvas audience output. A private notes backup is explicitly different from normal audience exports.
 
-Starting a room presentation requires a preview and explicit approval. The room uses a pinned audience revision: authoring changes do not silently change the audience. Update presented version previews the new revision and checks it again after synchronization. Removing or hiding the currently displayed slide requires an explicit destination. Losing the presenter heartbeat or restarting the authority pauses control; resume or handoff is explicit. Returning to a local deck restores its saved presentation association.
+Starting a room presentation requires a preview and explicit approval. The room uses a pinned audience revision: authoring changes do not silently change the audience. "Show the new version" previews the new revision and checks it again after synchronization. Removing or hiding the currently displayed slide requires an explicit destination. Losing the presenter heartbeat or restarting the authority pauses control; resume or handoff is explicit. Returning to a local deck restores its saved presentation association.
 
 PDF imports are static rasterized pages, not editable source objects. Current limits: 40 PDF pages, 100 visible room slides, 200 stored slides including removed ones, and 64 stored objects per native slide including removed ones. Layout replacement is undoable; recovery backups preserve the source model.
 

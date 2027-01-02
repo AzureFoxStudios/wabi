@@ -54,10 +54,23 @@ async fn files_leave_room_on_the_disk() {
     assert_eq!(refusal(begin(&s, 4, Some(&begun["uploadId"])).await), full);
     assert_eq!(refusal(raw("POST", "/blobs/upload", "text/plain", "bytes".into()).await), full);
     assert_eq!(refusal(raw("POST", "/upload-profile-media", form, picture.into()).await), full);
+    // Settings are stored whole with every change. Usual ones are small, like a message.
+    let large = json!({"theme": "a".repeat(140_000)}).to_string();
+    assert_eq!(refusal(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": large})).await), full);
+    assert_eq!(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": "{\"railSide\":\"left\"}"})).await.0, StatusCode::OK);
     // People write on.
     let hall = s.state.wdb.create_channel("hall", ChannelKind::Text, s.owner, false).await.unwrap();
     s.state.wdb.add_channel_member(&hall, s.anna, MemberRole::Member).await.unwrap();
-    s.say(&hall, s.anna, "hello").await;
+    let mut anna = s.socket(s.anna).await;
+    let mut send = async |more: Value| {
+        let mut message = json!({"channelId": hall, "clientMessageId": uuid::Uuid::new_v4(), "text": "ภ".repeat(5_000)});
+        message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (answer, told) = anna.ask("message", message, &["message-accepted", "message-error"]).await;
+        (answer, told["code"].clone())
+    };
+    assert_eq!(send(json!({})).await.0, "message-accepted");
+    let files = vec![json!({"fileUrl": format!("https://example.com/{}", "a".repeat(80)), "fileName": "a"}); 500];
+    assert_eq!(send(json!({"files": files})).await, ("message-error".into(), json!("server_full")));
 
     // Somebody makes room: the upload goes on where it was.
     reserve_for_tests(0);

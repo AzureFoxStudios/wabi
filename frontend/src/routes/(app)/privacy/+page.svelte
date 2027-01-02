@@ -11,7 +11,6 @@
 <svelte:head>
 	<title>{$_('error_page.privacy')} · Wabi</title>
 	<meta name="description" content={$_('privacy_page.meta_description')} />
-	<link rel="canonical" href="https://wabi.chat/privacy" />
 </svelte:head>
 
 <div class="public-page">

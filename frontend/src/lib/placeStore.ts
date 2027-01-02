@@ -32,6 +32,12 @@ function resetPlaceRegistry() {
 }
 groupMembership.onContextChanged(resetPlaceRegistry);
 
+/**
+ * No server can store a place yet: saving one always failed. Until one can, nobody is offered to add, change
+ * or delete a place.
+ */
+export const SERVER_KEEPS_PLACES = false as boolean;
+
 export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 	if (!browser) return [];
 	const realm = groupMembership.realm(), server = getServerUrl();
@@ -54,6 +60,7 @@ export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 			// Optional endpoint already known to be missing — silent fallback.
 			placeRegistry.set([]);
 			placeRegistryLoaded.set(false);
+			placeRegistryLoading.set(false);
 			return [];
 		}
 
@@ -96,6 +103,8 @@ export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 			console.warn('[Places] Failed to load registry:', error);
 			placeRegistry.set([]);
 			placeRegistryLoaded.set(false);
+			// Whoever asks next asks the server again.
+			loadPromise = null;
 			return [];
 		} finally {
 			if (isCurrent()) placeRegistryLoading.set(false);

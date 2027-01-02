@@ -3,9 +3,14 @@
 	and when, and opens there. It looks for letters, not for meaning, and says when old chat was not read.
 -->
 <script lang="ts">
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { refLink } from '$lib/context-menu/thingLinks';
+	import { downloadStored } from '$lib/context-menu/thingActs';
 	import { onMount, untrack } from 'svelte';
 	import { _, dateLocale } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
+	import { channels } from '$lib/channelStore';
+	import { isCovered } from '$lib/spoilers';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openMessage } from '$lib/messageLinks';
 	import { navigateToRef } from '$lib/navigateToRef';
@@ -39,11 +44,17 @@
 
 	const ICONS: Record<Hit['kind'], IconName> = { card: 'columns', decision: 'checkCircle', review: 'eye', page: 'book', post: 'forum', message: 'chat', file: 'file' };
 	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString($dateLocale, { year: 'numeric', month: 'short', day: 'numeric' });
+	/** By the server, or because this person hides everything on it: then the words wait here too. */
+	const roomOf = (hit: Hit) => $channels.find((room) => String(room.id) === hit.roomId);
+	const isHidden = (hit: Hit) => Boolean(hit.covered) || hit.state === 'spoiler'
+		|| ((hit.kind === 'message' || hit.kind === 'file') && $isCovered(hit.workId ?? hit.id, false, roomOf(hit)?.forceSpoiler === true));
+	/** A server from before this finds a picture of an album and does not say whether it is covered. Then it is not loaded here. */
+	const tellsCovers = (hit: Hit) => Boolean(hit.workId || hit.state);
 	function standing(hit: Hit): string {
+		if (isHidden(hit)) return $_('pflow.se_spoiler');
 		if (!hit.state || hit.state === 'message') return '';
-		if (hit.state === 'spoiler') return $_('pflow.se_spoiler');
 		if (hit.kind === 'decision') return $_(`pflow.state_${hit.state}`);
-		if (hit.kind === 'review') return $_(`pflow.rv_state_${hit.state}`);
+		if (hit.kind === 'review') return $_(hit.state === 'withdrawn' ? 'pflow.rv_closed' : `pflow.rv_state_${hit.state}`);
 		return $_(`project_map.${hit.state === 'todo' ? 'to_do' : hit.state}`);
 	}
 	const facts = (hit: Hit) => [$_(`pflow.se_kind_${hit.kind}`), standing(hit), everywhere ? hit.roomName : '', hit.authorUserId == null ? '' : names[hit.authorUserId] ?? '', day(hit.atMicros)].filter(Boolean).join(' · ');
@@ -76,7 +87,13 @@
 	function open(hit: Hit): void {
 		onNavigate();
 		const here = hit.roomId === channelId;
-		if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
+		// Under its cover it opens where it hangs, and is pressed there.
+		if (hit.workId && isHidden(hit)) {
+			// A project has a gallery of its own among its tabs; albums of other rooms hang beside the chat.
+			if (['gallery', 'planning', 'lore'].includes(roomOf(hit)?.type ?? '')) void navigateToRef({ kind: 'gallery_work', channelId: hit.roomId, workId: hit.workId });
+			else openChannel(hit.roomId);
+		}
+		else if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
 		else if (hit.kind === 'file') { if (hit.link) void openUploadAndTell(mediaUrl(hit.link), { name: hit.title }); }
 		else if (hit.kind === 'page') void navigateToRef({ kind: 'wiki_page', channelId: hit.roomId, pageId: hit.id });
 		else if (hit.kind === 'post') void navigateToRef({ kind: 'forum_post', channelId: hit.roomId, postId: hit.id });
@@ -84,6 +101,29 @@
 		else if (hit.kind === 'card') onOpenCard(hit.id);
 		else if (hit.kind === 'decision') onOpenDecisions();
 		else onOpenReviews();
+	}
+
+	/** What a hit is decides its menu; a message, a decision and a review only open. */
+	const HIT_THING = { file: 'file', page: 'wiki_page', post: 'thread', card: 'card' } as const;
+	function hitThing(hit: Hit): Thing | null {
+		const kind = HIT_THING[hit.kind as keyof typeof HIT_THING];
+		if (!kind) return null;
+		// Under its cover the menu knows no more than the row does: no name, and nothing that leads to the file.
+		if (isHidden(hit)) return { kind, title: $_('gallery.spoiler'), actions: () => ({ open: () => open(hit) }) };
+		const link = hit.kind === 'file' ? hit.link : undefined;
+		const about = { id: hit.id, slug: hit.id, title: hit.title, channelId: hit.roomId };
+		const page = hit.kind === 'page' ? { kind: 'wiki_page' as const, ...about } : hit.kind === 'post' ? { kind: 'forum_post' as const, ...about } : null;
+		return {
+			kind,
+			title: hit.title,
+			actions: () => ({
+				open: () => open(hit),
+				href: page ? refLink(page) : null,
+				copyText: page || link ? null : hit.title,
+				// A file sent in an encrypted room is opened in its message, where its key is.
+				download: link && !hit.state ? () => downloadStored(hit.title, link) : undefined
+			})
+		};
 	}
 </script>
 
@@ -103,13 +143,14 @@
 		<p class="meta" role="status">{found.total > found.items.length ? $_('pflow.se_first', { values: { n: found.items.length, total: found.total } }) : $_('pflow.se_found', { values: { n: found.total } })}{#if found.olderMessagesNotRead}{' '}{$_('pflow.se_older')}{/if}</p>
 		{#if !found.total}<p class="meta">{$_('pflow.se_nothing')}</p>{/if}
 		<ul>
-			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.id}/${hit.title}`)}
-				<li>
-					<button type="button" onclick={() => open(hit)}>
-						{#if hit.link && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
+			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.workId ?? hit.id}/${hit.title}`)}
+				{@const hidden = isHidden(hit)}
+				<li use:thing={hitThing(hit)}>
+					<button type="button" data-thing-link onclick={() => open(hit)}>
+						{#if !hidden && hit.link && tellsCovers(hit) && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
 						<span class="body">
-							{#if hit.title}<span class="title">{@render words(hit.title)}</span>{/if}
-							{#if hit.snippet}<span class="snippet">{@render words(hit.snippet)}</span>{/if}
+							{#if hit.title && !hidden}<span class="title">{@render words(hit.title)}</span>{/if}
+							{#if hit.snippet && !hidden}<span class="snippet">{@render words(hit.snippet)}</span>{/if}
 							<span class="meta">{facts(hit)}</span>
 						</span>
 					</button>

@@ -1,3 +1,5 @@
+import { withoutPlace } from '$lib/privacy/photoPlace';
+
 export const ADMIN_BRANDING_UPLOAD_TIMEOUT_MS = 60_000;
 
 /** Artwork is only an uploaded draft, never a publication acknowledgement.
@@ -26,7 +28,7 @@ export async function uploadAdminBrandingAsset(options: {
 	try {
 		const uploaded = (async () => {
 			const body = new FormData();
-			body.append('file', options.file);
+			body.append('file', await withoutPlace(options.file));
 			const response = await (options.request ?? fetch)(`${options.server.replace(/\/+$/, '')}/api/upload`, {
 				method: 'POST', headers: { Authorization: `Bearer ${options.token}` }, body, signal: controller.signal
 			});
