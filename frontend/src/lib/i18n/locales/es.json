@@ -13987,7 +13987,14 @@
     "ends_kept": "Como está: {when}",
     "pick_one": "Se puede elegir una respuesta.",
     "pick_several": "Se pueden elegir varias respuestas.",
-    "live_no": "Esta sala no guarda los mensajes, así que no puede tener una encuesta."
+    "live_no": "Esta sala no guarda los mensajes, así que no puede tener una encuesta.",
+    "odd_question": "Escribe la pregunta de otra forma: así parece una respuesta o un ajuste.",
+    "filter_broke": "Tu filtro de palabras quita demasiado y esto ya no es una encuesta. Cambia las palabras.",
+    "over": "Esta encuesta ha terminado, así que tu voto no cuenta.",
+    "waits": "Tu voto saldrá cuando vuelvas a tener conexión.",
+    "gone": "Este mensaje ya no está aquí, así que no se guardó nada.",
+    "votes_there": "Ya hay números puestos en este mensaje, así que no puede convertirse en una encuesta.",
+    "vote_failed": "Tu voto no salió. Inténtalo de nuevo."
   },
   "first_steps": {
     "hello_title_1": "Tu propio sitio.",

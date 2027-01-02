@@ -9,17 +9,22 @@ export interface PollMaking {
 	channelId: string;
 	poll?: Poll | null;
 	messageId?: string;
-	locked?: boolean;
 	replyTo?: string;
 	question?: string;
+	/** The new poll is on its way. */
+	onsent?: () => void;
 }
 
-export const openPollMaker = (making: PollMaking): Promise<void> => open(() => import('./PollForm.svelte'), () => ({ ...making }));
+/** True once the form is there. False when it did not load, and the person has been told. */
+export const openPollMaker = (making: PollMaking): Promise<boolean> => open(() => import('./PollForm.svelte'), () => ({ ...making }));
 
 let coming: { say: () => void } | null = null;
 
-async function open<View extends { default: unknown }>(load: () => Promise<View>, props: (view: View) => object | null): Promise<void> {
-	if (coming) return coming.say();
+async function open<View extends { default: unknown }>(load: () => Promise<View>, props: (view: View) => object | null): Promise<boolean> {
+	if (coming) {
+		coming.say();
+		return false;
+	}
 	let note: ToastHandle | null = null;
 	const mine = (coming = { say: () => void (note = toast(get(_)('common.loading'), { timeout: 120_000 })) });
 	const slow = setTimeout(mine.say, 1200);
@@ -42,14 +47,19 @@ async function open<View extends { default: unknown }>(load: () => Promise<View>
 	const off = onSignedOutHere(close);
 	try {
 		const [{ mount, unmount }, view] = await fetchQuietly(() => Promise.all([import('svelte'), load()]), true);
-		if (over) return;
+		if (over) return false;
 		const given = props(view);
-		if (!given) return off();
+		if (!given) {
+			off();
+			return false;
+		}
 		take = (gone) => void unmount(gone);
 		app = mount(view.default as never, { target: document.body, props: { ...given, onclose: close } as never });
+		return true;
 	} catch (error) {
 		off();
 		if (!over) noLine(error);
+		return false;
 	} finally {
 		arrived();
 	}

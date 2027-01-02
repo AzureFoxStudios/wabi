@@ -2,6 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { arrive, back, channelMessages, drawn, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, until, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
+import en from './i18n/locales/en.json';
 
 /** Private chats seal here with a paper envelope: what is inside can be read in the test, never by the app. */
 const PAPER = 'wabi-e2ee-v1:';
@@ -728,4 +729,38 @@ test('arrow up on a message that waits takes that one back instead', async () =>
 	expect(await editMessage('hall', rows()[1].id, 'x')).toBe(false);
 	expect(told()).toEqual(['This message has not arrived yet. Save it again in a moment.']);
 	expect(unsentActs('hall', rows()[1])?.edit).toBeFunction();
+});
+
+const DINNER = 'Hey, vote:\n```poll\nWhat do we eat?\n- Soup\n- Bread\none answer\n```';
+const VOTED = { '0031-FE0F-20E3': ['user-9'] };
+test('once somebody has voted, no editor changes the answers of a poll', async () => {
+	const line = await openPage([mine('m1', DINNER, { reactions: VOTED })]);
+	for (const next of [DINNER.replace('Soup\n- Bread', 'Bread\n- Soup'), DINNER.replace('- Bread', '- Bread\n- Cake'), DINNER.replace('one answer', 'several answers'), 'Never mind']) {
+		expect(await editMessage('hall', 'm1', next)).toBe(false);
+		expect(told()).toEqual([en.poll.locked]);
+		toasts.clear();
+	}
+	expect([edits(line), row('m1')?.text]).toEqual([[], DINNER]);
+	// The question, the end and the words around it are not what people voted for.
+	const next = DINNER.replace('Hey', 'Hello').replace('eat?', 'cook?').replace('one answer', 'one answer\nends: 2027-01-04T20:00Z');
+	expect(await editMessage('hall', 'm1', next)).toBe(true);
+	expect(edits(line)).toEqual([`m1: ${next}`]);
+});
+
+test('without a vote the answers may change, and numbers that people put there before are no votes for a poll that comes later', async () => {
+	const line = await openPage([mine('m1', DINNER, { reactions: { '1F44D': ['user-9'] } }), mine('m2', 'Soup?', { reactions: VOTED })]);
+	expect(await editMessage('hall', 'm1', DINNER.replace('Soup', 'Stew'))).toBe(true);
+	expect(await editMessage('hall', 'm2', DINNER)).toBe(false);
+	expect(told()).toEqual([en.poll.votes_there]);
+	expect(edits(line)).toHaveLength(1);
+});
+
+test('the lock holds for a poll far back, which only the view has that has read back', async () => {
+	const line = await openPage();
+	const key = historyRun('hall');
+	openRun(key);
+	channelMessages.set({ hall: [mine('m9', 'the latest')], [key]: [mine('m1', DINNER, { reactions: VOTED })] });
+	expect(await editMessage('hall', 'm1', DINNER.replace('Soup', 'Stew'))).toBe(false);
+	expect(edits(line)).toEqual([]);
+	closeRun(key);
 });

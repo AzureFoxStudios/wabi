@@ -13,6 +13,9 @@
 	import { pressCover } from './spoilerClick';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { flowMaps } from '$lib/flow/show';
+	import { firstPollSpot, outsidePolls, withoutPoll } from '$lib/polls/block';
+	import { pollAside, partWithPoll } from '$lib/polls/alone';
+	import PollUnder from '$lib/polls/PollUnder.svelte';
 	import { pollCards } from '$lib/polls/show';
 	import { outsideFlows } from '$lib/flow/fences';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
@@ -20,13 +23,15 @@
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { createLongMessageExcerpt, getLongMessageStats, LONG_MESSAGE_READER_THRESHOLD } from './longMessagePreview';
 
-	let { message, text, picked, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
+	let { message, text, picked, pictures, room, canVote, onEnlarge, onPictureMenu, onWordsClick }: {
 		message: Message;
 		text: string;
 		/** The names, rooms and pages that were picked, as they stand in `text`. */
 		picked: readonly MessageEntity[];
 		pictures: readonly PostPicture[];
 		room: { id: string; label: string; kind?: string };
+		/** May this person vote in a poll here? */
+		canVote: boolean;
 		onEnlarge: (url: string, gallery?: string[]) => void;
 		onPictureMenu: (event: MouseEvent, message: Message) => void;
 		/** Mentions, rooms and links in the words. */
@@ -38,9 +43,15 @@
 
 	const post = $derived(readPost(text));
 	const placed = $derived(placePictures(post, pictures));
-	const lengthOf = (block: PostBlock) => (block.kind === 'text' ? outsideFlows(block.text).length : block.entries.reduce((sum, entry) => sum + entry.text.length, 0));
+	const lengthOf = (block: PostBlock) => (block.kind === 'text' ? outsidePolls(outsideFlows(block.text)).length : block.entries.reduce((sum, entry) => sum + entry.text.length, 0));
 	const tooLong = $derived(post.lead.reduce((sum, block) => sum + lengthOf(block), 0) > LONG_MESSAGE_READER_THRESHOLD);
-	const words = $derived(post.lead.flatMap((block) => (block.kind === 'text' ? [tooLong ? createLongMessageExcerpt(block.text) : block.text] : [])).slice(0, tooLong ? 1 : undefined));
+	// One poll of a message takes votes, the first of all of it. It stands below the words when none of the parts here holds it.
+	const poll = $derived(firstPollSpot(text)?.source ?? '');
+	const texts = $derived(post.lead.flatMap((block) => (block.kind === 'text' ? [block.text] : [])));
+	const words = $derived(tooLong ? texts.map((part) => createLongMessageExcerpt(poll && firstPollSpot(part)?.source === poll ? withoutPoll(part) : part)).filter(Boolean).slice(0, 1) : texts);
+	const votesIn = $derived(tooLong ? -1 : partWithPoll(words, poll));
+	const pollBelow = $derived(votesIn < 0 ? pollAside(text).poll : '');
+	const pollPlace = $derived({ channelId: room.id, messageId: message.id, clientMessageId: message.clientMessageId ?? '', authorId: message.userId, canVote });
 	const opening = $derived(post.lead.flatMap((block) => (block.kind === 'entries' ? block.entries : [])));
 	const later = $derived(post.sections.flatMap((section) => section.blocks.flatMap((block) => (block.kind === 'entries' ? block.entries : []))));
 	const tiles = $derived([...opening, ...later].filter((entry) => placed.of.has(entry)));
@@ -90,7 +101,8 @@
 <article class="post" onclick={onWordsClick} onkeydown={pressCover}>
 	{#if placed.cover}{@render key(placed.cover, 'cover', placed.cover.alt)}{/if}
 	{#if post.title}<h3>{quotedWords(post.title)}</h3>{/if}
-	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }} use:pollCards={{ html: drawn, channelId: room.id, messageId: message.id, authorId: message.userId, canVote: true }}>{@html drawn}</div>{/each}
+	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }} use:pollCards={{ ...pollPlace, html: drawn, holds: index === votesIn }}>{@html drawn}</div>{/each}
+	{#if pollBelow}<PollUnder source={pollBelow} place={pollPlace} />{/if}
 	{#if tiles.length}
 		<ul class="tiles">
 			{#each tiles as entry, index (entry)}

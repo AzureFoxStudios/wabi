@@ -13987,7 +13987,14 @@
     "ends_kept": "As it is: {when}",
     "pick_one": "One answer can be chosen.",
     "pick_several": "Several answers can be chosen.",
-    "live_no": "This room does not keep messages, so it cannot hold a poll."
+    "live_no": "This room does not keep messages, so it cannot hold a poll.",
+    "odd_question": "Write the question differently: this one reads like an answer or a setting.",
+    "filter_broke": "Your word filter takes out too much, so this is no poll any more. Change the words.",
+    "over": "This poll has ended, so your vote doesn't count.",
+    "waits": "Your vote goes out when you're connected again.",
+    "gone": "This message isn't here any more, so nothing was saved.",
+    "votes_there": "People already put numbers under this message, so it can't become a poll.",
+    "vote_failed": "Your vote didn't go out. Try again."
   },
   "first_steps": {
     "hello_title_1": "Your own place.",

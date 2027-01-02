@@ -9,6 +9,8 @@
 	export let messageId: string;
 	/** Initial text when entering edit mode */
 	export let editText: string;
+	/** What cannot change in it, said before somebody tries. */
+	export let note = '';
 	/** Receives the final draft so parent does not need two-way bind through rest-props. It closes this form once the edit is on its way, and says so. */
 	export let onSave: (text: string) => Promise<boolean>;
 	export let onCancel: () => void;
@@ -75,6 +77,7 @@
 		}}
 	></textarea>
 	<TextSuggestions {field} bind:this={suggestions} bind:value={draft} />
+	{#if note}<p class="edit-note">{note}</p>{/if}
 	<div class="edit-actions">
 		<button type="button" class="edit-cancel" disabled={saving} on:click={cancel}>{$_('common.cancel')}</button>
 		<button type="button" class="edit-save" aria-busy={saving} on:click={commit}>{$_('common.save')}</button>

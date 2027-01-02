@@ -82,3 +82,13 @@ test('the dialog sends the way every other message is sent', () => {
 	const dialog = readFileSync(new URL('./components/ForwardDialog.svelte', import.meta.url), 'utf8');
 	expect(dialog).not.toMatch(/enqueue\(|\.emit\(/);
 });
+
+test('a poll is forwarded as a quote: people vote where it was asked', () => {
+	const text = '```poll\nWhat do we eat?\n- Soup\n- Bread\n```\nAsk @Mira';
+	const entities = [{ kind: 'user', start: text.indexOf('@Mira'), end: text.length }] as unknown as Message['entities'];
+	const { text: words, options } = forwardedContent(said({ text, entities, reactions: { '0031-FE0F-20E3': ['user-2'] } }));
+	expect(words).toBe('> What do we eat?\n> - Soup\n> - Bread\n\nAsk @Mira');
+	const [chip] = options.entities as { start: number; end: number }[];
+	expect(words.slice(chip.start, chip.end)).toBe('@Mira');
+	expect(options).not.toHaveProperty('reactions');
+});

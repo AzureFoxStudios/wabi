@@ -7,7 +7,7 @@
 	import { userLookup } from '$lib/userLookupStore';
 	import { reactionEntries, reactionRoleMessages } from '$lib/reactionRoles';
 	import { listedRoles } from '$lib/serverRoles';
-	import { isPollMessage, isPollVote } from '$lib/polls/block';
+	import { answersIn, voteIndex } from '$lib/polls/block';
 
 	export let message: Message;
 	export let currentUser: User | null | undefined;
@@ -38,9 +38,10 @@
 	}
 
 	// An emoji staff linked to a role on this message is drawn even with nobody on it yet.
-	$: hidePollVotes = isPollMessage(message.text);
+	// A vote stands on the card. A sign behind the last answer is an ordinary reaction.
+	$: pollAnswers = answersIn(message.text);
 	$: reactions = reactionEntries(message.reactions, $reactionRoleMessages[message.id]?.rules, $listedRoles)
-		.filter(({ emojiId }) => !(hidePollVotes && isPollVote(emojiId)))
+		.filter(({ emojiId }) => (voteIndex(emojiId) ?? Infinity) >= pollAnswers)
 		.map(({ emojiId, userIds, roleName }) => {
 			const emoji = emojis.find((candidate) => candidate.id === emojiId);
 			const presentation = reactionPresentation(userIds, $userLookup, currentUser, $_('messages.unknown_user'));

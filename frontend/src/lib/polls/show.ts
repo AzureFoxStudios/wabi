@@ -17,6 +17,8 @@ export interface PollPlace {
 	clientMessageId?: string;
 	authorId?: string;
 	canVote?: boolean;
+	/** False: the poll people vote in is not in this part of the message. */
+	holds?: boolean;
 }
 
 interface Shown {
@@ -48,15 +50,14 @@ export function pollCards(node: HTMLElement, place: PollPlace) {
 
 	const look = () => {
 		if (gone) return;
-		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest(`.poll-place, ${CLOSED}`));
+		const all = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest('.poll-place'));
+		const found = all.filter((pre) => !pre.closest(CLOSED));
+		const votable = current.holds === false ? undefined : all.find((pre) => !pre.closest('blockquote') && readPoll(pre.textContent ?? ''));
 		const lost = shown.filter((one) => !found.includes(one.pre) || one.pre.textContent !== one.source);
 		const staying = shown.filter((one) => !lost.includes(one));
-		let firstTaken = false;
 		shown = found.map((pre) => {
-			const quoted = Boolean(pre.closest('blockquote'));
-			const proper = Boolean(readPoll(pre.textContent ?? ''));
-			const first = proper && !quoted && !firstTaken;
-			if (first) firstTaken = true;
+			// Votes are for the first one, also while that one is still under a cover.
+			const first = pre === votable;
 			const same = staying.find((one) => one.pre === pre);
 			if (same) {
 				same.live.set(liveOf(current, first));

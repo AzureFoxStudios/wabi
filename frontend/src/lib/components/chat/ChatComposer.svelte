@@ -341,7 +341,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
 		if (!editingMessage) items.push({ id: 'flow', label: $_('flow.map'), icon: 'flow', onSelect: addFlowMap });
-		if (!editingMessage && canReactToMessages($currentUser, roomChannel)) items.push({ id: 'poll', label: $_('poll.new'), icon: 'poll', onSelect: addPoll });
+		if (!editingMessage && canReactToMessages($currentUser, roomChannel)) items.push({ id: 'poll', label: $_('poll.new'), icon: 'poll', onSelect: () => void addPoll() });
 		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
@@ -355,9 +355,13 @@ import type { MediaAlbum } from '$lib/api';
 		ensureEmojiPickerLoaded();
 	}
 	function addFlowMap(): void { makeFlowIn(textareaElement, (text) => { messageInput = text; syncComposerEntities(); }); }
-	function addPoll(): void {
+	/** From the menu, or from `/poll Where do we eat?`. Those words stay in the field until the form is there, and when somebody wrote on meanwhile. */
+	async function addPoll(question = '', typedAs = ''): Promise<void> {
 		if (!canReactToMessages($currentUser, roomChannel)) { showToast($_('poll.live_no'), 'info'); return; }
-		void openPollMaker({ channelId: effectiveChannel, replyTo: replyingTo?.id });
+		const replyTo = replyingTo?.id;
+		const opened = await openPollMaker({ channelId: effectiveChannel, replyTo, question, onsent: () => { if (replyTo && replyingTo?.id === replyTo) cancelReply(); } });
+		// The form has the focus now, and keeps it.
+		if (opened && typedAs && messageInput === typedAs && operationCurrent()) clearAfterSend(false);
 	}
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
@@ -504,7 +508,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function cancelEdit() { editingMessage = null; messageInput = ''; resetComposerEntityState(); if (textareaElement) textareaElement.style.height = 'auto'; }
 	function cancelReply() { replyingTo = null; }
-	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
+	function clearAfterSend(focus = true) { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; if (focus) textareaElement?.focus(); }
 	/** Before something opens that may close this field: until it is drawn empty, a closing field still reads the old words and would keep them as its draft. */
 	async function emptyField(): Promise<void> { clearAfterSend(); await tick(); }
 	function admitSend(): boolean {
@@ -594,9 +598,7 @@ import type { MediaAlbum } from '$lib/api';
 		const pollCommand = !editingMessage ? readPollCommand(typed) : null;
 		if (pollCommand) {
 			suggestions?.close();
-			if (!canReactToMessages($currentUser, roomChannel)) { showToast($_('poll.live_no'), 'info'); return; }
-			await emptyField();
-			void openPollMaker({ channelId: effectiveChannel, replyTo: replyingTo?.id, question: pollCommand.question });
+			await addPoll(pollCommand.question, messageInput);
 			return;
 		}
 		const settingsCommand = readSettingsCommand(typed);

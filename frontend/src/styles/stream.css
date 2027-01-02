@@ -388,6 +388,11 @@
 	border-color: var(--w-accent);
 	box-shadow: var(--w-ring);
 }
+.messages-pane .message .edit-note {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
 .messages-pane .message .edit-actions {
 	display: flex;
 	justify-content: flex-end;

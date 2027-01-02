@@ -28,8 +28,7 @@
 	import { isUnsentRow } from '$lib/messageStore';
 	import { intoOwnBox, refusedEditActs, unsentActs } from '$lib/unsentActions';
 	import type { RefusedEdit } from '$lib/messageEdits';
-	import { pollAlone, pollIn } from '$lib/polls/block';
-	import { isPollVote } from '$lib/polls/block';
+	import { pollAlone, pollIn, votedOn } from '$lib/polls/block';
 	import { openPollMaker } from '$lib/polls/make';
 
 	export let message: Message;
@@ -127,9 +126,8 @@
 	$: if (editingMessageId === message.id && pollAlone(message.text) && pollEditOpened !== message.id) {
 		pollEditOpened = message.id;
 		const poll = pollIn(message.text);
-		const locked = Object.entries(message.reactions ?? {}).some(([id, people]) => people.length > 0 && isPollVote(id));
 		queueMicrotask(() => {
-			void openPollMaker({ channelId: currentChannel, poll, messageId: message.id, locked });
+			void openPollMaker({ channelId: currentChannel, poll, messageId: message.id });
 			onCancelEdit();
 		});
 	}
@@ -341,6 +339,7 @@
 			<MessageEditForm
 				messageId={message.id}
 				{editText}
+				note={pollIn(message.text) && votedOn(message.reactions) ? $_('poll.locked') : ''}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
 			/>
