@@ -249,7 +249,7 @@ async fn check(state: &AppState, who: &Who, new: Option<&str>) -> Result<()> {
     });
     let Some(last) = enough else { return Err(refusal(state, who).await) };
     for open in &left[..=last] {
-        if !upload_limits::give_up(state, open, |now| now.last_used == open.last_used).await {
+        if upload_limits::give_up(state, open, |now| now.last_used == open.last_used).await.is_none() {
             return Err(refusal(state, who).await);
         }
     }

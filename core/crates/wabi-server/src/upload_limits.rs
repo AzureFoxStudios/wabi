@@ -141,24 +141,24 @@ pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
 }
 
 /// Forget this unfinished upload and remove its bytes, unless it is busy, or no longer `as_it_was`.
-pub(crate) async fn give_up(state: &AppState, session: &UploadSession, as_it_was: impl Fn(&UploadSession) -> bool) -> bool {
+/// `None` when it was kept. `Some` when it is forgotten: whether its staging bytes were still there.
+pub(crate) async fn give_up(state: &AppState, session: &UploadSession, as_it_was: impl Fn(&UploadSession) -> bool) -> Option<bool> {
     // Bytes are arriving, or it is being finished.
-    let Ok(_gate) = session.write_gate.try_lock() else { return false };
+    let Ok(_gate) = session.write_gate.try_lock() else { return None };
     // Its publication may be saved although its bytes did not get to their place. The next start
     // needs them then. Where they did, only this list still knows of the upload.
     if state.upload_registry.get(&session.final_name()).await.is_some()
         && tokio::fs::try_exists(&session.temp_path).await.unwrap_or(true)
     {
-        return false;
+        return None;
     }
     let mut sessions = state.upload_state.sessions.write().await;
     if !sessions.get(&session.upload_id).is_some_and(as_it_was) {
-        return false;
+        return None;
     }
     sessions.remove(&session.upload_id);
     drop(sessions);
-    remove(&session.temp_path).await;
-    true
+    Some(remove(&session.temp_path).await)
 }
 
 /// Remove unfinished uploads for which nothing came in `after`, and the files an earlier run of the
@@ -174,7 +174,7 @@ pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) 
         .cloned()
         .collect();
     for session in idle {
-        cleared += usize::from(give_up(state, &session, |now| now.last_used.elapsed() >= after).await);
+        cleared += usize::from(give_up(state, &session, |now| now.last_used.elapsed() >= after).await == Some(true));
     }
 
     let mut staged = match tokio::fs::read_dir(PathBuf::from(&state.config.uploads_dir).join(".tmp")).await {
