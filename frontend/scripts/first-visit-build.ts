@@ -2,20 +2,22 @@
 // Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
-import { DOOR_SECTIONS, doorPart, OPENING_SECTIONS } from '../src/lib/i18n/door/sections';
+import { DOOR_SECTIONS, doorPart, FIRST_SECTIONS, OPENING_SECTIONS } from '../src/lib/i18n/door/sections';
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, and the opening page's in opening/*.ts. */
+const PARTS = { door: DOOR_SECTIONS, opening: OPENING_SECTIONS, first: FIRST_SECTIONS };
+
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, the opening page's in opening/*.ts and those of a new server's set-up in first/*.ts. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const [, page, code] = /\/src\/lib\/i18n\/(door|opening)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
+			const [, page, code] = /\/src\/lib\/i18n\/(door|opening|first)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
-			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')), page === 'door' ? DOOR_SECTIONS : OPENING_SECTIONS)))});`;
+			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')), PARTS[page as keyof typeof PARTS])))});`;
 		}
 	};
 }

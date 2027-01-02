@@ -354,7 +354,8 @@
     "keep_24h": "24 horas",
     "keep_7d": "7 días",
     "keep_30d": "30 días",
-    "keep_forever": "Hasta que alguien los borre"
+    "keep_forever": "Hasta que alguien los borre",
+    "setup_lost": "La configuración no se ha cargado"
   },
   "chat": {
     "drag": {

@@ -15,6 +15,9 @@ export const DOOR_SECTIONS = [
 /** What the opening page tells below the way in. It comes with that page alone (lib/opening/words.ts). */
 export const OPENING_SECTIONS = ['opening_story'] as const;
 
+/** What the first set-up of a new server says. It comes with those pages alone (lib/firstSteps/words.ts). */
+export const FIRST_SECTIONS = ['first_steps', 'house_rules'] as const;
+
 export function doorPart<Messages extends object>(all: Messages, sections: readonly string[] = DOOR_SECTIONS): Messages {
 	return Object.fromEntries(Object.entries(all).filter(([section]) => sections.includes(section))) as Messages;
 }

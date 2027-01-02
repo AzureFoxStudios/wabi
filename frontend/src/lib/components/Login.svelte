@@ -3,8 +3,8 @@
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
-	import { register, login, joinAsGuest, getLaunchPageConfig, getPublicAuthPolicy, getSetupStatus, saveAdminPolicy, type LaunchPageConfig } from '$lib/api';
-	import type { AuthPolicy, ServerDefaultRetention } from '../../../../shared/adminPolicyContracts';
+	import { register, login, joinAsGuest, getLaunchPageConfig, getPublicAuthPolicy, getSetupStatus, type LaunchPageConfig } from '$lib/api';
+	import type { AuthPolicy } from '../../../../shared/adminPolicyContracts';
 	import { clearAuthSession, setAuthToken, setPersistentAuthToken, setStoredDbUserId } from '$lib/authSession';
 import { setRefreshToken } from '$lib/api/authRefresh';
 		import { retryDecryptLoadedDmMessages } from '$lib/socket';
@@ -24,7 +24,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
 	import { buildLaunchPageStyles, hasOperatorLaunchStyling, injectNeutralBranding } from '$lib/components/loginHelpers';
-	import type { StarterChannel } from '$lib/api/auth';
+	import { loadFirstSteps } from '$lib/firstSteps/load';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import { staffPasswordResetAt } from '$lib/staffPasswordReset';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	// Styles: styles/login-skin.css (loaded by the root layout).
@@ -76,7 +77,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		if (!launchPageConfig) void getLaunchPageConfig().then((config) => { if (mine === asking) launchPageConfig = config && withPicturesFrom(getServerUrl(), config); })
 			.catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
 		void askWhoMayJoin(openOnRegister, mine);
-		void getSetupStatus().then((status) => { if (mine === asking && status.setupRequired) { wizardMode = true; authMode = 'register'; } });
+		void getSetupStatus().then((status) => { if (mine === asking && status.setupRequired) bringFirstSteps(); });
 	}
 	/** Another server than the one this page came from: its pictures lie there. Wabi's own drawing is here already. */
 	function withPicturesFrom(server: string, config: LaunchPageConfig): LaunchPageConfig {
@@ -111,25 +112,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	let showQR = false;
 	let selectedLocale = 'en';
 	let launchPageConfig: LaunchPageConfig | null = null;
+	/** Nobody owns this server yet, and its set-up stands here instead of the sign-in. */
 	let wizardMode = false;
-	let wizardStep: 1 | 2 = 1;
-	let pendingOwnerLogin: { username: string; token: string } | null = null;
-	let joinPolicy: 'open' | 'invite' | 'closed' = 'open';
-	let allowGuests = false;
-	/** How long rooms keep messages, for the starter rooms and those made later. */
-	let keepMessages: ServerDefaultRetention = '24h';
-	/** `plan`: no rooms yet; the set-up that opens next begins with a plan for them. */
-	let starterTemplate: 'basic' | 'project' | 'community' | 'plan' | 'blank' = 'basic';
-	let starterChannels: StarterChannel[] = [{ name: 'general', kind: 'text' }, { name: 'general', kind: 'voice' }];
-	function chooseStarterTemplate(value: typeof starterTemplate): void {
-		starterTemplate = value;
-		starterChannels = ({
-			basic: [{ name: 'general', kind: 'text' }, { name: 'general', kind: 'voice' }],
-			project: [{ name: 'general', kind: 'text' }, { name: 'updates', kind: 'text' }, { name: 'planning', kind: 'text' }, { name: 'voice', kind: 'voice' }],
-			community: [{ name: 'general', kind: 'text' }, { name: 'announcements', kind: 'text' }, { name: 'introductions', kind: 'text' }, { name: 'voice', kind: 'voice' }],
-			plan: [],
-			blank: []
-		} satisfies Record<typeof starterTemplate, StarterChannel[]>)[value].map(channel => ({ ...channel }));
+	let firstSteps: ReturnType<typeof loadFirstSteps> | null = null;
+	function bringFirstSteps(): void {
+		wizardMode = true;
+		firstSteps = loadFirstSteps(selectedLocale);
 	}
 	let showPassword = false;
 	// Host-uploaded logos can 404 (e.g. uploads missing after a restore);
@@ -291,44 +279,15 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		loading = true;
 		try {
 			const result = await accountMaker({
-				register: () => register(username, password, cleanHandle, wizardMode ? starterChannels : undefined, wizardMode ? keepMessages : undefined),
+				register: () => register(username, password, cleanHandle),
 				login: () => login(cleanHandle, password)
 			}, lostAccount, `${getServerUrl()} ${cleanHandle}`);
 			setAuthToken(result.accessToken);
 			setRefreshToken(result.refreshToken);
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
-			if (wizardMode) {
-				// Owner account created — continue to the join-policy step before entering.
-				pendingOwnerLogin = { username: result.user.username, token: result.accessToken };
-				wizardStep = 2;
-				// OwnerReminder.svelte opens the plan for them once the room is there.
-				if (starterTemplate === 'plan') try { sessionStorage.setItem('wabi.planRooms', getServerUrl()); } catch { /* the set-up waits in Admin */ }
-			}
-			else dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', newlyRegistered: true });
+			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', newlyRegistered: true });
 		} catch (err) { error = failure(err, 'login.errors.registration_failed', 'login.errors.no_answer_account'); }
 		finally { loading = false; }
-	}
-
-	async function completeWizardJoinPolicy() {
-		if (!pendingOwnerLogin) return;
-		loading = true; error = ''; errorAt = 'form';
-		try {
-			// Owner token is admin on a fresh server; persist the join choice so
-			// it governs registration/guest access immediately.
-			await saveAdminPolicy(pendingOwnerLogin.token, 'auth_policy', {
-				mode: joinPolicy === 'invite' ? 'invite' : 'open',
-				allowRegister: joinPolicy !== 'closed',
-				allowGuest: allowGuests && joinPolicy !== 'invite',
-				emailVerifyRequired: false
-			});
-			dispatch('login', { username: pendingOwnerLogin.username, token: pendingOwnerLogin.token, authMethod: 'registered' });
-			pendingOwnerLogin = null;
-		} catch (err) {
-			error = err instanceof Error ? err.message : t('login.wizard.join_save_failed');
-			// The owner account exists regardless; let them in even if the policy save failed.
-			dispatch('login', { username: pendingOwnerLogin.username, token: pendingOwnerLogin.token, authMethod: 'registered' });
-			pendingOwnerLogin = null;
-		} finally { loading = false; }
 	}
 
 	async function handleLogin() {
@@ -384,6 +343,18 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	</p>
 {/snippet}
 
+{#if wizardMode && !showConnectionPrompt && firstSteps}
+	{#await firstSteps}
+		<div class="login-container" aria-busy="true"></div>
+	{:then FirstSteps}
+		{#key serverUrl}
+			<!-- Picked in the app: whoever typed somebody else's new server by mistake gets out again. -->
+			<svelte:component this={FirstSteps} server={serverUrl} address={serverAddress} onserver={serverOfPage() !== getServerUrl() ? openServerPrompt : undefined} onbuild={() => {}} />
+		{/key}
+	{:catch}
+		<div class="login-container"><Notice title={$_('login.setup_lost')} text={$_('login.errors.no_answer')} retryLabel={$_('common.retry')} onretry={bringFirstSteps} /></div>
+	{/await}
+{:else}
 <div class="login-container" class:has-atmosphere={!!atmosphereUrl} data-login-brand={invertHostLogo ? 'wabi' : 'custom'} style={launchContainerStyle + loginTitleFont}>
 	<div class="login-shell" class:has-launch={!!activeLaunchPageConfig}>
 		{#if activeLaunchPageConfig}
@@ -433,107 +404,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 						on:cancel={() => closeServerPrompt(false)}
 					/>
 				{:else}
-					{#if wizardMode && wizardStep === 1}
-						<div class="wizard">
-							<h3>{$_('login.wizard.welcome')}</h3>
-							<p class="wizard-subtitle">{$_('login.wizard.owner_subtitle')}</p>
-							<!-- Picked in the app: whoever typed somebody else's new server by mistake gets out again. -->
-							{#if serverOfPage() !== getServerUrl()}<div class="login-auth-heading">{@render serverLine()}</div>{/if}
-
-							<form on:submit|preventDefault={handleRegister}>
-								<label class="field-label">
-									<span class="field-caption">{$_('settings.sections.display_name')}</span>
-									<input class="w-field" type="text" bind:value={username} autocomplete="name" minlength="2" maxlength="32" required use:focusOnMount disabled={loading} />
-								</label>
-								<label class="field-label">
-									<span class="field-caption">{$_('login.field_handle')}</span>
-									<span class="w-field login-handle">
-										<span class="handle-prefix" aria-hidden="true">@</span>
-										<input type="text" bind:value={handle} on:input={() => { handleManuallyEdited = true; }} placeholder={$_('login.auth.handle_placeholder')} autocomplete="username" minlength="2" maxlength="32" required disabled={loading} />
-									</span>
-								</label>
-								<label class="field-label">
-									<span class="field-caption">{$_('login.auth.password_placeholder')}</span>
-									<input class="w-field" type="password" bind:value={password} autocomplete="new-password" minlength="8" required disabled={loading} aria-describedby="login-owner-password-hint" />
-									<span class="w-field-hint field-hint" id="login-owner-password-hint">{$_('login.password_hint')}</span>
-								</label>
-								<label class="field-label">
-									<span class="field-caption">{$_('login.auth.confirm_password_placeholder')}</span>
-									<input class="w-field" type="password" bind:value={passwordConfirm} autocomplete="new-password" minlength="8" required disabled={loading} />
-								</label>
-								<div class="starter-layout">
-									<label for="starter-layout-preset">{$_('login.starter_channels')}</label>
-									<select id="starter-layout-preset" class="w-field" value={starterTemplate} on:change={event => chooseStarterTemplate(event.currentTarget.value as typeof starterTemplate)} disabled={loading}>
-										<option value="basic">{$_('login.tpl_basic')}</option>
-										<option value="project">{$_('login.tpl_project')}</option>
-										<option value="community">{$_('login.tpl_community')}</option>
-										<option value="plan">{$_('login.tpl_plan')}</option>
-										<option value="blank">{$_('login.tpl_blank')}</option>
-									</select>
-									<p>{$_(starterTemplate === 'plan' ? 'login.plan_note' : 'login.starter_note')}</p>
-									{#each starterChannels as channel, index (index)}
-										<div class="starter-room"><select class="w-field" bind:value={channel.kind} aria-label={$_('login.room_type_label')} disabled={loading}><option value="text">{$_('login.kind_text')}</option><option value="voice">{$_('sidebar.voice')}</option></select><input class="w-field" bind:value={channel.name} aria-label={$_('login.room_name_label')} maxlength="40" required disabled={loading} /><button type="button" class="w-ibtn" on:click={() => starterChannels = starterChannels.filter((_, item) => item !== index)} disabled={loading} aria-label={$_('login.remove_room', { values: { name: channel.name || index + 1 } })}><Icon name="x" size={16} /></button></div>
-									{/each}
-									{#if starterTemplate !== 'plan' && starterChannels.length < 12}<button type="button" class="w-btn w-btn--sm starter-add" on:click={() => starterChannels = [...starterChannels, { name: '', kind: 'text' }]} disabled={loading}>{$_('login.add_room')}</button>{/if}
-									<label for="starter-keep">{$_('login.keep_messages')}</label>
-									<select id="starter-keep" class="w-field" bind:value={keepMessages} disabled={loading} aria-describedby="starter-keep-hint">
-										{#each ['live', '1h', '24h', '7d', '30d', 'forever'] as const as kept (kept)}<option value={kept}>{$_(`login.keep_${kept}`)}</option>{/each}
-									</select>
-									<p id="starter-keep-hint">{$_('login.keep_messages_hint')}</p>
-								</div>
-								<button type="submit" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading}>
-									{loading ? $_('login.auth.creating_account') : $_('login.auth.create_account_button')}
-								</button>
-							</form>
-							{#if error}
-								<div class="w-notice error-message" role="alert"><Icon name="alert" size={16} /><p class="w-notice__title">{error}</p></div>
-							{/if}
-
-							<p class="wizard-note wizard-note-standalone">{$_('login.wizard.advanced_setup_note')}</p>
-						</div>
-
-					{:else if wizardMode && wizardStep === 2}
-						<div class="wizard">
-							<h3>{$_('login.wizard.join_title')}</h3>
-							<p class="wizard-subtitle">{$_('login.wizard.join_subtitle')}</p>
-
-							<div class="join-policy-options" role="radiogroup" aria-label={$_('login.wizard.join_title')}>
-								<label class="join-option" class:selected={joinPolicy === 'open'}>
-									<input type="radio" class="w-radio" name="join-policy" value="open" bind:group={joinPolicy} disabled={loading} />
-									<span class="join-option-title">{$_('login.wizard.join_open_label')}</span>
-									<span class="join-option-desc">{$_('login.wizard.join_open_desc')}</span>
-								</label>
-								<label class="join-option" class:selected={joinPolicy === 'invite'}>
-									<input type="radio" class="w-radio" name="join-policy" value="invite" bind:group={joinPolicy} disabled={loading} />
-									<span class="join-option-title">{$_('login.wizard.join_invite_label')}</span>
-									<span class="join-option-desc">{$_('login.wizard.join_invite_desc')}</span>
-								</label>
-								<label class="join-option" class:selected={joinPolicy === 'closed'}>
-									<input type="radio" class="w-radio" name="join-policy" value="closed" bind:group={joinPolicy} disabled={loading} />
-									<span class="join-option-title">{$_('login.wizard.join_closed_label')}</span>
-									<span class="join-option-desc">{$_('login.wizard.join_closed_desc')}</span>
-								</label>
-							</div>
-
-							{#if joinPolicy !== 'invite'}<label class="join-guest-row">
-								<input type="checkbox" class="w-check" bind:checked={allowGuests} disabled={loading} />
-								<span>
-									<span class="join-option-title">{$_('login.wizard.join_guest_label')}</span>
-									<span class="join-option-desc">{$_('login.wizard.join_guest_desc')}</span>
-								</span>
-							</label>{/if}
-
-							<button type="button" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading} on:click={completeWizardJoinPolicy}>
-								{loading ? $_('login.wizard.finishing') : $_('login.wizard.finish')}
-							</button>
-							{#if error}
-								<div class="w-notice error-message" role="alert"><Icon name="alert" size={16} /><p class="w-notice__title">{error}</p></div>
-							{/if}
-
-							<p class="wizard-note wizard-note-standalone">{$_('login.wizard.join_note')}</p>
-						</div>
-
-					{:else if recovering}
+					{#if recovering}
 						<OwnerRecovery server={getServerUrl()} address={serverAddress} ondone={recovered} onback={() => { recovering = false; }} />
 					{:else}
 						<header class="login-auth-heading">
@@ -688,3 +559,4 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		{/await}
 	{/if}
 </div>
+{/if}
