@@ -397,6 +397,7 @@
     "media": {
       "click_enlarge": "Click to enlarge",
       "click_enlarge_with_options": "Click to enlarge, right-click for options",
+      "small_copy_only": "The photo itself didn't load. This is a small copy of it.",
       "audio_not_supported": "Your browser does not support the audio element.",
       "embedded_image_alt": "Embedded image",
       "model_fallback_name": "3D model",
@@ -9844,7 +9845,7 @@
     "remove_from_voice": "Remove {name} from voice",
     "rec": "Rec",
     "nsfw": "NSFW",
-    "bookmarked_title": "Bookmarked for the quick switcher",
+    "bookmarked_title": "Bookmarked",
     "whiteboard_live": "Someone is on this whiteboard",
     "recording_count": "{n} recording in this call",
     "bookmarked": "bookmarked",
@@ -10431,7 +10432,6 @@
     "no_saved_title": "No saved servers yet",
     "no_saved_text": "Servers you sign in to are saved on this device and appear here.",
     "open_another": "Open another server",
-    "or": "or",
     "add_hint": "It gets its own sign-in; nothing is shared between servers.",
     "open_server": "Open server"
   },
@@ -12412,6 +12412,8 @@
     "done": "done"
   },
   "desktop": {
+    "make_place": "Make a place for your friends",
+    "my_places": "My communities",
     "host_link": "My communities & hosting settings"
   },
   "delete_room": {

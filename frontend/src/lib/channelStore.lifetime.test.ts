@@ -39,7 +39,8 @@ mock.module('./authSession', () => ({
 	getAuthToken: () => 'token', getStoredDbUserId: () => account, getStoredUsername: () => 'mira',
 	authSessionGeneration: () => 1, onAuthSessionCleared: () => () => {}
 }));
-mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example', resolveServerUrl: () => ({ url: 'https://one.example' }) }));
+const addresses = await import('./serverUrl');
+mock.module('./serverUrl', () => ({ ...addresses, getServerUrl: () => 'https://one.example', resolveServerUrl: () => ({ url: 'https://one.example' }) }));
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: (...what: unknown[]) => { said.push(what); } }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));

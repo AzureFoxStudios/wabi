@@ -370,6 +370,33 @@ mod tests {
         assert_eq!(looks.get(), 2);
     }
 
+    /// Also one that has stopped again by then, and has taken its log away.
+    #[tokio::test]
+    async fn a_server_that_came_and_went_meanwhile_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()).await);
+        let path = store::path_in(dir.path());
+        let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(yesterday).unwrap();
+        let looks = std::cell::Cell::new(0);
+        let look = |sql: &Connection| {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                let run = || {
+                    tokio::runtime::Runtime::new().unwrap().block_on(async {
+                        let sent = event("message_created", "ch_a", encode_record(&record("ch_a", "m-1")));
+                        open(dir.path()).await.run_command(command(vec![sent])).await.unwrap();
+                    })
+                };
+                std::thread::scope(|threads| threads.spawn(run).join().unwrap());
+                assert!(!store::log_of(&path).exists(), "it has stopped and taken its log away");
+            }
+            schema::read_seq(sql)
+        };
+        assert_eq!(store::at_one_moment(&path, look).unwrap(), 1);
+        assert_eq!(looks.get(), 2);
+    }
+
     #[test]
     fn a_folder_without_a_database_is_named() {
         let dir = tempfile::tempdir().unwrap();

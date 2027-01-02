@@ -152,10 +152,10 @@ async fn create_group_admitted(
         .get("groupName")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 100 && !s.chars().any(char::is_control))
+        .filter(|name| crate::adapter::is_group_name(name))
         .ok_or((
             "INVALID_NAME",
-            "Group name must be 1–100 bytes without control characters",
+            "Group name must be 1–100 characters without control characters",
         ))?;
     let requested = data
         .get("userIds")

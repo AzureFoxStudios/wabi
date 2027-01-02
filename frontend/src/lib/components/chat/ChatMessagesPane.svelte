@@ -53,6 +53,8 @@
 	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
 	export let channelPaneOutTransition: PaneTransition;
+	/** The room before has faded and is taken out now, with the height it had above this one. */
+	export let onRoomBeforeGoes: () => void = () => {};
 	export let formatTypingUsers: (users: string[]) => string;
 	export let onSearchCurrentQueryInBrowser: () => void;
 	export let onToggleFullHistorySearchBackfill: () => void;
@@ -165,6 +167,7 @@
 		class="messages-pane"
 		in:channelPaneInTransition={channelPaneAnimation}
 		out:channelPaneOutTransition={channelPaneAnimation}
+		on:outroend={onRoomBeforeGoes}
 	>
 		{#if !searchInput}
 			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
