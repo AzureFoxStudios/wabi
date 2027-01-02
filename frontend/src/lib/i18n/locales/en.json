@@ -8205,7 +8205,7 @@
     "get_deb": "Get it for Linux (.deb)",
     "get_rpm": "Get it for Linux (.rpm)",
     "home_3": "What goes over your Wi-Fi this way isn’t encrypted, so only do it on one you trust.",
-    "home_discord": "Still on Discord too? The Linux app shows the real Discord in the same window, with all your servers. You sign in to Discord itself, and nothing of it goes through Wabi. A browser can’t do that.",
+    "home_discord": "Still on Discord too? The app for Windows and Linux shows the real Discord in the same window, with all your servers. You sign in to Discord itself, and nothing of it goes through Wabi. A browser can’t do that.",
     "windows_warns": "Windows may warn you about the app. Press More info, then Run anyway. Nobody has told us yet how making a place goes there.",
     "how_tried": "How well each file is tried",
     "far_title": "Friends all over the place",

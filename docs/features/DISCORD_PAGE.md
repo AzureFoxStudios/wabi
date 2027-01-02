@@ -2,7 +2,7 @@
 
 Press **Discord** in the rail and the real Discord stands over the stage: your folders, servers and rooms, signed in by yourself on Discord's own page. Press it again and Wabi is where you left it. Right click on it for **Close Discord**, which gives back all the memory it takes. The sign-in stays.
 
-Linux only for now. A browser and a phone show no button: Discord forbids being shown inside another page.
+Linux and Windows. The Mac app doesn't have it yet. A browser and a phone show no button: Discord forbids being shown inside another page.
 
 ## What Wabi does and does not do with it
 
@@ -10,10 +10,14 @@ Linux only for now. A browser and a phone show no button: Discord forbids being 
 - What comes out is what any browser shows: the number in the title, that it is up, that somebody pressed a link, a notification that was pressed, a file to save.
 - Nothing goes to a Wabi server and nothing to an AI.
 - It starts when somebody presses it, never by itself.
-- A link that leads out of Discord opens in your browser. Files go to your downloads folder, never over one that is there.
+- A link that leads out of Discord opens in your browser. Files go to your downloads folder (on Windows through your browser), never over one that is there.
 - It asks before it uses the microphone or the camera, and asks each time what to share of the screen.
 
-## Two engines
+## Two engines on Linux, one on Windows
+
+Windows has Chromium already (WebView2), so nothing is fetched there and there is nothing to choose. Discord gets a WebView2 of its own, with its own folder, in a child window over Wabi's. Where Wabi shows something over it, that window has a hole. Links and files open in your browser.
+
+On Linux there are two:
 
 | | Chromium | The system's own (WebKitGTK) |
 |---|---|---|
@@ -29,10 +33,10 @@ Linux only for now. A browser and a phone show no button: Discord forbids being 
 
 ## Where its data is
 
-In the app's data folder (`~/.local/share/chat.wabi.app`): `discord-engine` (Chromium), `discord-chromium` and `discord` (the sign-in, one for each engine). Delete a folder and that part starts over.
+In the app's data folder (`~/.local/share/chat.wabi.app`): `discord-engine` (Chromium), `discord-chromium` and `discord` (the sign-in, one for each engine). On Windows it is one folder, `%LOCALAPPDATA%\chat.wabi.app\discord`. Delete a folder and that part starts over.
 
 ## In the code
 
-`src-tauri/src/discord_page.rs` has the commands and the rules for links, `discord_page_chromium.rs` and `discord_page_linux.rs` the two surfaces. `frontend/src/lib/components/DiscordStage.svelte` says where the surface stands, and `whatCovers.ts` finds what Wabi shows over it, so a menu, a dialog or a call is never underneath.
+`src-tauri/src/discord_page.rs` has the commands and the rules for links, `discord_page_chromium.rs` and `discord_page_linux.rs` the two surfaces on Linux, `discord_page_windows.rs` the one on Windows. `frontend/src/lib/components/DiscordStage.svelte` says where the surface stands, and `whatCovers.ts` finds what Wabi shows over it, so a menu, a dialog or a call is never underneath.
 
 Checks: `frontend/scripts/discord-page-browser-smoke.mjs` for the page with a made-up app, `scripts/desktop-discord-native-smoke.mjs` for the real one.
