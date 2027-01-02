@@ -31,10 +31,29 @@ const everywhere = async (all: BoardPeople, check: (board: Any) => void) => {
 /** Everything a board shows, without when. */
 const shown = ({ elements, layers, canvasBgColor }: Any) => {
 	const plain = (list: Any[]) => JSON.parse(JSON.stringify(list.map(({ updatedAt: _, createdAt: __, ...one }) => one))).sort((a: Any, b: Any) => a.id < b.id ? -1 : 1);
-	return { elements: plain(elements), layers: plain(layers), canvasBgColor };
+	return { elements: plain(elements), layers: plain(layers), canvasBgColor: canvasBgColor ?? '#e6e6e6' };
 };
 
 describe('a step back', () => {
+	test('of only what was done since a moment leaves what is older, also when nothing was done since, or only an empty step', async () => {
+		const { all, ann, ben, hers, theirs } = await annAndBen();
+		hers.addElement(rect('hers'));
+		await all.pass();
+		const ids = () => Object.keys(lies(ann.board())).sort(), then = state(ann).undoStack;
+		hers.undoSince(then);
+		hers.pushHistoryCheckpoint();
+		// Somebody else's save in between is no step of hers.
+		theirs.addElement(rect('theirs'));
+		await all.pass();
+		hers.undoSince(then);
+		expect(ids()).toEqual(['hers', 'on-layer-0', 'theirs']);
+		hers.addElement(rect('just now'));
+		hers.undoSince(then);
+		expect(ids()).toEqual(['hers', 'on-layer-0', 'theirs']);
+		hers.undo();
+		await everywhere(all, (board) => expect(Object.keys(lies(board)).sort()).toEqual(['on-layer-0', 'theirs']));
+	});
+
 	test('leaves a paint layer that was added since, with what others painted on it', async () => {
 		const { all, ann, ben, hers } = await annAndBen();
 		hers.addElement(rect('hers'));
@@ -117,7 +136,7 @@ describe('a step back', () => {
 		const painted = stored(all, ben.paintLayer());
 		hers.deleteLayer(id);
 		hers.deleteLayer('layer-1');
-		await everywhere(all, (board) => expect(lies(board)['on-layer-1']).toBe('layer-0'));
+		await everywhere(all, (board) => expect(lies(board)).toEqual({ 'on-layer-0': 'layer-0' }));
 		hers.undo(); hers.undo();
 		await everywhere(all, (board) => {
 			expect(layersOf(board)).toEqual(['layer-0', 'layer-1', id].sort());

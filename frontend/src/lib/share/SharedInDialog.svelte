@@ -2,9 +2,8 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import { get } from 'svelte/store';
+	import { hasMessageBox } from '$lib/channelGlyph';
 	import { _ } from '$lib/i18n';
-	import { currentUser, getDMOtherUser, userLookup } from '$lib/socket';
-	import type { Channel } from '$lib/socket-types';
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
 	import { stagedFileKind, stagedFileMeta } from '$lib/components/chat/stagedFiles';
 	import { fileExtLabel } from '$lib/components/message/messageItemUtils';
@@ -15,8 +14,6 @@
 	interface Props { item: SharedItem; oncancel: () => void; onchoose: (channelId: string, text: string, files: File[]) => void }
 	let { item, oncancel, onchoose }: Props = $props();
 
-	/** Rooms that open on something else than a message box. */
-	const NO_MESSAGE_BOX = new Set(['category', 'planning', 'lore']);
 	const limit = get(composerEnhancementSettingsStore).splitLargeMessagesInputMaxLength;
 	const given = untrack(() => ({ text: sharedText(item), ...usableFiles(item) }));
 	// A message box holds so much text; more than that travels as a text file, whole.
@@ -32,9 +29,6 @@
 		if (row.thumb) URL.revokeObjectURL(row.thumb);
 		rows = rows.filter((other) => other !== row);
 	}
-	function nameOf(channel: Channel): string {
-		return channel.type === 'dm' ? getDMOtherUser(channel, $currentUser, $userLookup)?.username || channel.name : channel.name;
-	}
 </script>
 
 <ChannelPickerDialog
@@ -42,8 +36,7 @@
 	action={$_('phone_share.continue')}
 	ready={Boolean(text.trim()) || rows.length > 0}
 	focusSearch={false}
-	{nameOf}
-	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '')}
+	fits={(channel) => hasMessageBox(channel.type)}
 	onpick={(channelId) => onchoose(channelId, neverACommand(text.trim()), rows.map(({ file }) => file))}
 	onclose={oncancel}
 >

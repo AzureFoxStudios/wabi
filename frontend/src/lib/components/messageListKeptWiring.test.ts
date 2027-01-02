@@ -37,7 +37,7 @@ function guardsFirst(name: string, guard: string): void {
 	const body = functionSource(name);
 	const at = body.indexOf(guard);
 	expect(at, `${name} calls ${guard}`).toBeGreaterThan(-1);
-	for (const sink of ['await ', 'fetch(', 'addMediaAlbumItem(', 'createMediaAlbum(', 'listMediaAlbums(', 'showForwardDialog = true', 'showPromoteModal = true', 'showBlendImportSettings = true', '.click()']) {
+	for (const sink of ['await ', 'fetch(', 'addMediaAlbumItem(', 'createMediaAlbum(', 'listMediaAlbums(', 'showForwardDialog = true', 'showPromoteModal = true', '.click()']) {
 		const sinkAt = body.indexOf(sink);
 		if (sinkAt !== -1) expect(at, `${name}: ${guard} before ${sink}`).toBeLessThan(sinkAt);
 	}
@@ -62,12 +62,19 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		guardsFirst('handleAddToGallery', "serverReadableActionBlock('gallery', targetMessage, roomKeep, { gallery: $privateMediaToGallery })");
 	});
 
-	test('forward, Lore and Blender import', () => {
+	test('forward and Lore', () => {
 		guardsFirst('handleForward', "blockedForServerReadable('forward', contextMenuMessage)");
 		guardsFirst('handleForwardFromBar', "blockedForServerReadable('forward', message)");
 		guardsFirst('handlePromoteToLore', "blockedForServerReadable('lore', contextMenuMessage)");
-		guardsFirst('openBlendImportSettings', "blockedForServerReadable('blend', message)");
 		expect(functionSource('handleContextMenu')).toContain('shouldFetchPromotes(loreAvailable, message, roomKeep)');
+	});
+
+	test('a message this device has not opened yet is neither answered nor edited', () => {
+		for (const [name, sink] of [['handleReply', 'onReply('], ['handleUtilityEdit', 'editText = ']]) {
+			const body = functionSource(name);
+			expect(body.indexOf('stillOpening('), name).toBeGreaterThan(-1);
+			expect(body.indexOf('stillOpening('), name).toBeLessThan(body.indexOf(sink));
+		}
 	});
 
 	test('manual translation asks before sending', () => {
@@ -77,6 +84,17 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		expect(body).toContain('reason: keepReasonFor(targetMessage, roomKeep)');
 		expect(body).toContain('if (!allowed) return;');
 		expect(ask).toBeLessThan(body.indexOf('requestTranslationDetailed('));
+	});
+
+	test('a translation goes once the message says something else', () => {
+		expect(source).toContain('{@const translation = translationOf(translations[message.id], message.text)}');
+		const body = functionSource('handleTranslate');
+		expect(body).toContain('translationOf(translations[targetMessage.id], targetMessage.text)');
+		// Two answers can come in the other order, also behind a press that took the translation away.
+		expect(body.indexOf('translationTurn(targetMessage.id);')).toBeLessThan(body.indexOf('translations = rest;'));
+		expect(body.indexOf('const isNewest = translationTurn(targetMessage.id);')).toBeGreaterThan(body.indexOf('if (!allowed) return;'));
+		expect(body.match(/if \(isNewest\(\)\)/g)).toHaveLength(2);
+		expect(readFileSync(new URL('./MessageItem.svelte', import.meta.url), 'utf8')).toContain("translationOf(autoTranslation, message.text || '')");
 	});
 
 	test('the room answer comes from the shared derivation and reaches the menu', () => {
@@ -97,10 +115,26 @@ describe('the rest of the kept-content plumbing', () => {
 		expect(read('./message/MessageListOverlays.svelte')).toContain('roomKeepReason={contextMenuKeepReason}');
 	});
 
+	test('a flow map in a kept message is not sent on from the map, which is what Forward does', () => {
+		const content = read('./message/MessageContent.svelte');
+		expect(content).toContain("mapKept = serverReadableActionBlock('forward', message, roomKeep)");
+		expect(content.match(/use:flowMaps=\{\{[^}]*kept: mapKept[^}]*\}\}/g)).toHaveLength(content.match(/use:flowMaps/g)!.length);
+		expect(read('./ReaderTabImpl.svelte')).toContain("kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown'))");
+		expect(read('../flow/FlowCard.svelte')).toContain('openFlowMaker({ source, kept: kept?.() })');
+		expect(read('../flow/FlowMaker.svelte')).toMatch(/disabled=\{nothing \|\| !!kept\}[^>]*onclick=\{send\}/);
+	});
+
 	test('a kept long message opens in the Reader with remote media off', () => {
-		expect(read('./message/MessageContent.svelte')).toMatch(/<LongMessagePreview[\s\S]*?keepOnDevice=\{contentOnDevice\}[\s\S]*?\/>/);
-		expect(read('./message/LongMessagePreview.svelte')).toContain('openPostInReader(message, text, room, { keepOnDevice })');
-		expect(read('../posts/openPost.ts')).toContain('remoteMedia: !options.keepOnDevice');
+		expect(read('./message/MessageContent.svelte')).toMatch(/<LongMessagePreview[\s\S]*?\{keepReason\}[\s\S]*?\/>/);
+		expect(read('./message/LongMessagePreview.svelte')).toContain('openPostInReader(message, text, room, { keepReason })');
+		expect(read('../posts/openPost.ts')).toContain('remoteMedia: !options.keepReason');
 		expect(read('./ReaderTabImpl.svelte')).toContain('{ remoteMedia: $readerSelection.remoteMedia !== false }');
 	});
+});
+
+test('what is copied from a message under a cover keeps one, as a quote and as it is', () => {
+	expect(functionSource('handleCopyQuote')).toContain('text: quoteSource(contextMenuMessage)');
+	expect(functionSource('handleCopyText')).toContain('staysSpoiler(contextMenuMessage) ? coverLines(text) : text');
+	expect(readFileSync(new URL('./message/MessageListOverlays.svelte', import.meta.url), 'utf8')).toContain('onCopyText={handleCopyText}');
+	expect(source).toMatch(/const quoteSource = [^\n]*staysSpoiler\(message\) \? coverLines\(/);
 });

@@ -1,7 +1,9 @@
 /**
  * Markdown tables in chat: where one stands in a message, and how it reads where no table can be
- * drawn. No imports, so previews and the message list can use it before the renderer is loaded.
+ * drawn. Nothing heavy is imported, so previews and the message list can use it before the renderer
+ * is loaded. Flow maps are handled the same way: named in a preview, not counted as words to read.
  */
+import { flowsAsWords, outsideFlows } from './flow/fences';
 
 /** The line under the headings, such as `| --- | :-: |`. It holds at least one pipe. */
 const DELIMITER = /^ {0,3}\|?(?: *:?-+:? *\|)+(?: *:?-+:? *)?$/;
@@ -66,16 +68,16 @@ function mapTables(text: string, change: (table: string) => string): string {
 	return out;
 }
 
-/** For one-line previews: `Day · Gathering` in place of pipes and dashes. */
+/** For one-line previews: `Day · Gathering` in place of pipes and dashes, and a flow map by its title. */
 export function tablesAsText(text: string): string {
-	return mapTables(text, (table) => {
+	return mapTables(flowsAsWords(text), (table) => {
 		const lines = table.split('\n');
 		lines.splice(1, 1);
 		return lines.map((line) => (line ? tableCells(line).filter(Boolean).join(' · ').replace(/\\\|/g, '|') : line)).join('\n');
 	});
 }
 
-/** The words around the tables. A table is looked at, not read, so it does not make a message long. */
+/** The words around tables and flow maps. Those are looked at, not read, so they do not make a message long. */
 export function outsideTables(text: string): string {
-	return mapTables(text, () => '\n');
+	return mapTables(outsideFlows(text), () => '\n');
 }

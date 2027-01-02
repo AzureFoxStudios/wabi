@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
-import { derived, get, writable, type Readable } from 'svelte/store';
+import { derived, get, type Readable } from 'svelte/store';
 
+import { listOfAllWindows } from '$lib/listOfAllWindows';
 import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 
 /**
@@ -70,37 +70,11 @@ function sanitizeServerSettingsState(value: unknown): ServerSettingsState {
 	return nextState;
 }
 
-function loadServerSettingsState(): ServerSettingsState {
-	if (!browser) return DEFAULT_STATE;
-	try {
-		const raw = localStorage.getItem(SERVER_SETTINGS_KEY);
-		if (!raw) return DEFAULT_STATE;
-		return sanitizeServerSettingsState(JSON.parse(raw));
-	} catch {
-		return DEFAULT_STATE;
-	}
-}
-
-function persistServerSettingsState(state: ServerSettingsState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(SERVER_SETTINGS_KEY, JSON.stringify(state));
-	} catch {
-		// Best effort only.
-	}
-}
-
 export function getActiveServerUrl(): string {
 	return normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url;
 }
 
-export const serverSettings = writable<ServerSettingsState>(loadServerSettingsState());
-
-if (browser) {
-	serverSettings.subscribe((value) => {
-		persistServerSettingsState(value);
-	});
-}
+export const serverSettings = listOfAllWindows<ServerSettingsState>(SERVER_SETTINGS_KEY, sanitizeServerSettingsState, DEFAULT_STATE);
 
 /** Read the merged settings for a server (falls back to defaults). */
 export function getServerSettings(serverUrl: string = getActiveServerUrl()): ServerSettings {
@@ -109,24 +83,25 @@ export function getServerSettings(serverUrl: string = getActiveServerUrl()): Ser
 	return { ...DEFAULT_SERVER_SETTINGS, ...get(serverSettings)[normalized] };
 }
 
-/**
- * Update a single key on a server's settings. Empty (all-default) entries are
- * dropped so we don't leave dead keys around.
- */
+/** Changes a server's settings, going by what is stored now: another window may have changed them. All of them back to default: nothing is kept. */
+function changeServerSettings(serverUrl: string, change: (now: ServerSettings) => Partial<ServerSettings>): void {
+	const url = normalizeServerUrl(serverUrl);
+	if (!url) return;
+	serverSettings.update((state) => {
+		const now: ServerSettings = { ...DEFAULT_SERVER_SETTINGS, ...state[url] };
+		const next: ServerSettings = { ...now, ...change(now) };
+		const { [url]: _before, ...others } = state;
+		const empty = !next.spoilAll && !next.unspoilAll && !next.mutedChannelIds.length && !next.bookmarkedChannelIds.length;
+		return empty ? others : { ...others, [url]: next };
+	});
+}
+
 export function updateServerSetting<K extends keyof ServerSettings>(
 	key: K,
 	value: ServerSettings[K],
 	serverUrl: string = getActiveServerUrl()
 ): void {
-	const normalizedServerUrl = normalizeServerUrl(serverUrl);
-	if (!normalizedServerUrl) return;
-
-	serverSettings.update((state) => {
-		const next: ServerSettings = { ...DEFAULT_SERVER_SETTINGS, ...state[normalizedServerUrl], [key]: value };
-		const { [normalizedServerUrl]: _before, ...others } = state;
-		const empty = !next.spoilAll && !next.unspoilAll && next.mutedChannelIds.length === 0 && next.bookmarkedChannelIds.length === 0;
-		return empty ? others : { ...others, [normalizedServerUrl]: next };
-	});
+	changeServerSettings(serverUrl, () => ({ [key]: value }));
 }
 
 // --- Spoiler convenience helpers (backwards-compatible surface) ---
@@ -171,21 +146,23 @@ export function isServerChannelMuted(channelId: string, serverUrl: string = getA
 	return getServerSettings(serverUrl).mutedChannelIds.includes(channelId);
 }
 
-/** Puts a channel on one of the lists, or takes it off. */
-function keepOnList(list: 'mutedChannelIds' | 'bookmarkedChannelIds', channelId: string, on: boolean, serverUrl: string): void {
+/** Puts a channel on one of the lists, or takes it off. `on` is told whether it is there now. */
+function keepOnList(list: 'mutedChannelIds' | 'bookmarkedChannelIds', channelId: string, on: (there: boolean) => boolean, serverUrl: string): void {
 	const id = channelId.trim();
 	if (!id) return;
-	const others = getServerSettings(serverUrl)[list].filter((known) => known !== id);
-	updateServerSetting(list, on ? [...others, id] : others, serverUrl);
+	changeServerSettings(serverUrl, (now) => {
+		const others = now[list].filter((known) => known !== id);
+		return { [list]: on(now[list].includes(id)) ? [...others, id] : others };
+	});
 }
 
 export function toggleServerMutedChannelId(channelId: string, serverUrl: string = getActiveServerUrl()): void {
-	keepOnList('mutedChannelIds', channelId, !isServerChannelMuted(channelId.trim(), serverUrl), serverUrl);
+	keepOnList('mutedChannelIds', channelId, (muted) => !muted, serverUrl);
 }
 
 /** A star for a channel in the list. It stays on this device like a mute: nobody elsewhere sees it. */
 export function bookmarkChannel(channelId: string, on: boolean, serverUrl: string = getActiveServerUrl()): void {
-	keepOnList('bookmarkedChannelIds', channelId, on, serverUrl);
+	keepOnList('bookmarkedChannelIds', channelId, () => on, serverUrl);
 }
 
 export function clearServerMutedChannelIds(serverUrl: string = getActiveServerUrl()): void {

@@ -363,10 +363,10 @@ async fn configured_administrator_cannot_be_reported_demoted_while_retaining_acc
         assert_eq!(stats["roleDistribution"].as_array().unwrap().iter().find(|entry| entry["role"] == role).unwrap()["count"], 1);
     }
     let unavailable = stats["extra"]["unavailableMetrics"].as_array().unwrap();
-    for metric in ["totalMessages", "totalEmojis", "mutedUsers", "openReports", "topUsers"] {
+    for metric in ["totalMessages", "totalEmojis", "mutedUsers", "topUsers"] {
         assert!(unavailable.iter().any(|value| value == metric), "missing {metric} availability");
     }
-    for available in ["totalAuditEntries", "recentAudit"] {
+    for available in ["totalAuditEntries", "recentAudit", "openReports"] {
         assert!(!unavailable.iter().any(|value| value == available));
     }
     assert_eq!(stats["overview"]["totalAuditEntries"], 0);

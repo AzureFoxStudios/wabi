@@ -37,6 +37,12 @@
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing } from '$lib/context-menu/thing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { cardLink, ownTab } from '$lib/context-menu/thingLinks';
+	import type { Thing } from '$lib/context-menu/openThing';
+	import type { Remove } from '$lib/context-menu/thingItems';
+	import { moveTo } from '$lib/business/plannerThings';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import { parseAssigneeId } from '$lib/business/plannerUsers';
 	import LoreRefChips from './LoreRefChips.svelte';
@@ -95,6 +101,12 @@
 	 * dialog closes, so focus goes back to the card instead.
 	 */
 	export let openTaskField: ((todo: Todo, field: TaskField, opener?: HTMLElement | null) => void) | null = null;
+	/** A task of one's own Planner, or a card everybody in the project sees. */
+	export let cardKind: 'task' | 'card' = 'task';
+	/** The room of the project, for the address of its cards. */
+	export let channelId = '';
+	/** What takes a card away here; without it the menu has no such entry. */
+	export let removeCard: ((todo: Todo) => Remove) | null = null;
 	export let onHideColumn: ((status: TodoStatus) => void) | null = null;
 	export let onEditColumns: (() => void) | null = null;
 
@@ -104,7 +116,7 @@
 	$: laneIds = lanes.map((lane) => lane.id);
 	$: laneModel = lanes.map((lane) => ({ id: lane.id, cards: (sortedTodosByColumn[lane.id] || []).map((todo) => todo.id) }));
 	$: allIds = laneModel.flatMap((lane) => lane.cards);
-	$: draggingStatus = draggingId ? findTodo(draggingId)?.status ?? null : null;
+	$: draggingStatus = draggingId ? findTodo(draggingId, lanes, sortedTodosByColumn)?.status ?? null : null;
 
 	// One tab stop for all the cards (roving tabindex): the last focused card, else the first.
 	let currentId: string | null = null;
@@ -115,9 +127,9 @@
 	let moveAnchor: HTMLElement | null = null;
 	let moveTarget: Todo | null = null;
 
-	function findTodo(id: string): Todo | undefined {
-		for (const lane of lanes) {
-			const found = (sortedTodosByColumn[lane.id] || []).find((todo) => todo.id === id);
+	function findTodo(id: string, laneList = lanes, byLane = sortedTodosByColumn): Todo | undefined {
+		for (const lane of laneList) {
+			const found = (byLane[lane.id] || []).find((todo) => todo.id === id);
 			if (found) return found;
 		}
 		return undefined;
@@ -142,11 +154,11 @@
 		button?.closest('.kanban-card')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}
 
-	function due(todo: Todo): DueLabel | null {
-		if (formatDueDate) {
+	function due(todo: Todo, formatDue = formatDueDate, overdue = isOverdue): DueLabel | null {
+		if (formatDue) {
 			if (!todo.dueDate) return null;
-			const late = Boolean(isOverdue?.(todo.dueDate)) && !isClosedStatus(todo.status);
-			const text = formatDueDate(todo.dueDate);
+			const late = Boolean(overdue?.(todo.dueDate)) && !isClosedStatus(todo.status);
+			const text = formatDue(todo.dueDate);
 			return { text, tone: late ? 'overdue' : 'due', title: late ? `Overdue, was due ${text}` : `Due ${text}` };
 		}
 		return dueLabel(todo, Date.now(), typeof document === 'undefined' ? undefined : document.documentElement.lang || undefined);
@@ -166,19 +178,41 @@
 		await focusCard(todo.id);
 	}
 
+	const cardThing = (todo: Todo, kind = cardKind, click = handleCardClick, room = channelId, claimable = canClaim, readOnly = isReadOnly, claimLabel = getClaimLabel, claim = claimTask, openField = openTaskField, mover = moveTodo, laneList = lanes, remove = removeCard): Thing => ({
+		kind,
+		title: todo.title,
+		actions: () => ({
+			open: () => click(todo),
+			...(kind === 'card' ? { href: cardLink(room, todo.id) } : { newTab: ownTab('task', todo.id) }),
+			copyText: [todo.title, todo.description?.trim()].filter(Boolean).join('\n\n'),
+			own: [
+				...(claimable(todo) && !readOnly ? [{ id: 'claim', label: claimLabel(todo), icon: 'check', onSelect: () => claim(todo) } satisfies MenuEntry] : []),
+				...(openField && !readOnly ? fieldItems(todo) : [])
+			],
+			choices: mover && !readOnly ? [moveTo(laneList, todo.status, (status) => move(todo, status))] : [],
+			remove: readOnly ? undefined : remove?.(todo)
+		})
+	});
+
+	const fieldItems = (todo: Todo): MenuEntry[] => [
+		{ id: 'field-due', label: 'Due date…', icon: 'calendar', onSelect: () => openField(todo, 'due') },
+		{ id: 'field-assignee', label: 'Assignee…', icon: 'user', onSelect: () => openField(todo, 'assignee') },
+		{ id: 'field-priority', label: 'Priority…', icon: 'flag', onSelect: () => openField(todo, 'priority') }
+	];
+
 	function openMoveMenu(todo: Todo, anchor: HTMLElement): void {
 		moveTarget = todo;
 		moveAnchor = (anchor.closest('.kanban-card') as HTMLElement | null) ?? anchor;
 		moveOpen = true;
 	}
 
-	$: moveItems = moveTarget ? buildMoveItems(moveTarget, laneIds, isReadOnly) : [];
-	function buildMoveItems(todo: Todo, laneIds: string[], isReadOnly: boolean): MenuEntry[] {
+	$: moveItems = moveTarget ? buildMoveItems(moveTarget, laneIds, isReadOnly, lanes, openTaskField) : [];
+	function buildMoveItems(todo: Todo, laneIds: string[], isReadOnly: boolean, laneList = lanes, openFieldFn = openTaskField): MenuEntry[] {
 		const back = neighbourLane(laneIds, todo.status, -1);
 		const forward = neighbourLane(laneIds, todo.status, 1);
 		const items: MenuEntry[] = [
 			{ id: 'move-kicker', type: 'kicker', label: 'Move to' },
-			...lanes.map((lane) => ({
+			...laneList.map((lane) => ({
 				id: `move-${lane.id}`,
 				label: laneLabel(lane),
 				role: 'menuitemradio' as const,
@@ -189,13 +223,8 @@
 				onSelect: () => void move(todo, lane.id)
 			}))
 		];
-		if (openTaskField) {
-			items.push(
-				{ id: 'move-sep', type: 'separator', label: '' },
-				{ id: 'field-due', label: 'Due date…', icon: 'calendar', onSelect: () => openField(todo, 'due') },
-				{ id: 'field-assignee', label: 'Assignee…', icon: 'user', onSelect: () => openField(todo, 'assignee') },
-				{ id: 'field-priority', label: 'Priority…', icon: 'flag', onSelect: () => openField(todo, 'priority') }
-			);
+		if (openFieldFn) {
+			items.push({ id: 'move-sep', type: 'separator', label: '' }, ...fieldItems(todo));
 		}
 		return items;
 	}
@@ -205,12 +234,12 @@
 		openTaskField?.(todo, field, document.getElementById(cardId(todo.id)));
 	}
 
-	function laneItems(column: KanbanColumn): MenuEntry[] {
+	function laneItems(column: KanbanColumn, readOnly = isReadOnly, add = openAddModal, hide = onHideColumn, laneList = lanes, edit = onEditColumns): MenuEntry[] {
 		const items: MenuEntry[] = [
-			{ id: 'lane-add', label: $_('planner.add_task'), icon: 'plus', disabled: isReadOnly, onSelect: () => openAddModal(column.id) }
+			{ id: 'lane-add', label: $_('planner.add_task'), icon: 'plus', disabled: readOnly, onSelect: () => add(column.id) }
 		];
-		if (onHideColumn) items.push({ id: 'lane-hide', label: 'Hide this lane', icon: 'eyeOff', disabled: lanes.length <= 1, onSelect: () => onHideColumn?.(column.id) });
-		if (onEditColumns) items.push({ id: 'lane-sep', type: 'separator', label: '' }, { id: 'lane-edit', label: $_('planner.edit_columns'), icon: 'sliders', disabled: isReadOnly, onSelect: () => onEditColumns?.() });
+		if (hide) items.push({ id: 'lane-hide', label: 'Hide this lane', icon: 'eyeOff', disabled: laneList.length <= 1, onSelect: () => hide(column.id) });
+		if (edit) items.push({ id: 'lane-sep', type: 'separator', label: '' }, { id: 'lane-edit', label: $_('planner.edit_columns'), icon: 'sliders', disabled: readOnly, onSelect: () => edit() });
 		return items;
 	}
 
@@ -293,7 +322,7 @@
 						<Icon name="plus" size={16} />
 					</button>
 					{#if onHideColumn || onEditColumns}
-						<Menu items={laneItems(column)} label="{name} options" triggerLabel="{name} options" class="w-ibtn w-ibtn--sm column-menu-btn" align="end" heading={name}>
+						<Menu items={laneItems(column, isReadOnly, openAddModal, onHideColumn, lanes, onEditColumns)} label="{name} options" triggerLabel="{name} options" class="w-ibtn w-ibtn--sm column-menu-btn" align="end" heading={name}>
 							<Icon name="more" size={16} />
 						</Menu>
 					{/if}
@@ -302,7 +331,7 @@
 			<ul class="column-cards" aria-labelledby="{uid}-lane-{column.id}">
 				{#each cards as todo (todo.id)}
 					{@const closed = isClosedStatus(todo.status)}
-					{@const dueText = due(todo)}
+					{@const dueText = due(todo, formatDueDate, isOverdue)}
 					{@const mark = priorityMark(todo.priority)}
 					{@const aid = todo.assignedTo ? parseAssigneeId(todo.assignedTo) : null}
 					{@const working = getWorkingLabel(todo)}
@@ -317,6 +346,7 @@
 					{@const hasFoot = peopleFoot && (Boolean(aid) || !closed)}
 					{@const hasMeta = Boolean(dueText || showMark || projectName || steps || todo.estimatedMinutes || signed || (!peopleFoot && (working || aid)))}
 					{@const describedBy = [signals.length && 'signals', hasMeta && 'meta', hasFoot && 'foot'].filter(Boolean).map((part) => `${uid}-${part}-${todo.id}`).join(' ')}
+					{@const itself = cardThing(todo, cardKind, handleCardClick, channelId, canClaim, isReadOnly, getClaimLabel, claimTask, openTaskField, moveTodo, lanes, removeCard)}
 					<li class="kanban-card-item">
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions: the whole card is a pointer convenience; its title button is the keyboard path -->
 						<div
@@ -324,10 +354,12 @@
 							class:is-done={closed}
 							class:dragging={draggingId === todo.id}
 							draggable={!isReadOnly}
+							use:thing={itself}
 							on:dragstart={(e) => startDrag(e, todo)}
 							on:dragend={handleDragEnd}
 							on:click={(e) => handleCardSurfaceClick(e, todo)}
 						>
+							<ThingDots thing={itself} over />
 							<h4 class="card-title">
 								<button
 									type="button"

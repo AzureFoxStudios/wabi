@@ -1,0 +1,101 @@
+// Formulas (`$x^2$`) in messages, the wiki, the forum and the journal. What draws them, KaTeX, is a tenth of the app
+// and comes with the first formula somebody sees. Until then the formula stands there as it was written.
+//
+// A formula is an element of its own, because the text around it reaches the page as a string, in seven places: it
+// draws itself wherever it turns up, and no place has to ask whether KaTeX has arrived meanwhile.
+import { askUntilThere, once, scriptLater } from './loadLater';
+import { escapeHtml as escape, putIntoHtml } from './putIntoHtml';
+import formulaStyles from 'katex/dist/katex.min.css?url';
+import './formulas.css';
+
+type Katex = Pick<typeof import('katex').default, 'renderToString'>;
+
+const DRAWN_LIMIT = 500;
+
+/** What stands in the text. It goes in after the sanitizer, which takes this element out of anything a person wrote. */
+export const formulaHtml = (tex: string, displayMode: boolean): string =>
+	`<wabi-math class="is-coming"${displayMode ? ' data-display' : ''}>${escape(tex)}</wabi-math>`;
+
+/** `token` holds its place while the text is worked on, `source` is how it was written, with its signs. */
+export type Formula = { token: string; tex: string; displayMode: boolean; source: string };
+
+/** Puts the formulas where their tokens stand, which `tokens` finds. In the address or the title of a link one goes back to what was written. */
+export function placeFormulas(html: string, formulas: Formula[], tokens: RegExp): string {
+	if (!formulas.length) return html;
+	const known = new Map(formulas.map((formula) => [formula.token, formula]));
+	const put = (as: (formula: Formula) => string) => (token: string) => { const formula = known.get(token); return formula ? as(formula) : token; };
+	return putIntoHtml(html, tokens, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
+}
+
+export function drawFormula(katex: Katex, tex: string, displayMode: boolean): string {
+	try {
+		return katex.renderToString(tex, { throwOnError: false, displayMode, output: 'html', strict: 'ignore' });
+	} catch {
+		return `<code class="katex-error">${escape(tex)}</code>`;
+	}
+}
+
+/** In a file of the build the exports have other names. */
+export const katexIn = (file: Record<string, unknown>): Katex | undefined =>
+	[file, ...Object.values(file)].find((one): one is Katex => typeof (one as Katex | null)?.renderToString === 'function');
+
+const getScript = scriptLater(() => import('katex'), import.meta.url, (file) => {
+	const katex = katexIn(file);
+	if (!katex) throw new Error('The script of the formulas holds no KaTeX');
+	return katex;
+});
+
+/** Not as an import of the script: a stylesheet that got lost is not asked for a second time that way. */
+const getStyles = once(() => new Promise<void>((done, failed) => {
+	const link = document.createElement('link');
+	link.rel = 'stylesheet';
+	link.href = formulaStyles;
+	link.onload = () => done();
+	link.onerror = () => { link.remove(); failed(new Error('The styles of the formulas did not arrive')); };
+	document.head.append(link);
+}));
+
+let katex: Katex | null = null;
+let asking = false;
+const waiting = new Set<{ draw(): void }>();
+const drawn = new Map<string, string>();
+
+async function getKatex(): Promise<void> {
+	if (asking) return;
+	asking = true;
+	const arrived = await askUntilThere(async () => (await Promise.all([getScript(), getStyles()]))[0], () => waiting.size > 0);
+	asking = false;
+	if (!arrived) return waiting.size ? getKatex() : undefined;
+	katex = arrived;
+	for (const formula of [...waiting]) formula.draw();
+	waiting.clear();
+}
+
+if (typeof customElements !== 'undefined' && !customElements.get('wabi-math')) {
+	customElements.define('wabi-math', class extends HTMLElement {
+		tex: string | null = null;
+		connectedCallback() {
+			if (!this.classList.contains('is-coming')) return; // only moved
+			this.tex ??= this.textContent ?? '';
+			if (katex) return this.draw();
+			waiting.add(this);
+			void getKatex();
+		}
+		disconnectedCallback() { waiting.delete(this); }
+		draw() {
+			const display = this.hasAttribute('data-display'), tex = this.tex ?? '', key = `${display}:${tex}`;
+			let html = drawn.get(key);
+			if (html === undefined) {
+				html = drawFormula(katex!, tex, display);
+				if (drawn.size >= DRAWN_LIMIT) drawn.clear();
+				drawn.set(key, html);
+			}
+			// Through a template: the desktop's content policy drops style attributes parsed straight into the page,
+			// and KaTeX places every part of a formula with them.
+			const parsed = document.createElement('template');
+			parsed.innerHTML = html;
+			this.replaceChildren(parsed.content.cloneNode(true));
+			this.classList.remove('is-coming');
+		}
+	});
+}

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { markOwnDrag } from '$lib/fileLinks/takeFile';
 	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
 	import { getCreatorInitial, formatGalleryTime } from '$lib/galleryStore';
 	import { currentUser, serverMembers, users } from '$lib/socket';
@@ -13,9 +15,10 @@
 	import Notice from './ui/Notice.svelte';
 	import PhotoInSteps from './ui/PhotoInSteps.svelte';
 	import PhotoProgress from './ui/PhotoProgress.svelte';
-	import Menu from './ui/Menu.svelte';
 	import SpoilerCover from './ui/SpoilerCover.svelte';
-	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { closeThingMenu, openedThing } from '$lib/context-menu/openThing';
 	import ZoomButtons from './ui/ZoomButtons.svelte';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { openShareModal } from '$lib/shareStore';
@@ -24,6 +27,7 @@
 	import { listedPicture } from '$lib/listedPicture';
 	import { guessGalleryMediaKind } from '$lib/galleryFilter';
 	import { uncover } from '$lib/spoilers';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { createPictureZoom } from '$lib/zoom/pictureZoom';
 	import {
 		createGalleryFeedbackSession,
@@ -51,21 +55,12 @@
 	export let covered: (item: GalleryItem) => boolean = () => false;
 	/** Whether it has to stay covered where it is shared to. */
 	export let coveredOutside: (item: GalleryItem) => boolean = () => false;
-	/** What can be done with a work: the same list as on its tile, without Open. */
-	export let workActions: (item: GalleryItem) => MenuEntry[] = () => [];
+	/** The work with the menu of its tile. */
+	export let workThing: (item: GalleryItem) => Thing;
 	/** Works that are being taken out of the gallery right now. */
 	export let leaving: ReadonlySet<string> = new Set();
-
-	/** A right-click on the open work: the menu of the three dots, where the pointer is. */
-	let menu: { id: string; x: number; y: number; under: MenuAnchor | null } | null = null;
-	$: if (menu && (!visible || menu.id !== currentItem?.id)) menu = null;
-	function openMenu(event: MouseEvent) {
-		if (!currentItem) return;
-		const { left, top, right, bottom } = (event.target as HTMLElement).getBoundingClientRect();
-		// The keyboard's menu key can come without a place of its own.
-		const atPointer = event.clientX > 0 || event.clientY > 0;
-		menu = { id: currentItem.id, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
-	}
+	/** The work that was pressed to get here. */
+	export let pressed: string | null = null;
 
 	// One session per mounted lightbox: its own items/loading/error stores,
 	// request lifetime, and disposal. Nothing is shared across servers,
@@ -79,6 +74,9 @@
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
+	$: shownId = visible ? currentItem?.id : undefined;
+	// Another one stands here now, such as when somebody removed this one: its menu goes with it.
+	$: if (shownId) closeThingMenu();
 	$: isHidden = currentItem !== null && covered(currentItem);
 	$: shareRecord = currentItem ? sharedGalleryRef(currentItem, channelId || '', coveredOutside(currentItem)) : null;
 	$: currentCreator = currentItem?.creator
@@ -90,7 +88,9 @@
 	// A clip plays on its own controls, so there is no spot to press: what people say is about the
 	// whole of it. The server keeps a spot with every comment, so a clip's is always its middle.
 	const isVideo = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video';
-	$: isClip = currentItem !== null && isVideo(currentItem);
+	const isShader = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'shader';
+	$: shaderHere = currentItem !== null && isShader(currentItem);
+	$: isClip = currentItem !== null && (isVideo(currentItem) || isShader(currentItem));
 
 	/** Looking closely at the picture on screen. The next one is whole again. */
 	const zoom = createPictureZoom();
@@ -125,6 +125,21 @@
 	$: if (visible && channelId && activeWorkId) {
 		void feedbackSession.load(channelId, activeWorkId);
 	}
+
+	// What others say meanwhile appears by itself; the words in the field and the open comment stay.
+	let live: RoomWatch | undefined;
+	function follow(on: boolean) {
+		if (on === !!live) return;
+		live?.stop();
+		live = on ? watchRoom({
+			kind: 'gallery',
+			channelId: () => channelId,
+			busy: () => get(feedbackLoadingStore),
+			look: async () => !channelId || !activeWorkId || feedbackSession.look(channelId, activeWorkId)
+		}) : undefined;
+	}
+	$: follow(visible && feedbackMode);
+	$: if (!feedbackLoading) live?.settled();
 
 	// Independent drafts per work: navigating, closing, or reopening saves
 	// the current marker/text under its own key and restores the next work's
@@ -189,7 +204,7 @@
 		// The arrows move the caret while someone is writing feedback, not the picture. Whatever lies on
 		// top of the viewer (a menu, a question, the share window) has the keys to itself.
 		const at = e.target instanceof HTMLElement && e.target !== document.body ? e.target : null;
-		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video')))) return;
+		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video, [data-own-arrows]')))) return;
 		if (canZoom && zoom.key(e)) { e.preventDefault(); return; }
 		if (e.key === 'ArrowLeft') navigate(-1);
 		if (e.key === 'ArrowRight') navigate(1);
@@ -202,6 +217,7 @@
 	onDestroy(() => {
 		window.removeEventListener('keydown', handleKeydown);
 		stopRetirement();
+		follow(false);
 		feedbackSession.dispose();
 	});
 
@@ -310,29 +326,19 @@
 	}
 
 	function handleComposerKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+		if (e.isComposing || e.keyCode === 229) return;
+		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			void handleSend();
 		}
 	}
 </script>
 
-{#if visible && currentItem}
-	<ContextMenu
-		open={!!menu}
-		x={menu?.x ?? 0}
-		y={menu?.y ?? 0}
-		anchor={menu?.under ?? null}
-		items={workActions(currentItem)}
-		ariaLabel={$_('messages.viewer.more_actions')}
-		headerLabel={isHidden ? $_('gallery.spoiler') : currentItem.attachmentName}
-		onClose={() => (menu = null)}
-	/>
-{/if}
-
 {#snippet media(item: GalleryItem)}
 	{#if isVideo(item)}
 		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
+	{:else if isShader(item)}
+		{#await import('./shaders/ShaderView.svelte') then view}{#key item.id}<svelte:component this={view.default} src={plainUploadUrl(mediaUrl(item.attachmentUrl))} name={item.attachmentName} big now={pressed === item.id} />{/key}{/await}
 	{:else}
 		{#key item.id}<PhotoInSteps small={shownUrl(listedPicture(item.attachmentUrl, item))} full={shownUrl(item.attachmentUrl)} alt={item.attachmentName} bind:stage />{/key}
 	{/if}
@@ -340,27 +346,20 @@
 
 {#if visible && currentItem}
 	{@const item = currentItem}
-	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close}>
+	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close} tall={shaderHere && !isHidden}>
 		{#snippet actions()}
 			{#if canZoom}<ZoomButtons {zoom} />{/if}
 			{#if shareRecord}
 				{@const record = shareRecord}
 				<button type="button" class="w-ibtn" aria-label={$_('gallery.share')} title={$_('gallery.share')} on:click={() => openShareModal(record)}><Icon name="share" /></button>
-				<Menu
-					label={$_('messages.viewer.more_actions')}
-					triggerLabel={$_('messages.viewer.more_actions')}
-					align="end"
-					items={workActions(item)}
-				><Icon name="more" /></Menu>
+				<ThingDots thing={openedThing(workThing(item))} class="w-ibtn" label={$_('messages.viewer.more_actions')} />
 			{/if}
 		{/snippet}
 
-		<div class="stand" bind:this={standEl} use:zoom.frame={{ onpress: handleMediaPress }} class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" on:contextmenu|preventDefault={openMenu} on:dragstart={markOwnDrag}>
+		<div class="stand" bind:this={standEl} use:zoom.frame={{ onpress: handleMediaPress }} class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" use:thing={openedThing(workThing(item))} on:dragstart={markOwnDrag}>
 			{#if isHidden}
 				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
-					<SpoilerCover on hug>
-						{#if isClip}<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline><track kind="captions" /></video>{:else}<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt="" />{/if}
-					</SpoilerCover>
+					<SpoilerCover on own />
 				</button>
 			{:else if feedbackMode && !isClip}
 				<div class="picture" use:zoom.picture={item.id}>
@@ -390,15 +389,15 @@
 					{/if}
 				</div>
 			{:else if isClip}
-				<div class="picture">{@render media(item)}</div>
+				<div class="picture" class:picture--shader={shaderHere} class:picture--steps={items.length > 1}>{@render media(item)}</div>
 			{:else}
 				<div class="picture" use:zoom.picture={item.id}>{@render media(item)}</div>
 			{/if}
 		</div>
 		{#if canZoom}<PhotoProgress bind:stage />{/if}
 		{#if items.length > 1}
-			<button type="button" class="w-ibtn step step--back" on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
-			<button type="button" class="w-ibtn step step--on" on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
+			<button type="button" class="w-ibtn step step--back" class:step--low={shaderHere && !isHidden} on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
+			<button type="button" class="w-ibtn step step--on" class:step--low={shaderHere && !isHidden} on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
 		{/if}
 
 		{#snippet aside()}
@@ -424,7 +423,7 @@
 						{:else if !countKnown}
 							<!-- Said above. Nobody knows yet whether there are any. -->
 						{:else if feedbackList.length === 0}
-							<p class="quiet">{$_(isClip ? 'gallery.empty_clip' : 'gallery.no_feedback')}</p>
+							<p class="quiet">{$_(shaderHere ? 'shader.say' : isClip ? 'gallery.empty_clip' : 'gallery.no_feedback')}</p>
 						{:else}
 							{#each feedbackList as fb, idx (fb.feedbackId)}
 								{@const author = feedbackAuthors.get(fb.authorUserId) || creators.find((c) => c.dbUserId === fb.authorUserId)}
@@ -476,6 +475,9 @@
 	.stand--leaving { opacity: 0.45; }
 	.picture { position: relative; max-width: 100%; max-height: 100%; }
 	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
+	.picture--shader { width: 100%; height: 100%; user-select: auto; -webkit-user-select: auto; }
+	/* Its sliders reach to the side, so the arrows stand under it. */
+	.picture--shader.picture--steps { box-sizing: border-box; padding-bottom: 52px; }
 	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 	.picture--hidden:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.picture__press { cursor: crosshair; }
@@ -495,6 +497,7 @@
 	.step { position: absolute; top: 50%; width: 44px; height: 44px; border: var(--w-bw) solid var(--w-line-strong); background: var(--w-bg); translate: 0 -50%; }
 	.step--back { left: 16px; }
 	.step--on { right: 16px; }
+	.step--low { top: auto; bottom: 12px; translate: none; }
 
 	.maker { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.maker > div { flex: 1; min-width: 0; }

@@ -1,4 +1,5 @@
-import Prism, { ensurePrismGrammars } from '$lib/prism';
+import { colorCode, colorsHere, hasColors, whenNotSelected } from '$lib/codeColors';
+import { whenGrammarsHere } from '$lib/prism';
 import {
 	countReaderCodeLines,
 	normalizeReaderCodeLanguage,
@@ -6,6 +7,7 @@ import {
 	readerCodePreview
 } from '$lib/readerCode';
 import type { ReaderDocumentFormat } from '$lib/readerWorkspace';
+import { CLOSED, readableText } from './message/spoilerClick';
 
 export interface ReaderAnchor {
 	block: number;
@@ -58,17 +60,29 @@ export function findReaderMatches(text: string, query: string, limit = 1000): Re
 	return matches;
 }
 
+/** A flow map has its own buttons, headings and tables, and the lines it was written in are not shown. */
+const FLOW_MAP = '.flow-place,pre[data-reader-language="flow"]';
+const outsideMaps = (element: Element): boolean => !element.closest(FLOW_MAP);
+
+/** The words somebody reads, so without what stands in a flow map. */
+export function readerText(root: HTMLElement): string {
+	if (!root.querySelector(FLOW_MAP)) return root.textContent || '';
+	const copy = root.cloneNode(true) as HTMLElement;
+	copy.querySelectorAll(FLOW_MAP).forEach((map) => map.remove());
+	return copy.textContent || '';
+}
+
 /** Only genuine document headings enter the outline; never invent chapter names. */
 export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 	const used = new Set(Array.from(root.querySelectorAll<HTMLElement>('[id]'), (el) => el.id));
-	const outline = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).map((el, index) => {
+	const outline = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).filter(outsideMaps).map((el, index) => {
 		if (!el.id) {
 			let id = `reader-section-${index + 1}`;
 			while (used.has(id)) id += '-';
 			el.id = id;
 			used.add(id);
 		}
-		return { id: el.id, label: el.textContent?.trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
+		return { id: el.id, label: readableText(el).trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
 	});
 	root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((link) => {
 		if (!link.getAttribute('href')?.startsWith('#')) {
@@ -81,7 +95,7 @@ export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 		image.referrerPolicy = 'no-referrer';
 	});
 	root.querySelectorAll<HTMLElement>('pre').forEach((pre) => {
-		if (pre.querySelector('.reader-code-copy')) return;
+		if (!outsideMaps(pre) || pre.querySelector('.reader-code-copy')) return;
 		const button = document.createElement('button');
 		button.type = 'button';
 		button.className = 'reader-code-copy';
@@ -98,6 +112,12 @@ function removeLanguageClasses(element: Element): void {
 	}
 }
 
+/** What a block of code says to whoever looks at it now: ••• for what nobody opened there. */
+export function readableCode(pre: Element): string {
+	const code = pre.querySelector('code');
+	return code ? readableText(code) : '';
+}
+
 /**
  * Turns sanitized <pre><code> nodes into navigable Reader code blocks.
  * Markdown's renderer emits only a normalized data-reader-language attribute;
@@ -111,7 +131,7 @@ export function prepareReaderCodeBlocks(
 ): ReaderCodeBlock[] {
 	const codeBlocks: ReaderCodeBlock[] = [];
 
-	root.querySelectorAll<HTMLPreElement>('pre').forEach((pre, index) => {
+	Array.from(root.querySelectorAll<HTMLPreElement>('pre')).filter(outsideMaps).forEach((pre, index) => {
 		const code = pre.querySelector<HTMLElement>('code');
 		if (!code) return;
 
@@ -167,32 +187,32 @@ export function prepareReaderCodeBlocks(
 		header.append(meta, actions);
 		pre.prepend(header);
 
-		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(text) });
+		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(readableCode(pre)) });
 	});
 
 	return codeBlocks;
 }
 
-/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. */
-export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void> {
-	await ensurePrismGrammars();
-	root.querySelectorAll<HTMLPreElement>('pre.reader-code-block').forEach((pre) => {
-		const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
-		if (language === 'plain') return;
-		const grammar = Prism.languages[language];
-		const code = pre.querySelector<HTMLElement>('code');
-		if (!grammar || !code) return;
-		const text = code.textContent || '';
-		try {
-			code.innerHTML = Prism.highlight(text, grammar, language);
-		} catch (error) {
-			console.warn('[Reader] Prism highlighting failed:', language, error);
-		}
-	});
+/** False while the colors for it are still to come. Code that holds hidden words keeps its covers and goes without. */
+function tryHighlight(pre: HTMLPreElement): boolean {
+	const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
+	const code = pre.querySelector<HTMLElement>('code');
+	if (language === 'plain' || !hasColors(language) || !code || code.querySelector('.spoiler')) return true;
+	if (!colorsHere(language)) return false;
+	code.innerHTML = colorCode(code.textContent || '', language);
+	return true;
+}
+
+/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. What it gives back ends the waiting for what is still to come. */
+export function highlightReaderCodeBlocks(root: HTMLElement): () => void {
+	const waiting = Array.from(root.querySelectorAll<HTMLPreElement>('pre.reader-code-block')).filter((pre) => !tryHighlight(pre));
+	if (!waiting.length) return () => {};
+	return whenGrammarsHere(() => { for (const pre of waiting) whenNotSelected(pre, () => tryHighlight(pre)); });
 }
 
 export function readerBlocks(root: HTMLElement): HTMLElement[] {
-	return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p,pre,li,figure,table'));
+	return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p,pre,li,figure,table,.flow-place'))
+		.filter((block) => block.classList.contains('flow-place') || outsideMaps(block));
 }
 
 export function captureReaderAnchor(viewport: HTMLElement, blocks: HTMLElement[], paged: boolean): ReaderAnchor {
@@ -260,17 +280,30 @@ export function scrollReaderToElement(viewport: HTMLElement, target: HTMLElement
 }
 
 export function clearReaderSearch(root: HTMLElement): void {
-	root.querySelectorAll<HTMLElement>('mark[data-reader-search]').forEach((mark) => mark.replaceWith(...mark.childNodes));
-	root.normalize();
+	const marked = new Set<Node>();
+	root.querySelectorAll<HTMLElement>('mark[data-reader-search]').forEach((mark) => {
+		if (mark.parentNode) marked.add(mark.parentNode);
+		mark.replaceWith(...mark.childNodes);
+	});
+	// Only the pieces of a split text go together again. root.normalize() would also take the empty
+	// text nodes that a flow map in the page is held together by.
+	for (const parent of marked) {
+		for (const node of Array.from(parent.childNodes)) {
+			const next = node.nextSibling;
+			if (node.nodeType !== Node.TEXT_NODE || next?.nodeType !== Node.TEXT_NODE) continue;
+			(next as Text).data = (node as Text).data + (next as Text).data;
+			node.remove();
+		}
+	}
 }
 
-/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact. */
+/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact, and hidden words are not found. */
 export function highlightReaderSearch(root: HTMLElement, query: string): HTMLElement[][] {
 	clearReaderSearch(root);
 	if (!query.trim()) return [];
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
 		acceptNode(node) {
-			return node.parentElement?.closest('button,script,style,.reader-code-header') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+			return node.parentElement?.closest(`button,script,style,.reader-code-header,${FLOW_MAP},${CLOSED}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
 		}
 	});
 	const nodes: { node: Text; start: number; end: number }[] = [];

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::auth_extractor::AuthUser;
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
@@ -75,6 +76,8 @@ async fn create_incident(
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let words = Words { names: vec![&payload.title, &payload.severity], body: &payload.description };
+            writing_limits::admit_entry(&state, auth.user_id, words, "", None).await?;
             let incident_id = state
                 .wdb
                 .create_incident(
@@ -163,6 +166,16 @@ async fn update_incident(
                 return Ok(Json(json!(existing)));
             }
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let before = Words { names: vec![&existing.title, &existing.severity, &existing.status], body: &existing.description };
+            let after = Words {
+                names: vec![
+                    change.title.as_deref().unwrap_or(&existing.title),
+                    change.severity.as_deref().unwrap_or(&existing.severity),
+                    change.status.as_deref().unwrap_or(&existing.status),
+                ],
+                body: change.description.as_deref().unwrap_or(&existing.description),
+            };
+            writing_limits::admit_entry(&state, auth.user_id, after, "", Some(before)).await?;
             state.wdb.update_incident(&channel_id, &incident_id, change, auth.user_id as u64).await?;
             let incident = state
                 .wdb

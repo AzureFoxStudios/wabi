@@ -18,14 +18,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 livekit = ["wabi-voice/livekit"]
 
 [build-dependencies]
-tauri-build = { version = "2.5.6", features = [] }
+tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 getrandom = "=0.3.4"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.10.3", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-fs = "2"
@@ -57,6 +57,8 @@ zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["crypto-ru
 # Same crate and version tauri/wry already resolve; needed to answer WebKitGTK's
 # capture-device permission requests (src/linux_media.rs).
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+# Also the one tauri resolves; for the title bar on Wayland (src/linux_window.rs).
+gtk = "0.18"
 # Native voice engine: capture, processing, Opus and playback outside the webview.
 wabi-voice = { path = "../crates/wabi-voice" }
 
@@ -91,4 +93,4 @@ pollster = "0.3"
 bytemuck = { version = "1", features = ["derive"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"

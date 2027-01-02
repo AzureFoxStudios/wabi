@@ -13,7 +13,7 @@ export const hasTabs = (): boolean => !isTauriRuntime();
 export async function openInTab(address: string): Promise<void> {
 	const shown = shownUrl(address);
 	// At once if it can be: a browser lets a page open a tab only right after the press.
-	window.open(isWaiting(shown) ? await signedUploadUrl(address) : shown, '_blank', 'noopener');
+	window.open(isWaiting(shown) ? await signedUploadUrl(shown) : shown, '_blank', 'noopener');
 }
 
 /** Whether a file of a server can be a tab by itself. Only pictures: the server locks its files in, and a film or a PDF stays empty then. */

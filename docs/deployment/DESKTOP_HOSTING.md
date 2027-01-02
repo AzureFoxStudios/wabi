@@ -16,7 +16,7 @@ Windows PE and macOS Mach-O/universal CPU headers; it does not certify signing,
 ABI compatibility or provenance by inspecting a header.
 
 A fresh desktop app asks one question: make a place, or go into somebody else's.
-`frontend/src/routes/host/+page.svelte` shows one screen at a time; the screens are
+`frontend/src/routes/(app)/host/+page.svelte` shows one screen at a time; the screens are
 `HostStep` in `frontend/src/lib/hosting/status.ts`. Making a place takes a community
 name, the owner's name and one password, starts the Authority on loopback, waits for
 real readiness and creates the owner (`frontend/src/lib/desktopHostFlow.ts`). The
@@ -301,8 +301,10 @@ Native smoke uses `WEBKIT_DISABLE_DMABUF_RENDERER=1` and re-shows the hidden
 window through IPC. Default GPU/Wayland behavior and actual tray interaction
 are therefore still unverified. Tauri does not emit Linux tray click events;
 the existing tray menu's Settings item shows the window, and desktops without
-a tray need separate acceptance. Production AppImage media-framework bundling
-also remains a release decision/test, not a passed calling or playback claim.
+a tray need separate acceptance. The AppImage packs the media parts its web
+engine needs, and CI listens to and looks at the finished file (see
+[Build native clients](BUILD-NATIVE.md#media-parts-of-the-appimage)). A call
+between two people on real devices is still to be tried with it.
 See the official [Linux packaging](https://v2.tauri.app/distribute/debian/),
 [AppImage](https://v2.tauri.app/distribute/appimage/) and
 [tray behavior](https://v2.tauri.app/learn/system-tray/) documentation.
@@ -363,8 +365,8 @@ left untouched. This change edits/adds:
 - `frontend/src/lib/desktopHosting.ts`
 - `frontend/src/lib/hostInvites.ts`
 - `frontend/src/lib/serverUrl.ts`
-- `frontend/src/routes/+page.svelte`
-- `frontend/src/routes/host/+page.svelte`
+- `frontend/src/routes/(app)/+page.svelte`
+- `frontend/src/routes/(app)/host/+page.svelte`
 - `frontend/src/routes/join/+page.svelte`
 - `frontend/src/styles/components/desktop-hosting.css`
 - `scripts/build-desktop-host.mjs`

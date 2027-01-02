@@ -5,6 +5,7 @@ import {
 	splitGallerySections,
 	galleryViewState,
 	guessGalleryMediaKind,
+	showsPicture,
 	type GalleryFilterState
 } from './galleryFilter';
 import type { GalleryItem } from './galleryStore';
@@ -50,6 +51,16 @@ describe('gallery filter helper (GF01)', () => {
 		expect(filterGalleryItems(items, { ...blank, query: 'zzz-no-hit' })).toEqual([]);
 	});
 
+	test('a covered work is not found by its name or caption, only by who put it there', () => {
+		const items = [
+			item({ id: '1', attachmentName: 'blue-bowl.png', caption: 'a bowl', creator: { dbUserId: 9, username: 'AtelierRin', profilePicture: '', color: '' } as GalleryItem['creator'] }),
+			item({ id: '2', attachmentName: 'red-bowl.png' })
+		];
+		const found = (query: string) => filterGalleryItems(items, { ...blank, query }, (one) => one.id === '1').map((one) => one.id);
+		expect(found('bowl')).toEqual(['2']);
+		expect(found('rin')).toEqual(['1']);
+	});
+
 	test('media-type filter falls back to file extension when MIME is missing', () => {
 		const items = [
 			item({ id: 'img-mime', attachmentName: 'a.bin', attachmentMime: 'image/png' }),
@@ -75,6 +86,9 @@ describe('gallery filter helper (GF01)', () => {
 		expect(guessGalleryMediaKind(null, 'vase.GLB')).toBe('model');
 		expect(guessGalleryMediaKind('model/gltf-binary', 'x')).toBe('model');
 		expect(guessGalleryMediaKind('image/png', 'weird.bin')).toBe('image');
+		for (const mime of [null, 'text/plain', 'application/octet-stream']) expect(guessGalleryMediaKind(mime, 'water.gdshader')).toBe('shader');
+		// What is no picture is never asked for as one.
+		expect((['image', 'video', 'document', 'model', 'shader', 'unknown'] as const).filter(showsPicture)).toEqual(['image', 'video']);
 	});
 
 	test('uploader filter uses the stable uploadedBy id so offline uploaders stay filterable', () => {

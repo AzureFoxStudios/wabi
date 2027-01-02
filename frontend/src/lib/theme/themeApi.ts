@@ -138,11 +138,7 @@ export async function saveThemePreferences(
 		if (response.status === 401) {
 			if (signInIsOver()) authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			throw new Error('Unauthorized - invalid or expired token');
-		} else if (response.status >= 500) {
-			throw new Error('Server error - theme service unavailable');
 		}
-
-		console.error('[ThemeApi] Save failed with status', response.status, ':', errorText);
 
 		// Try to parse JSON error response
 		let errorData;
@@ -151,6 +147,15 @@ export async function saveThemePreferences(
 		} catch (e) {
 			errorData = { error: errorText };
 		}
+
+		// An invitation needs this file too, and never these words: they come when something was refused.
+		const limit = await import('../limitRefusal').then(({ limitRefusalText }) => limitRefusalText(errorData), () => null);
+		if (limit) throw new Error(limit);
+		if (response.status >= 500) {
+			throw new Error('Server error - theme service unavailable');
+		}
+
+		console.error('[ThemeApi] Save failed with status', response.status, ':', errorText);
 
 		throw new Error(errorData.error || `Failed to save theme preferences (${response.status})`);
 	}

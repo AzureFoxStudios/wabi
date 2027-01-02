@@ -26,7 +26,7 @@ const server = await createServer({
 		resolveId(id, importer) {
 			if (id === '$app/environment') return '\0audio-smoke-environment';
 			const entry = id.replace(root + 'src/lib/', '$lib/').replace(/\.ts$/, '');
-			if (importer?.split('?')[0].endsWith('/AudioSettingsTab.svelte') && ['$lib/calling', '$lib/desktopHelper', '$lib/callRecording'].includes(entry)) {
+			if (importer?.split('?')[0].endsWith('/AudioSettingsTab.svelte') && ['$lib/calling', '$lib/callDevices', '$lib/desktopHelper', '$lib/callRecording'].includes(entry)) {
 				return fileURLToPath(new URL('../test/audio-settings-boundaries.ts', import.meta.url));
 			}
 		},

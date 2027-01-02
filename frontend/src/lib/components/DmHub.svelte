@@ -6,7 +6,7 @@
     no folio here). No "Server home" pseudo-tab: Server home is reached from the community block.
   - Rows are 52px with the person's identity disc, presence, name ink, the last message and an
     ink badge; the open conversation takes the selection grammar (--w-raise, aria-current). A
-    row's accessible name is its visible words plus visually hidden kind, presence and unread.
+    row's accessible name is its visible words plus visually hidden kind, presence, unread and pin.
   - Leaving several groups is a selection mode with one confirm.
   - "New message" in the masthead is the view's one primary; empty-state actions are default.
 -->
@@ -18,7 +18,10 @@
   import type { Channel, User, Message } from '$lib/socket-types';
   import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
   import { getDmDirectoryKey } from '$lib/dmUserDirectory';
-  import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
+  import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser, sortConversations } from '$lib/dmConversations';
+  import { pinnedDmIdsStore, setPinnedDm, togglePinnedDm } from '$lib/pinDms';
+  import { isCovered } from '$lib/spoilers';
+  import { longpress } from '$lib/actions/longpress';
   import PeoplePicker from './PeoplePicker.svelte';
   import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
   import FriendsPanel from './FriendsPanel.svelte';
@@ -27,25 +30,28 @@
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileName from './ProfileName.svelte';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { E2EE_MESSAGE_PREFIX } from '$lib/e2ee';
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
-  import { livePresenceForUser } from '$lib/dmPresentation';
-  import { pinnedDmIdsStore } from '$lib/pinDms';
+  import { conversationFacts, lastMessageWords, livePresenceForUser } from '$lib/dmPresentation';
+  import { latestNews } from '$lib/historyWindow';
 
   import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
+  import type { Translate } from '$lib/i18n/translate';
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
   import { conversationMatches } from '$lib/dm/dmConversationCopy';
+  import { leaveRow } from '$lib/dm/leaveConversation';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
+  import { activeServerUrl } from '$lib/serverUrl';
+  import { hasComputer as askComputer } from '$lib/computerChatsLive';
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
-  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' } }>();
+  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; openComputer: void }>();
 
   let showPeoplePicker = false;
   /** The server lets only registered members start conversations or groups. */
@@ -62,6 +68,22 @@
   let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
+
+  /** The person has connected a computer of their own (Settings › My AI). */
+  let hasComputer = false;
+  let computerOf: unknown = null;
+  $: findComputer($currentUser?.dbUserId ? `${$activeServerUrl}|${$currentUser.dbUserId}` : null, $connected);
+  function findComputer(person: unknown, online: boolean) {
+    if (person !== computerOf) hasComputer = false;
+    computerOf = person;
+    // No answer changes nothing: the row does not come and go with the line.
+    if (person && online) void askComputer().then((has) => { if (has !== undefined && person === computerOf) hasComputer = has; });
+  }
+
+  function openMyComputer() {
+    selectTab('messages');
+    dispatch('openComputer');
+  }
 
   onMount(() => {
     const stopSync = startFriendshipSync();
@@ -89,46 +111,12 @@
   let customAppUrl = '';
   let externalAppTestResult = '';
 
-  function parseMsgSeq(msgId: string): number {
-    const m = /^msg_([0-9a-f]+)/.exec(msgId || "");
-    if (!m) return -1;
-    return parseInt(m[1], 16);
-  }
-
-  /**
-   * DM ordering: pinned → last timestamp desc → last msg seq desc → name.
-   *
-   * Why seq as a tie-break: Wabi message ids are msg_{commit_seq} where
-   * seq is the engine commit counter (monotonic). Two messages landing in
-   * the same millisecond need a deterministic tie-break, and seq gives
-   * that for free — directly analogous to Discord's last_message_id snowflake.
-   */
-  function sortDms(a: Channel, b: Channel, messagesByChannel: Record<string, Message[]>, pinned: string[]): number {
-    // 1. Pinned first
-    const [aPinned, bPinned] = [pinned.includes(a.id), pinned.includes(b.id)];
-    if (aPinned !== bPinned) return aPinned ? -1 : 1;
-
-    // 2. Last timestamp desc (most recent first)
-    const aMsgs = messagesByChannel[a.id] || [];
-    const bMsgs = messagesByChannel[b.id] || [];
-    const aLastTs = aMsgs.length ? aMsgs[aMsgs.length - 1].timestamp : 0;
-    const bLastTs = bMsgs.length ? bMsgs[bMsgs.length - 1].timestamp : 0;
-    if (aLastTs !== bLastTs) return bLastTs - aLastTs;
-
-    // 3. Last msg seq desc (monotonic commit counter, tie-break same-ms)
-    const aSeq = aMsgs.length ? parseMsgSeq(aMsgs[aMsgs.length - 1].id) : -1;
-    const bSeq = bMsgs.length ? parseMsgSeq(bMsgs[bMsgs.length - 1].id) : -1;
-    if (aSeq !== bSeq) return bSeq - aSeq;
-
-    // 4. Name alphabetical
-    return conversationLabel(a).localeCompare(conversationLabel(b));
-  }
-
-  // Keep the message store as an explicit reactive dependency. Reads hidden
-  // inside helper functions did not refresh previews or conversation ordering.
-  $: dmChannels = ($channels || [])
-    .filter((ch: Channel) => ch.type === "dm" || ch.type === "group")
-    .sort((a, b) => sortDms(a, b, $channelMessages, $pinnedDmIdsStore));
+  // Every store is named in the statement itself: Svelte does not follow a read inside a helper.
+  $: pinnedDmSet = new Set($pinnedDmIdsStore);
+  $: dmChannels = sortConversations(
+    ($channels || []).filter((ch: Channel) => ch.type === 'dm' || ch.type === 'group'),
+    pinnedDmSet, $channelMessages, $currentUser, $users, $serverMembers
+  );
   $: groupChannels = dmChannels.filter((channel) => channel.type === 'group');
   $: selectedGroups = groupChannels.filter((channel) => selectedGroupIds.includes(channel.id));
 
@@ -145,7 +133,7 @@
 
   async function reviewLeaveSelectedGroups(): Promise<void> {
     if (batchBusy || selectedGroups.length === 0) return;
-    const names = selectedGroups.map((channel) => conversationLabel(channel));
+    const names = selectedGroups.map((channel) => conversationLabel(channel, $_));
     const shown = names.slice(0, 5).join(', ');
     const more = names.length > 5 ? $_('dm_hub.and_more', { values: { count: names.length - 5 } }) : '';
     const count = selectedGroups.length;
@@ -165,6 +153,7 @@
     batchStatus = '';
     const result = await leaveSelectedGroupChannels($channels, targetIds, leaveGroup);
     batchBusy = false;
+    for (const id of result.leftIds) setPinnedDm(id, false);
     if (result.failedIds.length === 0) {
       batchStatus = $_('dm_hub.left_status', { values: { count: result.leftIds.length, noun: result.leftIds.length === 1 ? $_('dm_hub.noun_group_one') : $_('dm_hub.noun_group_many') } });
       exitBatchMode();
@@ -178,34 +167,24 @@
   let contextMenuPos = { x: 0, y: 0 };
   let contextMenuChannel: Channel | null = null;
 
-  function otherUserFor(channel: Channel): User | null {
-    return resolveDmOtherUser(channel, $currentUser, $users, $serverMembers);
+  function otherUserFor(channel: Channel, me = $currentUser, people = $users, members = $serverMembers): User | null {
+    return resolveDmOtherUser(channel, me, people, members);
   }
 
-  function conversationLabel(channel: Channel): string {
+  function conversationLabel(channel: Channel, t: Translate, me = $currentUser, people = $users, members = $serverMembers): string {
     if (channel.type === 'group') {
-      return channel.name || channel.id;
+      return channel.name || t('channel_type.group');
     }
-    const other = otherUserFor(channel);
-    return other?.handle || other?.username || $_('dm_hub.recipient_unavailable');
+    const other = otherUserFor(channel, me, people, members);
+    return other?.handle || other?.username || t('dm_hub.recipient_unavailable');
   }
 
-  function lastMessagePreview(msgs: Message[] | undefined): string {
-    if (!msgs) return $_('dm_hub.open_to_load');
-    if (msgs.length === 0) return $_('dm_hub.no_messages');
-    const last = msgs[msgs.length - 1];
-    // An envelope this device has not opened yet: say what to do, never a privacy claim.
-    if (last.encrypted || last.text?.startsWith(E2EE_MESSAGE_PREFIX)) return $_('dm_hub.open_to_read');
-    if (last.type === 'file') return last.fileName || $_('dm_hub.file_placeholder');
-    if (last.type === 'gif') return '[GIF]';
-    if (last.type === 'emoji') return $_('dm_hub.emoji_placeholder');
-    return last.text || $_('dm_hub.message_fallback');
-  }
+  // A new function when a name changes, so the page redraws the names it shows.
+  $: labelOf = (channel: Channel) => conversationLabel(channel, $_, $currentUser, $users, $serverMembers);
 
   function lastMessageTime(msgs: Message[] | undefined): string {
-    msgs ||= [];
-    if (msgs.length === 0) return '';
-    const ts = msgs[msgs.length - 1].timestamp;
+    const ts = latestNews(msgs)?.timestamp;
+    if (!ts) return '';
     const d = new Date(ts);
     const now = new Date();
     const isToday = d.toDateString() === now.toDateString();
@@ -254,10 +233,9 @@
     markChannelAsRead(channel.id);
   }
 
-  function handleContextMenu(channel: Channel, e: MouseEvent) {
-    e.preventDefault();
+  function openRowMenu(channel: Channel, at: { clientX: number; clientY: number }) {
     contextMenuChannel = channel;
-    contextMenuPos = { x: e.clientX, y: e.clientY };
+    contextMenuPos = { x: at.clientX, y: at.clientY };
     contextMenuOpen = true;
   }
 
@@ -266,7 +244,9 @@
     ? [
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
-        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel) }); } }] : [])
+        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel, $_) }); } }] : []),
+        { id: 'pin-toggle', label: pinnedDmSet.has(contextMenuChannel.id) ? $_('dm.unpin') : $_('dm.pin'), icon: 'pin', onSelect: () => togglePinnedDm(contextMenuChannel!.id) },
+        leaveRow(contextMenuChannel, $_)
       ]
     : [];
 
@@ -279,28 +259,14 @@
       : [])
   ];
 
-  function nameOf(channel: Channel): string[] {
-    if (channel.type === 'group') return [channel.name || channel.id];
-    const other = otherUserFor(channel);
+  function nameOf(channel: Channel, t: Translate, me = $currentUser, people = $users, members = $serverMembers): string[] {
+    if (channel.type === 'group') return [conversationLabel(channel, t, me, people, members)];
+    const other = otherUserFor(channel, me, people, members);
     return [other?.handle, other?.username, other?.handle ? `@${other.handle}` : null].filter((value): value is string => Boolean(value));
   }
 
   $: listChannels = batchMode ? groupChannels : dmChannels;
-  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel))) : listChannels;
-
-  /**
-   * What the row says to assistive tech beyond its visible words (kind, presence, unread),
-   * read right after the name. The visible name, time and last message stay in the row's
-   * accessible name: this adds to them and never replaces them.
-   */
-  function rowExtras(channel: Channel, unread: number, presence: string): string {
-    const parts: string[] = [];
-    if (channel.type === 'group') parts.push($_('dm_hub.a11y_group'));
-    if (presence === 'active') parts.push($_('dm_hub.a11y_online'));
-    else if (presence === 'away' || presence === 'busy') parts.push(presence);
-    if (unread > 0) parts.push($_('dm_hub.a11y_unread', { values: { count: unread } }));
-    return parts.length ? `, ${parts.join(', ')},` : ',';
-  }
+  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel, $_, $currentUser, $users, $serverMembers))) : listChannels;
 
   function upsertLocalDmPlaceholder(channel: Channel): Channel {
     channels.update((allChannels) => {
@@ -540,6 +506,15 @@
     {/if}
 
     <div class="dm-hub-scroll">
+      {#if hasComputer && !batchMode && !hubQuery.trim()}
+        <button type="button" class="dm-hub-conversation dm-hub-computer" on:click={openMyComputer}>
+          <span class="dm-hub-avatar-wrap" aria-hidden="true"><span class="dm-hub-stamp"><Icon name="monitor" size={18} /></span></span>
+          <span class="dm-hub-body">
+            <span class="dm-hub-top"><span class="dm-hub-name">{$_('computer_chats.title')}</span></span>
+            <span class="dm-hub-bottom"><span class="dm-hub-preview">{$_('computer_chats.row_hint')}</span></span>
+          </span>
+        </button>
+      {/if}
       {#if listChannels.length === 0}
         <!-- The masthead's "New message" is this view's one primary, so these actions are default buttons. -->
         <EmptyState
@@ -574,6 +549,7 @@
           {@const presence = livePresenceForUser(other, $users, $connected)}
           {@const unread = $channelUnreadCounts[channel.id] || 0}
           {@const previewMessages = $channelMessages[channel.id]}
+          {@const pinned = pinnedDmSet.has(channel.id)}
           {@const selected = batchMode ? selectedGroupIds.includes(channel.id) : $centerDmChannelId === channel.id}
           <button
             type="button"
@@ -585,7 +561,8 @@
             class:active={selected}
             class:unread={unread > 0}
             on:click={() => batchMode ? toggleGroupSelection(channel.id) : openInCenter(channel)}
-            on:contextmenu={(e) => { if (!batchMode) handleContextMenu(channel, e); }}
+            on:contextmenu={(e) => { if (!batchMode) { e.preventDefault(); openRowMenu(channel, e); } }}
+            use:longpress={{ onLongPress: (e) => { if (!batchMode) openRowMenu(channel, e.touches[0]); } }}
           >
             {#if batchMode}<span class="w-check dm-hub-check" aria-hidden="true" aria-checked={selected}></span>{/if}
             <span class="dm-hub-avatar-wrap" aria-hidden="true">
@@ -594,7 +571,7 @@
               {:else if avatar}
                 <ProfileMedia class="dm-hub-stamp" src={mediaUrl(avatar)} decorative />
               {:else}
-                <span class="dm-hub-stamp" aria-hidden="true">{(conversationLabel(channel) || '?').charAt(0).toUpperCase()}</span>
+                <span class="dm-hub-stamp" aria-hidden="true">{labelOf(channel).charAt(0).toUpperCase()}</span>
               {/if}
               {#if presence === 'active' || presence === 'away' || presence === 'busy'}
                 <span class="dm-hub-status-dot" data-presence={presence} aria-hidden="true"></span>
@@ -602,13 +579,14 @@
             </span>
             <span class="dm-hub-body">
               <span class="dm-hub-top">
-                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{conversationLabel(channel)}{/if}</span><span class="sr-only">{rowExtras(channel, unread, presence)}</span>
+                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{labelOf(channel)}{/if}</span><span class="sr-only">{['', ...conversationFacts({ isGroup: channel.type === 'group', presence, unread, pinned }, $_), ''].join(', ')}</span>
+                {#if pinned}<span class="dm-hub-pin" title={$_('dm.pinned')} aria-hidden="true"><Icon name="pin" size={12} /></span>{/if}
                 {#if lastMessageTime(previewMessages)}
                   <span class="dm-hub-time">{lastMessageTime(previewMessages)}</span>
                 {/if}
               </span>
               <span class="dm-hub-bottom">
-                <span class="dm-hub-preview">{lastMessagePreview(previewMessages)}</span>
+                <span class="dm-hub-preview">{lastMessageWords(previewMessages, channel, $currentUser, $isCovered, $_, { hideEncrypted: true })}</span>
                 {#if unread > 0}
                   <span class="w-badge w-badge--sm dm-hub-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
                 {/if}
@@ -629,7 +607,7 @@
   y={contextMenuPos.y}
   items={contextMenuItems}
   ariaLabel={$_('dm_hub.conversation_actions')}
-  headerLabel={contextMenuChannel ? conversationLabel(contextMenuChannel) : null}
+  headerLabel={contextMenuChannel ? labelOf(contextMenuChannel) : null}
   on:close={() => (contextMenuOpen = false)}
 />
 
@@ -886,6 +864,12 @@
   }
   .dm-hub-conversation.unread .dm-hub-name {
     font-weight: 700;
+  }
+  .dm-hub-pin {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    color: var(--w-faint);
   }
   .dm-hub-time {
     flex: none;

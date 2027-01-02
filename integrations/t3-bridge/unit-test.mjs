@@ -6,6 +6,8 @@ import { join } from 'node:path';
 const box = mkdtempSync(join(tmpdir(), 'wabi-t3-'));
 process.env.WABI_T3_STATE = join(box, 's.json'); process.env.T3CODE_HOME = box;
 const { Bridge, split } = await import('../../frontend/static/computer/wabi-t3.mjs');
+const { Shown } = await import('../../frontend/static/computer/chats.mjs');
+const choice = new Shown(join(box, 'shown.json')); choice.write('all');
 const refused = (text) => Object.assign(new Error(text), { refused: true });
 const door = (tools) => ({ calls: [], async tool(name, args) { this.calls.push([name, args]); return tools[name](args); } });
 const base = () => ({ project: { id: 'p', title: 'P' }, started: true, seen: ['old'] });
@@ -41,11 +43,17 @@ test('a long message is read whole; order is kept; nothing is carried out twice'
 	assert.equal(launch.length, 1); assert.equal(launch[0][1].message, 'first half'); assert.equal(launch[0][1].runtimeMode, 'approval-required');
 	assert.deepEqual(t3.calls.filter(([name]) => name === 't3_thread_send').map(([, args]) => args.message), ['second']);
 });
+test('a text that begins like a command goes on as words, so that T3 Code can mark where it came from', async () => {
+	const t3 = door({ t3_pending_request: () => ({ requestIds: [] }), t3_thread_read: () => ({ items: [] }), t3_thread_send: () => ({ runId: 'r' }) });
+	const bridge = new Bridge({ ...base(), thread: 't' }, door({}), t3);
+	await bridge.take('/clear'); await bridge.take('$5 is fine'); await bridge.take('costs $5');
+	assert.deepEqual(t3.calls.filter(([name]) => name === 't3_thread_send').map(([, args]) => args.message), ['From Wabi:\n\n/clear', 'From Wabi:\n\n$5 is fine', 'costs $5']);
+});
 test('a question is shown once and a number answers it', async () => {
 	const said = []; const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => ({ thread: { pendingRequestCount: 1 }, items: [] }), t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : action === 'read' ? { questions: [{ id: 'one', question: 'Which?', options: [{ label: 'Peas' }, { label: 'Beans' }] }] } : {} });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r' }, door({}), t3); bridge.say = (text) => said.push(text);
 	await bridge.follow(); await bridge.follow(); assert.deepEqual(said, ['Which?\n1. Peas\n2. Beans']);
-	await bridge.take('2'); assert.deepEqual(t3.calls.at(-1)[1].answers, { one: 'Beans' });
+	await bridge.take('2'); assert.deepEqual(t3.calls.at(-1)[1].answers, { one: 'Beans (answered in Wabi, not in T3 Code)' });
 });
 test('what is left is reported before any AI may give orders, and an order is then refused', async () => {
 	mkdirSync(join(box, 'caches'), { recursive: true });
@@ -91,7 +99,7 @@ test('a T3 Code that does not tell about effort stops neither the status nor a n
 
 const said = (bridge) => { const all = []; bridge.say = (text) => all.push(text); return all; };
 test('several questions are asked one after another and answered together', async () => {
-	const questions = [{ id: 'a', question: 'Which?', options: [{ label: 'Peas' }, { label: 'Beans', value: 'b' }] }, { id: 'c', question: 'Where?', options: [{ label: 'Pot' }, { label: 'Bed' }, { label: 'Roof' }], multiSelect: true }, { id: 'd', question: 'When?' }];
+	const questions = [{ id: 'a', question: 'Which?', options: [{ label: 'Peas' }, { label: 'Beans' }] }, { id: 'c', question: 'Where?', options: [{ label: 'Pot' }, { label: 'Bed' }, { label: 'Roof' }], multiSelect: true }, { id: 'd', question: 'When?' }];
 	let pending = ['q'], fail = true;
 	const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => ({ thread: { pendingRequestCount: pending.length }, items: [] }), t3_pending_request: ({ action }) => { if (action === 'list') return { requestIds: pending }; if (action === 'read') return { questions }; if (fail) { fail = false; throw refused('not now'); } pending = []; return {}; } });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r' }, door({}), t3), all = said(bridge);
@@ -102,7 +110,15 @@ test('several questions are asked one after another and answered together', asyn
 	await bridge.take('1, 9'); assert.match(all.at(-1), /not one of the numbers/); all.pop();
 	await bridge.take('1, 3'); assert.equal(all.at(-1), 'Question 3 of 3\nWhen?'); assert.equal(sent().length, 0);
 	await assert.rejects(bridge.take('Monday')); await bridge.take('Tuesday');
-	assert.deepEqual(sent().at(-1)[1].answers, { a: 'b', c: ['Pot', 'Roof'], d: 'Tuesday' }); assert.equal(bridge.state.form, null);
+	assert.deepEqual(sent().at(-1)[1].answers, { a: 'Beans (answered in Wabi, not in T3 Code)', c: 'Pot, Roof (answered in Wabi, not in T3 Code)', d: 'Tuesday (answered in Wabi, not in T3 Code)' }); assert.equal(bridge.state.form, null);
+});
+test('an answer that may belong into a field for a number is left to T3 Code', async () => {
+	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : action === 'read' ? { questions: [{ id: 'a', question: 'How many?', options: [] }] } : {} });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3), all = said(bridge);
+	const sent = () => t3.calls.filter(([, args]) => args.action === 'respond');
+	for (const text of ['42', '-1.5', '2027-01-02', '2027-01-02 14:00', '1 000', '1e5', 'true', 'ann@example.org', 'https://example.org/a']) { await bridge.take(text); assert.match(all.at(-1), /answer in T3 Code/, text); }
+	assert.equal(sent().length, 0);
+	await bridge.take('42 pots'); assert.equal(sent()[0][1].answers.a, '42 pots (answered in Wabi, not in T3 Code)');
 });
 test('a message written before the question was seen is not taken as its answer; answers to a question that is gone are not sent on', async () => {
 	let pending = ['q'];
@@ -138,6 +154,36 @@ test('another chat is read and never written to', async () => {
 	await bridge.take('!back'); assert.equal(bridge.state.look, null);
 	assert(t3.calls.every(([name, args]) => ['t3_thread_wait', 't3_thread_read'].includes(name) || (name === 't3_pending_request' && args.action !== 'respond')));
 });
+test('a project that was left out is out of reach: in the list, for reading, and when it was open already', async () => {
+	const t3 = door({ t3_environment_links: () => ({ links: [{ environmentId: 'z', label: 'Zephyr', status: 'expired' }] }), t3_thread_list: () => ({ threads: [row('beans', { projectId: 'garden' }), row('letter', { projectId: 'private' }), row('mine', { projectId: 'private' })] }),
+		t3_thread_read: ({ threadId }) => ({ thread: { title: threadId, projectId: threadId === 'moved' ? 'private' : 'garden', status: 'completed', link: '' }, items: [{ position: 1, type: 'assistant_message', text: `Words of ${threadId}` }] }) });
+	const bridge = new Bridge({ ...base(), thread: 'mine' }, door({}), t3), all = said(bridge);
+	try {
+		choice.write([{ id: 'garden', title: 'Garden' }]);
+		await bridge.take('!chats'); assert.deepEqual(bridge.state.list.map((chat) => chat.id), ['beans', 'mine']); assert.doesNotMatch(all.at(-1), /letter|Zephyr/);
+		await bridge.take('!open 1'); assert.match(all.at(-1), /Words of beans/);
+		bridge.state.list = [{ id: 'letter', title: 'Letter', project: 'private' }, { id: 'moved', title: 'Moved', project: 'garden' }, { id: 'older', title: 'From an older list' }];
+		t3.calls.length = 0;
+		for (const number of [1, 3]) { await bridge.take(`!open ${number}`); assert.match(all.at(-1), /not shown in Wabi/); }
+		assert.equal(t3.calls.length, 0, 'not even read');
+		await bridge.take('!open 2'); assert.match(all.at(-1), /not shown in Wabi/); assert.doesNotMatch(all.join(), /Words of moved/); assert.equal(bridge.state.look, null);
+		for (const text of ['Water them', '!model', '!effort high', '!status']) {
+			t3.calls.length = 0; bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
+			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more[\s\S]*sent nothing/); assert.equal(t3.calls.length, 0); assert.doesNotMatch(all.at(-1), /Letter/);
+		}
+		// Moved while it is open: T3 Code is asked, and nothing is changed.
+		for (const text of ['!model haiku', '!effort high', '!status']) {
+			t3.calls.length = 0; bridge.state.look = { id: 'moved', title: 'Moved', project: 'garden' };
+			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more/); assert.deepEqual(t3.calls.map(([name]) => name), ['t3_thread_read']); assert.equal(bridge.state.look, null);
+		}
+		// The person always hears in which chat they are.
+		bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
+		await bridge.take('!limits'); assert.match(all.at(-2), /back in your own chat/);
+		bridge.state.look = { id: 'beans', title: 'Beans', project: 'garden' };
+		await bridge.take('!open 1'); assert.match(all.at(-1), /in your own chat with me/); assert.equal(bridge.state.look, null);
+		t3.calls.length = 0; choice.write(null); await bridge.take('!chats'); assert.match(all.at(-1), /shows none of its chats/); assert.equal(t3.calls.length, 0);
+	} finally { choice.write('all'); }
+});
 test('a message that is still being written is not shown', async () => {
 	const items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant beans' }, { position: 2, type: 'assistant_message', text: 'Whole words' }, { position: 3, type: 'assistant_message', status: 'running', text: 'Half a sent' }];
 	const t3 = door({ t3_thread_read: () => ({ thread: { title: 'Garden', status: 'running', link: '[Garden](t3-thread://v2/env-1/garden)' }, items }) });
@@ -153,7 +199,14 @@ test('two quick messages do not answer a question that was not shown yet', async
 	await bridge.take('yes'); await bridge.take('yes');
 	assert.deepEqual(bridge.state.form.answers, { a: 'yes' }); assert.match(bridge.state.outbox.at(-1), /did not take it/);
 	bridge.state.outbox = []; t3.calls.length = 0;
-	await bridge.take('no'); assert.deepEqual(t3.calls.at(-1)[1].answers, { a: 'yes', b: 'no' });
+	await bridge.take('no'); assert.deepEqual(t3.calls.at(-1)[1].answers, { a: 'yes (answered in Wabi, not in T3 Code)', b: 'no (answered in Wabi, not in T3 Code)' });
+});
+test('a question with room for its exact options only is left to T3 Code, because the answer could not say where it came from', async () => {
+	for (const only of [{ allowCustomAnswer: false, options: [{ label: 'Delete' }] }, { options: [{ label: 'Delete', value: 'rm' }] }]) {
+		const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ id: 'a', question: 'Sure?', ...only }] } });
+		const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3);
+		await bridge.take('1'); assert.match(bridge.state.outbox.at(-1), /answer it in T3 Code/); assert(t3.calls.every(([, args]) => args.action !== 'respond'));
+	}
 });
 test('a question that could not be read counts as not shown, and a chat that could not be read is still not written past', async () => {
 	let broken = true;

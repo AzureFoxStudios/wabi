@@ -4,10 +4,11 @@ import { get } from 'svelte/store';
 import { boardStore } from './boardStore';
 import { mergeOwn, noteOwn } from './boardOwn';
 import { DEFAULT_WHITEBOARD_POLICY } from './boardTypes';
+import { areaOf } from './boardRenderer';
 import { hitTestElement, movableOf, pickElement } from './coords';
 import type { BoardElement, FlowLinkElement, FlowNodeElement } from './elementTypes';
-import { fitFlowLabel, flowDrawKey, flowElementToSvg, restingFigures } from './flowDraw';
-import { flowCurveOf, isFlowLink, isFlowNode, leadsNowhere, placeFlowLinks, readFlowMap } from './flowMap';
+import { fitFlowLabel, flowDrawKey, flowElementToSvg, flowHandleOf, flowLook, flowThings, setFlowMostWords } from './flowDraw';
+import { flowCurveOf, flowSpots, isFlowLink, isFlowNode, leadsNowhere, placeFlowLinks, readFlowMap } from './flowMap';
 import { buildStarter, FLOW_STARTERS, newFlowLink, newFlowNode } from './flowParts';
 import { pilingUp, startFlow, step } from './flowSim';
 import { flowRole, joinFlowNodes, placeFlowNode } from './flowTool';
@@ -59,7 +60,7 @@ describe('parts and links on a board', () => {
 
 	test('a moved part changes the drawing of its link and nothing of the link itself', () => {
 		const stored = JSON.stringify(links());
-		const key = () => flowDrawKey(placeFlowLinks(els()).find(isFlowLink)!, new Map());
+		const key = () => flowDrawKey(placeFlowLinks(els()).find(isFlowLink)!, flowLook(els()));
 		const before = key();
 		boardStore.updateElement(node('a').id, { y: 500 });
 		expect(key()).not.toBe(before);
@@ -68,7 +69,7 @@ describe('parts and links on a board', () => {
 
 	test('what somebody else moved is drawn again', () => {
 		const a = node('a');
-		boardStore.updateElementSilent(a.id, { x: a.x + 5 });
+		boardStore.updateElementsSilent([{ id: a.id, partial: { x: a.x + 5 } }]);
 		expect(node('a').updatedAt).toBeGreaterThan(a.updatedAt);
 	});
 
@@ -77,6 +78,10 @@ describe('parts and links on a board', () => {
 		expect(hitTestElement(link, 300, 100, 6)).toBe(false);
 		expect(pickElement(els(), 300, 100, 6)).toBe(link);
 		expect(pickElement(els(), 300, 160, 6)).toBe(null);
+		// Its words stand over it, and are as good as the line.
+		expect(pickElement(els(), 300, 82, 2)).toBe(null);
+		boardStore.updateElement(link.id, { amount: 3, resource: 'cards' } as Partial<BoardElement>);
+		expect(pickElement(els(), 300, 82, 2)?.id).toBe(link.id);
 		expect(movableOf([node('a'), link])).toEqual([node('a')]);
 	});
 
@@ -136,15 +141,30 @@ describe('the flow tool', () => {
 		const a = node('a');
 		const c = node('c');
 		const tool = getToolHandler('flow');
-		const pull = tool.onPointerDown(at(a.x + a.width, a.y + a.height / 2))!;
+		const handle = flowHandleOf(flowSpots(els()).get(a.id)!);
+		const pull = tool.onPointerDown(at(handle.x, handle.y))!;
 		pull.onPointerMove(at(c.x + 50, c.y + 20));
-		expect(pull.getPreview()!.type).toBe('arrow');
+		const shown = pull.getPreview()!;
+		expect(shown.type).toBe('arrow');
+		// It ends at the circle it will be joined to, not in the middle and not at the edge of its box.
+		expect(Math.round(shown.x + shown.width)).toBe(Math.round(c.x + c.width / 2 - 31.5));
 		pull.onPointerUp(at(c.x + 50, c.y + 20));
 		expect(links().some((l) => l.fromId === a.id && l.toId === c.id)).toBe(true);
 		const drag = tool.onPointerDown(at(a.x + 40, a.y + 20))!;
 		drag.onPointerMove(at(a.x + 40, a.y + 120));
 		drag.onPointerUp(at(a.x + 40, a.y + 120));
 		expect(node('a').y).toBe(a.y + 100);
+	});
+
+	test('a part is moved by its sign, however small it is drawn', () => {
+		const a = node('a');
+		const viewport = { ...get(boardStore).viewport };
+		boardStore.setViewport({ ...viewport, zoom: 0.1 });
+		const drag = getToolHandler('flow').onPointerDown(at(a.x + a.width / 2 + 15, a.y + a.height / 2))!;
+		drag.onPointerMove(at(a.x + a.width / 2 + 15, a.y + a.height / 2 + 300));
+		drag.onPointerUp(at(a.x + a.width / 2 + 15, a.y + a.height / 2 + 300));
+		boardStore.setViewport(viewport);
+		expect(node('a').y).toBe(a.y + 300);
 	});
 });
 
@@ -163,10 +183,68 @@ describe('drawing', () => {
 		const a = { ...newFlowNode('store', '<b>&', 0, 0, 'l', 1), start: 4, limit: 9 };
 		const b = newFlowNode('goal', 'Done', 400, 0, 'l', 2);
 		const list = placeFlowLinks([a, b, newFlowLink(a, b, 3)]);
-		const svg = list.map((el) => flowElementToSvg(el, restingFigures(list), 0, 0)).join('');
+		setFlowMostWords((n) => `${n} at most`);
+		const svg = list.map((el) => flowElementToSvg(el, flowLook(list), 0, 0)).join('');
 		expect(svg).toContain('&#60;b&#62;&#38;');
-		expect(svg).toContain('4 / 9');
+		expect(svg).toContain('>4</text>');
+		expect(svg).toContain('>9 at most</text>');
 		expect(svg).not.toContain('NaN');
+	});
+
+	const part = (role: FlowNodeElement['role'], x: number, y: number, label = role as string) => newFlowNode(role, label, x, y, 'l', 1);
+	const spotsOf = (...list: BoardElement[]) => (el: BoardElement) => flowSpots(list).get(el.id)!;
+
+	test('a step points the way things run through it', () => {
+		const [a, s] = [part('store', 0, 0), part('step', 300, 0)];
+		const turn = (x: number, y: number) => {
+			const b = part('store', x, y);
+			return spotsOf(a, s, b, newFlowLink(a, s, 2), newFlowLink(s, b, 3))(s).turn;
+		};
+		expect([turn(600, 0), turn(600, 200), turn(300, 900)]).toEqual(['right', 'right', 'down']);
+		expect(spotsOf(s)(s).turn).toBe('right');
+		const b = part('store', -300, 0);
+		expect(spotsOf(s, b, newFlowLink(s, b, 2))(s).turn).toBe('left');
+	});
+
+	test('a name stands where no line runs', () => {
+		const a = part('store', 0, 0, 'A long name for it');
+		const [under, over, beside] = [part('store', 0, 300), part('store', 0, -300), part('store', 300, 0)];
+		const side = (...others: FlowNodeElement[]) => spotsOf(a, ...others, ...others.map((b, i) => newFlowLink(a, b, 2 + i)))(a).side;
+		expect([side(beside), side(under), side(over), side(under, over)]).toEqual(['below', 'above', 'below', 'right']);
+		const s = part('source', 0, 0);
+		expect(spotsOf(s, under, newFlowLink(s, under, 2))(s).side).toBe('above');
+	});
+
+	test('a link ends at the sign, also where its part was made larger or smaller', () => {
+		for (const size of [0.5, 1, 3]) {
+			const a = { ...part('store', 0, 0), x: -92 * size, y: -42 * size, width: 184 * size, height: 84 * size };
+			const b = part('goal', 1000, 0);
+			const list = [a, b, newFlowLink(a, b, 2)];
+			const c = flowCurveOf(placeFlowLinks(list).find(isFlowLink)!)!;
+			expect([c.x1, c.y1, c.x2, c.y2].map(Math.round)).toEqual([Math.round(32 * size + 1.5), 0, Math.round(1000 - 31.5), 0].map(Math.round));
+		}
+	});
+
+	test('on dark paper the signs are light, on any other paper they are dark', () => {
+		const list = [part('store', 0, 0)];
+		const ink = (paper: string) => /stroke="(#[0-9a-f]{6})"/.exec(flowElementToSvg(list[0], flowLook(list, paper), 0, 0))![1];
+		expect([ink('#ffffff'), ink('#e6e6e6'), ink('rgb(250, 240, 220)'), ink('no colour')]).toEqual(Array(4).fill('#1f2937'));
+		expect(ink('#172326')).toBe('#eef2f4');
+	});
+
+	test('a thing keeps its dot on its way, whatever it is called there', () => {
+		const list = buildStarter('ai', 0, 0, 1, (k) => k, (k) => k);
+		const links = list.filter(isFlowLink);
+		const things = flowThings(links, list.filter(isFlowNode));
+		const by = (name: string) => things.get(links.find((el) => el.resource === name)!.id);
+		expect(by('requests')).toBe(by('request')!);
+		expect(new Set(['tokens', 'request', 'answer'].map(by)).size).toBe(3);
+	});
+
+	test('a picture of the board has room for the names', () => {
+		const a = part('store', 0, 0, 'A name that is much too long to be written in only one line');
+		const area = areaOf([a], [])!;
+		expect(area.y + area.height).toBeGreaterThan(32 + 7 + 2 * 17);
 	});
 });
 

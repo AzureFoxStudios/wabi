@@ -31,6 +31,7 @@
 	import type { BackgroundImage } from '../../../types/theme';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import ChatBackdrop from '../chat/ChatBackdrop.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Select from '../ui/Select.svelte';
@@ -163,7 +164,7 @@
 				}
 			}
 			const formData = new FormData();
-			formData.append('backgroundImage', uploadFile);
+			formData.append('backgroundImage', await withoutPlace(uploadFile));
 			const headers: HeadersInit = {};
 			const authToken = getAuthToken();
 			if (authToken) headers['Authorization'] = `Bearer ${authToken}`;

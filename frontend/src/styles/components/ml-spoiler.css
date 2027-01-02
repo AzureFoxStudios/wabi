@@ -11,47 +11,120 @@
 		background: var(--w-line-strong);
 		color: transparent;
 		cursor: pointer;
+		/* Marked with the mouse, they would take the color of a selection and could be read and copied. */
+		-webkit-user-select: none;
+		user-select: none;
 	}
 	.spoiler:not(img, video) * {
 		visibility: hidden;
 	}
-	.spoiler:is(img, video) {
-		filter: blur(20px);
-		cursor: pointer;
-	}
-
-
 	.spoiler.spoiler.revealed {
-		filter: none;
 		background: var(--w-sink);
 		color: inherit;
 		cursor: default;
+		-webkit-user-select: auto;
+		user-select: auto;
 	}
 	.spoiler.spoiler.revealed * {
 		visibility: visible;
 	}
+	/* A block of code: the cover is as large as the block and stands where it would. The block keeps its own look once it is open. */
+	.spoiler:has(> pre) {
+		display: block;
+		width: fit-content;
+		max-width: 100%;
+		border-radius: var(--radius-md);
+	}
+	/* An opened flow map is as wide as anywhere else and has a frame of its own. */
+	.spoiler.spoiler.revealed:has(> .flow-place) {
+		width: auto;
+		background: none;
+	}
+	/* A picture on a page is a block of its own. Its cover takes the same room, and a press on it reaches the cover. */
+	span.spoiler:has(img:not(.emote, .emoji-inline)) {
+		display: inline-block;
+		min-width: 48px;
+		max-width: 100%;
+		min-height: 48px;
+		border-radius: var(--radius-md);
+		vertical-align: top;
+	}
+	span.spoiler img:not(.emote, .emoji-inline) {
+		margin: 0;
+	}
+	/* The picture itself is not loaded before a press, so nobody knows its size yet: the room of one never seen (photoSpace.ts). */
+	span.spoiler:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline)) {
+		width: min(240px, 100%);
+		min-height: 160px;
+	}
+	/* And it looks like the cover of a picture beside the words (MediaCover.svelte), not like a grey hole.
+	   Twice the class: the build writes `:not(img, video)` above in a longer form that would win. */
+	@media (forced-colors: none) {
+		span.spoiler.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline))) {
+			position: relative;
+			background: var(--w-sink);
+			box-shadow: inset 0 0 0 var(--w-bw) var(--w-line);
+		}
+		span.spoiler.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline)))::before {
+			content: attr(title);
+			position: absolute;
+			inset: 0;
+			display: grid;
+			place-items: center;
+			padding: 8px;
+			color: var(--w-mute);
+			font: var(--w-t-ui);
+			text-align: center;
+		}
+	}
+	/* Colors forced by the system would write the hidden words in plain text color. */
+	@media (forced-colors: active) {
+		.spoiler:not(img, video, .revealed) {
+			background: GrayText;
+			forced-color-adjust: none;
+		}
+	}
 
 
-.embedded-image.spoiler {
-	filter: blur(20px);
-	cursor: pointer;
+/* A whole message: the word on a quiet plate. */
+.messages-pane .message :is(.markdown-content, .message-cover).spoiler {
+	position: relative;
+	box-sizing: border-box;
+	max-width: 100%;
+	border: 0;
+	background: var(--w-sink);
+	box-shadow: inset 0 0 0 var(--w-bw) var(--w-line);
 }
-
-
-.embedded-image.spoiler[data-spoiler="false"] {
-	filter: none;
+/* As wide as its words and no higher than three lines of them. They open where they stand. */
+.messages-pane .message .markdown-content.spoiler {
+	width: fit-content;
+	min-width: 96px;
+	max-height: calc(72px * var(--w-fs));
+	overflow: hidden;
+	color: transparent;
 }
-
-
-.embedded-video.spoiler {
-	filter: blur(20px);
+.messages-pane .message .markdown-content.spoiler::before {
+	content: attr(data-word);
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
 }
-
-
-.embedded-video.spoiler[data-spoiler="false"] {
-	filter: none;
+/* A file or a card says what it is, so the plate takes its place. */
+.messages-pane .message .message-cover.spoiler {
+	display: block;
+	width: min(320px, 100%);
+	height: 56px;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
 }
-
+@media (pointer: coarse) {
+	.messages-pane .message .markdown-content.spoiler {
+		min-height: 44px;
+	}
+}
 
 /* The switch for a spoiler channel hides itself like a spoiler once it is on; a click brings back
    the empty box. Only drawn over: the control stays there for the keyboard and screen readers. */

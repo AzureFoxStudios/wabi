@@ -9,6 +9,7 @@ import { channels } from '$lib/channelStore';
 import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 import { getServerUrl } from '$lib/serverUrl';
+import { readCards } from './cardReads';
 import { personalWorkspace } from './personalWorkspace';
 import { myProjectTasks, type ProjectTask } from './projectCalendar';
 import { changeCard } from './projectCardApi';
@@ -16,7 +17,7 @@ import type { ProjectCard } from './sharedCards';
 import { todos } from './store';
 import type { Todo } from './types';
 
-/** The server announces each change; this only catches one that was missed. A read brings a whole project. */
+/** The server announces each change; this only catches one that was missed. */
 const FALLBACK_MS = 10 * 60_000;
 const KEY = 'wabi:plannerProjectCards';
 
@@ -50,13 +51,12 @@ const mine: Readable<ProjectTask[]> = readable<ProjectTask[]>([], (set) => {
 		if (!sameSession() || account == null) return;
 		// A plain request, as in projectCards.followCardArrivals: `fetchChannel` joins the room first,
 		// and opening My Planner must never join anybody to a project.
-		const response = await fetch(`${server}/api/projects/${encodeURIComponent(channelId)}/tasks`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` } });
+		const { response, cards } = await readCards<ProjectCard>(server, account, channelId, (query) =>
+			fetch(`${server}/api/projects/${encodeURIComponent(channelId)}/tasks${query}`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` } }));
 		if (!sameSession() || !watches.has(channelId)) return;
 		if ([401, 403, 404].includes(response.status)) { if (read.delete(channelId)) publish(); return; }
-		if (!response.ok) return;
-		const body = await response.json();
-		if (!sameSession() || !watches.has(channelId) || !Array.isArray(body.tasks)) return;
-		read.set(channelId, body.tasks);
+		if (!cards) return;
+		read.set(channelId, cards);
 		publish();
 	}
 	function drop(channelId: string): void {

@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { getServerUrl } from '$lib/serverUrl';
 import { currentChannel, getSocket } from '$lib/socket';
 import {
 	getLoreRepo,
@@ -40,7 +41,8 @@ export interface LoreLiveChange {
 export const loreLiveChange = writable<LoreLiveChange | null>(null);
 
 // The next person on this device may not see the project at all.
-onAuthSessionCleared(() => {
+onAuthSessionCleared((server) => {
+	if (server !== getServerUrl()) return;
 	for (const store of [loreRepo, loreFileDiff, loreError, loreLiveChange]) store.set(null);
 	for (const store of [loreFiles, loreRevisions, loreBranches, loreFileHistory]) store.set([]);
 });

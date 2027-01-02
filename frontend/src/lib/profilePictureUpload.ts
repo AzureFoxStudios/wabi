@@ -2,6 +2,7 @@ import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { downscaleImageFile } from '$lib/imageResize';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 
 const PROFILE_PICTURE_FETCH_TIMEOUT_MS = 10000;
 const PROFILE_PICTURE_UPLOAD_TIMEOUT_MS = 10000;
@@ -146,6 +147,8 @@ export async function uploadProfilePictureFile(file: File): Promise<string> {
 	} catch {
 		/* best-effort */
 	}
+	// A small picture was not painted anew.
+	toUpload = await withoutPlace(toUpload);
 
 	const serverUrl = getServerUrl();
 	const formData = new FormData();

@@ -112,6 +112,8 @@ export interface BuildMenuContext {
 	hasLocalNickname: boolean;
 	socket: unknown;
 	bannedUserIds?: Set<number> | null;
+	/** Whether this account can ask for money on this server. Unknown counts as no. */
+	paymentsWork?: boolean;
 	/** Live role catalog (role-definitions-updated). Drives the role menu. */
 	roleDefinitions?: Array<{
 		roleName: string;
@@ -125,6 +127,9 @@ export interface BuildMenuContext {
 	 */
 	adminsOnAdmins?: boolean;
 }
+
+/** `label` is a key of the language files; `labelValues` goes into it (a role keeps the name it was given). */
+export type UserMenuItem = ContextMenuItem & { labelValues?: Record<string, string> };
 
 import { selectAssignableRoles } from './roleCatalog';
 export { selectAssignableRoles, selectLoreRoles, type AssignableRoleEntry } from './roleCatalog';
@@ -205,7 +210,7 @@ export function requestLiveRoleChange(
 	});
 }
 
-export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
+export function buildUserMenuItems(ctx: BuildMenuContext): UserMenuItem[] {
 	const { contextMenuUser, currentUser, localNicknamesEnabled, hasLocalNickname } = ctx;
 	if (!contextMenuUser) return [];
 
@@ -223,10 +228,10 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		return contextMenuUser.highestRole !== 'owner';
 	};
 
-	const items: ContextMenuItem[] = [
+	const items: UserMenuItem[] = [
 		{
 			id: 'profile',
-			label: isSelf ? 'View My Profile' : 'View Profile',
+			label: isSelf ? 'ulist.menu_view_my_profile' : 'ulist.menu_view_profile',
 			icon: 'user',
 			onSelect: () => {}
 		},
@@ -238,22 +243,22 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	if (isSelf || !noConversation) {
 		items.push({
 			id: 'message',
-			label: isSelf ? 'Open Notes' : 'Message',
+			label: isSelf ? 'qsp.open_notes' : 'user.popout.message',
 			icon: 'message-circle',
 			onSelect: () => {}
 		});
 	}
 
 	if (!isSelf) {
-		if (ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
+		if (!viewerIsGuest && ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
 			const relation = ctx.friendRelation?.kind || 'none';
 			items.push({
 				id: 'friend-action',
-				label: !ctx.friendsReady ? 'Loading friend options…'
-					: relation === 'friend' ? 'Remove Friend'
-					: relation === 'incoming' ? 'Accept Friend Request'
-					: relation === 'outgoing' ? 'Cancel Friend Request'
-					: 'Add Friend',
+				label: !ctx.friendsReady ? 'friends.loading'
+					: relation === 'friend' ? 'ulist.menu_remove_friend'
+					: relation === 'incoming' ? 'ulist.menu_accept_request'
+					: relation === 'outgoing' ? 'ulist.menu_cancel_request'
+					: 'ulist.menu_add_friend',
 				icon: 'user',
 				danger: relation === 'friend',
 				disabled: !ctx.friendsReady || ctx.friendActionBusy,
@@ -262,16 +267,16 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		}
 		items.push(
 			// A payment request opens a private conversation, which a guest cannot have.
-			...(noConversation ? [] : [
-				{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} }
+			...(noConversation || !ctx.paymentsWork ? [] : [
+				{ id: 'request-payment', label: 'ulist.menu_request_payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} }
 			] satisfies ContextMenuItem[]),
 			...(viewerIsGuest ? [] : [
-				{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
-				{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} }
+				{ id: 'voice', label: 'ulist.menu_voice_call', icon: 'phone', onSelect: () => {} },
+				{ id: 'video', label: 'ulist.menu_video_call', icon: 'video', onSelect: () => {} }
 			] satisfies ContextMenuItem[]),
 			{
 				id: 'track-status',
-				label: isTrackedPersonStatusAlertsEnabled(contextMenuUser) ? 'Stop Status Alerts' : 'Track Status Alerts',
+				label: isTrackedPersonStatusAlertsEnabled(contextMenuUser) ? 'ulist.menu_stop_alerts' : 'ulist.menu_track_alerts',
 				icon: 'settings',
 				disabled: !contextMenuUser?.dbUserId,
 				onSelect: () => { rememberPeople([contextMenuUser]); toggleTrackedPersonStatusAlerts(contextMenuUser); }
@@ -280,9 +285,9 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	}
 
 	if (localNicknamesEnabled) {
-		items.push({ id: 'nickname-set', label: 'Set Local Nickname', icon: 'settings', onSelect: () => {} });
+		items.push({ id: 'nickname-set', label: 'ulist.menu_set_nickname', icon: 'settings', onSelect: () => {} });
 		if (hasLocalNickname) {
-			items.push({ id: 'nickname-clear', label: 'Clear Local Nickname', icon: 'settings', danger: true, onSelect: () => {} });
+			items.push({ id: 'nickname-clear', label: 'ulist.menu_clear_nickname', icon: 'settings', danger: true, onSelect: () => {} });
 		}
 	}
 
@@ -305,7 +310,8 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			if (!hasRole && contextMenuUser.isBot === true && staffRoleNames.has(role.roleName.toLowerCase())) continue;
 			items.push({
 				id: hasRole ? `remove-role:${role.roleName}` : `make-role:${role.roleName}`,
-				label: hasRole ? `Remove ${role.displayName}` : `Make ${role.displayName}`,
+				label: hasRole ? 'common.remove_named' : 'ulist.menu_make_role',
+				labelValues: { name: role.displayName },
 				icon: 'settings',
 				danger: hasRole,
 				onSelect: () => {}
@@ -313,7 +319,7 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		}
 
 		if (peerDemotion || offerable.some((role) => targetRoles.has(role.roleName))) {
-			items.push({ id: 'reset-member', label: 'Reset to Member', icon: 'settings', danger: true, onSelect: () => {} });
+			items.push({ id: 'reset-member', label: 'ulist.menu_reset_member', icon: 'settings', danger: true, onSelect: () => {} });
 		}
 
 		const isBanned = typeof contextMenuUser.dbUserId === 'number'
@@ -321,8 +327,8 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			: false;
 		// Banning an admin and lifting an admin's ban stay the owner's, switch or not.
 		if (myRole === 'owner' || !targetIsAdmin) {
-			if (isBanned) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
-			else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
+			if (isBanned) items.push({ id: 'unban-user', label: 'ulist.menu_unban', icon: 'settings', onSelect: () => {} });
+			else items.push({ id: 'ban-user', label: 'upop.ban_confirm', icon: 'settings', danger: true, onSelect: () => {} });
 		}
 	}
 
@@ -338,9 +344,18 @@ export function queuePayment(user: User): void {
 	});
 }
 
-export async function startDMCall(socket: unknown, user: User, video: boolean): Promise<void> {
-	if (!socket) return;
-	await startCall(socket as any, getUserIdentityKey(user), video, { scope: 'dm', displayName: user.username });
+/** Rings the person a menu was opened for. They are read before the menu closes, because closing forgets them. */
+export async function callMenuPerson(
+	menuPerson: () => User | null,
+	closeMenu: () => void,
+	socket: unknown,
+	viewer: User | null,
+	video: boolean
+): Promise<void> {
+	const person = menuPerson();
+	closeMenu();
+	if (!person || !socket || isCurrentUserEntry(person, viewer)) return;
+	await startCall(socket as any, getUserIdentityKey(person), video, { scope: 'dm', displayName: person.username });
 }
 
 /** A guest is told why the list is short; everyone else sees every member and needs no line. */

@@ -33,7 +33,7 @@ The label is about who has checked it and what an operator who cheats could do. 
 
 The full threat model is ADR-0002 §2.
 
-**Conversations that are not encrypted** stand readable in the server's database, and the database is not encrypted on the disk (one SQLite file since the turn of the year 2026/27). Whoever has the disk or a backup reads them. That is a different matter from the encryption described here, and the older versions were no better: their log was encrypted, but the key lay beside it, and a second file held the same messages readable.
+**Conversations that are not encrypted** stand readable in the server's database, and the database is not encrypted on the disk (one SQLite file since January 2027). Whoever has the disk or a backup reads them. That is a different matter from the encryption described here, and the older versions were no better: their log was encrypted, but the key lay beside it, and a second file held the same messages readable.
 
 ## What is enforced and tested
 
@@ -57,10 +57,10 @@ All of the server tests run in CI on every pull request (`test` job). They use t
 
 ## Member choices that affect sending
 
-Both are per device, in Settings › Privacy & security (`frontend/src/lib/dm/dmSendPreferences.ts`, tested in `dmSendPreferences.test.ts`):
+Both are in Settings › Privacy & security (`frontend/src/lib/dm/dmSendPreferences.ts`, tested in `dmSendPreferences.test.ts`):
 
-- **Update encryption keys automatically** (on by default). See the key-verification row below.
-- **Start new conversations server-readable** (off by default). The member's standing form of the per-sender server-readable choice: in a new, encryption-pending conversation it is made for them as the conversation opens. Other members still choose for themselves, the server rule is unchanged, and a conversation with encryption on is never touched (no downgrade).
+- **Update encryption keys automatically** (on by default), one choice for the device. See the key-verification row below.
+- **Start new conversations server-readable** (off by default), one choice for each account on each server. It is never carried to another server or account. The member's standing form of the per-sender server-readable choice: in a new, encryption-pending conversation it is made for them as the conversation opens. Other members still choose for themselves, the server rule is unchanged, and a conversation with encryption on is never touched (no downgrade).
 
 Each account's device keys can be listed, named and removed in the same place.
 
@@ -71,6 +71,14 @@ The renderer never shows a message whose text is still an envelope: it shows ske
 Older pages and the list of pinned messages (2026-12-23, in `main` since 24 December 2026) are opened the same way, on the device. A page is drawn once its messages are open, or after 1.5 seconds with those still closed as skeleton lines. What was opened is held in memory, never written on the device (`frontend/scripts/private-history-browser-smoke.mjs` reads the browser's storage to see that).
 
 **Correcting a message (2026-12-30).** An edit is sealed again for everybody who is in the conversation now, and the server keeps only that new envelope. The client therefore seals the keys of the files, which message it answers and the kind of the message again beside the new words; before, they were lost with the old envelope. They come from what this device has opened, never from the server's fields beside the envelope. A device that cannot open a message refuses to edit it. A message from before the encryption has no envelope yet: its files stay as server-readable as they were, and the edit seals their addresses too, because the server shows no files beside an envelope. Somebody who joined later can read the corrected words, which message it answers and the file names, but not files that were sealed: their key belongs to the earlier key period (`frontend/src/lib/messageStoreEditKept.test.ts`).
+
+**Writing without a connection (2026-12-30, changed 2027-01-01).** A message for a conversation that this device knows to be encrypted is sealed with the last key, for the devices the server listed last, and waits on the device as an envelope. Its words are not written down. With a connection the client asks the server first, as before, but for at most four seconds; then it goes by what it knows. Where it does not know a conversation to be encrypted, only the server's answer counts. A device that the server lists with exactly its own keys is not registered again before each message.
+
+Words for a conversation that the device knows to be readable wait on it when that answer does not come within four seconds, or when there is no connection. They are stored there as they were typed, like a message that waits for any other room. They leave only after the server has said, over the connection that stands then, that the conversation is still readable; the client asks that once for each conversation and connection, not for each message. If it has been encrypted since, the words are sealed first. An edit that waited, and a message that goes to the server once more, follow the same rule (`frontend/src/lib/openWords.ts`, `openWords.test.ts`).
+
+This decides nothing that the server does not check when the envelope arrives: the key period, the members, the exact set of devices and the sending device, each refused on its own (`revision_device_set_and_sender_checks_each_refuse_on_their_own` in `core/crates/wabi-server/tests/dm_encryption_contract.rs`). What was sealed for an outdated state is not delivered. Its envelope has reached the server by then, sealed for the devices of that earlier state. The same can happen to every message that is on its way while keys change.
+
+**Refused for its encryption (2026-12-30).** Such a message is sealed anew by the client, once, without a question; in a group only while the same people are in it, otherwise its writer decides. The same goes for an edit. A message can also be on its way just when somebody turns encryption on. Then the server's refusal tells the device, and an older "not encrypted" on it no longer counts. When sealing fails, the message stays on the device with the reason (`frontend/src/lib/putRight.test.ts`, `messageEdits.test.ts`, `e2ee.test.ts`). No outside review.
 
 Proof:
 - `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.

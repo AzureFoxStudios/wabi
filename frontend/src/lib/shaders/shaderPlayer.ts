@@ -1,0 +1,368 @@
+/**
+ * Plays one shader on a canvas, and stays careful: a stranger's program can hang a graphics card.
+ *
+ * It starts at 96 pixels across and waits for the card after every frame. Only when a few of them came back
+ * fast does the next size follow, and never more than one frame is on its way. A frame that does not come back,
+ * a program that takes too long to make, or a card that gives up ends it: then `ontrouble` says `heavy`,
+ * and nothing here tries again by itself. Only the graphics program of a file runs, and nothing is fetched.
+ */
+import { ownPicture } from './ownPictures';
+import { sizeOf } from './tokens';
+import { troubleFrom, type Given, type Knob, type OwnPicture, type PictureKnob, type ShaderPlan, type Trouble } from './plan';
+import { valueIn, type KnobValues } from './shaderFile';
+
+/** How wide it is drawn, step by step. */
+const WIDTHS = [96, 240, 480, 720, 960, 1280, 1920];
+/** A frame may take this long before a bigger size is tried, and no longer than the second before it goes back to a smaller one. */
+const EASY = 24, HARD = 55;
+/** At the smallest size frames that take this long are too much, once they did for a while: the computer may have been busy
+ * with something else. One that never comes is given up after the last of these. */
+const TOO_MUCH = 260, FOR_A_WHILE = 5000, GIVEN_UP = 3000;
+/** Making the program takes this long at most. */
+const MAKING = 12000;
+
+/** Only one shader of the page plays at a time. */
+let playing: ShaderPlayer | null = null;
+
+export interface PlayerWishes {
+	/** As wide as it is on the screen, in real pixels. */
+	room: () => number;
+	most: number;
+	frames: 30 | 60;
+	ontrouble: (trouble: Trouble) => void;
+	/** Its first frame is here. */
+	onshown: () => void;
+	/** Another shader took the stage, or this one was stopped: `still` is its last frame. */
+	onstopped: (still: HTMLCanvasElement | null) => void;
+}
+
+export type Picture = ImageBitmap | OwnPicture;
+
+export class ShaderPlayer {
+	private gl: WebGL2RenderingContext | null = null;
+	private program: WebGLProgram | null = null;
+	private places = new Map<string, WebGLUniformLocation | null>();
+	private textures = new Map<string, { texture: WebGLTexture; width: number; height: number; unit: number }>();
+	private pictures = new Map<string, Picture>();
+	private values: KnobValues = {};
+	private corners = 0;
+	private step = 0;
+	/** Since when even the smallest size is too much. */
+	private slowSince = 0;
+	private paces: number[] = [];
+	private skip = 1;
+	/** Sizes that were too much: how often, and when they may be tried again. It can have been the page that was busy. */
+	private fell = new Map<number, { times: number; until: number }>();
+	private fence: WebGLSync | null = null;
+	private sent = 0;
+	/** The page was hidden while the last frame was on its way, so what it took says nothing. */
+	private unseen = false;
+	private clock = 0;
+	private last = 0;
+	private frame = 0;
+	private timer = 0;
+	private again = 0;
+	private moving = false;
+	private wanted = false;
+	/** Nobody can see it: nothing is drawn until somebody can. */
+	private resting = false;
+	private shown = false;
+	private over = false;
+	private pointer = { x: 0, y: 0, pressed: false, fromX: 0, fromY: 0, known: false };
+	private accent = [0.55, 0.8, 0.85];
+
+	constructor(private canvas: HTMLCanvasElement, private plan: ShaderPlan, private wishes: PlayerWishes) {
+		canvas.addEventListener('webglcontextlost', this.lost);
+	}
+
+	private lost = (event: Event) => { event.preventDefault(); this.end({ why: 'heavy' }); };
+
+	/** How wide it is drawn now, and how often: what a check reads. */
+	get state() { return { width: this.canvas.width, height: this.canvas.height, moving: this.moving, clock: this.clock, frames: this.frame }; }
+
+	/** Makes the program and draws its first frame. */
+	async begin(moving: boolean): Promise<void> {
+		playing?.stop();
+		playing = this;
+		const gl = this.gl = this.canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'low-power' });
+		if (!gl) return this.end({ why: 'no_drawing' });
+		const later = gl.getExtension('KHR_parallel_shader_compile');
+		const made = (kind: number, text: string) => { const one = gl.createShader(kind)!; gl.shaderSource(one, text); gl.compileShader(one); return one; };
+		const vertex = made(gl.VERTEX_SHADER, this.plan.vertex), fragment = made(gl.FRAGMENT_SHADER, this.plan.fragment), program = gl.createProgram()!;
+		gl.attachShader(program, vertex); gl.attachShader(program, fragment);
+		gl.bindAttribLocation(program, 0, 'wabi_corner');
+		gl.linkProgram(program);
+		for (const from = performance.now(); later && !gl.getProgramParameter(program, later.COMPLETION_STATUS_KHR); ) {
+			if (performance.now() - from > MAKING) return this.end({ why: 'heavy' });
+			await new Promise((done) => setTimeout(done, 30));
+			if (this.over) return;
+		}
+		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+			if (gl.isContextLost()) return this.end({ why: 'heavy' });
+			const wrong = !gl.getShaderParameter(fragment, gl.COMPILE_STATUS) ? troubleFrom(gl.getShaderInfoLog(fragment), this.plan.before.fragment)
+				: !gl.getShaderParameter(vertex, gl.COMPILE_STATUS) ? troubleFrom(gl.getShaderInfoLog(vertex), this.plan.before.vertex) : { why: 'unreadable' as const };
+			console.warn('[shader] not made', gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program));
+			return this.end(wrong);
+		}
+		this.program = program;
+		gl.useProgram(program);
+		this.lay(gl);
+		gl.disable(gl.BLEND);
+		for (const name of this.pictureNames()) this.hang(name);
+		this.moving = moving;
+		// A still picture from the very beginning is often an empty one.
+		if (!moving) this.clock = 2;
+		this.wanted = true;
+		this.last = performance.now();
+		this.next();
+	}
+
+	/** The field that is painted: many small squares, so that one that moves its corners can bend. */
+	private lay(gl: WebGL2RenderingContext) {
+		const across = this.plan.roomy ? 24 : 1, all: number[] = [];
+		for (let y = 0; y < across; y++) for (let x = 0; x < across; x++)
+			for (const [right, down] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) all.push((x + right) / across, (y + down) / across);
+		gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(all), gl.STATIC_DRAW);
+		gl.enableVertexAttribArray(0);
+		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+		this.corners = all.length / 2;
+	}
+
+	private place(name: string): WebGLUniformLocation | null {
+		if (!this.places.has(name)) this.places.set(name, this.gl!.getUniformLocation(this.program!, name));
+		return this.places.get(name)!;
+	}
+
+	private pictureNames(): string[] {
+		return [...this.plan.knobs.filter((knob) => knob.kind === 'picture').map((knob) => knob.name), ...(this.plan.language === 'godot' ? ['TEXTURE', 'behind'] : [])];
+	}
+
+	/** A picture under a name: one of the post, or one of ours. `TEXTURE` is what Godot paints on, `behind` what lies under it. */
+	setPicture(name: string, picture: Picture) {
+		const before = this.pictures.get(name);
+		if (before && typeof before !== 'string') before.close();
+		if (this.over) { if (typeof picture !== 'string') picture.close(); return; }
+		this.pictures.set(name, picture);
+		if (this.program) { this.hang(name); this.redraw(); }
+	}
+
+	private hang(name: string) {
+		const gl = this.gl!, knob = this.plan.knobs.find((one): one is PictureKnob => one.kind === 'picture' && one.name === name);
+		const wanted = this.pictures.get(name) ?? knob?.own ?? (name === 'TEXTURE' && !this.plan.sprite ? 'white' : 'sprite');
+		const source = typeof wanted === 'string' ? ownPicture(wanted, this.plan.language === 'godot') : wanted;
+		const there = this.textures.get(name) ?? { texture: gl.createTexture()!, unit: this.textures.size, width: 1, height: 1 };
+		Object.assign(there, { width: source.width, height: source.height });
+		this.textures.set(name, there);
+		gl.activeTexture(gl.TEXTURE0 + there.unit);
+		gl.bindTexture(gl.TEXTURE_2D, there.texture);
+		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, !this.plan.topDown);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+		gl.generateMipmap(gl.TEXTURE_2D);
+		const edge = !knob || knob.clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, edge);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, edge);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, knob?.sharp ? gl.NEAREST : gl.LINEAR);
+		const at = (one: string) => gl.uniform1i(this.place(one), there.unit);
+		if (name === 'TEXTURE') at('wabi_TEXTURE');
+		else if (name === 'behind') this.plan.behind.forEach(at);
+		else at(this.plan.programName[name] ?? name);
+	}
+
+	/** The shape of what is painted, width through height. */
+	get shape(): number {
+		const on = this.pictures.get('TEXTURE');
+		if (this.plan.sprite && on && typeof on !== 'string') return Math.min(3, Math.max(1 / 3, on.width / on.height));
+		return this.plan.wide ? 16 / 9 : 1;
+	}
+
+	set(values: KnobValues) { this.values = values; this.redraw(); }
+	setAccent(color: number[]) { this.accent = color; }
+
+	/** Where the pointer is, from 0 to 1 and from the bottom left. */
+	point(x: number, y: number, pressed: boolean) {
+		const one = this.pointer;
+		if (pressed && !one.pressed) { one.fromX = x; one.fromY = y; }
+		Object.assign(one, { x, y, pressed, known: true });
+		if (!this.moving && this.plan.given.some(({ feed }) => feed === 'pointer' || feed === 'pointer01' || feed === 'press')) this.redraw();
+	}
+
+	play() { if (this.over || this.moving) return; this.moving = true; this.last = performance.now(); this.redraw(); }
+	pause() { this.moving = false; }
+	/** Out of sight, or in a hidden tab. */
+	rest(on: boolean) {
+		if (this.resting === on) return;
+		this.resting = on;
+		if (on && this.fence) this.unseen = true;
+		this.last = performance.now();
+		if (!on) this.next();
+	}
+
+	private redraw() { if (this.over) return; this.wanted = true; this.next(); }
+
+	private put(name: string, type: string, value: number[], length?: number) {
+		const gl = this.gl!, at = this.place(length === undefined ? name : `${name}[0]`), size = sizeOf(type);
+		if (!at || !size) return;
+		if (type.startsWith('mat')) { const all = Float32Array.from(value); if (size === 4) gl.uniformMatrix2fv(at, false, all); else if (size === 9) gl.uniformMatrix3fv(at, false, all); else gl.uniformMatrix4fv(at, false, all); return; }
+		const all = length === undefined ? Array.from({ length: size }, (_, n) => value[n] ?? 0) : value;
+		if (/^(float|vec)/.test(type)) { if (size === 1) gl.uniform1fv(at, all); else if (size === 2) gl.uniform2fv(at, all); else if (size === 3) gl.uniform3fv(at, all); else gl.uniform4fv(at, all); }
+		else if (type.startsWith('u')) { if (size === 1) gl.uniform1uiv(at, all); else if (size === 2) gl.uniform2uiv(at, all); else if (size === 3) gl.uniform3uiv(at, all); else gl.uniform4uiv(at, all); }
+		else if (size === 1) gl.uniform1iv(at, all); else if (size === 2) gl.uniform2iv(at, all); else if (size === 3) gl.uniform3iv(at, all); else gl.uniform4iv(at, all);
+	}
+
+	private fed(one: Given, width: number, height: number): number[] {
+		const { x, y, pressed, fromX, fromY, known } = this.pointer, now = new Date();
+		switch (one.feed) {
+			case 'time': return [this.clock];
+			case 'size': return [width, height, 1, 1];
+			case 'pointer': return known ? [x * width, y * height, x * width, y * height] : [width / 2, height / 2, 0, 0];
+			case 'pointer01': return known ? [x, y] : [0.5, 0.5];
+			// As the place where `iMouse` comes from has it: it moves while pressed, and keeps where that began.
+			case 'press': return fromX || fromY ? [x * width, y * height, fromX * width * (pressed ? 1 : -1), -fromY * height] : [0, 0, 0, 0];
+			case 'delta': return [1 / this.wishes.frames];
+			case 'frame': return [this.frame];
+			case 'rate': return [this.wishes.frames];
+			case 'date': return [now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()];
+			case 'active': return [1];
+			case 'accent': return this.accent;
+			case 'picture-sizes': return [0, 1, 2, 3].flatMap((n) => { const there = this.textures.get(`iChannel${n}`); return [there?.width ?? 1, there?.height ?? 1, 1]; });
+			default: return one.value ?? [];
+		}
+	}
+
+	private draw() {
+		const gl = this.gl!, now = performance.now(), shape = this.shape;
+		if (this.moving) this.clock += Math.min(0.25, (now - this.last) / 1000);
+		this.last = now;
+		const width = Math.min(WIDTHS[this.step], this.most()), height = Math.max(1, Math.round(width / shape));
+		if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height; }
+		gl.viewport(0, 0, width, height);
+		gl.clearColor(0, 0, 0, 0);
+		gl.clear(gl.COLOR_BUFFER_BIT);
+		if (this.plan.language === 'godot') {
+			const on = this.textures.get('TEXTURE')!, own = this.plan.sprite && typeof this.pictures.get('TEXTURE') !== 'undefined' && typeof this.pictures.get('TEXTURE') !== 'string';
+			const field = own ? [on.width, on.height] : [512, 512 / shape];
+			this.put('wabi_TIME', 'float', [this.clock]);
+			this.put('wabi_size', 'vec2', [width, height]);
+			this.put('wabi_TEXTURE_PIXEL_SIZE', 'vec2', [1 / on.width, 1 / on.height]);
+			this.put('wabi_field', 'vec2', field);
+			this.put('wabi_room', 'float', [this.plan.roomy ? 0.8 : 1]);
+		}
+		for (const one of this.plan.given) this.put(one.name, one.type, this.fed(one, width, height), one.length);
+		for (const knob of this.plan.knobs) if (knob.kind !== 'picture') this.put(this.plan.programName[knob.name] ?? knob.name, knob.type, valueIn(this.values, knob.name) ?? knob.start);
+		gl.drawArrays(gl.TRIANGLES, 0, this.corners);
+		this.frame += 1;
+	}
+
+	private most(): number { return Math.max(96, Math.min(this.wishes.most, Math.round(this.wishes.room()))); }
+
+	/** One frame is on its way at most: the next one waits until the card is through with it. */
+	private next() {
+		if (this.over || this.resting || !this.program || this.fence || this.timer || !(this.wanted || this.moving)) return;
+		const wait = this.shown && this.moving ? Math.max(0, 1000 / this.pace() - (performance.now() - this.sent) - 2) : 0;
+		this.timer = window.setTimeout(() => requestAnimationFrame(() => {
+			this.timer = 0;
+			if (this.over || this.resting || !this.gl) return;
+			this.wanted = false;
+			this.sent = performance.now();
+			this.draw();
+			this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+			this.gl.flush();
+			this.wait();
+		}), wait);
+	}
+
+	/** Thirty frames a second, and sixty only where that costs nothing. */
+	private pace(): number { return this.wishes.frames === 60 && this.paces.length > 2 && Math.max(...this.paces) < 9 ? 60 : 30; }
+
+	private wait() {
+		this.timer = window.setTimeout(() => {
+			this.timer = 0;
+			const gl = this.gl;
+			if (this.over || !gl || !this.fence) return;
+			// A hidden page gets its answers late, and that is not the shader's doing.
+			if (document.hidden) { this.sent = performance.now(); this.unseen = true; }
+			const state = gl.clientWaitSync(this.fence, 0, 0), took = performance.now() - this.sent;
+			if (gl.isContextLost() || state === gl.WAIT_FAILED) return this.end({ why: 'heavy' });
+			if (state === gl.TIMEOUT_EXPIRED) return took > GIVEN_UP ? this.end({ why: 'heavy' }) : this.wait();
+			gl.deleteSync(this.fence);
+			this.fence = null;
+			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
+			if (this.unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else this.weigh(took);
+			this.unseen = false;
+			this.next();
+		}, 3);
+	}
+
+	/** What the last frames took decides over the size of the next ones. */
+	private weigh(took: number) {
+		// The first one of a size carries what the card had to get ready.
+		if (this.skip > 0) { this.skip -= 1; if (took < TOO_MUCH * 4) { this.wanted ||= WIDTHS[this.step] < this.most(); return; } }
+		this.paces = [...this.paces.slice(-5), took];
+		if (this.paces.length < 3) { this.wanted ||= WIDTHS[this.step] < this.most(); return; }
+		const middle = [...this.paces].sort((a, b) => a - b)[this.paces.length >> 1];
+		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.wanted = true; };
+		if (middle <= TOO_MUCH) this.slowSince = 0;
+		// A picture that stands still may take its time: it is drawn once, and never gets coarser again.
+		const easy = this.moving ? EASY : TOO_MUCH / 3;
+		if (this.moving && middle > HARD) {
+			if (this.step > 0) {
+				const times = (this.fell.get(this.step)?.times ?? 0) + 1;
+				this.fell.set(this.step, { times, until: performance.now() + 1000 * 4 ** times });
+				step(-1);
+			} else if (middle > TOO_MUCH) {
+				this.slowSince ||= performance.now();
+				if (performance.now() - this.slowSince > FOR_A_WHILE) this.end({ why: 'heavy' });
+				else this.wanted = true;
+			}
+			return;
+		}
+		const bigger = WIDTHS[this.step + 1];
+		// What a frame takes is mostly waiting when it is small, so the next size is tried and not worked out.
+		if (!bigger || WIDTHS[this.step] >= this.most() || middle >= easy) return;
+		const wait = (this.fell.get(this.step + 1)?.until ?? 0) - performance.now();
+		if (wait <= 0) return step(1);
+		// Nothing asks for another frame while it stands still, and it should not stay a coarse one.
+		if (!this.moving) { clearTimeout(this.again); this.again = window.setTimeout(() => this.redraw(), wait + 20); }
+	}
+
+	/** The last frame as a plain picture, for when the card is let go. */
+	private still(): HTMLCanvasElement | null {
+		if (!this.shown || !this.gl || this.gl.isContextLost()) return null;
+		const moving = this.moving;
+		this.moving = false;
+		this.draw();
+		this.moving = moving;
+		const copy = Object.assign(document.createElement('canvas'), { width: this.canvas.width, height: this.canvas.height });
+		copy.getContext('2d')?.drawImage(this.canvas, 0, 0);
+		return copy;
+	}
+
+	/** Lets the graphics card go. The canvas is of no more use after it. */
+	stop() {
+		if (this.over) return;
+		const still = this.still();
+		this.leave();
+		this.wishes.onstopped(still);
+	}
+
+	private end(trouble: Trouble) {
+		if (this.over) return;
+		this.leave();
+		this.wishes.ontrouble(trouble);
+	}
+
+	private leave() {
+		this.over = true;
+		this.moving = false;
+		clearTimeout(this.timer);
+		clearTimeout(this.again);
+		if (playing === this) playing = null;
+		this.canvas.removeEventListener('webglcontextlost', this.lost);
+		this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+		this.gl = null;
+		this.program = null;
+		for (const picture of this.pictures.values()) if (typeof picture !== 'string') picture.close();
+	}
+}

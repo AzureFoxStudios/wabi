@@ -62,3 +62,18 @@ test('asking whether a channel is muted tells the truth', () => {
 	toggleServerMutedChannelId('ch_2', HERE);
 	expect(isServerChannelMuted('ch_2', HERE)).toBe(false);
 });
+
+test('what another window changed meanwhile stays', () => {
+	bookmarkChannel('ch_1', true, HERE);
+	// The other window has written, and this one has not heard of it yet.
+	const theirs = stored();
+	theirs[HERE].bookmarkedChannelIds.push('ch_9');
+	theirs[THERE] = { ...theirs[HERE], mutedChannelIds: ['ch_7'], bookmarkedChannelIds: [] };
+	kept.set('wabi.serverSettings', JSON.stringify(theirs));
+
+	bookmarkChannel('ch_2', true, HERE);
+	expect(getServerSettings(HERE).bookmarkedChannelIds).toEqual(['ch_1', 'ch_9', 'ch_2']);
+	expect(isServerChannelMuted('ch_7', THERE)).toBe(true);
+	toggleServerMutedChannelId('ch_7', THERE);
+	expect(stored()[THERE]).toBeUndefined();
+});

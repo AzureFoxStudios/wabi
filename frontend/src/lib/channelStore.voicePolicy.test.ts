@@ -17,11 +17,11 @@ mock.module('./authSession', () => ({
   authSessionGeneration: () => generation, onAuthSessionCleared: () => () => {}
 }));
 const addresses = await import('./serverUrl');
-mock.module('./serverUrl', () => ({ ...addresses, getServerUrl: () => server }));
+mock.module('./serverUrl', () => ({ ...addresses, getServerUrl: () => server, resolveServerUrl: () => ({ url: server }) }));
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
-const { channels, fetchVoicePolicy } = await import('./channelStore');
+const { channels, fetchVoicePolicy, persistLastChannel, readLastChannel } = await import('./channelStore');
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
   server = 'https://one.example'; account = '1'; generation += 1; token = 'one';
@@ -54,6 +54,21 @@ test('current session hydrates the Authority policy', async () => {
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('somebody else signs in in another window of this browser: what this window hears about a voice room still counts, and its last room stays its own', () => {
+  token = `h.${btoa(JSON.stringify({ sub: '1' }))}.s`;
+  socketStore.set({ ...fakeSocket });
+  account = '2';
+  heard.get('channel-updated')!({ channelId: 'voice', voiceSettings: { userLimit: 4 } });
+  expect(get(channels)[0].voiceSettings?.userLimit).toBe(4);
+  const kept = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value) } });
+  try {
+    persistLastChannel('voice');
+    token = token.replace(btoa(JSON.stringify({ sub: '1' })), btoa(JSON.stringify({ sub: '2' })));
+    expect(readLastChannel()).toBeNull();
+  } finally { delete (globalThis as { localStorage?: unknown }).localStorage; }
+});
+
 test('the rules of a voice room are asked for once it is joined, and a refusal is not repeated', async () => {
   const asked: string[] = [];
   let joined = false;
@@ -78,6 +93,36 @@ test('the rules of a voice room are asked for once it is joined, and a refusal i
     channels.update((list) => [...list]);
     await settle();
     expect(asked).toHaveLength(3);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('what the live connection says of the rules meanwhile is newer than an answer on its way, and two saves end with the second', async () => {
+  const { updateChannelSettings } = await import('./channelStore');
+  const answers: ((response: Response) => void)[] = [];
+  globalThis.fetch = (() => new Promise<Response>((done) => { answers.push(done); })) as unknown as typeof fetch;
+  const turn = () => new Promise((done) => setTimeout(done, 0));
+  const limit = () => get(channels)[0].voiceSettings?.userLimit;
+  const save = (userLimit: number) => updateChannelSettings('voice', { voiceSettings: { userLimit } });
+  const rules = (userLimit: number) => new Response(JSON.stringify({ voiceSettings: { userLimit } }));
+  try {
+    socketStore.set({ ...fakeSocket });
+    for (const ask of [() => fetchVoicePolicy('voice'), () => save(3)]) {
+      const asked = ask();
+      await turn();
+      heard.get('channel-updated')!({ channelId: 'voice', voiceSettings: { userLimit: 9 } });
+      answers.pop()!(rules(3));
+      await asked;
+      expect(limit()).toBe(9);
+    }
+    const saves = [save(4), save(5)];
+    await turn();
+    expect(answers).toHaveLength(1);
+    answers.pop()!(rules(4));
+    await turn();
+    expect(limit()).toBe(4);
+    // Saved, but the answer breaks off in the middle: the room has what was sent.
+    answers.pop()!(new Response('{"voiceSet'));
+    expect([await Promise.all(saves), limit()]).toEqual([[true, true], 5]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -190,26 +235,4 @@ test('a save carries who speaks in a listen-only room only when it was changed',
     expect(sent).toEqual([{ listenOnlySpeakers: 'moderators' }, { userLimit: 5 }]);
     expect(get(channels)[0].voiceSettings?.listenOnlySpeakers).toBe('moderators');
   } finally { globalThis.fetch = originalFetch; }
-});
-
-test('how long a private chat keeps its messages is saved once, and nothing else is asked', async () => {
-  const { updateChannelSettings } = await import('./channelStore');
-  const events: string[] = [];
-  const quiet = fakeSocket.emit;
-  fakeSocket.emit = (name?: string) => { events.push(String(name)); };
-  const saved: string[] = [];
-  globalThis.fetch = (async (url: string) => { saved.push(url); return new Response('{}'); }) as unknown as typeof fetch;
-  channels.set([
-    { id: 'dm-1-2', name: '', createdAt: 0, type: 'dm', autoDeleteAfter: '24h' },
-    { id: 'g', name: 'Crew', createdAt: 0, type: 'group', autoDeleteAfter: '24h' },
-    { id: 'room', name: 'Room', createdAt: 0, type: 'text', autoDeleteAfter: '24h' }
-  ] as any);
-  try {
-    for (const id of ['dm-1-2', 'g']) await updateChannelSettings(id, { autoDeleteAfter: '7d' });
-    expect(events).toEqual([]);
-    await updateChannelSettings('room', { autoDeleteAfter: '7d' });
-    expect(events).toEqual(['update-channel-settings']);
-    expect(saved.length).toBe(3);
-    expect(get(channels).map((channel) => channel.autoDeleteAfter)).toEqual(['7d', '7d', '7d'] as any);
-  } finally { globalThis.fetch = originalFetch; fakeSocket.emit = quiet; }
 });

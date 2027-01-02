@@ -188,6 +188,9 @@
 	min-width: 0;
 	padding-top: 24px;
 }
+.admin-workbench .admin-setup-waits {
+	margin-bottom: 24px;
+}
 .admin-workbench .admin-read-error {
 	max-width: 1040px;
 	box-sizing: border-box;
@@ -798,11 +801,12 @@
 	}
 	/* One figure a line, its number at the end of it. */
 	.admin-workbench .admin-summary-grid {
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0;
 		margin-left: 0;
 		clip-path: none;
 	}
-	.admin-workbench .admin-summary {
+	.admin-workbench .admin-summary-grid > .admin-summary {
 		grid-template-columns: minmax(0, 1fr) auto;
 		gap: 0 16px;
 		padding: 10px 0;

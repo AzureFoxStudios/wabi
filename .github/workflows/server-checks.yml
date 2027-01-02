@@ -20,6 +20,9 @@ on:
       # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
       - 'docs/audits/**'
       - 'frontend/src/app.html'
+      - 'frontend/src/lib/whiteboard/boardChange.cases.json'
+      - 'frontend/src/lib/galleryFilter.ts'
+      - 'frontend/src/lib/shaders/shaderFile.ts'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
@@ -134,8 +137,9 @@ jobs:
       - name: A room shows the same messages after a restart
         run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
 
+      # In a folder on the disk: it counts what reaches one, and TMPDIR above lies in memory.
       - name: What a message costs the disk, and that everybody gets it
-        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --check
+        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --folder "$RUNNER_TEMP" --check
 
       # ------------------------------------------------------------------
       # Placeholder: future "deploy to a test box + smoke wabi.chat"
