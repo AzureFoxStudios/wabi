@@ -4,6 +4,7 @@
  * of their own, and the owner can read the list.
  */
 import { fetchWithTimeout, getApiBase, safeJsonParse } from '$lib/api/utils';
+import { normalizeServerUrl } from '$lib/serverUrl';
 
 export type StaffPasswordReset = {
 	id: string;
@@ -21,6 +22,28 @@ export type StaffPasswordReset = {
 export function staffPasswordResetAt(answer: unknown): number | undefined {
 	const at = (answer as { staffPasswordReset?: { at?: unknown } | null } | null)?.staffPasswordReset?.at;
 	return typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;
+}
+
+const HANDED_OVER = 'wabi.staffReset.signedIn';
+
+/** Somebody signed in on the page of an invitation. The app that opens next tells them, as its own sign-in page does. */
+export function handOverStaffReset(server: string, answer: unknown): void {
+	const at = staffPasswordResetAt(answer);
+	try {
+		if (at) sessionStorage.setItem(HANDED_OVER, JSON.stringify({ server: normalizeServerUrl(server), at }));
+		else sessionStorage.removeItem(HANDED_OVER);
+	} catch { /* then the next sign-in with the password says it */ }
+}
+
+/** Once, and only for the server it was said by. */
+export function takeStaffReset(server: string | null): number | null {
+	try {
+		const kept = JSON.parse(sessionStorage.getItem(HANDED_OVER) ?? 'null') as { server?: unknown; at?: unknown } | null;
+		sessionStorage.removeItem(HANDED_OVER);
+		return server && kept?.server === normalizeServerUrl(server) ? staffPasswordResetAt({ staffPasswordReset: kept }) ?? null : null;
+	} catch {
+		return null;
+	}
 }
 
 /** The record, newest first. The server answers only the owner; a refusal throws. */

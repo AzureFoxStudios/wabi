@@ -14,7 +14,9 @@ mock.module('../desktopHosting', () => ({
 		return { proxyPort: name === 'tailcat_visit' ? 20111 : 20222, tunnelKey: 'ab'.repeat(32), sameAddress: true, openToLocalPrograms: false };
 	}
 }));
-mock.module('../tunnelDoor', () => ({ doorOf: () => null, useDoor: () => {} }));
+/** Which ways were only for a visit. */
+const visits: boolean[] = [];
+mock.module('../tunnelDoor', () => ({ doorOf: (status: { visiting?: boolean }) => { visits.push(status.visiting === true); return null; }, useDoor: () => {} }));
 mock.module('../authSession', () => ({ clearAuthSession: () => {}, clearStoredIdentity: () => {}, getAuthToken: () => null }));
 mock.module('./community', () => ({
 	checkCommunityForJoin: async (server: string) => {
@@ -33,7 +35,7 @@ const never = async () => { throw new Error('signed in again'); };
 const far = () => comeFromAfar(door, async () => {});
 
 beforeEach(() => {
-	went.length = asked.length = 0;
+	went.length = asked.length = visits.length = 0;
 	answers = { connect: [{ address: null }, { address: 'tcHome', pipePort: 3002 }] };
 	globalThis.fetch = (async (url: string, options: RequestInit) => {
 		const path = new URL(url).pathname.replace('/api/addons/tailcat/', '');
@@ -66,6 +68,7 @@ test('this computer gets in with its own key, and only after the place has let i
 	// The last one goes over its own way: from then on the place may end the invitation's key.
 	expect(went).toEqual(['tailcat_register_key', 'keys', 'connect', 'connect', 'tailcat_connect tcHome place', 'look 20222', 'connect']);
 	expect(asked.at(-1)).toBe('http://127.0.0.1:20222/api/addons/tailcat/connect');
+	expect(visits).toEqual([true, false]);
 });
 
 test('when the signal is lost on the last step, the next press goes on', async () => {
@@ -109,6 +112,16 @@ test('a sign-in that ran out meanwhile is renewed, once', async () => {
 	const other = far();
 	await other.arrive();
 	await expect(other.moveIn(old, async () => old)).rejects.toThrow('Sign in again');
+});
+
+test('a renewed sign-in stays, also when a later step fails', async () => {
+	const way = far();
+	await way.arrive();
+	answers.tailcat_connect = ['could not bind the private tunnel forwarder'];
+	const old = { ...account, accessToken: 'old' };
+	await expect(way.moveIn(old, async () => account)).rejects.toThrow('join_page.problem_no_way');
+	// The page still holds the old one.
+	expect((await way.moveIn(old, never)).account).toBe(account);
 });
 
 test('what the app itself says about a failure stays in the log', async () => {

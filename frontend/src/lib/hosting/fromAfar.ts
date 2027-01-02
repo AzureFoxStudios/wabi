@@ -26,10 +26,10 @@ async function native<T>(name: string, args?: Record<string, unknown>): Promise<
 	}
 }
 
-async function through(opening: Promise<Tunnel>): Promise<{ server: string; before: boolean }> {
+async function through(opening: Promise<Tunnel>, visiting = false): Promise<{ server: string; before: boolean }> {
 	const tunnel = await opening;
 	// Every request needs the tunnel's key from here on.
-	useDoor(doorOf({ connected: true, ...tunnel }));
+	useDoor(doorOf({ connected: true, visiting, ...tunnel }));
 	return { server: `http://127.0.0.1:${tunnel.proxyPort}`, before: tunnel.sameAddress };
 }
 
@@ -49,6 +49,8 @@ export function comeFromAfar({ address, port, key }: FarDoor, pause = wait) {
 	let home: { address: string; pipePort: number } | null = null;
 	/** Where the app finds the place from now on, once it does. */
 	let own = '';
+	/** The sign-in that took the place of one that had run out. A step after it may still fail, and the next press goes on with this one. */
+	let renewed: HostAccount | null = null;
 
 	/** The place answers there. The app dials again by itself meanwhile, so the first silence is no answer. */
 	async function answers(server: string): Promise<string> {
@@ -61,7 +63,7 @@ export function comeFromAfar({ address, port, key }: FarDoor, pause = wait) {
 
 	/** Opens the way with the invitation's key, or with this computer's own once it has one. Where the place is then. */
 	async function arrive(): Promise<string> {
-		return answers(home ? await settle(home) : (visited ||= (await through(native<Tunnel>('tailcat_visit', { address, pipePort: port, key }))).server));
+		return answers(home ? await settle(home) : (visited ||= (await through(native<Tunnel>('tailcat_visit', { address, pipePort: port, key }), true)).server));
 	}
 
 	/** Somebody who has an account there already, on another computer or from a try before this one. */
@@ -82,12 +84,13 @@ export function comeFromAfar({ address, port, key }: FarDoor, pause = wait) {
 
 	/** From the invitation's key to this computer's own. After a lost signal it goes on where it was. `again` signs in once more. */
 	async function moveIn(account: HostAccount, again: () => Promise<HostAccount>): Promise<{ server: string; account: HostAccount }> {
+		account = renewed ?? account;
 		const member = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
 			const as = () => ask<T>(`${visited}/api/addons/tailcat/${path}`, { ...options, headers: { Authorization: `Bearer ${account.accessToken}` } });
 			try { return await as(); }
 			catch (cause) {
 				if (!(cause instanceof SignedOut)) throw cause;
-				account = await again();
+				account = renewed = await again();
 				return as();
 			}
 		};

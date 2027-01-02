@@ -167,6 +167,25 @@ test('of two places in other houses, the one that is not connected waits', () =>
 	forgetTunnelAddress('http://127.0.0.1:42000');
 });
 
+test('however often somebody came in by an invitation, a saved place is still opened', async () => {
+	const visit = (port: number) => useDoor(doorOf({ connected: true, proxyPort: port, tunnelKey: KEY, visiting: true }));
+	for (let port = 43000; port < 43100; port++) visit(port);
+	const asked: number[] = [];
+	const nothing = async () => ({ connected: false, proxyPort: null });
+	// Still this window: nothing goes to a way in that is shut.
+	useDoor(null);
+	await expect(view.fetch('http://127.0.0.1:43000/x')).rejects.toThrow('Private access is not connected');
+	await installTunnelDoor(nothing, true, { url: DOOR, open: async (port) => { asked.push(port); return null; } });
+	expect(asked).toEqual([41000]);
+	// The same address as a place of its own is kept like any other.
+	visit(43100);
+	expect(isTunnelAddress('http://127.0.0.1:43100')).toBe(false);
+	useDoor(doorOf({ connected: true, proxyPort: 43100, tunnelKey: KEY }));
+	expect(isTunnelAddress('http://127.0.0.1:43100')).toBe(true);
+	useDoor(null);
+	forgetTunnelAddress('http://127.0.0.1:43100');
+});
+
 test('the browser is another program', () => {
 	expect(closedToOthers(`${DOOR}/x`)).toBe(true);
 	expect(closedToOthers('http://127.0.0.1:41001/x')).toBe(false);

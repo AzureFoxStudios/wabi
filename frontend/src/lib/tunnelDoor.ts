@@ -23,6 +23,8 @@ export type TunnelDoor = {
 	key: string;
 	/** Whether other programs on this computer get through without the key. */
 	open: boolean;
+	/** Only for joining, with an invitation's key. Nobody comes back to this address. */
+	visiting?: boolean;
 };
 export type TunnelStatus = { connected: boolean; proxyPort: number | null; tunnelKey?: string | null; openToLocalPrograms?: boolean; visiting?: boolean };
 
@@ -37,6 +39,8 @@ const OPENING_MS = 12_000;
 
 let door: TunnelDoor | null = null;
 let addresses = new Set<string>();
+/** The ones somebody only came in by. This window sends nothing there either once they are shut, but they take no room from places that are saved. */
+const visits = new Set<string>();
 
 /** Whether `rest` is where an address goes on after its host and port. */
 const ends = (rest: string): boolean => rest === '' || /^[/?#]/.test(rest);
@@ -120,12 +124,19 @@ function readAddresses(): Set<string> {
 	}
 }
 
-function keepAddress(origin: string): void {
-	addresses = readAddresses();
-	addresses.delete(origin);
-	addresses.add(origin);
-	addresses = new Set([...addresses].slice(-64));
-	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...addresses])); } catch { /* This window still knows it. */ }
+function keepAddress({ origin, visiting }: TunnelDoor): void {
+	const kept = readAddresses();
+	if (visiting && !kept.has(origin)) {
+		visits.add(origin);
+		addresses = new Set([...kept, ...visits]);
+		return;
+	}
+	visits.delete(origin);
+	kept.delete(origin);
+	kept.add(origin);
+	const last = [...kept].slice(-64);
+	addresses = new Set([...last, ...visits]);
+	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify(last)); } catch { /* This window still knows it. */ }
 }
 
 /**
@@ -143,9 +154,12 @@ export const isTunnelAddress = (url: string): boolean => readAddresses().has(url
 export function forgetTunnelAddress(url: string): boolean {
 	const origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(url)?.[0];
 	if (!origin || origin === door?.origin) return false;
-	addresses = readAddresses();
-	if (!addresses.delete(origin)) return false;
-	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...addresses])); } catch { /* This window still knows it. */ }
+	const kept = readAddresses();
+	const was = kept.delete(origin);
+	visits.delete(origin);
+	addresses = new Set([...kept, ...visits]);
+	if (!was) return false;
+	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...kept])); } catch { /* This window still knows it. */ }
 	return true;
 }
 
@@ -339,18 +353,18 @@ function rawHasKey(element: Element): boolean {
 function validDoor(value: unknown): TunnelDoor | null {
 	const given = value as Partial<TunnelDoor> | null;
 	return given && DOOR_ADDRESS.test(given.origin ?? '') && /^[0-9a-f]{64}$/.test(given.key ?? '')
-		? { origin: given.origin!, key: given.key!, open: given.open === true } : null;
+		? { origin: given.origin!, key: given.key!, open: given.open === true, ...(given.visiting === true && { visiting: true }) } : null;
 }
 
 export function doorOf(status: TunnelStatus | null): TunnelDoor | null {
-	return status?.connected ? validDoor({ origin: `http://127.0.0.1:${status.proxyPort}`, key: status.tunnelKey, open: status.openToLocalPrograms }) : null;
+	return status?.connected ? validDoor({ origin: `http://127.0.0.1:${status.proxyPort}`, key: status.tunnelKey, open: status.openToLocalPrograms, visiting: status.visiting }) : null;
 }
 
 /** Use this door from now on, or none. */
 export function useDoor(next: TunnelDoor | null): void {
 	door = next;
 	if (next) {
-		keepAddress(next.origin);
+		keepAddress(next);
 		hookRequests();
 	}
 	channel?.postMessage({ door: next });
@@ -404,7 +418,7 @@ export async function installTunnelDoor(
 		channel!.onmessage = ({ data }) => {
 			if (!data || !('door' in data)) return;
 			door = validDoor(data.door);
-			if (door) { keepAddress(door.origin); hookRequests(); }
+			if (door) { keepAddress(door); hookRequests(); }
 			done();
 		};
 	});

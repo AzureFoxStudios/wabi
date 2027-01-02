@@ -6,6 +6,7 @@
 	import { getConfiguredServerUrl, noServerYet, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
+	import { takeStaffReset } from '$lib/staffPasswordReset';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
@@ -336,6 +337,7 @@
 				startupMark('page:socket:init:end');
 				startupMeasure('page:socket:init:call', 'page:socket:init:start', 'page:socket:init:end');
 				loggedIn = true;
+				staffResetAt = takeStaffReset(getConfiguredServerUrl());
 				// A restored session must also (re)register push, not just an
 				// explicit login: the browser subscription outlives sessions, so
 				// this is what rebinds it to whoever is signed in now. Without it,
