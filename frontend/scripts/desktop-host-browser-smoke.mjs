@@ -386,7 +386,7 @@ try {
     await button('Sign in').click();await page.getByRole('alert').filter({hasText:'Name or password is wrong'}).waitFor();
     await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Sign in').click();await opened();
     assert.equal(tunnels.at(-1).name,'tailcat_connect');
-    assert.deepEqual(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.staffReset.signedIn'))),{server:'http://127.0.0.1:20222',at:1766000000000},'the app that opens says that staff set the password');await page.evaluate(()=>sessionStorage.clear());
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.staffReset.signedIn'))),{server:'http://127.0.0.1:20222',user:74,at:1766000000000},'the app that opens says that staff set the password');await page.evaluate(()=>sessionStorage.clear());
   });
   await check('From another house: the change-over fails, the account stands, and the next press gets in',async()=>{
     await page.evaluate(()=>{localStorage.removeItem('wabi.join.name')});deadWays=1;await paste(FAR);

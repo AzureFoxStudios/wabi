@@ -337,7 +337,7 @@
 				startupMark('page:socket:init:end');
 				startupMeasure('page:socket:init:call', 'page:socket:init:start', 'page:socket:init:end');
 				loggedIn = true;
-				staffResetAt = takeStaffReset(getConfiguredServerUrl());
+				staffResetAt = takeStaffReset(getConfiguredServerUrl(), getStoredDbUserId());
 				// A restored session must also (re)register push, not just an
 				// explicit login: the browser subscription outlives sessions, so
 				// this is what rebinds it to whoever is signed in now. Without it,
