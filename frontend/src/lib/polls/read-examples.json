@@ -65,6 +65,11 @@
 		"poll": { "question": "What does ``` do?", "answers": ["A fence", "Nothing"], "one": true, "ends": null }
 	},
 	{
+		"name": "its last line may be longer than its first",
+		"text": "```poll\nWhen do we play?\n- Friday\n- Saturday\n`````\nSee you there!",
+		"poll": { "question": "When do we play?", "answers": ["Friday", "Saturday"], "one": true, "ends": null }
+	},
+	{
 		"name": "another word that begins like it",
 		"text": "```pollen\nWhen do we play?\n- Friday\n- Saturday\n```",
 		"poll": null

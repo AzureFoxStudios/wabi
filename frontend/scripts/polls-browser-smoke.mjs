@@ -125,10 +125,12 @@ for (let n = 1; n <= 130; n++) await gardener.say(orchard, `basket ${n}`);
 
 const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 const errors = [];
+// A machine that builds something else beside this is slow.
+const PATIENCE = Number(process.env.WABI_E2E_PATIENCE) || 60_000;
 const open = async (options) => {
 	const context = await browser.newContext(options);
 	const next = await context.newPage();
-	next.setDefaultTimeout(25_000);
+	next.setDefaultTimeout(PATIENCE);
 	next.on('pageerror', (error) => errors.push(error.message));
 	return next;
 };
@@ -443,7 +445,7 @@ await part('the sign of an answer among the reactions is the same vote', async (
 	await has(sweets, friend, '2');
 	await menuOf(page, 'Which sweets?', 'Add reaction');
 	await page.locator('.emoji-picker input[type="search"]').fill('keycap');
-	await page.locator('.emoji-btn[title*="one" i]').first().click();
+	await page.locator('.emoji-btn[title^="keycap: 1"]').first().click();
 	await has(sweets, friend, '1');
 	assert.deepEqual(await picked(poll), ['Fudge']);
 });
@@ -520,14 +522,15 @@ await part('cancelled and opened again, the form has the question and the answer
 	await page.getByRole('button', { name: 'Cancel' }).click();
 });
 await part('a forwarded poll is a quote without votes', async () => {
-	await menuOf(page, 'Say today:', 'Forward');
+	await gardener.say(orchard, `Pass it on:\n${pollOf('Which nut?', ['Hazel', 'Walnut'])}`);
+	await menuOf(page, 'Pass it on:', 'Forward');
 	const dialog = page.getByRole('dialog', { name: 'Forward message' });
 	await dialog.locator('.row').filter({ hasText: /garden(?!er)/ }).click();
 	await dialog.getByRole('button', { name: 'Forward', exact: true }).click();
 	await dialog.waitFor({ state: 'detached' });
 	await go(page, chat);
-	const copy = messageOf(page, 'Which fruit?');
-	await copy.locator('blockquote').getByText('Quince').waitFor();
+	const copy = messageOf(page, 'Which nut?');
+	await copy.locator('blockquote').getByText('Walnut').waitFor();
 	assert.equal(await copy.locator('.poll, .poll-place').count(), 0);
 	await copy.screenshot({ path: `${shots}/forwarded.jpg`, type: 'jpeg', quality: 70 });
 });
@@ -558,7 +561,7 @@ await part('a post in an announcement room shows its poll below what it opens wi
 		localStorage.setItem('wabi_has_logged_in', 'true');
 	}, { base, visitor });
 	const guest = await context.newPage();
-	guest.setDefaultTimeout(25_000);
+	guest.setDefaultTimeout(PATIENCE);
 	try {
 		await guest.goto(base);
 		await waitForAppShell(guest);
@@ -616,7 +619,7 @@ await part('a poll that is open over midnight ends on the screen, and takes no v
 	await signIn(late, 'beekeeper');
 	await go(late, orchard);
 	await late.locator('.messages .message').first().waitFor();
-	const soon = await gardener.say(orchard, pollOf('Who locks up?', ['Ruth', 'Paul'], `ends: ${new Date(Date.now() + 15_000).toISOString()}\n`));
+	const soon = await gardener.say(orchard, pollOf('Who locks up?', ['Ruth', 'Paul'], `ends: ${new Date(Date.now() + 30_000).toISOString()}\n`));
 	const poll = pollBy(late, 'Who locks up?');
 	await pick(poll, 'Ruth').click();
 	await has(soon, friend, '1');
@@ -626,7 +629,7 @@ await part('a poll that is open over midnight ends on the screen, and takes no v
 	await poll.locator('.poll__bar').first().waitFor();
 	await menuOf(late, 'Who locks up?', 'Add reaction');
 	await late.locator('.emoji-picker input[type="search"]').fill('keycap');
-	await late.locator('.emoji-btn[title*="two" i]').first().click();
+	await late.locator('.emoji-btn[title^="keycap: 2"]').first().click();
 	await toast(late, "This poll has ended, so your vote doesn't count.");
 	await has(soon, friend, '1');
 });

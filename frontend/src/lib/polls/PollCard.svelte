@@ -173,6 +173,7 @@
 	.poll__seen, .poll__hint {
 		color: var(--w-mute);
 		font-size: calc(12px * var(--w-fs));
+		line-height: 1.5;
 	}
 	.poll__hint { margin-bottom: 0.5rem; }
 	.poll__answers { display: grid; gap: 0.4rem; }

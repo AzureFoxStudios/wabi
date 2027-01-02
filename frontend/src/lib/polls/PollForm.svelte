@@ -197,7 +197,7 @@
 </BaseModal>
 
 <style>
-	.poll-form { display: grid; gap: 0.45rem; padding-bottom: 20px; }
+	.poll-form { display: grid; gap: 0.45rem; }
 	.poll-form__label { margin: 0.25rem 0 0; color: var(--w-mute); font-size: calc(12px * var(--w-fs)); }
 	.poll-form__why { margin: 0.2rem 0 0; color: var(--w-mute); font-size: calc(12px * var(--w-fs)); }
 	.poll-form__error { margin: 0; color: var(--w-danger); }
