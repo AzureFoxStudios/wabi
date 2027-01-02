@@ -7,13 +7,14 @@
 // 2026). When one is passed, look first at what was added: `node scripts/check-first-visit.mjs --list`.
 // docs/plans/2026-12-23-first-visit.md says what the numbers mean for somebody on a slow line.
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
-import { DOOR_SECTIONS, lightPart } from '../src/lib/i18n/door/sections.ts';
+import { DOOR_SECTIONS, lightPart, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections.ts';
+import { textKeys } from './text-keys.mjs';
 
 const LIMITS = {
 	'sign-in page': { files: 20, kB: 430 },
-	'app after sign-in, on top': { files: 14, kB: 720 },
+	'app after sign-in, on top': { files: 14, kB: 620 },
 	// A person with one bar of signal waits for every one of these before they can type their name.
 	'invitation': { files: 16, kB: 140 },
 	// They write here while the app is still on its way (src/lib/firstRoom).
@@ -122,6 +123,36 @@ for (const [files, comes, list] of [[door, (section) => DOOR_SECTIONS.includes(s
 			if (section in catalog && at(catalog, key) !== undefined && !comes(section, key)) problems.push(`${list} in src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${key}`);
 		}
 	}
+}
+
+// The language files are cut in two by the build (`appMessages` in scripts/first-visit-build.ts). No text may be lost by
+// that, the app has to have every text its own files say, and whatever says another one waits for it.
+const keysOf = (words, above = '') => Object.entries(words).flatMap(([name, text]) => text && typeof text === 'object' ? keysOf(text, `${above}${name}.`) : [above + name]);
+for (const [code, files] of Object.entries(visit.languages)) {
+	const whole = JSON.parse(text(`src/lib/i18n/locales/${code}.json`)), parts = {};
+	for (const part of ['app', 'later']) {
+		const [file] = files[part].map(plain).filter((path) => chunks.get(path)?.modules.some((id) => id.endsWith(`/i18n/${part}/${code}.ts`)));
+		parts[part] = new Set(file ? keysOf(Object.values(await import(pathToFileURL(`${root}build/${file}`).href)).find((value) => value && typeof value === 'object') ?? {}) : []);
+		if (!parts[part].size) problems.push(`The ${part} part of the language ${code} is empty or gone: this check no longer finds what it should measure.`);
+	}
+	const has = (key) => DOOR_SECTIONS.includes(key.split('.')[0]) || parts.app.has(key);
+	const ofOnePage = (key) => SECTIONS_OF_ONE_PAGE.includes(key.split('.')[0]);
+	const lost = keysOf(whole).filter((key) => !has(key) && !parts.later.has(key) && !ofOnePage(key));
+	if (lost.length) problems.push(`The build lost ${lost.length} texts of the language ${code}: ${lost.slice(0, 5).join(', ')}`);
+	if (code !== 'en') continue;
+	const missing = (files, except = () => false) => files.flatMap((file) => chunks.get(file)?.modules ?? []).filter((id) => /\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id) && !/\/src\/lib\/i18n\//.test(id)).flatMap((id) => textKeys(readFileSync(id, 'utf8'), catalog).filter((key) => !has(key) && !except(key)).map((key) => `${key} (${id.replace(/.*\/frontend\//, '')})`));
+	for (const lack of missing([...app])) problems.push(`The app opens without a text that it says: ${lack}`);
+	const needs = new Map();
+	const waits = (file) => { if (!needs.has(file)) needs.set(file, missing([...withImports([file])].filter((one) => !app.has(one) && !door.has(one)), ofOnePage).length > 0); return needs.get(file); };
+	if (visit.room.map(plain).some(waits)) problems.push('The small room after an invitation waits for the words of every other screen.');
+	let gated = 0;
+	for (const file of chunks.keys()) for (const [, before, path] of readFileSync(`${root}build/${file}`, 'utf8').matchAll(/(.{0,20})\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
+		const target = [...chunks.keys()].find((one) => one.split('/').at(-1) === path.split('/').at(-1));
+		if (!target || /\/nodes\//.test(target) || !waits(target)) continue;
+		gated++;
+		if (!before.endsWith('__wabiWithWords(')) problems.push(`${file} opens ${path} without waiting for its words.`);
+	}
+	if (gated < 20) problems.push(`Only ${gated} screens wait for their words: this check no longer finds what it should measure.`);
 }
 
 if (problems.length) {

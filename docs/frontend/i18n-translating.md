@@ -94,6 +94,8 @@ import { _ as t } from '$lib/i18n';
 
 To wire a new component: import the helper, replace hardcoded UI strings with `$_('section.key')` calls, and add the keys to `en.json` **plus every existing locale file** (the checker enforces this). Run `bun run check:i18n` before pushing.
 
+The build cuts every language in two: what the app says right after the sign-in, and everything else, which follows a moment later. It finds the texts by their names in the code, so write a name out (`'chat.dm.voice_call_title'`) or at least its beginning (`` `calls.end_${why}` ``). A name that is put together completely from variables is not found. More in [the first visit](../plans/2026-12-23-first-visit.md).
+
 ## Known gaps / roadmap
 
 1. ~257 dead catalog keys should either be wired up or removed from all locales.

@@ -4,7 +4,7 @@
 	import '../../styles/light.css';
 	import { onDestroy, onMount, type Component, type Snippet } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
-	import { initI18n, loadAllMessages } from '$lib/i18n';
+	import { addDoorWords, initI18n, loadAllMessages } from '$lib/i18n';
 	import { injectNeutralBranding, isNeutralBrandingEnabled } from '$lib/components/loginHelpers';
 	import { isDesktopTauri } from '$lib/tauri-platform';
 
@@ -26,7 +26,7 @@
 
 	onMount(() => {
 		injectNeutralBranding(isNeutralBrandingEnabled());
-		if (isDesktopTauri()) void Promise.all([import('$lib/components/DesktopTitlebar.svelte'), loadAllMessages()]).then(([bar]) => { Titlebar = bar.default; });
+		if (isDesktopTauri()) void Promise.all([import('$lib/components/DesktopTitlebar.svelte'), loadAllMessages(), import('$lib/i18n/door/en').then(({ default: words }) => addDoorWords(words))]).then(([bar]) => { Titlebar = bar.default; });
 	});
 </script>
 

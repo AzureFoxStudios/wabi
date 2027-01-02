@@ -1,7 +1,7 @@
 /**
  * The parts of the language files that the sign-in page, the opening page and the frame around every page but an invitation use.
  * A production build ships only these with the first page (the `wabi-door-messages` plugin in
- * vite.config.ts); the whole file follows with the app, see `loadAllMessages`. A whole file is
+ * vite.config.ts); what else the app says follows with it, and the rest right behind. A whole file is
  * 170 to 250 kB on the line, these parts are about 20.
  *
  * `node scripts/check-first-visit.mjs`, after a build, names a part that is used there and missing here.
@@ -29,6 +29,9 @@ const LIGHT_WORDS = [
 
 /** What the opening page tells below the way in. It comes with that page alone (lib/opening/words.ts). */
 export const OPENING_SECTIONS = ['opening_story'] as const;
+
+/** Sections that a page brings in a file of its own, and nobody else says: the app's two parts of a language leave them out. */
+export const SECTIONS_OF_ONE_PAGE: readonly string[] = [...OPENING_SECTIONS];
 
 export function doorPart<Messages extends object>(all: Messages, sections: readonly string[] = DOOR_SECTIONS): Messages {
 	return Object.fromEntries(Object.entries(all).filter(([section]) => sections.includes(section))) as Messages;
