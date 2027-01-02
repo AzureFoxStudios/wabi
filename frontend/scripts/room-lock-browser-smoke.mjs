@@ -36,9 +36,15 @@ try {
 		await ann.paint('camera'); await ann.camera();
 		for (const one of [bob, cat]) await one.moves(ann, 'camera', 'under lock');
 		await ann.paint('screen'); await ann.call('startScreenShare');
-		for (const one of [bob, cat]) await one.seesInGroup(ann, 'screen', true, 'under lock');
+		for (const one of [bob, cat]) await one.moves(ann, 'screen', 'under lock', 1);
+		await until('cat, who only listens, has the screen and the camera of ann on the call screen', () => cat.page.evaluate(async () => {
+			(await import('/src/lib/calling.ts')).openChannelCallPanel();
+			const seen = () => ['.cstage-hero-item', '.cstage-tile'].map((what) => document.querySelector(`.call-stage ${what} video`)?.getVideoPlaybackQuality().totalVideoFrames ?? 0), before = seen();
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			return seen().every((frames, i) => frames > before[i]) || before;
+		}));
 		await locked('with pictures', ...team);
-		await picture(ann, 'room-locked');
+		await picture(ann, 'room-locked'); await picture(cat, 'room-listens');
 		assert.deepEqual(pieces(cat).filter(({ payload }) => payload), [], 'who only listens sends neither sound nor pictures');
 		await enough(ann, bob);
 		await leave(...team);
