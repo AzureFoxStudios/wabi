@@ -48,7 +48,9 @@ export type ShortCard = Omit<ProjectCard, 'description' | 'notes' | 'checklist'>
 export type ListedCard = ProjectCard | ShortCard;
 export const isShort = (card: ListedCard): card is ShortCard => 'short' in card;
 /** Enough for a place that shows a line or two. */
-export const startOf = (card: ListedCard): string => (isShort(card) ? card.short.start : card.description);
+export const startOf = (card: ListedCard): string => (!isShort(card) ? card.description : [...card.short.start].length < START ? card.short.start : `${card.short.start.trimEnd()}…`);
+/** As much of it as the server gives (`without_texts` in api/project_tasks.rs). */
+const START = 80;
 /** The checklist in numbers, or null without one. */
 export function stepsOf(card: Pick<ProjectCard, 'checklist'> | Pick<ShortCard, 'short'>): { done: number; total: number } | null {
 	if ('short' in card) return card.short.steps ? { done: card.short.ticked, total: card.short.steps } : null;

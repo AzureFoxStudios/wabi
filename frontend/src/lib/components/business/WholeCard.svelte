@@ -11,7 +11,7 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { wholeCard } from '$lib/business/projectCardApi';
-	import { isShort, type ListedCard, type ProjectCard } from '$lib/business/sharedCards';
+	import { isShort, startOf, type ListedCard, type ProjectCard } from '$lib/business/sharedCards';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -55,7 +55,7 @@
 </script>
 
 {#snippet waiting(short: ListedCard)}
-	{#if isShort(short) && short.short.start}<p class="start">{short.short.start}</p>{/if}
+	{#if startOf(short)}<p class="start">{startOf(short)}</p>{/if}
 	{#if failed}<Notice title={$_('project_calendar.open_failed')} onretry={() => again(short)} retryLabel={$_('common.retry')} />
 	{:else}<LoadLine label={$_('common.loading')} />{/if}
 {/snippet}
