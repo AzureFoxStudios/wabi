@@ -1104,9 +1104,11 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
 }
 
 /// Delete a guest's account, unless it got a password in the meantime: then it
-/// is a member's. Both hold GRANTS, so they never cross.
+/// is a member's. Both hold GRANTS, so they never cross. Nobody may call this
+/// with the membership gate: GRANTS comes first.
 pub(crate) async fn end_guest(state: &SioState, guest: i64) -> bool {
     let _grants = crate::api::invites::GRANTS.lock().await;
+    let _membership = state.app.membership_gate.read().await;
     match state.app.wdb.get_user(guest as u64).await {
         Ok(Some(row)) if crate::guest_departure::is_guest_row(&row) => {}
         Ok(_) => return false,
@@ -2301,6 +2303,57 @@ mod socket_event_admission_tests {
             event_budgets: Default::default(),
         };
         (directory, state, socket, io, channel, claims)
+    }
+
+    /// GRANTS comes before the membership gate everywhere. A closing connection that
+    /// waited for GRANTS with the gate in hand would stop the whole server as soon as
+    /// somebody held GRANTS and waited for the gate.
+    #[tokio::test]
+    async fn a_visit_that_ends_does_not_wait_for_grants_with_the_membership_gate() {
+        let (_directory, app_state, app, _, _, mut claims) = fixture_app().await;
+        let guest = app_state.wdb.create_user("Guest_leaving", None, "").await.unwrap();
+        claims.sub = guest.to_string();
+        claims.is_guest = true;
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(app_state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap();
+        let open = transport(&app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={}", handshake["sid"].as_str().unwrap());
+        transport(&app, Method::POST, &path, format!("40{}", json!({"token": token}))).await;
+        transport(&app, Method::POST, &path, "42[\"join\",\"ignored\"]".into()).await;
+        let here = |wanted: bool| {
+            let state = live_state(&app_state).unwrap();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while state.connected_users.read().await.values().any(|user| user.db_user_id == Some(guest as i64)) != wanted {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the connection did not get there");
+            }
+        };
+        here(true).await;
+
+        let grants = crate::api::invites::GRANTS.lock().await;
+        app_state.guest_places.visit_ended(guest as i64);
+        transport(&app, Method::POST, &path, "41".into()).await;
+        here(false).await;
+        let gate = tokio::time::timeout(Duration::from_secs(5), app_state.membership_gate.write()).await;
+        assert!(gate.is_ok(), "the closing connection kept the gate while it waited for GRANTS");
+        drop(gate);
+        drop(grants);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while app_state.wdb.get_user(guest).await.unwrap().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the visit did not end");
     }
 
     #[tokio::test]

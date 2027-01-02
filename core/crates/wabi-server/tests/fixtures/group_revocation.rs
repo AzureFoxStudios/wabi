@@ -760,7 +760,7 @@ async fn guest_deleted_on_final_disconnect_is_announced_like_a_group_removal() {
             is_guest: true,
             exp: now + 3600,
             iat: now,
-            jti: "the-visit.first".into(),
+            jti: "7e57.first".into(),
             stepup: false,
             token_type: "access".into(),
         },
@@ -769,13 +769,12 @@ async fn guest_deleted_on_final_disconnect_is_announced_like_a_group_removal() {
     .unwrap();
     let (status, answer) = request(&f.app, Method::POST, "/auth/logout", &signed_out, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    // Queue the disconnect behind the gate, then wait for its read-side cleanup
-    // (which includes the deletion) to finish.
-    let gate = state.membership_gate.write().await;
     SocketClient::transport(&guest.app, Method::POST, &guest.path(), "41".into()).await;
-    tokio::task::yield_now().await;
-    drop(gate);
-    drop(state.membership_gate.write().await);
+    // The account ends after the cleanup, without the gate: see `end_visit`.
+    for _ in 0..200 {
+        if state.wdb.get_user(f.guest).await.unwrap().is_none() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert_deletion_announced_like_a_removal(&state, f).await;
 }
 

@@ -423,6 +423,7 @@ async fn everybody_sees_a_guest_the_way_the_setting_says() {
     assert_eq!(late.init["voiceState"][&voice][0]["profilePicture"], GENERIC);
     s.allow(true).await;
     assert_eq!(s.call(&s.member, Method::GET, &profile, json!(null)).await.1["avatarUrl"], OWN);
+    let _plain = Client::connect(&s.app, &guest_token(&s.state, plain)).await;
     let (_, rows) = s.call(&s.member, Method::GET, "/users", json!(null)).await;
     assert_eq!(person(&rows, plain)["profilePicture"], GENERIC, "a guest without a picture gets the generic one");
 
