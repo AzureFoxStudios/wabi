@@ -35,6 +35,7 @@ export interface CallIdentity {
 
 const POINT = 88; // 65 bytes in base64: a public key. And 64 bytes: a signature.
 const DEVICES = 64;
+const KEYS = [32, 64]; // as it was made, and after a step (sframe.ts)
 const isText = (value: unknown, least: number, most = least): value is string => typeof value === 'string' && value.length >= least && value.length <= most;
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
 
@@ -95,7 +96,7 @@ export async function takeOver(session: string, from: End, me: End, mine: Crypto
 	const sealed = list.find(([device]) => device === me.hello.device), enc = sealed && fromBase64(sealed[1]), ct = sealed && fromBase64(sealed[2]);
 	if (!enc || !ct || !await identity.verify(from.hello.sign, keysText(session, from, kid, list), sig)) return null;
 	const secret = await openFor(mine, tie(session, from, me, kid), enc, ct);
-	return secret?.length === 32 ? secret : null;
+	return secret && KEYS.includes(secret.length) ? secret : null;
 }
 
 /** A call that goes from device to device is locked by the connection itself. What ties that to the two people is who signed for its

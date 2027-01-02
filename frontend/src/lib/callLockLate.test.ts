@@ -33,6 +33,20 @@ describe('what locks a call comes with the first one', () => {
 		expect([now(), get(incomingCall), get(callOfflineNotice)]).toEqual([NOTHING, null, 'Could not answer the call. Check your connection and try again.']);
 	});
 
+	test('the same with the call of a group: while it rang there, and with a call from here', async () => {
+		const socket = connect(), { groupMembership } = await import('./groupAccess');
+		groupMembership.beginConnection();
+		const realm = groupMembership.realm()!;
+		groupMembership.apply({ id: 'trip', name: 'Trip', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', SAM], membershipRevision: '1' } as never, realm);
+		groupMembership.finishInit(realm);
+		incomingCall.set({ userId: SAM, username: 'Sam', isVideoCall: false, channelId: 'trip', channelName: 'Trip' } as never);
+		await settle();
+		expect(way.asked).toBe(1);
+		incomingCall.set(null);
+		await expect(calling.startGroupCall(socket as never, 'trip', 'Trip')).rejects.toThrow();
+		expect([way.asked, socket.sent, now(), get(callOfflineNotice)]).toEqual([2, [], NOTHING, 'Could not join the group call. Check your connection and try again.']);
+	});
+
 	test('it got lost with a call from here: nobody is rung, and the next try asks for it again', async () => {
 		const socket = connect();
 		await expect(calling.startCall(socket as never, SAM, false, { displayName: 'Sam' })).rejects.toThrow();

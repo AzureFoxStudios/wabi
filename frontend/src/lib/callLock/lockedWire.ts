@@ -1,15 +1,26 @@
 /**
  * lockedWire.ts: stands between a call and the connection to the server. The relay and the lane of pictures take it for the
- * connection: what they send is locked on its way out (callLock.ts), and what comes in is opened before they hear of it. Everything
+ * connection: what they send is locked on its way out, and what comes in is opened before they hear of it (PieceLock). Everything
  * that is no piece of the call goes through as it is.
  */
 
-import type { CallLock, LockWire } from './callLock';
+import type { LockWire } from './callLock';
 import type { KeyWords } from './callKeys';
 import type { Piece } from './callPieces';
 
 const MEDIA = 'wabidb-media';
 type Listener = (piece: Piece) => void;
+
+/** What a connection needs of the lock of a call, of two (callLock.ts) or of a group (groupLock.ts). */
+export interface PieceLock {
+	readonly session: string;
+	outgoing(piece: Piece): Piece | Promise<Piece | null> | null;
+	came(piece: Piece): void;
+	attach(wire: LockWire): void;
+	detach(wire: LockWire): void;
+	/** This device is in the room over there now, for the first time or again. */
+	ready?(): void;
+}
 
 export class LockedWire implements LockWire {
 	private readonly listeners = new Set<Listener>();
@@ -17,7 +28,7 @@ export class LockedWire implements LockWire {
 	private queued = 0;
 
 	/** `under`: the connection itself. `anew`: whatever sends over this begins again, with a full picture and how the sound is to be read. */
-	constructor(readonly under: any, private readonly lock: CallLock, private readonly anew: () => void = () => {}) {}
+	constructor(readonly under: any, private readonly lock: PieceLock, private readonly anew: () => void = () => {}) {}
 
 	get id(): string | undefined { return this.under.id; }
 	get connected(): boolean { return this.under.connected; }

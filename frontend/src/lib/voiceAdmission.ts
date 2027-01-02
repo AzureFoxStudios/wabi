@@ -1,6 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { get } from 'svelte/store';
 import { isDeafened, isMuted } from './callingStateStores';
+import { _ } from './i18n';
 import { VoiceTimeoutError } from './voiceTimeout';
 import { isMutedByRoom, keepRoomMute, keptRoomMute, rememberVoiceAdmission, setMutedByRoom } from './voiceAdmissionState';
 
@@ -73,30 +74,44 @@ export async function requestVoiceAdmission(
   return reply;
 }
 
+/** What a device says about itself when it wants to come into the call of a group (callLock/groupLock.ts): its card, or `false` where
+ * it can keep no key. */
+export type GroupCard = string | false;
+/** The server has let this device in. */
+export interface GroupAdmission {
+  /** Somebody else is in the call already. */
+  readonly established: boolean;
+  /** Every other device in it: [account, connection, card]. undefined: an older server, which doesn't say it. */
+  readonly with: unknown;
+  /** Somebody was in it a moment ago who can't lock it, and may be back. */
+  readonly open: boolean;
+}
+const letIn = (reply: Reply): GroupAdmission => ({ established: reply.established === true, with: reply.with, open: reply.open === true });
+
 export function requestGroupCallAnswer(
-  socket: AdmissionSocket, channelId: string, callerId: string, isVideoCall: boolean,
+  socket: AdmissionSocket, channelId: string, callerId: string, isVideoCall: boolean, lock: GroupCard,
   ensureMembership: (channelId: string) => Promise<unknown>, signal?: AbortSignal,
-): Promise<void> {
+): Promise<GroupAdmission> {
   return requestAdmission(socket, channelId, 'call-answer', 'group-call-admitted', 'call-error',
-    { callerId, isVideoCall }, ensureMembership, signal, 10_000).then(() => {});
+    { callerId, isVideoCall, lock }, ensureMembership, signal, 10_000).then(letIn);
 }
 
 export function requestGroupCallStart(
-  socket: AdmissionSocket, channelId: string, isVideoCall: boolean,
+  socket: AdmissionSocket, channelId: string, isVideoCall: boolean, lock: GroupCard,
   ensureMembership: (channelId: string) => Promise<unknown>, signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<GroupAdmission> {
   return requestAdmission(socket, channelId, 'call-initiate', 'group-call-started', 'call-error',
-    { isVideoCall }, ensureMembership, signal, 10_000).then(reply => reply.established === true);
+    { isVideoCall, lock }, ensureMembership, signal, 10_000).then(letIn);
 }
 
 /** Resume only the membership incarnation the user actually joined. This is
  * deliberately non-ringing, including after an empty server runtime restart. */
 export function requestGroupCallReadmission(
-  socket: AdmissionSocket, channelId: string, membershipRevision: string,
+  socket: AdmissionSocket, channelId: string, membershipRevision: string, lock: GroupCard,
   ensureMembership: (channelId: string) => Promise<unknown>, signal?: AbortSignal,
-): Promise<void> {
+): Promise<GroupAdmission> {
   return requestAdmission(socket, channelId, 'call-initiate', 'group-call-started', 'call-error',
-    { rejoin: true, membershipRevision }, ensureMembership, signal, 10_000).then(() => {});
+    { rejoin: true, membershipRevision, lock }, ensureMembership, signal, 10_000).then(letIn);
 }
 
 async function requestAdmission(
@@ -130,7 +145,8 @@ async function requestAdmission(
     };
     const denied = (reply: Reply) => {
       if (!matches(reply)) return;
-      const text = reply.error || reply.message || 'Voice admission denied';
+      // The server's own words are for an older app. This one can lock a call, just not on this device.
+      const text = reply.code === 'call_is_locked' ? get(_)('calls.lock_outside') : reply.error || reply.message || 'Voice admission denied';
       finish(reply.code === 'timed_out'
         ? new VoiceTimeoutError(text, typeof reply.until === 'string' ? reply.until : null)
         : new Error(text));

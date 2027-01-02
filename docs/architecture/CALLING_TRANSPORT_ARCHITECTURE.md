@@ -256,8 +256,8 @@ the other's network addresses. It happens only after the call is answered.
 "Through this server only" is the setting that avoids it, and that statement
 covers 1:1 calls only: in a group call a member's client may still answer a
 mesh or screen-share offer. This is about who learns a network address, not
-about encryption. A call between two people is locked from device to device on
-either route: [how that works](CALL_LOCK.md).
+about encryption. A call between two people and the call of a group are locked
+from device to device on either route: [how that works](CALL_LOCK.md).
 
 **Compatibility.** An older client or server sends no `routes` or `route`. The
 call is then un-negotiated and each side connects as it did before (for `auto`,

@@ -11,7 +11,7 @@ export interface RecordingPresenceParticipant {
 
 export const directCallRecordingParticipants = writable<RecordingPresenceParticipant[]>([]);
 const here = writable<string | null>(null);
-/** The call that this device records, by its key (RecordedCall), or null. A locked call says it to the other one by itself as well. */
+/** The call that this device records, by its key (RecordedCall), or null. A locked call says it to the others by itself as well. */
 export const recordedHere: Readable<string | null> = here;
 let recordingHere = '';
 /** An end that comes only after the next recording has begun leaves that one alone. */
@@ -102,7 +102,7 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 	};
 
 	if (payload.scope === 'direct') {
-		if (!payload.active && underLock.has(recorderId)) return;
+		if (!payload.active && saysItself('', recorderId)) return;
 		directCallRecordingParticipants.update((list) =>
 			payload.active
 				? [...list.filter((p) => p.userId !== recorderId), participant]
@@ -119,7 +119,7 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 			const current = next[channelId] ?? [];
 			next[channelId] = payload.active
 				? [...current.filter((p) => p.userId !== recorderId), participant]
-				: current.filter((p) => p.userId !== recorderId);
+				: current.filter((p) => p.userId !== recorderId || saysItself(channelId, recorderId));
 			if (next[channelId].length === 0) delete next[channelId];
 			return next;
 		});
@@ -131,23 +131,31 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 export function keepRecorders(channelId: string, recorders: string[]): void {
 	for (const store of [groupCallRecordingParticipants, voiceCallRecordingParticipants]) {
 		store.update(({ [channelId]: here, ...others }) => {
-			const still = here?.filter((one) => recorders.includes(one.userId)) ?? [];
+			const still = here?.filter((one) => recorders.includes(one.userId) || saysItself(channelId, one.userId)) ?? [];
 			return still.length ? { ...others, [channelId]: still } : others;
 		});
 	}
 }
 
 export function removeDirectRecordingParticipant(userId: string): void {
-	underLock.delete(userId);
+	underLock.get('')?.delete(userId);
 	directCallRecordingParticipants.update((list) => list.filter((p) => p.userId !== userId));
 }
 
-/** Who says through the lock of a direct call that they record. The server can neither hide that nor take it back. */
-const underLock = new Set<string>();
-export function recordsUnderLock(who: RecordingPresenceParticipant, on: boolean): void {
-	if (!on) return removeDirectRecordingParticipant(who.userId);
-	underLock.add(who.userId);
-	directCallRecordingParticipants.update((list) => list.some((one) => one.userId === who.userId) ? list : [...list, who]);
+/** Who says through the lock of a call that they record: by its channel, and '' for the call of two. The server can neither hide that
+ *  nor take it back. */
+const underLock = new Map<string, Set<string>>();
+const saysItself = (channelId: string, userId: string): boolean => underLock.get(channelId)?.has(userId) === true;
+/** `channelId`: in the call of this group. */
+export function recordsUnderLock(who: RecordingPresenceParticipant, on: boolean, channelId = ''): void {
+	const said = underLock.get(channelId) ?? new Set<string>();
+	if (on) underLock.set(channelId, said.add(who.userId)); else said.delete(who.userId);
+	const now = (list: RecordingPresenceParticipant[]) => (!on ? list.filter((one) => one.userId !== who.userId) : list.some((one) => one.userId === who.userId) ? list : [...list, who]);
+	if (!channelId) { directCallRecordingParticipants.update(now); return; }
+	groupCallRecordingParticipants.update(({ [channelId]: before = [], ...others }) => {
+		const list = now(before);
+		return list.length ? { ...others, [channelId]: list } : others;
+	});
 }
 
 const naming = writable<readonly (readonly string[])[]>([]);

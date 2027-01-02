@@ -567,6 +567,175 @@ async fn a_group_call_rings_on_for_the_only_device_when_it_comes_back() {
     }
 }
 
+// ── A group call that is locked from device to device ───────────────────────
+
+/// Who comes into the call of a group says something about the device, and hears the same of every
+/// other device in it.
+#[tokio::test]
+async fn the_devices_in_a_group_call_hear_what_each_says_about_itself() {
+    let s = apart().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut anna, mut phone) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
+    let word = |card: &str| json!({"channelId": group, "requestId": "r", "lock": card});
+
+    ben.emit("call-initiate", word("Ben's card")).await;
+    assert_eq!(ben.first(&["group-call-started"]).await.1["with"], json!([]));
+    anna.emit("call-answer", word("{ \"Anna\":\"\u{e4}\" }")).await;
+    let with = anna.first(&["group-call-admitted"]).await.1["with"].clone();
+    let at = with[0][1].clone();
+    assert_eq!(with, json!([[user(s.ben), at, "Ben's card"]]));
+    let joined = ben.first(&["group-call-participant-joined"]).await.1;
+    assert_eq!((&joined["userId"], &joined["lock"]), (&json!(user(s.anna)), &json!("{ \"Anna\":\"\u{e4}\" }")));
+
+    // Another device of hers comes with the button, as into a call that runs already.
+    phone.emit("call-initiate", word("her phone")).await;
+    let mut with = phone.first(&["group-call-started"]).await.1["with"].as_array().unwrap().clone();
+    with.sort_by_key(Value::to_string);
+    let mut all = [json!([user(s.ben), at, "Ben's card"]), json!([user(s.anna), joined["socketId"], "{ \"Anna\":\"\u{e4}\" }"])];
+    all.sort_by_key(Value::to_string);
+    assert_eq!(with, all);
+    let again = ben.first(&["group-call-participant-joined"]).await.1;
+    assert_eq!(again["lock"], "her phone");
+    assert_ne!(again["socketId"], joined["socketId"]);
+    // Her other device hears it as well, and not as somebody new. The phone does not hear of itself.
+    let other = json!({"channelId": group, "userId": user(s.anna), "socketId": again["socketId"], "lock": "her phone"});
+    assert_eq!(anna.first(&["group-call-device-joined"]).await.1, other);
+    assert!(anna.heard("group-call-participant-joined").await.is_empty());
+    for device in [&mut ben, &mut phone] { assert!(device.heard("group-call-device-joined").await.is_empty()); }
+}
+
+/// Everybody in the call can lock it: an app that cannot would hear nothing there. It stays outside
+/// and is told what helps, and it rings on. Where one of those inside cannot either, everybody gets in,
+/// and so does one who only lost the line.
+#[tokio::test]
+async fn an_app_that_cannot_lock_a_group_call_stays_out_of_a_locked_one() {
+    let s = apart().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut anna, mut third) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.outsider).await);
+    let word = |card: Value| json!({"channelId": group, "requestId": "r", "lock": card});
+    let answers = ["group-call-admitted", "group-call-started", "call-error"];
+    // Nothing at all, "not on this device", something else, and more than a card can be.
+    for cannot in [Value::Null, json!(false), json!({"a": 1}), json!("x".repeat(4_097))] {
+        ben.emit("call-initiate", word(json!("a card"))).await;
+        let ring = anna.first(&["call-incoming"]).await.1;
+        for way in ["call-answer", "call-initiate"] {
+            let (event, said) = anna.ask(way, word(cannot.clone()), &answers).await;
+            assert_eq!((event.as_str(), &said["code"]), ("call-error", &json!("call_is_locked")), "{way}: {said}");
+            assert_eq!((&said["channelId"], &said["requestId"]), (&json!(group), &json!("r")));
+        }
+        assert!(ben.heard("group-call-participant-joined").await.is_empty());
+        assert_eq!(arrives(&s, s.anna).await.1, json!([ring]));
+        assert_eq!(anna.ask("call-answer", word(json!("a card")), &answers).await.0, "group-call-admitted");
+        for device in [&ben, &anna] { device.emit("group-call-leave", json!({"channelId": group})).await; }
+        for device in [&mut ben, &mut anna, &mut third] { device.drain().await; }
+
+        ben.emit("call-initiate", word(cannot.clone())).await;
+        anna.first(&["call-incoming"]).await;
+        let let_in = anna.ask("call-answer", word(json!("a card")), &answers).await.1;
+        assert_eq!((&let_in["with"][0][2], &let_in["open"]), (&if cannot == json!(false) { json!(false) } else { Value::Null }, &json!(false)));
+        ben.emit("group-call-leave", json!({"channelId": group})).await;
+        anna.first(&["group-call-participant-left"]).await;
+        // It stays open for a while, and whoever comes meanwhile hears that.
+        let let_in = third.ask("call-answer", word(json!("a card")), &answers).await.1;
+        assert_eq!((&let_in["with"][0][2], &let_in["open"]), (&json!("a card"), &json!(true)));
+        assert_eq!(ben.ask("call-initiate", word(cannot.clone()), &answers).await.0, "group-call-started");
+        for device in [&ben, &third, &anna] { device.emit("group-call-leave", json!({"channelId": group})).await; }
+        for device in [&mut ben, &mut anna, &mut third] { device.drain().await; }
+    }
+}
+
+/// What is said about keys goes from a device in the call to the one it names, if that is in the same call,
+/// with the true sender.
+#[tokio::test]
+async fn words_about_keys_go_from_one_device_in_a_group_call_to_another() {
+    let s = apart().await;
+    let trip = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna]).await;
+    let other = room(&s, "Another", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut anna, mut phone, mut third) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await, s.socket(s.outsider).await);
+    let word = |group: &str| json!({"channelId": group, "requestId": "r", "lock": "a card"});
+    ben.emit("call-initiate", word(&trip)).await;
+    let with = anna.ask("call-answer", word(&trip), &["group-call-admitted"]).await.1["with"].clone();
+    let computer = ben.first(&["group-call-participant-joined"]).await.1["socketId"].clone();
+    // Anna's phone and somebody else are in another call.
+    phone.ask("call-initiate", word(&other), &["group-call-started"]).await;
+    let elsewhere = third.ask("call-answer", word(&other), &["group-call-admitted"]).await.1["with"][0][1].clone();
+    let outside = phone.first(&["group-call-participant-joined"]).await.1["socketId"].clone();
+    for device in [&mut ben, &mut anna, &mut phone, &mut third] { device.drain().await; }
+
+    let call = format!("channel:{trip}");
+    let keys = |to: &[(&Value, Value)]| json!({"sessionId": call, "userId": "1", "senderSocket": "made up",
+        "to": to.iter().map(|(device, words)| (device.as_str().unwrap().to_owned(), words.clone())).collect::<serde_json::Map<_, _>>()});
+    let (bens, nobody) = (with[0][1].clone(), json!("nobody"));
+    ben.emit("call-keys", keys(&[(&elsewhere, json!(1)), (&outside, json!(2)), (&nobody, json!(3)), (&computer, json!({"keys": [1, "\u{e4}"]}))])).await;
+    let said = json!({"sessionId": call, "userId": s.ben.to_string(), "senderSocket": bens, "words": {"keys": [1, "\u{e4}"]}});
+    assert_eq!(anna.first(&["call-keys"]).await.1, said);
+    for device in [&mut ben, &mut anna, &mut phone, &mut third] { assert!(device.heard("call-keys").await.is_empty()); }
+
+    // Not from somebody who is not in this call, nor for another one, nor more than a call needs.
+    for device in [&phone, &third] { device.emit("call-keys", keys(&[(&bens, json!(4))])).await; }
+    anna.emit("call-keys", keys(&[(&bens, json!("x".repeat(8_192)))])).await;
+    let many: Vec<Value> = (0..128).map(|at| json!(format!("{at}"))).collect();
+    let too_many: Vec<_> = many.iter().chain([&bens]).map(|device| (device, json!(5))).collect();
+    anna.emit("call-keys", keys(&too_many)).await;
+    for session in [json!(null), json!(trip), json!("dm:user-1:user-2"), json!(format!("channel:{other}"))] {
+        anna.emit("call-keys", json!({"sessionId": session, "to": {(bens.as_str().unwrap()): 6}})).await;
+    }
+    anna.emit("call-keys", json!({"sessionId": call, "to": [[bens, 7]]})).await;
+    for device in [&mut anna, &mut phone, &mut third] { device.drain().await; }
+    anna.emit("call-keys", keys(&too_many[1..])).await;
+    assert_eq!(ben.first(&["call-keys"]).await.1["words"], 5);
+    assert!(ben.heard("call-keys").await.is_empty());
+
+    // Nor once one of the two has left.
+    anna.emit("group-call-leave", json!({"channelId": trip})).await;
+    ben.first(&["group-call-participant-left"]).await;
+    anna.emit("call-keys", keys(&[(&bens, json!(8))])).await;
+    ben.emit("call-keys", keys(&[(&computer, json!(9))])).await;
+    for device in [&mut ben, &mut anna] { assert!(device.heard("call-keys").await.is_empty()); }
+}
+
+/// One of somebody's devices goes, another one stays: nobody left the call, but the others hear which
+/// device needs no keys any more.
+#[tokio::test]
+async fn the_others_hear_which_device_left_a_group_call() {
+    let s = apart().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await);
+    let word = json!({"channelId": group, "requestId": "r", "lock": "a card"});
+    ben.emit("call-initiate", word.clone()).await;
+    computer.ask("call-answer", word.clone(), &["group-call-admitted"]).await;
+    let first = ben.first(&["group-call-participant-joined"]).await.1["socketId"].clone();
+    for way in ["leaves", "drops"] {
+        let mut phone = s.socket(s.anna).await;
+        phone.ask("call-answer", word.clone(), &["group-call-admitted"]).await;
+        let second = ben.first(&["group-call-participant-joined"]).await.1["socketId"].clone();
+        if way == "leaves" { phone.emit("group-call-leave", json!({"channelId": group})).await; } else { phone.close().await; }
+        for device in [&mut ben, &mut computer] {
+            let left = json!({"channelId": group, "userId": user(s.anna), "socketId": second, "dropped": way == "drops"});
+            assert_eq!(device.first(&["group-call-device-left"]).await.1, left, "{way}");
+            assert!(device.heard("group-call-participant-left").await.is_empty(), "{way}");
+        }
+    }
+    computer.emit("group-call-leave", json!({"channelId": group})).await;
+    let left = ben.first(&["group-call-participant-left"]).await.1;
+    assert_eq!((&left["socketId"], &left["dropped"]), (&first, &Value::Null));
+    assert!(ben.heard("group-call-device-left").await.is_empty());
+    let mut tablet = s.socket(s.anna).await;
+    tablet.ask("call-answer", word.clone(), &["group-call-admitted"]).await;
+    tablet.close().await;
+    assert_eq!(ben.first(&["group-call-participant-left"]).await.1["dropped"], true);
+    ben.emit("group-call-leave", json!({"channelId": group})).await;
+    for device in [&mut ben, &mut computer] { device.drain().await; }
+
+    // Ben rings from two devices, and one of them gives up: the other one rings on.
+    let mut phone = s.socket(s.ben).await;
+    ben.ask("call-initiate", word.clone(), &["group-call-started"]).await;
+    let second = phone.ask("call-initiate", word.clone(), &["group-call-started"]).await.1["with"][0][1].clone();
+    ben.emit("call-cancel", json!({"channelId": group})).await;
+    assert_eq!(phone.first(&["group-call-device-left"]).await.1["socketId"], second);
+    assert!(computer.heard("call-cancelled").await.is_empty());
+}
+
 /// Who is taken out of a voice room shares no screen there any more: the others' apps are told,
 /// as after a mute.
 #[tokio::test]

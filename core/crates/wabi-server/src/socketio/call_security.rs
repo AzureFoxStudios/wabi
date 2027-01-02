@@ -835,7 +835,7 @@ mod call_security_tests {
     fn group_session_participant_may_join_channel_room() {
         let mut groups = HashMap::new();
         let mut session = empty_group("g-1");
-        session.connected_participants.join("user-7", "sock-7");
+        session.connected_participants.join("user-7", "sock-7", Value::Null);
         groups.insert("g-1".to_string(), session);
         assert!(authorize_wabidb_session_join(
             "user-7", "sock-7", "channel:g-1", Some("g-1"), &HashMap::new(), &groups
@@ -849,18 +849,46 @@ mod call_security_tests {
     #[test]
     fn group_participants_have_one_device_owned_source_of_truth() {
         let mut participants = GroupCallParticipants::default();
-        participants.join("user-1", "old");
-        participants.join("user-1", "new");
-        participants.join("user-2", "peer");
+        participants.join("user-1", "old", Value::Null);
+        participants.join("user-1", "new", Value::Null);
+        participants.join("user-2", "peer", Value::Null);
         assert_eq!(participants.len(), 2);
         assert_eq!(participants.leave_socket("unadmitted"), None);
         assert_eq!(participants.leave_socket("old"), Some(("user-1".into(), false)));
         assert!(participants.contains_socket("user-1", "new"));
-        participants.join("user-1", "third");
+        participants.join("user-1", "third", Value::Null);
         assert!(participants.remove("user-1"));
         assert!(!participants.contains_socket("user-1", "new"));
         assert!(!participants.contains_socket("user-1", "third"));
         assert!(participants.contains_socket("user-2", "peer"));
+    }
+
+    #[test]
+    fn a_group_call_is_locked_while_every_device_in_it_can_lock_it() {
+        let mut call = GroupCallParticipants::default();
+        let after = |seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        assert!(!call.can_all_lock(after(0)), "nobody is in it");
+        call.join("user-1", "phone", json!("its card"));
+        call.join("user-1", "computer", json!("its card"));
+        call.join("user-2", "laptop", json!("its card"));
+        assert!(call.can_all_lock(after(0)));
+        for cannot in [Value::Null, json!(false)] {
+            call.join("user-3", "old", cannot);
+            assert!(!call.can_all_lock(after(60)));
+            call.leave_socket("old");
+            // The line may only have dropped.
+            assert!(call.open_for_their_return(after(28)) && !call.can_all_lock(after(28)));
+            assert!(!call.open_for_their_return(after(31)) && call.can_all_lock(after(31)));
+        }
+        // Nobody waits for one that can lock it. And another device of somebody in the call counts as well.
+        call.join("user-4", "tablet", json!("its card"));
+        call.leave_socket("tablet");
+        assert!(call.can_all_lock(after(31)));
+        call.join("user-1", "old", Value::Null);
+        assert!(!call.can_all_lock(after(60)));
+        let mut others = call.others("phone");
+        others.sort_by_key(Value::to_string);
+        assert_eq!(others, [json!(["user-1", "computer", "its card"]), json!(["user-1", "old", null]), json!(["user-2", "laptop", "its card"])]);
     }
 
     #[test]
@@ -952,8 +980,8 @@ mod call_security_tests {
         // Group session consent.
         let mut groups = HashMap::new();
         let mut session = empty_group("g-1");
-        session.connected_participants.join("user-5", "sock-e");
-        session.connected_participants.join("user-6", "sock-f");
+        session.connected_participants.join("user-5", "sock-e", Value::Null);
+        session.connected_participants.join("user-6", "sock-f", Value::Null);
         groups.insert("g-1".to_string(), session);
         assert!(signaling_consent_allowed(
             "user-5", "sock-e", "user-6", &HashMap::new(), &groups, None

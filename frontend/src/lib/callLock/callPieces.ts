@@ -131,9 +131,9 @@ export class Arriving {
 	private readonly unread = new Map<string, Waiting[]>();
 	private readonly begun = new Map<string, Piece[]>();
 
-	/** `sender` is asked only once there is a key: until then nobody may know which device it is. `recording`: what each piece says
-	 *  about that. */
-	constructor(private readonly sender: () => Sender, private readonly keyOf: (kid: number) => ReceivingKey | undefined,
+	/** `sender` is asked only once there is a key: until then nobody may know which device it is. `keyOf`: undefined while it may still
+	 *  come, null when it is not for this device. `recording`: what each piece says about that. */
+	constructor(private readonly sender: () => Sender, private readonly keyOf: (kid: number) => ReceivingKey | null | undefined,
 		private readonly pass: (piece: Piece) => void, private readonly recording: (on: boolean) => void = () => {},
 		private readonly now: () => number = () => performance.now()) {}
 
@@ -159,14 +159,16 @@ export class Arriving {
 	/** A key has come, or time has passed. */
 	look(): void {
 		for (const [sound, pieces] of this.unread) {
-			if (!this.keyOf(pieces[0].header.kid)) continue;
+			const key = this.keyOf(pieces[0].header.kid);
+			if (key === undefined) continue;
 			this.unread.delete(sound);
-			this.line.unshift(...pieces);
+			if (key) this.line.unshift(...pieces);
 		}
 		for (const one of this.line) {
 			const key = one.begun ? undefined : this.keyOf(one.header.kid);
-			if (!key) continue;
+			if (key === undefined) continue;
 			one.begun = true;
+			if (!key) { one.done = true; continue; }
 			void this.opened(one, key).catch(() => undefined).then((clear) => {
 				one.clear = clear;
 				one.done = true;

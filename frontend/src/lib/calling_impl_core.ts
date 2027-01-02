@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { gatePeerMicrophone, microphoneOf, releasePeerMicrophones, replacePeerMicrophone, restPeerMicrophone } from './peerMicrophone';
-import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
+import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission, type GroupAdmission, type GroupCard } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
 import { callRefusedOnPhone } from './refusedOnPhone';
 import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
@@ -124,7 +124,8 @@ import {
 	type ExperimentalWabidbCallScope
 } from './experimentalWabidbCalls';
 import { clearAllRecordingPresence, recordedHere, removeDirectRecordingParticipant } from './callRecordingPresence';
-import { beginLock, bringLocks, endLock, lockFor, whenForged } from './callLocks';
+import { beginGroupLock, beginLock, bringLocks, endGroupLock, endLock, groupLockOf, groupLockOver, groupLockWaits, livekitCarries, lockFor, signed, taken, whenForged } from './callLocks';
+import { stableUserPrefix } from './pictureStreams';
 import {
 	PERFORMANCE_GUARD_SAMPLE_MS,
 	PERFORMANCE_GUARD_LAG_THRESHOLD_MS,
@@ -590,6 +591,28 @@ function checkGroupRun(run: GroupCallRun): void {
 	}
 }
 
+/** Asks the server to be let into the call of a group, or back into it, with what this device says about its keys. When this is done,
+ * it is clear whether the call is locked, and the sign says so. The lock stays when the connection to the server is a new one. */
+async function admitted(run: GroupCallRun, ask: (card: GroupCard) => Promise<GroupAdmission>): Promise<GroupAdmission> {
+	const { channelId } = run;
+	await bringLocks();
+	checkGroupRun(run);
+	const lock = groupLockOf(channelId) ?? beginGroupLock(channelId, {
+		// Whoever can hear this call stands in it, whatever else this page was told.
+		here: (userId) => { if (callSessionManager.get(channelId)?.participants.every((one) => one.userId !== userId)) showInGroupCall(channelId, userId); },
+		cut: (userId) => {
+			for (const [key, state] of peerConnections) if (state.channelId === channelId && stableUserPrefix(state.targetId) === userId) cleanupPeerConnection(key);
+		}
+	});
+	const card = await groupLockOver(run.socket);
+	checkGroupRun(run);
+	const admission = await ask(card);
+	checkGroupRun(run);
+	await lock.with(admission.with, admission.open);
+	checkGroupRun(run);
+	return admission;
+}
+
 /** Synchronous local revocation. Network cleanup must not own local state
  * after an await; a newly admitted call may already exist by then. */
 export function revokeGroupCall(channelId: string): void {
@@ -603,6 +626,7 @@ export function revokeGroupCall(channelId: string): void {
 		run.socket.off('disconnect', run.disconnected);
 		run.controller.abort();
 		run.rejectReady(new DOMException('Group call ended', 'AbortError'));
+		endGroupLock(channelId);
 	}
 	const peers = new Set(callSessionManager.get(channelId)?.participants.map(p => p.userId) ?? []);
 	for (const state of peerConnections.values()) if (state.channelId === channelId) peers.add(state.targetId);
@@ -668,6 +692,7 @@ function suspendGroupCall(socket: Socket): void {
 	run.controller.abort();
 	run.rejectReady(new DOMException('Call connection interrupted', 'AbortError'));
 	socket.off('disconnect', run.disconnected);
+	groupLockWaits();
 	retireChannelMedia(run.channelId);
 	connectionState.set('reconnecting');
 }
@@ -695,8 +720,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 	groupCallRun = run;
 	socket.on('disconnect', run.disconnected);
 	run.entering = (async () => {
-		await requestGroupCallReadmission(socket, run.channelId, run.membershipRevision, ensureChannelMembership, run.controller.signal);
-		checkGroupRun(run);
+		await admitted(run, (card) => requestGroupCallReadmission(socket, run.channelId, run.membershipRevision, card, ensureChannelMembership, run.controller.signal));
 		await ensureLocalAudioStream();
 		checkGroupRun(run);
 		// Nobody said who left meanwhile. Whoever is still here answers when the new connection asks.
@@ -1251,15 +1275,11 @@ async function tellPeer(
 	}).catch(error => console.warn('[WebRTC] Could not repeat the offer:', error)), ANSWER_WAIT_MS);
 }
 
-/** In a call of two this device signs for its end of a connection. Groups and rooms have no lock yet. */
-const signed = async <Description extends object>(channelId: string | undefined, peerId: string, what: string, description: Description): Promise<Description> =>
-	channelId ? description : lockFor(peerId).signed(what, description);
-
 /** That this device records goes out with the next signed word, where nothing else would say it (callLocks.ts). */
 recordedHere.subscribe(() => {
 	for (const [key, state] of peerConnections) {
 		const socket = getSocket();
-		if (!socket || state.type !== 'call' || state.channelId) continue;
+		if (!socket || state.type !== 'call' || (state.channelId && !groupLockOf(state.channelId))) continue;
 		void workOn(key, state, async () => {
 			state.saidCamera = undefined;
 			await tellPeer(key, state, socket);
@@ -2750,6 +2770,7 @@ async function enterEstablishedGroupCall(
 		peerConnections: hasPeerConnection(),
 		expectedParticipants: Math.max(get(groupCallRingingTargets).length + 1, 1),
 		connect: async (transport) => {
+			await livekitCarries(channelId, transport === 'sfu'); // the sign first, then the first sound
 			if (transport === 'sfu') {
 				await connectLivekitSfu(channelId, localDisplayName || `${brandName} User`, options.run.controller.signal);
 			} else if (transport === 'wabidb' && options.socket) {
@@ -2841,11 +2862,11 @@ function beginGroupCall(
 			// First of all: a page that gets no microphone rings nobody, and an answer it can't
 			// give leaves this person's other devices ringing.
 			assertMediaDevicesAvailable();
-			let alreadyEstablished = false;
-			asked = true;
-			if (callerId) await requestGroupCallAnswer(socket, channelId, callerId, isVideoCall, ensureChannelMembership, run.controller.signal);
-			else alreadyEstablished = await requestGroupCallStart(socket, channelId, isVideoCall, ensureChannelMembership, run.controller.signal);
-			checkGroupRun(run);
+			const { established: alreadyEstablished } = await admitted(run, (card) => {
+				asked = true;
+				return callerId ? requestGroupCallAnswer(socket, channelId, callerId, isVideoCall, card, ensureChannelMembership, run.controller.signal)
+					: requestGroupCallStart(socket, channelId, isVideoCall, card, ensureChannelMembership, run.controller.signal);
+			});
 			await prefetchTurnCredentials().catch(err => console.warn('[Calling] TURN prefetch failed:', err));
 			checkGroupRun(run);
 			const stream = await ensureLocalAudioStream();
@@ -2893,7 +2914,8 @@ function beginGroupCall(
 				if (asked && socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId });
 				revokeGroupCall(channelId);
 				if (!(error instanceof DOMException && error.name === 'AbortError')) {
-					callOfflineNotice.set(error instanceof Error ? error.message : 'Could not join the group call');
+					callOfflineNotice.set(isFailedModuleLoad(error) ? 'Could not join the group call. Check your connection and try again.'
+						: error instanceof Error ? error.message : 'Could not join the group call');
 					handleMediaError(error as DOMException, callerId ? 'answering' : 'starting');
 				}
 			}
@@ -3936,7 +3958,7 @@ export async function handleCallOffer(
 	await callSignals.run(key, async () => {
 		// The call may have ended, or moved to the server, while the offer waited for its turn.
 		if (!wanted() || (!channelId && !answersDirectCallOffer(senderId))) return;
-		if (!channelId && (!await lockFor(senderId).takes('call-offer', offer) || !wanted() || !answersDirectCallOffer(senderId))) return;
+		if (!await taken(channelId, senderId, 'call-offer', offer) || !wanted() || (!channelId && !answersDirectCallOffer(senderId))) return;
 		const existing = peerConnections.get(key);
 		const open = existing && existing.pc.connectionState !== 'closed';
 		if (open && existing.channelId !== channelId) return;
@@ -4025,7 +4047,7 @@ export async function handleCallAnswer(senderId: string, answer: CallDescription
 			console.warn(`[WebRTC] No peer connection for call answer from ${senderId}`);
 			return;
 		}
-		if (!channelId && !await lockFor(senderId).takes('call-answer-sdp', answer)) return;
+		if (!await taken(channelId, senderId, 'call-answer-sdp', answer)) return;
 		try {
 			await whileOpen(state, async () => {
 				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;

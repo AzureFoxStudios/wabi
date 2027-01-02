@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { addMessages, init } from 'svelte-i18n';
+import en from './i18n/locales/en.json';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 class FakeSocket {
   id = 'socket-one'; connected = true;
@@ -17,13 +22,14 @@ describe('voice admission', () => {
   test('readmission pins original membership and waits without ringing new members', async () => {
     const socket = new FakeSocket();
     const controller = new AbortController();
-    const pending = requestGroupCallReadmission(socket as any, 'group', '18446744073709551615', async () => {}, controller.signal);
+    const pending = requestGroupCallReadmission(socket as any, 'group', '18446744073709551615', 'my card', async () => {}, controller.signal);
     const result = pending.catch(error => error);
     await tick();
     const [event, payload] = socket.sent[0];
     expect(event).toBe('call-initiate');
     expect(payload.rejoin).toBe(true);
     expect(payload.membershipRevision).toBe('18446744073709551615');
+    expect(payload.lock).toBe('my card');
     controller.abort();
     socket.receive('group-call-started', { ...payload, established: true });
     expect((await result).name).toBe('AbortError');
@@ -32,7 +38,7 @@ describe('voice admission', () => {
   test('group start waits for its own ACK and surfaces the server reason', async () => {
     const socket = new FakeSocket();
     let done = false;
-    const result = requestGroupCallStart(socket as any, 'group', false, async () => {})
+    const result = requestGroupCallStart(socket as any, 'group', false, 'my card', async () => {})
       .then(() => { done = true; return null; }, error => error);
     await tick();
     const [event, data] = socket.sent[0];
@@ -48,12 +54,12 @@ describe('voice admission', () => {
   test('synchronous transport failure cleans every admission listener', async () => {
     const socket = new FakeSocket();
     socket.emit = () => { throw new Error('Transport unavailable'); };
-    await expect(requestGroupCallStart(socket as any, 'group', false, async () => {})).rejects.toThrow('Transport unavailable');
+    await expect(requestGroupCallStart(socket as any, 'group', false, false, async () => {})).rejects.toThrow('Transport unavailable');
     expect(socket.listenerCount).toBe(0);
   });
   test('group answer commits consent before the caller can start media', async () => {
     const socket = new FakeSocket(); let ready = false;
-    const pending = requestGroupCallAnswer(socket as any, 'group', 'user-2', false, async () => {}).then(() => { ready = true; });
+    const pending = requestGroupCallAnswer(socket as any, 'group', 'user-2', false, 'my card', async () => {}).then(() => { ready = true; });
     await tick();
     const [event, payload] = socket.sent[0];
     expect(event).toBe('call-answer'); expect(payload.callerId).toBe('user-2');
@@ -62,6 +68,33 @@ describe('voice admission', () => {
     socket.receive('group-call-admitted', payload);
     await pending;
     expect(ready).toBe(true); expect(socket.listenerCount).toBe(0);
+  });
+  const others = [['user-2', 'socket-two', 'their card']];
+  test.each([
+    ['they are told who is in it', { established: true, with: others }, { established: true, with: others, open: false }],
+    ['one of them who cannot lock it may be back', { established: false, with: [], open: true }, { established: false, with: [], open: true }],
+    ['an older server says nothing about it', { established: true }, { established: true, with: undefined, open: false }]
+  ])('into the call of a group with a card: %s', async (_name, said, heard) => {
+    const ways = [
+      ['call-initiate', 'group-call-started', (socket: FakeSocket) => requestGroupCallStart(socket as any, 'group', true, 'my card', async () => {})],
+      ['call-initiate', 'group-call-started', (socket: FakeSocket) => requestGroupCallReadmission(socket as any, 'group', '3', 'my card', async () => {})],
+      ['call-answer', 'group-call-admitted', (socket: FakeSocket) => requestGroupCallAnswer(socket as any, 'group', 'user-2', true, 'my card', async () => {})]
+    ] as const;
+    for (const [event, answer, ask] of ways) {
+      const socket = new FakeSocket(), pending = ask(socket);
+      await tick();
+      expect(socket.sent).toEqual([[event, expect.objectContaining({ channelId: 'group', lock: 'my card' })]]);
+      socket.receive(answer, { channelId: 'group', requestId: socket.sent[0][1].requestId, ...said });
+      expect(await pending).toEqual(heard);
+    }
+  });
+  test('a device that can keep no key does not get into a locked call, and reads why in its own words', async () => {
+    const socket = new FakeSocket(), result = requestGroupCallStart(socket as any, 'group', false, false, async () => {}).catch((error) => error);
+    await tick();
+    expect(socket.sent[0][1].lock).toBe(false);
+    socket.receive('call-error', { ...socket.sent[0][1], code: 'call_is_locked', message: 'Reload or update it, then join again.' });
+    expect((await result).message).toBe('This call is encrypted, and this device can’t keep a key, so it can’t join.');
+    expect(socket.listenerCount).toBe(0);
   });
   test('waits for membership then correlated server admission, not a roster echo', async () => {
     const socket = new FakeSocket();

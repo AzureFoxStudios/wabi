@@ -15,7 +15,7 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
     advance_voice_intent(&socket, &channel_id, false);
     if resolve_identity(&socket, &state).await.is_none() { return; }
 
-    let (was_connected, recipients, pending_cancel) = {
+    let (was_connected, device_left, recipients, pending_cancel) = {
         let mut sessions = state.group_call_sessions.write().await;
         let session = match sessions.get_mut(&channel_id) {
             Some(s) => s,
@@ -49,7 +49,7 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
             sessions.remove(&channel_id);
         }
 
-        (was_connected, recipients, pending)
+        (was_connected, departure.is_some() && !was_connected, recipients, pending)
     };
 
     if was_connected {
@@ -68,6 +68,8 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
                 .await;
         }
     }
+
+    if device_left { tell_device_left(&io, &channel_id, &my_stable_id, &socket.id.to_string(), recipients, false).await; }
 
     if let Some((invitees, canceller_id)) = pending_cancel {
         for invitee_id in invitees {
@@ -89,6 +91,53 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
     // (a departing group member may legitimately keep listening to the
     // channel).
     leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
+}
+
+/// A device left a group call in which its account stays with another one. Nobody left, so the list of
+/// people stays as it is. But the keys of an encrypted call belong to devices, and the next ones are not
+/// for this one. `dropped`: it lost its line and may be back in a moment, and then it needs no new keys.
+async fn tell_device_left(io: &SocketIo, channel_id: &str, account: &str, device: &str, recipients: Vec<String>, dropped: bool) {
+    let _ = io.to(recipients).emit("group-call-device-left", &json!({
+        "channelId": channel_id, "userId": account, "socketId": device, "dropped": dropped,
+    })).await;
+}
+
+/// A device came into a group call in which its account is with another one already. Nobody new is there, but
+/// the other devices of the account have to know it, as everybody else does.
+async fn tell_device_joined(socket: &SocketRef, channel_id: &str, account: &str, card: &Value) {
+    let _ = socket.to(account.to_string()).emit("group-call-device-joined", &json!({
+        "channelId": channel_id, "userId": account, "socketId": socket.id.to_string(), "lock": card,
+    })).await;
+}
+
+/// Devices in one `call-keys`, and how much one may hear: a hello, a sealed key, and the beginnings of four sounds.
+const MOST_CALL_KEYS: usize = 128;
+const LONGEST_CALL_KEYS: usize = 8_192;
+
+/// `call-keys {sessionId, to: {device: words, ...}}`: what the devices in an encrypted call say to each
+/// other about its keys, each word for one device. It is signed and sealed by the app and nothing is read out
+/// of it here. This only looks whether both are in the call, and says who it comes from. Who is muted or only
+/// listens may send it as well: without a hello they get no keys, and would hear nobody.
+async fn on_call_keys(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    let Some(session_id) = data.get("sessionId").and_then(Value::as_str) else { return; };
+    let Some(channel_id) = session_id.strip_prefix("channel:") else { return; };
+    let Some(to) = data.get("to").and_then(Value::as_object).filter(|to| to.len() <= MOST_CALL_KEYS) else { return; };
+    if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
+    let voice = state.voice_channels.read().await;
+    let groups = state.group_call_sessions.read().await;
+    let in_call = |user_id: i64, device: &str| authorize_wabidb_session_join(
+        &format!("user-{user_id}"), device, session_id, Some(channel_id), &voice, &groups).is_ok();
+    let me = socket.id.to_string();
+    if !in_call(identity.user_id, &me) { return; }
+    for (device, words) in to.iter().filter(|(_, words)| json_size_hint(words) <= LONGEST_CALL_KEYS) {
+        let Some(device) = device.parse().ok().and_then(|id| io.get_socket(id)) else { continue; };
+        let Some(person) = device.extensions.get::<SioIdentity>().map(|person| person.user_id) else { continue; };
+        if !in_call(person, &device.id.to_string()) || !can_access_channel(&state, person, channel_id).await { continue; }
+        let _ = device.emit("call-keys", &json!({
+            "sessionId": session_id, "userId": identity.user_id.to_string(), "senderSocket": me, "words": words,
+        }));
+    }
 }
 
 #[allow(dead_code)]

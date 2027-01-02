@@ -19,7 +19,7 @@ import {
 	sfuMediaActive
 } from './callingStateStores';
 import { callSessions } from './callSessionManager';
-import { lockFor } from './callLocks';
+import { signed, taken } from './callLocks';
 import { getLivekitRoom, getLivekitChannelId } from './callingLivekit';
 import { _ } from './i18n';
 import { getVoiceAdmission } from './voiceAdmissionState';
@@ -321,7 +321,7 @@ export function rejectScreenShare(requestId: string): void {
 	}
 }
 
-/** What the lock of a call of two signs for here: this screen and no other (callLock.ts). */
+/** What the lock of the call signs for here: this screen and no other (callLocks.ts). */
 const screenWords = (which: 'offer' | 'answer', requestId: string | undefined): string => `webrtc-${which}:${requestId ?? ''}`;
 
 export async function createScreenShareOffer(socket: Socket, targetId: string, requestId?: string) {
@@ -344,7 +344,7 @@ export async function createScreenShareOffer(socket: Socket, targetId: string, r
 		}
 		const made = await pc.createOffer();
 		await pc.setLocalDescription(made);
-		const offer = owner.scope.channelId ? made : await lockFor(targetId).signed(screenWords('offer', owner.id), made);
+		const offer = await signed(owner.scope.channelId, targetId, screenWords('offer', owner.id), made);
 		if (!ownerCurrent(owner) || peerConnections.get(key) !== state) throw new DOMException('Screen offer superseded', 'AbortError');
 		socket.emit('webrtc-offer', { offer, targetId, ...wireScope(owner.scope), requestId: owner.id });
 	} catch (error) {
@@ -366,7 +366,7 @@ export async function handleScreenShareOffer(
 	const current = () => scope.current() && socket.connected && socket.id === socketId;
 	await prefetchTurnCredentials();
 	if (!current()) return;
-	if (!channelId && (!await lockFor(senderId).takes(screenWords('offer', requestId), offer) || !current())) return;
+	if (!await taken(channelId, senderId, screenWords('offer', requestId), offer) || !current()) return;
 	const key = getConnectionKey(senderId, 'screen-in');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== channelId) return;
@@ -380,7 +380,7 @@ export async function handleScreenShareOffer(
 		await flushQueuedIceCandidates(peerConnections, key);
 		const made = await pc.createAnswer();
 		await pc.setLocalDescription(made);
-		const answer = channelId ? made : await lockFor(senderId).signed(screenWords('answer', requestId), made);
+		const answer = await signed(channelId, senderId, screenWords('answer', requestId), made);
 		if (!current() || peerConnections.get(key) !== state) throw new DOMException('Screen answer superseded', 'AbortError');
 		socket.emit('webrtc-answer', { answer, targetId: senderId, ...wireScope(scope), requestId });
 	} catch (error) {
@@ -396,7 +396,7 @@ export async function handleScreenShareAnswer(senderId: string, answer: RTCSessi
 	const state = peerConnections.get(key);
 	const scope = receiveScope(channelId, senderId);
 	if (!state || state.channelId !== channelId || state.mediaRequestId !== requestId || !scope?.current()) return;
-	if (!channelId && (!await lockFor(senderId).takes(screenWords('answer', requestId), answer) || peerConnections.get(key) !== state || !scope.current())) return;
+	if (!await taken(channelId, senderId, screenWords('answer', requestId), answer) || peerConnections.get(key) !== state || !scope.current()) return;
 
 	try {
 		await state.pc.setRemoteDescription(answer);

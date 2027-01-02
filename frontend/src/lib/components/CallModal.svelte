@@ -242,7 +242,7 @@
 	// Small, it says so in a word. The sentence and the question are in the open call (CallLockLine.svelte).
 	$: shownCallId = stageSession?.id ?? $mediaViewSessionId ?? '';
 	$: lockWords = callLockWords($callLockViews[shownCallId]);
-	$: dockedLock = lockWords && !lockWords.soonOver ? { icon: lockWords.icon, words: $_(lockWords.answer ? 'calls.lock_needs_you' : lockWords.state) } : null;
+	$: dockedLock = lockWords && !lockWords.soonOver ? { icon: lockWords.icon, words: $_(lockWords.answer || lockWords.icon === 'warn' ? 'calls.lock_needs_you' : lockWords.state) } : null;
 	$: compactDock = $layoutStore.isMobile;
 	// The camera store defaults to "on" outside a call; a listen-only room has no camera to show.
 	$: cameraOn = $isInCall && !$isVideoOff;

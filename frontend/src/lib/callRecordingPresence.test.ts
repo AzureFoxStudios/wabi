@@ -159,3 +159,26 @@ test('who says through the lock of a call that they record: the server cannot ta
 	applyRemoteRecordingPresence({ active: false, scope: 'direct', recorder: { userId: 'user-2' } });
 	expect(names()).toEqual([]);
 });
+
+test('the same in the call of a group: for this group alone, and only for who says so', () => {
+	const ids = (channelId: string) => (get(groupCallRecordingParticipants)[channelId] ?? []).map((one) => one.userId);
+	const server = (active: boolean, userId: string, ...channelIds: string[]) => applyRemoteRecordingPresence({ active, scope: 'group', channelIds, recorder: { userId } });
+	recordsUnderLock({ userId: 'user-2' }, true, 'g');
+	recordsUnderLock({ userId: 'user-2' }, true, 'g');
+	server(true, 'user-3', 'g', 'h');
+	server(true, 'user-2', 'h');
+	expect([ids('g'), ids('h'), get(directCallRecordingParticipants)]).toEqual([['user-2', 'user-3'], ['user-3', 'user-2'], []]);
+	// Coming into both, the server names nobody, and then it says that the one has stopped.
+	keepRecorders('g', []);
+	keepRecorders('h', []);
+	server(false, 'user-2', 'g');
+	expect([ids('g'), ids('h')]).toEqual([['user-2'], []]);
+	recordsUnderLock({ userId: 'user-2' }, false, 'g');
+	expect(get(groupCallRecordingParticipants)).toEqual({});
+	// The call is over: in the next one the server's word counts again.
+	recordsUnderLock({ userId: 'user-2' }, true, 'g');
+	clearAllRecordingPresence();
+	server(true, 'user-2', 'g');
+	server(false, 'user-2', 'g');
+	expect(ids('g')).toEqual([]);
+});

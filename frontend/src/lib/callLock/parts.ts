@@ -4,8 +4,9 @@
  */
 
 import { CallLock } from './callLock';
+import { GroupLock } from './groupLock';
 import { LockedWire } from './lockedWire';
 
 /** One thing with everything in it, because the exports have other names in a file of the build (loadLater.ts). */
-export const callLockParts = { CallLock, LockedWire };
+export const callLockParts = { CallLock, GroupLock, LockedWire };
 export type CallLockParts = typeof callLockParts;

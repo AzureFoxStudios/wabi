@@ -1506,7 +1506,17 @@
     "lock_new_device_why": "Hasta que lo aceptes, nadie oye nada.",
     "lock_accept": "Aceptar",
     "lock_needs_you": "Te espera",
-    "lock_wrong": "Wabi terminó la llamada: la clave del otro lado no es correcta, así que puede que no sea esa persona. Si vuelve a pasar, pregúntale por otro medio."
+    "lock_wrong": "Wabi terminó la llamada: la clave del otro lado no es correcta, así que puede que no sea esa persona. Si vuelve a pasar, pregúntale por otro medio.",
+    "lock_older_server": "Este servidor usa un Wabi más antiguo.",
+    "lock_livekit": "Las llamadas por LiveKit todavía no tienen cifrado entre dispositivos.",
+    "lock_ask_group": "Las llamadas de este grupo estaban cifradas antes, y esta no lo está. Todavía nadie te oye, y tú no oyes a nadie.",
+    "lock_missing_group": "Hasta que llegue, no oyes a {name}.",
+    "lock_new_device_group": "Hasta que lo aceptes, {name} no te oye y tú tampoco oyes a {name}.",
+    "lock_left_out": "La clave de {name} no es correcta.",
+    "lock_left_out_why": "Puede que no sea esa persona, así que {name} no te oye y tú tampoco oyes a {name}. Pregúntale por otro medio.",
+    "lock_twice": "{name} está aquí con más de un dispositivo.",
+    "lock_somebody": "Alguien",
+    "lock_outside": "Esta llamada está cifrada y este dispositivo no puede guardar una clave, así que no puede entrar."
   },
   "recording": {
     "record": "Grabar",

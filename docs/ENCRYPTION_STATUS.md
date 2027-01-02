@@ -96,11 +96,11 @@ Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No ou
 
 ## Calls
 
-Since 2 January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
+Since 2 January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to; the call of a group is too, as long as every device in it can encrypt. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
 
-Group calls, voice rooms and calls over LiveKit are not encrypted from device to device yet. They are server-readable, like a channel, and nothing there says otherwise.
+Voice rooms and calls over LiveKit are not encrypted from device to device yet. They are server-readable, like a channel. The call of a group that LiveKit carries says "Server-readable".
 
-What holds, and where the proof is. `Lock` stands for `frontend/src/lib/callLock/callLock.test.ts`, `Browser` for `frontend/scripts/call-lock-browser-smoke.mjs`: two real browsers, with a check between them and the server that reads, loses and changes their messages.
+What holds in a call of two, and where the proof is. `Lock` stands for `frontend/src/lib/callLock/callLock.test.ts`, `Browser` for `frontend/scripts/call-lock-browser-smoke.mjs`: two real browsers, with a check between them and the server that reads, loses and changes their messages.
 
 | Property | Proof |
 |---|---|
@@ -119,11 +119,30 @@ What holds, and where the proof is. `Lock` stands for `frontend/src/lib/callLock
 | What exactly is signed and locked: the call, the person, the device and what it is for, word for word | `frontend/src/lib/callLock/protocol.test.ts` |
 | Keys live as long as the call, and each call has new ones | Lock: `a key from another call, or for another device, opens nothing` |
 
+The call of a group is made of the same pieces, signatures and words. What it adds, where `Group` stands for `frontend/src/lib/callLock/groupLock.test.ts`, `App` for `frontend/src/lib/callLocksGroup.test.ts` and `Server` for `core/crates/wabi-server/tests/fresh_review_contract.rs`:
+
+| Property | Proof |
+|---|---|
+| Only the devices that stand in the call can read it, and every one of them stands in it: nobody is handed a key before the others see that they are there | Group: `is locked from the first word, and only those in it can read it`, `somebody with two devices: both hear the call, and everybody is told`. App: `whoever can hear it stands in the call, also when the server keeps quiet about them` |
+| Who comes later can't read what came before | Group: `who comes later hears nothing of before, also when the server hands it over` |
+| Who has left can't read what comes after. Whoever hangs up or is taken out of the group: at once. Whose line is gone: after 5 seconds | Group: `who has hung up cannot open what is said from then on, whatever the server hands them`, `a line that stays away: until then what is said may be read there, and from then on not`, `cannot go back to a key that somebody has who left` |
+| A call in which everybody can encrypt doesn't open for an app that can't. The app isn't let in, and says why | Server: `an_app_that_cannot_lock_a_group_call_stays_out_of_a_locked_one`. App: `a device that can keep no key is not let in, and reads why` |
+| Once it is encrypted it never opens again | Group: `cannot open a call in which somebody can lock it`, `some time after the last of them has left it locks itself, and never opens again` |
+| With somebody in it who can't encrypt it is open, and says "Server-readable" and because of whom before the first open piece goes out | Group: `no open piece goes out before the sign says so`, `the call is open and says because of whom, for everybody who comes later too`. App: `somebody with an older app is in it: it is open, it says so first, and because of whom` |
+| Where calls of this group were encrypted on this device before, an open one asks first | Group: `where this group was locked before, nothing goes out until the person says so`. App: `where calls of this group were locked before, it asks, and until then nothing goes out` |
+| What was changed, repeated or said in another name is not heard or seen | Group: `cannot change a piece, play it twice, or say that somebody else has sent it`, `cannot put a device into the call whose word about itself is not its own`, `cannot hand over a key in somebody's name, and one device that is broken keeps nobody from theirs` |
+| A known device with other keys gets none, and the call goes on without it | Group: `a device that was known with other keys is left out, and the call goes on without it` |
+| A key that doesn't come never opens the call. It says whose, and the others go on | Group: `the call says whose, goes on trying, and the others hear each other` |
+| From browser to browser each offer and answer is signed for the one person it goes to | Group: `is signed for the one it goes to, and for nobody else`. App: `each side signs for its end, for this one and in this call; one that was changed on the way is not used, and the call goes on` |
+| That somebody records goes through the encryption as well | Group: `that somebody records comes through the lock, and ends with the last of their devices that does`. App: `is said under the lock, both ways, and the server cannot take it back` |
+
 What it does not do:
 
 - **An operator who changes the server is not kept out** (reasons 2 and 3). In a call the other app says by itself which device it is. A device that was never seen counts by itself, unless the person switched "Update encryption keys automatically" off; then the call asks, but there is nothing yet to check the device against.
 - **The server still sees** who calls whom, when and for how long, that somebody records, whether a piece is voice, camera or screen, and how large it is. A voice makes larger pieces for some sounds than for others, so somebody who keeps all the sizes could guess at some of what was said.
-- **The server can say that the other app is older.** Then the call is open and says so, or asks first where calls were encrypted before. It can also hold pieces back or end a call. In a call straight from browser to browser it can hold back the word that somebody records, because that one passes the server.
+- **The server can say that the other app is older.** Then the call is open and says so, or asks first where calls were encrypted before. In a group it can do that only at the beginning of a call, or to somebody who is just coming in. It can also hold pieces back or end a call. In a call straight from browser to browser it can hold back the word that somebody records, because that one passes the server.
+- **In a group the server says who is in the call.** It can put a device of its own in under somebody's name. That one then stands in the call for everybody to see, as that person or as their second device; nothing tells it from a real one. It can also keep quiet about somebody having left, and then the keys stay as they are.
+- **Everybody in the call of a group has the keys of everybody else**, to be able to hear them. So one of them could, together with the server, send something in another one's name. The standard for encrypted calls leaves that open as well ([RFC 9605, 7.2](https://www.rfc-editor.org/rfc/rfc9605#section-7.2)).
 - **Guests** have a key as long as they are signed in. Their device doesn't remember earlier calls, so an open one doesn't ask.
 - **No protection against a future quantum computer**, as in the chats.
 

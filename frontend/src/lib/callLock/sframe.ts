@@ -32,6 +32,13 @@ export async function frameKey(baseKey: Bytes, kid: number, use: 'encrypt' | 'de
 	return { kid, key: await crypto.subtle.importKey('raw', key, 'AES-GCM', false, [use]), salt };
 }
 
+/** The next base key of a sender (5.1). Nobody can work out the one before from it: whoever comes into a call and is given this one
+ *  cannot open what went out until then, and the others work it out by themselves. */
+export async function nextBaseKey(baseKey: Bytes): Promise<Bytes> {
+	const base = await crypto.subtle.importKey('raw', baseKey, 'HKDF', false, ['deriveBits']);
+	return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-512', salt: new Uint8Array(64), info: utf8('SFrame 1.0 Ratchet') }, base, 64 * 8));
+}
+
 /** Below 8 a number stands in the first byte itself, otherwise how many bytes it takes. */
 function field(value: number): { bits: number; more: Bytes } {
 	if (value < 8) return { bits: value, more: new Uint8Array(0) };

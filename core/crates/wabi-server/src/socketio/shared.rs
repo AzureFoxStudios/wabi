@@ -886,29 +886,55 @@ pub type VoiceChannels = Arc<RwLock<HashMap<String, Vec<VoiceParticipant>>>>;
 /// Ephemeral call consent is device-owned. Account membership is durable in
 /// WabiDB, but another logged-in device must not borrow this socket's consent,
 /// and an old socket disconnect must not remove its replacement's admission.
+///
+/// Account, its devices, and the card of each (`group_call_card`).
 #[derive(Clone, Debug, Default)]
-pub struct GroupCallParticipants(HashMap<String, HashSet<String>>);
+pub struct GroupCallParticipants {
+    devices: HashMap<String, HashMap<String, Value>>,
+    /// When the last device went that could not lock the call.
+    open_since: Option<std::time::Instant>,
+}
+
+/// A call that was open for somebody stays open so much longer. Their line may only have dropped, and then
+/// they have to find the door as they left it. The apps in the call wait longer than this before they lock it.
+const OPEN_FOR_THEIR_RETURN: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl GroupCallParticipants {
-    pub fn join(&mut self, account: &str, socket: &str) {
-        self.0.entry(account.to_string()).or_default().insert(socket.to_string());
+    pub fn join(&mut self, account: &str, socket: &str, card: Value) {
+        self.devices.entry(account.to_string()).or_default().insert(socket.to_string(), card);
     }
-    pub fn contains(&self, account: &str) -> bool { self.0.contains_key(account) }
+    pub fn contains(&self, account: &str) -> bool { self.devices.contains_key(account) }
     pub fn contains_socket(&self, account: &str, socket: &str) -> bool {
-        self.0.get(account).is_some_and(|sockets| sockets.contains(socket))
+        self.devices.get(account).is_some_and(|sockets| sockets.contains_key(socket))
     }
-    pub fn len(&self) -> usize { self.0.len() }
-    pub fn is_empty(&self) -> bool { self.0.is_empty() }
-    pub fn iter(&self) -> impl Iterator<Item = &String> { self.0.keys() }
+    pub fn len(&self) -> usize { self.devices.len() }
+    pub fn is_empty(&self) -> bool { self.devices.is_empty() }
+    pub fn iter(&self) -> impl Iterator<Item = &String> { self.devices.keys() }
+    /// Every device in the call but this one, as `[account, device, card]`.
+    pub fn others(&self, socket: &str) -> Vec<Value> {
+        self.devices.iter()
+            .flat_map(|(account, sockets)| sockets.iter().map(move |(device, card)| (account, device, card)))
+            .filter(|(_, device, _)| *device != socket)
+            .map(|(account, device, card)| json!([account, device, card]))
+            .collect()
+    }
+    /// Somebody was in the call until a moment ago who cannot lock it.
+    pub fn open_for_their_return(&self, now: std::time::Instant) -> bool {
+        self.open_since.is_some_and(|since| now.saturating_duration_since(since) < OPEN_FOR_THEIR_RETURN)
+    }
+    /// Somebody is in the call, and every device in it can lock it.
+    pub fn can_all_lock(&self, now: std::time::Instant) -> bool {
+        !self.is_empty() && !self.open_for_their_return(now) && self.devices.values().flat_map(HashMap::values).all(Value::is_string)
+    }
     /// Membership removal deliberately revokes ALL of the account's devices.
-    pub fn remove(&mut self, account: &str) -> bool { self.0.remove(account).is_some() }
+    pub fn remove(&mut self, account: &str) -> bool { self.devices.remove(account).is_some() }
     /// Returns the departing account and whether its last admitted device left.
     pub fn leave_socket(&mut self, socket: &str) -> Option<(String, bool)> {
-        let account = self.0.iter().find(|(_, sockets)| sockets.contains(socket))?.0.clone();
-        let sockets = self.0.get_mut(&account).expect("account found above");
-        sockets.remove(socket);
+        let account = self.devices.iter().find(|(_, sockets)| sockets.contains_key(socket))?.0.clone();
+        let sockets = self.devices.get_mut(&account).expect("account found above");
+        if sockets.remove(socket).is_some_and(|card| !card.is_string()) { self.open_since = Some(std::time::Instant::now()); }
         let last = sockets.is_empty();
-        if last { self.0.remove(&account); }
+        if last { self.devices.remove(&account); }
         Some((account, last))
     }
 }
@@ -3306,7 +3332,7 @@ mod tests {
         );
         // Active session — should survive
         let mut connected = GroupCallParticipants::default();
-        connected.join("user-2", "sock-2");
+        connected.join("user-2", "sock-2", Value::Null);
         groups.write().await.insert(
             "ch-active".to_string(),
             GroupCallSession {

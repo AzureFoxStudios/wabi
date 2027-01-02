@@ -29,7 +29,7 @@ fn calls(s: &Server) -> GroupCallSessions {
 
 async fn enter_group_call(s: &Server, chat: &str) {
     let mut connected_participants = GroupCallParticipants::default();
-    connected_participants.join(&person(s.member), "device");
+    connected_participants.join(&person(s.member), "device", Value::Null);
     calls(s).write().await.insert(chat.into(), GroupCallSession {
         channel_id: chat.into(), channel_name: "call".into(), initiator_stable_id: person(s.member), is_video_call: false,
         has_ever_established: true, last_invite_sender_id: "device".into(), invited_participants: Default::default(),

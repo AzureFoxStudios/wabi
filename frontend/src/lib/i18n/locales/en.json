@@ -1506,7 +1506,17 @@
     "lock_new_device_why": "Until you accept it, nobody hears anything.",
     "lock_accept": "Accept",
     "lock_needs_you": "Waiting for you",
-    "lock_wrong": "Wabi ended the call: the key from the other side didn’t check out, so it may not be them. If it happens again, ask them another way."
+    "lock_wrong": "Wabi ended the call: the key from the other side didn’t check out, so it may not be them. If it happens again, ask them another way.",
+    "lock_older_server": "This server runs an older Wabi.",
+    "lock_livekit": "Calls over LiveKit have no encryption between devices yet.",
+    "lock_ask_group": "This group’s calls were encrypted before, and this one isn’t. Nobody hears you yet, and you hear nobody.",
+    "lock_missing_group": "Until it does, you don’t hear {name}.",
+    "lock_new_device_group": "Until you accept it, you and {name} don’t hear each other.",
+    "lock_left_out": "{name}’s key didn’t check out.",
+    "lock_left_out_why": "It may not be them, so you and {name} don’t hear each other. Ask them another way.",
+    "lock_twice": "{name} is here on more than one device.",
+    "lock_somebody": "Somebody",
+    "lock_outside": "This call is encrypted, and this device can’t keep a key, so it can’t join."
   },
   "recording": {
     "record": "Record",

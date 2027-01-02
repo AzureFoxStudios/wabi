@@ -882,22 +882,24 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     }
 
     // Clean up group call sessions
-    let group_call_lefts: Vec<(String, Vec<String>)> = {
+    let (group_call_lefts, devices_left) = {
         let mut sessions = state.group_call_sessions.write().await;
-        let mut lefts = Vec::new();
+        let mut lefts: Vec<(String, Vec<String>)> = Vec::new();
+        let mut devices_left: Vec<(String, Vec<String>)> = Vec::new();
         let mut to_remove = Vec::new();
         let now = std::time::Instant::now();
 
         for (channel_id, session) in sessions.iter_mut() {
-            let last_device_left = session.connected_participants.leave_socket(&socket_id)
-                .is_some_and(|(_, last)| last);
+            let departure = session.connected_participants.leave_socket(&socket_id);
+            let last_device_left = departure.as_ref().is_some_and(|(_, last)| *last);
             let invitation_left = !account_still_connected && session.invited_left(&departed_stable, now);
             let was_in = last_device_left || invitation_left;
+            let recipients: Vec<String> = session.connected_participants.iter().cloned().collect();
             if !was_in {
+                if departure.is_some() { devices_left.push((channel_id.clone(), recipients)); }
                 continue;
             }
 
-            let recipients: Vec<String> = session.connected_participants.iter().cloned().collect();
             lefts.push((channel_id.clone(), recipients));
 
             if session.connected_participants.is_empty() {
@@ -907,8 +909,11 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         for ch in to_remove {
             sessions.remove(&ch);
         }
-        lefts
+        (lefts, devices_left)
     };
+    for (channel_id, recipients) in devices_left {
+        tell_device_left(&io, &channel_id, &departed_stable, &socket_id, recipients, true).await;
+    }
 
     for (channel_id, recipients) in group_call_lefts {
         for recipient_id in recipients {
@@ -920,7 +925,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
                         "channelId": channel_id,
                         "stableUserId": departed_stable,
                         "userId": departed_stable,
-                        "socketId": socket_id
+                        "socketId": socket_id,
+                        "dropped": true
                     }),
                 )
                 .await;

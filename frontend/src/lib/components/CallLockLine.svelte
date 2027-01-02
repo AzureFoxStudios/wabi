@@ -1,25 +1,32 @@
 <!-- Whether a call is locked from device to device (callLocks.ts), in the words of the chats, and the question where the lock needs an
-     answer. Groups and voice rooms have no lock yet: nothing stands there. -->
+     answer. Voice rooms have no lock yet: nothing stands there. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { callLockWords } from '$lib/callLockWords';
+	import { peopleInCall } from '$lib/callPeople';
+	import { callSessions } from '$lib/callSessionManager';
 	import { answerLock, callLockViews } from '$lib/calling';
 	import Icon from './ui/Icon.svelte';
 
-	/** `callId` as in callSessionManager, `name` of the other one. */
+	/** `callId` as in callSessionManager, `name` of the other one in a call of two. */
 	let { callId, name, onleave }: { callId: string; name: string; onleave: () => void } = $props();
-	const words = $derived(callLockWords($callLockViews[callId]));
-	const values = $derived({ values: { name } });
-	const said = $derived(words ? [words.state, words.sentence].map((key) => (key ? $_(key, values) : '')) : ['', '']);
+	const view = $derived($callLockViews[callId]);
+	const call = $derived($callSessions.get(callId));
+	const group = $derived(call?.kind === 'group');
+	const words = $derived(callLockWords(view, group));
+	/** In a group it is about one of them, and never about somebody else. */
+	const whose = $derived(call && group ? $peopleInCall(call).find(({ userId }) => userId === (view?.who ?? view?.twice))?.username || $_('calls.lock_somebody') : name);
+	const say = (...keys: (string | undefined)[]) => keys.flatMap((key) => (key ? $_(key, { values: { name: whose } }) : [])).join(' ');
+	const said = $derived([say(words?.state), say(words?.sentence, words?.more)]);
 </script>
 
 {#if words}
 	{@const { answer } = words}
-	<div class="call-lock" class:call-lock--asks={answer} class:call-lock--soon={words.soonOver}>
+	<div class="call-lock" class:call-lock--asks={answer || words.icon === 'warn'} class:call-lock--soon={words.soonOver}>
 		<p aria-hidden="true"><Icon name={words.icon} size={14} /><span><span class="call-lock__state">{said[0]}</span>{' '}<span class="call-lock__why">{said[1]}</span></span></p>
 		{#if answer}
 			<button type="button" class="w-btn w-btn--sm" onclick={() => answerLock(callId, answer.what)}>{$_(answer.label)}</button>
-			<button type="button" class="w-btn w-btn--sm w-btn--danger" onclick={onleave}>{$_('calls.leave')}</button>
+			{#if !group || answer.what === 'talkAnyway'}<button type="button" class="w-btn w-btn--sm w-btn--danger" onclick={onleave}>{$_('calls.leave')}</button>{/if}
 		{/if}
 	</div>
 {/if}

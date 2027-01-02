@@ -4,77 +4,15 @@
 //   node scripts/call-lock-browser-smoke.mjs
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures of what the screens say.
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
+import { enough, listensIn, locked, LOCKED, lockOf, madeUp, MEDIA, nothingReadable, onTheWay, OPEN, picture, pieces, press, readable, route, shows } from './call-lock-lab.mjs';
 
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
 const walk = callWalk(lab, 'locked'), { step, person, state, reconnects, end } = walk;
-const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
-const DESKTOP = { width: 1280, height: 800 }, PHONE = { width: 390, height: 844 };
-const MEDIA = 'wabidb-media';
 
-/** Everything between this person's app and the server. `line.said`: what has gone over it. `line.out` and `line.back` may hand on
- *  something else than what came, or null: then it gets lost. */
-async function listensIn(one) {
-	const line = { said: [], out: null, back: null };
-	const pass = (to, way) => (message) => {
-		const found = typeof message === 'string' && /^(42\d*)(\[.*)$/s.exec(message);
-		if (!found) { to.send(message); return; }
-		const [event, data, ...rest] = JSON.parse(found[2]);
-		line.said.push({ way, event, data });
-		const other = line[way]?.(event, data);
-		if (other === null) return;
-		to.send(other === undefined ? message : found[1] + JSON.stringify([event, other, ...rest]));
-	};
-	await one.page.routeWebSocket(/\/socket\.io\//, (app) => {
-		const server = app.connectToServer();
-		app.onMessage(pass(server, 'out'));
-		server.onMessage(pass(app, 'back'));
-	});
-	await one.page.reload();
-	await one.ready();
-	return one.wire = line;
-}
-
-/** What this person's app has sent of its calls. What comes back may be older: the server keeps how a sound began. */
-const pieces = ({ wire }) => wire.said.filter(({ way, event }) => way === 'out' && event === MEDIA).map(({ data }) => data);
-/** A full VP8 picture has these three bytes after the first three: whoever can read a picture finds them there (RFC 6386, 9.1). */
-const readable = (piece) => Boolean(piece.payload) && Buffer.from(piece.payload, 'base64').subarray(3, 6).equals(Buffer.from([0x9d, 0x01, 0x2a]));
-const sealed = (one) => pieces(one).filter(({ lock, payload }) => lock === 1 && payload).length;
-/** With fewer under lock on the line it says little that nothing could be read there. */
-const ENOUGH = 20;
-const enough = (...people) => Promise.all(people.map((one) => until(`${one.name}: enough has gone over the line`, () => sealed(one) > ENOUGH || sealed(one))));
-function nothingReadable(...people) {
-	for (const one of people) {
-		const all = pieces(one), open = all.filter((piece) => !piece.lock && piece.here !== 'gone');
-		assert.ok(sealed(one) > ENOUGH, `${one.name}: only ${sealed(one)} of ${all.length} pieces went over the line under lock`);
-		assert.deepEqual(open.slice(0, 3), [], `${one.name}: ${open.length} of ${all.length} pieces went over the line in the open`);
-		assert.equal(all.filter(readable).length, 0, `${one.name}: a picture could be read on the line`);
-	}
-}
-
-/** What the call says about its lock: on the inside, and on the screen. */
-const lockOf = (one) => one.page.evaluate(async () => {
-	let views;
-	(await import('/src/lib/callingStateStores.ts')).callLockViews.subscribe((all) => { views = all; })();
-	return Object.values(views)[0] ?? null;
-});
-const shows = (one, wanted, words, why, timeout) => until(`${one.name}: the call is ${JSON.stringify(wanted)}, ${why}`, async () => {
-	const now = await lockOf(one);
-	if (now?.state !== wanted.state || (wanted.why && now.why !== wanted.why)) return now;
-	await one.press('openChannelCallPanel');
-	const said = await one.page.locator('.call-lock-line').innerText();
-	return words.test(said) || said;
-}, timeout);
-const LOCKED = /Experimental encryption/, OPEN = /Server-readable/;
-const locked = (why, ...people) => Promise.all(people.map((one) => shows(one, { state: 'locked' }, LOCKED, why)));
 const hear = async (why, one, other) => { await one.sees(other, { sound: true }, why); await other.sees(one, { sound: true }, why); };
 const silent = async (why, one, other) => { await one.sees(other, { sound: false, camera: 'none' }, why); await other.sees(one, { sound: false, camera: 'none' }, why); };
-const route = (mode, ...people) => Promise.all(people.map(({ page }) => page.evaluate(async (mode) => (await import('/src/lib/mediaRuntime.ts')).setCallTransportMode(mode), mode)));
-const press = (one, label) => one.page.locator('.call-lock-line').getByRole('button', { name: label }).click();
-/** From now on the line of these people gives on what this makes of it. */
-const onTheWay = (change, ...people) => { for (const { wire } of people) wire.back = change; };
 const calls = async (one, other, video = true) => {
 	for (const { wire } of [one, other]) if (wire) wire.said.length = 0;
 	await one.ring(other, video);
@@ -88,28 +26,6 @@ const overUnread = async (one, other) => { await enough(one, other); await over(
 /** The messages in which the two devices say something about themselves before the call. An older server leaves it out. */
 const CARDS = ['call-incoming', 'call-accepted'];
 const withoutCard = ({ lock, ...data }) => data;
-/** Another device than the one it says it is: its number, and keys made just now. */
-const madeUp = (one, other) => one.page.evaluate(async ({ me, other }) => {
-	const from = (path) => import(/* @vite-ignore */ `/src/lib/${path}.ts`);
-	const [{ makeHello }, { callDevice }, { newKeyPair, publicBytes }, { toBase64, utf8 }, { wabidbDmSessionKey }] =
-		await Promise.all(['callLock/callKeys', 'e2ee', 'callLock/hpke', 'callLock/bytes', 'callSessionTypes'].map(from));
-	const how = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' }, pair = await crypto.subtle.generateKey(how, true, ['sign', 'verify']);
-	const device = { ...(await callDevice()).device, sign: toBase64(await publicBytes(pair.publicKey)) };
-	const sign = async (text) => toBase64(new Uint8Array(await crypto.subtle.sign(how, pair.privateKey, utf8(`wabi-call-v1|${text}`))));
-	return makeHello(wabidbDmSessionKey(me, other), me, { device, sign }, toBase64(await publicBytes((await newKeyPair()).publicKey)));
-}, { me: one.stable, other: other.stable });
-
-async function picture(one, name) {
-	if (!pictures) return;
-	for (const [size, viewport] of [['desktop', DESKTOP], ['phone', PHONE]]) for (const theme of ['wabi-ink', 'light']) {
-		await one.page.setViewportSize(viewport);
-		await one.page.evaluate(async (theme) => (await import('/src/lib/theme/themeStore.ts')).themeStore.setThemeId(theme), theme);
-		await one.page.waitForTimeout(700);
-		await one.page.screenshot({ path: join(pictures, `${name}-${size}-${theme}.png`) });
-	}
-	await one.page.setViewportSize(DESKTOP);
-}
-
 try {
 	const ann = await person('lock_ann'), bob = await person('lock_bob');
 	await listensIn(ann); await listensIn(bob);
@@ -177,7 +93,7 @@ try {
 		await over(ann, bob);
 	});
 	await step('keys of somebody else: the call ends, and says why', async () => {
-		const hello = await madeUp(bob, ann);
+		const hello = await madeUp(bob, `dm:${[ann.stable, bob.stable].sort().join(':')}`);
 		onTheWay((event, data) => {
 			if (event === MEDIA && data.lock?.hello) return { ...data, lock: { hello } };
 			return CARDS.includes(event) ? { ...data, lock: JSON.stringify({ hello }) } : undefined;

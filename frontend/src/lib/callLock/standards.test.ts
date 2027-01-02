@@ -1,9 +1,10 @@
 // The numbers that the two standards give for checking: RFC 9605 (C.1 and C.3, suite 0x0005) and RFC 9180 (base mode, P-256,
 // HKDF-SHA256, AES-256-GCM, first message). Whatever another program makes of the same key has to come out here too.
 import { describe, expect, test } from 'bun:test';
+import { hkdfSync } from 'node:crypto';
 import { joined, type Bytes } from './bytes';
 import { openFor, sealFor } from './hpke';
-import { frameKey, openFrame, readHeader, sealFrame, writeHeader } from './sframe';
+import { frameKey, nextBaseKey, openFrame, readHeader, sealFrame, writeHeader } from './sframe';
 
 const hex = (text: string): Bytes => Uint8Array.from(text.match(/../g) ?? [], pair => parseInt(pair, 16));
 const shown = (bytes: Uint8Array | null): string | null => bytes && [...bytes].map(one => one.toString(16).padStart(2, '0')).join('');
@@ -42,6 +43,14 @@ describe('RFC 9605', () => {
 			expect(header && await openFrame(key, header, words, other)).toBeNull();
 		}
 		expect(await openFrame(key, readHeader(frame)!, joined(words, Uint8Array.of(0)), frame)).toBeNull();
+	});
+
+	// The standard gives the formula for it (5.1) and no numbers, so here they are from node.
+	test('the next key of a sender', async () => {
+		const first = hex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'), second = await nextBaseKey(first);
+		for (const [base, next] of [[first, second], [second, await nextBaseKey(second)]]) {
+			expect(shown(next)).toBe(shown(new Uint8Array(hkdfSync('sha512', base, '', 'SFrame 1.0 Ratchet', 64))));
+		}
 	});
 });
 

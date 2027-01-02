@@ -771,8 +771,8 @@ async fn guest_deleted_by_idle_sweep_is_announced_like_a_group_removal() {
     let f = deleted_guest_group(&state, "group-guest-sweep").await;
     let (owner, guest) = (format!("user-{}", f.owner), format!("user-{}", f.guest));
     let mut connected = GroupCallParticipants::default();
-    connected.join(&owner, &f.caller.socket_id);
-    connected.join(&guest, "socket-the-disconnect-handler-missed");
+    connected.join(&owner, &f.caller.socket_id, serde_json::Value::Null);
+    connected.join(&guest, "socket-the-disconnect-handler-missed", serde_json::Value::Null);
     let sio = SioState {
         app: state.clone(),
         connected_users: Default::default(),

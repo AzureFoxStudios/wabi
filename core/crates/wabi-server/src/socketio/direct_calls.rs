@@ -71,6 +71,26 @@ fn direct_call_card(data: &Value) -> Value {
     data.get("lock").filter(|card| card.as_str().is_some_and(|card| card.len() <= LONGEST_CALL_CARD)).cloned().unwrap_or(Value::Null)
 }
 
+/// The same in the call of a group, where `false` is the word of an app that can
+/// lock a call, but not on this device, because it cannot keep a key.
+fn group_call_card(data: &Value) -> Value {
+    if data.get("lock") == Some(&Value::Bool(false)) { json!(false) } else { direct_call_card(data) }
+}
+
+/// Every device in this call can lock it, and the one that wants to come in
+/// cannot: it would hear nothing, and nobody would hear it. So it stays outside
+/// and is told what helps.
+fn call_is_locked(call: Option<&GroupCallSession>, card: &Value) -> bool {
+    !card.is_string() && call.is_some_and(|call| call.connected_participants.can_all_lock(std::time::Instant::now()))
+}
+fn refuse_to_locked_call(socket: &SocketRef, channel_id: &str, data: &Value) {
+    let _ = socket.emit("call-error", &json!({
+        "code": "call_is_locked",
+        "message": "This call is encrypted (experimental), and this version of Wabi can't do that yet. Reload or update it, then join again.",
+        "channelId": channel_id, "requestId": data.get("requestId"), "targetUserId": channel_id,
+    }));
+}
+
 /// One side of a live direct call tells the other that it left the agreed
 /// route (direct could not connect, so it moved to the relay). Without this a
 /// one-sided fallback leaves the two clients on different routes in silence.
@@ -206,12 +226,18 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             return;
         }
 
-        let (invitees, existing_connected, is_video, ch_name, call, rang, initiator) = {
+        let card = group_call_card(&data);
+        let (invitees, existing_connected, with, open, is_video, ch_name, call, rang, initiator) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
             if is_guest && sessions.get(&channel_id).is_none_or(|call| call.connected_participants.is_empty()) {
                 drop(sessions);
                 guest_refusal(&channel_id);
+                return;
+            }
+            if call_is_locked(sessions.get(&channel_id), &card) {
+                drop(sessions);
+                refuse_to_locked_call(&socket, &channel_id, &data);
                 return;
             }
             let session = sessions
@@ -242,7 +268,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             let rang = session.invited_participants.remove(&my_stable_id).is_some();
             session.forget_who_left(std::time::Instant::now());
             {
-                session.connected_participants.join(&my_stable_id, &socket.id.to_string());
+                session.connected_participants.join(&my_stable_id, &socket.id.to_string(), card.clone());
                 // A call that drops and comes back between two minute passes
                 // keeps its media room.
                 state.app.media_registry.note_call_entered(&channel_id);
@@ -297,6 +323,8 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             (
                 invitees,
                 existing_connected,
+                session.connected_participants.others(&socket.id.to_string()),
+                session.connected_participants.open_for_their_return(std::time::Instant::now()),
                 session.is_video_call,
                 session.channel_name.clone(),
                 call,
@@ -310,13 +338,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         // somebody else's roster notification) is not an acknowledgement.
         let _ = socket.emit("group-call-started", &json!({
             "channelId": channel_id, "requestId": data.get("requestId"),
-            "established": !existing_connected.is_empty(),
+            "established": !existing_connected.is_empty(), "with": with, "open": open,
         }));
         tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
+        tell_device_joined(&socket, &channel_id, &my_stable_id, &card).await;
         for participant in existing_connected {
             let _ = io.to(participant).emit("group-call-participant-joined", &json!({
                 "channelId": channel_id, "channelName": ch_name,
                 "userId": my_stable_id, "stableUserId": my_stable_id, "username": my_username,
+                "socketId": socket.id.to_string(), "lock": card,
             })).await;
         }
 
@@ -494,9 +524,15 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             wabidb::domain::ChannelKind::GroupDm, "call-error", data.get("requestId")).await.is_none() { return; }
         // Group call answer. Current membership authorizes joining an existing
         // group call even without a ringing invite (the UI offers Join call).
-        let (existing_connected, ch_name, rang, initiator) = {
+        let card = group_call_card(&data);
+        let (existing_connected, with, open, ch_name, rang, initiator) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
+            if call_is_locked(sessions.get(&channel_id), &card) {
+                drop(sessions);
+                refuse_to_locked_call(&socket, &channel_id, &data);
+                return;
+            }
             let session = match sessions.get_mut(&channel_id) {
                 Some(s) => s,
                 None => {
@@ -516,7 +552,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
 
             let rang = session.invited_participants.remove(&my_stable_id).is_some();
             {
-                session.connected_participants.join(&my_stable_id, &socket.id.to_string());
+                session.connected_participants.join(&my_stable_id, &socket.id.to_string(), card.clone());
                 if session.connected_participants.len() > 1 {
                     session.has_ever_established = true;
                 }
@@ -528,14 +564,17 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 .filter(|id| *id != &my_stable_id)
                 .cloned()
                 .collect();
-            (existing, session.channel_name.clone(), rang, session.initiator_stable_id.clone())
+            let with = session.connected_participants.others(&socket.id.to_string());
+            let open = session.connected_participants.open_for_their_return(std::time::Instant::now());
+            (existing, with, open, session.channel_name.clone(), rang, session.initiator_stable_id.clone())
         };
         if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await; }
 
         let _ = socket.emit("group-call-admitted", &json!({
-            "channelId": channel_id, "requestId": data.get("requestId"),
+            "channelId": channel_id, "requestId": data.get("requestId"), "with": with, "open": open,
         }));
         tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
+        tell_device_joined(&socket, &channel_id, &my_stable_id, &card).await;
         for existing_id in existing_connected {
             let _ = io
                 .to(existing_id)
@@ -546,7 +585,9 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                         "channelName": ch_name,
                         "stableUserId": my_stable_id,
                         "userId": my_stable_id,
-                        "username": my_username
+                        "username": my_username,
+                        "socketId": socket.id.to_string(),
+                        "lock": card
                     }),
                 )
                 .await;
@@ -748,11 +789,14 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
             if last_device {
                 let invitees: Vec<String> = session.invited_participants.keys().cloned().collect();
                 sessions.remove(&channel_id);
-                invitees
-            } else { Vec::new() }
+                Some(invitees)
+            } else { None }
         };
+        if invitees_to_cancel.is_none() {
+            tell_device_left(&io, &channel_id, &my_stable_id, &socket.id.to_string(), vec![my_stable_id.clone()], false).await;
+        }
 
-        for invitee_id in invitees_to_cancel {
+        for invitee_id in invitees_to_cancel.into_iter().flatten() {
             let _ = io
                 .to(invitee_id)
                 .emit(

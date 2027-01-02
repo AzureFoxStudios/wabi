@@ -6,7 +6,7 @@ import { bigEndian, fromBase64, joined, toBase64, utf8, type Bytes } from './byt
 import { descriptionText, handOver, helloFits, makeHello, takeOver } from './callKeys';
 import { Arriving, ReceivingKey, sealPiece, type Piece, type Sender } from './callPieces';
 import { newKeyPair, openFor, publicBytes } from './hpke';
-import { frameKey, openFrame, readHeader, sealFrame } from './sframe';
+import { frameKey, nextBaseKey, openFrame, readHeader, sealFrame } from './sframe';
 import { device, SESSION, settled, spoken } from './testCall';
 
 const text = (...words: unknown[]): Bytes => utf8(JSON.stringify(words));
@@ -40,6 +40,13 @@ describe('what a device says about itself and hands over', () => {
 		// Only with the signature of whoever hands it over: anybody can seal something for a device.
 		const madeUp = await handOver(SESSION, a.end, [b.end], 16, secret, b.identity);
 		expect(await takeOver(SESSION, a.end, b.end, b.pair, madeUp, a.identity)).toBeNull();
+	});
+
+	test('a key as it was made, or after a step, and nothing of another length', async () => {
+		const [a, b] = [await person('user-1', 'a'), await person('user-2', 'b')];
+		const taken = async (secret: Bytes) => takeOver(SESSION, a.end, b.end, b.pair, await handOver(SESSION, a.end, [b.end], 17, secret, a.identity), a.identity);
+		for (const secret of [random(), await nextBaseKey(random())]) expect(await taken(secret)).toEqual(secret);
+		for (const length of [0, 16, 31, 33, 65]) expect(await taken(new Uint8Array(length))).toBeNull();
 	});
 
 	test('a description of a connection', async () => {

@@ -39,9 +39,19 @@ class Line {
 
 export const SESSION = 'dm:user-1:user-2';
 let busy = 0;
+/** How often each of these was asked for. */
+export const asked: Record<string, number> = {};
+const starts = new Set<string>();
+/** What something was locked with that had been used before, sent or not. Never anything. */
+export const usedTwice: string[] = [];
 for (const name of ['encrypt', 'decrypt', 'sign', 'verify', 'importKey', 'exportKey', 'generateKey', 'deriveBits'] as const) {
 	const real = (crypto.subtle[name] as (...all: any[]) => Promise<any>).bind(crypto.subtle);
-	Object.defineProperty(crypto.subtle, name, { configurable: true, value: (...all: any[]) => { busy++; return real(...all).finally(() => { busy--; }); } });
+	Object.defineProperty(crypto.subtle, name, { configurable: true, value: (...all: any[]) => {
+		busy++;
+		asked[name] = (asked[name] ?? 0) + 1;
+		if (name === 'encrypt') { const start = toBase64(new Uint8Array(all[0].iv)); if (starts.has(start)) usedTwice.push(start); else starts.add(start); }
+		return real(...all).finally(() => { busy--; });
+	} });
 }
 /** Until nothing is being worked out any more, however slow the computer is. */
 export const settled = async (): Promise<void> => {

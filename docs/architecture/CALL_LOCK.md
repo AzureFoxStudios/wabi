@@ -8,9 +8,11 @@ The label is the one of the chats: **experimental**. No outside professional has
 |---|---|
 | Two people, over the server | Every piece of sound and picture is locked in the browser of whoever sends it and opened in the other one |
 | Two people, straight from browser to browser | The browser locks the connection itself (DTLS-SRTP). Each side signs for its own end of it |
-| Groups, voice rooms, LiveKit | None yet, and nothing on the screen says there is one |
+| A group | The same two, with a key of its own for every device that sends ([below](#the-call-of-a-group)) |
+| LiveKit | None yet. A call that goes that way says so |
+| Voice rooms | None yet, and nothing on the screen says there is one |
 
-Whether the two also have an encrypted chat makes no difference.
+Whether the people in it also have an encrypted chat makes no difference.
 
 ## What it is made of
 
@@ -18,7 +20,7 @@ Nothing in it is our own making, and all of it runs in the browser's WebCrypto.
 
 | Standard | What for | Where this differs |
 |---|---|---|
-| [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605) (SFrame), suite `0x0005`: AES-256-GCM, SHA-512, whole tag | The form of a locked piece, and how its key and nonce come from the key of the sender (`sframe.ts`) | The words that stay in the open go in as the metadata that the standard allows. Each sender draws a random key instead of taking one from a group key. The key number is the generation × 16, as in its section 5.1, so that a key can step forward in a bigger call; in a call of two it never does |
+| [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605) (SFrame), suite `0x0005`: AES-256-GCM, SHA-512, whole tag | The form of a locked piece, and how its key and nonce come from the key of the sender (`sframe.ts`) | The words that stay in the open go in as the metadata that the standard allows. Each sender draws a random key and hands it out itself, as in section 5.1 ("Sender Keys"). The key number is the generation × 16, as in its section 5.1, and the last four bits count the steps a key has taken in the call of a group; in a call of two it takes none |
 | [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) (HPKE), base mode, P-256, HKDF-SHA256, AES-256-GCM | Handing a key to one device (`hpke.ts`) | It doesn't |
 | ECDSA P-256 with SHA-256 | Who says it (`callKeys.ts`) | The key of the device that also signs its messages, under a prefix of its own (`wabi-call-v1\|`), so that no signature passes for another |
 
@@ -73,6 +75,36 @@ Two rules hold it together:
 
 A server that says so all the same gets an open call, and the screen says "Server-readable". That is why it asks where calls were locked before.
 
+## The call of a group
+
+`GroupLock` in `groupLock.ts`. Pieces, hello, handing over and signatures are those from above, with `channel:<id>` as the call. What a group needs besides is who has which key while people come and go:
+
+1. Every device has one key for what it sends, and hands it to each other device in the call. Somebody's second device is one more device.
+2. **Somebody comes:** the own key takes a step (the standard's ratchet), and only who comes is handed the result. The others work the step out when they see its number. Nobody can go back from a key to the one before, so what went out until then stays shut for who comes. After 15 steps there is a new key for everybody.
+3. **Somebody leaves:** a new key for everybody who stays. At once when they hang up or are taken out of the group; after 5 seconds when only their line is gone, because most of them are back by then. Until then they could still read.
+4. Nobody is handed a key before the screen was told that they are in this call, and it is told again every half a second.
+
+The server says who is in the call and passes the words on. The hello goes with the request to be let in. The server keeps it as long as that connection is in the call, and nothing of it is stored.
+
+| Message | What the lock reads in it |
+|---|---|
+| `call-initiate`, `call-answer` (from the app) | `lock`: the hello as a string, 4,096 characters at most, or `false` from a device that can keep no key. Without the word it is an older app |
+| `group-call-started`, `group-call-admitted` | `with`: account, connection and hello of everybody who is in it. `open`: somebody who can't lock it was in it less than 30 seconds ago |
+| `group-call-participant-joined`, `group-call-device-joined` | Who has come, over which connection, with which hello. The second one is for the other devices of the same account |
+| `group-call-participant-left`, `group-call-device-left` | Which connections have left, and whether only the line is gone (`dropped`) |
+| `call-keys` (both ways) | For each connection its own words: hello, keys, "I have no key for this", and how the sounds began that are on their way already. The server passes them on only between connections in the same call, 128 at once, 8,192 characters each |
+
+**Somebody who can't lock it**, with an app from before or a device that can keep no key:
+
+- Into a call in which everybody can lock, the server doesn't let them. The app says so.
+- A call that one of them began, or is in already, is open. It says "Server-readable" and because of whom, also to everybody who comes later.
+- When the last of them has left, they have 30 seconds to come back into the open call. 45 seconds after they left it locks itself, and never opens again.
+- Where calls of this group were locked on this device before, an open one asks first, and nothing goes out until the person says so.
+
+The states are those of a call of two, mostly about one person and not about the whole call: whose key isn't coming isn't heard, and the others go on. Besides these there are `alone`; `left-out`, a known device with other keys, which gets none while the call goes on without it; and with `locked` the word `twice`, when somebody is in the call with more than one device. An open call can also be open because the server is older or because LiveKit carries it.
+
+From browser to browser each offer and answer is signed for the one person it goes to. One that doesn't fit isn't used, and that pair goes on over the server. A connection that nobody signed for only stands in an open call, and is cut when the call locks itself.
+
 ## Recording
 
 Whoever records says so in every piece and in every signed description, besides the sign that the server passes on. Over the server it is there with the next piece, and whoever wants to hide it has to hold all of them back. From browser to browser it goes with a description, which is sent for it at once and passes the server: nobody can make one up, but a server that cheats can hold it back or send an older one again.
@@ -81,14 +113,15 @@ Whoever records says so in every piece and in every signed description, besides 
 
 What locks a call is not part of the app's first load. `callLocks.ts` brings it (`callLock/parts.ts`) with the first ring or the first call from here, and is the only file that may: everybody else takes types and nothing more, and `scripts/check-first-visit.mjs` fails otherwise. It is there before anything of a call goes out. When it gets lost on the way, the call does not begin, and the next try asks for the file again.
 
-`callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
+`callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another, and the one of a group also while the connection to the server is a new one. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
 
 ## Tests
 
 - `callLock/standards.test.ts`: the numbers of the two standards.
 - `callLock/protocol.test.ts`: what exactly stands under each signature and each lock. Whoever changes one of these texts locks out the apps that are out there, so that needs a new name in it (`-v2`) and both for a while.
 - `callLock/callLock.test.ts`: two devices and a server between them that loses, changes, repeats, swaps and makes up messages.
-- `callLocks.test.ts`: the same through the real code that rings, answers, moves and ends a call.
+- `callLock/groupLock.test.ts`: several devices that come, go, drop and come back, and the same kind of server between them.
+- `callLocks.test.ts` and `callLocksGroup.test.ts`: the same through the real code that rings, answers, moves and ends a call.
 - `callLockLate.test.ts`: the file with the lock gets lost on the way.
 - `scripts/call-lock-browser-smoke.mjs`: two real browsers. Every message between them and the server goes through the check.
-- `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`.
+- `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`, and for groups `the_devices_in_a_group_call_hear_what_each_says_about_itself`, `an_app_that_cannot_lock_a_group_call_stays_out_of_a_locked_one`, `words_about_keys_go_from_one_device_in_a_group_call_to_another` and `the_others_hear_which_device_left_a_group_call`.

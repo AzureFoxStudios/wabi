@@ -15,10 +15,9 @@
  * What it cannot do is in docs/ENCRYPTION_STATUS.md.
  */
 
-import { toBase64, type Bytes } from './bytes';
-import { descriptionText, deviceOf, handOver, helloFits, makeHello, readWords, takeOver, type CallIdentity, type End, type Hello, type Keys, type KeyWords } from './callKeys';
-import { Arriving, isBeginning, ReceivingKey, sealPiece, type Piece, type SendingKey } from './callPieces';
-import { newKeyPair, publicBytes } from './hpke';
+import { descriptionText, deviceOf, handOver, helloFits, readWords, takeOver, type CallIdentity, type End, type Hello, type Keys, type KeyWords } from './callKeys';
+import { Arriving, isBeginning, ReceivingKey, sealPiece, type Piece } from './callPieces';
+import { bring, ownKey, type Mine, type OwnKey } from './mine';
 import { frameKey } from './sframe';
 import { stableUserPrefix } from '../pictureStreams';
 
@@ -31,11 +30,17 @@ import { stableUserPrefix } from '../pictureStreams';
  * open        it is not locked, and `why` says why
  * ask         it would be open, and calls with this person were locked before: nothing goes out until somebody says so
  * wrong       it is not who it says it is. The call has to end
+ *
+ * Only in the call of a group (groupLock.ts), where `who` says about whom that is:
+ *
+ * alone       nobody else is in it
+ * left-out    a device of theirs was known with other keys. It gets none, and the call goes on without it
  */
-export type LockState = 'asking' | 'waiting' | 'missing' | 'new-device' | 'locked' | 'open' | 'ask' | 'wrong';
-export type WhyOpen = 'older-app' | 'no-key-there' | 'no-key-here';
+export type LockState = 'asking' | 'waiting' | 'missing' | 'new-device' | 'locked' | 'open' | 'ask' | 'wrong' | 'alone' | 'left-out';
+export type WhyOpen = 'older-app' | 'no-key-there' | 'no-key-here' | 'older-server' | 'livekit';
 export type WhyWrong = 'signature' | 'changed-keys';
-export interface LockView { readonly state: LockState; readonly why?: WhyOpen | WhyWrong }
+/** `twice`: somebody who is in the call of a group with more than one device. */
+export interface LockView { readonly state: LockState; readonly why?: WhyOpen | WhyWrong; readonly who?: string; readonly twice?: string }
 
 /** The way through the server. There is none while the call goes from device to device. */
 export interface LockWire {
@@ -73,17 +78,8 @@ const SILENT_MS = { caller: 5_000, called: 15_000 };
 /** Somebody else's app says these things, and each costs some work. */
 const MOST_WORDS = 16;
 const MOST_KEYS = 4;
-/** The number of a key leaves room for the steps that one key can take in a bigger call (RFC 9605, 5.1). */
-const STEPS = 16;
 
-interface Mine { identity: CallIdentity; pair: CryptoKeyPair; end: End }
 interface Theirs { end: End; accepted: boolean; signed: boolean; kept: boolean; keys: Map<number, ReceivingKey> }
-type OwnKey = SendingKey & { secret: Bytes };
-
-async function ownKey(number: number): Promise<OwnKey> {
-	const secret = crypto.getRandomValues(new Uint8Array(32));
-	return { secret, key: await frameKey(secret, number * STEPS, 'encrypt'), next: 0 };
-}
 
 export class CallLock {
 	private records = false;
@@ -122,7 +118,7 @@ export class CallLock {
 	/** `me` and `other` the way the server writes them for everybody: user-7. */
 	constructor(readonly session: string, readonly me: string, readonly other: string, private readonly part: 'caller' | 'called', private readonly host: LockHost) {
 		this.mayOpen = !host.lockedBefore;
-		this.start = this.begin().catch(() => null);
+		this.start = host.identity.then((identity) => bring(session, me, identity)).catch(() => null);
 		this.sending = this.start.then((mine) => mine && ownKey(this.made));
 		this.arriving = new Arriving(() => this.sender(this.theirs!.end), (kid) => this.theirs?.keys.get(kid), (piece) => this.wire?.pass(piece),
 			(on) => this.theySay(on), () => this.now());
@@ -135,13 +131,6 @@ export class CallLock {
 		if (records === this.theyRecord || this.over) return;
 		this.theyRecord = records;
 		this.host.recording?.(records);
-	}
-
-	private async begin(): Promise<Mine | null> {
-		const identity = await this.host.identity;
-		if (!identity) return null;
-		const pair = await newKeyPair();
-		return { identity, pair, end: { user: this.me, hello: await makeHello(this.session, this.me, identity, toBase64(await publicBytes(pair.publicKey))) } };
 	}
 
 	/** Whether what comes from the other side can be read: with its key through the server, with its signature from device to device. */
