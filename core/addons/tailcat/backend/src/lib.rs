@@ -54,6 +54,10 @@ pub const HOLD_ENV: &str = "WABI_TAILCAT_HOLD";
 /// looks. So they are closed first, and this is how long the program has to say so.
 const GOODBYE: Duration = Duration::from_millis(150);
 
+/// After this long without an address the admin page says so.
+const ADDRESS_LATE: Duration = Duration::from_secs(10);
+const NO_ADDRESS: &str = "listener started but produced no address within 10s";
+
 /// A listener that ended sooner than this did not work: the next one waits
 /// longer, so that a program that cannot run is not started again and again.
 const WORKED: Duration = Duration::from_secs(60);
@@ -405,6 +409,11 @@ impl TailcatManager {
             }
         };
         self.stop_forwarder().await;
+        *self.forwarder.lock().await = Some(self.forward(listener));
+        Ok(())
+    }
+
+    fn forward(&self, listener: tokio::net::TcpListener) -> (watch::Sender<bool>, tokio::task::JoinHandle<()>) {
         let (stop, rx) = watch::channel(false);
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
         let token = self.pipe_auth_token.clone();
@@ -414,7 +423,20 @@ impl TailcatManager {
                 warn!("[tailcat] forwarder stopped: {e}");
             }
         });
-        *self.forwarder.lock().await = Some((stop, task));
+        (stop, task)
+    }
+
+    /// The port may have been taken when the server started. Held throughout, so
+    /// a change of the port is never undone by this.
+    async fn mend_forwarder(&self) -> anyhow::Result<()> {
+        let mut forwarder = self.forwarder.lock().await;
+        if forwarder.as_ref().is_some_and(|(_, task)| !task.is_finished()) {
+            return Ok(());
+        }
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, self.pipe_port()))
+            .await
+            .map_err(|e| anyhow::anyhow!("Private-access port could not be bound: {e}"))?;
+        *forwarder = Some(self.forward(listener));
         Ok(())
     }
 
@@ -709,14 +731,7 @@ impl TailcatManager {
             !allow.keys.is_empty(),
             "No allowed device keys. Register or allow a device before connecting."
         );
-        anyhow::ensure!(
-            self.forwarder
-                .lock()
-                .await
-                .as_ref()
-                .is_some_and(|(_, task)| !task.is_finished()),
-            "Private-access forwarder is not running"
-        );
+        self.mend_forwarder().await?;
         let mut cmd = self.serve_command(&own_key, &allow.keys, pipe_port);
         cmd.env("TAILCAT_ADDR_FILE", &addr_file);
         cmd.stdout(Stdio::null());
@@ -750,30 +765,31 @@ impl TailcatManager {
         };
         drop(pending_recheck);
 
-        // Wait (bounded) for the address blob so status/`/connect` have it.
+        // Status and `/connect` have the address as soon as the program says it. On a
+        // weak line that takes longer than `ADDRESS_LATE`: said as a fault then, and
+        // still waited for while this listener lives, because nothing else asks again.
         let manager = Arc::downgrade(self);
         tokio::spawn(async move {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let began = std::time::Instant::now();
+            let mut late = false;
             loop {
-                if std::time::Instant::now() > deadline {
-                    if let Some(m) = manager.upgrade() {
-                        m.publish_listener_result(generation, None).await;
-                    }
+                let Some(m) = manager.upgrade() else { return };
+                if !m.listens_as(generation).await {
                     return;
                 }
                 if let Ok(raw) = tokio::fs::read_to_string(&addr_file).await {
                     let trimmed = raw.trim().to_string();
                     if trimmed.starts_with("tc") {
-                        if let Some(m) = manager.upgrade() {
-                            m.publish_listener_result(generation, Some(trimmed)).await;
-                        }
+                        m.publish_listener_result(generation, Some(trimmed)).await;
                         return;
                     }
                 }
-                if manager.upgrade().is_none() {
-                    return;
+                if !late && began.elapsed() > ADDRESS_LATE {
+                    late = true;
+                    m.publish_listener_result(generation, None).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                drop(m);
+                tokio::time::sleep(Duration::from_millis(if late { 1000 } else { 100 })).await;
             }
         });
         Ok(child)
@@ -1024,6 +1040,11 @@ impl TailcatManager {
         peer.ip().to_string()
     }
 
+    async fn listens_as(&self, generation: u64) -> bool {
+        let inner = self.inner.read().await;
+        inner.running && inner.listener_generation == generation
+    }
+
     // A reader belongs to one child, not the manager's entire lifetime. The
     // existing state lock makes ownership validation and publication indivisible.
     async fn publish_listener_result(&self, generation: u64, address: Option<String>) {
@@ -1034,11 +1055,9 @@ impl TailcatManager {
         match address {
             Some(address) => {
                 inner.address = Some(address);
+                inner.last_error.take_if(|error| *error == *NO_ADDRESS);
             }
-            None => {
-                inner.last_error =
-                    Some("listener started but produced no address within 10s".into())
-            }
+            None => inner.last_error = Some(NO_ADDRESS.into()),
         }
     }
 
@@ -1434,6 +1453,71 @@ mod lifecycle_tests {
         manager.shutdown().await;
         let (closed, whole) = (closed.await.unwrap(), began.elapsed());
         assert!(whole >= closed + GOODBYE / 2, "closed after {closed:?}, over after {whole:?}");
+    }
+
+    /// Private access switched on with one device, and a stand-in for the program that
+    /// runs `script`.
+    #[cfg(unix)]
+    fn with_one_device(dir: &Path, script: &str, pipe_port: u16) -> Arc<TailcatManager> {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join("listener.sh");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir);
+        let inside = Arc::get_mut(&mut manager).unwrap();
+        inside.binary_path = program;
+        inside.inner.get_mut().binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(pipe_port), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
+        manager.store.save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)]).unwrap();
+        manager
+    }
+
+    #[cfg(unix)]
+    async fn comes_true(manager: &TailcatManager, seconds: u64, what: impl Fn(&StatusSnapshot) -> bool) -> StatusSnapshot {
+        for _ in 0..seconds * 10 {
+            let status = manager.status().await;
+            if what(&status) {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("not in {seconds} seconds: {:?} {:?}", manager.status().await.address, manager.status().await.last_error);
+    }
+
+    /// Nothing else would ask for it again: a friend who joins over a weak line could
+    /// press "Join" for ever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_address_that_comes_late_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "#!/bin/sh\nsleep 12\nprintf tcLATE > \"$TAILCAT_ADDR_FILE\"\nexec sleep 60\n";
+        let manager = with_one_device(dir.path(), script, 0);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 11, |status| status.last_error.as_deref() == Some(NO_ADDRESS)).await;
+        // The friend presses once more: the same device, the same list.
+        manager.register_key(7, "a".repeat(64), None).await.unwrap();
+        let status = comes_true(&manager, 8, |status| status.address.as_deref() == Some("tcLATE")).await;
+        assert_eq!(status.last_error, None);
+        assert_eq!(manager.inner.read().await.listener_generation, 1, "nobody inside was cut off for it");
+        manager.shutdown().await;
+    }
+
+    /// Another program had the port when the server started, and let go of it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_port_that_was_taken_at_the_start_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let manager = with_one_device(dir.path(), "#!/bin/sh\nexec sleep 60\n", port);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 3, |status| status.last_error.as_deref().is_some_and(|e| e.contains("could not be bound"))).await;
+        drop(taken);
+        comes_true(&manager, 10, |status| status.running && status.last_error.is_none()).await;
+        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect("the members' way in is there");
+        manager.shutdown().await;
     }
 
     /// A saved key that cannot be read is never replaced and never retried in a
