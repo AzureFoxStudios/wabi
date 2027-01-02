@@ -3,7 +3,7 @@
 //! Wabi's as a child, in a frame that is cut out where Wabi covers it. When it
 //! ends, all of its memory is back. Wayland has no way to put one program's
 //! window into another's; there `discord_page_linux.rs` does the work.
-use super::{discord_engine as engine, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
+use super::{cut_boxes, discord_engine as engine, stands, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
 use gtk::{cairo, gdk, glib, prelude::*};
 use serde::Deserialize;
 use std::{
@@ -488,28 +488,16 @@ fn give_keys_back() {
 
 /// Left, top, width and height in the window, and how large one of the page's pixels is there.
 fn measure(surface: &Surface) -> ([i32; 4], f64) {
-    let (wide, high) = (surface.wabi.allocated_width(), surface.wabi.allocated_height());
     let (left, top) = surface.wabi.translate_coordinates(&surface.window, 0, 0).unwrap_or_default();
-    let place = &surface.place;
-    let scale = if place.page_width > 0.0 && surface.seen.0 > 0 { f64::from(surface.seen.0) / place.page_width } else { 1.0 };
-    if surface.full {
-        return ([left, top, wide, high], scale);
-    }
-    let at = |value: f64| (value * scale).round() as i32;
-    let (x, y) = (at(place.left), at(place.top));
-    let right = at(place.left + place.width) + wide - surface.seen.0;
-    let bottom = at(place.top + place.height) + high - surface.seen.1;
-    ([left + x, top + y, (right - x).max(1), (bottom - y).max(1)], scale)
+    let ([x, y, wide, high], scale) = stands(&surface.place, surface.seen, (surface.wabi.allocated_width(), surface.wabi.allocated_height()), surface.full);
+    ([left + x, top + y, wide, high], scale)
 }
 
 /// What is left of a surface this large where Wabi covers it.
 fn uncovered(place: &Place, scale: f64, wide: i32, high: i32) -> cairo::Region {
     let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(0, 0, wide, high));
-    for [left, top, width, height] in &place.cuts {
-        let edge = |value: f64, start: f64| (value - start) * scale;
-        let (x, y) = (edge(*left, place.left).floor() as i32, edge(*top, place.top).floor() as i32);
-        let (right, bottom) = (edge(left + width, place.left).ceil() as i32, edge(top + height, place.top).ceil() as i32);
-        let _ = region.subtract_rectangle(&cairo::RectangleInt::new(x, y, (right - x).max(0), (bottom - y).max(0)));
+    for [x, y, right, bottom] in cut_boxes(place, scale) {
+        let _ = region.subtract_rectangle(&cairo::RectangleInt::new(x, y, right - x, bottom - y));
     }
     region
 }

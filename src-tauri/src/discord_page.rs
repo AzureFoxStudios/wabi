@@ -47,7 +47,17 @@ mod surface {
     pub fn again() { if in_chromium() { chromium::again() } else { webkit::again() } }
     pub fn news() -> News { if in_chromium() { chromium::news() } else { webkit::news() } }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "discord_page_windows.rs"]
+mod webview2;
+#[cfg(windows)]
+mod surface {
+    pub use super::webview2::{again, close, hide, news, open, place};
+    pub const THERE: bool = true;
+    /// WebView2 is Chromium, and there is no choice to make.
+    pub fn engine() -> &'static str { "chromium" }
+}
+#[cfg(not(any(target_os = "linux", windows)))]
 mod surface {
     use super::Place;
     const NOT_HERE: &str = "Discord's page is not in this app yet";
@@ -62,16 +72,16 @@ mod surface {
 }
 
 /// What the page listens for.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const NEWS: &str = "discord-news";
 /// Somebody pressed into Discord: a menu of Wabi's that is open closes.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const PRESSED: &str = "discord-pressed";
 /// Somebody pressed a notification of Discord's.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const WANTED: &str = "discord-wanted";
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const START: &str = "https://discord.com/app";
 
 /// In the page's own pixels. `page_width` tells how large one of them is on the window.
@@ -111,7 +121,7 @@ pub struct News {
 }
 
 /// Discord writes "(3) …" for mentions and "• …" for other unread messages.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn unread(title: &str) -> (u32, bool) {
     let title = title.trim_start();
     let number = title
@@ -123,14 +133,14 @@ fn unread(title: &str) -> (u32, bool) {
 }
 
 /// Discord's own app, for the window itself and its sign-in.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn is_discord(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("discord.com") && url.port().is_none() && url.username().is_empty())
 }
 
 /// What a link that wants a window of its own gets.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 enum Way {
     /// A place in Discord: the same surface goes there.
     Here,
@@ -140,7 +150,7 @@ enum Way {
     Browser,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn way_of(url: &str) -> Way {
     let Ok(parsed) = Url::parse(url) else { return Way::Browser };
     let path = parsed.path();
@@ -157,6 +167,37 @@ fn way_of(url: &str) -> Way {
         return Way::Download;
     }
     Way::Browser
+}
+
+/// Left, top, width and height in the window, and how large one of the page's
+/// pixels is there. `seen` is how large Wabi's page was when it said the place;
+/// until it says the next one, the surface keeps its distance from the edges.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn stands(place: &Place, seen: (i32, i32), now: (i32, i32), full: bool) -> ([i32; 4], f64) {
+    let scale = if place.page_width > 0.0 && seen.0 > 0 { f64::from(seen.0) / place.page_width } else { 1.0 };
+    if full {
+        return ([0, 0, now.0, now.1], scale);
+    }
+    let at = |value: f64| (value * scale).round() as i32;
+    let (left, top) = (at(place.left), at(place.top));
+    let right = at(place.left + place.width) + now.0 - seen.0;
+    let bottom = at(place.top + place.height) + now.1 - seen.1;
+    ([left, top, (right - left).max(1), (bottom - top).max(1)], scale)
+}
+
+/// What Wabi covers, as left, top, right and bottom on the surface. Rather a pixel too much than a menu without its edge.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn cut_boxes(place: &Place, scale: f64) -> Vec<[i32; 4]> {
+    let edge = |value: f64, start: f64| (value - start) * scale;
+    place
+        .cuts
+        .iter()
+        .map(|[left, top, width, height]| {
+            let (x, y) = (edge(*left, place.left).floor() as i32, edge(*top, place.top).floor() as i32);
+            let (right, bottom) = (edge(left + width, place.left).ceil() as i32, edge(top + height, place.top).ceil() as i32);
+            [x, y, right.max(x), bottom.max(y)]
+        })
+        .collect()
 }
 
 /// A name in the folder that nothing has yet: `list.txt`, `list (1).txt`.
@@ -318,6 +359,17 @@ mod tests {
         for other in ["http://discord.com/app", "https://discord.com.evil.invalid/app", "https://a@discord.com/", "https://discord.com:444/", "https://example.com/discord.com", "tauri://localhost/", "about:blank", ""] {
             assert!(!is_discord(other), "{other}");
         }
+    }
+
+    #[test]
+    fn the_surface_keeps_its_distance_from_the_edges() {
+        let place = Place { left: 84.0, top: 36.0, width: 1000.0, height: 764.0, page_width: 1200.0, ..Place::default() };
+        assert_eq!(stands(&place, (1200, 800), (1200, 800), false), ([84, 36, 1000, 764], 1.0));
+        assert_eq!(stands(&place, (1200, 800), (1000, 700), false).0, [84, 36, 800, 664], "smaller, before the page said so");
+        assert_eq!(stands(&place, (1800, 1200), (1800, 1200), false), ([126, 54, 1500, 1146], 1.5));
+        assert_eq!(stands(&place, (1200, 800), (1920, 1080), true).0, [0, 0, 1920, 1080]);
+        let covered = Place { cuts: vec![[90.0, 640.0, 200.5, 80.0]], ..place };
+        assert_eq!(cut_boxes(&covered, 1.5), [[9, 906, 310, 1026]]);
     }
 
     #[test]
