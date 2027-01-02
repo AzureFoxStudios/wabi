@@ -655,56 +655,47 @@ async fn dashboard_is_admin_only_and_read_corruption_is_not_an_empty_server() {
     state.wdb.ingest_event("rbac", "assign_role", &json!({"userId":member,
         "workspaceId":"default-workspace", "role":"Moderator", "assignedBy":owner})).await.unwrap();
     assert_eq!(dashboard(&app, Some(&token(&state, member))).await.0, StatusCode::FORBIDDEN);
-    let projection = state.wdb.engine().projection_state();
-    let before = projection.applied_commit_seq();
+    let engine = state.wdb.engine();
+    let before = engine.applied_commit_seq();
     for (index, key) in [
         ("users", wabidb::projections::users::encode_key(999)),
         ("channels", b"broken-channel".to_vec()),
         ("audit_log", u64::MAX.to_be_bytes().to_vec()),
     ] {
-        // Channels live in the SQLite read model, not in an in-memory index.
+        // The table of the channels has columns of its own.
         use wabidb::projections::channels::{insert_raw_for_tests, remove_raw_for_tests};
         let channel_id = (index == "channels").then(|| String::from_utf8(key.clone()).unwrap());
-        match &channel_id {
-            Some(id) => insert_raw_for_tests(projection, id, b"CORRUPTION-CANARY"),
-            None => projection.insert(index, key.clone(), b"CORRUPTION-CANARY".to_vec(), before),
-        }
+        let (channel, row) = (channel_id.clone(), key.clone());
+        engine.change_tables(move |state| match &channel {
+            Some(id) => insert_raw_for_tests(state, id, b"CORRUPTION-CANARY"),
+            None => state.insert(index, row, "CORRUPTION-CANARY"),
+        }).await.unwrap();
         let (status, body) = dashboard(&app, Some(&token(&state, owner))).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{index}: {body}");
         assert!(body.get("overview").is_none());
         assert!(!body.to_string().contains("CORRUPTION-CANARY"));
-        match &channel_id {
-            Some(id) => remove_raw_for_tests(projection, id),
-            None => { projection.remove(index, &key); }
-        }
+        engine.change_tables(move |state| match &channel_id {
+            Some(id) => remove_raw_for_tests(state, id),
+            None => state.remove(index, &key).map(drop),
+        }).await.unwrap();
         assert_eq!(dashboard(&app, Some(&token(&state, owner))).await.0, StatusCode::OK);
     }
-    assert_eq!(projection.applied_commit_seq(), before);
+    assert_eq!(engine.applied_commit_seq(), before);
 }
 
 #[tokio::test]
-async fn dashboard_reports_degraded_when_projection_failure_stops_writes_but_reads_work() {
-    use wabidb::{format::record::RecordKind, sequencer::types::{CommandCommit, EventToWrite}};
+async fn dashboard_reports_degraded_when_changes_are_refused_but_reads_work() {
     let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
     let (owner, _, _) = seed(&state).await; let app = router(&state);
-    let before = state.wdb.engine().projection_state().applied_commit_seq();
-    let engine = state.wdb.engine();
-    engine.get_or_create_stream_key("dashboard-bad-event").await.unwrap();
-    assert!(engine.run_command(CommandCommit {
-        room_owner_precondition: None,
-        caller_user_id: owner, caller_device_id:"test".into(), command_name:"dashboard-test-invalid".into(),
-        idempotency_key:None, essential:true, response_tx:tokio::sync::oneshot::channel().0,
-        events:vec![EventToWrite { stream_id:"dashboard-bad-event".into(), stream_kind:6,
-            // Identity writes now reject invalid payloads before durability.
-            // A malformed audit payload still reaches its projection so this
-            // fixture exercises actual durable-but-unapplied engine failure.
-            event_type:"role_assigned".into(), record_kind:RecordKind::Event, plaintext:vec![] }],
-    }).await.is_err());
-    assert!(state.wdb.list_users().await.is_ok(), "serving old projections alone is not readiness");
+    let before = state.wdb.engine().applied_commit_seq();
+    let (_, stats) = dashboard(&app, Some(&token(&state, owner))).await;
+    assert_eq!(stats["extra"]["health"]["status"], "ready");
+    state.wdb.engine().close();
+    assert!(state.wdb.list_users().await.is_ok(), "showing what is there alone is not readiness");
     let (status, stats) = dashboard(&app, Some(&token(&state, owner))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stats["extra"]["health"]["status"], "degraded");
-    assert_eq!(stats["extra"]["health"]["projectionHealthy"], false);
+    assert_eq!(stats["extra"]["health"]["writerRunning"], false);
     assert_eq!(stats["extra"]["health"]["appliedCommitSeq"], before.to_string());
     assert!(!state.wdb.is_healthy());
 }
@@ -786,14 +777,14 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
     let app = router(&state);
     let mut admin = Client::connect(&app, &token(&state, owner)).await;
     let mut observer = Client::connect(&app, &token(&state, member)).await;
-    let projection = state.wdb.engine().projection_state();
-    // Mutate only this temporary fixture's projection. An unrelated corrupt
-    // badge row survives the requested write and makes its full readback fail.
+    // An unrelated corrupt badge row survives the requested write and makes its
+    // full readback fail.
     let corrupt_key = encode_key(member, "broken-fixture");
-    projection.insert("user_badges", corrupt_key.clone(), b"BADGE-CORRUPTION-CANARY".to_vec(),
-        projection.applied_commit_seq());
+    let key = corrupt_key.clone();
+    state.wdb.engine().change_tables(|state| state.insert("user_badges", key, "BADGE-CORRUPTION-CANARY")).await.unwrap();
     assert!(state.wdb.list_user_badges(member).await.is_err());
 
+    let projection = state.wdb.engine().projection_state();
     for (event, assigned) in [("assign-badge", true), ("remove-badge", false)] {
         let before = projection.applied_commit_seq();
         let request_id = format!("readback-{event}");
@@ -821,7 +812,7 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
 
     // Removing only the injected row restores normal confirmed publication;
     // the real retained badge was never deleted as part of error handling.
-    projection.remove("user_badges", &corrupt_key);
+    state.wdb.engine().change_tables(move |state| state.remove("user_badges", &corrupt_key).map(drop)).await.unwrap();
     admin.emit("assign-badge", json!({"targetUserId":member,"badgeId":"founder","requestId":"readback-recovered"})).await;
     assert_eq!(admin.event("assign-badge-success").await["requestId"], "readback-recovered");
     let update = observer.event("user-badges-updated").await;
@@ -945,9 +936,9 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&unreadable.to_le_bytes());
-    let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    engine.change_tables(|state| state.insert("rbac_roles", key, "not a role record")).await.unwrap();
 
     let (moderator, unreadable) = (moderator as i64, unreadable as i64);
     assert_eq!(state.staff_rank(unreadable).await, None, "an unreadable role is unknown, not member");
@@ -955,6 +946,35 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     assert!(!state.outranks(unreadable, member as i64).await, "an unreadable role grants no staff power");
     assert!(state.outranks(owner as i64, unreadable).await, "the owner may repair an unreadable role");
     assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
+}
+
+/// An admin named in the server's settings has no stored role, so the account
+/// itself is what is read. When that fails, nobody but the owner may act on it.
+#[tokio::test]
+async fn staff_rank_is_unknown_when_the_account_of_a_configured_admin_does_not_decode() {
+    // The same steps give the same numbers, and the settings need the number first.
+    let (first, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let number = seed(&*configured_server(first.path(), vec![]).await).await.1;
+    let state = configured_server(dir.path(), vec![number as i64]).await;
+    let (owner, configured, _) = seed(&state).await;
+    assert_eq!(configured, number);
+    let moderator = state.wdb.create_user("rank moderator", None, "registered-test-hash").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner,
+    })).await.unwrap();
+    let (owner, configured, moderator) = (owner as i64, configured as i64, moderator as i64);
+    assert_eq!(state.staff_rank(configured).await, Some(2));
+
+    let key = (configured as u64).to_be_bytes().to_vec();
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("users", &key).unwrap().is_some(), "the key matches the stored row");
+    engine.change_tables(|state| state.insert("users", key, "not an account")).await.unwrap();
+
+    assert_eq!(state.staff_rank(configured).await, None, "unknown, not member");
+    assert!(!state.is_configured_admin(configured).await);
+    assert!(!state.outranks(moderator, configured).await, "a moderator cannot act on this account");
+    assert!(!state.outranks(configured, moderator).await, "nor can this account act on anyone");
+    assert!(state.outranks(owner, configured).await);
 }
 
 /// The owner can still act on, and repair, an account whose stored role no
@@ -976,9 +996,9 @@ async fn the_owner_can_repair_an_account_whose_stored_role_does_not_decode() {
     let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&unreadable.to_le_bytes());
-    let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    engine.change_tables(|state| state.insert("rbac_roles", key, "not a role record")).await.unwrap();
 
     let (owner, moderator, admin, unreadable) = (owner as i64, moderator as i64, admin as i64, unreadable as i64);
     assert_eq!(state.staff_rank(unreadable).await, None);
@@ -1136,9 +1156,9 @@ async fn non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode() {
     let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&victim.to_le_bytes());
-    let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    engine.change_tables(|state| state.insert("rbac_roles", key, "not a role record")).await.unwrap();
     assert!(!state.is_admin(victim as i64).await, "the corrupt row reads as no role here");
 
     let app = router(&state);

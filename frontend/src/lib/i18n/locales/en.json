@@ -7105,7 +7105,7 @@
     "needs_attention": "Needs attention",
     "stale_note": "These are the last observed values. Refresh before relying on this status.",
     "ready_note": "The database writer is running and changes are being applied to readable state.",
-    "unhealthy_note": "The server takes no more messages or changes, but reading still works. If its disk is full, make room first. Then restart the server; everything it had confirmed is kept. The server log says what happened.",
+    "unhealthy_note": "The server takes no more messages or changes, but reading still works. Restart it; everything it had confirmed is kept. The server log says what happened.",
     "uptime": "Server uptime",
     "memory": "Server process memory",
     "writer": "Database writer",
@@ -7119,7 +7119,9 @@
     "applied_note": "This is the latest database commit visible to queries. It is not a message count, backup status or replication confirmation.",
     "memory_note": "Memory is the server process’s resident memory, not the whole computer or container. CPU, disk capacity, external call relays and backups are not measured here.",
     "waiting": "Waiting for a fresh server health snapshot.",
-    "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health."
+    "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health.",
+    "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe.",
+    "older_files_note": "Something does not look right with this server's data. So its old files from before the new database stay in wabidb/before-sqlite until you delete them, and what people delete is still in there. Look whether messages are missing. The server says:"
   },
   "lore_compare": {
     "label": "Artwork version comparison",
@@ -8020,7 +8022,7 @@
     "problem_rooms": "A room needs a name, and there can be 12 at most.",
     "problem_not_owner": "That is not the owner's account, or the sign-in is too old. Sign in as the owner.",
     "servers_alone_text": "The guide for Docker and Linux opens in your browser. It is in English.",
-    "problem_start": "It did not start. Nothing is lost. Try again, and if that doesn't help, restart the computer.",
+    "problem_start": "It did not start. Everything is still as it was. Try again, and if that doesn't help, restart the computer.",
     "code_until": "For one person, until {time}.",
     "qr_alt_address": "QR code with the new address",
     "go_in": "Open",
@@ -8029,6 +8031,7 @@
     "code_too_old": "That invitation is too old now. Make a new one.",
     "problem_clipboard": "Wabi can't see what you copied. Paste it into the field.",
     "computer_says": "What the computer says",
+    "older_files": "Something does not look right with the data of your place. So its old files from before the new database stay until you delete them (wabidb/before-sqlite in the data folder), and what people delete is still in there. Look whether messages are missing.",
     "help_same_wifi": "The phone has to be on the same Wi-Fi as this computer. The guest Wi-Fi and mobile data don't work.",
     "have_servers": "I already run servers",
     "make_text": "It runs on this computer. Friends on your Wi-Fi can get in while Wabi is running here. From another house it doesn't work yet.",
@@ -8054,6 +8057,7 @@
     "code_scan": "They have to be on your Wi-Fi. Then they point their phone's camera at it.",
     "let_in_again": "Let them in again",
     "code_skips": "Go in now. Your friend can come later.",
+    "stop_after_copy": "If Wabi is still copying, it finishes that first. Then the community closes.",
     "closed_title": "Your friends can't get in yet",
     "moved_done": "Go in",
     "make_it": "Make it",
@@ -8062,7 +8066,8 @@
     "ready_text": "So far only you can get in.",
     "help_address": "Try another address of this computer:",
     "state_failed": "It did not start",
-    "here_title": "{count, plural, one {{names} is here} other {{names} are here}}"
+    "here_title": "{count, plural, one {{names} is here} other {{names} are here}}",
+    "start_takes": "This can take several minutes, above all after an update."
   },
   "opening_page": {
     "headline": "Your group, under its own roof.",

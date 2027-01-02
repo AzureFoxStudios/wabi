@@ -3,7 +3,7 @@
 //! A suggestion and an agreed decision are the same record in another state, so
 //! nobody has to guess which of the two they are reading. An agreed decision is
 //! never edited: a newer one takes its place and both stay readable.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::project_tasks::{self, ProjectTaskRecord};
@@ -145,7 +145,7 @@ impl ProjectDecisionProjection {
         decision_id: &str,
     ) -> Result<Option<ProjectDecisionRecord>> {
         state
-            .get(INDEX_NAME, &encode_key(channel_id, decision_id))
+            .get(INDEX_NAME, &encode_key(channel_id, decision_id))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
@@ -153,16 +153,10 @@ impl ProjectDecisionProjection {
     /// Every decision of a Project, the latest change first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectDecisionRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
-            match decode_record(value) {
-                Ok(row) => rows.push(row),
-                Err(err) => error = Some(err),
-            }
-        });
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
+        })?;
         rows.sort_by(|a, b| {
             b.updated_at_micros
                 .cmp(&a.updated_at_micros)
@@ -184,11 +178,10 @@ impl Projection for ProjectDecisionProjection {
                 INDEX_NAME,
                 encode_key(&record.channel_id, &record.decision_id),
                 encode_record(record),
-                event.commit_seq,
-            );
+            )?;
         }
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }

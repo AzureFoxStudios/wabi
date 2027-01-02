@@ -1,16 +1,15 @@
 //! Channels projection: stores channel metadata for listing and lookup.
 //!
 //! Handles `channel_created`, `channel_updated` and `channel_deleted`
-//! events and stores `domain::Channel` as JSON in the SQLite read model's
-//! `channels` table (ADR-0001), keyed by channel_id. It is not in
-//! `projections/snapshot.json`.
+//! events and stores `domain::Channel` as JSON in the table `channels`, keyed by
+//! channel_id.
 
 use crate::domain::{Channel, ChannelKind};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ChannelsFilter, QueryableProjection};
-use crate::projections::read_model::{self, Table};
+use crate::store::rows::{self, Table};
 
 pub struct ChannelProjection;
 
@@ -29,17 +28,7 @@ impl Projection for ChannelProjection {
         ]
     }
 
-    fn stores_in_read_model(&self) -> bool {
-        true
-    }
-
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        // Startup replay begins at the snapshot of the in-memory projections.
-        // The read model may already hold later commits; its own
-        // `applied_commit_seq` says which.
-        if event.commit_seq <= state.read_model().replay_floor() {
-            return Ok(());
-        }
         match event.event_type.as_str() {
             "channel_created" => self.apply_created(event, state),
             "channel_updated" | "update_settings" | "update" => self.apply_updated(event, state),
@@ -159,10 +148,17 @@ pub(crate) fn decode_created_payload(payload: &[u8]) -> Result<Channel> {
     })
 }
 
-/// The row an update starts from when it has no usable stored channel.
-/// Replay must store the same bytes every time (the read model is rebuilt
-/// from the log), so the creation time is zero, not the clock at apply time
-/// as in `Channel::new`; the update event carries no time of its own.
+/// Decode the record of a stored channel.
+pub fn decode_stored(value: &[u8]) -> Result<Channel> {
+    serde_json::from_slice(value).map_err(|error| crate::error::WabiError::Corrupt {
+        location: "channels".into(),
+        detail: error.to_string(),
+    })
+}
+
+/// The row an update starts from when there is no stored channel. An event makes
+/// the same row whenever it is applied, so the creation time is zero, not the
+/// clock's as in `Channel::new`: the update event has no time of its own.
 fn blank_channel(channel_id: &str) -> Channel {
     let mut channel = Channel::new(channel_id, "", 0);
     channel.created_at_micros = 0;
@@ -170,7 +166,8 @@ fn blank_channel(channel_id: &str) -> Channel {
 }
 
 impl ChannelProjection {
-    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The channel that a `channel_created` event stores.
+    pub(crate) fn created(event: &DurableEvent) -> Result<Channel> {
         let mut channel = decode_created_payload(&event.payload)?;
         // Regular channels are created on the shared "channels" stream and
         // the engine assigns the id (ch_{commit_seq}). DM/group channels are
@@ -184,6 +181,11 @@ impl ChannelProjection {
         if channel.channel_id.is_empty() || channel.channel_id != event.stream_id {
             channel.channel_id = format!("ch_{:x}", event.commit_seq);
         }
+        Ok(channel)
+    }
+
+    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let channel = Self::created(event)?;
         let key = channel.channel_id.as_bytes().to_vec();
         let value = serde_json::to_vec(&channel).map_err(|e| {
             crate::error::WabiError::Validation {
@@ -191,39 +193,31 @@ impl ChannelProjection {
                 reason: format!("failed to encode channel: {e}"),
             }
         })?;
-        state.read_model().write(|conn| read_model::put_channel(conn, &key, &value))
+        state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
-    /// Remove the channel row from the `channels` table. Payload is
-    /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
-    /// Deleting through a durable event (instead of a projection-only
-    /// overwrite) is what makes deletions survive event-log replay
-    /// and snapshot restores — the old overwrite-only path
-    /// resurrected deleted channels on every restart ("zombie channels").
-    fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The id of the channel that a `channel_deleted` event removes; `None` when it names
+    /// none. Payload is `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
+    pub(crate) fn deleted(event: &DurableEvent) -> Result<Option<String>> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
                 command: "channels_projection".into(),
                 reason: format!("failed to decode channel_deleted payload: {e}"),
             }
         })?;
-        let channel_id = value
-            .get("channel_id")
-            .or_else(|| value.get("row").and_then(|r| r.get("channel_id")))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if channel_id.is_empty() {
-            return Ok(());
-        }
-        state
-            .read_model()
-            .write(|conn| read_model::delete_channel(conn, channel_id.as_bytes()))
-            .map(drop)
+        let channel_id = value.get("channel_id").or_else(|| value.get("row").and_then(|r| r.get("channel_id")));
+        Ok(channel_id.and_then(|v| v.as_str()).filter(|id| !id.is_empty()).map(str::to_owned))
     }
 
-    /// Merge a partial channel update (sent by the settings endpoint) into
-    /// the existing channel record. Unknown/missing fields are left as-is.
-    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// Remove the channel row from the `channels` table.
+    fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let Some(channel_id) = Self::deleted(event)? else { return Ok(()) };
+        state.remove_row_of(Table::Channels, channel_id.as_bytes()).map(drop)
+    }
+
+    /// The id of the channel that a `channel_updated` event changes, empty when it names none,
+    /// and its fields.
+    pub(crate) fn update(event: &DurableEvent) -> Result<(String, serde_json::Value)> {
         let patch: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
                 command: "channels_projection".into(),
@@ -231,29 +225,30 @@ impl ChannelProjection {
             }
         })?;
         let patch = patch.get("row").cloned().unwrap_or(patch);
-        let channel_id = patch
-            .get("channel_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let channel_id = patch.get("channel_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Ok((channel_id, patch))
+    }
+
+    /// Whether an update names a channel in a way that can be shown. Only then it makes the row
+    /// when there is none: the settings of a channel that is gone would make one without a name,
+    /// a bare "#" in the sidebar.
+    pub(crate) fn has_a_name(patch: &serde_json::Value) -> bool {
+        patch.get("name").and_then(|name| name.as_str()).is_some_and(|name| !name.trim().is_empty())
+    }
+
+    /// Merge a partial channel update (sent by the settings endpoint) into
+    /// the existing channel record. Unknown/missing fields are left as-is.
+    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let (channel_id, patch) = Self::update(event)?;
         if channel_id.is_empty() {
             return Ok(());
         }
         let key = channel_id.as_bytes().to_vec();
-        let existing = match stored_while_applying(state, &channel_id)? {
-            Some(bytes) => Some(serde_json::from_slice::<Channel>(&bytes).unwrap_or_else(|_| blank_channel(&channel_id))),
+        let existing = match Self::stored_record(state, &channel_id)? {
+            Some(bytes) => Some(decode_stored(&bytes)?),
             None => None,
         };
-        // Ghost-row guard: an update for a channel the projection has never
-        // seen must not materialize a NAMELESS row (that is what rendered
-        // bare "#" / raw-id channels in the sidebar). Only create the row
-        // when the patch itself carries a usable name.
-        if existing.is_none()
-            && !patch
-                .get("name")
-                .and_then(|v| v.as_str())
-                .is_some_and(|name| !name.trim().is_empty())
-        {
+        if existing.is_none() && !Self::has_a_name(&patch) {
             return Ok(());
         }
         let mut channel = existing.unwrap_or_else(|| blank_channel(&channel_id));
@@ -287,54 +282,27 @@ impl ChannelProjection {
                 reason: format!("failed to encode channel: {e}"),
             }
         })?;
-        state.read_model().write(|conn| read_model::put_channel(conn, &key, &value))
+        state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
-    /// The stored bytes of a channel (JSON `Channel`), as of the last
-    /// committed commit; `None` when there is no row. For reads outside
-    /// projection application: admission checks, the server, tools.
+    /// The stored bytes of a channel (JSON `Channel`); `None` when there is no
+    /// row.
     pub fn stored_record(state: &ProjectionState, channel_id: &str) -> Result<Option<Vec<u8>>> {
-        state
-            .read_model()
-            .read(|conn| read_model::get(conn, Table::Channels, channel_id.as_bytes()))
+        state.read(|conn| rows::get(conn, Table::Channels, channel_id.as_bytes()))
     }
 }
 
-/// [`ChannelProjection::stored_record`] for a handler that is applying a
-/// commit: it sees the rows that commit has written so far, and during
-/// startup replay everything replay has written. A read that is not part of
-/// applying a commit must not use it: it would see a commit before it is
-/// finished.
-pub(crate) fn stored_while_applying(
-    state: &ProjectionState,
-    channel_id: &str,
-) -> Result<Option<Vec<u8>>> {
-    state
-        .read_model()
-        .write(|conn| read_model::get(conn, Table::Channels, channel_id.as_bytes()))
+/// Test support: store a channel row as it is, also one that no event makes any
+/// more. It needs the writer's side: `WabiDbEngine::change_tables`.
+#[doc(hidden)]
+pub fn insert_raw_for_tests(state: &ProjectionState, channel_id: &str, record: &[u8]) -> Result<()> {
+    state.write(|conn| rows::put_channel(conn, channel_id.as_bytes(), record))
 }
 
-/// Test support: store a channel row as it is, bypassing the log (legacy and
-/// corrupt rows no current event produces). The row is committed at once.
-/// The engine must not be applying a commit; nothing here checks that.
+/// Test support: the counterpart of [`insert_raw_for_tests`].
 #[doc(hidden)]
-pub fn insert_raw_for_tests(state: &ProjectionState, channel_id: &str, record: &[u8]) {
-    let model = state.read_model();
-    model
-        .write(|conn| read_model::put_channel(conn, channel_id.as_bytes(), record))
-        .unwrap();
-    model.finish_commit(state.applied_commit_seq()).unwrap();
-}
-
-/// Test support: remove a channel row, bypassing the log; the counterpart of
-/// [`insert_raw_for_tests`].
-#[doc(hidden)]
-pub fn remove_raw_for_tests(state: &ProjectionState, channel_id: &str) {
-    let model = state.read_model();
-    model
-        .write(|conn| read_model::delete_channel(conn, channel_id.as_bytes()))
-        .unwrap();
-    model.finish_commit(state.applied_commit_seq()).unwrap();
+pub fn remove_raw_for_tests(state: &ProjectionState, channel_id: &str) -> Result<()> {
+    state.remove_row_of(Table::Channels, channel_id.as_bytes()).map(drop)
 }
 
 impl QueryableProjection for ChannelProjection {
@@ -343,20 +311,16 @@ impl QueryableProjection for ChannelProjection {
 
     fn query(&self, state: &ProjectionState, filter: &ChannelsFilter) -> Result<Vec<Channel>> {
         let mut results = Vec::new();
-        let decode = |value: &[u8]| serde_json::from_slice::<Channel>(value)
-            .map_err(|error| crate::error::WabiError::Corrupt {
-                location: "channels".into(), detail: error.to_string(),
-            });
         match &filter.channel_id {
             Some(channel_id) => {
                 if let Some(bytes) = Self::stored_record(state, channel_id)? {
-                    results.push(decode(&bytes)?);
+                    results.push(decode_stored(&bytes)?);
                 }
             }
             None => {
-                state.read_model().read(|conn| {
-                    read_model::scan(conn, Table::Channels, &[], None, false, |_key, value| {
-                        results.push(decode(value)?);
+                state.read(|conn| {
+                    rows::scan(conn, Table::Channels, &[], None, false, |_key, value| {
+                        results.push(decode_stored(value)?);
                         Ok(true)
                     })
                 })?;
@@ -375,73 +339,12 @@ mod tests {
     /// What `state.insert("channels", key, value, seq)` did before the read
     /// model: store the row as it is.
     fn insert(state: &ProjectionState, key: Vec<u8>, value: Vec<u8>, _commit_seq: u64) {
-        insert_raw_for_tests(state, std::str::from_utf8(&key).unwrap(), &value);
+        insert_raw_for_tests(state, std::str::from_utf8(&key).unwrap(), &value).unwrap();
     }
 
-    /// What `state.get("channels", key)` returned before the read model.
+    /// The row of this channel as it is stored.
     fn stored_row(state: &ProjectionState, key: &[u8]) -> Option<Vec<u8>> {
         ChannelProjection::stored_record(state, std::str::from_utf8(key).unwrap()).unwrap()
-    }
-
-    /// Tripwire for `READ_MODEL_GENERATION`, as for the messages. The hash
-    /// covers every row this projection stores for a fixed set of events
-    /// that reaches every branch of the handler. If it changes, replay now
-    /// writes something else, and a read model written by the previous build
-    /// would disagree with the log.
-    ///
-    /// When this fails: bump `READ_MODEL_GENERATION`, then update both values
-    /// here together. Never update the hash alone.
-    #[test]
-    fn stored_rows_are_pinned_to_the_read_model_generation() {
-        let state = ProjectionState::new();
-        let apply = |commit_seq, stream_id: &str, event_type: &str, payload: serde_json::Value| {
-            ChannelProjection
-                .apply(
-                    &DurableEvent {
-                        commit_seq,
-                        stream_id: stream_id.into(),
-                        event_type: event_type.into(),
-                        payload: serde_json::to_vec(&payload).unwrap(),
-                    },
-                    &state,
-                )
-                .unwrap()
-        };
-        let mut created = serde_json::to_value(Channel::new("", "general", 1)).unwrap();
-        created["created_at_micros"] = 10.into();
-        apply(1, "channels", "channel_created", created.clone());
-        apply(2, "channels", "channel_created", created);
-        apply(3, "dm-user-1-user-2", "channel_created", serde_json::json!({"channel_id": "dm-user-1-user-2",
-            "name": "DM", "channel_kind": 2, "owner_user_id": 1, "created_at_micros": 20}));
-        apply(4, "channels:ch_1", "channel_updated", serde_json::json!({"channel_id": "ch_1",
-            "name": "renamed", "description": "d", "position": 7, "parent_id": "ch_2",
-            "force_spoiler": true, "owner_user_id": 3}));
-        apply(5, "channels:ch_1", "update_settings", serde_json::json!({"row": {"channel_id": "ch_1", "parent_id": null}}));
-        apply(6, "channels:ch_x", "update", serde_json::json!({"channel_id": "ch_x", "description": "ghost"}));
-        apply(7, "channels:ch_y", "channel_updated", serde_json::json!({"channel_id": "ch_y", "name": "by update"}));
-        apply(8, "channels:ch_2", "channel_deleted", serde_json::json!({"channel_id": "ch_2"}));
-
-        let mut hash = blake3::Hasher::new();
-        let mut rows = 0;
-        state
-            .read_model()
-            .for_each_row(Table::Channels, |key, record| {
-                rows += 1;
-                for bytes in [key, record] {
-                    hash.update(&(bytes.len() as u64).to_le_bytes());
-                    hash.update(bytes);
-                }
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(rows, 3, "ch_1, the DM and ch_y");
-        let stored = hash.finalize().to_hex().to_string();
-        println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
-        assert_eq!(
-            (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (6, "89ce07e3dcf5feac3609a6ccd645a53634acf6bc9280f6a594f3d79228da2c25"),
-            "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
-        );
     }
 
     #[test]
@@ -590,8 +493,7 @@ mod tests {
         let channel_id = format!("ch_{:x}", 2);
         assert!(stored_row(&state, channel_id.as_bytes()).is_some());
 
-        // Deleting via the durable event removes the projection row — this
-        // is what keeps a deletion true across restart/replay (no zombies).
+        // The delete takes the row away.
         proj.apply(
             &DurableEvent {
                 commit_seq: 3,

@@ -101,14 +101,14 @@ try {
   await verifyContent(host);
   await api(host,'/api/auth/register','POST',{username:'replay_after_restore',password:credentials.password,inviteToken:invite.token},undefined,403);
   await stop(host);
-  for (const missing of ['wabidb/root_key', 'wabidb/storage-manifest.json']) {
-    const damaged = join(root, missing.endsWith('root_key') ? 'missing-key' : 'missing-manifest');
+  for (const missing of ['wabidb/root_key', 'wabidb/wabi.sqlite3']) {
+    const damaged = join(root, missing.endsWith('root_key') ? 'missing-key' : 'missing-database');
     await cp(data, damaged, { recursive: true, errorOnExist: true, force: false });
     await unlink(join(damaged, missing));
     await launch(damaged, '127.0.0.1', true);
-    await assert.rejects(access(join(damaged, missing)), { code: 'ENOENT' }, 'missing identity/manifest must not be regenerated');
+    await assert.rejects(access(join(damaged, missing)), { code: 'ENOENT' }, 'a missing key or database must not be made anew');
   }
-  console.log('PASS: missing-key and missing-manifest recovery refusal on disposable copies.');
+  console.log('PASS: a missing key and a missing database are refused, on disposable copies.');
   console.log('PASS: protected local owner, fail-closed unclaimed exposure, invite admission/replay/revocation/role, Socket.IO EOF drain, identity/accounts/channels/messages/uploads restart and stopped-copy migration.');
   console.log('Not a native installer, cross-network private transport, physical media, or native restore-command acceptance test.');
 } finally {

@@ -332,15 +332,6 @@ pub struct WhiteboardDoc {
     pub updated_at_micros: i64,
 }
 
-/// Retention policy for a channel (auto-delete messages after N days).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RetentionPolicy {
-    pub channel_id: String,
-    pub days: u32,
-    pub set_at_micros: i64,
-    pub set_by_user_id: u64,
-}
-
 /// A rule that grants a role when a specific emoji reaction is added to a message.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EmojiRoleRule {

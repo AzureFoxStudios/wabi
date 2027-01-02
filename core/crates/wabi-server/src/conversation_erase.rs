@@ -4,14 +4,15 @@
 //! or a crash, is done again from the start: every step may run twice, and the
 //! marks go last. Until then nobody can open the DM.
 //!
-//! The database keeps the original records in its event log, as for every
-//! deleted message; this is not a claim about the operator's disk or backups.
+//! The text is gone from the database then, as with every deleted message
+//! (docs/architecture/PERSISTENCE_MODEL.md, "What a delete does"); backups that
+//! were made before still have it.
 
 use std::{path::Path, time::{Duration, Instant}};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
 
 use crate::{
-    channel_access::marks_unreadable,
+    channel_access::{marks_unreadable, people_in_number},
     conversation_hidden::{all_deleted, unseen_before},
     error::{AppError, Result},
     state::AppState,
@@ -31,8 +32,10 @@ async fn is_due(state: &AppState, channel_id: &str) -> Result<bool> {
     Ok(match state.wdb.get_channel(channel_id).await? {
         Some(channel) if channel.channel_kind != ChannelKind::Dm => false,
         Some(_) => all_deleted(&marks, &people(state, channel_id).await?),
-        // The DM itself went, and the marks did not: only the rest is left.
-        None => true,
+        // The DM itself went, and the marks did not: only the rest is left. Or this is
+        // another database, an older one or an empty one, and in the right one somebody
+        // still has the DM and its files.
+        None => people_in_number(channel_id).is_some_and(|both| all_deleted(&marks, &both.map(|person| person as u64))),
     })
 }
 
@@ -214,7 +217,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
             ).await?;
         }
     }
-    for board in crate::api::whiteboard_policy::boards_in_use(state, channel_id).await {
+    for board in crate::api::whiteboard_policy::boards_in_use(state, channel_id).await? {
         // Nor for a board. It keeps counting its versions, so a late save of
         // the old drawing does not fit any more.
         let Some(stored) = state.wdb.get_whiteboard_doc(&board).await? else { continue };
@@ -244,7 +247,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             continue;
         }
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
-        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine());
+        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine())?;
         if saved && !folder.join(&file.filename).exists() {
             continue;
         }

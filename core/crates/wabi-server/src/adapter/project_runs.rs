@@ -24,10 +24,8 @@ impl WdbAdapter {
             "project_worker",
             worker.channel_id.clone(),
             WORKER_EVENT,
-            6,
             encode_worker(worker),
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -57,10 +55,8 @@ impl WdbAdapter {
             "project_run",
             run.channel_id.clone(),
             EVENT,
-            6,
             encode(run),
             true,
-            None,
         )
         .await?;
         Ok(())

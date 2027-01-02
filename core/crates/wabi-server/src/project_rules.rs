@@ -47,7 +47,11 @@ pub fn spawn(state: Arc<AppState>) {
 /// One round over every rule that is on.
 pub async fn look(state: &Arc<AppState>, now: i64) {
     let mut rooms: BTreeMap<String, Vec<ProjectRuleRecord>> = BTreeMap::new();
-    for rule in state.wdb.project_rules_on() {
+    let on = match state.wdb.project_rules_on() {
+        Ok(on) => on,
+        Err(error) => return tracing::warn!(%error, "[project-rules] the automations could not be read"),
+    };
+    for rule in on {
         if !matches!(rule.trigger, RuleTrigger::Form { .. }) {
             rooms.entry(rule.channel_id.clone()).or_default().push(rule);
         }

@@ -1,13 +1,16 @@
-//! Exact channel-retention sidecar.
+//! How long each room keeps its messages, and the clean-up that follows from it.
 //!
-//! WabiDB's current RetentionPolicy stores whole days, while Wabi supports
-//! sub-day and session-only choices such as `1h` and `live`. Keep the exact
-//! operator choice in a small sidecar so restarts never silently turn a Live
-//! or short-lived channel into durable/forever history.
+//! The choices are in the small file `channel_retention.json` and nowhere else.
+//! A room that is not in it keeps its messages for a day.
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::{Mutex, OnceLock}};
+use wabidb::projections::messages::{MessageRecord, MessagesProjection};
 
+/// The keep time of a room nobody gave one.
+pub const WITHOUT_A_CHOICE: &str = "24h";
+/// How many expired messages go in one save.
+pub const TOGETHER: usize = 200;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -236,26 +239,18 @@ pub fn expired_ranges(epochs: &[RetentionEpoch], now_micros: i64) -> Vec<(i64, i
     }).collect()
 }
 
-/// Caller must hold retention_policy_lock through selection and deletion.
-/// An exact Live/Forever choice overrides even a stale whole-day mirror.
-pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &str) -> anyhow::Result<Option<i64>> {
-    if let Some(label) = state.channel_auto_delete_label.read().await.get(channel_id) {
-        return Ok(effective_micros(timed_ms(label), None));
-    }
-    use wabidb::engine::wabi_store::WabiStore;
-    Ok(match state.wdb.get_channel_retention(channel_id).await? {
-        Some(policy) if policy.days > 0 => Some(policy.days as i64 * 86_400_000_000),
-        Some(_) => None,
-        None => Some(86_400_000_000),
-    })
+/// How long a room's rule of today keeps a message. `None`: until somebody deletes it.
+pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &str) -> Option<i64> {
+    exact_micros(timed_ms(&crate::api::channels::retention_label(state, channel_id).await))
 }
 
 /// Delete every message in one channel whose retention ran out by
-/// `now_micros`, in batches of `batch_limit`, until each expired range is
-/// empty. `retention_policy_lock` is taken for each batch (policy selection
-/// and deletion stay together) and released between batches, so message
-/// sends are not held up while a large backlog drains. A message whose delete
-/// fails is skipped for the rest of the sweep and the others are still
+/// `now_micros`, at most `batch_limit` of them in one save, until each expired
+/// range is empty. Whether anything is due is looked up first without holding
+/// anybody up. Then `retention_policy_lock` is taken for each batch (policy
+/// selection and deletion stay together) and released between batches, so
+/// message sends are not held up while a large backlog drains. A message whose
+/// delete fails is skipped for the rest of the sweep and the others are still
 /// deleted; any policy, lookup or delete failure is then returned, never
 /// swallowed, so a caller that must not serve unchecked history can refuse.
 /// Returns the number of messages deleted.
@@ -265,12 +260,54 @@ pub async fn sweep_expired_channel(
     now_micros: i64,
     batch_limit: usize,
 ) -> anyhow::Result<usize> {
-    use wabidb::engine::wabi_store::WabiStore;
     // Without the list a room that keeps everything looks like one that keeps a day.
     anyhow::ensure!(!state.seen_files.waits_for("channel_retention.json"), "how long rooms keep their messages is not known: channel_retention.json is missing");
-    sweep_expired_channel_with(state, channel_id, now_micros, batch_limit, |message_id: String| async move {
-        state.wdb.delete_message(&message_id, 0).await.map_err(anyhow::Error::from)
+    sweep_expired_channel_with(state, channel_id, now_micros, batch_limit, |message_ids: Vec<String>| async move {
+        state.wdb.erase_messages(channel_id, &message_ids, 0).await.map_err(anyhow::Error::from)
     }).await
+}
+
+/// What a sweep of one room knows between its batches.
+#[derive(Default)]
+struct Swept {
+    failed: std::collections::HashSet<String>,
+    /// Per range start: a range is listed newest first, so everything after this time is
+    /// deleted already or could not be, and later batches do not scan it again.
+    resume: HashMap<i64, i64>,
+}
+
+/// The next expired messages of a room, all from one range, and the start of that range.
+async fn due(
+    state: &crate::state::AppState, channel_id: &str, now_micros: i64, batch_limit: usize, swept: &Swept,
+) -> anyhow::Result<Option<(i64, Vec<MessageRecord>)>> {
+    let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
+        Some(epochs) => expired_ranges(&epochs, now_micros),
+        None => match channel_expiry_micros(state, channel_id).await {
+            Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
+            None => Vec::new(),
+        },
+    };
+    // What everyone in a DM deleted for themselves is over too, whatever
+    // the policy says. Nobody can see it any more.
+    if let Some(unseen) = crate::conversation_erase::unseen(state, channel_id).await? {
+        let through = unseen.saturating_sub(1);
+        match ranges.iter_mut().find(|(from, _)| *from == 0) {
+            Some(first) => first.1 = first.1.max(through),
+            None => ranges.push((0, through)),
+        }
+    }
+    for (from, through) in ranges {
+        let end = swept.resume.get(&from).map_or(through, |cursor| (*cursor).min(through));
+        // Failed messages are still listed; fetch past them so a full
+        // batch always holds at least one message not yet tried.
+        let limit = batch_limit + swept.failed.len();
+        let mut listed = MessagesProjection::list_messages_in_time_range(
+            state.wdb.engine().projection_state(), channel_id, from, end, limit,
+        )?;
+        listed.retain(|message| !swept.failed.contains(&message.message_id));
+        if !listed.is_empty() { return Ok(Some((from, listed))); }
+    }
+    Ok(None)
 }
 
 async fn sweep_expired_channel_with<F, Fut>(
@@ -281,70 +318,38 @@ async fn sweep_expired_channel_with<F, Fut>(
     mut delete: F,
 ) -> anyhow::Result<usize>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
     let batch_limit = batch_limit.max(1);
     let mut deleted = std::collections::HashSet::new();
-    let mut failed = std::collections::HashSet::new();
+    let mut swept = Swept::default();
     let mut first_error: Option<anyhow::Error> = None;
-    // Per range start: the range is listed newest first, so every live
-    // message created after this timestamp has already been deleted or has
-    // failed, and later batches skip rescanning those tombstones.
-    let mut resume: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
-    loop {
+    while due(state, channel_id, now_micros, batch_limit, &swept).await?.is_some() {
         let policy_guard = state.retention_policy_lock.write().await;
-        let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
-            Some(epochs) => expired_ranges(&epochs, now_micros),
-            None => match channel_expiry_micros(state, channel_id).await? {
-                Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
-                None => Vec::new(),
-            },
-        };
-        // What everyone in a DM deleted for themselves is over too, whatever
-        // the policy says. Nobody can see it any more.
-        if let Some(unseen) = crate::conversation_erase::unseen(state, channel_id).await? {
-            let through = unseen.saturating_sub(1);
-            match ranges.iter_mut().find(|(from, _)| *from == 0) {
-                Some(first) => first.1 = first.1.max(through),
-                None => ranges.push((0, through)),
-            }
-        }
-        let mut batch = Vec::new();
-        for (from, through) in ranges {
-            let end = resume.get(&from).map_or(through, |cursor| (*cursor).min(through));
-            // Failed messages are still listed; fetch past them so a full
-            // batch always holds at least one message not yet tried.
-            let limit = batch_limit + failed.len();
-            let listed = wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
-                &state.wdb.engine().projection_state(), channel_id, from, end, limit,
-            )?;
-            if let Some(last) = listed.last() { resume.insert(from, last.created_at_micros); }
-            batch = listed.into_iter().filter(|message| !failed.contains(&message.message_id)).collect();
-            if !batch.is_empty() { break; }
-        }
-        if batch.is_empty() { break; }
-        for message in batch {
+        // The rule can have changed since the look.
+        let Some((range, batch)) = due(state, channel_id, now_micros, batch_limit, &swept).await? else { break };
+        if let Some(last) = batch.last() { swept.resume.insert(range, last.created_at_micros); }
+        let ids: Vec<String> = batch.iter().map(|message| message.message_id.clone()).collect();
+        for id in &ids {
             // A message that is still listed after its delete committed
             // would make this loop spin; fail instead.
-            anyhow::ensure!(deleted.insert(message.message_id.clone()), "retention sweep made no progress in {channel_id}");
-            if let Err(error) = delete(message.message_id.clone()).await {
-                deleted.remove(&message.message_id);
-                failed.insert(message.message_id.clone());
-                first_error.get_or_insert(error);
-                continue;
+            anyhow::ensure!(deleted.insert(id.clone()), "retention sweep made no progress in {channel_id}");
+        }
+        if let Err(error) = delete(ids.clone()).await {
+            // One of them may be the reason. Alone, the others still go.
+            for id in &ids {
+                if ids.len() > 1 && delete(vec![id.clone()]).await.is_ok() { continue; }
+                deleted.remove(id);
+                swept.failed.insert(id.clone());
             }
-            state
-                .session_messages
-                .write()
-                .await
-                .entry(channel_id.to_string())
-                .or_default()
-                .retain(|item| {
-                    item.get("id").and_then(|value| value.as_str())
-                        != Some(message.message_id.as_str())
-                });
-            if let Some(io) = state.socket_io() {
+            first_error.get_or_insert(error);
+        }
+        if let Some(messages) = state.session_messages.write().await.get_mut(channel_id) {
+            messages.retain(|item| !item.get("id").and_then(|id| id.as_str()).is_some_and(|id| deleted.contains(id)));
+        }
+        if let Some(io) = state.socket_io() {
+            for message in batch.iter().filter(|message| deleted.contains(&message.message_id)) {
                 crate::socketio::emit_to_who_sees(
                     &io, state, channel_id, message.created_at_micros, "message-deleted",
                     &serde_json::json!({"channelId": channel_id, "messageId": message.message_id}),
@@ -356,7 +361,7 @@ where
     if let Some(error) = first_error {
         return Err(error.context(format!(
             "retention sweep of {channel_id} could not delete {} message(s); {} deleted",
-            failed.len(), deleted.len(),
+            swept.failed.len(), deleted.len(),
         )));
     }
     Ok(deleted.len())
@@ -408,16 +413,9 @@ pub fn fast_sweep_channels(data_dir: &str) -> anyhow::Result<Vec<String>> {
     }).collect())
 }
 
-/// Convert the exact millisecond policy to the database timestamp unit before
-/// combining it with the whole-day fallback. None means no timed expiry.
-pub fn effective_micros(exact_ms: Option<u64>, fallback_micros: Option<i64>) -> Option<i64> {
-    let exact = exact_ms.filter(|ms| *ms > 0)
-        .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX).saturating_mul(1_000));
-    match (exact, fallback_micros) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, fallback) => fallback,
-    }
+/// The milliseconds of a rule in the unit of the database. `None`: no timer.
+fn exact_micros(ms: Option<u64>) -> Option<i64> {
+    ms.filter(|ms| *ms > 0).map(|ms| i64::try_from(ms).unwrap_or(i64::MAX).saturating_mul(1_000))
 }
 
 #[cfg(test)]
@@ -453,14 +451,13 @@ mod tests {
 
     #[test]
     fn exact_milliseconds_use_microseconds_without_thousandfold_extension() {
-        let day = 86_400_000_000;
-        assert_eq!(effective_micros(timed_ms("5s"), Some(day)), Some(5_000_000));
-        assert_eq!(effective_micros(timed_ms("1h"), Some(day)), Some(3_600_000_000));
-        assert_eq!(effective_micros(timed_ms("1250ms"), None), Some(1_250_000));
-        assert_eq!(effective_micros(None, Some(day)), Some(day));
-        assert_eq!(effective_micros(None, None), None);
-        assert_eq!(effective_micros(Some(0), None), None);
-        assert_eq!(effective_micros(Some(u64::MAX), None), Some(i64::MAX));
+        assert_eq!(exact_micros(timed_ms("5s")), Some(5_000_000));
+        assert_eq!(exact_micros(timed_ms("1h")), Some(3_600_000_000));
+        assert_eq!(exact_micros(timed_ms("1250ms")), Some(1_250_000));
+        assert_eq!(exact_micros(timed_ms(WITHOUT_A_CHOICE)), Some(86_400_000_000));
+        assert_eq!(exact_micros(None), None);
+        assert_eq!(exact_micros(Some(0)), None);
+        assert_eq!(exact_micros(Some(u64::MAX)), Some(i64::MAX));
     }
 
     #[test]
@@ -614,7 +611,10 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         let kept = state.wdb.send_message(&room, user, "new", false, &[]).await.unwrap();
         let now = cutoff + 5_000_000;
+        let saved = || state.wdb.engine().projection_state().applied_commit_seq();
+        let before = saved();
         assert_eq!(sweep_expired_channel(&state, &room, now, 2).await.unwrap(), 5);
+        assert_eq!(saved() - before, 3, "two, two and one, each batch in one save");
         for id in &expired {
             assert!(state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted, "{id} survived");
         }
@@ -639,14 +639,16 @@ mod tests {
         (room, expired, chrono::Utc::now().timestamp_micros() + 5_000_000)
     }
 
+    /// Also when it was in one save with the others.
     #[tokio::test]
     async fn one_failing_delete_does_not_stop_the_rest_of_the_channel() {
         for poison_index in [0, 3] {
-            one_failing_delete_case(poison_index).await;
+            one_failing_delete_case(poison_index, 1).await;
+            one_failing_delete_case(poison_index, 3).await;
         }
     }
 
-    async fn one_failing_delete_case(poison_index: usize) {
+    async fn one_failing_delete_case(poison_index: usize, together: usize) {
         use wabidb::engine::wabi_store::WabiStore;
         let (_dir, state) = sweep_state().await;
         let (room, expired, now) = expired_room(&state, 4).await;
@@ -654,12 +656,13 @@ mod tests {
         let attempts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for _pass in 0..2 {
             let (poison, attempts, st) = (poison.clone(), attempts.clone(), state.clone());
-            let result = sweep_expired_channel_with(&state, &room, now, 1, move |id: String| {
+            let result = sweep_expired_channel_with(&state, &room, now, together, move |ids: Vec<String>| {
                 let (poison, attempts, st) = (poison.clone(), attempts.clone(), st.clone());
                 async move {
-                    attempts.lock().unwrap().push(id.clone());
-                    anyhow::ensure!(id != poison, "undecodable record");
-                    st.wdb.delete_message(&id, 0).await.map_err(anyhow::Error::from)
+                    attempts.lock().unwrap().push(ids.clone());
+                    anyhow::ensure!(!ids.contains(&poison), "undecodable record");
+                    for id in &ids { st.wdb.delete_message(id, 0).await?; }
+                    Ok(())
                 }
             }).await;
             let error = result.expect_err("a failed delete must still be reported").to_string();
@@ -669,8 +672,10 @@ mod tests {
             assert!(state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted, "{id} survived behind the failed one");
         }
         assert!(!state.wdb.get_message_typed(&poison).await.unwrap().unwrap().is_deleted);
-        let poison_tries = attempts.lock().unwrap().iter().filter(|id| **id == poison).count();
-        assert_eq!(poison_tries, 2, "each pass tries the failed message once, then skips it");
+        let alone = attempts.lock().unwrap().iter().filter(|ids| **ids == [poison.clone()]).count();
+        let tried = attempts.lock().unwrap().iter().filter(|ids| ids.contains(&poison)).count();
+        assert_eq!(alone, 2, "each pass tries the failed message alone once, then skips it");
+        assert!(tried <= 4, "at most once more in each pass, with the others: {tried}");
     }
 
     #[tokio::test]
@@ -681,7 +686,7 @@ mod tests {
         let sender_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let seen_at_delete = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (flag, seen, st) = (sender_ran.clone(), seen_at_delete.clone(), state.clone());
-        let deleted = sweep_expired_channel_with(&state, &room, now, 1, move |id: String| {
+        let deleted = sweep_expired_channel_with(&state, &room, now, 1, move |ids: Vec<String>| {
             let (flag, seen, st) = (flag.clone(), seen.clone(), st.clone());
             async move {
                 let first = seen.lock().unwrap().is_empty();
@@ -695,7 +700,8 @@ mod tests {
                     });
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
-                st.wdb.delete_message(&id, 0).await.map_err(anyhow::Error::from)
+                for id in &ids { st.wdb.delete_message(id, 0).await?; }
+                Ok(())
             }
         }).await.unwrap();
         assert_eq!(deleted, expired.len());
