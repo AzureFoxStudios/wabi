@@ -272,6 +272,28 @@ async fn range_forms_keep_their_previous_answers() {
     assert_eq!(response.headers()["etag"], format!("\"{}\"", sha256(&content)));
 }
 
+/// A range the file does not have gets the whole file, read from the handle like a range. Such an
+/// answer is packed for a browser, and packing asks once more after the last piece.
+#[tokio::test]
+async fn a_packed_answer_to_a_range_that_is_not_there_arrives_whole() {
+    let _serial = SERIAL.lock().await;
+    private_tmpdir();
+    let f = fixture().await;
+    std::fs::write(f.tree.join("big.bin"), pattern(300_000, 5)).unwrap();
+    let app = f.app.clone().layer(tower_http::compression::CompressionLayer::new().no_br());
+    let request = Request::builder()
+        .uri(format!("/addons/lore/repos/{}/files/big.bin", f.channel))
+        .header("authorization", format!("Bearer {}", f.token))
+        .header("range", "bytes=999999-")
+        .header("accept-encoding", "gzip");
+    let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-encoding"], "gzip");
+    let packed = to_bytes(response.into_body(), MIB).await.unwrap();
+    // The last four bytes of a gzip file say how long it was before.
+    assert_eq!(u32::from_le_bytes(*packed.last_chunk().unwrap()), 300_000);
+}
+
 /// A Range read pinned with `?revision=` comes from the revision cache, makes
 /// no copy, and carries the ETag of that revision (not of the head).
 #[tokio::test]
