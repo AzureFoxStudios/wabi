@@ -91,22 +91,21 @@ const REMEMBERS = 1024;
 export class ReceivingKey {
 	private highest = -1;
 	private readonly came = new Float64Array(REMEMBERS).fill(-1);
-	private readonly under = new Set<number>();
 
 	constructor(readonly key: FrameKey) {}
+
+	private had(counter: number): boolean { return counter <= this.highest - REMEMBERS || this.came[counter % REMEMBERS] === counter; }
 
 	/** null: it was here before, it is too old to know, or it does not fit. */
 	async open(header: FrameHeader, open: Bytes, frame: Bytes): Promise<Bytes | null> {
 		const { counter } = header;
-		if (counter <= this.highest - REMEMBERS || this.came[counter % REMEMBERS] === counter || this.under.has(counter)) return null;
-		this.under.add(counter);
+		if (this.had(counter)) return null;
 		const inside = await openFrame(this.key, header, open, frame);
-		this.under.delete(counter);
-		// Only what fits counts. Otherwise a made-up number could push a real one out.
-		if (inside && counter > this.highest - REMEMBERS) {
-			this.came[counter % REMEMBERS] = counter;
-			this.highest = Math.max(this.highest, counter);
-		}
+		// Only what fits counts, and only now: a made-up piece takes no number away from a real one, and neither does one of an
+		// earlier call, also when both are here at the same time. Of two that are the same the first counts.
+		if (!inside || this.had(counter)) return null;
+		this.came[counter % REMEMBERS] = counter;
+		this.highest = Math.max(this.highest, counter);
 		return inside;
 	}
 }

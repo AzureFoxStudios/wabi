@@ -262,16 +262,17 @@ export class CallLock {
 			this.theyAreHere(piece, 'yes');
 			return;
 		}
+		// The server keeps how a sound began for whoever comes later: this may be from a call before, and nobody is here yet.
+		const beginning = isBeginning(piece);
 		if (piece.lock) {
-			this.since ??= this.now();
+			if (!beginning) this.since ??= this.now();
 			this.arriving.came(piece);
 			return;
 		}
 		if (this.openly || piece.here === 'gone') { this.wire?.pass(piece); return; }
 		// It can lock: then this does not come from there.
 		if (this.theirs || this.since !== null) return;
-		// The server keeps how a sound began for whoever comes later, so it may be from before.
-		if (isBeginning(piece)) { this.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece); return; }
+		if (beginning) { this.early.set(`${piece.source === 'screen'} ${piece.seq ?? 0}`, piece); return; }
 		this.theyAreHere(piece, piece.here);
 		void this.opens('older-app');
 	}
@@ -433,7 +434,9 @@ export class CallLock {
 
 	/** The other app or device has no lock, or this one has none. Never after the other one has shown that it can. */
 	private async opens(why: WhyOpen): Promise<void> {
-		if (this.theirs || this.why || this.wrong || this.over) return;
+		if (this.theirs || this.wrong || this.over) return;
+		// That an app is older is a guess where it says nothing. When it speaks up after all, its own reason counts.
+		if (this.why && !(this.why === 'older-app' && why === 'no-key-there')) return;
 		this.why = why;
 		await this.changed();
 		this.goOpen();

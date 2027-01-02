@@ -33,11 +33,9 @@ describe('a call of two over the server', () => {
 			{ sessionId: SESSION, userId: '2', senderSocket: b.line.id, kind: 'video', source: 'camera', seq: 3, payload: spoken('a face'), chunkIndex: 0, chunkCount: 2, keyFrame: true, codec: 'vp8', width: 640, height: 360, at: 5 },
 			{ sessionId: SESSION, userId: '2', senderSocket: b.line.id, kind: 'video', seq: 0, payload: '', ended: true, room: 1500, without: ['camera'] }
 		] as any);
-		const allOfIt = JSON.stringify([...seen(a), ...seen(b)]);
-		for (const secret of ['good morning', 'a face', 'pieceMs', 'vp8', '640', '1500', 'without', '1234']) {
-			expect(allOfIt).not.toContain(secret);
-			expect(allOfIt).not.toContain(spoken(secret).slice(0, -2));
-		}
+		const all = [...seen(a), ...seen(b)], inside = all.map(({ payload, lock }) => atob(payload || (typeof lock === 'string' ? lock : ''))).join('');
+		for (const secret of ['how to read it', 'good morning', 'a face', 'pieceMs', 'keyFrame', 'camera', 'without']) expect(inside).not.toContain(secret);
+		for (const name of ['at', 'pieceMs', 'chunkIndex', 'chunkCount', 'keyFrame', 'codec', 'width', 'height', 'room', 'without']) expect(JSON.stringify(all)).not.toContain(`"${name}"`);
 		// What the server has to know it still sees.
 		expect(seen(b).find(({ source }) => source)).toMatchObject({ sessionId: SESSION, kind: 'video', source: 'camera', seq: 3, lock: 1 });
 	});
@@ -77,6 +75,33 @@ describe('a call of two over the server', () => {
 		expect(words(a)).toEqual(['head', 'tags', 'two']);
 		expect(state(a)).toBe('locked');
 		expect(a.views.filter((view) => view.state === 'open')).toEqual([]);
+	});
+
+	test('what the server kept of the call before this one takes no place from the voice of now', async () => {
+		const before = await locked();
+		for (const [seq, text] of ['old head', 'old tags'].entries()) before.a.send({ seq, payload: spoken(text) });
+		await settled();
+		const kept = seen(before.a).filter(({ payload }) => payload).map((piece) => ({ ...piece, userId: '1', senderSocket: before.a.line.id }));
+		expect(kept.map(({ seq, lock }) => [seq, lock])).toEqual([[0, 1], [1, 1]]);
+		const call = new Call(), a = call.add(0, await device('a')), b = call.add(1, await device('b'));
+		await b.lock.met(await a.lock.card());
+		b.lock.ready();
+		for (const piece of kept) b.line.down(piece); // whoever comes in gets them, and they are no sign that the other one is here
+		await call.wait(20_000);
+		expect(state(b)).toBe('waiting'); // and not 'missing'
+		await a.lock.met(await b.lock.card());
+		a.lock.ready();
+		await settled();
+		call.passes = (data, from) => { // and in the same moment as those of now, with the same numbers
+			if (from === 0 && data.payload) b.line.down(kept[data.seq]);
+			return data;
+		};
+		for (const [seq, text] of ['head', 'tags'].entries()) a.send({ seq, payload: spoken(text) });
+		await settled();
+		call.passes = (data) => data;
+		a.send({ seq: 2, payload: spoken('hello') });
+		await settled();
+		expect([state(a), state(b), words(b)]).toEqual(['locked', 'locked', ['head', 'tags', 'hello']]);
 	});
 
 	test('that one of them records goes along with everything, and stands in the open nowhere', async () => {
@@ -285,6 +310,18 @@ describe('an older app, or a device without a key', () => {
 			await settled();
 			expect([words(a), words(b)]).toEqual([['hello'], ['hi']]);
 		}
+	});
+
+	test('its voice was here before it said why: then the sign is put right', async () => {
+		const call = new Call(), b = call.add(1, await device('b')), from = { sessionId: SESSION, userId: '1', senderSocket: 'x', payload: '' };
+		b.lock.met(undefined);
+		b.lock.ready();
+		b.line.down({ ...from, kind: 'audio', seq: 2, payload: spoken('hi') });
+		await settled();
+		expect(b.lock.view).toEqual({ state: 'open', why: 'older-app' });
+		b.line.down({ ...from, kind: 'video', seq: 0, ended: true, lock: { none: 1 } });
+		await settled();
+		expect([b.lock.view, b.begun]).toEqual([{ state: 'open', why: 'no-key-there' }, 1]);
 	});
 
 	test('where calls were locked before, nothing goes out until the person says so', async () => {
