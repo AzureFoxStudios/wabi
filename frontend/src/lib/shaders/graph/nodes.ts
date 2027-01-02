@@ -104,7 +104,7 @@ const BLENDS: { title: string; line?: string; block?: string }[] = [
 	{ title: 'Hard light', block: each('(base * (2.0 * blend))', '(1.0 - (1.0 - base) * (1.0 - 2.0 * (blend - 0.5)))') }
 ];
 const COLOR_FUNCTIONS: { title: string; block: string }[] = [
-	{ title: 'Gray', block: 'float max1 = max(c.r, c.g);\nfloat max2 = max(max1, c.b);\n@0 = vec3(max2, max2, max2);' },
+	{ title: 'Grayscale', block: 'float max1 = max(c.r, c.g);\nfloat max2 = max(max1, c.b);\n@0 = vec3(max2, max2, max2);' },
 	{ title: 'HSV to RGB', block: 'vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);\nvec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);\n@0 = c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);' },
 	{ title: 'RGB to HSV', block: 'vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);\nvec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));\nvec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));\nfloat d = q.x - min(q.w, q.y);\nfloat e = 1.0e-10;\n@0 = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);' },
 	{ title: 'Sepia', block: 'float r = (c.r * .393) + (c.g *.769) + (c.b * .189);\nfloat g = (c.r * .349) + (c.g *.686) + (c.b * .168);\nfloat b = (c.r * .272) + (c.g *.534) + (c.b * .131);\n@0 = vec3(r, g, b);' },
@@ -130,7 +130,8 @@ const FILTERS = ['', 'filter_nearest', 'filter_linear', 'filter_nearest_mipmap',
 const hints = (...all: (string | undefined)[]): string => { const said = all.filter(Boolean); return said.length ? ` : ${said.join(', ')}` : ''; };
 const pictureHints = (has: (name: string) => Value | undefined): string => hints(
 	['', 'source_color', 'hint_normal', 'hint_anisotropy'][whole(has('texture_type'))],
-	['', 'hint_default_black', 'hint_default_transparent'][whole(has('color_default'))],
+	// For bumps and the like Godot says nothing about what stands there meanwhile.
+	whole(has('texture_type')) < 2 ? ['', 'hint_default_black', 'hint_default_transparent'][whole(has('color_default'))] : '',
 	['', 'hint_screen_texture', BEHIND, ROUGH][whole(has('texture_source'))],
 	FILTERS[whole(has('texture_filter'))],
 	['', 'repeat_enable', 'repeat_disable'][whole(has('texture_repeat'))]
@@ -146,8 +147,9 @@ const fromHere = (value: Value | undefined, tres: Tres): string | undefined => {
 const knob = (kind: Kind, title: string, hint: (has: (name: string) => Value | undefined) => string = () => ''): Maker => (has) => {
 	const name = text(has('parameter_name')), start = numbers(has('default_value'));
 	const way = ['', 'global ', 'instance ', 'instance '][whole(has('qualifier'))] ?? '';
+	// A matrix to turn lies the other way round here than one that stays: that is how Godot writes it, and so it plays.
 	// An `instance uniform` can't say what it starts with any other way, so the value stays either way.
-	return { title: name || title, ins: [], outs: [['', kind]], line: name, knob: name, strange: !name, before: `${way}uniform ${kind} ${name}${hint(has)}${has('default_value_enabled') === true ? ` = ${literal(start ?? (title === 'Color' ? [1] : null), kind)}` : ''};` };
+	return { title: name || title, ins: [], outs: [['', kind]], line: name, knob: name, strange: !name, before: `${way}uniform ${kind} ${name}${hint(has)}${has('default_value_enabled') === true ? ` = ${literal(kind === 'mat4' && start ? [0, 3, 6, 1, 4, 7, 2, 5, 8, 9, 10, 11].map((n) => start[n] ?? 0) : start ?? (title === 'Color' ? [1] : null), kind)}` : ''};` };
 };
 const pictureKnob = (kind: Kind): Maker => (has, around) => {
 	const name = text(has('parameter_name'));
@@ -161,7 +163,7 @@ const constant = (kind: Kind, title: string): Maker => (has) => {
 /** A picture of a kind that nobody has, such as a stack of them. */
 const stacked = (title: string, kind: Kind, name: string, prop: string): Maker => (has, { stage, number, tres }) => {
 	const place = `${name}_${short(stage)}_${number}`, port = whole(has('source')) === 1;
-	return { title: fromHere(has(prop), tres) ?? title, ins: [['uv', 'vec3', 'UV'], ['lod', 'float'], ['sampler', kind]], outs: [['color', 'vec4']], block: port ? handed : (given) => `@0 = ${read(place, given)};`, before: port ? undefined : `uniform ${kind} ${place}${hints(['', 'source_color', 'hint_normal'][whole(has('texture_type'))])};` };
+	return { title: fromHere(has(prop), tres) ?? title, ins: [['uv', 'vec3', 'vec3(UV, 0.0)'], ['lod', 'float'], ['sampler', kind]], outs: [['color', 'vec4']], block: port ? handed : (given) => `@0 = ${read(place, given)};`, before: port ? undefined : `uniform ${kind} ${place}${hints(['', 'source_color', 'hint_normal'][whole(has('texture_type'))])};` };
 };
 
 const NOISE = '// 3D Noise with friendly permission by Inigo Quilez\nvec3 hash_noise_range( vec3 p ) {\n\tp *= mat3(vec3(127.1, 311.7, -53.7), vec3(269.5, 183.3, 77.1), vec3(-301.7, 27.3, 215.3));\n\treturn 2.0 * fract(fract(p)*4375.55) -1.;\n}';
@@ -288,63 +290,63 @@ const MAKERS: Record<string, Maker> = {
 	MultiplyAdd: (has) => { const kind = pick<Kind>(['float', ...VECTORS], whole(has('op_type'))); return { title: 'Multiply and add', ins: [['a', kind, [0]], ['b', kind, [1]], ['c', kind, [0]]], outs: [['', kind]], line: '($0 * $1) + $2' }; },
 	Clamp: (has) => { const kind = pick<Kind>(['float', 'int', 'uint', ...VECTORS], whole(has('op_type'))); return { title: 'Clamp', ins: [['', kind, [0]], ['min', kind, [0]], ['max', kind, [1]]], outs: [['', kind]], line: 'clamp($0, $1, $2)' }; },
 	DerivativeFunc: (has) => {
-		const kind = pick<Kind>(['float', ...VECTORS], whole(has('op_type'))), { title, line } = pick(table('Sum of changes:fwidth($0)|Change along x:dFdx($0)|Change along y:dFdy($0)'), whole(has('function')));
+		const kind = pick<Kind>(['float', ...VECTORS], whole(has('op_type'))), { title, line } = pick(table('fwidth:fwidth($0)|dFdx:dFdx($0)|dFdy:dFdy($0)'), whole(has('function')));
 		return { title, line, ins: [['', kind, [0]]], outs: [['', kind]] };
 	},
 	Is: (has) => { const { title, line } = pick(table('Is infinite:isinf($0)|Is no number:isnan($0)'), whole(has('function'))); return { title, line, ins: [['', 'float', [0]]], outs: [['', 'bool']] }; },
 	Compare: (has) => {
 		const kind = pick<Kind>(['float', 'int', 'uint', ...VECTORS, 'bool', 'mat4'], whole(has('type'))), way = whole(has('function')), sign = pick(['==', '!=', '>', '>=', '<', '<='], way), any = whole(has('condition')) === 1 ? 'any' : 'all';
 		const close = `abs($0 - $1)`, vector = VECTORS.includes(kind), name = pick(['equal', 'notEqual', 'greaterThan', 'greaterThanEqual', 'lessThan', 'lessThanEqual'], way);
-		const line = kind === 'float' ? (way === 0 ? `(${close} < $2)` : way === 1 ? `!(${close} < $2)` : `$0 ${sign} $1`) : vector ? (way < 2 ? `${any}(${way === 0 ? 'lessThan' : 'greaterThanEqual'}(${close}, ${kind}($2)))` : `${any}(${name}($0, $1))`) : way > 1 && (kind === 'bool' || kind === 'mat4') ? 'false' : `$0 ${sign} $1`;
+		const line = kind === 'float' ? (way === 0 ? `(${close} < $2)` : way === 1 ? `!(${close} < $2)` : `$0 ${sign} $1`) : vector ? `${any}(${name}($0, $1))` : way > 1 && (kind === 'bool' || kind === 'mat4') ? 'false' : `$0 ${sign} $1`;
 		const start = kind === 'mat4' ? [] : [0], ins: In[] = [['a', kind, start], ['b', kind, start]];
 		if ((kind === 'float' || vector)) ins.push(['tolerance', 'float', [1e-5]]);
-		return { title: `Is a ${sign} b?`, ins, outs: [['', 'bool']], line };
+		return { title: `a ${sign} b`, ins, outs: [['', 'bool']], line };
 	},
 	Switch: (has) => {
 		const kind = pick<Kind>(['float', 'int', 'uint', ...VECTORS, 'bool', 'mat4'], whole(has('op_type')));
 		return { title: 'Switch', whole: true, ins: [['', 'bool', [0]], ['true', kind, kind === 'mat4' ? [] : [1]], ['false', kind, kind === 'mat4' ? [] : [0]]], outs: [['', kind]], block: /^(float|vec)/.test(kind) ? '@0 = mix($2, $1, float($0));' : 'if ($0) { @0 = $1; } else { @0 = $2; }' };
 	},
 	If: () => ({ title: 'If', ins: [['a', 'float', [0]], ['b', 'float', [0]], ['tolerance', 'float', [1e-5]], ['a == b', 'vec3', [0]], ['a > b', 'vec3', [0]], ['a < b', 'vec3', [0]]], outs: [['', 'vec3']], block: 'if(abs($0 - $1) < $2)\n{\n@0 = $3;\n}\nelse if($0 < $1)\n{\n@0 = $5;\n}\nelse\n{\n@0 = $4;\n}' }),
-	Fresnel: () => ({ title: 'Fresnel', ins: [['normal', 'vec3', 'NORMAL'], ['view', 'vec3', 'VIEW'], ['invert', 'bool', [0]], ['power', 'float', [1]]], outs: [['', 'float']], line: '$2 ? (pow(clamp(dot($0, $1), 0.0, 1.0), $3)) : (pow(1.0 - clamp(dot($0, $1), 0.0, 1.0), $3))' }),
-	UVFunc: (has) => { const scale = whole(has('function')) === 1; return { title: scale ? 'Scale UV' : 'Move UV', ins: [['uv', 'vec2', 'UV'], ['scale', 'vec2', [1]], [scale ? 'pivot' : 'offset', 'vec2', [0]]], outs: [['uv', 'vec2']], line: scale ? '($0 - $2) * $1 + $2' : '$2 * $1 + $0' }; },
-	UVPolarCoord: () => ({ title: 'Around a point', ins: [['uv', 'vec2', 'UV'], ['center', 'vec2', [0.5]], ['scale', 'float', [1]], ['repeat', 'float', [1]]], outs: [['uv', 'vec2']], block: '{\nvec2 __dir = $0 - $1;\nfloat __radius = length(__dir) * 2.0;\nfloat __angle = atan(__dir.y, __dir.x) * 1.0 / (PI * 2.0);\n@0 = vec2(__radius * $2, __angle * $3);\n}' }),
-	RotationByAxis: () => ({ title: 'Turn around an axis', whole: true, ins: [['input', 'vec3', [0]], ['angle', 'float', [0]], ['axis', 'vec3', [0]]], outs: [['output', 'vec3'], ['rotationMat', 'mat4']], block: `{\n${TURN}\n}` }),
-	RandomRange: () => ({ title: 'Random', ins: [['seed', 'vec3', [1]], ['min', 'float', [0]], ['max', 'float', [1]]], outs: [['value', 'float']], line: 'mix($1, $2, hash_noise_range($0).x)', once: ['noise', NOISE] }),
-	DistanceFade: () => ({ title: 'Fade with distance', ins: [['min', 'float', [0]], ['max', 'float', [10]]], outs: [['amount', 'float']], line: 'clamp(smoothstep($0, $1, length(VERTEX)), 0.0, 1.0)' }),
-	ProximityFade: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'Fade near things', ins: [['distance', 'float', [1]]], outs: [['fade', 'float']], before: `uniform sampler2D ${place} : ${BEHIND};`, block: `{\nfloat __depth_tex = texture(${place}, SCREEN_UV).r;\nvec4 __depth_world_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, __depth_tex, 1.0);\n__depth_world_pos.xyz /= __depth_world_pos.w;\n@0 = clamp(1.0 - smoothstep(__depth_world_pos.z + $0, __depth_world_pos.z, VERTEX.z), 0.0, 1.0);\n}` }; },
-	LinearSceneDepth: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'Depth behind it', ins: [], outs: [['linear depth', 'float']], before: `uniform sampler2D ${place} : ${BEHIND};`, block: `{\nfloat __log_depth = textureLod(${place}, SCREEN_UV, 0.0).x;\nvec4 __depth_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, __log_depth, 1.0);\n__depth_view.xyz /= __depth_view.w;\n@0 = -__depth_view.z;\n}` }; },
-	WorldPositionFromDepth: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'Place behind it', ins: [['screen UV', 'vec2', 'SCREEN_UV']], outs: [['world position', 'vec3']], before: `uniform sampler2D ${place} : ${BEHIND}, repeat_disable, filter_nearest;`, block: `{\nfloat __log_depth = textureLod(${place}, $0, 0.0).x;\nvec4 __ndc = vec4($0 * 2.0 - 1.0, __log_depth, 1.0);\nvec4 __position_world = INV_VIEW_MATRIX * INV_PROJECTION_MATRIX * __ndc;\n__position_world.xyz /= __position_world.w;\n@0 = __position_world.xyz;\n}` }; },
-	ScreenNormalWorldSpace: (_has, { stage, number }) => { const place = `normal_rough_tex_${short(stage)}_${number}`; return { title: 'Direction behind it', ins: [['screen UV', 'vec2', 'SCREEN_UV']], outs: [['screen normal', 'vec3']], before: `uniform sampler2D ${place} : ${ROUGH}, repeat_disable, filter_nearest;`, block: `{\nvec3 __normals = textureLod(${place}, $0, 0.0).xyz;\n__normals = __normals * 2.0 - 1.0;\n@0 = mat3(INV_VIEW_MATRIX) * __normals;\n}` }; },
+	Fresnel: (_has, { kind, stage }) => ({ title: 'Fresnel', ins: [['normal', 'vec3', 'NORMAL'], ['view', 'vec3', kind === 'spatial' && stage !== 'vertex' ? 'VIEW' : 'vec3(0.0)'], ['invert', 'bool', [0]], ['power', 'float', [1]]], outs: [['', 'float']], line: '$2 ? (pow(clamp(dot($0, $1), 0.0, 1.0), $3)) : (pow(1.0 - clamp(dot($0, $1), 0.0, 1.0), $3))' }),
+	UVFunc: (has) => { const scale = whole(has('function')) === 1; return { title: scale ? 'UV scaling' : 'UV panning', ins: [['uv', 'vec2', 'UV'], ['scale', 'vec2', [1]], [scale ? 'pivot' : 'offset', 'vec2', [0]]], outs: [['uv', 'vec2']], line: scale ? '($0 - $2) * $1 + $2' : '$2 * $1 + $0' }; },
+	UVPolarCoord: (_has, { kind }) => ({ title: 'UV polar coord', ins: [['uv', 'vec2', 'UV'], ['center', 'vec2', [0.5]], ['scale', 'float', [1]], ['repeat', 'float', [1]]], outs: [['uv', 'vec2']], block: `{\nvec2 __dir = $0 - $1;\nfloat __radius = length(__dir) * 2.0;\nfloat __angle = atan(__dir.y, __dir.x) * 1.0 / (PI * 2.0);\n@0 = ${kind === 'canvas_item' ? 'mod(vec2(__radius * $2, __angle * $3), 1.0)' : 'vec2(__radius * $2, __angle * $3)'};\n}` }),
+	RotationByAxis: () => ({ title: 'Rotation by axis', whole: true, ins: [['input', 'vec3', [0]], ['angle', 'float', [0]], ['axis', 'vec3', [0]]], outs: [['output', 'vec3'], ['rotationMat', 'mat4']], block: `{\n${TURN}\n}` }),
+	RandomRange: () => ({ title: 'Random range', ins: [['seed', 'vec3', [1]], ['min', 'float', [0]], ['max', 'float', [1]]], outs: [['value', 'float']], line: 'mix($1, $2, hash_noise_range($0).x)', once: ['noise', NOISE] }),
+	DistanceFade: () => ({ title: 'Distance fade', ins: [['min', 'float', [0]], ['max', 'float', [10]]], outs: [['amount', 'float']], line: 'clamp(smoothstep($0, $1, length(VERTEX)), 0.0, 1.0)' }),
+	ProximityFade: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'Proximity fade', ins: [['distance', 'float', [1]]], outs: [['fade', 'float']], before: `uniform sampler2D ${place} : ${BEHIND};`, block: `{\nfloat __depth_tex = texture(${place}, SCREEN_UV).r;\nvec4 __depth_world_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, __depth_tex, 1.0);\n__depth_world_pos.xyz /= __depth_world_pos.w;\n@0 = clamp(1.0 - smoothstep(__depth_world_pos.z + $0, __depth_world_pos.z, VERTEX.z), 0.0, 1.0);\n}` }; },
+	LinearSceneDepth: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'Linear scene depth', ins: [], outs: [['linear depth', 'float']], before: `uniform sampler2D ${place} : ${BEHIND};`, block: `{\nfloat __log_depth = textureLod(${place}, SCREEN_UV, 0.0).x;\nvec4 __depth_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, __log_depth, 1.0);\n__depth_view.xyz /= __depth_view.w;\n@0 = -__depth_view.z;\n}` }; },
+	WorldPositionFromDepth: (_has, { stage, number }) => { const place = `depth_tex_${short(stage)}_${number}`; return { title: 'World position from depth', ins: [['screen UV', 'vec2', 'SCREEN_UV']], outs: [['world position', 'vec3']], before: `uniform sampler2D ${place} : ${BEHIND}, repeat_disable, filter_nearest;`, block: `{\nfloat __log_depth = textureLod(${place}, $0, 0.0).x;\nvec4 __ndc = vec4($0 * 2.0 - 1.0, __log_depth, 1.0);\nvec4 __position_world = INV_VIEW_MATRIX * INV_PROJECTION_MATRIX * __ndc;\n__position_world.xyz /= __position_world.w;\n@0 = __position_world.xyz;\n}` }; },
+	ScreenNormalWorldSpace: (_has, { stage, number }) => { const place = `normal_rough_tex_${short(stage)}_${number}`; return { title: 'Screen normal', ins: [['screen UV', 'vec2', 'SCREEN_UV']], outs: [['screen normal', 'vec3']], before: `uniform sampler2D ${place} : ${ROUGH}, repeat_disable, filter_nearest;`, block: `{\nvec3 __normals = textureLod(${place}, $0, 0.0).xyz;\n__normals = __normals * 2.0 - 1.0;\n@0 = mat3(INV_VIEW_MATRIX) * __normals;\n}` }; },
 	Reroute: (has) => { const kind = pick(KINDS, whole(has('port_type'))); return { title: '', whole: true, ins: [['', kind, kind === 'mat4' ? [] : [0]]], outs: [['', kind]], line: '$0' }; },
 	Texture: (has, around) => {
 		const source = whole(has('source')), at = `${short(around.stage)}_${around.number}`, flat = around.kind === 'canvas_item' && around.stage !== 'vertex';
-		const box = (title: string, before: string | undefined, rest: Partial<Box>): Box => ({ title, before, ins: [['uv', 'vec2', source === 1 || source === 4 || source > 5 ? 'SCREEN_UV' : 'UV'], ['lod', 'float'], ['sampler2D', 'sampler2D']], outs: [['color', 'vec4']], ...rest });
-		if (source === 1) return box('The screen', `uniform sampler2D screen_tex_${at} : hint_screen_texture;`, { block: (given) => `@0 = ${read(`screen_tex_${at}`, given)};` });
-		if (source === 2) return box('Its own picture', undefined, { block: (given) => `@0 = ${flat ? read('TEXTURE', given) : 'vec4(0.0)'};` });
-		if (source === 3) return box('Its own bumps', undefined, { block: (given) => `@0 = ${flat ? read('NORMAL_TEXTURE', given) : 'vec4(0.0)'};` });
-		if (source === 4) return box('Depth behind it', `uniform sampler2D depth_tex_${at} : ${BEHIND};`, { block: (given) => `{\nfloat _depth = ${read(`depth_tex_${at}`, given)}.r;\n@0 = vec4(_depth, _depth, _depth, 1.0);\n}` });
+		const box = (title: string, before: string | undefined, rest: Partial<Box>): Box => ({ title, before, ins: [['uv', 'vec2', source === 1 ? 'SCREEN_UV' : 'UV'], ['lod', 'float'], ['sampler2D', 'sampler2D']], outs: [['color', 'vec4']], ...rest });
+		if (source === 1) return box('Screen texture', `uniform sampler2D screen_tex_${at} : hint_screen_texture;`, { block: (given) => `@0 = ${read(`screen_tex_${at}`, given)};` });
+		if (source === 2) return box('TEXTURE', undefined, { block: (given) => `@0 = ${flat ? read('TEXTURE', given) : 'vec4(0.0)'};` });
+		if (source === 3) return box('NORMAL_TEXTURE', undefined, { block: (given) => `@0 = ${flat ? read('NORMAL_TEXTURE', given) : 'vec4(0.0)'};` });
+		if (source === 4) return box('Depth', `uniform sampler2D depth_tex_${at} : ${BEHIND};`, { block: (given) => `{\nfloat _depth = ${read(`depth_tex_${at}`, given)}.r;\n@0 = vec4(_depth, _depth, _depth, 1.0);\n}` });
 		if (source === 5) return box('Texture', undefined, { block: handed });
-		if (source === 6) return box('Direction behind it', `uniform sampler2D normal_roughness_tex_${at} : ${ROUGH};`, { block: (given) => `{\nvec3 _normal = ${read(`normal_roughness_tex_${at}`, given)}.rgb;\n@0 = vec4(_normal, 1.0);\n}` });
-		if (source === 7) return box('Roughness behind it', `uniform sampler2D roughness_tex_${at} : ${ROUGH};`, { block: (given) => `{\nfloat _roughness = ${read(`roughness_tex_${at}`, given)}.r;\n@0 = vec4(_roughness, _roughness, _roughness, 1.0);\n}` });
+		if (source === 6) return box('Normal', `uniform sampler2D normal_roughness_tex_${at} : ${ROUGH};`, { block: (given) => `{\nvec3 _normal = ${read(`normal_roughness_tex_${at}`, given)}.rgb;\n@0 = vec4(_normal, 1.0);\n}` });
+		if (source === 7) return box('Roughness', `uniform sampler2D roughness_tex_${at} : ${ROUGH};`, { block: (given) => `{\nfloat _roughness = ${read(`roughness_tex_${at}`, given)}.r;\n@0 = vec4(_roughness, _roughness, _roughness, 1.0);\n}` });
 		const place = `tex_${at}`, title = fromHere(has('texture'), around.tres) ?? 'Texture';
 		around.hang({ place, title, value: has('texture') });
 		return box(title, `uniform sampler2D ${place}${hints(['', 'source_color', 'hint_normal'][whole(has('texture_type'))])};`, { line: (given) => read(place, given), knob: place });
 	},
 	CurveTexture: (has, around) => { const place = `curve_${short(around.stage)}_${around.number}`; around.hang({ place, title: 'Curve', value: has('texture') }); return { title: 'Curve', ins: [['', 'float', [0]]], outs: [['', 'float']], line: `texture(${place}, vec2($0)).r`, before: `uniform sampler2D ${place} : repeat_disable;`, knob: place }; },
-	CurveXYZTexture: (has, around) => { const place = `curve3d_${short(around.stage)}_${around.number}`; around.hang({ place, title: 'Three curves', value: has('texture') }); return { title: 'Three curves', ins: [['', 'float', [0]]], outs: [['', 'vec3']], line: `texture(${place}, vec2($0)).rgb`, before: `uniform sampler2D ${place};`, knob: place }; },
-	Cubemap: stacked('Cubemap', 'samplerCube', 'cube', 'cube_map'), Texture2DArray: stacked('Stack of pictures', 'sampler2DArray', 'tex3d', 'texture_array'), Texture3D: stacked('3D texture', 'sampler3D', 'tex3d', 'texture'),
+	CurveXYZTexture: (has, around) => { const place = `curve3d_${short(around.stage)}_${around.number}`; around.hang({ place, title: 'CurveXYZ', value: has('texture') }); return { title: 'CurveXYZ', ins: [['', 'float', [0]]], outs: [['', 'vec3']], line: `texture(${place}, vec2($0)).rgb`, before: `uniform sampler2D ${place};`, knob: place }; },
+	Cubemap: stacked('Cubemap', 'samplerCube', 'cube', 'cube_map'), Texture2DArray: stacked('Texture2DArray', 'sampler2DArray', 'tex3d', 'texture_array'), Texture3D: stacked('Texture3D', 'sampler3D', 'tex3d', 'texture'),
 	Billboard: (has) => {
 		const sort = whole(has('billboard_type'), 1), keep = has('keep_scale') === true, tall = sort === 2, size = (n: number) => `length(MODEL_MATRIX[${n}].xyz)`;
 		const sides = tall ? 'INV_VIEW_MATRIX[0], MODEL_MATRIX[1], vec4(normalize(cross(INV_VIEW_MATRIX[0].xyz, MODEL_MATRIX[1].xyz)), 0.0)' : 'INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2]';
 		const scaled = keep ? [size(0), tall ? '1.0' : size(1), size(2)] : tall ? ['1.0', `1.0 / ${size(1)}`, '1.0'] : null;
-		return { title: 'Faces you', ins: [], outs: [['model view matrix', 'mat4']], strange: sort > 2, block: sort === 0 ? '@0 = MODELVIEW_MATRIX;' : `{\nmat4 __mvm = VIEW_MATRIX * mat4(${sides}, MODEL_MATRIX[3]);\n${scaled ? `__mvm = __mvm * mat4(vec4(${scaled[0]}, 0.0, 0.0, 0.0), vec4(0.0, ${scaled[1]}, 0.0, 0.0), vec4(0.0, 0.0, ${scaled[2]}, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n` : ''}@0 = __mvm;\n}` };
+		return { title: 'Billboard', ins: [], outs: [['model view matrix', 'mat4']], strange: sort > 2, block: sort === 0 ? '@0 = MODELVIEW_MATRIX;' : `{\nmat4 __mvm = VIEW_MATRIX * mat4(${sides}, MODEL_MATRIX[3]);\n${scaled ? `__mvm = __mvm * mat4(vec4(${scaled[0]}, 0.0, 0.0, 0.0), vec4(0.0, ${scaled[1]}, 0.0, 0.0), vec4(0.0, 0.0, ${scaled[2]}, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n` : ''}@0 = __mvm;\n}` };
 	},
 	VaryingSetter: (has, { travels }) => { const name = text(has('varying_name')), kind = travels.get(name); return { title: name, ins: [['', kind ?? 'float', kind === 'mat4' ? [] : [0]]], outs: [], sets: !!kind, block: kind ? `var_${name} = $0;` : '' }; },
 	VaryingGetter: (has, { travels }) => { const name = text(has('varying_name')), kind = travels.get(name); return { title: name, whole: true, ins: [], outs: [['', kind ?? 'float']], line: kind ? `var_${name}` : '0.0' }; },
-	GlobalExpression: (has, { own }) => ({ title: 'For all boxes', ins: [], outs: [], words: text(own('expression') ?? has('expression')) }),
+	GlobalExpression: (has, { own }) => ({ title: 'Global expression', ins: [], outs: [], words: text(own('expression') ?? has('expression')) }),
 	Expression: (has, { own }) => {
 		const ports = (name: string): [string, Kind][] => text(own(name) ?? has(name)).split(';').filter(Boolean).map((one) => { const [, kind, called] = one.split(','); return [called ?? '', pick(KINDS, Number(kind))]; });
-		return { title: 'Lines of its own', whole: true, ins: ports('input_ports').map(([name, kind]) => [name, kind, kind === 'mat4' ? [] : [0]]), outs: ports('output_ports'), words: text(own('expression') ?? has('expression')) };
+		return { title: 'Expression', whole: true, ins: ports('input_ports').map(([name, kind]) => [name, kind, kind === 'mat4' ? [] : [0]]), outs: ports('output_ports'), words: text(own('expression') ?? has('expression')) };
 	}
 };
 /** What can be played is in the list; of everything else it is known what it's called. */
@@ -355,6 +357,6 @@ export function makeBox(type: string, has: (name: string) => Value | undefined, 
 	if (maker) return maker(has, around);
 	// Somebody's own box is a file of their project. Its name says what it is.
 	const script = fileOf(around.tres, has('script')) ?? '', group = pieceOf(around.tres, has('group'));
-	const called = script ? lastName(script).replace(/\.\w+$/, '').replace(/_/g, ' ') : text(group?.has.get('group_name')) || name.replace(/([a-z])([A-Z])/g, '$1 $2');
+	const called = script ? lastName(script).replace(/\.\w+$/, '').replace(/_/g, ' ') : text(group?.has.get('group_name')) || name.replace(/(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ');
 	return { title: called, ins: [], outs: [], strange: true };
 }

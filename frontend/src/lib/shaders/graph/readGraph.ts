@@ -42,7 +42,7 @@ function as(what: string, from: Kind, to: Kind): string {
 		if (size) return `${to}(${what}${', 0.0'.repeat(wide - size)})`;
 		return `${to}(${from === 'bool' ? `${what} ? 1.0 : 0.0` : from === 'float' ? what : `float(${what})`})`;
 	}
-	if (to === 'bool') return size ? `all(bvec${size}(${what}))` : `${what} > ${from === 'float' ? '0.0' : from === 'uint' ? '0u' : '0'} ? true : false`;
+	if (to === 'bool') return size ? `all(bvec${size}(${what}))` : `(${what} > ${from === 'float' ? '0.0' : from === 'uint' ? '0u' : '0'})`;
 	const one = size ? `${what}.x` : what;
 	if (from === 'bool') return to === 'float' ? `(${what} ? 1.0 : 0.0)` : to === 'int' ? `(${what} ? 1 : 0)` : `(${what} ? 1u : 0u)`;
 	return to === 'float' ? (size ? one : `float(${one})`) : `${to}(${one})`;
@@ -155,7 +155,7 @@ function graphOf(tres: Tres, shader: Piece, finished: string | null): Partial<Gr
 function shownAs({ id, box, at, outs, has, piece, number }: Placed, wires: Wire[], plays: boolean): GraphNode {
 	const set = defaultsOf(has), ins = box.ins.map(([name, kind, start], n) => {
 		const wired = wires.some((wire) => wire.to === id && wire.into === n), value = set.get(n) ?? (Array.isArray(start) ? start : null);
-		return { name: number ? name : plainly(name), kind, stands: wired || !number ? undefined : value ? shortly(value, kind) || undefined : typeof start === 'string' && start ? start : undefined };
+		return { name: number ? name : plainly(name), kind, stands: wired || !number ? undefined : value ? shortly(value, kind) || undefined : typeof start === 'string' ? start.replace(/^vec3\((UV), 0\.0\)$|^vec3\(.*$/, '$1') || undefined : undefined };
 	}), goes = outs.map(([name, kind]) => ({ name, kind }));
 	const more = (ports: { name: string; kind: Kind | null }[], most: number) => { while (ports.length <= most) ports.push({ name: '', kind: null }); };
 	more(ins, Math.max(-1, ...wires.filter((wire) => wire.to === id).map(({ into }) => into)));
@@ -218,10 +218,10 @@ function write(shader: Piece, kind: string, boxes: Map<string, Placed>, wires: M
 				const values = defaultsOf(placed.has), ins = box.ins.map((port, n) => given(placed, port, n, lines, values)), name = (n: number) => `n_out${number}p${n}`;
 				const put = (words: Box['line']) => (typeof words === 'function' ? words(ins) : words ?? '').replace(/\$(\d)|@(\d)/g, (_all, goes?: string, comes?: string) => (goes !== undefined ? ins[Number(goes)] : name(Number(comes))));
 				if (box.words !== undefined) {
-					box.outs.forEach(([, type], n) => lines.unshift(`${type} ${name(n)} = ${type === 'mat4' ? 'mat4(1.0)' : literal(null, type)};`));
+					lines.unshift(...box.outs.map(([, type], n) => `${type} ${name(n)} = ${type === 'mat4' ? 'mat4(1.0)' : literal(null, type)};`));
 					lines.push('{', ownLines(box, ins, name), '}');
 				} else if (box.block !== undefined) {
-					box.outs.forEach(([, type], n) => lines.unshift(`${type} ${name(n)};`));
+					lines.unshift(...box.outs.map(([, type], n) => `${type} ${name(n)};`));
 					lines.push(put(box.block));
 				} else if (box.outs.length && !box.outs[0][1].startsWith('sampler')) lines.push(`${box.outs[0][1]} ${name(0)} = ${put(box.line)};`);
 				if (placed.open) outs.slice(1).forEach(([part], n) => lines.push(`float ${name(n + 1)} = ${name(0)}.${part};`));
