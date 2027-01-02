@@ -66,9 +66,10 @@ function start(program, file) {
 	return {
 		stop: () => child.kill(),
 		async said(what, { within = 20_000, ended = false } = {}) {
+			const heard = () => typeof what === 'string' ? out.includes(what) : what.test(out);
 			for (const end = Date.now() + within; ; await new Promise((done) => setTimeout(done, 50))) {
-				if (out.match(what) && (!ended || over !== null)) return over;
-				if (Date.now() > end || (over !== null && !out.match(what))) throw new Error(`${file} did not say ${what}${ended ? ' and stop' : ''}. It said:\n${out}`);
+				if (heard() && (!ended || over !== null)) return over;
+				if (Date.now() > end || (over !== null && !heard())) throw new Error(`${file} did not say ${what}${ended ? ' and stop' : ''}. It said:\n${out}`);
 			}
 		},
 		forget: () => { out = ''; }
