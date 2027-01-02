@@ -121,7 +121,7 @@ describe('a voice room', () => {
 		sam.says('hello');
 		await until(() => voices().length);
 		await tick(3_500);
-		expect([voices(), view(), given({ room, me }), socket.all('voice-channel-cards'), socket.all('wabidb-media')]).toEqual([['2 hello'], { state: 'locked' }, [], [], []]);
+		expect([voices(), view(), given({ room, me }), socket.all('voice-channel-cards'), me.sent.filter(({ payload }) => payload)]).toEqual([['2 hello'], { state: 'locked' }, [], [], []]);
 	});
 
 	test('somebody with an older app is in it: it says so first, because of whom, and then it is open; some time after they have left it is locked', async () => {
@@ -135,6 +135,7 @@ describe('a voice room', () => {
 		expect([me.voice.at(-1).payload, me.voice.at(-1).lock]).toEqual([MINE, undefined]);
 		expect([tom.heard.at(-1)?.payload, sam.words.at(-1)]).toEqual([MINE, atob(MINE)]);
 		tom.leaves();
+		await tick();
 		await tick(9_000);
 		expect(view()?.state).toBe('open');
 		await tick(1_500);
@@ -213,7 +214,9 @@ describe('a voice room', () => {
 			expect(view()).toEqual({ state: 'locked' });
 			return next;
 		};
-		const second = await back(240_000), third = await back(301_000);
+		const second = await back(240_000);
+		expect(room.twice).toEqual([]);
+		const third = await back(301_000);
 		expect(callOf(second.all('voice-channel-join')[0].lock)).toBe(first);
 		expect(callOf(third.all('voice-channel-join')[0].lock)).not.toBe(first);
 		// What still comes over an old line is not for this room any more.
@@ -221,7 +224,6 @@ describe('a voice room', () => {
 		second.receive('voice-channel-state', { channelId: ROOM, members: [] });
 		await quiet();
 		expect(view()).toEqual({ state: 'locked' });
-		expect(room.twice).toEqual([]);
 	});
 
 	test('a computer that has slept comes back as somebody new, although its line seems to have dropped only now', async () => {

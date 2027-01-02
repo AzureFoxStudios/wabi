@@ -4128,6 +4128,7 @@ export function removeScreenShare(userId: string, channelId?: string, requestId?
 export function cleanupAllConnections() {
 	endDirectRoute();
 	if (groupCallRun) revokeGroupCall(groupCallRun.channelId);
+	endChannelLocks();
 	// Stop all local media
 	const stream = get(localStream);
 	if (stream) {
