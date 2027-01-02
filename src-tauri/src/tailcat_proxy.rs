@@ -28,10 +28,14 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::io::copy_bidirectional;
+use std::time::{Duration, Instant};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{copy_bidirectional, AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type PBody = http_body_util::combinators::BoxBody<Bytes, BoxError>;
@@ -95,8 +99,60 @@ const KEY_PREFIX: &str = "/_wabi-tunnel/";
 /// How the app's native code carries the key: an address can end up in an error text.
 pub const KEY_HEADER: &str = "x-wabi-tunnel-key";
 
+/// What the forwarder notices about the line behind it.
+pub struct Pulse {
+    started: Instant,
+    /// Milliseconds after `started` at which the server was last heard.
+    heard: AtomicU64,
+    /// Something broke off. That alone does not say that the line is dead.
+    pub broke_off: Notify,
+}
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Self { started: Instant::now(), heard: AtomicU64::new(0), broke_off: Notify::new() }
+    }
+}
+
+impl Pulse {
+    pub fn hear(&self) {
+        self.heard.store(self.started.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+    pub fn quiet_for(&self) -> Duration {
+        self.started.elapsed().saturating_sub(Duration::from_millis(self.heard.load(Ordering::Relaxed)))
+    }
+}
+
+/// What comes from the server, noticed. What the app sends proves nothing.
+struct Heard<T> {
+    io: T,
+    pulse: Arc<Pulse>,
+}
+impl<T: AsyncRead + Unpin> AsyncRead for Heard<T> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, into: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = into.filled().len();
+        let read = Pin::new(&mut self.io).poll_read(cx, into);
+        if into.filled().len() > before {
+            self.pulse.hear();
+        }
+        read
+    }
+}
+impl<T: AsyncWrite + Unpin> AsyncWrite for Heard<T> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, from: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, from)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 /// The door of one connection.
 pub struct Door {
+    pub pulse: Arc<Pulse>,
     /// Says when this tunnel ends.
     stopped: watch::Receiver<bool>,
     listen_port: u16,
@@ -108,7 +164,7 @@ pub struct Door {
 
 impl Door {
     pub fn new(listen_port: u16, key: String, open: watch::Receiver<bool>, stopped: watch::Receiver<bool>) -> Self {
-        Self { stopped, listen_port, development: cfg!(debug_assertions), key, open }
+        Self { pulse: Arc::default(), stopped, listen_port, development: cfg!(debug_assertions), key, open }
     }
 
     fn is_key(&self, given: &[u8]) -> bool {
@@ -235,16 +291,14 @@ pub async fn run(
     let listen = listener.local_addr()?;
     let door = Arc::new(door);
     let mut shutdown = door.stopped.clone();
+    let for_each = door.stopped.clone();
     let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks_port}"))?;
     let client = upstream_client(reqwest::Client::builder().proxy(proxy))?;
     log::info!("[tailcat-proxy] forwarder on {listen} -> {target_authority} via socks:{socks_port}");
     loop {
         tokio::select! {
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() {
-                    return Ok(());
-                }
-            }
+            // Also when nobody is left who could say so.
+            _ = shutdown.wait_for(|stopped| *stopped) => return Ok(()),
             accepted = listener.accept() => {
                 let (stream, _peer) = match accepted {
                     Ok(v) => v,
@@ -256,7 +310,7 @@ pub async fn run(
                 let client = client.clone();
                 let target = target_authority.clone();
                 let door = door.clone();
-                let mut stopped = shutdown.clone();
+                let mut stopped = for_each.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
                         let client = client.clone();
@@ -302,8 +356,22 @@ async fn proxy_one(
         Ok(admitted) => admitted,
         Err(why) => return refused(why),
     };
+    /// Nobody waits for an answer any more: it came, it broke off, or the page gave up.
+    struct Waiting(Option<Arc<Pulse>>);
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            if let Some(pulse) = &self.0 {
+                pulse.broke_off.notify_one();
+            }
+        }
+    }
+    let mut waiting = Waiting(Some(door.pulse.clone()));
     match proxy_inner(client, &target, &door, admitted, req).await {
-        Ok(res) => res,
+        Ok(res) => {
+            door.pulse.hear();
+            waiting.0 = None;
+            res
+        }
         Err(e) => {
             log::warn!("[tailcat-proxy] error: {e}");
             Response::builder()
@@ -378,7 +446,13 @@ async fn proxy_inner(
         Some(stream) if admitted.app => http_body_util::BodyExt::boxed(http_body_util::StreamBody::new(
             stream
                 .map_err(|e| Box::new(e) as BoxError)
-                .map_ok(http_body::Frame::data),
+                .map_ok({
+                    let pulse = door.pulse.clone();
+                    move |part| {
+                        pulse.hear();
+                        http_body::Frame::data(part)
+                    }
+                }),
         )),
         // An error, not an end: a half file must not look like a whole one.
         Some(stream) => {
@@ -406,6 +480,7 @@ async fn proxy_inner(
         if let (Some(su), Some(cu)) = (server_upgrade, client_upgrade) {
             let closed = closed_to(admitted.app, door.open.clone());
             let mut stopped = door.stopped.clone();
+            let pulse = door.pulse.clone();
             tokio::spawn(async move {
                 let server_io = match su.await {
                     Ok(io) => io,
@@ -424,13 +499,15 @@ async fn proxy_inner(
                 // server side: hyper rt traits -> tokio via TokioIo;
                 // reqwest::Upgraded already speaks tokio traits.
                 let mut server_io = TokioIo::new(server_io);
-                let mut client_io = client_io;
+                // A chat that goes on says that the line lives, whatever else gets no answer.
+                let mut client_io = Heard { io: client_io, pulse: pulse.clone() };
                 // Closing the door also ends what another program has open.
                 tokio::select! {
                     done = copy_bidirectional(&mut server_io, &mut client_io) => {
                         if let Err(e) = done {
                             log::debug!("[tailcat-proxy] tunnel closed: {e}");
                         }
+                        pulse.broke_off.notify_one();
                     }
                     _ = stopped.wait_for(|stopped| *stopped) => {}
                     _ = closed => log::info!("[tailcat-proxy] the door was closed: another program's connection ended"),
@@ -487,7 +564,7 @@ mod upgrade_tests {
             let (stream, _peer) = proxy_listener.accept().await.unwrap();
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
             let target = target.to_string();
-            let door = Arc::new(Door {
+            let door = Arc::new(Door { pulse: Arc::default(),
                 stopped, listen_port: proxy_address.port(), development: false, key: "k".repeat(64), open: watch::channel(true).1,
             });
             let service = service_fn(move |req| {
@@ -678,7 +755,7 @@ mod door_tests {
         port
     }
 
-    struct Setup { door: SocketAddr, seen: Arc<Mutex<Vec<String>>>, open: watch::Sender<bool>, stop: watch::Sender<bool> }
+    struct Setup { pulse: Arc<Pulse>, door: SocketAddr, seen: Arc<Mutex<Vec<String>>>, open: watch::Sender<bool>, stop: watch::Sender<bool> }
 
     /// The forwarder as the app runs it, in front of the stand-ins.
     async fn setup(open: bool) -> Setup {
@@ -688,8 +765,10 @@ mod door_tests {
         let door = listener.local_addr().unwrap();
         let (open, is_open) = watch::channel(open);
         let (stop, stopped) = watch::channel(false);
-        tokio::spawn(run(listener, "server.tailcat:80".into(), socks, Door::new(door.port(), KEY.into(), is_open, stopped)));
-        Setup { door, seen, open, stop }
+        let front = Door::new(door.port(), KEY.into(), is_open, stopped);
+        let pulse = front.pulse.clone();
+        tokio::spawn(run(listener, "server.tailcat:80".into(), socks, front));
+        Setup { pulse, door, seen, open, stop }
     }
 
     impl Setup {
@@ -827,6 +906,26 @@ mod door_tests {
             let ended = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
             assert!(ended.is_ok(), "a browser would use it for the next tunnel");
         }
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_goes_on_says_that_the_line_lives() {
+        let it = setup(false).await;
+        let mut chat = it.socket(&keyed("/socket")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(it.pulse.quiet_for() >= Duration::from_millis(600));
+        chat.write_all(b"a").await.unwrap();
+        assert_eq!(chat.read_u8().await.unwrap(), b'a');
+        assert!(it.pulse.quiet_for() < Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn a_forwarder_nobody_holds_any_more_ends() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop, stopped) = watch::channel(false);
+        let forwarder = tokio::spawn(run(listener, "server.tailcat:80".into(), 1, Door::new(1, KEY.into(), watch::channel(false).1, stopped)));
+        drop(stop);
+        assert!(tokio::time::timeout(Duration::from_secs(5), forwarder).await.is_ok());
     }
 
     #[tokio::test]

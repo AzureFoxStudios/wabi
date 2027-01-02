@@ -10,10 +10,10 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { askForCursorInRoom } from '$lib/cursorInRoom';
 	import { canUseDesktopHosting, hostCommand, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
-	import { createHostedCommunity, MAX_NAME, MIN_PASSWORD, rememberSharedAddress, sharedAddress } from '$lib/desktopHostFlow';
+	import { AWAY, createHostedCommunity, MAX_NAME, MIN_PASSWORD, rememberAnywhere, rememberSharedAddress, saidAnywhere, sharedAddress } from '$lib/desktopHostFlow';
 	import { deviceProofHeader } from '$lib/deviceProof';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
-	import { makeInvitation, parseInvitation, parseJoinAddress } from '$lib/hostInvites';
+	import { findInvitation, makeFarInvitation, makeInvitation, parseInvitation, parseJoinAddress, type FarDoor } from '$lib/hostInvites';
 	import { checkCommunityForJoin, leadToRoom } from '$lib/hosting/community';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { hostProblem } from '$lib/hosting/hostProblem';
@@ -29,15 +29,18 @@
 	import { savedServers } from '$lib/savedServerStore';
 	import { getConfiguredServerUrl, hasForeignScheme, schemeFor } from '$lib/serverUrl';
 	import { isTauriRuntime } from '$lib/tauri-platform';
+	import { forgetTunnelAddress, isTunnelAddress } from '$lib/tunnelDoor';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import PasswordField from '$lib/components/ui/PasswordField.svelte';
 	import '../../styles/components/desktop-hosting.css';
 
 	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';
+	/** Where a friend gets the app. The same page as in `routes/opening`. */
+	const APP = 'https://github.com/AzureFoxStudios/wabi/releases/tag/dev';
 	const languages = getAvailableLocales();
 	/** Which button is at work: its label says so, and the others wait. */
-	type Button = '' | 'main' | 'skip' | 'other';
+	type Button = '' | 'main' | 'away' | 'skip' | 'other';
 
 	let step = $state<HostStep | null>(null);
 	let inApp = $state(false);
@@ -147,6 +150,8 @@
 
 	// ---------- going in ----------
 	async function open(server: string) {
+		// The place on this computer may stand where a way to another house once was.
+		if (server === url) forgetTunnelAddress(server);
 		await openCommunity(server);
 		leaving = true;
 	}
@@ -221,13 +226,21 @@
 	let fromSettings = $state(false);
 	let addresses = $state<string[]>([]);
 	let address = $state('');
-	let code = $state<{ token: string; until: number } | null>(null);
+	/** `door`: it works from another house too. */
+	let code = $state<{ token: string; until: number; door?: FarDoor } | null>(null);
 	let tooOld = $state(false);
 	let known = $state.raw<Set<number> | null>(null);
 	let here = $state<string[]>([]);
 	/** What friends were last given: '' for nobody was let in yet, null for not known. */
 	let shared = $state<string | null>(null);
-	const link = $derived(code && address ? makeInvitation(address, code.token) : '');
+	/** The Wi-Fi is shut, and friends in other houses get in. */
+	const onlyAway = $derived(host?.sharing === 'away');
+	const link = $derived(code && address && !onlyAway ? makeInvitation(address, code.token) : '');
+	const message = $derived(code?.door ? $_('host_page.message', { values: {
+		name, app: APP, button: $_('host_page.have_invitation'), code: makeFarInvitation(code.token, code.door),
+		// It may be read in another part of the world.
+		time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+	} }) : '');
 	const names = $derived(new Intl.ListFormat($currentLocale ?? 'en').format(here));
 
 	async function start(): Promise<void> {
@@ -242,9 +255,13 @@
 		if (host?.sharing !== 'lan') host = await hostCommand<HostStatus>('host_sharing', { lan: true, confirm: true });
 		if (host.error) throw new Error(host.error);
 	}
+	async function openAway(): Promise<void> {
+		if (host?.sharing !== 'away') host = await hostCommand<HostStatus>('host_sharing', { lan: false, away: true, confirm: true });
+		if (host.error) throw new Error(host.error);
+	}
 	/** "It stays shut" has to be true, also after a try to open it that broke off halfway. */
 	async function stayShut(): Promise<void> {
-		if (host?.running && host.sharing === 'lan') host = await hostCommand<HostStatus>('host_sharing', { lan: false, confirm: true });
+		if (host?.running && host.sharing !== 'local') host = await hostCommand<HostStatus>('host_sharing', { lan: false, confirm: true });
 		if (host?.error) throw new Error(host.error);
 	}
 	async function toInvite(): Promise<void> {
@@ -252,30 +269,36 @@
 		if (!host?.running) return show('closed');
 		await readStoredSignIn(url);
 		if (!await ensureFreshAccessToken(url).catch(() => false) || !getAuthToken(url)) return show('owner');
-		if (host.sharing !== 'lan') return show('wifi');
+		if (host.sharing === 'local' || !saidAnywhere(localStorage, host)) return show('wifi');
 		await show('code');
 		await makeCode();
 	}
 	async function makeCode(): Promise<void> {
 		code = null;
 		tooOld = false;
-		await openWifi();
+		if (!onlyAway) await openWifi();
 		// Whoever is here already is no news. Without this list the page can't say "Mia is here".
 		known = await people(url).then((list) => new Set(list.map(({ userId }) => userId)), () => null);
 		try {
-			const made = await hostCommand<{ token: string; expiresAt: number }>('host_invite', { token: getAuthToken(url), expiresInHours: 24 });
-			code = { token: made.token, until: made.expiresAt * 1000 };
+			const made = await hostCommand<{ token: string; expiresAt: number; door?: FarDoor }>('host_invite', { token: getAuthToken(url), expiresInHours: 24, anywhere: true });
+			code = { token: made.token, until: made.expiresAt * 1000, door: made.door };
 		} catch (cause) {
 			if (!String(cause).includes('Owner access required')) throw cause;
 			await show('owner');
 			throw new PlainProblem('host_page.problem_not_owner');
 		}
-		rememberSharedAddress(localStorage, host!, address);
+		letIn();
 		toFriend = false;
 	}
-	async function fromWifi() {
-		await openWifi();
-		rememberSharedAddress(localStorage, host!, address);
+	function letIn() {
+		// An address of the Wi-Fi stays remembered: friends at home may still have its link.
+		if (!onlyAway) rememberSharedAddress(localStorage, host!, address);
+		else if (!sharedAddress(localStorage, host)) rememberSharedAddress(localStorage, host!, AWAY);
+	}
+	async function fromWifi(away = false) {
+		await (away ? openAway() : openWifi());
+		letIn();
+		rememberAnywhere(localStorage, host!);
 		if (fromSettings) { fromSettings = false; return show('settings'); }
 		await toInvite();
 	}
@@ -285,28 +308,37 @@
 		useCommunityAccount(url, await hostCommand<HostAccount>('host_account', { username: owner, password: secret, register: false, deviceProof }), host?.communityName || undefined);
 	}
 	/** After the computer was off. Opening it to the Wi-Fi again is always somebody's own press. */
-	async function openAgain(letIn: boolean) {
+	async function openAgain(who: 'friends' | 'away' | 'me') {
 		await start();
 		if (host?.setupRequired) return toMake();
-		if (!letIn) await stayShut();
+		if (who === 'me') await stayShut();
+		else if (who === 'away') await openAway();
 		else if (shared !== '') {
 			await openWifi();
-			if (shared && !addresses.includes(shared)) return show('moved');
-			rememberSharedAddress(localStorage, host!, shared || address);
+			const before = shared === AWAY ? '' : shared;
+			if (before && !addresses.includes(before)) return show('moved');
+			rememberSharedAddress(localStorage, host!, before || address);
 		}
-		if (letIn && toFriend) return toInvite();
+		if (who !== 'me' && toFriend) return toInvite();
 		await open(url);
+	}
+
+	async function byItself(event: Event & { currentTarget: HTMLInputElement }) {
+		const box = event.currentTarget;
+		await run('other', async () => { host = await hostCommand<HostStatus>('host_by_itself', { on: box.checked }); });
+		box.checked = !!host?.byItself;
 	}
 
 	// ---------- go to somebody else's ----------
 	let typedLink = $state('');
 	async function join() {
 		const given = typedLink.trim();
-		if (given.includes('#')) {
-			parseInvitation(given);
+		const found = findInvitation(given) ?? (given.includes('#') ? given : '');
+		if (found) {
+			if (parseInvitation(found).door && !inApp) throw new PlainProblem('join_page.problem_needs_app');
 			leaving = true;
 			// In a browser an invitation opens on the page of its own server.
-			return isTauriRuntime() ? goto(`/join#ticket=${encodeURIComponent(given)}`) : location.assign(given);
+			return isTauriRuntime() ? goto(`/join#ticket=${encodeURIComponent(found)}`) : location.assign(found);
 		}
 		// A single word is no address, and "no https" would be a strange answer to it.
 		if (given && hasForeignScheme(given)) throw new PlainProblem('join_page.problem_link');
@@ -368,7 +400,7 @@
 			<ul class="community-list">
 				{#if mine}<li>
 					<div class="community-description"><strong>{name}</strong>
-						<p class="host-state" data-state={life}>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host?.sharing === 'lan' ? 'host_page.state_wifi' : 'host_page.state_alone')}</p>
+						<p class="host-state" data-state={life}>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host?.sharing === 'lan' ? 'host_page.state_wifi' : onlyAway ? (host?.awayOff ? 'host_page.state_away_off' : 'host_page.state_away') : 'host_page.state_alone')}</p>
 					</div>
 					<div class="row">
 						<button type="button" class="w-btn w-btn--primary" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => host?.ready ? run('main', () => open(url)) : show('closed')}>{@render press('main', $_('host_page.go_in'), $_('host_page.opening'))}</button>
@@ -377,7 +409,7 @@
 					</div>
 				</li>{/if}
 				{#each others as server (server.url)}<li>
-					<div class="community-description"><strong>{server.effectiveName}</strong><p>{server.lastUsername ? `@${server.lastUsername} · ` : ''}{server.url}</p></div>
+					<div class="community-description"><strong>{server.effectiveName}</strong><p>{[server.lastUsername && `@${server.lastUsername}`, !isTunnelAddress(server.url) && server.url].filter(Boolean).join(' · ')}</p></div>
 					<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', () => open(server.url))}>{$_('host_page.go_in')}</button>
 				</li>{/each}
 			</ul>
@@ -411,7 +443,7 @@
 		<header><h1 tabindex="-1">{$_('host_page.join_title')}</h1></header>
 		<form novalidate onsubmit={(event) => { event.preventDefault(); void run('main', join, joinProblem); }}>
 			<label class="w-label" for="join-address">{$_('host_page.join_address_label')}</label>
-			<input class="w-field" id="join-address" data-first bind:value={typedLink} oninput={() => (problem = null)} disabled={!!busy} aria-invalid={problem?.text === 'join_page.problem_link' || problem?.text === 'join_page.problem_needs_https' || undefined} placeholder="http://192.168.1.23:3001/join#…" autocomplete="off" autocapitalize="none" spellcheck="false" />
+			<input class="w-field" id="join-address" data-first bind:value={typedLink} oninput={() => (problem = null)} disabled={!!busy} aria-invalid={problem?.text === 'join_page.problem_link' || problem?.text === 'join_page.problem_needs_https' || undefined} placeholder="wabi://join#…" autocomplete="off" autocapitalize="none" spellcheck="false" />
 			<Trouble {problem} />
 			<button class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'}>{@render press('main', $_('host_page.go_on'), $_('host_page.moment'))}</button>
 		</form>
@@ -464,24 +496,33 @@
 		<header><h1 tabindex="-1">{$_('host_page.wifi_title')}</h1><p>{$_('host_page.wifi_text')}</p>
 			{#if system !== 'linux'}<p>{$_('host_page.wifi_system_asks')}</p>{/if}</header>
 		<Trouble problem={trouble} />
-		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', fromWifi)}>{@render press('main', $_('host_page.wifi_let_in'), $_('host_page.opening'))}</button></div>
+		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => fromWifi())}>{@render press('main', $_('host_page.wifi_let_in'), $_('host_page.opening'))}</button></div>
+		<GetOnWithIt label={$_('host_page.only_away')} does={$_('host_page.only_away_text')} doing={$_('host_page.opening')} busy={busy === 'away'} disabled={!!busy} onclick={() => run('away', () => fromWifi(true))} />
 		{#if !fromSettings}<GetOnWithIt does={$_('host_page.wifi_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', async () => { await stayShut(); await goIn(); })} />{/if}
 
 	{:else if step === 'code'}
-		<header><h1 tabindex="-1">{$_('host_page.code_title')}</h1></header>
+		<header><h1 tabindex="-1">{$_(message ? 'host_page.send_title' : 'host_page.code_title')}</h1></header>
 		<Trouble {problem} />
-		{#if link && code}
-			<InviteCode {link} />
-			<p>{$_('host_page.code_for_one', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }) } })}</p>
+		{#if code && (link || message)}
+			{#if !message}<div class="w-notice w-notice--info" role="status"><Icon name="info" /><div>
+				<p class="w-notice__text">{$_('host_page.only_wifi')}</p>
+				<button type="button" class="text-link" disabled={!!busy} onclick={() => run('other', makeCode)}>{$_('host_page.try_again')}</button>
+			</div></div>{/if}
+			<InviteCode {link} {message} />
+			{#if onlyAway}<p>{$_('host_page.with_you_shut')} <button type="button" class="text-link" disabled={!!busy} onclick={() => show('wifi')}>{$_('host_page.enable_lan')}</button></p>{/if}
+			<p>{$_('host_page.code_until', { values: { time: new Date(code.until).toLocaleString($currentLocale ?? undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }) } })}</p>
 			{#if known}<p class="code-waiting" role="status"><span class="w-dot" aria-hidden="true"></span>{$_('host_page.code_waiting')}</p>{/if}
 			<button type="button" class="w-disclosure" aria-expanded={more} aria-controls={more ? 'code-more' : undefined} onclick={() => (more = !more)}><Icon name="chevRight" size={16} />{$_('host_page.help_title')}</button>
 			{#if more}<div class="w-disclosure__body code-help" id="code-more">
-				<p>{$_('host_page.help_same_wifi')}</p>
-				{#if system !== 'linux'}<p>{$_('host_page.help_system_asks')}</p>{/if}
-				{@render otherAddress(() => rememberSharedAddress(localStorage, host!, address))}
+				{#if onlyAway}<p>{$_('host_page.help_away')}</p>
+				{:else}
+					<p>{$_('host_page.help_same_wifi')}</p>
+					{#if system !== 'linux'}<p>{$_('host_page.help_system_asks')}</p>{/if}
+					{@render otherAddress(() => rememberSharedAddress(localStorage, host!, address))}
+				{/if}
 				<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', makeCode)}>{$_('host_page.help_new_link')}</button>
 			</div>{/if}
-		{:else if busy}<p role="status">{$_('host_page.moment')}</p>
+		{:else if busy}<p role="status">{$_('host_page.making_invitation')}</p>
 		{:else}
 			{#if tooOld}<p>{$_('host_page.code_too_old')}</p>{/if}
 			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', makeCode)}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
@@ -500,10 +541,14 @@
 		{@const alone = shared === ''}
 		<header><h1 tabindex="-1">{alone ? $_('host_page.closed_alone_title', { values: { name } }) : $_('host_page.closed_title')}</h1>{#if !host?.error && !ranHere}<p>{$_(alone ? 'host_page.closed_alone_text' : 'host_page.closed_text', { values: { name } })}</p>{/if}</header>
 		<Trouble problem={trouble} />
-		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => openAgain(true))}>{@render press('main', $_(alone ? 'host_page.wifi_open' : 'host_page.let_in_again'), $_('host_page.opening'))}</button></div>
+		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => openAgain('friends'))}>{@render press('main', $_(alone ? 'host_page.wifi_open' : 'host_page.let_in_again'), $_('host_page.opening'))}</button></div>
 		{#if !alone}
 			<p class="under-button">{$_('host_page.let_in_text')}</p>
-			<GetOnWithIt does={$_('host_page.closed_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', () => openAgain(false))} />
+			{#if host && saidAnywhere(localStorage, host)}
+				<GetOnWithIt label={$_('host_page.only_away')} does={$_('host_page.only_away_text')} doing={$_('host_page.opening')} busy={busy === 'away'} disabled={!!busy} onclick={() => run('away', () => openAgain('away'))} />
+				<label class="w-choice by-itself"><input type="checkbox" class="w-check" checked={host.byItself} disabled={!!busy} onchange={byItself} /><span>{$_('host_page.by_itself')}</span></label>
+			{/if}
+			<GetOnWithIt does={$_('host_page.closed_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', () => openAgain('me'))} />
 		{/if}
 		<footer class="ways"><button type="button" class="text-link" disabled={!!busy} onclick={back}>{$_('host_page.nav_mine')}</button><button type="button" class="text-link" disabled={!!busy} onclick={() => show('settings')}>{$_('host_page.settings_title')}</button></footer>
 

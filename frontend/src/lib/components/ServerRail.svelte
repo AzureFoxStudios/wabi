@@ -46,6 +46,7 @@
 		type SavedServerView
 	} from '$lib/savedServers';
 	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
+	import { waitsToBeOpened } from '$lib/tunnelDoor';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -121,9 +122,9 @@
 	}
 
 	/** The tile's name for tooltips and assistive tech: "Common Ground, current server, 3 unread". */
-	function tileLabel(name: string, active: boolean, unread: number): string {
+	function tileLabel(name: string, active: boolean, unread: number, url = ''): string {
 		const unreadText = unread > 0 ? $_('rail.unread', { values: { count: Math.floor(unread) } }) : '';
-		return [name, active ? $_('rail.current_server') : '', unreadText].filter(Boolean).join(', ');
+		return [name, active ? $_('rail.current_server') : waitsToBeOpened(url) ? $_('switcher.waits') : '', unreadText].filter(Boolean).join(', ');
 	}
 
 	/** Beside the tile, its first row level with the tile's top. */
@@ -252,7 +253,7 @@
 			{@const name = item.kind === 'folder' ? item.folder.effectiveName : item.server.effectiveName}
 			{@const active = item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive}
 			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder) : getServerUnreadCount(item.server.url)}
-			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread)}
+			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread, item.server.url)}
 			<Tooltip text={label} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
 				<button
 					type="button"

@@ -6,12 +6,15 @@
 //! - `tailcat_ports.json`: the port each server's tunnel had last. The address
 //!   `http://127.0.0.1:<port>` is what sign-ins and settings are kept under, so
 //!   the same server gets the same one again when it is free.
+//! - `tailcat_places.json`: the servers this computer reaches over private access
+//!   only. The app connects to one of them by itself when it opens with it.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io, io::Write, path::Path};
 
 pub(crate) const ACCESS_FILE: &str = "tailcat_access.json";
 pub(crate) const PORTS_FILE: &str = "tailcat_ports.json";
+pub(crate) const PLACES_FILE: &str = "tailcat_places.json";
 const MAX_PORTS: usize = 32;
 
 #[derive(Serialize, Deserialize)]
@@ -56,9 +59,27 @@ fn read_ports(file: &Path) -> Vec<Port> {
     fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
-pub(crate) fn last_port(file: &Path, address: &str) -> Option<u16> {
+/// Which local ports are spoken for.
+#[derive(Default)]
+pub(crate) struct KnownPorts {
+    /// The one this server had last.
+    pub last: Option<u16>,
+    /// All the others, connected now or not: what the app keeps about a server stands under that address.
+    pub taken: std::collections::BTreeSet<u16>,
+}
+
+pub(crate) fn known_ports(ports: &Path, places: &Path, address: &str) -> io::Result<KnownPorts> {
     let server = name_of(address);
-    read_ports(file).into_iter().find(|known| known.server == server).map(|known| known.port)
+    let (ports, places) = (read_ports(ports), read_places(places).or_else(|error| {
+        // The ports of a damaged list stand in the other file too.
+        if error.kind() == io::ErrorKind::InvalidData { Ok(Vec::new()) } else { Err(error) }
+    })?);
+    let last = places.iter().rev().find(|place| place.address == address).map(|place| place.port)
+        .or_else(|| ports.iter().find(|known| known.server == server).map(|known| known.port))
+        .filter(|port| !places.iter().any(|place| place.port == *port && place.address != address));
+    let taken = places.iter().map(|place| place.port).chain(ports.iter().map(|known| known.port))
+        .filter(|port| Some(*port) != last).collect();
+    Ok(KnownPorts { last, taken })
 }
 
 /// The port now belongs to this server alone.
@@ -69,6 +90,55 @@ pub(crate) fn keep_port(file: &Path, address: &str, port: u16) -> io::Result<()>
     ports.push(Port { server, port });
     let extra = ports.len().saturating_sub(MAX_PORTS);
     write_whole(file, &ports[extra..])
+}
+
+/// A server that is reached over private access only, filed under its local port.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Place {
+    pub port: u16,
+    pub address: String,
+    pub pipe_port: u16,
+}
+
+/// Without a file there are none. One that cannot be read is not empty: whoever
+/// wrote a new one in its place would lose every place in it.
+fn read_places(file: &Path) -> io::Result<Vec<Place>> {
+    match fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn place_at(file: &Path, port: u16) -> io::Result<Option<Place>> {
+    Ok(read_places(file)?.into_iter().find(|place| place.port == port))
+}
+
+/// No other place makes way for this one. The same server under a second port is
+/// a second place: the first keeps what stands under its address.
+pub(crate) fn keep_place(file: &Path, place: Place) -> io::Result<()> {
+    let mut places = match read_places(file) {
+        // Put aside, for somebody who can still read something in it.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            log::warn!("[tailcat] the list of places is damaged and was put aside: {error}");
+            fs::rename(file, file.with_extension("damaged.json"))?;
+            Vec::new()
+        }
+        places => places?,
+    };
+    if places.iter().any(|known| known.port == place.port && known.address != place.address) {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "another place has this address"));
+    }
+    places.retain(|known| known.port != place.port);
+    places.push(place);
+    write_whole(file, &places)
+}
+
+/// The key that came with an invitation, in the form the program reads. The
+/// caller deletes the file as soon as the program has read it.
+pub(crate) fn write_visit_key(file: &Path, key: &str) -> io::Result<()> {
+    write_whole(file, &serde_json::json!({ "Private": format!("privkey:{key}") }))
 }
 
 /// Written beside the file and moved into place, so it is never half there.
@@ -115,6 +185,59 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_place_is_found_under_its_port_and_no_other_takes_it() {
+        let folder = Folder::new("places");
+        let file = folder.0.join(PLACES_FILE);
+        let place = |port, address: &str| Place { port, address: address.into(), pipe_port: 3002 };
+        let at = |port| place_at(&file, port).unwrap();
+        assert_eq!(at(21000), None);
+        keep_place(&file, place(21000, "tcA")).unwrap();
+        keep_place(&file, place(21001, "tcB")).unwrap();
+        assert_eq!(at(21000), Some(place(21000, "tcA")));
+        // A friend's place that is not connected now keeps its address.
+        assert!(keep_place(&file, place(21001, "tcA")).is_err());
+        assert_eq!(at(21001), Some(place(21001, "tcB")));
+        // Its port was busy when somebody joined there once more: both addresses lead there.
+        keep_place(&file, place(21002, "tcA")).unwrap();
+        assert_eq!((at(21000), at(21002)), (Some(place(21000, "tcA")), Some(place(21002, "tcA"))));
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_not_an_empty_one() {
+        let folder = Folder::new("damaged");
+        let file = folder.0.join(PLACES_FILE);
+        let place = |port: u16| Place { port, address: format!("tc{port}"), pipe_port: 3002 };
+        fs::write(&file, "broken").unwrap();
+        assert!(place_at(&file, 21000).is_err());
+        keep_place(&file, place(21000)).unwrap();
+        assert_eq!(place_at(&file, 21000).unwrap(), Some(place(21000)));
+        assert_eq!(fs::read_to_string(folder.0.join("tailcat_places.damaged.json")).unwrap(), "broken");
+        // Not damaged, only out of reach: nothing is written over it.
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(keep_place(&file, place(21001)).is_err());
+        assert!(known_ports(&folder.0.join(PORTS_FILE), &file, "tcC").is_err());
+        assert!(file.is_dir());
+    }
+
+    #[test]
+    fn a_place_that_is_not_connected_still_has_its_port() {
+        let folder = Folder::new("taken");
+        let (ports, places) = (folder.0.join(PORTS_FILE), folder.0.join(PLACES_FILE));
+        keep_place(&places, Place { port: 21000, address: "tcA".into(), pipe_port: 3002 }).unwrap();
+        keep_port(&ports, "tcB", 21001).unwrap();
+        let known = known_ports(&ports, &places, "tcC").unwrap();
+        assert_eq!((known.last, known.taken.into_iter().collect::<Vec<_>>()), (None, vec![21000, 21001]));
+        let known = known_ports(&ports, &places, "tcA").unwrap();
+        assert_eq!((known.last, known.taken.into_iter().collect::<Vec<_>>()), (Some(21000), vec![21001]));
+        // What the other file says about a port does not count against a place.
+        keep_port(&ports, "tcC", 21000).unwrap();
+        assert_eq!(known_ports(&ports, &places, "tcC").unwrap().last, None);
+        fs::write(&places, "broken").unwrap();
+        assert!(known_ports(&ports, &places, "tcD").unwrap().taken.contains(&21001));
     }
 
     #[test]
@@ -165,6 +288,7 @@ mod tests {
     fn a_server_gets_its_port_back_and_no_other_server_does() {
         let folder = Folder::new("ports");
         let file = folder.0.join(PORTS_FILE);
+        let last_port = |file: &Path, address: &str| known_ports(file, &folder.0.join(PLACES_FILE), address).unwrap().last;
         assert_eq!(last_port(&file, "tcA"), None);
         keep_port(&file, "tcA", 41000).unwrap();
         keep_port(&file, "tcB", 41001).unwrap();
