@@ -3703,6 +3703,7 @@
     "account_changed": "Your account or server changed. Reopen this project.",
     "sign_in_project": "Sign in to access this project.",
     "load_repo_failed": "Could not load repository data. Previous results have been retained.",
+    "change_takes_long": "This takes longer than usual. Wabi may still be working on it, so look whether it's done before you try again.",
     "action_failed": "{label} failed.",
     "busy_prepare_download": "Preparing download",
     "busy_creating_repo": "Creating repository",
