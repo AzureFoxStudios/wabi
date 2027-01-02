@@ -13896,6 +13896,10 @@
   "discord_page": {
     "file_here": "{name} อยู่ในโฟลเดอร์ดาวน์โหลดของคุณแล้ว",
     "file_broken": "ดาวน์โหลด {name} ไม่สำเร็จ",
+    "wants_microphone": "Discord ขอใช้ไมโครโฟนของคุณ",
+    "wants_camera": "Discord ขอใช้กล้องของคุณ",
+    "allow": "อนุญาต",
+    "not_now": "ยังไม่ใช่ตอนนี้",
     "take_back": "เลิกให้ใช้ไมโครโฟนและกล้อง (สายจะวาง)",
     "opening": "กำลังเปิด Discord…",
     "fetching": "กำลังเตรียม Discord แค่ครั้งเดียว: {part} % จาก 120 MB",

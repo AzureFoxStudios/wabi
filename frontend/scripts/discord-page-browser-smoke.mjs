@@ -26,7 +26,7 @@ function theApp(engine) {
 	const heard = new Map();
 	const calls = new Map();
 	let id = 0;
-	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, fetching: surface.fetching ?? null, allowed: surface.allowed ?? false, trouble: null });
+	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, fetching: surface.fetching ?? null, allowed: surface.allowed ?? false, asks: surface.asks?.[0] ?? null, trouble: null });
 	surface.say = (event, payload) => { for (const handler of heard.get(event) ?? []) calls.get(handler)?.({ event, id: 0, payload }); };
 	surface.up = () => { surface.ready = true; surface.say('discord-news', news()); };
 	const commands = {
@@ -41,6 +41,7 @@ function theApp(engine) {
 		discord_hide: () => { surface.shown = false; },
 		discord_close: () => { Object.assign(surface, { shown: false, running: false, ready: false }); },
 		discord_take_back: () => { surface.allowed = false; surface.say('discord-news', news()); },
+		discord_answer: ({ device, allow }) => { surface.answers = [...(surface.answers ?? []), `${device} ${allow}`]; surface.asks = surface.asks.filter((one) => one !== device); surface.say('discord-news', news()); },
 		'plugin:event|emit': () => null,
 		'plugin:event|unlisten': () => null,
 		'plugin:event|listen': ({ event, handler }) => { heard.set(event, [...(heard.get(event) ?? []), handler]); return ++id; }
@@ -290,6 +291,31 @@ try {
 		await page.getByRole('menuitem', { name: 'Close Discord' }).waitFor();
 		assert.equal(await back.count(), 0);
 		await page.keyboard.press('Escape');
+		await settled();
+	});
+
+	await step('the question for the microphone and the camera is seen over it, takes no keys, and a hand that was pressing anyway answers nothing', async () => {
+		const asks = page.locator('.discord-asks'), answers = () => page.evaluate(() => window.surface.answers ?? []);
+		const keys = () => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80));
+		const before = await keys();
+		await page.evaluate(() => { window.surface.asks = ['audio', 'video']; window.surface.up(); });
+		await asks.getByText('Discord wants to use your microphone').waitFor();
+		await asks.getByRole('button', { name: 'Allow' }).click();
+		assert.deepEqual([await answers(), await keys()], [[], before]);
+		leavesOut(await settled(), await box('.discord-asks'), 'the question');
+		await picture('asks');
+		// Twice, as some do: the second press lands on the question for the camera and must not answer it.
+		await asks.getByRole('button', { name: 'Allow' }).dblclick();
+		await asks.getByText('Discord wants to use your camera').waitFor();
+		assert.deepEqual(await answers(), ['audio true']);
+		// Back in Wabi the question stays.
+		await tile().click();
+		await page.locator('.discord-stage').waitFor({ state: 'detached' });
+		await page.waitForTimeout(800);
+		await asks.getByRole('button', { name: 'Not now' }).click();
+		await asks.waitFor({ state: 'detached' });
+		assert.deepEqual(await answers(), ['audio true', 'video false']);
+		await tile().click();
 		await settled();
 	});
 

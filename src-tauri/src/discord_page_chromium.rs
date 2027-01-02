@@ -480,7 +480,7 @@ fn hear(said: Said) {
         match way_of(&address) {
             Way::Here => order(serde_json::json!({ "go": address })),
             Way::Download => order(serde_json::json!({ "download": address })),
-            Way::Nowhere => {}
+            Way::Window => {}
             Way::Browser => {
                 if let Err(error) = crate::shell_commands::open_external_url(address) {
                     log::warn!("A link from Discord did not open: {error}");

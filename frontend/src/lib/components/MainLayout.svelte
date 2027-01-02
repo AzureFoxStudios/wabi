@@ -109,7 +109,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
-	import { discordByItself, discordOpen, discordThere, leaveDiscord, startDiscord } from '$lib/discord/discordPage';
+	import { answerDiscord, discordByItself, discordNews, discordOpen, discordThere, leaveDiscord, startDiscord } from '$lib/discord/discordPage';
 	import { signOutOfShell } from '$lib/signOut';
 
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
@@ -130,6 +130,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let CallDebugPanelCmp: typeof import('./CallDebugPanel.svelte').default | null = null;
 	let RightPanelCmp: typeof import('./RightPanel.svelte').default | null = null;
 	let DiscordStageCmp: typeof import('./DiscordStage.svelte').default | null = null;
+	let DiscordAsksCmp: typeof import('./DiscordAsks.svelte').default | null = null;
 
 	export let newlyRegistered = false;
 	export let activeView: 'chat' | 'business' | 'screen' | 'following' | 'dm' | 'server' = newlyRegistered || getOpeningSurface() === 'server' ? 'server' : getOpeningSurface() === 'messages' ? 'dm' : 'chat';
@@ -851,6 +852,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Opened by itself at the start, the room arrives under it: nobody asked for Wabi.
 	$: if (discordOver && $discordByItself) discordOver = stagePlace;
 	$: if (discordOver && (stagePlace !== discordOver || $channelCallPanelOpen || $centerPanelView === 'admin')) leaveDiscord();
+	// Discord waits for the answer, so one that can't be asked for is a no.
+	$: discordAsks = $discordNews.asks;
+	$: if (discordAsks && !DiscordAsksCmp) void askForDiscord(discordAsks);
+	const askForDiscord = (device: NonNullable<typeof discordAsks>) => import('./DiscordAsks.svelte').then((part) => (DiscordAsksCmp = part.default), () => answerDiscord(device, false));
 	function enterDiscord(): void {
 		if (discordOver) return;
 		if ($centerPanelView === 'admin') centerPanelView.set('chat');
@@ -1920,6 +1925,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	{#if discordShown && DiscordStageCmp}
 		<svelte:component this={DiscordStageCmp} list={sidebarContainer} stack={chatStack} />
+	{/if}
+
+	{#if discordAsks && DiscordAsksCmp}
+		<svelte:component this={DiscordAsksCmp} device={discordAsks} />
 	{/if}
 
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->

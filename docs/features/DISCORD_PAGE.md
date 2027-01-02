@@ -11,7 +11,7 @@ Linux and Windows. The Mac app doesn't have it yet. A browser and a phone show n
 - Nothing goes to a Wabi server and nothing to an AI.
 - It starts when somebody presses it, never by itself.
 - A link that leads out of Discord opens in your browser, never without a press. Files go to your downloads folder, never over one that is there, and on Linux Wabi says so when one has arrived. On Windows a file somebody posted comes down in your browser.
-- It asks before it uses the microphone or the camera, and asks each time what to share of the screen. On Windows a yes for Discord also counts for what Discord embeds and lets have it, as in a browser.
+- It asks before it uses the microphone or the camera, and asks each time what to share of the screen. Wabi keeps that yes, and it counts for Discord alone, not for what Discord embeds. A right click on Discord's tile takes it back; Discord loads again for that, and a call ends.
 - "Close Discord" ends a call too, also when Discord hangs. So does quitting Wabi.
 
 ## Two engines on Linux, one on Windows

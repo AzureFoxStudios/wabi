@@ -10,6 +10,8 @@ import { toast } from '$lib/toast';
 import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
 import type { Box } from './whatCovers';
 
+export type DiscordDevice = 'audio' | 'video';
+
 export interface DiscordNews {
 	running: boolean;
 	/** Something of it is on the screen. */
@@ -20,6 +22,8 @@ export interface DiscordNews {
 	fetching: number | null;
 	/** The person lets it use the microphone or the camera. */
 	allowed: boolean;
+	/** On Windows: what it waits for, and the person hasn't answered yet. On Linux Chromium's helper asks by itself. */
+	asks: DiscordDevice | null;
 	trouble: 'line' | 'stopped' | null;
 }
 
@@ -36,7 +40,7 @@ export interface DiscordPlace {
 	ground: string;
 }
 
-const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, allowed: false, trouble: null };
+const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, allowed: false, asks: null, trouble: null };
 
 /**
  * What shows it. `system` is the desktop's own web engine, the weaker one; two answers say why it is that one: on
@@ -128,6 +132,9 @@ export const tryDiscordAgain = () => invoke<void>('discord_again');
 
 /** No microphone and no camera any more. Discord loads again for it, and that ends a call. The next one asks. */
 export const takeBackFromDiscord = () => void invoke<void>('discord_take_back').catch(() => {});
+
+/** "Not now" holds for a moment, and the next time Discord asks again. */
+export const answerDiscord = (device: DiscordDevice, allow: boolean) => void invoke<void>('discord_answer', { device, allow }).catch(() => {});
 
 /** On Wayland: Wabi starts once more, with its window through X11, where Chromium can stand in it, or without again. */
 export const startAgainForDiscord = (throughX11: boolean) => invoke<void>('discord_start_again', { throughX11 });

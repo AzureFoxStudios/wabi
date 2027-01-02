@@ -5,6 +5,8 @@
 use super::{cut_boxes, is_discord, stands, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
 use std::{
     cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -12,19 +14,21 @@ use webview2_com::{
     take_pwstr, ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DocumentTitleChangedEventHandler, FocusChangedEventHandler, FrameCreatedEventHandler, FramePermissionRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, Microsoft::Web::WebView2::Win32::*,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler, SetPermissionStateCompletedHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows::{
     core::{w, Interface, BOOL, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE},
         Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, SetWindowRgn, RGN_DIFF},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, RegisterClassW, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE,
-                WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, LoadIconW, RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CW_USEDEFAULT,
+                GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNA, WINDOW_EX_STYLE, WM_CLOSE, WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSW,
+                WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -51,7 +55,30 @@ struct Surface {
     /// Discord is in a room already, so that the next one is somebody's doing.
     settled: bool,
     full: bool,
+    /// What the person lets it use, "audio" and "video". It lies in a file of Wabi's own.
+    allowed: BTreeSet<&'static str>,
+    /// When they said no to it.
+    refused: BTreeMap<&'static str, Instant>,
+    questions: Vec<Question>,
+    popped: Vec<(HWND, ICoreWebView2Controller)>,
     news: News,
+}
+
+/// Discord waits for the microphone or the camera until the person has answered.
+struct Question {
+    device: &'static str,
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    wait: ICoreWebView2Deferral,
+}
+impl Question {
+    /// Discord may have gone on without an answer, and then there is nobody left to tell.
+    fn answer(self, allow: bool) {
+        // SAFETY: WebView2's own objects, on their thread.
+        unsafe {
+            let _ = self.args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY });
+            let _ = self.wait.Complete();
+        }
+    }
 }
 
 thread_local! {
@@ -131,16 +158,128 @@ fn make(app: &AppHandle, place: Place) -> Result<Surface, String> {
                 hbrBackground: CreateSolidBrush(COLORREF(0x1f_1c1c)),
                 ..Default::default()
             });
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(popped),
+                hInstance: me,
+                lpszClassName: POPPED,
+                // Wabi's own, which the build puts in under this number.
+                hIcon: LoadIconW(Some(me), PCWSTR(32512 as *const u16)).unwrap_or_default(),
+                hbrBackground: CreateSolidBrush(COLORREF(0x1f_1c1c)),
+                ..Default::default()
+            });
         }
         CreateWindowExW(WINDOW_EX_STYLE::default(), w!("WabiDiscord"), w!("Discord"), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, Some(top), None, Some(me), None).map_err(|error| error.to_string())?
     };
     watch(&main);
     let turn = TURN.get().wrapping_add(1);
     TURN.set(turn);
+    let allowed = kept(app).and_then(|file| std::fs::read(file).ok()).and_then(|text| serde_json::from_slice::<Vec<String>>(&text).ok()).unwrap_or_default();
+    let allowed: BTreeSet<_> = DEVICES.into_iter().filter(|device| allowed.iter().any(|one| one == device)).collect();
     Ok(Surface {
         app: app.clone(), turn, top, host, page: None, starting: false, place, seen: (0, 0), zoom: 0.0, front: true, typing: true,
-        touched: Instant::now(), settled: false, full: false, news: News { running: true, ..News::default() },
+        touched: Instant::now(), settled: false, full: false,
+        news: News { running: true, allowed: !allowed.is_empty(), ..News::default() }, allowed, refused: BTreeMap::new(), questions: Vec::new(), popped: Vec::new(),
     })
+}
+
+fn folder(app: &AppHandle) -> tauri::Result<PathBuf> {
+    Ok(app.path().app_local_data_dir()?.join("discord"))
+}
+
+const DEVICES: [&str; 2] = ["audio", "video"];
+fn kept(app: &AppHandle) -> Option<PathBuf> {
+    folder(app).ok().map(|folder| folder.join("allowed.json"))
+}
+
+/// After the answers changed: keeps them, and Wabi's page hears whether there is a question and something to take back.
+fn keep() {
+    let Some((app, allowed)) = with(|surface| (surface.app.clone(), surface.allowed.clone())) else { return };
+    let written = kept(&app).map(|file| std::fs::write(file, serde_json::json!(allowed).to_string()));
+    if let Some(Err(error)) = written {
+        log::warn!("The answer for Discord's microphone is not kept: {error}");
+    }
+    tell_asked();
+}
+
+fn tell_asked() {
+    if let Some((asks, allowed)) = with(|surface| (surface.questions.first().map(|one| one.device), !surface.allowed.is_empty())) {
+        tell(|news| (news.asks, news.allowed) = (asks, allowed));
+    }
+}
+
+/// One question for each device, however often Discord asks while it is open. WebView2's own question would keep the
+/// yes, and then it counts for what Discord embeds too. So Wabi asks, and WebView2 hears the answer for this one time.
+fn ask(device: &'static str, args: &ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
+    // SAFETY: WebView2's own object, in its own call.
+    unsafe {
+        let pressed = yes(|to| args.IsUserInitiated(to));
+        let known = with(|surface| {
+            if surface.allowed.contains(device) {
+                return Some(true);
+            }
+            // Discord asks several times when somebody joins a call. "Not now" holds for all of them.
+            let since = surface.refused.get(device).map(Instant::elapsed);
+            since.is_some_and(|since| since < Duration::from_secs(if pressed { 5 } else { 60 })).then_some(false)
+        });
+        match known {
+            Some(Some(true)) => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW),
+            Some(None) => {
+                let question = Question { device, args: args.clone(), wait: args.GetDeferral()? };
+                with(|surface| surface.questions.push(question));
+                tell_asked();
+                Ok(())
+            }
+            _ => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY),
+        }
+    }
+}
+
+pub fn answer(device: &str, allow: bool) {
+    let answered = with(|surface| {
+        let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut surface.questions).into_iter().partition(|one| one.device == device);
+        surface.questions = open;
+        if let Some(&Question { device, .. }) = answered.first() {
+            if allow {
+                surface.allowed.insert(device);
+            } else {
+                surface.refused.insert(device, Instant::now());
+            }
+        }
+        answered
+    });
+    let Some(answered) = answered.filter(|answered| !answered.is_empty()) else { return };
+    keep();
+    answered.into_iter().for_each(|one| one.answer(allow));
+    // The press went to Wabi's page, and the person goes on in Discord.
+    with(|surface| surface.typing |= surface.front);
+    take_keys();
+}
+
+/// Whoever asked is gone: the page loads again or closes.
+fn drop_questions() {
+    let open = with(|surface| std::mem::take(&mut surface.questions)).unwrap_or_default();
+    open.into_iter().for_each(|one| one.answer(false));
+    tell_asked();
+}
+
+/// What Discord holds already would stay open, so its page starts over. Loading it again is not enough: in a call it
+/// would ask the person whether it may, and "no" would leave it the microphone.
+pub fn take_back() {
+    let page = with(|surface| {
+        surface.allowed.clear();
+        surface.refused.clear();
+        (surface.zoom, surface.settled, surface.full) = (0.0, false, false);
+        surface.page.take()
+    });
+    keep();
+    drop_questions();
+    pop_in(None);
+    if let Some(Some(page)) = page {
+        tell(|news| (news.ready, news.trouble) = (false, None));
+        // SAFETY: as above, for the last time.
+        let _ = unsafe { page.Close() };
+        begin();
+    }
 }
 
 /// Once: what the window does stays the same when Discord is closed and opened again.
@@ -168,7 +307,7 @@ fn watch(main: &tauri::WebviewWindow) {
 /// Starts the engine: first its surroundings with a folder of their own, then the view.
 fn begin() {
     let Some(Some((app, turn, host))) = with(|surface| (!std::mem::replace(&mut surface.starting, true)).then(|| (surface.app.clone(), surface.turn, surface.host))) else { return };
-    let folder = match app.path().app_local_data_dir().map(|data| data.join("discord")) {
+    let folder = match folder(&app) {
         Ok(folder) => folder,
         Err(error) => return trouble(turn, &error),
     };
@@ -231,13 +370,11 @@ fn leave(address: String) {
     }
 }
 
-/// Everything in here only listens to what a browser tells its window. Nothing is put into the page.
-fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::Result<()> {
-    let token = &mut 0;
-    // SAFETY: WebView2's objects, all on the thread that made them; the handlers live as long as the view.
+/// How both look before Discord paints anything, and what they never have.
+fn ground(controller: &ICoreWebView2Controller) -> windows::core::Result<()> {
+    // SAFETY: WebView2's objects, on the thread that made them.
     unsafe {
-        let page = controller.CoreWebView2()?;
-        let settings = page.Settings()?;
+        let settings = controller.CoreWebView2()?.Settings()?;
         settings.SetAreDevToolsEnabled(false)?;
         settings.SetAreHostObjectsAllowed(false)?;
         settings.SetIsWebMessageEnabled(false)?;
@@ -246,7 +383,15 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
         if let Ok(controller) = controller.cast::<ICoreWebView2Controller2>() {
             controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: 0x1c, G: 0x1c, B: 0x1f })?;
         }
+    }
+    Ok(())
+}
 
+/// Where a page of Discord's may go and what it may use. The same for a window that it pops out.
+fn guard(page: &ICoreWebView2) -> windows::core::Result<()> {
+    let token = &mut 0;
+    // SAFETY: as above; the handlers live as long as the view.
+    unsafe {
         page.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(|_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -270,13 +415,14 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                     return Ok(());
                 }
                 let address = text(|to| args.Uri(to));
-                match way_of(&address) {
-                    Way::Here => {
+                match (way_of(&address), with(|surface| surface.page.clone()).flatten()) {
+                    (Way::Here, Some(page)) => page.CoreWebView2()?.Navigate(&HSTRING::from(address))?,
+                    (Way::Here, None) => {}
+                    (Way::Window, _) => {
                         if let Some(page) = page {
-                            page.Navigate(&HSTRING::from(address))?;
+                            pop_out(&page, args)?;
                         }
                     }
-                    Way::Nowhere => {}
                     // A file somebody sent comes down in the browser too: shown in here, it would take Discord's place.
                     _ => leave(address),
                 }
@@ -289,19 +435,22 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                 args.PermissionKind(&mut kind)?;
-                if !is_discord(&text(|to| args.Uri(to))) {
-                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
-                    // Its own "Paste", right after a press. WebView2 would keep a yes for good, and then the page
-                    // could read the clipboard at any time.
-                    args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
-                    args.SetState(if yes(|to| args.IsUserInitiated(to)) { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
-                } else if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => return Ok(()),
                     // WebView2 would say no by itself.
-                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS if is_discord(&text(|to| args.Uri(to))) => return args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW),
+                    _ => {}
                 }
-                // For the rest WebView2 asks the person, in their language, and keeps the answer.
-                Ok(())
+                // Kept by WebView2, a yes would stay for good and count for what Discord embeds.
+                args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
+                let own = is_discord(&text(|to| args.Uri(to)));
+                match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE if own => ask("audio", &args),
+                    COREWEBVIEW2_PERMISSION_KIND_CAMERA if own => ask("video", &args),
+                    // Its own "Paste", right after a press.
+                    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ if own && yes(|to| args.IsUserInitiated(to)) => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW),
+                    _ => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY),
+                }
             })),
             token,
         )?;
@@ -335,6 +484,152 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 token,
             )?;
         }
+    }
+    Ok(())
+}
+
+const POPPED: PCWSTR = w!("WabiDiscordWindow");
+
+/// "Pop out" in a call: Discord opens an empty window and fills it by itself.
+fn pop_out(page: &ICoreWebView2, args: ICoreWebView2NewWindowRequestedEventArgs) -> windows::core::Result<()> {
+    let Some((turn, app)) = with(|surface| (surface.turn, surface.app.clone())) else { return Ok(()) };
+    let dense = app.get_webview_window("main").and_then(|main| main.scale_factor().ok()).unwrap_or(1.0);
+    // SAFETY: a window of our own and WebView2's objects, all on the main thread.
+    unsafe {
+        let wanted = args.WindowFeatures()?;
+        let (mut wide, mut high) = (0, 0);
+        if yes(|to| wanted.HasSize(to)) {
+            wanted.Width(&mut wide)?;
+            wanted.Height(&mut high)?;
+        }
+        let size = |wanted: u32, otherwise: u32| (f64::from(if wanted < 200 { otherwise } else { wanted.min(4000) }) * dense) as i32;
+        let environment = page.cast::<ICoreWebView2_2>()?.Environment()?;
+        let me: HINSTANCE = GetModuleHandleW(None)?.into();
+        let window = CreateWindowExW(WINDOW_EX_STYLE::default(), POPPED, w!("Discord"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size(wide, 940), size(high, 580), None, None, Some(me), None)?;
+        let dark = BOOL::from(true);
+        let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size_of::<BOOL>() as u32);
+        let wait = args.GetDeferral()?;
+        let arrived = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
+            let filled = result.and_then(|()| match controller {
+                Some(controller) if current(turn) => fill(window, &controller, &args).inspect_err(|_| {
+                    let _ = controller.Close();
+                }),
+                Some(controller) => controller.Close().and(Err(windows::core::Error::empty())),
+                None => Err(windows::core::Error::empty()),
+            });
+            if let Err(error) = filled {
+                log::warn!("Discord's window did not open: {error}");
+                let _ = DestroyWindow(window);
+            }
+            wait.Complete()
+        }));
+        environment.CreateCoreWebView2Controller(window, &arrived).inspect_err(|_| {
+            let _ = DestroyWindow(window);
+        })
+    }
+}
+
+fn fill(window: HWND, controller: &ICoreWebView2Controller, args: &ICoreWebView2NewWindowRequestedEventArgs) -> windows::core::Result<()> {
+    let token = &mut 0;
+    // SAFETY: as above.
+    unsafe {
+        let page = controller.CoreWebView2()?;
+        ground(controller)?;
+        guard(&page)?;
+        page.add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                pop_in(Some(window));
+                Ok(())
+            })),
+            token,
+        )?;
+        page.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |page, _| {
+                let full = page.is_some_and(|page| yes(|to| page.ContainsFullScreenElement(to)));
+                // Without its edges, a window at its largest covers the taskbar too.
+                let edges = WS_OVERLAPPEDWINDOW.0 as isize;
+                let style = GetWindowLongPtrW(window, GWL_STYLE);
+                let _ = ShowWindow(window, SW_RESTORE);
+                SetWindowLongPtrW(window, GWL_STYLE, if full { style & !edges } else { style | edges });
+                let _ = ShowWindow(window, if full { SW_MAXIMIZE } else { SW_RESTORE });
+                Ok(())
+            })),
+            token,
+        )?;
+        args.SetNewWindow(&page)?;
+        with(|surface| surface.popped.push((window, controller.clone())));
+        let _ = ShowWindow(window, SW_SHOW);
+        let (right, bottom) = inside(window);
+        controller.SetBounds(RECT { left: 0, top: 0, right, bottom })?;
+        controller.SetIsVisible(true)
+    }
+}
+
+/// Closes one of these windows, or all of them.
+fn pop_in(which: Option<HWND>) {
+    let closing = with(|surface| {
+        let (closing, open): (Vec<_>, Vec<_>) = std::mem::take(&mut surface.popped).into_iter().partition(|(window, _)| which.is_none_or(|one| one == *window));
+        surface.popped = open;
+        closing
+    });
+    end_windows(closing.unwrap_or_default());
+}
+
+fn end_windows(windows: Vec<(HWND, ICoreWebView2Controller)>) {
+    for (window, page) in windows {
+        // SAFETY: as above, for the last time.
+        unsafe {
+            let _ = page.Close();
+            let _ = DestroyWindow(window);
+        }
+    }
+}
+
+extern "system" fn popped(window: HWND, message: u32, one: WPARAM, two: LPARAM) -> LRESULT {
+    let page = with(|surface| surface.popped.iter().find(|(own, _)| *own == window).map(|(_, page)| page.clone())).flatten();
+    if let Some(page) = page {
+        // SAFETY: WebView2's own object on its thread, and for WM_DPICHANGED the place that Windows suggests.
+        unsafe {
+            match message {
+                WM_SIZE => {
+                    let (right, bottom) = inside(window);
+                    let _ = page.SetBounds(RECT { left: 0, top: 0, right, bottom });
+                }
+                WM_MOVE => {
+                    let _ = page.NotifyParentWindowPositionChanged();
+                }
+                WM_SETFOCUS => {
+                    let _ = page.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
+                WM_DPICHANGED => {
+                    let to = *(two.0 as *const RECT);
+                    let _ = SetWindowPos(window, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE | SWP_NOZORDER);
+                }
+                WM_CLOSE => {
+                    pop_in(Some(window));
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+    }
+    plain(window, message, one, two)
+}
+
+/// Everything in here only listens to what a browser tells its window. Nothing is put into the page.
+fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::Result<()> {
+    let token = &mut 0;
+    // SAFETY: WebView2's objects, all on the thread that made them; the handlers live as long as the view.
+    unsafe {
+        let page = controller.CoreWebView2()?;
+        ground(controller)?;
+        guard(&page)?;
+        // Until now WebView2 asked and kept the answer. It would still count, for what Discord embeds too.
+        if let Ok(profile) = page.cast::<ICoreWebView2_13>().and_then(|page| page.Profile()?.cast::<ICoreWebView2Profile4>()) {
+            for kind in [COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_CAMERA] {
+                let _ = profile.SetPermissionState(kind, w!("https://discord.com"), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))));
+            }
+        }
         page.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(|page, _| {
                 if let Some(page) = page {
@@ -349,6 +644,8 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
             &ContentLoadingEventHandler::create(Box::new(|_, args| {
                 if args.is_some_and(|args| !yes(|to| args.IsErrorPage(to))) {
                     with(|surface| (surface.touched, surface.settled) = (Instant::now(), false));
+                    drop_questions();
+                    pop_in(None);
                     tell(|news| (news.ready, news.trouble) = (true, None));
                     show();
                 }
@@ -392,6 +689,8 @@ fn settle_in(controller: &ICoreWebView2Controller, turn: u32) -> windows::core::
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED && current(turn) {
                     // All of it is gone; `again` starts a new one.
                     with(|surface| (surface.page, surface.zoom) = (None, 0.0));
+                    drop_questions();
+                    pop_in(None);
                 } else if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     // The others come back by themselves.
                     return Ok(());
@@ -567,7 +866,10 @@ pub fn hide() {
 
 pub fn close() {
     hide();
+    // Out of its place first: what ends in here has nothing to tell Wabi's page any more.
     if let Some(surface) = SURFACE.with(|slot| slot.borrow_mut().take()) {
+        surface.questions.into_iter().for_each(|one| one.answer(false));
+        end_windows(surface.popped);
         // SAFETY: as above, for the last time.
         unsafe {
             if let Some(page) = surface.page {

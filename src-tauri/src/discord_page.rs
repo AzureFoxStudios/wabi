@@ -47,6 +47,8 @@ mod surface {
     pub fn again() { if in_chromium() { chromium::again() } else { webkit::again() } }
     /// The simple engine has no microphone to take back.
     pub fn take_back() { if in_chromium() { chromium::take_back() } }
+    /// Chromium's helper asks by itself.
+    pub fn answer(_: &str, _: bool) {}
     pub fn news() -> News { if in_chromium() { chromium::news() } else { webkit::news() } }
     pub use super::chromium::quit;
 }
@@ -55,7 +57,7 @@ mod surface {
 mod webview2;
 #[cfg(windows)]
 mod surface {
-    pub use super::webview2::{again, close, hide, news, open, place};
+    pub use super::webview2::{again, answer, close, hide, news, open, place, take_back};
     pub const THERE: bool = true;
     /// WebView2 is Chromium, and there is no choice to make.
     pub fn engine() -> &'static str { "chromium" }
@@ -72,6 +74,7 @@ mod surface {
     pub fn close() {}
     pub fn again() {}
     pub fn take_back() {}
+    pub fn answer(_: &str, _: bool) {}
     pub fn news() -> super::News { super::News::default() }
 }
 
@@ -135,6 +138,8 @@ pub struct News {
     pub fetching: Option<u8>,
     /// The person lets it use the microphone or the camera.
     pub allowed: bool,
+    /// It waits for a yes to the microphone (`audio`) or the camera (`video`), and Wabi's page asks.
+    pub asks: Option<&'static str>,
     /// `line`: it could not be loaded. `stopped`: its process ended.
     pub trouble: Option<&'static str>,
 }
@@ -167,8 +172,8 @@ enum Way {
     Download,
     /// Everything else, in the person's browser.
     Browser,
-    /// An empty window that Discord wants to fill itself, for a call on its own. Anywhere else it stays empty.
-    Nowhere,
+    /// An empty window that Discord wants to fill itself, for a call on its own. In a browser it would stay empty.
+    Window,
 }
 
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
@@ -179,7 +184,7 @@ fn way_of(url: &str) -> Way {
         return Way::Here;
     }
     if is_discord(url) && path == "/popout" {
-        return Way::Nowhere;
+        return Way::Window;
     }
     // Pictures and clips open in the browser, as Discord's own button says.
     let shown = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".mp4", ".webm", ".mov"];
@@ -355,6 +360,12 @@ pub fn discord_take_back() {
     surface::take_back();
 }
 
+/// What the person said to the question in `News::asks`.
+#[tauri::command]
+pub fn discord_answer(device: String, allow: bool) {
+    surface::answer(&device, allow);
+}
+
 #[tauri::command]
 pub fn discord_news() -> News {
     surface::news()
@@ -408,7 +419,7 @@ mod tests {
             ("https://discord.com/channels/1/2", Way::Here),
             ("https://discord.com/invite/abc", Way::Here),
             ("https://discord.com/terms", Way::Browser),
-            ("https://discord.com/popout", Way::Nowhere),
+            ("https://discord.com/popout", Way::Window),
             ("https://example.com/popout", Way::Browser),
             ("https://support.discord.com/hc", Way::Browser),
             ("https://example.com/", Way::Browser),

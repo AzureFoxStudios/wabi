@@ -13896,6 +13896,10 @@
   "discord_page": {
     "file_here": "{name} está en tu carpeta de descargas.",
     "file_broken": "{name} no terminó de descargarse.",
+    "wants_microphone": "Discord quiere usar tu micrófono",
+    "wants_camera": "Discord quiere usar tu cámara",
+    "allow": "Permitir",
+    "not_now": "Ahora no",
     "take_back": "Quitarle el micrófono y la cámara (termina la llamada)",
     "opening": "Abriendo Discord…",
     "fetching": "Preparando Discord, solo esta vez: {part} % de 120 MB",
