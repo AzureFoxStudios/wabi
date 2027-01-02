@@ -12,6 +12,7 @@
 	import { joiningWith, MadeBefore } from '$lib/hosting/joining';
 	import { PlainProblem, plainProblem, type Problem } from '$lib/hosting/plainProblem';
 	import type { HostAccount } from '$lib/hosting/status';
+	import { namedLike } from '$lib/hosting/sameName';
 	import { savedServers } from '$lib/savedServerStore';
 	import { handOverStaffReset } from '$lib/staffPasswordReset';
 	import { isDesktopTauri, isTauriRuntime } from '$lib/tauri-platform';
@@ -70,6 +71,8 @@
 	const host = $derived(server && new URL(server).host);
 	/** What this device remembers it as, for when the community is off and can't say so itself. */
 	const remembered = $derived($savedServers.find(({ url }) => url === server)?.effectiveName);
+	/** A place from another house shows no address, and anybody can call theirs as they like. */
+	const sameName = $derived(far && face?.name ? namedLike($savedServers, face.name, server) : false);
 	const me = $derived(name.trim() || (server && getStoredUsername(server)) || '');
 
 	onMount(() => {
@@ -272,6 +275,10 @@
 			{#if view === 'in'}<p>{$_('join_page.you_are_in', { values: { name: me } })}</p>
 			{:else if view === 'form' && face?.name}<p>{$_('join_page.invited_to')}</p>{/if}
 			<h1>{face?.name || (view === 'form' ? $_('join_page.invited') : remembered || (far ? $_('join_page.friends_place') : host))}</h1>
+			{#if view === 'form' && far && face?.name}
+				{#if sameName}<div class="w-notice new-place" role="status"><Icon name="alert" /><p class="w-notice__text">{$_('join_page.same_name', { values: { name: face.name } })}</p></div>
+				{:else}<p class="new-place">{$_('join_page.new_place')}</p>{/if}
+			{/if}
 			{#if view === 'form' && !far && (server !== location.origin || !face?.name)}<p class="community-address">{host}</p>{/if}
 		{/if}
 	</header>

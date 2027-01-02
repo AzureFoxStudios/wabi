@@ -222,7 +222,7 @@
 
 	// ---------- let friends in ----------
 	/** Somebody asked for an invitation before the place was open or before they had signed in. */
-	let toFriend = false;
+	let toFriend = $state(false);
 	let fromSettings = $state(false);
 	let addresses = $state<string[]>([]);
 	let address = $state('');
@@ -374,6 +374,9 @@
 	</p>{/if}
 {/snippet}
 
+<!-- Somebody switched it off in Admin: they know before they press that an invitation switches it on. -->
+{#snippet switchesOn()}{#if host?.accessOff}<p class="switches-on">{$_('host_page.invite_switches_on')}</p>{/if}{/snippet}
+
 {#snippet otherAddress(chosen?: () => void)}
 	{#if addresses.length > 1}
 		<label class="w-label" for="lan-address">{$_('host_page.help_address')}</label>
@@ -407,6 +410,7 @@
 						<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', toInvite)}>{$_('host_page.invite_friend')}</button>
 						<button type="button" class="w-btn w-btn--quiet" disabled={!!busy} onclick={() => show('settings')}>{$_('host_page.settings_title')}</button>
 					</div>
+					{@render switchesOn()}
 				</li>{/if}
 				{#each others as server (server.url)}<li>
 					<div class="community-description"><strong>{server.effectiveName}</strong><p>{[server.lastUsername && `@${server.lastUsername}`, !isTunnelAddress(server.url) && server.url].filter(Boolean).join(' · ')}</p></div>
@@ -482,7 +486,7 @@
 		{#if !quick}<GetOnWithIt does={$_('host_page.make_skips')} doing={$_('host_page.making')} busy={busy === 'skip'} disabled={!!busy} onclick={() => makeIt('skip')} />{/if}
 
 	{:else if step === 'ready'}
-		<header><h1 tabindex="-1">{$_('host_page.ready_title', { values: { name } })}</h1><p>{$_('host_page.ready_text')}</p></header>
+		<header><h1 tabindex="-1">{$_('host_page.ready_title', { values: { name } })}</h1><p>{$_('host_page.ready_text')}</p>{@render switchesOn()}</header>
 		<Trouble problem={trouble} />
 		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', toInvite)}>{@render press('main', $_('host_page.invite_friend'), $_('host_page.moment'))}</button></div>
 		<GetOnWithIt does={$_('host_page.ready_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', goIn)} />
@@ -494,7 +498,7 @@
 
 	{:else if step === 'wifi'}
 		<header><h1 tabindex="-1">{$_('host_page.wifi_title')}</h1><p>{$_('host_page.wifi_text')}</p>
-			{#if system !== 'linux'}<p>{$_('host_page.wifi_system_asks')}</p>{/if}</header>
+			{#if system !== 'linux'}<p>{$_('host_page.wifi_system_asks')}</p>{/if}{#if toFriend}{@render switchesOn()}{/if}</header>
 		<Trouble problem={trouble} />
 		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => fromWifi())}>{@render press('main', $_('host_page.wifi_let_in'), $_('host_page.opening'))}</button></div>
 		<GetOnWithIt label={$_('host_page.only_away')} does={$_('host_page.only_away_text')} doing={$_('host_page.opening')} busy={busy === 'away'} disabled={!!busy} onclick={() => run('away', () => fromWifi(true))} />
@@ -521,16 +525,18 @@
 					{@render otherAddress(() => rememberSharedAddress(localStorage, host!, address))}
 				{/if}
 				<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', makeCode)}>{$_('host_page.help_new_link')}</button>
+				{@render switchesOn()}
 			</div>{/if}
 		{:else if busy}<p role="status">{$_('host_page.making_invitation')}</p>
 		{:else}
 			{#if tooOld}<p>{$_('host_page.code_too_old')}</p>{/if}
+			{@render switchesOn()}
 			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', makeCode)}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
 		{/if}
 		<GetOnWithIt does={$_('host_page.code_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', goIn)} />
 
 	{:else if step === 'here'}
-		<header><h1 tabindex="-1">{$_('host_page.here_title', { values: { names, count: here.length } })}</h1></header>
+		<header><h1 tabindex="-1">{$_('host_page.here_title', { values: { names, count: here.length } })}</h1>{@render switchesOn()}</header>
 		<Trouble problem={trouble} />
 		<div class="actions">
 			<button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => goIn(true))}>{@render press('main', $_('host_page.say_hi'), $_('host_page.opening'))}</button>
@@ -539,7 +545,7 @@
 
 	{:else if step === 'closed'}
 		{@const alone = shared === ''}
-		<header><h1 tabindex="-1">{alone ? $_('host_page.closed_alone_title', { values: { name } }) : $_('host_page.closed_title')}</h1>{#if !host?.error && !ranHere}<p>{$_(alone ? 'host_page.closed_alone_text' : 'host_page.closed_text', { values: { name } })}</p>{/if}</header>
+		<header><h1 tabindex="-1">{alone ? $_('host_page.closed_alone_title', { values: { name } }) : $_('host_page.closed_title')}</h1>{#if !host?.error && !ranHere}<p>{$_(alone ? 'host_page.closed_alone_text' : 'host_page.closed_text', { values: { name } })}</p>{/if}{#if toFriend}{@render switchesOn()}{/if}</header>
 		<Trouble problem={trouble} />
 		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', () => openAgain('friends'))}>{@render press('main', $_(alone ? 'host_page.wifi_open' : 'host_page.let_in_again'), $_('host_page.opening'))}</button></div>
 		{#if !alone}

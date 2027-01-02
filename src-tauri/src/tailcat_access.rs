@@ -51,7 +51,7 @@ struct Port {
     port: u16,
 }
 
-fn name_of(address: &str) -> String {
+pub(crate) fn name_of(address: &str) -> String {
     Sha256::digest(address.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -99,6 +99,9 @@ pub(crate) struct Place {
     pub port: u16,
     pub address: String,
     pub pipe_port: u16,
+    /// The file with this computer's key for it. Without one it is the key for everything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// Without a file there are none. One that cannot be read is not empty: whoever
@@ -191,7 +194,7 @@ mod tests {
     fn a_place_is_found_under_its_port_and_no_other_takes_it() {
         let folder = Folder::new("places");
         let file = folder.0.join(PLACES_FILE);
-        let place = |port, address: &str| Place { port, address: address.into(), pipe_port: 3002 };
+        let place = |port, address: &str| Place { port, address: address.into(), pipe_port: 3002, key: None };
         let at = |port| place_at(&file, port).unwrap();
         assert_eq!(at(21000), None);
         keep_place(&file, place(21000, "tcA")).unwrap();
@@ -206,10 +209,20 @@ mod tests {
     }
 
     #[test]
+    fn a_place_from_before_has_no_key_of_its_own() {
+        let folder = Folder::new("old-place");
+        let file = folder.0.join(PLACES_FILE);
+        fs::write(&file, r#"[{"port":21000,"address":"tcA","pipePort":3002}]"#).unwrap();
+        assert_eq!(place_at(&file, 21000).unwrap().unwrap().key, None);
+        keep_place(&file, Place { port: 21000, address: "tcA".into(), pipe_port: 3002, key: Some("k".into()) }).unwrap();
+        assert_eq!(place_at(&file, 21000).unwrap().unwrap().key.as_deref(), Some("k"));
+    }
+
+    #[test]
     fn a_list_that_cannot_be_read_is_not_an_empty_one() {
         let folder = Folder::new("damaged");
         let file = folder.0.join(PLACES_FILE);
-        let place = |port: u16| Place { port, address: format!("tc{port}"), pipe_port: 3002 };
+        let place = |port: u16| Place { port, address: format!("tc{port}"), pipe_port: 3002, key: None };
         fs::write(&file, "broken").unwrap();
         assert!(place_at(&file, 21000).is_err());
         keep_place(&file, place(21000)).unwrap();
@@ -227,7 +240,7 @@ mod tests {
     fn a_place_that_is_not_connected_still_has_its_port() {
         let folder = Folder::new("taken");
         let (ports, places) = (folder.0.join(PORTS_FILE), folder.0.join(PLACES_FILE));
-        keep_place(&places, Place { port: 21000, address: "tcA".into(), pipe_port: 3002 }).unwrap();
+        keep_place(&places, Place { port: 21000, address: "tcA".into(), pipe_port: 3002, key: None }).unwrap();
         keep_port(&ports, "tcB", 21001).unwrap();
         let known = known_ports(&ports, &places, "tcC").unwrap();
         assert_eq!((known.last, known.taken.into_iter().collect::<Vec<_>>()), (None, vec![21000, 21001]));

@@ -70,6 +70,8 @@ pub struct HostStatus {
     sharing: &'static str,
     /// Open for other houses, but private access is switched off: nobody gets in.
     away_off: bool,
+    /// Somebody switched private access off in Admin. An invitation switches it on again, and the page says so before.
+    access_off: bool,
     by_itself: bool,
     error: Option<String>,
     data_directory: String,
@@ -457,10 +459,11 @@ async fn start(app: &tauri::AppHandle, host: &mut Host, open: Open) -> Result<()
 }
 /// The choice the server keeps (`core/addons/tailcat/backend/src/store.rs`). Opening the place for other
 /// houses does not change it: an owner may have switched it off in Admin.
-fn private_access_on(root: &Path) -> bool {
-    fs::read(root.join("data/tailcat/settings.json")).ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|settings| settings["enabled"] == true)
+///
+/// Nothing when it was never switched on or off here.
+fn private_access(root: &Path) -> Option<bool> {
+    let settings: Value = serde_json::from_slice(&fs::read(root.join("data/tailcat/settings.json")).ok()?).ok()?;
+    settings["enabled"].as_bool()
 }
 async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     check_exit(host)?;
@@ -507,6 +510,7 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     }
     ids.sort();
     ids.reverse();
+    let access = private_access(&root);
     Ok(HostStatus {
         running: host.child.is_some(),
         ready: setup.is_some(),
@@ -517,7 +521,8 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
             .or_else(|| settings.as_ref().map(|s| s.port))
             .map(|port| format!("http://127.0.0.1:{port}")),
         sharing: host.open.name(),
-        away_off: host.child.is_some() && host.open == Open::Away && !private_access_on(&root),
+        away_off: host.child.is_some() && host.open == Open::Away && access != Some(true),
+        access_off: access == Some(false),
         by_itself: profile::by_itself(&root),
         error,
         data_directory: root.join("data").display().to_string(),
@@ -889,19 +894,19 @@ pub async fn shutdown(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access_on, Host, Open, CHANGED};
+    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access, Host, Open, CHANGED};
     use std::{ffi::OsStr, path::Path};
 
-    /// "Open to friends in other houses" stands there only while that is so.
+    /// "Open to friends in other houses" stands there only while that is so, and "switched off" only when somebody did it.
     #[test]
-    fn private_access_counts_as_on_only_when_the_server_keeps_it_so() {
+    fn private_access_is_on_or_off_only_when_the_server_keeps_it_so() {
         let root = std::env::temp_dir().join(format!("wabi-host-private-access-{}", std::process::id()));
         let file = root.join("data/tailcat/settings.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        assert!(!private_access_on(&root), "never switched on");
-        for (kept, on) in [(r#"{"enabled": true, "pipe_port": null}"#, true), (r#"{"enabled": false}"#, false), ("{}", false), ("", false), (r#"{"enabled": "true"}"#, false)] {
+        assert_eq!(private_access(&root), None, "never switched on");
+        for (kept, on) in [(r#"{"enabled": true, "pipe_port": null}"#, Some(true)), (r#"{"enabled": false}"#, Some(false)), ("{}", None), ("", None), (r#"{"enabled": "true"}"#, None)] {
             std::fs::write(&file, kept).unwrap();
-            assert_eq!(private_access_on(&root), on, "{kept}");
+            assert_eq!(private_access(&root), on, "{kept}");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

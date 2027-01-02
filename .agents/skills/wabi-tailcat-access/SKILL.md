@@ -157,7 +157,7 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 - Binary resolution: `WABI_TAILCAT_BINARY` env → bundled sidecar (`src-tauri/binaries/tailcat-<triple>`,
   fetched by `scripts/fetch-tailcat-sidecar.sh`, required for src-tauri builds) → PATH.
 - `tailcat_connect {address, pipePort}` runs the SOCKS tunnel + local forwarder
-  (`tailcat_proxy.rs`) and returns `{socksPort, proxyPort}`; the frontend switches the server URL
+  (`tailcat_proxy.rs`) and returns `{proxyPort}`; the frontend switches the server URL
   to `http://127.0.0.1:<proxyPort>` via `setConfiguredServerUrl` (works because `tauri.localhost`
   is allowlisted in `serverUrl.ts`) and restores the prior URL on disconnect.
 - That address wants a key per connection. `frontend/src/lib/tunnelDoor.ts` adds it to every
@@ -168,6 +168,17 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
   anything but a plain `true` is closed. Host, Origin and foreign-page checks hold in both
   positions. The SOCKS port is not covered. Check with `scripts/desktop-tunnel-door-smoke.mjs`.
   Design: `docs/plans/2026-12-23-desktop-tunnel-gate.md`.
+- The program picks its own local port for every dial and tells a small helper, which only passes that on
+  and holds the program's life: both end with the app, also when the app is killed. `Way` in
+  `tailcat_proxy.rs` asks nothing over a line whose program has ended, and answers 502 instead.
+- Every place somebody joined with an invitation has a key of its own (`place-<hash>.private.json`, named
+  after the address in the invitation), so no place can tell from the key where else this computer
+  goes. The card in the settings keeps the one key of the computer (`client-default`).
+- **A new place is kept only once it has proved to be the one of the invitation**
+  (`frontend/src/lib/hosting/fromAfar.ts`): `tailcat_connect` with `invited` keeps nothing and counts as a
+  visit; asked over the new way, with the new account, `/connect` has to name the address that stands
+  in the invitation; only then `tailcat_keep` writes the place down, and only then an old sign-in
+  under that port may end. Keep this order.
 - Self-hosted DERP: set `WABI_TAILCAT_DERPMAP_URL` server-side (passed as `--derpmap-url`).
 
 ## Measured cross-NAT baseline (2026-09-02, <dev-host>→<host>)

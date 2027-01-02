@@ -7931,6 +7931,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "tower-layer",
+ "tower-service",
  "url",
  "wabi-voice",
  "webkit2gtk",
