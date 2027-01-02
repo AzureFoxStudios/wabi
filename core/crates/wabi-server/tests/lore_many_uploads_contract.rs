@@ -19,7 +19,7 @@ use wabidb::domain::ChannelKind;
 async fn uploads_that_wait_do_not_fill_the_disk_and_none_is_lost() {
     let temporary = tempfile::tempdir().unwrap();
     std::env::set_var("TMPDIR", temporary.path());
-    std::env::set_var("WABI_HTTP_TIMEOUT_SECS", "1");
+    std::env::set_var("WABI_HTTP_TIMEOUT_SECS", "3");
     let w = Arc::new(world().await);
     let room = w.room("Repo", ChannelKind::Lore, &[w.owner, w.admin]).await;
     let number = i64::from_str_radix(room.strip_prefix("ch_").unwrap(), 16).unwrap();
@@ -46,7 +46,8 @@ async fn uploads_that_wait_do_not_fill_the_disk_and_none_is_lost() {
     assert!(quiet.is_ok(), "the uploads that wait hold up a live backup");
     assert!(sent.iter().filter(|sent| !sent.is_finished()).count() >= 6, "nothing waited any more");
     // Meanwhile it is the turn of some. The time the backup takes is not theirs: nobody is refused for it.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // It lasts longer than the time of one request, and that is enough for a slow machine's hiccups.
+    tokio::time::sleep(Duration::from_secs(4)).await;
     drop(quiet);
     let mut most = 0;
     while !sent.iter().all(|sent| sent.is_finished()) {

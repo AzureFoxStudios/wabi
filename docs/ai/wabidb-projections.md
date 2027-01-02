@@ -28,6 +28,11 @@ pub trait Projection: Send + Sync {
 are bytes, and the rows are in the order of the keys. Reading fifty rows out of a million costs
 fifty, so choose a key that begins with what will be asked for.
 
+`remove` is for a row that went away by itself or holds nothing private: old bytes of it stay in
+SQLite's log until the next tidying up, an hour at most. **Text that somebody deletes by hand is
+taken out with `erase_row`.** Then it is in no file of the database any more when the press is
+answered. For a row that stays with less in it: `erase_row`, then `insert`.
+
 Keys of several parts have a length before each text (8 bytes, little-endian), so that `ab`+`c`
 is not `a`+`bc`: `[room][page]`, `[room][thread][post]`. All rows of a room are one prefix. The
 order *between* rooms means nothing. Numbers that have to be in order are big-endian.
@@ -63,7 +68,7 @@ writes over a row that it cannot read. `wabidb-cli check` names all such rows.
 | Check | What it refuses |
 |---|---|
 | `room_placement::preflight_room_owner` | The room was given to another server since the caller looked, or the caller names a server that is not this one ([NODE_RUNTIME_IDENTITY.md](../deployment/NODE_RUNTIME_IDENTITY.md)). |
-| `workspace_writes` | Wiki, forum, incidents, gallery, Projects: an event on another room's stream than the record says, or without saying whose room it is when the room has an owner ([WORKSPACE_ROOM_ADMISSION.md](../deployment/WORKSPACE_ROOM_ADMISSION.md)). |
+| `workspace_writes` | Wiki, forum, incidents, gallery, Projects, meetings: an event on another room's stream than the record says, or without saying whose room it is when the room has an owner ([WORKSPACE_ROOM_ADMISSION.md](../deployment/WORKSPACE_ROOM_ADMISSION.md)). |
 | `room_writes` | The same for messages and reactions. A message id that belongs to another room. A reaction on a message that is not there. |
 | `call_sessions::preflight_room_writes` | A call that moves to another room, or a call event for a session nobody began. |
 | `room_placement::preflight_command` | An owner change that does not follow the one before (`epoch`). |
@@ -85,6 +90,7 @@ server.
    to it: some streams are the room, some are not.
 4. Rows of more than a few hundred bytes: the name into `LONG_ROWS` in `store/schema.rs`, before
    the table exists anywhere.
-5. What happens to the rows when their room, or their author, is deleted?
+5. What happens to the rows when their room, or their author, is deleted? And when somebody
+   deletes one by hand (`erase_row`)?
 6. Does it name uploads? `projections/upload_uses.rs` has to find them, or the files are deleted
    while somebody still uses them.
