@@ -24,7 +24,11 @@ const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const SIGN_IN = '.login-auth-panel input[autocomplete="username"]', WRITE = '.composer__input';
 const built = (url) => new URL(url).pathname.startsWith('/_app/immutable/');
 /** A text key that reached the screen, like "settings.sections.display_name". */
-const rawKeys = (page) => page.evaluate(() => document.body.innerText.match(/\b[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\b/g)?.filter((word) => !/^(?:wabi\.test|e\.g|i\.e)$/.test(word)) ?? []);
+const rawKeys = async (page) => {
+	const named = await page.evaluate(() => document.body.innerText.match(/\b[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)+/g) ?? []);
+	const inFile = (word) => word.split('.').reduce((node, part) => node?.[part], words) !== undefined;
+	return named.filter((word) => inFile(word) || (/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(word) && !/^(?:wabi\.test|e\.g|i\.e)$/.test(word)));
+};
 
 async function visitor(viewport, { language } = {}) {
 	const context = await browser.newContext({ viewport });

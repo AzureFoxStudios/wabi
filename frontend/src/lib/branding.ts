@@ -130,7 +130,8 @@ declare global {
 		 */
 		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
-		__wabiFetchLaterText?: () => Promise<unknown>;
+		/** What the app does not say itself, in this language. */
+		__wabiFetchLaterText?: (code: string) => Promise<unknown>;
 		/** Around every screen that says something the app does not say itself (scripts/first-visit-build.ts puts it there). */
 		__wabiWithWords?: <Module>(screen: Promise<Module>) => Promise<Module>;
 		/** The same for what plays a flow map, or also for the windows that make and send one. */

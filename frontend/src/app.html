@@ -181,7 +181,7 @@
 				const page = files[first]; // none for the other pages
 				window.__wabiFetchText = () => Promise.all([...words().door, ...words().app, ...words().later].map(bring));
 				// What the screens say that nobody opens in the first minute (src/lib/i18n/index.ts).
-				window.__wabiFetchLaterText = () => Promise.all(words().later.map(bring));
+				window.__wabiFetchLaterText = (code) => Promise.all((files.languages[code] || words()).later.map(bring));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
 				// how many of the bytes have arrived.
 				window.__wabiFetchApp = (tell) => {
