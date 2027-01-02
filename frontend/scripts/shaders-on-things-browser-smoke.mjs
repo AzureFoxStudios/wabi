@@ -25,12 +25,16 @@ async function rests(page, card) {
 	throw new Error('it goes on moving');
 }
 
+/** Waits until it stands in the room: a file picked while another one is still going up keeps that one's cover. */
 async function post(page, files, spoiler = false) {
+	const posts = page.locator('.chat-container [data-message-id]'), before = await posts.count();
 	await page.locator('.chat-container input[type=file][hidden]:not([data-media-input])').setInputFiles(files);
 	await page.locator('.chat-container .staged-file__name').first().waitFor();
 	if (spoiler) await page.locator('.chat-container .staged-option').filter({ hasText: /spoiler/i }).first().click();
 	await page.locator('.chat-container [contenteditable=true], .chat-container textarea').first().press('Enter');
 	await page.locator('.chat-container .staged-file__name').first().waitFor({ state: 'detached' });
+	await posts.nth(before).waitFor();
+	await page.locator('.chat-container .composer__progress').waitFor({ state: 'detached' });
 }
 /** What there is to lie on, group by group. */
 async function choices(page, card, label = 'Shown on') {
