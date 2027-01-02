@@ -13,7 +13,9 @@
 //! - config is file+audit-log backed, NOT env vars — no restart ever required.
 
 pub mod forwarder;
+pub mod invited;
 pub mod store;
+mod tied;
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -27,11 +29,13 @@ use std::time::Duration;
 
 use rand::RngCore;
 use serde::Serialize;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::{watch, Mutex, Notify, RwLock};
 use tracing::{error, info, warn};
 
+pub use invited::{InvitedAddress, InvitedKey, InvitedKeys};
 use store::KEYS_UNREADABLE;
+use tied::{Heard, Tied};
 pub use store::{AuditEntry, MemberKeyRecord, PersistedSettings, TailcatStore};
 
 /// Env override for the tailcat binary path (bootstrap only; everything else
@@ -43,6 +47,26 @@ pub const BINARY_ENV: &str = "WABI_TAILCAT_BINARY";
 /// binary path. See docs/deployment/DERP_SELF_HOST_GUIDE.md.
 pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
 
+/// Set to `1`, private access stays shut after this start although it is switched
+/// on. The desktop app sets it while nobody but the person at the computer is let
+/// in; what was chosen stays saved. Switching it on again opens it.
+pub const HOLD_ENV: &str = "WABI_TAILCAT_HOLD";
+
+/// A client whose connections just stop answering waits a long time before it
+/// looks. So they are closed first, and this is how long the program has to say so.
+const GOODBYE: Duration = Duration::from_millis(150);
+
+/// After this long without an address the admin page says so.
+const ADDRESS_LATE: Duration = Duration::from_secs(10);
+const NO_ADDRESS: &str = "listener started but produced no address within 10s";
+
+/// A listener that ended sooner than this did not work: the next one waits
+/// longer, so that a program that cannot run is not started again and again.
+const WORKED: Duration = Duration::from_secs(60);
+
+/// How long a stopping server waits for both listeners to end.
+const LAST_WAIT: Duration = Duration::from_secs(3);
+
 /// Refusal when the accounts behind a device key changed between a caller's
 /// rank check and the write.
 pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
@@ -52,6 +76,21 @@ pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
 /// it reveals no account and no kind of account.
 pub const DEVICE_KEY_HELD: &str = "This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again.";
 
+/// The computers one account may have here, and how many of them may be new within an
+/// hour. Each new one starts the members' listener again.
+const DEVICES_EACH: usize = 10;
+const NEW_DEVICES_AN_HOUR: usize = 5;
+/// All of them stand in the program's command line: 32,000 characters on Windows, and
+/// 128 KiB for one argument on Linux.
+const DEVICES_IN_ALL: usize = if cfg!(windows) { 400 } else { 1600 };
+/// The last quarter is for whoever has no device here yet.
+const ROOM_FOR_MORE: usize = DEVICES_IN_ALL / 4 * 3;
+/// The longest name of a device, in characters.
+const LABEL_MAX: usize = 100;
+/// The shortest time between two restarts for new devices. Whoever comes meanwhile waits
+/// for the next one: each restart makes everybody dial anew.
+const GATHER: Duration = Duration::from_secs(20);
+
 /// First wait before a key owner whose account could not be read while the
 /// listener started is checked again; each later wait doubles, up to
 /// `OWNER_RECHECK_MAX`.
@@ -60,6 +99,8 @@ const OWNER_RECHECK_MAX: Duration = Duration::from_secs(300);
 
 /// Start of the `lastError` text when key owners could not be checked.
 const UNCHECKED_OWNERS_PREFIX: &str = "Could not check the account for";
+/// Start of the `lastError` text when more devices are allowed than fit.
+const TOO_MANY_PREFIX: &str = "Private access has no room for";
 
 /// Whether the account holding a device key may use private access (owner's
 /// answer 13: registered members only). The server installs the check; the
@@ -92,9 +133,20 @@ pub struct AllowList {
     /// keys.json could not be read: `keys` holds only the owner's devices as
     /// last seen in it.
     pub keys_unreadable: bool,
+    /// Accepted devices there was no room for (`DEVICES_IN_ALL`), the newest ones.
+    pub left_out: BTreeSet<String>,
 }
 
 impl AllowList {
+    /// What is wrong with this list, for the admin status.
+    fn to_say(&self) -> Option<String> {
+        self.incomplete().or_else(|| {
+            let n = self.left_out.len();
+            let devices = if n == 1 { "device" } else { "devices" };
+            (n > 0).then(|| format!("{TOO_MANY_PREFIX} {n} {devices}: {DEVICES_IN_ALL} fit, and the newest ones wait outside. Forget or block some that nobody uses"))
+        })
+    }
+
     /// Something could not be read, so the list has to be worked out again
     /// later; the text says what, for the admin status.
     fn incomplete(&self) -> Option<String> {
@@ -139,8 +191,21 @@ struct Inner {
     binary_version_checked: bool,
     /// The `--allow` list the running listener was started with.
     running_allow: Option<String>,
+    /// The devices that list has no room for.
+    left_out: BTreeSet<String>,
     /// A re-check of unreadable key owners is scheduled (at most one).
     owner_recheck_active: bool,
+}
+
+impl Inner {
+    /// Says what is wrong with the list, or takes it back. Any other fault stays.
+    fn say_about(&mut self, allow: &AllowList) {
+        self.left_out = allow.left_out.clone();
+        let about_the_list = [UNCHECKED_OWNERS_PREFIX, KEYS_UNREADABLE, TOO_MANY_PREFIX];
+        if self.last_error.as_deref().is_none_or(|said| about_the_list.iter().any(|one| said.starts_with(one))) {
+            self.last_error = allow.to_say();
+        }
+    }
 }
 
 pub struct TailcatManager {
@@ -152,9 +217,13 @@ pub struct TailcatManager {
     pipe_auth_token: String,
     inner: RwLock<Inner>,
     rebounce: Notify,
+    /// A device was added. Unlike `rebounce`, which also takes devices away, this may wait.
+    more_devices: Notify,
+    gather_ms: AtomicU64,
     tasks: tokio::sync::OnceCell<()>,
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
-    shutdown_done: Notify,
+    /// What keeps the two listeners, for `shutdown` to wait for.
+    keepers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     changes: Mutex<()>,
     forwarder: Mutex<Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
     key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
@@ -173,6 +242,10 @@ pub struct TailcatManager {
     recheck_lock: Mutex<Option<String>>,
     /// How many times `recheck_key_owners` was called.
     recheck_requests: AtomicU64,
+    /// Ends the members' open connections, right before their listener starts again.
+    hang_up: Arc<Notify>,
+    /// The door for people with an invitation (`invited.rs`).
+    invited: invited::Invited,
 }
 
 impl TailcatManager {
@@ -180,18 +253,18 @@ impl TailcatManager {
         let binary_path = std::env::var(BINARY_ENV)
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("tailcat"));
-        let mut token_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut token_bytes);
         Arc::new(Self {
             server_port,
             binary_path,
             store: TailcatStore::new(data_dir),
-            pipe_auth_token: hex::encode(token_bytes),
+            pipe_auth_token: new_token(),
             inner: RwLock::new(Inner::default()),
             rebounce: Notify::new(),
+            more_devices: Notify::new(),
+            gather_ms: AtomicU64::new(GATHER.as_millis() as u64),
             tasks: tokio::sync::OnceCell::new(),
             shutdown_tx: std::sync::OnceLock::new(),
-            shutdown_done: Notify::new(),
+            keepers: std::sync::Mutex::default(),
             changes: Mutex::new(()),
             forwarder: Mutex::new(None),
             key_owner_check: std::sync::OnceLock::new(),
@@ -201,6 +274,8 @@ impl TailcatManager {
             owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
             recheck_lock: Mutex::new(None),
             recheck_requests: AtomicU64::new(0),
+            hang_up: Arc::default(),
+            invited: invited::Invited::new(),
         })
     }
 
@@ -290,10 +365,21 @@ impl TailcatManager {
             .store(delay.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
+    /// Test-only: shorten the time between two restarts for new devices.
+    #[doc(hidden)]
+    pub fn set_gather_time_for_tests(&self, time: Duration) {
+        self.gather_ms.store(time.as_millis() as u64, Ordering::Relaxed);
+    }
+
     /// Test-only: the in-process forwarder token (never exposed via HTTP).
     #[doc(hidden)]
     pub fn pipe_auth_token_for_tests(&self) -> &str {
         &self.pipe_auth_token
+    }
+
+    #[doc(hidden)]
+    pub fn invited_token_for_tests(&self) -> &str {
+        self.invited.token()
     }
 
     pub fn pipe_port(&self) -> u16 {
@@ -307,12 +393,13 @@ impl TailcatManager {
     /// once from main; also implicitly via mutations in tests.
     pub async fn init(self: &Arc<Self>) {
         let settings = self.store.load_settings();
-        self.inner.write().await.wanted = settings.enabled;
-        if settings.enabled {
+        let on = settings.enabled && std::env::var(HOLD_ENV).as_deref() != Ok("1");
+        self.inner.write().await.wanted = on;
+        if on {
             info!("[tailcat] enabled in persisted settings; starting listener");
         }
         self.ensure_tasks().await;
-        if settings.enabled {
+        if on {
             self.rebounce.notify_one();
         }
     }
@@ -320,15 +407,23 @@ impl TailcatManager {
     /// Process shutdown, not a persisted user setting change. Stop the monitor
     /// and its owned child without disabling private access on the next launch.
     pub async fn shutdown(&self) {
-        self.stop_forwarder().await;
+        // Nobody comes in any more, but the port is let go only after the program has ended.
+        if let Some((stop, _)) = &*self.forwarder.lock().await {
+            let _ = stop.send(true);
+        }
+        // Cut off without a word, the members' apps only notice after half a minute.
+        if self.inner.read().await.running {
+            tokio::time::sleep(GOODBYE).await;
+        }
         if let Some(tx) = self.shutdown_tx.get() {
             let _ = tx.send(true);
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                self.shutdown_done.notified(),
-            )
-            .await;
+            let keepers = std::mem::take(&mut *self.keepers.lock().unwrap_or_else(|e| e.into_inner()));
+            let until = tokio::time::Instant::now() + LAST_WAIT;
+            for keeper in keepers {
+                let _ = tokio::time::timeout_at(until, keeper).await;
+            }
         }
+        self.stop_forwarder().await;
     }
 
     /// Spawn the forwarder + monitor exactly once.
@@ -337,6 +432,8 @@ impl TailcatManager {
             .get_or_init(|| async {
                 let (tx, rx) = watch::channel(false);
                 let _ = self.shutdown_tx.set(tx);
+                let folder = self.store.dir().to_path_buf();
+                let _ = tokio::task::spawn_blocking(move || tied::end_leftovers(&folder)).await;
                 if let Err(e) = self.replace_forwarder(None).await {
                     self.set_running(
                         false,
@@ -344,7 +441,11 @@ impl TailcatManager {
                     )
                     .await;
                 }
-                tokio::spawn(Self::monitor_task(self.clone(), rx));
+                let keepers = [
+                    tokio::spawn(Self::invited_task(self.clone(), rx.clone())),
+                    tokio::spawn(Self::monitor_task(self.clone(), rx)),
+                ];
+                self.keepers.lock().unwrap_or_else(|e| e.into_inner()).extend(keepers);
             })
             .await;
     }
@@ -352,6 +453,7 @@ impl TailcatManager {
     async fn stop_forwarder(&self) {
         if let Some((stop, mut task)) = self.forwarder.lock().await.take() {
             let _ = stop.send(true);
+            drop(stop);
             if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
                 .await
                 .is_err()
@@ -362,26 +464,53 @@ impl TailcatManager {
     }
 
     async fn replace_forwarder(
-        &self,
-        listener: Option<tokio::net::TcpListener>,
+        self: &Arc<Self>,
+        listeners: Option<Vec<tokio::net::TcpListener>>,
     ) -> anyhow::Result<()> {
-        let listener = match listener {
-            Some(listener) => listener,
-            None => {
-                tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, self.pipe_port()))
-                    .await?
-            }
+        let listeners = match listeners {
+            Some(listeners) => listeners,
+            None => forwarder::on_this_computer(self.pipe_port()).await?,
         };
-        self.stop_forwarder().await;
+        let before = self.forwarder.lock().await.replace(self.forward(listeners));
+        if let Some((stop, _)) = before {
+            let _ = stop.send(true);
+            // The program that runs now hands over to that port until it has ended.
+            let generation = self.inner.read().await.listener_generation;
+            let manager = self.clone();
+            tokio::spawn(async move {
+                while manager.listens_as(generation).await {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                drop(stop);
+            });
+        }
+        Ok(())
+    }
+
+    fn forward(&self, listeners: Vec<tokio::net::TcpListener>) -> (watch::Sender<bool>, tokio::task::JoinHandle<()>) {
         let (stop, rx) = watch::channel(false);
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
         let token = self.pipe_auth_token.clone();
+        let hang_up = self.hang_up.clone();
         let task = tokio::spawn(async move {
-            if let Err(e) = forwarder::run_listener(listener, target, token, rx).await {
+            if let Err(e) = forwarder::run_gated(listeners, target, token, None, hang_up, rx).await {
                 warn!("[tailcat] forwarder stopped: {e}");
             }
         });
-        *self.forwarder.lock().await = Some((stop, task));
+        (stop, task)
+    }
+
+    /// The port may have been taken when the server started. Held throughout, so
+    /// a change of the port is never undone by this.
+    async fn mend_forwarder(&self) -> anyhow::Result<()> {
+        let mut forwarder = self.forwarder.lock().await;
+        if forwarder.as_ref().is_some_and(|(_, task)| !task.is_finished()) {
+            return Ok(());
+        }
+        let listeners = forwarder::on_this_computer(self.pipe_port())
+            .await
+            .map_err(|e| anyhow::anyhow!("Private-access port could not be bound: {e}"))?;
+        *forwarder = Some(self.forward(listeners));
         Ok(())
     }
 
@@ -401,11 +530,15 @@ impl TailcatManager {
             return Ok(self.status().await);
         }
         // Reserve before changing saved settings; a conflict leaves the current pipe intact.
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let listeners = forwarder::on_this_computer(port).await?;
         let mut settings = self.store.load_settings();
+        anyhow::ensure!(
+            settings.invited_port != Some(port),
+            "This port is used for invitations. Choose another one"
+        );
         settings.pipe_port = Some(port);
         self.store.save_settings(&settings)?;
-        self.replace_forwarder(Some(listener)).await?;
+        self.replace_forwarder(Some(listeners)).await?;
         self.store
             .append_audit(actor, "pipe-port-change", Some(port.to_string()));
         self.inner.write().await.address = None;
@@ -472,13 +605,18 @@ impl TailcatManager {
     }
 
     async fn monitor_task(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
-        let mut child: Option<Child> = None;
+        let mut child: Option<Tied> = None;
         let mut consecutive_failures: u32 = 0;
+        // Listeners in a row that ended too soon, and when this one began.
+        let mut ended_early: u32 = 0;
+        let mut began = std::time::Instant::now();
+        // When the next restart for new devices is due, and when the last one was.
+        let mut due: Option<tokio::time::Instant> = None;
+        let mut gathered: Option<tokio::time::Instant> = None;
         loop {
             if *shutdown.borrow() {
                 if let Some(mut c) = child.take() {
-                    let _ = c.start_kill();
-                    let _ = c.wait().await;
+                    c.end().await;
                 }
                 break;
             }
@@ -494,12 +632,17 @@ impl TailcatManager {
                     _ = self.rebounce.notified() => {}
                     _ = std::future::ready(()) => {}
                 }
+                tokio::select! {
+                    biased;
+                    _ = self.more_devices.notified() => {}
+                    _ = std::future::ready(()) => {}
+                }
+                due = None;
             }
             let wanted = self.inner.read().await.wanted;
             if !wanted {
                 if let Some(mut c) = child.take() {
-                    let _ = c.start_kill();
-                    let _ = c.wait().await;
+                    c.end().await;
                 }
                 self.set_running(false, None).await;
                 tokio::select! {
@@ -509,9 +652,14 @@ impl TailcatManager {
                 continue;
             }
             if child.is_none() {
-                match self.spawn_listener().await {
+                let started = tokio::select! {
+                    started = self.spawn_listener() => started,
+                    _ = shutdown.changed() => continue,
+                };
+                match started {
                     Ok(c) => {
                         child = Some(c);
+                        began = std::time::Instant::now();
                         consecutive_failures = 0;
                     }
                     Err(e) => {
@@ -519,10 +667,15 @@ impl TailcatManager {
                         let delay = std::time::Duration::from_secs(
                             (1u64 << consecutive_failures.min(5)).min(30),
                         );
-                        warn!("[tailcat] listener spawn failed ({e}); retrying in {delay:?}");
+                        // While a server has invitations out but no device yet, this
+                        // is how it stands for days: said a few times is enough.
+                        if consecutive_failures <= 5 {
+                            warn!("[tailcat] listener spawn failed ({e}); retrying in {delay:?}");
+                        }
                         tokio::select! {
                             _ = tokio::time::sleep(delay) => {},
                             _ = self.rebounce.notified() => {},
+                            _ = self.more_devices.notified() => {},
                             _ = shutdown.changed() => {},
                         }
                         consecutive_failures += 1;
@@ -534,45 +687,127 @@ impl TailcatManager {
             let mut c = child.take().expect("child");
             tokio::select! {
                 _ = shutdown.changed() => {
-                    let _ = c.start_kill(); let _ = c.wait().await;
+                    c.end().await;
                     break;
                 }
-                _ = self.rebounce.notified() => {
-                    let _ = c.start_kill();
-                    let _ = c.wait().await;
-                    self.set_running(false, None).await;
-                    // Loop respawns immediately with fresh config (allow-list,
-                    // port changes).
+                _ = self.rebounce.notified() => self.end_listener(&mut c).await,
+                _ = self.more_devices.notified() => {
+                    let now = tokio::time::Instant::now();
+                    let gather = Duration::from_millis(self.gather_ms.load(Ordering::Relaxed));
+                    due.get_or_insert_with(|| gathered.map_or(now, |last| now.max(last + gather)));
+                    child = Some(c);
+                }
+                _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                    gathered = Some(tokio::time::Instant::now());
+                    self.end_listener(&mut c).await;
                 }
                 status = c.wait() => {
-                    match status {
-                        Ok(code) => {
-                            warn!("[tailcat] listener exited: {code}");
-                            let msg = format!("listener exited: {code}");
-                            self.set_running(false, Some(msg)).await;
-                        }
-                        Err(e) => {
-                            self.set_running(false, Some(e.to_string())).await;
-                        }
+                    let error = match status {
+                        Ok(code) => format!("listener exited: {code}"),
+                        Err(e) => e.to_string(),
+                    };
+                    if began.elapsed() >= WORKED {
+                        ended_early = 0;
                     }
-                    self.inner.write().await.address = None;
+                    let delay = Duration::from_secs((1u64 << ended_early.min(5)).min(30));
+                    if ended_early <= 5 {
+                        warn!("[tailcat] {error}; starting it again in {delay:?}");
+                    }
+                    ended_early += 1;
+                    self.set_running(false, Some(error)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {},
+                        _ = self.rebounce.notified() => {},
+                        _ = self.more_devices.notified() => {},
+                        _ = shutdown.changed() => {},
+                    }
                 }
             }
         }
         self.set_running(false, None).await;
-        self.shutdown_done.notify_one();
     }
 
-    async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Child> {
+    /// Ends the members' listener so that the next one starts with fresh settings (the
+    /// list of devices, the port).
+    async fn end_listener(&self, listener: &mut Tied) {
+        if self.inner.read().await.wanted {
+            self.hang_up.notify_one();
+            tokio::time::sleep(GOODBYE).await;
+        }
+        listener.end().await;
+        self.set_running(false, None).await;
+    }
+
+    fn cannot_start(&self, error: std::io::Error) -> anyhow::Error {
+        anyhow::anyhow!(
+            "failed to spawn {} (set {BINARY_ENV} to override): {error}",
+            self.binary_path.display(),
+        )
+    }
+
+    /// Flags MUST precede positional args (tailcat rejects "--allow=..." after
+    /// the port: it parses as a service name and exits).
+    fn serve_command(&self, own_key: &Path, allow: &str, port: u16) -> Command {
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.arg("serve").arg("--json").arg(key_argument(own_key)).arg(format!("--allow={allow}"));
+        cmd.args(own_relays().map(|url| format!("--derpmap-url={url}")));
+        cmd.arg(port.to_string());
+        cmd
+    }
+
+    /// This server's own key for one of its two listeners, made at the first
+    /// start. Without one the program takes a new key, and so a new address, at
+    /// every start: whoever was given the old one never gets in again. The relay
+    /// is part of the address too, so it is chosen once; with another list of
+    /// relays (`DERPMAP_ENV`) there is another key.
+    async fn listener_key(&self, name: &str) -> anyhow::Result<PathBuf> {
+        let file = match own_relays() {
+            None => format!("{name}.private.json"),
+            Some(url) => {
+                // FNV-1a: the name has to be the same after every update.
+                let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+                format!("{name}-{hash:016x}.private.json")
+            }
+        };
+        let path = self.store.dir().join(file);
+        match std::fs::read(&path) {
+            Ok(saved) if serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&saved).is_ok() => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // Never replaced by itself: with another key everybody is shut out.
+            _ => anyhow::bail!(
+                "The key of this server's private address cannot be read: {}. Put it back from a backup. Without one, move the file away: \
+                 the server then gets a new address, and everybody has to connect again",
+                path.display()
+            ),
+        }
+        std::fs::create_dir_all(self.store.dir())?;
+        // Made beside it and moved, so that half a key never stands there.
+        let fresh = self.store.dir().join(format!("{name}.{}.new.private.json", uuid::Uuid::new_v4()));
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.arg("genkey").arg(key_argument(&fresh)).arg("--fixed-region");
+        cmd.args(own_relays().map(|url| format!("--derpmap-url={url}")));
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+        let made = tokio::time::timeout(Duration::from_secs(20), cmd.status()).await;
+        let result = match made {
+            Ok(Ok(status)) if status.success() && fresh.is_file() => keep_for_good(&fresh, &path).map_err(Into::into),
+            Ok(Err(error)) => Err(self.cannot_start(error)),
+            _ => Err(anyhow::anyhow!("No relay could be reached to make this server's private address. Is the internet connection on?")),
+        };
+        if result.is_err() {
+            let _ = std::fs::remove_file(&fresh);
+        }
+        result.map(|()| path)
+    }
+
+    async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Tied> {
         self.probe_binary_version().await;
-        let pipe_port = self.pipe_port();
         let addr_file = self.store.dir().join("addr.txt");
         let _ = std::fs::remove_file(&addr_file);
+        // Before the lock: the first one asks the relays, which takes a while.
+        let own_key = self.listener_key("door").await?;
 
-        let mut cmd = Command::new(&self.binary_path);
-        // Flags MUST precede positional args (tailcat rejects "--allow=..."
-        // after the port — it parses as a service name and exits).
-        cmd.arg("serve").arg("--json");
         // Held until the running list is recorded, so a re-check sees either
         // the restart it asked for still to come or the list it started with.
         let mut pending_recheck = self.recheck_lock.lock().await;
@@ -588,36 +823,12 @@ impl TailcatManager {
             !allow.keys.is_empty(),
             "No allowed device keys. Register or allow a device before connecting."
         );
-        anyhow::ensure!(
-            self.forwarder
-                .lock()
-                .await
-                .as_ref()
-                .is_some_and(|(_, task)| !task.is_finished()),
-            "Private-access forwarder is not running"
-        );
-        cmd.arg(format!("--allow={}", allow.keys));
-        if let Ok(derpmap) = std::env::var(DERPMAP_ENV) {
-            let derpmap = derpmap.trim().to_string();
-            if !derpmap.is_empty() {
-                cmd.arg(format!("--derpmap-url={derpmap}"));
-            }
-        }
-        cmd.arg(pipe_port.to_string());
+        self.mend_forwarder().await?;
+        let mut cmd = self.serve_command(&own_key, &allow.keys, self.pipe_port());
         cmd.env("TAILCAT_ADDR_FILE", &addr_file);
-        cmd.kill_on_drop(true);
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| {
-            anyhow::anyhow!(
-                "failed to spawn {} (set {} to override): {e}",
-                self.binary_path.display(),
-                BINARY_ENV
-            )
-        })?;
-        if let Some(stderr) = child.stderr.take() {
+        let mut child = Tied::start(cmd, Heard::Errors).await.map_err(|e| self.cannot_start(e))?;
+        if let Some(stderr) = child.errors() {
             tokio::spawn(async move {
                 use tokio::io::{AsyncBufReadExt, BufReader};
                 let mut lines = BufReader::new(stderr).lines();
@@ -634,7 +845,8 @@ impl TailcatManager {
             inner.running = true;
             inner.started_at = Some(started);
             // Owners whose account could not be read are left off; say so.
-            inner.last_error = allow.incomplete();
+            inner.last_error = allow.to_say();
+            inner.left_out = allow.left_out.clone();
             inner.address = None;
             inner.running_allow = Some(allow.keys.clone());
             if allow.incomplete().is_some() {
@@ -644,30 +856,31 @@ impl TailcatManager {
         };
         drop(pending_recheck);
 
-        // Wait (bounded) for the address blob so status/`/connect` have it.
+        // Status and `/connect` have the address as soon as the program says it. On a
+        // weak line that takes longer than `ADDRESS_LATE`: said as a fault then, and
+        // still waited for while this listener lives, because nothing else asks again.
         let manager = Arc::downgrade(self);
         tokio::spawn(async move {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let began = std::time::Instant::now();
+            let mut late = false;
             loop {
-                if std::time::Instant::now() > deadline {
-                    if let Some(m) = manager.upgrade() {
-                        m.publish_listener_result(generation, None).await;
-                    }
+                let Some(m) = manager.upgrade() else { return };
+                if !m.listens_as(generation).await {
                     return;
                 }
                 if let Ok(raw) = tokio::fs::read_to_string(&addr_file).await {
                     let trimmed = raw.trim().to_string();
                     if trimmed.starts_with("tc") {
-                        if let Some(m) = manager.upgrade() {
-                            m.publish_listener_result(generation, Some(trimmed)).await;
-                        }
+                        m.publish_listener_result(generation, Some(trimmed)).await;
                         return;
                     }
                 }
-                if manager.upgrade().is_none() {
-                    return;
+                if !late && began.elapsed() > ADDRESS_LATE {
+                    late = true;
+                    m.publish_listener_result(generation, None).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                drop(m);
+                tokio::time::sleep(Duration::from_millis(if late { 1000 } else { 100 })).await;
             }
         });
         Ok(child)
@@ -682,6 +895,12 @@ impl TailcatManager {
     ) -> anyhow::Result<StatusSnapshot> {
         let _change = self.changes.lock().await;
         let mut settings = self.store.load_settings();
+        // Every invitation for another house asks for it. What runs already is left
+        // alone: a restart would hang up on the friends who are inside.
+        if enabled && settings.enabled && self.runs_with_todays_list().await {
+            self.invitations_changed();
+            return Ok(self.status().await);
+        }
         settings.enabled = enabled;
         self.store.save_settings(&settings)?;
         self.store
@@ -689,6 +908,7 @@ impl TailcatManager {
         self.inner.write().await.wanted = enabled;
         self.ensure_tasks().await;
         self.rebounce.notify_one();
+        self.invitations_changed();
 
         // Give the monitor a moment to reflect the transition in status.
         for _ in 0..30 {
@@ -702,8 +922,8 @@ impl TailcatManager {
     }
 
     /// Register a client public key for a member (idempotent per
-    /// user+key; label updates allowed). Audited. Bounces the listener so
-    /// the allow-list picks it up live.
+    /// user+key; label updates allowed). Audited. The listener takes it in with its
+    /// next restart for new devices (`GATHER`): `address_for` says nothing before that.
     pub async fn register_key(
         self: &Arc<Self>,
         user_id: i64,
@@ -711,32 +931,54 @@ impl TailcatManager {
         label: Option<String>,
     ) -> anyhow::Result<MemberKeyRecord> {
         let _change = self.changes.lock().await;
-        let raw_key = public_key.trim();
-        let material = raw_key.strip_prefix("nodekey:").unwrap_or(raw_key);
-        anyhow::ensure!(
-            material.len() == 64 && material.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Device public key must contain 64 hexadecimal digits"
-        );
-        let key = canonical_key(raw_key);
-        if key.is_empty() || key.len() > 512 {
-            anyhow::bail!("public key must be 1..512 chars");
-        }
+        let key = device_key(&public_key)?;
+        let label: Option<String> = label.map(|label| label.chars().take(LABEL_MAX).collect());
         let mut keys = self.store.try_load_keys()?;
         if let Some(existing) = keys
             .iter_mut()
             .find(|k| k.user_id == user_id && canonical_key(&k.public_key) == key)
         {
-            existing.label = label.clone().or(existing.label.clone());
+            let before = existing.label.clone();
+            existing.label = label.or_else(|| before.clone());
             let updated = existing.clone();
-            self.save_keys(&keys)?;
-            self.store
-                .append_audit(user_id, "key-label-update", Some(key));
-            self.bounce_if_wanted().await;
+            if updated.label != before {
+                self.save_keys(&keys)?;
+                self.store
+                    .append_audit(user_id, "key-label-update", Some(key.clone()));
+            }
+            // A friend whose signal broke off registers once more: that is no reason to
+            // hang up on everybody, unless the listener runs with another list than today's.
+            if !self.runs_with_todays_list().await {
+                self.take_in_more().await;
+            }
             return Ok(updated);
         }
         anyhow::ensure!(
             !keys.iter().any(|k| canonical_key(&k.public_key) == key),
             DEVICE_KEY_HELD
+        );
+        let an_hour_ago = chrono::Utc::now().timestamp() - 3600;
+        let is_new = |k: &&MemberKeyRecord| {
+            chrono::DateTime::parse_from_rfc3339(&k.created_at).is_ok_and(|at| at.timestamp() > an_hour_ago)
+        };
+        let mine = || keys.iter().filter(|k| k.user_id == user_id);
+        anyhow::ensure!(
+            mine().count() < DEVICES_EACH,
+            "This account has {DEVICES_EACH} computers with private access already. Ask the server owner or an admin to forget one"
+        );
+        anyhow::ensure!(
+            mine().filter(is_new).count() < NEW_DEVICES_AN_HOUR,
+            "This account got {NEW_DEVICES_AN_HOUR} new computers within an hour. Try again in an hour"
+        );
+        let room = if mine().next().is_none() { DEVICES_IN_ALL } else { ROOM_FOR_MORE };
+        // Only devices that may come in take room. Asked when it matters: it looks up every account.
+        let full = keys.len() >= room && {
+            let allow = self.allow_list().await;
+            allow.keys.split(',').filter(|key| !key.is_empty()).count() + allow.unchecked_keys >= room
+        };
+        anyhow::ensure!(
+            !full,
+            "This server has no room for another computer with private access. Ask the server owner or an admin to forget some"
         );
         let record = MemberKeyRecord {
             allowed: true,
@@ -749,7 +991,7 @@ impl TailcatManager {
         keys.push(record.clone());
         self.save_keys(&keys)?;
         self.store.append_audit(user_id, "key-register", Some(key));
-        self.bounce_if_wanted().await;
+        self.take_in_more().await;
         Ok(record)
     }
 
@@ -840,7 +1082,9 @@ impl TailcatManager {
     }
 
     /// Connection info for a member: the address blob iff the pipe is
-    /// enabled AND that member has at least one registered key.
+    /// enabled AND that member has at least one registered key. While the running
+    /// listener does not know one of their devices yet, there is no address: dialled
+    /// now it would turn that device away. One there is no room for holds up no other.
     /// The account check runs first, before the state lock is taken; only an
     /// accepted owner gets the address.
     pub async fn address_for(&self, user_id: i64) -> Option<String> {
@@ -852,10 +1096,16 @@ impl TailcatManager {
         if !inner.wanted {
             return None;
         }
-        let has_key = keys
+        let same = |a: &MemberKeyRecord, b: &MemberKeyRecord| canonical_key(&a.public_key) == canonical_key(&b.public_key);
+        let mut mine = keys
             .iter()
-            .any(|k| k.user_id == user_id && k.allowed);
-        if !has_key {
+            .filter(|k| k.user_id == user_id && k.allowed)
+            .filter(|k| !keys.iter().any(|other| !other.allowed && same(other, k)))
+            .filter(|k| !inner.left_out.contains(&canonical_key(&k.public_key)))
+            .peekable();
+        mine.peek()?;
+        let running: BTreeSet<&str> = inner.running_allow.as_deref().unwrap_or_default().split(',').collect();
+        if !mine.all(|k| running.contains(canonical_key(&k.public_key).as_str())) {
             return None;
         }
         inner.address.clone()
@@ -885,26 +1135,42 @@ impl TailcatManager {
         self.store.read_audit(limit)
     }
 
+    /// Whether a request came through the members' door, so from a registered device.
+    pub fn came_as_member(&self, headers: &http::HeaderMap, peer: &std::net::SocketAddr) -> bool {
+        peer.ip().is_loopback()
+            && headers
+                .get(forwarder::PIPE_AUTH_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == self.pipe_auth_token)
+    }
+
     /// Stable IP bucket for the authenticated loopback transport, scoped
     /// separately from public ingress. The forwarder has no remote member
     /// identity: its ephemeral source port must never reset a creation quota.
     /// Untrusted or malformed tags fall back to the physical peer IP.
     pub fn rate_limit_key(&self, headers: &http::HeaderMap, peer: &std::net::SocketAddr) -> String {
-        let authenticated = peer.ip().is_loopback()
-            && headers
-                .get(forwarder::PIPE_AUTH_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v == self.pipe_auth_token);
-        if authenticated {
+        // Whoever holds an invitation shares a count with the others who do, never
+        // with the members.
+        if self.came_invited(headers, peer) {
+            return "pipe:invited".into();
+        }
+        if self.came_as_member(headers, peer) {
             if let Some(client) = headers
                 .get(forwarder::PIPE_CLIENT_HEADER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
             {
-                return format!("pipe:{}", client.ip());
+                // Both of this computer's own addresses are one (`on_this_computer`).
+                let ip = if client.ip().is_loopback() { Ipv4Addr::LOCALHOST.into() } else { client.ip() };
+                return format!("pipe:{ip}");
             }
         }
         peer.ip().to_string()
+    }
+
+    async fn listens_as(&self, generation: u64) -> bool {
+        let inner = self.inner.read().await;
+        inner.running && inner.listener_generation == generation
     }
 
     // A reader belongs to one child, not the manager's entire lifetime. The
@@ -915,10 +1181,13 @@ impl TailcatManager {
             return;
         }
         match address {
-            Some(address) => inner.address = Some(address),
+            Some(address) => {
+                inner.address = Some(address);
+                inner.last_error.take_if(|error| *error == *NO_ADDRESS);
+            }
+            // What is wrong already says more, and does not go away with the address.
             None => {
-                inner.last_error =
-                    Some("listener started but produced no address within 10s".into())
+                inner.last_error.get_or_insert_with(|| NO_ADDRESS.into());
             }
         }
     }
@@ -940,6 +1209,14 @@ impl TailcatManager {
         if self.inner.read().await.wanted {
             self.ensure_tasks().await;
             self.rebounce.notify_one();
+        }
+    }
+
+    /// `bounce_if_wanted` for what only adds devices: it waits for its turn.
+    async fn take_in_more(self: &Arc<Self>) {
+        if self.inner.read().await.wanted {
+            self.ensure_tasks().await;
+            self.more_devices.notify_one();
         }
     }
 
@@ -978,10 +1255,10 @@ impl TailcatManager {
         if !changed {
             // Something could not be read and nothing restarts now: for a ban
             // just lifted, that person's devices would otherwise stay off.
-            if let Some(reason) = allow.incomplete() {
-                let mut inner = self.inner.write().await;
-                if inner.running {
-                    inner.last_error.get_or_insert(reason);
+            let mut inner = self.inner.write().await;
+            if inner.running {
+                inner.say_about(&allow);
+                if allow.incomplete().is_some() {
                     self.schedule_owner_recheck(&mut inner);
                 }
             }
@@ -1042,17 +1319,9 @@ impl TailcatManager {
                 m.rebounce.notify_one();
             }
             if allow.incomplete().is_none() {
-                // A restart sets lastError afresh; otherwise clear only the
-                // failed-check message, never an unrelated error.
-                if !changed
-                    && inner
-                        .last_error
-                        .as_deref()
-                        .is_some_and(|e| {
-                            e.starts_with(UNCHECKED_OWNERS_PREFIX) || e.starts_with(KEYS_UNREADABLE)
-                        })
-                {
-                    inner.last_error = None;
+                // A restart sets lastError afresh.
+                if !changed {
+                    inner.say_about(&allow);
                 }
                 inner.owner_recheck_active = false;
                 return;
@@ -1060,6 +1329,13 @@ impl TailcatManager {
             drop(inner);
             delay = next_recheck_delay(delay);
         }
+    }
+
+    /// Whether a restart of the listener would change nothing.
+    async fn runs_with_todays_list(&self) -> bool {
+        let allow = self.allow_list().await;
+        let inner = self.inner.read().await;
+        inner.wanted && inner.running && inner.running_allow.as_deref() == Some(allow.keys.as_str())
     }
 
     /// Blocked devices come from ALL keys, whoever holds them; allowed keys
@@ -1086,16 +1362,34 @@ impl TailcatManager {
                 verdicts.insert(key.user_id, verdict);
             }
         }
-        let mut unchecked_keys = 0;
+        let (mut unchecked_keys, mut left_out) = (0, BTreeSet::new());
         let mut allowed = BTreeSet::new();
-        for key in keys.iter().filter(|k| k.allowed) {
+        let mut waiting: Vec<_> = keys.iter().filter(|k| k.allowed).collect();
+        // There can be too many: blocked ones took no room and were allowed again. A list
+        // that is too long for the command line would shut out everybody. So whoever was
+        // here first stays, and the server's owner comes before all.
+        if waiting.len() > DEVICES_IN_ALL {
+            if let Some(is_owner) = self.server_owner_check.get() {
+                let mut owners = BTreeSet::new();
+                for &user_id in verdicts.keys() {
+                    if is_owner(user_id).await {
+                        owners.insert(user_id);
+                    }
+                }
+                waiting.sort_by_key(|k| !owners.contains(&k.user_id));
+            }
+        }
+        for key in waiting {
             let canonical = canonical_key(&key.public_key);
             if blocked.contains(&canonical) {
                 continue;
             }
             match verdicts.get(&key.user_id) {
-                Some(KeyOwnerVerdict::Accepted) => {
+                Some(KeyOwnerVerdict::Accepted) if allowed.len() < DEVICES_IN_ALL || allowed.contains(&canonical) => {
                     allowed.insert(canonical);
+                }
+                Some(KeyOwnerVerdict::Accepted) => {
+                    left_out.insert(canonical);
                 }
                 Some(KeyOwnerVerdict::Unknown(_)) => unchecked_keys += 1,
                 _ => {}
@@ -1105,6 +1399,7 @@ impl TailcatManager {
             keys: allowed.into_iter().collect::<Vec<_>>().join(","),
             unchecked_keys,
             keys_unreadable,
+            left_out,
         }
     }
 
@@ -1168,6 +1463,51 @@ fn identity_owners(keys: &[MemberKeyRecord], key_id: &str) -> Option<BTreeSet<i6
     )
 }
 
+fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+/// The operator's own list of relays, if there is one.
+fn own_relays() -> Option<String> {
+    std::env::var(DERPMAP_ENV).ok().map(|url| url.trim().to_string()).filter(|url| !url.is_empty())
+}
+
+/// Gives a finished file its name, so that it is still there after a power cut.
+fn keep_for_good(fresh: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(fresh, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::OpenOptions::new().write(true).open(fresh)?.sync_all()?;
+    std::fs::rename(fresh, path)?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// The program takes a key for a path only if there is a slash in it, and for a
+/// name of its own otherwise. Windows reads forward slashes as well.
+fn key_argument(path: &Path) -> String {
+    let path = path.display().to_string();
+    format!("--key={}", if cfg!(windows) { path.replace('\\', "/") } else { path })
+}
+
+/// A device's public key in the one spelling the lists use.
+pub fn device_key(typed: &str) -> anyhow::Result<String> {
+    let typed = typed.trim();
+    let material = typed.strip_prefix("nodekey:").unwrap_or(typed);
+    anyhow::ensure!(
+        material.len() == 64 && material.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Device public key must contain 64 hexadecimal digits"
+    );
+    Ok(canonical_key(typed))
+}
+
 fn canonical_key(key: &str) -> String {
     format!(
         "nodekey:{}",
@@ -1219,6 +1559,7 @@ mod lifecycle_tests {
                 keys: format!("nodekey:{a},nodekey:{}", b.to_ascii_lowercase()),
                 unchecked_keys: 0,
                 keys_unreadable: false,
+                left_out: BTreeSet::new(),
             }
         );
         assert_eq!(manager.key_owner_access(-1).await, "member");
@@ -1237,8 +1578,10 @@ mod lifecycle_tests {
         let mut manager = TailcatManager::new(3001, dir.path());
         Arc::get_mut(&mut manager).unwrap().binary_path = program;
         manager.inner.write().await.binary_version_checked = true;
-        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let settings = PersistedSettings { pipe_port: Some(port), ..manager.store.load_settings() };
         manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
         manager
             .store
             .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
@@ -1255,6 +1598,291 @@ mod lifecycle_tests {
         assert_eq!(inner.listener_generation, 2, "a new device must reach the listener");
         assert!(inner.running_allow.as_deref().is_some_and(|keys| keys.contains(&"b".repeat(64))));
         drop(inner);
+
+        // A server that stops closes the members' connections first, and the program
+        // gets the time to tell them: without that they wait for half a minute.
+        use tokio::io::AsyncReadExt;
+        let mut member = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let began = std::time::Instant::now();
+        let closed = tokio::spawn(async move { let _ = member.read_u8().await; began.elapsed() });
+        manager.shutdown().await;
+        let (closed, whole) = (closed.await.unwrap(), began.elapsed());
+        assert!(whole >= closed + GOODBYE / 2, "closed after {closed:?}, over after {whole:?}");
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn runs(program: &str) -> bool {
+        // SAFETY: asks only.
+        unsafe { libc::kill(program.trim().parse().unwrap(), 0) == 0 }
+    }
+
+    /// The program hands over to this port for as long as it runs.
+    #[cfg(unix)]
+    pub(crate) async fn holds_the_port_until_it_ends(program: &str, port: u16) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while runs(program) {
+            let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err();
+            assert!(taken || !runs(program), "the port was free and the program still ran");
+            assert!(std::time::Instant::now() < until, "the program goes on");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_members_port_is_kept_until_the_program_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = || std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let port = free();
+        let script = "#!/bin/sh\necho $$ > \"$0.ran\"\nprintf tcHERE > \"$TAILCAT_ADDR_FILE\"\nexec sleep 60\n";
+        let manager = with_one_device(dir.path(), script, port);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 3, |status| status.address.is_some()).await;
+        let program = || std::fs::read_to_string(dir.path().join("listener.sh.ran")).unwrap();
+        let (first, next) = (program(), free());
+        assert!(runs(&first));
+        // Another port, chosen in Admin.
+        let (changed, ()) = tokio::join!(manager.set_pipe_port(next, 7), holds_the_port_until_it_ends(&first, port));
+        changed.unwrap();
+        comes_true(&manager, 3, |status| status.address.is_some()).await;
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("the old one is free");
+        let (program, port) = (program(), next);
+        // A server that stops.
+        tokio::join!(manager.shutdown(), holds_the_port_until_it_ends(&program, port));
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("free again");
+    }
+
+    /// Private access switched on with one device, and a stand-in for the program that
+    /// runs `script`.
+    #[cfg(unix)]
+    fn with_one_device(dir: &Path, script: &str, pipe_port: u16) -> Arc<TailcatManager> {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join("listener.sh");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir);
+        let inside = Arc::get_mut(&mut manager).unwrap();
+        inside.binary_path = program;
+        inside.inner.get_mut().binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(pipe_port), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
+        manager.store.save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)]).unwrap();
+        manager
+    }
+
+    #[cfg(unix)]
+    async fn comes_true(manager: &TailcatManager, seconds: u64, what: impl Fn(&StatusSnapshot) -> bool) -> StatusSnapshot {
+        for _ in 0..seconds * 10 {
+            let status = manager.status().await;
+            if what(&status) {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("not in {seconds} seconds: {:?} {:?}", manager.status().await.address, manager.status().await.last_error);
+    }
+
+    /// Nothing else would ask for it again: a friend who joins over a weak line could
+    /// press "Join" for ever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_address_that_comes_late_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "#!/bin/sh\nsleep 12\nprintf tcLATE > \"$TAILCAT_ADDR_FILE\"\nexec sleep 60\n";
+        let manager = with_one_device(dir.path(), script, 0);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 11, |status| status.last_error.as_deref() == Some(NO_ADDRESS)).await;
+        // The friend presses once more: the same device, the same list.
+        manager.register_key(7, "a".repeat(64), None).await.unwrap();
+        let status = comes_true(&manager, 8, |status| status.address.as_deref() == Some("tcLATE")).await;
+        assert_eq!(status.last_error, None);
+        let generation = manager.inner.read().await.listener_generation;
+        assert_eq!(generation, 1, "nobody inside was cut off for it");
+        // What is wrong with an account stays, whether the address comes or not.
+        manager.inner.write().await.last_error = Some("an account".into());
+        manager.publish_listener_result(generation, None).await;
+        manager.publish_listener_result(generation, Some("tcLATE".into())).await;
+        assert_eq!(manager.status().await.last_error.as_deref(), Some("an account"));
+        manager.shutdown().await;
+    }
+
+    /// Everybody inside dials anew at each restart. So several new computers wait for one,
+    /// and only whoever has to go goes at once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn new_devices_wait_for_one_restart_and_a_removed_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "#!/bin/sh\nprintf tcHERE > \"$TAILCAT_ADDR_FILE\"\nexec sleep 60\n";
+        let manager = with_one_device(dir.path(), script, 0);
+        manager.set_gather_time_for_tests(Duration::from_secs(4));
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 3, |status| status.address.is_some()).await;
+        let count = || async { manager.inner.read().await.listener_generation };
+        let add = |user: i64, digit: &str| manager.register_key(user, digit.repeat(64), None);
+
+        add(8, "b").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(count().await, 2, "the first one is let in at once");
+        let first = add(8, "c").await.unwrap();
+        add(9, "d").await.unwrap();
+        add(8, "c").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(count().await, 2, "nobody is hung up on again so soon");
+        assert_eq!(manager.address_for(8).await, None, "the listener would turn the new one away");
+        assert_eq!(manager.address_for(7).await.as_deref(), Some("tcHERE"));
+        for _ in 0..50 {
+            if manager.address_for(9).await.is_some() { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(manager.address_for(8).await.is_some() && manager.address_for(9).await.is_some());
+        assert_eq!(count().await, 3, "one restart for all of them");
+
+        add(9, "e").await.unwrap();
+        manager.revoke_key(&first.id, 7).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(count().await, 4, "a device that was taken away is out at once");
+        assert!(manager.address_for(9).await.is_some(), "and who was waiting came in with that");
+        tokio::time::sleep(Duration::from_millis(4000)).await;
+        assert_eq!(count().await, 4);
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_account_has_room_for_ten_computers_and_five_new_ones_an_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let nth = |n: usize| format!("{n:064x}");
+        let named = manager.register_key(7, nth(0), Some("é".repeat(300))).await.unwrap();
+        assert_eq!(named.label.unwrap().chars().count(), LABEL_MAX);
+        for n in 1..NEW_DEVICES_AN_HOUR {
+            manager.register_key(7, nth(n), None).await.unwrap();
+        }
+        assert!(manager.register_key(7, nth(90), None).await.unwrap_err().to_string().contains("hour"));
+        manager.register_key(8, nth(91), None).await.unwrap();
+        manager.register_key(7, nth(0), None).await.expect("one that is known already is no new one");
+
+        let old: Vec<_> = (0..DEVICES_EACH).map(|n| key(&n.to_string(), 7, &nth(n), true)).collect();
+        manager.store.save_keys(&old).unwrap();
+        assert!(manager.register_key(7, nth(90), None).await.unwrap_err().to_string().contains("already"));
+        manager.register_key(7, nth(3), None).await.unwrap();
+        let full: Vec<_> = (0..DEVICES_IN_ALL).map(|n| key(&n.to_string(), n as i64 + 100, &nth(n), true)).collect();
+        manager.store.save_keys(&full).unwrap();
+        assert!(manager.register_key(7, nth(99_999), None).await.unwrap_err().to_string().contains("no room"));
+        let words = manager.allow_list().await.keys.len();
+        assert!(words < if cfg!(windows) { 30_000 } else { 128 * 1024 - 100 }, "{words}");
+
+        // The last quarter is for whoever has none yet, and a blocked one takes no room.
+        let mut most = full[..ROOM_FOR_MORE].to_vec();
+        manager.store.save_keys(&most).unwrap();
+        assert!(manager.register_key(100, nth(99_999), None).await.unwrap_err().to_string().contains("no room"));
+        manager.register_key(7, nth(99_999), None).await.expect("the first one of an account");
+        most[5].allowed = false;
+        manager.store.save_keys(&most).unwrap();
+        manager.register_key(100, nth(99_999), None).await.expect("one of them is blocked");
+    }
+
+    /// Blocked ones take no room, so later there can be more than fit.
+    #[tokio::test]
+    async fn devices_that_are_allowed_again_never_make_the_list_too_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        manager.set_server_owner_check(Arc::new(|id| Box::pin(async move { id == 7 })));
+        let nth = |n: usize| format!("{n:064x}");
+        // The owner's computer is the newest of all.
+        let mut all: Vec<_> = (0..DEVICES_IN_ALL + 1).map(|n| key(&n.to_string(), n as i64 + 100, &nth(n), true)).collect();
+        all.push(key("owner", 7, &nth(99_999), true));
+        manager.store.save_keys(&all).unwrap();
+        let list = manager.allow_list().await;
+        let has = |n: usize| list.keys.contains(&nth(n));
+        assert_eq!((list.keys.split(',').count(), list.left_out.len()), (DEVICES_IN_ALL, 2));
+        assert!(has(0) && has(DEVICES_IN_ALL - 2) && has(99_999));
+        assert!(!has(DEVICES_IN_ALL - 1) && !has(DEVICES_IN_ALL));
+        let said = list.to_say().unwrap();
+        assert!(said.starts_with("Private access has no room for 2 devices"), "{said}");
+        assert!(list.incomplete().is_none(), "nothing to ask again");
+
+        // It is said without a restart, goes away again, and hides no other fault.
+        let mut inner = Inner::default();
+        inner.say_about(&list);
+        assert_eq!(inner.last_error, Some(said));
+        inner.say_about(&AllowList::default());
+        assert_eq!(inner.last_error, None);
+        inner.last_error = Some("something else".into());
+        inner.say_about(&list);
+        assert_eq!(inner.last_error.as_deref(), Some("something else"));
+
+        // Somebody has one computer on the list and one that waits outside.
+        all[DEVICES_IN_ALL].user_id = 100;
+        manager.store.save_keys(&all).unwrap();
+        {
+            let mut inner = manager.inner.write().await;
+            (inner.wanted, inner.address) = (true, Some("tcHERE".into()));
+            inner.running_allow = Some(list.keys.clone());
+            inner.say_about(&list);
+        }
+        assert_eq!(manager.address_for(100).await.as_deref(), Some("tcHERE"), "the first one still gets in");
+        assert_eq!(manager.address_for(DEVICES_IN_ALL as i64 + 99).await, None, "their only one waits");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_key_of_this_server_is_for_its_own_account_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = "#!/bin/sh\necho '{}' > \"${2#--key=}\"\nchmod 644 \"${2#--key=}\"\n";
+        let manager = with_one_device(dir.path(), script, 0);
+        let made = manager.listener_key("another").await.unwrap();
+        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    /// Another program had the port when the server started, and let go of it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_port_that_was_taken_at_the_start_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let manager = with_one_device(dir.path(), "#!/bin/sh\nexec sleep 60\n", port);
+        manager.set_enabled(true, 7).await.unwrap();
+        comes_true(&manager, 3, |status| status.last_error.as_deref().is_some_and(|e| e.contains("could not be bound"))).await;
+        drop(taken);
+        comes_true(&manager, 10, |status| status.running && status.last_error.is_none()).await;
+        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect("the members' way in is there");
+        // A listener that was just starting when the server stopped leaves nothing open.
+        let late = { let manager = manager.clone(); async move { tokio::time::sleep(GOODBYE / 2).await; manager.mend_forwarder().await } };
+        let (_, late) = tokio::join!(manager.shutdown(), late);
+        late.unwrap();
+        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect_err("shut with the server");
+    }
+
+    /// A saved key that cannot be read is never replaced and never retried in a
+    /// rush: with another key everybody who has the address is shut out.
+    #[tokio::test]
+    async fn a_damaged_key_stays_and_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        std::fs::create_dir_all(manager.store.dir()).unwrap();
+        let file = manager.store.dir().join("door.private.json");
+        std::fs::write(&file, "half a k").unwrap();
+        let said = manager.listener_key("door").await.unwrap_err().to_string();
+        assert!(said.contains("door.private.json") && said.contains("backup"), "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "half a k");
+    }
+
+    /// The app starts a place shut. What was chosen stays, and one press opens it.
+    #[tokio::test]
+    async fn held_shut_it_stays_switched_on_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let settings = PersistedSettings { enabled: true, pipe_port: Some(0), invited_port: None };
+        manager.store.save_settings(&settings).unwrap();
+        std::env::set_var(HOLD_ENV, "1");
+        manager.init().await;
+        std::env::remove_var(HOLD_ENV);
+        assert!(!manager.inner.read().await.wanted);
+        assert!(manager.store.load_settings().enabled);
         manager.shutdown().await;
     }
 
@@ -1272,6 +1900,7 @@ mod lifecycle_tests {
         manager.inner.write().await.binary_version_checked = true;
         let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
         manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
         manager
             .store
             .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
@@ -1425,6 +2054,7 @@ mod lifecycle_tests {
             .unwrap();
         let list = manager.allow_list().await;
         assert!(list.keys == format!("nodekey:{a},nodekey:{b}") && !list.keys_unreadable);
+        manager.inner.write().await.running_allow = Some(list.keys);
 
         let path = dir.path().join("tailcat/keys.json");
         std::fs::write(&path, "{ damaged").unwrap();

@@ -195,6 +195,47 @@ beyond-localhost services, public-path integration.
 5. **Cross-NAT punch spot-check** — RECIPE BELOW; requires a physical second network, so it
    stays open until someone runs it.
 
+### An invitation with a key of its own (1 January 2027, server half)
+
+Private access wanted an account before it let a device in, so a new friend in another home could
+not join over it. Now an invitation can bring a key. Rules 11 and 12 of
+`.claude/skills/wabi-tailcat-access/SKILL.md` say how it works and what must stay true.
+
+Measured with the real program (0.4.0) between two homes, over a relay:
+
+- Without `--key` the listener's address changes at every start, so every new device and every
+  restart shut out whoever had the address. With a saved key it stays the same.
+- A running client never came back after the listener started again (watched for over 4 minutes);
+  a new one was in after 1.4 to 4.3 seconds. The app has to notice and dial anew. Not built yet.
+- Two listeners side by side work: each client key reaches its own listener and only its one port.
+- A listener takes about 25 MB of memory.
+- The whole way with the real server, host and friend in two homes: an invitation is made in 0.3 s, the
+  friend is in with their own device after 8.5 to 9.7 s. After another new device, or after the
+  server was off, a client that dials anew is back in about 6 s, with the same address.
+- A client contacts the server before it listens. Dialled in the first moments after the door opened, that
+  contact can get lost, and the program does not repeat it: dial again after a few seconds.
+
+After this update the address of an existing server changes once more. Then it stays as long as the
+saved key and the relay setting stay. The desktop app asks the server for the address, so it needs
+another way there to get the new one; somebody who only comes over private access gets it from the host.
+
+A server that stops says goodbye: it closes the members' connections and waits 150 ms before it ends
+the listener. In five short breaks between two homes the friend had the host's next line 1 to 7
+seconds after it was written. Without the goodbye it took 25 to 35, because their app only noticed
+after 27. A crash or a power cut still takes that long.
+
+Known limits:
+
+- On Windows a command line holds 32,767 characters, and the list of devices travels in it. So a server
+  takes 400 devices there and 1,600 elsewhere, ten for each account and five new ones an hour for each.
+- New devices go in together: two restarts for them are at least 20 seconds apart. Somebody who joins right
+  after somebody else waits up to that long before their own computer is let in. A device that is taken
+  away is out at once.
+- A member who has not signed in yet shares one request count with the others who have not.
+- The first start of each listener writes its key. A live backup that runs in that moment finds its
+  list of files changed, ends with an error and has to be started again. It happens twice in the life
+  of a server.
+
 ### Cross-NAT punch results (2026-09-02, ironin → Tim — REAL second network)
 
 Throwaway allow-listed listener on Tim (v0.4.0, port 13001, no production exposure); client =
