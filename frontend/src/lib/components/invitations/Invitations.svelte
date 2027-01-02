@@ -120,6 +120,11 @@
 		await look();
 		busy = false;
 	}
+	/** The button stood at the end of the form, so on a small screen what is ready now would lie above what one sees. */
+	function inSight(heading: HTMLElement) {
+		heading.focus({ preventScroll: true });
+		heading.scrollIntoView({ block: 'nearest' });
+	}
 	const termsOf = (one: Made | Invitation): Terms => 'token' in one
 		? { until: one.forever ? null : one.expiresAt * 1000, places: one.noLimit ? null : one.uses }
 		: { until: one.until, places: one.places === null ? null : one.places - one.used };
@@ -201,7 +206,7 @@
 	{:else if closed}<div class="w-notice" role="status"><Icon name="lock" /><p class="w-notice__text">{$_('invitations.closed')}</p></div>
 	{:else if made.length}
 		<section class="ready" aria-label={$_('invitations.ready')}>
-			<h4>{$_('invitations.ready')}</h4>
+			<h4 tabindex="-1" use:inSight>{$_('invitations.ready')}</h4>
 			{#if made.length === 1}<InviteCode link={made[0].send.link} message={made[0].send.message} first {scan} />
 			{:else}
 				<ul class="several">
@@ -245,6 +250,9 @@
 	.invitations > :global(.w-btn) { justify-self: start; }
 	ul { margin: 0; padding: 0; border-top: var(--w-bw) solid var(--w-line); list-style: none; }
 	h4 { margin: 0; color: var(--w-text); font: var(--w-t-label); }
+	/* A browser holds what one sees in its place when something grows above it. Here that is the link, not the list. */
+	.ready ~ :global(*) { overflow-anchor: none; }
+	.ready h4 { outline: none; scroll-margin-top: 16px; }
 	.hint, .problem { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.problem { color: var(--w-danger); }
 	.ready { display: grid; gap: 12px; justify-items: start; }

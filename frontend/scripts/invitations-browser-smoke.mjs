@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { openSettings } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 // A link only leads to an address others can reach: the browser takes this made-up one for the machine itself.
 const app = await startApp(chromium, {}, ['--host-resolver-rules=MAP 192.168.77.7 127.0.0.1']);
@@ -282,9 +283,18 @@ try {
 	const here = place.getByRole('dialog', { name: 'Invite a friend' });
 	await inCall(true);
 	await asks();
+	// Low enough that the button lies below the edge. The link stays in sight, also when the list has grown under it.
+	await place.setViewportSize({ width: 1280, height: 400 });
 	await here.getByLabel('Who is it for?').fill('Lea');
 	await here.getByRole('button', { name: 'Make the link' }).click();
 	await here.getByText('Ready to send').waitFor();
+	await here.locator('li').filter({ hasText: 'Lea' }).waitFor();
+	await place.waitForTimeout(500);
+	await waitForState(place, () => {
+		const heading = document.querySelector('.invitations .ready h4'), { x, y, width, height } = heading.getBoundingClientRect();
+		return document.activeElement === heading && document.elementFromPoint(x + width / 2, y + height / 2) === heading;
+	});
+	await place.setViewportSize({ width: 1280, height: 900 });
 	assert.ok(!new URL(place.url()).pathname.startsWith('/host'), 'the call goes on');
 	await picture(place, '08-in-a-call');
 	await place.keyboard.press('Escape');
