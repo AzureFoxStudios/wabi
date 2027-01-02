@@ -1,4 +1,5 @@
-import Prism, { ensurePrismGrammars } from '$lib/prism';
+import { colorCode, colorsHere, hasColors, whenNotSelected } from '$lib/codeColors';
+import { whenGrammarsHere } from '$lib/prism';
 import {
 	countReaderCodeLines,
 	normalizeReaderCodeLanguage,
@@ -192,22 +193,21 @@ export function prepareReaderCodeBlocks(
 	return codeBlocks;
 }
 
-/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. Code that holds hidden words keeps its covers and goes without colors. */
-export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void> {
-	await ensurePrismGrammars();
-	root.querySelectorAll<HTMLPreElement>('pre.reader-code-block').forEach((pre) => {
-		const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
-		if (language === 'plain') return;
-		const grammar = Prism.languages[language];
-		const code = pre.querySelector<HTMLElement>('code');
-		if (!grammar || !code || code.querySelector('.spoiler')) return;
-		const text = code.textContent || '';
-		try {
-			code.innerHTML = Prism.highlight(text, grammar, language);
-		} catch (error) {
-			console.warn('[Reader] Prism highlighting failed:', language, error);
-		}
-	});
+/** False while the colors for it are still to come. Code that holds hidden words keeps its covers and goes without. */
+function tryHighlight(pre: HTMLPreElement): boolean {
+	const language = normalizeReaderCodeLanguage(pre.dataset.readerCode);
+	const code = pre.querySelector<HTMLElement>('code');
+	if (language === 'plain' || !hasColors(language) || !code || code.querySelector('.spoiler')) return true;
+	if (!colorsHere(language)) return false;
+	code.innerHTML = colorCode(code.textContent || '', language);
+	return true;
+}
+
+/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. What it gives back ends the waiting for what is still to come. */
+export function highlightReaderCodeBlocks(root: HTMLElement): () => void {
+	const waiting = Array.from(root.querySelectorAll<HTMLPreElement>('pre.reader-code-block')).filter((pre) => !tryHighlight(pre));
+	if (!waiting.length) return () => {};
+	return whenGrammarsHere(() => { for (const pre of waiting) whenNotSelected(pre, () => tryHighlight(pre)); });
 }
 
 export function readerBlocks(root: HTMLElement): HTMLElement[] {

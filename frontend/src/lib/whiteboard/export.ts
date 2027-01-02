@@ -14,7 +14,7 @@ import { sortWhiteboardLayers } from './layers';
 import { mathReady } from './mathRender';
 import { hydrateRasterLayer, isPaintHere } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR } from './textMetrics';
-import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor } from './codeHighlight';
+import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, colorsComing, highlightCodeLines, tokenColor } from './codeHighlight';
 
 function sanitizeExportBaseName(boardId: string): string {
 	const normalized = (boardId || 'whiteboard')
@@ -62,7 +62,7 @@ async function allHere(board: BoardDocument, progress?: Progress): Promise<numbe
 	// While somebody paints on it a layer gets one picture after the other.
 	const painted = (layer: WhiteboardLayer) => isPaintHere(board.boardId, boardStore.getLayer(board.boardId, layer.id) ?? layer);
 	const loading = () => next.size + pictures.filter((src) => !next.has(src) && pictureState(src) === 'coming').length + paint.filter((layer) => !failed.has(layer.id) && !painted(layer)).length;
-	const drawing = () => seen.some((el) => (el.type === 'math' && !mathReady(el.latex, el.fontSize, el.strokeColor)) || (el.type === 'text' && !!el.fontId && fontComing(fonts, el.fontId)));
+	const drawing = () => seen.some((el) => (el.type === 'math' && !mathReady(el.latex, el.fontSize, el.strokeColor)) || (el.type === 'text' && !!el.fontId && fontComing(fonts, el.fontId)) || (el.type === 'code' && colorsComing(el.language)));
 	ask();
 	for (let left = loading(), last = begun; (left || drawing()) && isOpen(board) && Date.now() - last < (left ? PATIENCE_MS : 30_000); ) {
 		if (Date.now() - begun > 1000) progress?.(pictures.length + paint.length - left, pictures.length + paint.length);

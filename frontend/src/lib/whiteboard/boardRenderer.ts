@@ -13,7 +13,7 @@ import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { paintedArea, renderRasterLayer } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont, measureCodeCard, measureText } from './textMetrics';
-import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
+import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, normalizeCodeLanguage, tokenColor, type HighlightedLine } from './codeHighlight';
 import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
 import { placeFlowLinks } from './flowMap';
 import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } from './fontAssets';
@@ -720,7 +720,8 @@ const CODE_LAYOUT_CACHE_MAX = 60;
 
 function layoutCode(el: BoardElement, fontSize: number): CodeLayout {
 	const ce = el as any;
-	const key = `${el.id}:${ce.updatedAt}:${Math.round(fontSize)}:${ce.code.length}`;
+	// With its language, which has no name until the grammar is there: then it is laid out again, in color.
+	const key = `${el.id}:${ce.updatedAt}:${Math.round(fontSize)}:${ce.code.length}:${normalizeCodeLanguage(String(ce.language || ''))}`;
 	const hit = codeLayoutCache.get(key);
 	if (hit) {
 		codeLayoutCache.delete(key);
