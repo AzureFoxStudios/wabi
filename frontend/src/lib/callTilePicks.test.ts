@@ -8,7 +8,7 @@ const shelf = () => {
 	const data = new Map<string, string>();
 	return { data, getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value), removeItem: (key: string) => void data.delete(key) };
 };
-const calls = (...ids: string[]) => writable<ReadonlyMap<string, unknown>>(new Map(ids.map((id) => [id, {}])));
+const calls = (...ids: string[]) => writable<ReadonlyMap<string, { lifecycle?: string }>>(new Map(ids.map((id) => [id, { lifecycle: 'connected' }])));
 const pick = (id: string) => (memory: ReturnType<typeof emptyMemory>) => applyPick(memory, id);
 
 test('two places that show the same call have the same picks, and another call has its own', () => {
@@ -36,22 +36,38 @@ test('the page is loaded again: that leaves the call, and whoever comes back soo
 	before.change('a', pick('user-2'));
 	before.left();
 	const running = calls(), after = tilePicks(running, kept, () => (now += 60_000));
-	running.set(new Map([['a', {}]]));
+	running.set(new Map([['a', { lifecycle: 'joining' }]]));
 	expect(after.of('a').picked).toEqual(['user-2']);
 	expect(after.of('a')).toEqual(before.of('a')); // and nothing about when it ended
 });
 
-test('the next call in the same room begins with nobody picked', () => {
-	const kept = shelf(), running = calls('a');
-	let now = 1_000;
-	const picks = tilePicks(running, kept, () => now);
+test('whoever leaves begins the next call in the same room with nobody picked, also right after it', () => {
+	const kept = shelf(), running = calls('a'), picks = tilePicks(running, kept);
 	picks.change('a', pick('user-2'));
 	running.set(new Map());
 	expect(get(picks).size).toBe(0);
-	now += KEPT_MS + 1;
-	running.set(new Map([['a', {}]]));
-	expect(picks.of('a')).toEqual(emptyMemory());
 	expect(kept.data.size).toBe(0);
+	running.set(new Map([['a', { lifecycle: 'joining' }]]));
+	expect(picks.of('a')).toEqual(emptyMemory());
+});
+
+test('a line that was lost: back within ten minutes it is the same call, later it is another one', () => {
+	for (const [away, picked] of [[KEPT_MS - 1, ['user-2']], [KEPT_MS + 1, []]] as const) {
+		const kept = shelf(), running = calls('a');
+		let now = 1_000;
+		const picks = tilePicks(running, kept, () => now), is = (lifecycle: string) => running.set(new Map([['a', { lifecycle }]]));
+		picks.change('a', pick('user-2'));
+		is('reconnecting'); is('joining');
+		running.set(new Map()); // it did not get through, and gave up
+		now += away;
+		is('joining');
+		expect(picks.of('a').picked).toEqual([...picked]);
+		// It is there again, and now this person leaves.
+		is('connected');
+		running.set(new Map());
+		is('joining');
+		expect(picks.of('a').picked).toEqual([]);
+	}
 });
 
 test('only ids are kept; a broken note or a browser that keeps nothing does no harm', () => {

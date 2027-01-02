@@ -1,19 +1,20 @@
 /**
  * Keeps what this person did with the pictures of each call (callTileOrder.ts). It stays in this tab, for as long as the
- * call lasts: also when the call is made small, another view opens or the page is loaded again. Every place that shows
- * a call has the same picks, and so does a recording. Nobody else gets to see them.
+ * call lasts: also when the call is made small, another view opens, the page is loaded again or the line is gone for a
+ * while. Whoever leaves begins the next call anew. Every place that shows a call has the same picks, and so does a
+ * recording. Nobody else gets to see them.
  */
 import { get, writable, type Readable } from 'svelte/store';
 import { callSessions } from './callSessionManager';
 import { emptyMemory, type TileMemory } from './callTileOrder';
 
-/** So long after the end it still counts as the same call: loading the page again leaves it, and a slow line takes its time. */
+/** So long after a lost line, or after the page was loaded again, it still counts as the same call. */
 export const KEPT_MS = 10 * 60_000;
 
 type Saved = TileMemory & { ended?: number };
 type Shelf = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-export function tilePicks(calls: Readable<ReadonlyMap<string, unknown>>, shelf: Shelf | null, now: () => number = Date.now) {
+export function tilePicks(calls: Readable<ReadonlyMap<string, { lifecycle?: string }>>, shelf: Shelf | null, now: () => number = Date.now) {
 	const known = writable<ReadonlyMap<string, TileMemory>>(new Map());
 	const keyOf = (call: string) => `wabi.call-tiles.${call}`;
 
@@ -42,18 +43,19 @@ export function tilePicks(calls: Readable<ReadonlyMap<string, unknown>>, shelf: 
 		write(call, next);
 	}
 
-	let running = new Set<string>();
+	/** The calls that run, and whether the line of each is lost: it is joining once more, or gave up. */
+	let running = new Map<string, boolean>();
 	const endedNow = (call: string) => { const memory = get(known).get(call) ?? read(call); if (memory) write(call, { ...memory, ended: now() }); };
 	const stop = calls.subscribe((all) => {
-		for (const call of running) if (!all.has(call)) {
-			endedNow(call);
+		for (const [call, lost] of running) if (!all.has(call)) {
+			if (lost) endedNow(call); else write(call, null);
 			if (get(known).has(call)) known.update((old) => { const left = new Map(old); left.delete(call); return left; });
 		}
 		// The same call again: from now on it lasts as long as that one does.
 		for (const call of all.keys()) if (!running.has(call)) write(call, read(call) && of(call));
-		running = new Set(all.keys());
+		running = new Map([...all].map(([call, { lifecycle }]) => [call, lifecycle === 'reconnecting' || lifecycle === 'failed' || (lifecycle === 'joining' && Boolean(running.get(call)))]));
 	});
-	return { subscribe: known.subscribe, of, change, left: () => running.forEach(endedNow), stop };
+	return { subscribe: known.subscribe, of, change, left: () => { for (const call of running.keys()) endedNow(call); }, stop };
 }
 
 export const callTilePicks = tilePicks(callSessions, typeof sessionStorage === 'undefined' ? null : sessionStorage);

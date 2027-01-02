@@ -142,7 +142,9 @@ export class RecordingVideoComposer {
 		}
 	}
 
-	/** Thirty times a second it looks whether something changed, and calculates only then. */
+	/** Thirty times a second it looks whether something changed, and calculates only then. Who was picked counts here too. That
+	 *  one picture fills the window (`memory.filled`) does not, on purpose: that is only how this person looks at the call, and
+	 *  the recording keeps everybody. */
 	private arrange(): TileArrangement {
 		for (const [id, { videoWidth, videoHeight }] of this.videoElements) this.aspects[id] = aspectOf(videoWidth, videoHeight, this.aspects[id]);
 		const from = JSON.stringify([this.orderedTiles.map(({ id, kind }) => [id, kind, this.aspects[id]]), this.memory.picked, this.memory.whole, this.memory.order]);
