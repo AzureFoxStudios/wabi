@@ -1,4 +1,5 @@
 /** What a person reads when a server says no. Its own words are English and meant for whoever runs it; they go to the console. */
+import { limitRefusalKey } from '$lib/limitRefusal';
 import { WorkspaceError } from './bridge';
 import { Said, Told } from './said';
 
@@ -15,6 +16,8 @@ export function spoken(e: unknown, say: Say, file: string, cause: string): strin
 /** The key of the sentence. Some of them want to know what kind of file it is: `file`. */
 export function serverWords(error: WorkspaceError): string {
 	console.error('[office] server', error.status, error.message);
+	const limit = limitRefusalKey(error);
+	if (limit) return limit;
 	switch (error.status) {
 		case 401: return 'office.trouble.signin.title';
 		case 403: return 'office.trouble.readonly.title';

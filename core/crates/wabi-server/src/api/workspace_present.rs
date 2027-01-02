@@ -310,6 +310,11 @@ async fn store(
         )
         .await
 }
+/// A presentation is stored whole with each step. That leaves room on the disk for the database.
+async fn leave_room(state: &WorkspaceState, session: &Session) -> Result<()> {
+    let bytes = serialize(session)?.to_string().len();
+    Ok(crate::upload_limits::require_room(std::path::Path::new(&state.app.config.data_dir), bytes as u64).await?)
+}
 async fn load_current(
     state: &WorkspaceState,
     id: &str,
@@ -368,7 +373,7 @@ async fn start(
     if owned>=1000{return Err(bad("Presentation record limit reached"));}
     let copy=artifact.clone();let(slides,aspect)=tokio::task::spawn_blocking(move||{let data=crdt::data(&crdt::load(&copy)?)?;Ok::<_,AppError>((rendition(&data)?,data["aspect"].as_f64().unwrap_or(16.0/9.0)))}).await.map_err(|_|bad("Invalid deck"))??;
     let session=Session{id:input.id,artifact_id:artifact.id,owner_user_id:auth.user_id as u64,channel_id:input.channel_id,controller:auth.user_id as u64,controller_generation:1,sequence:1,slide_id:slides[0].id.clone(),edition:uuid::Uuid::new_v4().to_string(),slides,source_sequence:artifact.sequence,blank:false,paused:false,ended:false,instance:state.runtime.instance.clone(),aspect,controller_lost:false,questions:vec![]};
-    let value=serialize(&session)?;crate::writing_limits::admit_document(&state.app,auth.user_id,value.to_string().len()).await?;
+    let value=serialize(&session)?;crate::writing_limits::admit_whole_document(&state.app,auth.user_id,value.to_string().len()).await?;
     state.app.wdb.workspace_put(auth.user_id as u64,&format!("session:{}",session.id),0,session.owner_user_id,value).await?;renew(&state,&session,None).await;
     Ok(Json(response(&state,&session,auth.user_id,None).await))
 
@@ -633,6 +638,9 @@ async fn control(
                 _ => return Err(bad("Unknown presentation action")),
             }
             session.sequence += 1;
+            if !session.ended {
+                leave_room(&state, &session).await?;
+            }
             store(&state, &row, &session, auth.user_id as u64).await?;
             if session.ended {
                 state.runtime.presentations.lock().await.remove(&session.id);
@@ -729,6 +737,7 @@ async fn question(
                 }
             }
             session.sequence += 1;
+            leave_room(&state, &session).await?;
             store(&state, &row, &session, auth.user_id as u64).await?;
             Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })

@@ -15,6 +15,7 @@ use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 use crate::upload_uses::upload_name;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 fn album_json(album: &wabidb::domain::Album, item_count: usize, preview_items: Vec<Value>) -> Value {
@@ -238,6 +239,7 @@ async fn create_album(
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &payload.scope_id).await?;
+            writing_limits::admit_entry(&state, auth.user_id, Words { names: vec![&payload.name], body: "" }, "", None).await?;
             let album_id = state
                 .wdb
                 .create_album(
@@ -359,8 +361,14 @@ async fn append_admitted_item(
     payload: AddItemPayload,
 ) -> Result<Value> {
     crate::bot_surface_limits::admit_write(state, auth, &album.scope_id).await?;
+    let url = crate::upload_uses::plain_upload_path(&payload.attachment_url);
+    let words = Words {
+        names: vec![&payload.attachment_name, payload.attachment_mime.as_deref().unwrap_or("")],
+        body: payload.caption.as_deref().unwrap_or(""),
+    };
+    writing_limits::admit_entry(state, auth.user_id, words, &url, None).await?;
     let new = NewItem {
-        url: &crate::upload_uses::plain_upload_path(&payload.attachment_url),
+        url: &url,
         name: &payload.attachment_name,
         caption: payload.caption.as_deref(),
         size: payload.attachment_size,
@@ -498,6 +506,11 @@ async fn delete_item(
         .await
 }
 
+/// What an item holds: a change stores it whole once more.
+fn item_bytes(item: &wabidb::domain::AlbumItem) -> usize {
+    item.url.len() + item.name.len() + item.caption.as_ref().map_or(0, String::len)
+}
+
 /// Cover one picture as a spoiler, or uncover it. Who may take it out may do this.
 async fn set_item_spoiler(
     auth: AuthUser,
@@ -515,6 +528,7 @@ async fn set_item_spoiler(
             let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;
             require_item_right(&state, &auth, &album, &item).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            writing_limits::admit_bytes(&state, auth.user_id, item_bytes(&item)).await?;
             if !state.wdb.set_album_item_spoiler(&album_id, &item_id, payload.spoiler, auth.user_id as u64).await? {
                 return Err(gone());
             }
@@ -557,6 +571,9 @@ async fn set_item_words(
             }
             let caption = payload.caption.as_deref().map(str::trim).filter(|caption| !caption.is_empty());
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            let words = Words { names: vec![name], body: caption.unwrap_or("") };
+            let before = Words { names: vec![&item.name], body: item.caption.as_deref().unwrap_or("") };
+            writing_limits::admit_entry(&state, auth.user_id, words, &item.url, Some(before)).await?;
             if !state.wdb.set_album_item_words(&album_id, &item_id, name, caption, auth.user_id as u64).await? {
                 return Err(gone());
             }
@@ -587,8 +604,9 @@ async fn reorder_items(
                 return Err(AppError::BadRequest(format!("Only an album of up to {MAX_ARRANGED_ITEMS} items can be put in order")));
             }
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            writing_limits::admit_bytes(&state, auth.user_id, 0).await?;
             match state.wdb.arrange_album(&album_id, &payload.item_ids, auth.user_id as u64).await? {
-                Arranged::Saved => {}
+                Arranged::Saved(bytes) => writing_limits::was_written(&state, auth.user_id, bytes).await,
                 Arranged::NotTheAlbum => return Err(AppError::Conflict(
                     "The order was not saved: it has to name every item of the album once, and somebody may have added or removed one meanwhile".into(),
                 )),

@@ -81,7 +81,8 @@ export async function captureScope():Promise<Scope>{
     if(!owner.isCurrent())throw new WorkspaceError(401,'Account changed while opening the workspace.');
     return {scopeId:owner.scopeId,server,isCurrent:()=>owner.isCurrent()&&getServerUrl().replace(/\/$/,'')===server};
 }
-export class WorkspaceError extends Error {constructor(public status:number,message:string){super(message);}}
+/** `code` names a limit that was reached (limitRefusal.ts). */
+export class WorkspaceError extends Error {constructor(public status:number,message:string,public code?:string){super(message);}}
 
 export async function request<T>(scope:Scope,path:string,body?:unknown,method?:string,signal?:AbortSignal):Promise<T>{
     const current=()=>{if(!scope.isCurrent())throw new WorkspaceError(401,'Account or server changed. Local work is retained.');};
@@ -118,7 +119,7 @@ export async function request<T>(scope:Scope,path:string,body?:unknown,method?:s
         try {value=JSON.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();}
         catch {throw new WorkspaceError(response.ok?502:response.status,'Server did not return workspace data.');}
         current();
-        if(!response.ok)throw new WorkspaceError(response.status,String(typeof value.error==='string'?value.error:typeof value.message==='string'?value.message:`Workspace request failed (${response.status})`).slice(0,2000));
+        if(!response.ok)throw new WorkspaceError(response.status,String(typeof value.error==='string'?value.error:typeof value.message==='string'?value.message:`Workspace request failed (${response.status})`).slice(0,2000),typeof value.code==='string'?value.code:undefined);
         return value as T;
     } finally {clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }

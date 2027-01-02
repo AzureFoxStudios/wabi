@@ -594,7 +594,7 @@ impl DownloadContent {
         length: u64,
     ) -> impl futures_util::Stream<Item = std::io::Result<Vec<u8>>> + Send + 'static {
         let state = (self.file.clone(), self.stamp.clone(), start, length);
-        futures_util::stream::unfold(Some(state), |state| async move {
+        let pieces = futures_util::stream::unfold(Some(state), |state| async move {
             let (file, stamp, pos, remaining) = state?;
             if remaining == 0 {
                 return None;
@@ -627,7 +627,9 @@ impl DownloadContent {
                 }
                 Err(error) => Some((Err(error), None)),
             }
-        })
+        });
+        // Packing (gzip) asks once more after the last piece. `unfold` alone panics then, and the line breaks.
+        futures_util::StreamExt::fuse(pieces)
     }
 }
 

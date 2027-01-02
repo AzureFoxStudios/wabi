@@ -271,6 +271,11 @@ impl Socket {
         Self::transport(&self.app, Method::POST, &self.path(), "41".into()).await;
     }
 
+    /// The line itself ends, not only what runs on it.
+    pub async fn hang_up(self) {
+        Self::transport(&self.app, Method::POST, &self.path(), "1".into()).await;
+    }
+
     pub async fn emit(&self, event: &str, data: Value) {
         Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([event, data]))).await;
     }

@@ -18,7 +18,7 @@
 	import { canFriendUser } from '$lib/friendshipRelation';
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
 	import { Said, serverWords, Told } from './serverWords';
-	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
+	import { ArtifactSession, atLimit, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor, type Described } from './anchors';
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
@@ -207,10 +207,15 @@
 		}
 		try { await session.publish(mode); }
 		catch (e) {
+			// My newest changes wait for room. Who may open the file is decided now all the same.
+			if (atLimit(e) && mode === 'live' && session.record.meta?.mode === 'live') return access();
 			if (session.record.meta || !(e instanceof WorkspaceError) || ![400, 413, 422].includes(e.status)) throw e;
 			console.error('[office] sharing refused', e);
 			throw new Said($_('office.trouble.refused.title', { values: { file } }));
 		}
+		await access();
+	}
+	async function access() {
 		await session.access(grants, channelId || null, channelRole, mode, accessRevision || session.record.meta!.accessRevision);
 		if (alive) shareOpen = false;
 	}

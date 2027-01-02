@@ -126,7 +126,8 @@ through accepted writes, including cancellation, across workspace content,
 Project card/wiki/assistant routes, roster updates, jobs and media operations.
 Ordinary API JSON now has a separate 2 MiB streaming budget (17 MiB for work in
 shared documents, sheets and presentations), including
-unauthenticated auth and whiteboard document writes; raw file transfers retain
+whiteboard document writes, and requests to sign in or register one of 64 KiB;
+raw file transfers retain
 their larger limits. Lower operator and route-local budgets still apply.
 Whiteboard role changes require the owner, malformed policy fields fail closed,
 and HTTP/live saves serialize policy and version admission through completion;
