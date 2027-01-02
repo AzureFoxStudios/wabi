@@ -114,6 +114,14 @@ try {
 	const toTop = () => body(hand).evaluate((one) => one.scrollTo(0, 0));
 	const send = await week(hand).getByRole('button', { name: 'Send', exact: true }).boundingBox();
 	assert.ok(send.y + send.height <= 844, 'Send is on the screen without scrolling');
+	// Seven days, the sentence and the switch fit on a small phone too, or nobody finds the single hours.
+	for (const [width, height] of [[360, 640], [390, 844]]) {
+		await app.resize(hand, { width, height });
+		await hand.waitForTimeout(300);
+		const [high, room] = await body(hand).evaluate((one) => [one.scrollHeight, one.clientHeight]);
+		await app.picture(hand, `hours-phone-${width}`);
+		assert.ok(high <= room + 1, `${width}x${height}: ${high} in ${room}`);
+	}
 	// 20 to 23 in Bangkok is an afternoon in Madrid.
 	const afternoons = body(hand).getByRole('button', { name: /, Afternoon/ });
 	await body(hand).getByRole('button', { name: /, Afternoon, 1 others can/ }).first().waitFor();
@@ -123,9 +131,15 @@ try {
 	assert.equal(await marks(hand), 2, 'a finger that moves marks nothing');
 	await fits(hand, 'the week on a phone');
 	await app.picture(hand, 'hours-phone-fields');
+	await app.resize(hand, { width: 360, height: 640 });
+	await body(hand).getByRole('button', { name: 'Nights too' }).tap();
+	await hand.waitForTimeout(300);
+	assert.ok(await body(hand).locator('.top').evaluateAll((tops) => tops.every((top) => top.scrollWidth <= top.clientWidth + 1)), 'the times on top run into each other');
+	await app.picture(hand, 'hours-phone-nights');
+	await app.resize(hand, { width: 390, height: 844 });
 	await week(hand).getByRole('radio', { name: 'Single hours' }).tap();
 	await hand.waitForTimeout(300);
-	const before = await marks(hand), cell = body(hand).locator('.hour').nth(38);
+	const before = await marks(hand), cell = body(hand).locator('.hour').nth(80);
 	for (const hold of [0, 900]) {
 		await toTop();
 		await swipe(cell, 220, hold);

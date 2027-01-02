@@ -14020,12 +14020,12 @@
     "part_morning": "Morning",
     "part_afternoon": "Afternoon",
     "part_evening": "Evening",
-    "by_field": "Whole fields",
+    "by_field": "Parts of the day",
     "by_hour": "Single hours",
     "how_to_mark": "How to mark",
     "nights_too": "Nights too",
-    "tap_fields": "Tap what works. A word on top takes the whole week.",
-    "tap_hours": "Tap the hours you can, or drag over them with the mouse.",
+    "tap_fields": "Tap when you can. Times are in your own clock.",
+    "tap_hours": "Click or drag over the hours you can. Times are in your own clock.",
     "dots_others": "A dot is somebody else who can.",
     "number_others": "The number is how many others can.",
     "as_last_time": "Marked as last time.",
@@ -14065,7 +14065,9 @@
     "throw_hours_body": "The question and everybody's hours are erased, and that can't be undone.",
     "hours_too_late": "Your hours for “{title}” came too late: an hour was picked, or nobody asks any more.",
     "news_when": "{name} asks when you can: {title}",
-    "news_all_answered": "Everybody said when they can: {title}. Pick the hour."
+    "news_all_answered": "Everybody said when they can: {title}. Pick the hour.",
+    "top_part": "A word on top takes the whole week.",
+    "top_day": "A day on top takes the whole day."
   },
   "shader": {
     "play": "Play",

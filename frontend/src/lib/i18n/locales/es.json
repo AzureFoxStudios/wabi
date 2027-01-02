@@ -14020,12 +14020,12 @@
     "part_morning": "Mañana",
     "part_afternoon": "Tarde",
     "part_evening": "Noche",
-    "by_field": "Por partes",
+    "by_field": "Partes del día",
     "by_hour": "Por horas",
     "how_to_mark": "Cómo marcar",
     "nights_too": "También de madrugada",
-    "tap_fields": "Toca lo que te venga bien. Una palabra de arriba marca toda la semana.",
-    "tap_hours": "Toca las horas que puedes, o arrastra con el ratón.",
+    "tap_fields": "Toca cuándo puedes. Las horas son las tuyas.",
+    "tap_hours": "Haz clic o arrastra sobre las horas que puedes. Las horas son las tuyas.",
     "dots_others": "Un punto es otra persona que puede.",
     "number_others": "El número dice cuántos más pueden.",
     "as_last_time": "Marcado como la última vez.",
@@ -14065,7 +14065,9 @@
     "throw_hours_body": "Se borran la pregunta y las horas de todos, y no se puede deshacer.",
     "hours_too_late": "Tus horas para «{title}» llegaron tarde: ya se eligió una hora, o ya nadie pregunta.",
     "news_when": "{name} pregunta cuándo puedes: {title}",
-    "news_all_answered": "Todos dijeron cuándo pueden: {title}. Elige la hora."
+    "news_all_answered": "Todos dijeron cuándo pueden: {title}. Elige la hora.",
+    "top_part": "Una palabra de arriba marca toda la semana.",
+    "top_day": "Un día de arriba marca el día entero."
   },
   "shader": {
     "play": "Reproducir",

@@ -1,12 +1,12 @@
 <!--
-	The days somebody asked about, to mark when one can. Whole fields for a thumb, single hours for who wants
+	The days somebody asked about, to mark when one can. Parts of the day for a thumb, single hours for who wants
 	them. Only a mouse paints: a finger that moves over the page scrolls it, here as everywhere.
 -->
 <script lang="ts">
 	import { _, currentLocale } from '$lib/i18n';
 	import { daysOf, isEmpty, markedIn, momentOfHalf, mostIn, painted, PARTS, pressed, type Day, type Field, type Free, type Span } from './hours';
 
-	let { span, free, others = [], named = true, byHour = false, nights = false, now, onchange }: {
+	let { span, free, others = [], named = true, byHour = false, nights = false, now, onchange, onnights }: {
 		span: Span;
 		free: Free;
 		/** How many others could begin at each half hour. */
@@ -17,6 +17,8 @@
 		nights?: boolean;
 		now: number;
 		onchange: (free: boolean[]) => void;
+		/** Nights are out of the way until somebody wants them. */
+		onnights: () => void;
 	} = $props();
 
 	const DAYS_AT_ONCE = 7;
@@ -26,6 +28,9 @@
 	const hourOf = (hour: number) => new Date(2027, 0, 4, hour).getTime();
 	/** Not `formatRange`: for an evening that ends at midnight it writes both dates out. */
 	const fromTo = (from: number, to: number, how: Intl.DateTimeFormatOptions = { hour: 'numeric' }) => `${write(from, how)} – ${write(to, how)}`;
+
+	/** "6–12": the word above says which 6. */
+	const bare = (hour: number) => new Intl.DateTimeFormat(locale, { hour: 'numeric' }).formatToParts(hourOf(hour)).find((part) => part.type === 'hour')!.value;
 
 	const days = $derived(daysOf(span, now));
 	const parts = $derived(PARTS.filter((part) => nights || part !== 'night'));
@@ -83,6 +88,7 @@
 			{#each week as day (day.at)}
 				<button type="button" class="top" aria-label={long(day)} onclick={() => onchange(pressed(free, hours.map((hour) => day.hours[hour])))}>{write(day.at, { weekday: 'short' })}<small>{write(day.at, { day: 'numeric' })}</small></button>
 			{/each}
+			{#if !nights}<button type="button" class="more early" aria-label={$_('meet.nights_too')} onclick={onnights}>+ {$_('meet.part_night')}</button>{/if}
 			{#each hours as hour (hour)}
 				<span class="clock">{write(hourOf(hour), { hour: 'numeric' })}</span>
 				{#each week as day, n (day.at)}
@@ -96,10 +102,10 @@
 	{/each}
 {:else}
 	<div class="fields" style:--parts={parts.length}>
-		<span></span>
+		{#if nights}<span></span>{:else}<button type="button" class="top more" aria-label={$_('meet.nights_too')} onclick={onnights}>+ {$_('meet.part_night')}</button>{/if}
 		{#each parts as part (part)}
 			{@const n = PARTS.indexOf(part)}
-			<button type="button" class="top" onclick={() => onchange(pressed(free, days.map((day) => day.parts[part])))}>{$_(`meet.part_${part}`)}<small>{fromTo(hourOf(n * 6), hourOf(n * 6 + 6))}</small></button>
+			<button type="button" class="top" onclick={() => onchange(pressed(free, days.map((day) => day.parts[part])))}>{$_(`meet.part_${part}`)}<small>{bare(n * 6)}–{bare(n * 6 + 6)}</small></button>
 		{/each}
 		{#each days as day (day.at)}
 			<span class="day">{write(day.at, { weekday: 'short' })}<small>{write(day.at, { day: 'numeric', month: 'short' })}</small></span>
@@ -125,6 +131,8 @@
 	.field { min-height:44px; }
 	.hour { height:24px; border-color:var(--w-line); border-radius:3px; }
 	.top { min-height:44px; border-style:dashed; line-height:1.25; }
+	.more { border-color:transparent; color:var(--w-mute); }
+	.early { grid-column:1 / -1; min-height:28px; }
 	.hours .top { border-color:transparent; }
 	small { display:block; color:var(--w-mute); font-size:11px; white-space:nowrap; }
 	.day { line-height:1.25; }
@@ -138,5 +146,7 @@
 	.count { font-size:11px; line-height:1; }
 	.hour .dots { inset:0; place-content:center; align-items:center; }
 	.hour .count { inset:0; display:grid; place-content:center; }
-	@media (pointer: coarse) { .hour { height:34px; } }
+	@media (pointer: coarse) { .hour { height:34px; } .early { min-height:44px; } }
+	/* As high as seven days leave room for: 400px is everything else on the sheet. */
+	@media (max-width: 768px) { .fields { gap:6px; } .field { min-height:clamp(34px, calc((100dvh - 400px) / 7), 48px); } }
 </style>

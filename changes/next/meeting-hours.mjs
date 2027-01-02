@@ -15,7 +15,7 @@ export default async ({ page, open, world }) => {
 	await open.room('general');
 	await page.getByRole('article', { name: 'Build the raft' }).getByRole('button', { name: 'Say when you can' }).click();
 	const week = page.getByRole('dialog', { name: 'When can you?' });
-	await week.getByRole('radio', { name: 'Whole fields' }).click();
+	await week.getByRole('radio', { name: 'Parts of the day' }).click();
 	await week.getByRole('button', { name: /, Evening/ }).nth(2).click();
 	await week.getByRole('button', { name: /, Afternoon/ }).nth(5).click();
 	return week;
