@@ -1,6 +1,6 @@
 # Moderation policy files and recovery
 
-**Status:** current worktree; verify a disposable restart before deploying.
+**Status:** in `main` and live. Try a restart on a copy before you change these files by hand on a real server.
 
 An Authority keeps local account/channel restrictions in `blacklist.txt` and Server Center rules, cases, privacy policy, staff and self-selected community role gates, member community role choices, and temporary join controls in `server_center.json` under its data directory. These files belong to that Authority. There is no Wabi-wide ban list.
 
