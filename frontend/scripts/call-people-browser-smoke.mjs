@@ -121,24 +121,32 @@ try {
 			await roomSees(false, `after ${what}`);
 		}
 	}, { fresh: false });
-	await step('Leave pressed twice, or a moment after the other one has hung up: the call is over, and the room goes on', async () => {
-		for (const first of [ann, cat]) {
+	// By then something else stands in the place of the key: the Leave of the room, or Send under the folded bar.
+	await step('Leave pressed twice, or a moment after the other one has hung up: the press too many reaches nothing, and the room goes on', async () => {
+		for (const [first, leave] of [[ann, '.call-dock [data-call-leave]'], [cat, '.call-dock [data-call-leave]'], [ann, '.docked-leave']]) {
 			await ann.ring(cat); await ringing(cat, ann); await cat.answer();
 			await ann.page.locator('.call-head__title').filter({ hasText: `Call with ${cat.name}` }).waitFor();
-			const pressed = ann.page.evaluate((twice) => new Promise((done) => {
-				const { left, top, width, height } = document.querySelector('.call-dock [data-call-leave]').getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
-				const press = () => document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
-				const again = () => setTimeout(() => { press(); setTimeout(done, 500); }, 100);
-				if (twice) { press(); return again(); }
-				void import('/src/lib/callSessionManager.ts').then(({ callSessions }) => {
-					let over = false;
-					callSessions.subscribe((calls) => { if (!over && [...calls.values()].every(({ kind }) => kind === 'channel')) { over = true; again(); } });
+			if (leave === '.docked-leave') await ann.page.getByRole('button', { name: 'Minimize call' }).click();
+			await ann.page.locator(leave).waitFor();
+			await ann.page.evaluate(async (leave) => {
+				const { callSessions } = await import('/src/lib/callSessionManager.ts');
+				const { left, top, width, height } = document.querySelector(leave).getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+				const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+				window.pressThere = () => document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
+				const over = new Promise((resolve) => callSessions.subscribe((calls) => { if ([...calls.values()].every(({ kind }) => kind === 'channel')) resolve(); }));
+				window.reached = over.then(() => wait(100)).then(async () => {
+					let reached = null;
+					document.addEventListener('click', ({ target }) => { reached = target.outerHTML.slice(0, 150); }, { capture: true, once: true });
+					window.pressThere(); await wait(500);
+					return reached;
 				});
-			}), first === ann);
-			if (first === cat) await cat.hangUp();
-			await pressed; await lab.ended(cat);
+			}, leave);
+			await (first === ann ? ann.page.evaluate(() => window.pressThere()) : cat.hangUp());
+			const why = `${first === ann ? 'two presses' : 'a press just after cat had hung up'} (${leave})`;
+			assert.equal(await ann.page.evaluate(() => window.reached), null, why);
 			const { inCall, mode } = await ann.state();
-			assert.deepEqual({ inCall, mode }, { inCall: true, mode: 'channel' }, first === ann ? 'after two presses on Leave' : 'after a press on Leave just after cat had hung up');
+			assert.deepEqual({ inCall, mode }, { inCall: true, mode: 'channel' }, `the room after ${why}`);
+			await lab.ended(cat);
 		}
 	}, { fresh: false });
 	// The server notices up to 45 seconds later that the connection from the old network is gone. Until then it lists Dan with both.

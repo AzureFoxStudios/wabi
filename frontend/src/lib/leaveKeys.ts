@@ -16,6 +16,7 @@ export function keepLeavePlacesQuiet(): () => void {
 		before = calls;
 		for (const id of over) for (const key of document.querySelectorAll(`[data-leaves="${CSS.escape(id)}"]`)) {
 			const { left, right, top, bottom } = key.getBoundingClientRect(); // the page is not drawn again yet
+			if (!key.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) continue; // in a folded panel, or under something else
 			const stop = (event: MouseEvent) => {
 				if (get(callSessions).has(id) || event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
 				event.preventDefault();
