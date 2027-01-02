@@ -13895,5 +13895,47 @@
     "needs_words": "Escribe algo después de /{name}.",
     "send_as_message": "Enviar como mensaje",
     "no_channel": "Ningún canal se llama “{name}”."
+  },
+  "shader": {
+    "play": "Reproducir",
+    "pause": "Pausa",
+    "play_named": "Reproducir {name}",
+    "back": "Volver al principio",
+    "copy": "Copiar los valores",
+    "copied": "Valores copiados",
+    "text": "El texto del archivo",
+    "big": "Abrir en grande",
+    "all_knobs": "Los {count} ajustes",
+    "line": "Línea {line}",
+    "try_anyway": "Probar igual",
+    "picture_over": "Imagen",
+    "without_light": "Su parte light() no se ve aquí.",
+    "picture": {
+      "noise": "Ruido",
+      "sprite": "Barquito",
+      "white": "Blanco",
+      "black": "Negro",
+      "flat": "Plano",
+      "clear": "Transparente"
+    },
+    "trouble": {
+      "empty": "Este archivo está vacío",
+      "bracket": "Un paréntesis no tiene pareja: {word}",
+      "no_start": "Este archivo no dibuja nada por sí solo",
+      "other_file": "Necesita otro archivo que no está aquí",
+      "passes": "Dibuja en varias pasadas. Wabi todavía no puede reproducir eso",
+      "three_d": "Es para cosas en 3D. Wabi todavía no puede reproducir eso",
+      "other_kind": "Wabi todavía no puede reproducir este tipo de shader",
+      "corners_only": "Solo mueve esquinas y no pinta nada",
+      "unknown_word": "Wabi no conoce la palabra {word}",
+      "wrong_type": "Algo no encaja en {word}",
+      "unreadable": "Wabi no puede leer este shader",
+      "heavy": "Este pesa demasiado para tu equipo",
+      "no_drawing": "Tu navegador no puede reproducir shaders",
+      "not_loaded": "No se pudo cargar el archivo",
+      "too_long": "Este archivo es demasiado largo para un shader"
+    },
+    "opens": "Shader, se reproduce al abrirlo",
+    "say": "Di qué te parece este shader."
   }
 }

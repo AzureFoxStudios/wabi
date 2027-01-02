@@ -25,6 +25,7 @@
 		isZipFile,
 		type AlbumAnnouncement
 	} from './messageItemUtils';
+	import { isShaderFile } from '$lib/shaders/shaderFile';
 	import { isBookFile } from '$lib/bookFile';
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
@@ -53,7 +54,12 @@
 		: (message.isSpoiler || forceSpoiler || $activeServerSpoilAll || $displayEnhancementSettingsStore.spoilerAllMessagesEnabled);
 	/** "+3" was pressed: a message says what it holds, whatever kind the files are. */
 	let allFilesShown = false;
-	$: moreFiles = (message.files?.length ?? 0) > 4 && !allFilesShown;
+	/** A shader needs room for its sliders, so it stands under the others. */
+	$: shaderFiles = keepReason || (message.files?.length ?? 0) < 2 ? [] : (message.files ?? []).filter((file) => isShaderFile(file.fileName) && !isEncryptedAttachment(file));
+	$: gridFiles = (message.files ?? []).filter((file) => !shaderFiles.includes(file));
+	/** What a shader can paint with: only pictures of its own message, and none that is still covered. */
+	$: shaderPictures = shaderFiles.length ? gridFiles.filter((file) => isImage(file.fileName) && !isEncryptedAttachment(file) && !closed(file)).map((file) => ({ src: file.smallCopy ? smallUrl(plainFileUrl(file.fileUrl)) : plainFileUrl(file.fileUrl), name: file.fileName ?? '' })) : [];
+	$: moreFiles = gridFiles.length > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
 	const coverOf = (file: { fileUrl?: string }): string => attachmentCover(message.id, file);
 	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file), effectiveSpoiler);
@@ -115,6 +121,16 @@
 	$: albumUploading = albumAnnouncement !== null && albumAnnouncementUploadName === albumAnnouncement.name;
 	$: albumWords = albumCardWords($_, { deleted: albumAnnouncementDeleted, uploading: albumUploading, count: message.files?.length ?? 0 });
 </script>
+
+<!-- What covers a message with one in it is the message's own cover (MessageContent.svelte). -->
+{#snippet shaderCard(fileUrl: string | undefined, name: string, size: number | undefined, pictures: { src: string; name: string }[])}
+	<div class="shader-container">
+		{#await import('./MessageShader.svelte')}<div class="shader-wait"></div>{:then module}<svelte:component this={module.default} src={plainFileUrl(fileUrl)} {name} {pictures} />{:catch}<!-- The file itself is below. -->{/await}
+		<a href={getFileUrl(fileUrl)} target="_blank" rel="noopener noreferrer" download={name} class="media-meta">
+			<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(name, size, true)}
+		</a>
+	</div>
+{/snippet}
 
 {#if message.type === 'file' && (message.fileUrl || message.files)}
 					{#if albumAnnouncement && message.files}
@@ -212,8 +228,8 @@
 						</div>
 					{:else if message.files && message.files.length > 1}
 						<!-- Multiple files gallery -->
-						<div class="files-gallery" class:has-more={moreFiles}>
-							{#each (allFilesShown ? message.files : message.files.slice(0, 4)) as fileAttachment, index}
+						{#if gridFiles.length}<div class="files-gallery" class:has-more={moreFiles}>
+							{#each (allFilesShown ? gridFiles : gridFiles.slice(0, 4)) as fileAttachment, index}
 								{#if isImage(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment)}
 									<!-- svelte-ignore a11y-click-events-have-key-events -->
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
@@ -242,8 +258,8 @@
 											/>
 										{/if}
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</div>
@@ -265,8 +281,8 @@
 											/>
 										{/if}
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</div>
@@ -296,8 +312,8 @@
 											</video>
 										{/if}
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</div>
@@ -313,8 +329,8 @@
 										</audio>
 										<div class="audio-file-name">{fileAttachment.fileName}</div>
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</div>
@@ -325,8 +341,8 @@
 											<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(fileAttachment.fileName, fileAttachment.fileSize, true)}
 										</a>
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</div>
@@ -348,14 +364,15 @@
 											{/if}
 										</div>
 										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: gridFiles.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{gridFiles.length - 4}</span>
 											</button>
 										{/if}
 									</a>
 								{/if}
 							{/each}
-						</div>
+						</div>{/if}
+						{#each shaderFiles as shader}{@render shaderCard(shader.fileUrl, shader.fileName ?? '', shader.fileSize, shaderPictures)}{/each}
 						{@const zipFiles = message.files.filter((fileAttachment) => isZipFile(fileAttachment.fileName))}
 						{#if zipFiles.length > 0}
 							<div class="multi-zip-previews">
@@ -387,6 +404,8 @@
 								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
 							</a>
 						</div>
+						{:else if isShaderFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
+						{@render shaderCard(message.fileUrl, message.fileName ?? '', message.fileSize, [])}
 						{:else if isImage(message.fileName) && !isEncryptedAttachment(message)}
 						<!-- Display image inline -->
 						<div class="image-container">

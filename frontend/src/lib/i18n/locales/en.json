@@ -13895,5 +13895,47 @@
     "needs_words": "Write something after /{name}.",
     "send_as_message": "Send as message",
     "no_channel": "No channel is called “{name}”."
+  },
+  "shader": {
+    "play": "Play",
+    "pause": "Pause",
+    "play_named": "Play {name}",
+    "back": "Back to the start",
+    "copy": "Copy the values",
+    "copied": "Values copied",
+    "text": "The file's text",
+    "big": "Open big",
+    "all_knobs": "All {count} settings",
+    "line": "Line {line}",
+    "try_anyway": "Try anyway",
+    "picture_over": "Picture",
+    "without_light": "Its light() part isn't shown here.",
+    "picture": {
+      "noise": "Noise",
+      "sprite": "Little boat",
+      "white": "White",
+      "black": "Black",
+      "flat": "Flat",
+      "clear": "See-through"
+    },
+    "trouble": {
+      "empty": "There's nothing in this file",
+      "bracket": "A bracket has no partner: {word}",
+      "no_start": "This file draws nothing by itself",
+      "other_file": "It needs another file that isn't here",
+      "passes": "It draws in several rounds. Wabi can't play that yet",
+      "three_d": "It's made for 3D things. Wabi can't play that yet",
+      "other_kind": "Wabi can't play this kind of shader yet",
+      "corners_only": "It only moves corners and paints nothing",
+      "unknown_word": "Wabi doesn't know the word {word}",
+      "wrong_type": "Something doesn't fit together at {word}",
+      "unreadable": "Wabi can't read this shader",
+      "heavy": "This one is too heavy for your computer",
+      "no_drawing": "Your browser can't play shaders",
+      "not_loaded": "The file didn't load",
+      "too_long": "This file is too long for a shader"
+    },
+    "opens": "Shader, plays when you open it",
+    "say": "Say what you think of this shader."
   }
 }
