@@ -41,7 +41,7 @@ try {
 		return page;
 	};
 	/** The server announces a change; the stand-in cannot. */
-	const hears = async (page) => { if (standIn) { await page.reload(); await page.waitForTimeout(1500); await toTheRoom(page); } };
+	const hears = async (page) => { if (standIn) { await page.reload(); await page.locator('.mobile-bottom-nav:visible, nav.channel-sidebar:visible').first().waitFor({ timeout: 90_000 }); await toTheRoom(page); } };
 	const computer = await app.device({ viewport: { width: 1360, height: 900 }, timezoneId: 'Asia/Bangkok' });
 	const pocket = await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: 'Europe/Madrid' });
 	const desk = await open(computer, mina), hand = await open(pocket, theo);
