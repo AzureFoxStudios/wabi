@@ -103,6 +103,8 @@
 	export let openTaskField: ((todo: Todo, field: TaskField, opener?: HTMLElement | null) => void) | null = null;
 	/** A task of one's own Planner, or a card everybody in the project sees. */
 	export let cardKind: 'task' | 'card' = 'task';
+	/** What "Copy text" copies, where a card here does not hold all of it. */
+	export let textOf: (todo: Todo) => string | (() => Promise<string>) = (todo) => [todo.title, todo.description?.trim()].filter(Boolean).join('\n\n');
 	/** The room of the project, for the address of its cards. */
 	export let channelId = '';
 	/** What takes a card away here; without it the menu has no such entry. */
@@ -184,7 +186,7 @@
 		actions: () => ({
 			open: () => click(todo),
 			...(kind === 'card' ? { href: cardLink(room, todo.id) } : { newTab: ownTab('task', todo.id) }),
-			copyText: [todo.title, todo.description?.trim()].filter(Boolean).join('\n\n'),
+			copyText: textOf(todo),
 			own: [
 				...(claimable(todo) && !readOnly ? [{ id: 'claim', label: claimLabel(todo), icon: 'check', onSelect: () => claim(todo) } satisfies MenuEntry] : []),
 				...(openField && !readOnly ? fieldItems(todo) : [])

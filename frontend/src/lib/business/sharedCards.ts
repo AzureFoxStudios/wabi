@@ -37,6 +37,27 @@ export type ProjectCard = {
 	waitedForBy?: string[];
 };
 
+/**
+ * A finished card as the list brings it: nearly all the text of a big project is in those, and a board shows
+ * one line of it. The texts come when somebody opens the card, copies it or searches (`wholeCard`, projectCardApi.ts).
+ */
+export type ShortCard = Omit<ProjectCard, 'description' | 'notes' | 'checklist'> & {
+	/** The first line of its description, and how far its checklist was. */
+	short: { start: string; steps: number; ticked: number };
+};
+export type ListedCard = ProjectCard | ShortCard;
+export const isShort = (card: ListedCard): card is ShortCard => 'short' in card;
+/** Enough for a place that shows a line or two. */
+export const startOf = (card: ListedCard): string => (!isShort(card) ? card.description : [...card.short.start].length < START ? card.short.start : `${card.short.start.trimEnd()}…`);
+/** As much of it as the server gives (`without_texts` in api/project_tasks.rs). */
+const START = 80;
+/** The checklist in numbers, or null without one. */
+export function stepsOf(card: Pick<ProjectCard, 'checklist'> | Pick<ShortCard, 'short'>): { done: number; total: number } | null {
+	if ('short' in card) return card.short.steps ? { done: card.short.ticked, total: card.short.steps } : null;
+	const list = card.checklist ?? [];
+	return list.length ? { done: list.filter((item) => item.done).length, total: list.length } : null;
+}
+
 export type ProjectMember = { id: number; name: string; isBot: boolean };
 
 /** What the editor's fields hold: dates and hours as the inputs write them, "" for no assignee. */
@@ -138,7 +159,7 @@ export function mergeCardDraft(opened: CardDraft, draft: CardDraft, theirs: Card
 }
 
 /** A portable saved snapshot. Keep the allowlist explicit, including nested records. */
-export function cardHandoff(card: ProjectCard, cards: ProjectCard[], members: ProjectMember[]): string {
+export function cardHandoff(card: ProjectCard, cards: ListedCard[], members: ProjectMember[]): string {
 	const assignee = members.find((member) => member.id === card.assigneeUserId);
 	const day = (value?: number | null) =>
 		value != null && Number.isFinite(new Date(value).getTime()) ? dayInput(value) : null;
