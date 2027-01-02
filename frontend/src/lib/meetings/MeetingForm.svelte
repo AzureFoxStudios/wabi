@@ -87,6 +87,8 @@
 	let days = $state<'next' | 'after' | 'both'>('next');
 	const span = $derived(spanOf($now, days === 'after' ? 7 : 0, days === 'both' ? 14 : 7));
 	let showsNames = $state(true);
+	/** A try whose answer got lost may be there: the other way is something else, with a number of its own. */
+	function switchWay(): void { finding = !finding; operationId = uuid(); tried = false; }
 	const ready = $derived((finding || (start !== null && !passed)) && (everybody || asked.length > 0) && !saving);
 	const lengths = $derived((LENGTHS.includes(length) ? LENGTHS : [...LENGTHS, length]).map((minutes) => ({
 		value: minutes,
@@ -164,7 +166,7 @@
 		</div>
 		<p class="said" role="status">{passed ? $_('meet.passed') : when ? `${when.day} · ${when.time}` : ''}</p>
 		{/if}
-		{#if !old && finds}<button type="button" class="w-btn w-btn--quiet w-btn--sm other" onclick={() => (finding = !finding)}>{$_(finding ? 'meet.know_hour' : 'meet.find_together')}</button>{/if}
+		{#if !old && finds}<button type="button" class="w-btn w-btn--quiet w-btn--sm other" onclick={switchWay}>{$_(finding ? 'meet.know_hour' : 'meet.find_together')}</button>{/if}
 		<div>
 			<span class="w-label" id="{id}-who">{$_('meet.who')}</span>
 			<Segmented labelledby="{id}-who" value={everybody ? 'all' : 'some'} options={[{ value: 'all', label: $_('meet.everybody') }, { value: 'some', label: $_('meet.some') }]} onchange={(value) => (everybody = value === 'all')} />

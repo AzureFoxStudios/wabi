@@ -24,13 +24,13 @@
 	let all = $state(false);
 	const shown = $derived(all ? offers : offers.slice(0, AT_FIRST));
 	const total = $derived(expected(question));
-	const waitsFor = $derived(question.hours && total ? [question.createdByUserId, ...question.askedUserIds].filter((one) => !question.hours!.some((person) => person.userId === one)) : []);
+	const waitsFor = $derived(question.waitsFor ?? []);
 	const waits = $derived(!!$meetingBook.given[question.meetingId] && !$connected);
 
 	const whenIs = (half: number) => whenOf({ startsAtMillis: momentOfHalf(question, half), lengthMinutes: question.lengthMinutes }, $now, locale);
 	const clock = (half: number) => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(momentOfHalf(question, half));
 	const names = (ids: number[]) => $listOf(ids.map((one) => $nameOfPerson(one)));
-	const who = (offer: Offer) => (total && offer.howMany >= total ? $_('meet.all_can') : offer.userIds.length && offer.userIds.length <= 6 ? names(offer.userIds) : $_('meet.n_can', { values: { n: offer.howMany, of: question.answered ?? 0 } }));
+	const who = (offer: Offer) => (question.missing === 0 && offer.howMany >= (total ?? Infinity) ? $_('meet.all_can') : offer.userIds.length && offer.userIds.length <= 6 ? names(offer.userIds) : $_('meet.n_can', { values: { n: offer.howMany, of: question.answered ?? 0 } }));
 
 	/** Neighbouring hours are one line; which of them it is, whoever asked picks there. */
 	let later = $state<Record<number, string>>({});

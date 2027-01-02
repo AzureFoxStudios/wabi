@@ -380,3 +380,41 @@ test('a server that cannot look for an hour says so by not naming any', async ()
 	await open();
 	expect(get(meetingBook).questions).toBeNull();
 });
+
+test('an answer that comes back after the room was read again does not bring back what is gone', async () => {
+	reply = () => both(question());
+	connected.set(true);
+	await open();
+	let arrive = (_: Reply) => {};
+	reply = (path) => (path.endsWith('/hours') ? new Promise<Reply>((done) => { arrive = done; }) : both());
+	giveHours(questionsIn(get(meetingBook), 'room')[0], evening);
+	await settled();
+	// Somebody took the hour meanwhile.
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	arrive({ body: question({ mine: 'DwA=', answered: 1 }) });
+	await settled();
+	expect(get(meetingBook)).toMatchObject({ given: {}, questions: [] });
+});
+
+test('marked again while the first is long on its way, the later one is not dated before it', async () => {
+	reply = () => both(question());
+	connected.set(true);
+	await open();
+	sent.length = 0;
+	const ways: (() => void)[] = [];
+	reply = (path, body) => (path.endsWith('/hours') ? new Promise<Reply>((done) => ways.push(() => done({ body: question({ mine: body.free, answered: 1 }) }))) : both(question()));
+	const one = questionsIn(get(meetingBook), 'room')[0];
+	giveHours(one, evening);
+	await settled();
+	giveHours(one, evening.map((can) => !can));
+	await new Promise((done) => setTimeout(done, 120));
+	ways.shift()!();
+	await settled();
+	expect(sent).toHaveLength(2);
+	expect(sent[1].body.pressedAgoMillis).toBeLessThan(100);
+	ways.shift()!();
+	await settled();
+	expect(get(meetingBook).given).toEqual({});
+});

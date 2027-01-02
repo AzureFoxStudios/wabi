@@ -322,6 +322,11 @@ export function giveHours(question: Question, free: Free): void {
 }
 export const usualWeekOf = (): string | null => (settle() && key ? readKept(key).usual : null);
 
+/**
+ * When the last try for each came back. The server dates a press by when it arrives: a later press of the same
+ * person must not look older than one that was long on its way.
+ */
+const arrived = new Map<string, number>();
 let sending = false;
 /** Somebody pressed, or the connection came back, while answers were on their way: they go out once more right after. */
 let sendMore = false;
@@ -351,16 +356,21 @@ async function send(): Promise<void> {
 		...Object.entries(given).map(([id, one]) => ({ what: 'given' as const, id, one }))
 	];
 	for (const { what, id, one } of all) {
+		const began = ++turn;
 		let done: Meeting | Question | null = null;
 		let error: unknown = null;
 		try {
 			const { channelId, pressedAtMillis, ...answer } = one;
 			const path = what === 'pressed' ? `${at(channelId, id)}/answer` : `${at(channelId, 'questions', id)}/hours`;
-			done = await ask<Meeting | Question>(path, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - pressedAtMillis) });
+			done = await ask<Meeting | Question>(path, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - Math.max(pressedAtMillis, arrived.get(id) ?? 0)) });
 		} catch (cause) { error = cause; }
+		arrived.set(id, Date.now());
 		if (started !== epoch) break;
 		if (!done && !(error instanceof MeetingError && final(error.status))) { left = true; continue; }
-		if (done) { if (what === 'pressed') put(done as Meeting); else putQuestion(done as Question); }
+		// The room was read meanwhile, and this answer may be from before that.
+		if (done && freshOf(one.channelId) > began) await look(one.channelId);
+		else if (done) { if (what === 'pressed') put(done as Meeting); else putQuestion(done as Question); }
+		if (started !== epoch) break;
 		// Pressed again while this one was on its way: that one stays, and goes next.
 		if (book[what][id]?.pressedAtMillis === one.pressedAtMillis) {
 			const { [id]: _sent, ...rest } = book[what];

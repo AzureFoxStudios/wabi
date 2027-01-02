@@ -3,7 +3,7 @@
 //! number. That change also empties the question and erases what people marked, so that
 //! nothing is left of when somebody was free. The same happens when it is thrown away and
 //! when its last day is over.
-use super::meetings::{channel_prefix, decode, encode, encode_key, DAY_MILLIS, KNOWN_MILLIS};
+use super::meetings::{channel_prefix, decode, encode, encode_key, KNOWN_MILLIS};
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::ProjectionState;
@@ -297,7 +297,7 @@ pub(crate) mod tests {
             asked_user_ids: vec![2, 3],
             length_minutes: 60,
             voice_channel_id: None,
-            keep_millis: Some(DAY_MILLIS),
+            keep_millis: Some(crate::projections::meetings::DAY_MILLIS),
             shows_names: true,
             first_millis: 0,
             halves: 48,

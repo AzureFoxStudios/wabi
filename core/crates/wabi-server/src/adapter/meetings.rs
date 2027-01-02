@@ -83,7 +83,7 @@ impl WdbAdapter {
     }
 
     /// Also one whose time is up or that was thrown away.
-    fn stored_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<MeetingRecord>> {
+    pub(super) fn stored_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<MeetingRecord>> {
         MeetingProjection::get(&self.engine.projection_state(), channel_id, meeting_id)
     }
 
@@ -153,6 +153,10 @@ impl WdbAdapter {
             }
             // It may have been moved or renamed since: who made it is what tells a repeat.
             return if stored.created_by_user_id == actor { Ok((self.with_answers(stored)?, false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
+        }
+        // That number belongs to the meeting its question becomes.
+        if QuestionProjection::get(self.engine.projection_state(), channel_id, meeting_id)?.is_some() {
+            return Err(MeetingWriteError::Changed("This operationId was used for a question"));
         }
         let counts = |row: &MeetingRecord| (!row.is_over(now) && row.is_of_now(now)) || row.created_at_micros / 1000 > now - 60 * 60_000;
         let mine = MeetingProjection::list(&self.engine.projection_state(), channel_id)?.iter().filter(|row| row.created_by_user_id == actor && counts(row)).count();

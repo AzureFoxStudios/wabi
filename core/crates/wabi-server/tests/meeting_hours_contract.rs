@@ -93,10 +93,17 @@ async fn everybody_marks_and_whoever_asked_takes_an_hour() {
     let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo, w.moderator]).await;
     let row = asked(&w, &room, w.hana, json!({"askedUserIds": [w.milo], "note": "Bring the wheelbarrow.", "keepFor": "3d"})).await;
     assert_eq!((&row["mayTake"], &row["mine"], &row["answered"]), (&json!(true), &Value::Null, &json!(0)));
+    assert_eq!((&row["missing"], &row["waitsFor"]), (&json!(1), &json!([w.milo])));
+    // Its number is kept for the meeting it becomes.
+    let operation = row["meetingId"].as_str().unwrap().strip_prefix("meeting_").unwrap().to_owned();
+    for who in [w.hana, w.milo] {
+        let taken = json!({"operationId": operation, "title": "Another", "startsAtMillis": first(), "lengthMinutes": 60});
+        assert_eq!(w.call(Method::POST, &format!("/meetings/{room}"), &w.person(who), taken).await.0, 409);
+    }
     let (hana, milo) = (free(&[40..44, 90..96]), free(&[41..46]));
     assert_eq!(give(&w, &row, w.hana, &hana).await.0, 200);
     let (status, told) = give(&w, &row, w.milo, &milo).await;
-    assert_eq!((status, &told["mine"], &told["mayTake"]), (200, &json!(milo), &json!(false)));
+    assert_eq!((status, &told["mine"], &told["mayTake"], &told["missing"]), (200, &json!(milo), &json!(false), &json!(0)));
     assert_eq!(told["hours"].as_array().unwrap().iter().map(|one| one["userId"].as_u64().unwrap()).collect::<Vec<_>>(), [w.hana, w.milo]);
 
     for (who, half, status) in [(w.milo, 41, 403), (w.moderator, 41, 403), (w.hana, -2, 400), (w.hana, HALVES as i64 - 1, 400)] {
@@ -120,7 +127,6 @@ async fn everybody_marks_and_whoever_asked_takes_an_hour() {
     // The same press once more, and one that comes too late.
     assert_eq!(take(&w, &row, w.hana, 90).await.1["startsAtMillis"], meeting["startsAtMillis"]);
     assert_eq!((give(&w, &row, w.milo, &milo).await.0, throw_away(&w, &row, w.hana).await), (404, 404));
-    let operation = row["meetingId"].as_str().unwrap().strip_prefix("meeting_").unwrap().to_owned();
     let w = w.restart().await;
     assert_eq!(ask(&w, &room, w.hana, json!({"operationId": operation})).await.0, 404);
     assert_eq!(rows(&w), [1, 0]);
@@ -157,6 +163,11 @@ async fn whose_hours_somebody_sees() {
     // Nobody waits for somebody who left.
     w.leave(&room, w.milo).await;
     assert_eq!(seen(&w, &room, w.hana).await[0]["answered"], json!(1));
+    let waits = asked(&w, &room, w.hana, json!({"askedUserIds": [w.moderator], "showsNames": false})).await;
+    assert_eq!((&waits["missing"], waits.get("waitsFor")), (&json!(1), None), "with names off nobody hears who is missing");
+    w.leave(&room, w.moderator).await;
+    let waits = seen(&w, &room, w.hana).await.into_iter().find(|row| row["meetingId"] == waits["meetingId"]).unwrap();
+    assert_eq!(waits["missing"], json!(0));
 }
 
 #[tokio::test]

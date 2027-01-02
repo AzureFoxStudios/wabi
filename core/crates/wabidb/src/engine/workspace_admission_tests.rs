@@ -4,7 +4,7 @@ use crate::{
     command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
-const INDEXES: [&str; 17] = [
+const INDEXES: [&str; 19] = [
     "wiki_pages",
     "wiki_revisions",
     "forum_posts",

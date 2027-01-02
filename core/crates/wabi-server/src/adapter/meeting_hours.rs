@@ -58,6 +58,9 @@ impl WdbAdapter {
                 false => Err(MeetingWriteError::NotFound),
             };
         }
+        if self.stored_meeting(channel_id, meeting_id)?.is_some() {
+            return Err(MeetingWriteError::NotFound);
+        }
         // Asked and thrown away in turn would otherwise have no end.
         let counts = |row: &&QuestionRecord| row.created_by_user_id == actor && (row.is_open(now) || row.created_at_micros / 1000 > now - 60 * 60_000);
         if QuestionProjection::list(state, channel_id)?.iter().filter(counts).count() >= MOST_OF_NOW {

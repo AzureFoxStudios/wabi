@@ -60,6 +60,21 @@ fn was_asked(question: &QuestionRecord, user_id: i64) -> bool {
     question.asked_user_ids.is_empty() || question.created_by_user_id == user_id || question.asked_user_ids.contains(&user_id)
 }
 
+/// Who was asked by name and has not answered yet. Who left the room or was banned does not
+/// come, and nobody waits for them. `None`: the whole room was asked.
+async fn waited_for(state: &AppState, question: &QuestionRecord, people: &[PersonHours]) -> Option<Vec<u64>> {
+    if question.asked_user_ids.is_empty() {
+        return None;
+    }
+    let mut waited = vec![];
+    for id in question.asked_user_ids.iter().filter(|id| people.iter().all(|person| person.user_id != **id)) {
+        if channel_access::require_access(state, *id as i64, &question.channel_id).await.is_ok() {
+            waited.push(*id);
+        }
+    }
+    Some(waited)
+}
+
 /// As one reader sees them.
 pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionRecord>) -> Result<Vec<Value>> {
     let mut shown = Vec::with_capacity(rows.len());
@@ -77,9 +92,11 @@ pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionR
         });
         if was_asked(&row, auth.user_id) {
             let mut people = state.wdb.hours_of(&row)?;
+            let waited = waited_for(state, &row, &people).await;
+            value["missing"] = json!(waited.as_ref().map(Vec::len));
             value["mine"] = json!(people.iter().find(|person| person.user_id == auth.user_id as u64).map(|person| &person.free));
             if people.len() <= MOST_NAMED {
-                // Who left the room or was banned does not come, and nobody waits for them.
+                // Nor do the hours of somebody who left count.
                 let mut there = Vec::with_capacity(people.len());
                 for person in people {
                     if channel_access::require_access(state, person.user_id as i64, &row.channel_id).await.is_ok() {
@@ -90,6 +107,7 @@ pub(super) async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<QuestionR
             }
             value["answered"] = json!(people.len());
             if row.shows_names && people.len() <= MOST_NAMED {
+                value["waitsFor"] = json!(waited);
                 value["hours"] = json!(people.iter().map(|person| json!({ "userId": person.user_id, "free": person.free, "utcOffsetMinutes": person.utc_offset_minutes })).collect::<Vec<_>>());
             } else {
                 value["counts"] = json!(beginners(&row, &people));
@@ -231,12 +249,11 @@ pub(super) async fn give_hours(State(state): State<Arc<AppState>>, auth: AuthUse
             }
             writing_limits::admit_bytes(&work, auth.user_id, body.free.len()).await?;
             let me = auth.user_id as u64;
-            let answered = |people: &[PersonHours]| question.asked_user_ids.iter().all(|id| people.iter().any(|person| person.user_id == *id));
-            let before = answered(&work.wdb.hours_of(&question)?);
+            let is_first = work.wdb.hours_of(&question)?.iter().all(|person| person.user_id != me);
             let hours = PersonHours { user_id: me, free: body.free, utc_offset_minutes: body.utc_offset_minutes, at_millis: now_millis().saturating_sub(body.pressed_ago_millis.max(0)) };
             let saved = work.wdb.give_hours(&channel_id, &meeting_id, hours).await.map_err(write_error)?;
             // Whoever asked need not look every hour whether the last one has answered.
-            if !question.asked_user_ids.is_empty() && !before && answered(&work.wdb.hours_of(&saved)?) {
+            if is_first && saved.asked_user_ids.contains(&me) && waited_for(&work, &saved, &work.wdb.hours_of(&saved)?).await.is_some_and(|waited| waited.is_empty()) {
                 tell_about_question(&work, QuestionNews::AllAnswered, &saved, vec![saved.created_by_user_id], auth.user_id);
             }
             one_question(&work, &auth, saved).await

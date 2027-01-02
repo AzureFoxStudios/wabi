@@ -24,6 +24,10 @@ export interface Question extends Span {
 	/** The reader's own. Null: no answer yet. */
 	mine?: string | null;
 	answered?: number;
+	/** So many of those asked by name are still here and have not answered. Null: the whole room was asked. */
+	missing?: number | null;
+	/** Who they are, when names are shown. */
+	waitsFor?: number[] | null;
 	/** Who can when, or only how many could begin at each half hour. */
 	hours?: SentHours[];
 	counts?: number[];
@@ -54,6 +58,7 @@ export function withGiven(question: Question, given: Given | undefined, me: numb
 		...question,
 		mine: given.free,
 		answered: (question.answered ?? 0) + (question.mine == null ? 1 : 0),
+		...(question.missing && question.mine == null && question.askedUserIds.includes(me) ? { missing: question.missing - 1, waitsFor: question.waitsFor?.filter((id) => id !== me) } : {}),
 		...(question.hours ? { hours: [...question.hours.filter((person) => person.userId !== me), { userId: me, free: given.free, utcOffsetMinutes: given.utcOffsetMinutes }] }
 			: { counts: othersIn(question, me).map((count, half) => count + own[half]) })
 	};
@@ -62,9 +67,9 @@ export function withGiven(question: Question, given: Given | undefined, me: numb
 export const offersFor = (question: Question, now: number): Offer[] =>
 	question.hours ? offersOf(peopleOf(question), question, question.lengthMinutes, now) : offersByNumber(question.counts ?? [], question, question.lengthMinutes, now);
 
-/** Whoever asked is one more than those they asked. Null: the whole room was asked, and nobody knows how many that is. */
-export const expected = (question: Question) => (question.askedUserIds.length ? question.askedUserIds.length + 1 : null);
-export const allAnswered = (question: Question) => (question.answered ?? 0) >= (expected(question) ?? Infinity);
+/** How many that is in the end. Whoever asked and has not answered is not counted on. Null: nobody knows how many a whole room is. */
+export const expected = (question: Question) => (question.missing == null ? null : (question.answered ?? 0) + question.missing);
+export const allAnswered = (question: Question) => question.missing === 0;
 
 /** What a question wants from the reader: their hours, or that they pick one. */
 export const wants = (question: Question): 'hours' | 'pick' | null =>
