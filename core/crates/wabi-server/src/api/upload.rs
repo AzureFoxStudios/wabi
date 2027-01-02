@@ -81,7 +81,8 @@ impl UploadSession {
     pub(crate) fn is_first_try_of(&self, other: &Self) -> bool {
         self.uploaded_bytes == 0
             && (&self.file_name, self.file_size, &self.channel_id, self.for_album) == (&other.file_name, other.file_size, &other.channel_id, other.for_album)
-            && (self.prepared_for, self.uploader_id) == (other.prepared_for, other.uploader_id)
+            && self.prepared_for == other.prepared_for
+            && self.uploader_id == other.uploader_id
     }
     /// What it is called once it is in its place.
     pub(crate) fn final_name(&self) -> String {
