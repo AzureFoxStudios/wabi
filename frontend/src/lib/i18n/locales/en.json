@@ -546,6 +546,8 @@
     "rest_not_saved": "The server did not answer, so some of your changes may not be saved. Open the settings and check.",
     "some_not_saved": "Some of your changes were not saved. Open the settings and check.",
     "open_first_send": "Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.",
+    "again_send": "Encryption has to start again in this conversation. Nothing was sent. Open it and press the button there, then try again.",
+    "again_edit": "Encryption has to start again in this conversation. The message was not changed. Open it and press the button there, then try again.",
     "spoiler": "Spoiler"
   },
   "context_menu": {
@@ -10601,7 +10603,7 @@
     "rekey_text": "Membership or devices changed. Review the participant devices before you trust the new key.",
     "rekey_detail": "Newly added devices may not open earlier encrypted messages.",
     "again_title": "Encryption has to start again",
-    "again_text": "The server lost the encryption of this conversation, for example because an older backup was put back. Nothing is sent until everyone's devices have a new key.",
+    "again_text": "The server no longer knows that this conversation is encrypted, for example because an older backup was put back. Nothing is sent until everyone's devices have a new key.",
     "again_asked": "On the server this conversation is server-readable now. This device still encrypts it, so nothing is sent from here until encryption starts again.",
     "rekey": "Trust devices and update keys",
     "rekeying": "Updating keys…"

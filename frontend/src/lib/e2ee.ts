@@ -690,6 +690,7 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 	const key = roomStatusStorageKey(channelId);
 	const turn = ++questions;
 	const over = line();
+	const registered = deviceRegistrationSuccess.get(account);
 	let code = 0;
 	try {
 		const response = await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}`);
@@ -698,6 +699,8 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
 		delete status.startsAgain;
 		stillAt(account);
+		// The server had taken this device before the question went out, and does not list it now: it registers again at the next step.
+		if (registered && status.devices && !lists(status, registered.identity) && deviceRegistrationSuccess.get(account) === registered) deviceRegistrationSuccess.delete(account);
 		if (!status.enabled && !counts()) return status;
 		const known = cachedRoomStatus(channelId);
 		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return startingAgain.get(key) ?? known;
@@ -952,8 +955,9 @@ async function buildRoomEnvelopes(account: string, channelId: string, status: E2
 /**
  * The number of a new key. Keys are looked up by it, so none may ever come twice. Counting on is not enough: a device
  * that was away, or a server that was put back to an earlier day, knows a lower number than the others. So it is the time.
+ * A clock that is far ahead stops short of the highest first number the server takes (2^32 - 1), which leaves room to count on.
  */
-const freeEpoch = (after: number): number => Math.max(after + 1, Math.min(Math.floor(Date.now() / 1000), 0xffffffff));
+const freeEpoch = (after: number): number => Math.max(after + 1, Math.min(Math.floor(Date.now() / 1000), 0xf0000000));
 
 async function setRoom(account: string, channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
 	const identity = await ensureE2eeDeviceRegistered(account);
@@ -1047,7 +1051,7 @@ export async function rekeyE2eeRoom(channelId: string, allowNewDevices = false, 
  */
 async function keysToSendWith(channelId: string): Promise<E2eeRoomStatus> {
 	const status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen(), true);
-	if (status.startsAgain) throw new Error('Encryption has to start again. There is a button for that when the conversation is opened.');
+	if (status.startsAgain) throw new Error('Encryption has to start again, and only a person starts it: there is a button in the conversation.');
 	return status;
 }
 

@@ -36,6 +36,7 @@ export function encryptionFailureText(error: unknown, what: 'message' | 'edit'):
 	if (raw.includes('webcrypto') || raw.includes('persist') || raw.includes('key material')) return `This browser can’t keep encryption keys. Try another browser, or leave private browsing. ${nothing}`;
 	if (raw.includes('missing') && raw.includes('device')) return `Some devices aren’t ready yet: everyone needs an updated Wabi first. ${nothing}`;
 	if (raw.includes('active devices')) return get(_)(what === 'message' ? 'device_keys.full_send' : 'device_keys.full_edit', { values: { count: MAX_DEVICES } });
+	if (raw.includes('has to start again')) return get(_)(what === 'message' ? 'messages.again_send' : 'messages.again_edit');
 	if (raw.includes('conversation is opened') && what === 'message') return get(_)('messages.open_first_send');
 	if (raw.includes('pending')) return `Encryption pending: waiting for everyone's devices. ${nothing} You can choose to send server-readable instead.`;
 	if (raw.includes('confirm server-readable')) return `Confirm server-readable for your account first. ${nothing}`;

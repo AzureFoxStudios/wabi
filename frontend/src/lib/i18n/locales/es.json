@@ -546,6 +546,8 @@
     "rest_not_saved": "El servidor no respondió, así que puede que no se hayan guardado todos los cambios. Abre los ajustes y compruébalo.",
     "some_not_saved": "Algunos de tus cambios no se guardaron. Abre los ajustes y compruébalo.",
     "open_first_send": "El cifrado empieza cuando alguien abre esta conversación. No se envió nada. Ábrela y vuelve a intentarlo.",
+    "again_send": "El cifrado tiene que empezar de nuevo en esta conversación. No se envió nada. Ábrela, pulsa el botón que aparece y vuelve a intentarlo.",
+    "again_edit": "El cifrado tiene que empezar de nuevo en esta conversación. El mensaje no ha cambiado. Ábrela, pulsa el botón que aparece y vuelve a intentarlo.",
     "spoiler": "Spoiler"
   },
   "context_menu": {
@@ -10601,7 +10603,7 @@
     "rekey_text": "Han cambiado los miembros o los dispositivos. Revisa los dispositivos de los participantes antes de confiar en la clave nueva.",
     "rekey_detail": "Puede que los dispositivos recién añadidos no abran los mensajes cifrados anteriores.",
     "again_title": "El cifrado tiene que empezar de nuevo",
-    "again_text": "El servidor perdió el cifrado de esta conversación, por ejemplo porque se restauró una copia de seguridad antigua. No se envía nada hasta que los dispositivos de todos tengan una clave nueva.",
+    "again_text": "El servidor ya no sabe que esta conversación está cifrada, por ejemplo porque se restauró una copia de seguridad antigua. No se envía nada hasta que los dispositivos de todos tengan una clave nueva.",
     "again_asked": "En el servidor, esta conversación ahora es legible por el servidor. Este dispositivo la sigue cifrando, así que desde aquí no se envía nada hasta que el cifrado empiece de nuevo.",
     "rekey": "Confiar en los dispositivos y actualizar las claves",
     "rekeying": "Actualizando las claves…"

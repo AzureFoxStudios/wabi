@@ -155,8 +155,8 @@ test('somebody has chosen server-readable since: nothing starts for a message or
 	forgets('readable');
 	await signsIn(ben);
 	const file = new File(['words'], 'x.txt');
-	await expect(writes(anna, 'not yet')).rejects.toThrow('when the conversation is opened');
-	await expect(at(anna).encryptAttachmentForChannel(CHANNEL, file)).rejects.toThrow('when the conversation is opened');
+	await expect(writes(anna, 'not yet')).rejects.toThrow('only a person starts it');
+	await expect(at(anna).encryptAttachmentForChannel(CHANNEL, file)).rejects.toThrow('only a person starts it');
 	expect((await at(anna).getE2eeRoomStatus(CHANNEL)).startsAgain).toBe('asked');
 	expect(changes).toEqual([]);
 	await at(anna).rekeyE2eeRoom(CHANNEL, true);
@@ -222,6 +222,42 @@ test('no key ever gets the number of another one: the server is put back to a da
 	await signsIn(await open(ANNA));
 	await everybodyReads([ben, phone], [await writes(anna, 'with a wrong clock')]);
 	expect(server.room!.epoch).toBe(last + 1);
+
+	// The year 2200, and then the server loses everything once more: the next number still is one it takes.
+	clock = Date.UTC(2200, 0, 1);
+	later(0);
+	await signsIn(await open(ANNA));
+	await writes(anna, 'from far away');
+	const far = server.room!.epoch;
+	forgets();
+	await signsIn(ben);
+	await everybodyReads([anna, ben], [await writes(anna, 'and on')]);
+	expect(server.room!.epoch).toBe(far + 1);
+});
+
+test('the server loses it just after a device signed in: that one signs in again at the next step, not half a minute later', async () => {
+	const { anna, ben, before } = await anEncryptedChat();
+	for (const browser of [anna, ben]) await signsIn(browser);
+	server = { devices: [], room: null, chose: null };
+	for (const browser of [anna, ben]) {
+		expect((await at(browser).getE2eeRoomStatus(CHANNEL)).missingUserIds).toContain(browser.user);
+		await signsIn(browser);
+	}
+	await everybodyReads([anna, ben], [before, await writes(anna, 'at once')]);
+
+	// An answer from before it signed in says nothing about that, and costs no second request.
+	const phone = await open(BEN);
+	const old = Response.json(statusFor(BEN));
+	let arrives: (answer: Response) => void = () => {};
+	between = (path) => path === 'status' ? new Promise((resolve) => { arrives = resolve; }) : null;
+	const early = at(phone).getE2eeRoomStatus(CHANNEL);
+	await signsIn(phone);
+	arrives(old);
+	await early;
+	let asked = 0;
+	between = (path) => { if (path === '/devices') asked += 1; };
+	await signsIn(phone);
+	expect(asked).toBe(0);
 });
 
 test('a device that never knew the chat starts it: the others go on with that key and still read what was', async () => {

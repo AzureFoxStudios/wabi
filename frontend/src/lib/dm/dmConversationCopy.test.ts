@@ -113,7 +113,7 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 		const again = (over: Partial<E2eeRoomStatus>) => dmSendGate(status({ enabled: true, needsRekey: true, ...over }), 'Theo');
 		const itself = again({ startsAgain: 'itself' });
 		expect(itself).toMatchObject({ kind: 'rekey', title: 'Encryption has to start again', detail: 'Newly added devices may not open earlier encrypted messages.' });
-		expect(itself?.text).toStartWith('The server lost the encryption of this conversation');
+		expect(itself?.text).toStartWith('The server no longer knows that this conversation is encrypted');
 		expect(itself?.actions.map((action) => action.id)).toEqual(['rekey']);
 		expect(again({ startsAgain: 'itself', missingUserIds: [2] })).toMatchObject({ title: itself!.title, detail: 'Waiting for Theo.', actions: [{ id: 'check' }] });
 		const asked = again({ startsAgain: 'asked' });
