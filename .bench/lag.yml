@@ -1,0 +1,265 @@
+name: Build Tauri App (Manual Diagnostic)
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        default: 'a84f79b77'
+      what:
+        description: numbers, trace, board or both
+        default: 'both'
+      slow:
+        default: '4'
+      scripts:
+        default: 'second-walkthrough-browser-smoke.mjs computer-chats-browser-smoke.mjs channel-beside-lag-browser-smoke.mjs'
+permissions:
+  contents: read
+jobs:
+  lag:
+    if: inputs.what == 'numbers' || inputs.what == 'trace' || inputs.what == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium 2>&1 | tail -2
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          git fetch -q --depth=1 origin $(git rev-parse ${{ inputs.before }} 2>/dev/null || echo ${{ inputs.before }}) || true
+          git worktree add ../before ${{ inputs.before }} && cp -r .bench ../before/ && cp -al frontend/node_modules ../before/frontend/node_modules
+          sudo mkdir -p /opt/bench && sudo cp x/usr/bin/wabi-server .bench/one-bar.mjs /opt/bench/
+          lscpu | grep "Model name"
+      - if: inputs.what != 'trace'
+        run: |
+          (cd ../before/frontend && STATIC_BUILD=1 npm run build > /tmp/before.log 2>&1) &
+          (cd frontend && STATIC_BUILD=1 npm run build > /tmp/after.log 2>&1) & wait; tail -n 2 /tmp/before.log /tmp/after.log
+      - if: inputs.what != 'trace'
+        env:
+          OWN_PAGE: '1'
+          OWN_SERVER: ${{ github.workspace }}/x/usr/bin/wabi-server
+          OWN_ONE_BAR: ${{ github.workspace }}/.bench/one-bar.mjs
+        run: |
+          for which in ../before .; do echo "== numbers $which"; (cd $which/frontend && WABI_SMOKE_SERVER_BINARY=$PWD/../.bench/server-own-page.mjs node ../.bench/lag/chromium.mjs ${{ inputs.slow }} 3 2>&1 | tail -n 22); done
+      - if: inputs.what != 'numbers'
+        env:
+          WHY: '1'
+          LIST: '1'
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: |
+          for which in ../before .; do echo "== trace $which"; (cd $which/frontend && node ../.bench/lag/chromium.mjs ${{ inputs.slow }} 1 profile 2>&1 | tail -n 420); done
+
+  checks:
+    if: inputs.what == 'checks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          sudo apt-get install -y -q xvfb > /dev/null
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: cd frontend && bash ../.bench/checks2.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checks
+          path: frontend/test-results
+          retention-days: 3
+
+  dig:
+    if: inputs.what == 'dig'
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund && npx playwright install --with-deps ${{ matrix.engine }} 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          sudo mkdir -p /opt/bench && sudo cp x/usr/bin/wabi-server .bench/one-bar.mjs /opt/bench/
+          cd frontend && STATIC_BUILD=1 npm run build 2>&1 | tail -1
+      - env:
+          OWN_PAGE: '1'
+          OWN_SERVER: ${{ github.workspace }}/x/usr/bin/wabi-server
+          OWN_ONE_BAR: ${{ github.workspace }}/.bench/one-bar.mjs
+        run: cd frontend && WABI_SMOKE_SERVER_BINARY=$PWD/../.bench/server-own-page.mjs node ../.bench/lag/dig.mjs ${{ matrix.engine }}
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dig-${{ matrix.engine }}
+          path: frontend/test-results
+          retention-days: 3
+
+  words:
+    if: inputs.what == 'words'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - run: |
+          git fetch -q origin main
+          # As the branch will be: without the trial's own files.
+          git checkout -q HEAD^ -- .github && git rm -rq .bench && rm -rf .bench
+          git -c user.name=trial -c user.email=trial@example.invalid commit -qm "As the branch will be" -m "No picture: it looks the same, only the wait is shorter" && git status --short | head
+          e=0
+          node scripts/changes.mjs check --base origin/main || { echo "FAIL changes"; e=1; }
+          for one in scripts/check-runtime-files.py scripts/security/private_details_check.py "scripts/security/supply_chain_check.py --root . --mode advisory" "scripts/security/pin_actions.py --check"; do python3 $one > /tmp/out 2>&1 || { echo "FAIL $one"; tail -20 /tmp/out; e=1; }; done
+          python3 -m unittest discover -s scripts/tests -p "test_*.py" > /tmp/out 2>&1 || { echo "FAIL unittest"; e=1; }; grep -A12 "^\(FAIL\|ERROR\)" /tmp/out | head -80; tail -4 /tmp/out
+          cd frontend && npm ci --no-audit --no-fund | tail -1 && STATIC_BUILD=1 npm run build > /tmp/build 2>&1 || { tail -30 /tmp/build; e=1; }
+          node scripts/check-first-visit.mjs || { echo "FAIL first visit"; e=1; }
+          exit $e
+  board:
+    if: inputs.what == 'board'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund | tail -1 && npx playwright install --with-deps chromium webkit 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          git worktree add ../before ${{ inputs.before }} && cp -r .bench ../before/ && cp -al frontend/node_modules ../before/frontend/node_modules
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: |
+          set +e
+          git worktree add ../old eb7908f35 > /dev/null 2>&1; cp -r .bench ../old/; cp -al frontend/node_modules ../old/frontend/node_modules
+          for which in ../before ../old .; do cp frontend/scripts/drafts-stay-browser-smoke.mjs $which/frontend/scripts/ 2> /dev/null; (cd $which/frontend; node scripts/drafts-stay-browser-smoke.mjs > /tmp/out 2>&1 && echo "GREEN new check in $which" || { echo "RED new check in $which"; grep "^ok" /tmp/out | tail -1; grep -m3 "Timeout\|AssertionError\|smoke.mjs:" /tmp/out; }); done
+          for turn in 1 2 3 4; do (cd frontend; for side in a b; do node scripts/drafts-stay-browser-smoke.mjs > /tmp/$side 2>&1 & done; wait); for side in a b; do grep -q "drafts stay: passed" /tmp/$side && echo "GREEN $turn$side" || { echo "RED $turn$side"; grep "^ok" /tmp/$side | tail -1; grep -m3 "Timeout\|AssertionError\|smoke.mjs:" /tmp/$side; }; done; done
+  place:
+    if: inputs.what == 'place'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund | tail -1 && npx playwright install --with-deps chromium webkit 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+          git worktree add ../before ${{ inputs.before }} && cp -r .bench ../before/ && cp -al frontend/node_modules ../before/frontend/node_modules
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: |
+          for which in ../before .; do echo "== $which"; for engine in chromium webkit; do (cd $which/frontend && node ../.bench/lag/place.mjs $engine 2>&1 | grep "quick\|slow\|Error" || true); done; done
+  new:
+    if: inputs.what == 'new'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+        with:
+          toolchain: 1.93.1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: panel-server-${{ hashFiles('Cargo.lock') }}
+      - run: cd frontend && npm ci --no-audit --no-fund | tail -1 && npx playwright install --with-deps chromium 2>&1 | tail -1
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -q cmake clang libopus-dev libssl-dev pkg-config > /dev/null
+          mkdir -p frontend/build && echo "<!doctype html>" > frontend/build/index.html
+          RUSTUP_TOOLCHAIN=1.93.1 cargo build --locked -p wabi-server 2>&1 | tail -5; ls -la target/debug/wabi-server
+      - run: |
+          export WABI_SMOKE_SERVER_BINARY=$PWD/target/debug/wabi-server WABI_SMOKE_SCREENSHOTS=$PWD/shots; mkdir shots; cd frontend; sudo apt-get install -y -q xvfb > /dev/null
+          node scripts/run-browser-checks.mjs --jobs 2 ${{ inputs.scripts }} 2>&1 | grep -v "Vite config\|root$\|tsconfig" | tail -120
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: new
+          path: shots
+          retention-days: 3
+  red:
+    if: inputs.what == 'red'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd frontend && npm ci --no-audit --no-fund | tail -1 && npx playwright install --with-deps chromium 2>&1 | tail -1; cd ..
+          gh release download dev -p Wabi-linux.deb -D first && mkdir x && dpkg-deb -x first/Wabi-linux.deb x
+      - env:
+          WABI_SMOKE_SERVER_BINARY: ${{ github.workspace }}/x/usr/bin/wabi-server
+        run: |
+          cd frontend; L=src/lib/components
+          smoke() { node scripts/channel-beside-lag-browser-smoke.mjs > /tmp/out 2>&1 && echo "GREEN $1" || { echo "RED $1:"; grep -m6 "AssertionError\|TimeoutError\|Error:\|smoke.mjs:" /tmp/out; }; git checkout -q HEAD -- src; }
+          old() { git checkout -q ${{ inputs.before }} -- "$@"; }
+          smoke "as it is"; tail -5 /tmp/out
+          sed -i 's/const cacheKey = `${own ? .own . : ..}/const cacheKey = `${own ? Math.random() : ""}/' $L/MessageList.svelte; git diff --stat; smoke "own rows are new each time"
+          sed -i 's/^	look();$//; s/measureOnResize(element, look)/measureOnResize(element, () => setTimeout(look, 300))/' src/lib/actions/belowWidth.ts; git diff --stat; smoke "the side is measured later"
+          sed -i 's/edge\.step(pullEdge)/pullEdge()/' $L/MainLayout.svelte; git diff --stat; smoke "nothing keeps its width (a slow machine)"
+          sed -i 's/use:belowWidth={[A-Z_]*}//' $L/chat/ChatMessagesPane.svelte; git diff --stat; smoke "nobody says how wide a room is"
+          old $L/ui/Icon.svelte; smoke "old icons (a whole room)"
+          sed -i "s/data-below~='721'\])) .back/data-below~='9'])) .back/" $L/ComputerChatText.svelte; git diff --stat; node scripts/computer-chats-browser-smoke.mjs > /tmp/out 2>&1 && echo "GREEN no way back" || { echo "RED no way back:"; grep -m6 "AssertionError\|TimeoutError\|Error:\|smoke.mjs:" /tmp/out; }; git checkout -q HEAD -- src
+          old src/styles/kit-prose.css; bun test --isolate $L/message/streamCss.test.ts 2>&1 | grep "(fail)\|pass$\|fail$"; git checkout -q HEAD -- src

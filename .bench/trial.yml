@@ -1,0 +1,127 @@
+name: Build Tauri App (Manual Diagnostic)
+on:
+  workflow_dispatch:
+    inputs:
+      deb_run:
+        description: The app of this run, dev for the released one, empty to build one
+        default: ''
+      screens:
+        default: '["muffin","kwin_x11","wayland"]'
+      command:
+        default: 'node .bench/open-app.mjs "$BEFORE"; node .bench/open-app.mjs "$APP"; node .bench/trial-app.mjs "$APP"; [ $SCREEN = wayland ] || { WABI_SMOKE_SCREENSHOTS=$SHOTS/smoke GDK_BACKEND=x11 node scripts/desktop-panel-windows-smoke.mjs "$APP"; cp /tmp/wabi-panel-windows-*/failure.png $SHOTS/; }'
+      before:
+        default: 'a84f79b77'
+permissions:
+  contents: read
+  actions: read
+env:
+  WABI_SOURCE_REVISION: ${{ github.sha }}
+  RUSTUP_TOOLCHAIN: 1.93.1
+jobs:
+  build:
+    if: inputs.deb_run == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: panel-trial-${{ github.run_id }}
+          restore-keys: panel-trial-
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev libpulse-dev libopus-dev libdbus-1-dev patchelf cmake clang pkg-config
+      - run: node scripts/setup-icons.js
+      - run: cd frontend && npm ci --no-audit --no-fund
+      # Its server is the released one: this trial changes none of it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download dev -p Wabi-linux.deb -D first
+          ./scripts/fetch-tailcat-sidecar.sh
+          mkdir x && dpkg-deb -x first/Wabi-linux.deb x && cp x/usr/bin/wabi-server src-tauri/binaries/wabi-server-x86_64-unknown-linux-gnu
+      - env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          mkdir debs; git fetch -q --depth=1 origin ${{ inputs.before }} 2>/dev/null || true
+          build() { (cd frontend && npm run build:static 2>&1 | tail -2); bunx @tauri-apps/cli@2.12.6 build --ci --bundles deb -- --locked 2>&1 | tail -30; mv src-tauri/target/release/bundle/deb/*.deb debs/$1.deb; }
+          [ ! -f frontend/src/lib/windowing/panelPage.ts ] || node .bench/hook.mjs; build after
+          git checkout -q ${{ inputs.before }} -- frontend/src frontend/static src-tauri/src src-tauri/capabilities; build before; ls debs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trial-deb
+          path: debs/*.deb
+          retention-days: 3
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: panel-trial-${{ github.run_id }}
+  look:
+    needs: build
+    if: always() && (inputs.deb_run != '' || needs.build.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        screen: ${{ fromJSON(inputs.screens) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: |
+          sudo apt-get update
+          if [ "${{ matrix.screen }}" = muffin ]; then
+            # Mint's own version, the one on the laptop where this was noticed.
+            echo 'deb [trusted=yes] http://packages.linuxmint.com zena main upstream import backport' | sudo tee /etc/apt/sources.list.d/mint.list
+            sudo apt-get update -qq || true
+            (cd /tmp && apt-get download cinnamon-settings-daemon && dpkg -x cinnamon-settings-daemon_*.deb csd && sudo cp csd/usr/share/glib-2.0/schemas/*.xml /usr/share/glib-2.0/schemas/)
+          fi
+          sudo DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libayatana-appindicator3-1 webkit2gtk-driver xvfb libnotify4 xdotool wmctrl x11-utils xclip imagemagick openbox dbus-x11 gnome-keyring libglib2.0-bin xvfb libgl1-mesa-dri gstreamer1.0-plugins-good libxdo3 python3-gi gir1.2-glib-2.0 python3-pil gir1.2-gtk-3.0 ${{ matrix.screen == 'muffin' && 'muffin muffin-common cinnamon-desktop-data libgl1-mesa-dri mutter-common' || '' }} ${{ matrix.screen == 'kwin_x11' && 'kwin-x11 breeze' || '' }} ${{ matrix.screen == 'wayland' && 'kwin-wayland breeze' || '' }}
+          [ "${{ matrix.screen }}" != muffin ] || { sudo glib-compile-schemas /usr/share/glib-2.0/schemas; dpkg -l muffin | tail -1; }
+      - if: inputs.deb_run != 'dev'
+        uses: actions/download-artifact@v4
+        with:
+          name: trial-deb
+          path: deb
+          run-id: ${{ inputs.deb_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - if: inputs.deb_run == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download dev -p Wabi-linux.deb -D deb
+      - if: contains(inputs.command, 'picture.mjs')
+        run: cd frontend && npm ci --no-audit --no-fund && npx playwright install chromium 2>&1 | tail -1
+      - shell: bash
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          mkdir -p shots app app-before && dpkg-deb -x deb/after.deb app && dpkg-deb -x deb/before.deb app-before
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export APP=$PWD/app/usr/bin/wabi-desktop BEFORE=$PWD/app-before/usr/bin/wabi-desktop SHOTS=$PWD/shots
+          bash .bench/screen.sh ${{ matrix.screen }} bash -c "$COMMAND"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shots-${{ matrix.screen }}
+          path: shots
+          retention-days: 3
