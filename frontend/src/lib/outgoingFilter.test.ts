@@ -44,6 +44,7 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'forwardMessage.ts': 'asks',
 		'messageEdits.ts': 'no: both places an edit is written in have asked',
 		'messageStore.ts': 'no: what comes in here has been asked about, and may be a message that waited',
+		'polls/PollForm.svelte': 'asks',
 		'unsentMessages.ts': 'no: it sends again what was asked about the first time'
 	};
 	const root = new URL('.', import.meta.url).pathname;

@@ -57,10 +57,10 @@ export function countVotes(
 	return { voters, counts, total, leaders };
 }
 
-export function myVotes(tally: VoteTally, me: string | null | undefined): number[] {
-	if (!me) return [];
-	const id = identity(me);
-	return tally.voters.flatMap((people, i) => (people.includes(id) || people.includes(me) ? [i] : []));
+export function myVotes(tally: VoteTally, me: string | readonly string[] | null | undefined): number[] {
+	const ids = (Array.isArray(me) ? me : me ? [me] : []).flatMap((one) => [one, identity(one)]);
+	if (!ids.length) return [];
+	return tally.voters.flatMap((people, i) => (people.some((id) => ids.includes(id) || ids.includes(identity(id))) ? [i] : []));
 }
 
 /** Leave somebody out only once the whole list of members is there. */

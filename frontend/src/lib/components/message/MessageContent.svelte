@@ -237,6 +237,7 @@
 			// A table is looked over at one glance, so it gets twice the room before it folds.
 			// A flow map is for looking at whole, and its player has its own way to open big. Not when it is only its lines.
 			if (body.querySelector('.flow-place') && !body.querySelector('.flow-raw, pre.language-flow:not([style*="none"])')) { textCollapsible = false; return; }
+			if (body.querySelector('.poll-place, .poll')) { textCollapsible = false; return; }
 			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};

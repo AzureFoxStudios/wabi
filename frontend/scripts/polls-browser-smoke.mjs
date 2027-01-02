@@ -43,10 +43,11 @@ const third = await api('/api/auth/register', null, { username: 'miller', handle
 const idOf = (made) => made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
 const chat = idOf(await api('/api/channels', owner.accessToken, { name: 'garden', channel_type: 'text' }));
 const pollText = '```poll\nWhen do we play?\n- Friday, 21:00\n- Saturday, 20:00\n- I can\'t either day\none answer\n```';
+const playText = '```poll\nWhen do we play tonight?\n- Friday, 21:00\n- Saturday, 20:00\n- I can\'t either day\none answer\n```';
 const manyText = '```poll\nWhat should we bring?\n- Bread\n- Soup\n- Fruit\nseveral answers\n```';
 const oldText = '```poll\nWhen do we play?\n- Friday\n- Saturday\n```';
 const around = `Hey all, please vote:\n${pollText}\nThanks!`;
-await api('/api/messages', owner.accessToken, { channel_id: chat, content: pollText });
+await api('/api/messages', owner.accessToken, { channel_id: chat, content: playText });
 await api('/api/messages', owner.accessToken, { channel_id: chat, content: manyText });
 await api('/api/messages', owner.accessToken, { channel_id: chat, content: oldText });
 await api('/api/messages', owner.accessToken, { channel_id: chat, content: '```poll\nOnly one\n- A\n```' });
@@ -77,6 +78,9 @@ const clientMessageId = randomUUID();
 const accepted = other.next('message-accepted', (receipt) => receipt.clientMessageId === clientMessageId);
 other.socket.emit('message', { channelId: dm, clientMessageId, text: pollText, type: 'text' });
 await accepted;
+await api('/api/friends/requests', owner.accessToken, { user_id: third.user.id });
+const millerFriends = await api('/api/friends', third.accessToken, null, 'GET');
+await api(`/api/friends/requests/${millerFriends.incoming[0].id}/accept`, third.accessToken);
 const secretMade = one.next('dm-created');
 one.socket.emit('create-dm', { targetUserId: `user-${third.user.id}` });
 const secret = (await secretMade).channelId;
@@ -101,12 +105,50 @@ const signIn = async (who, name) => {
 	await waitForAppShell(who);
 };
 const go = (who, id) => who.evaluate(async (id) => (await import('/src/lib/channelNavigation.ts')).openChannel(id), id);
-const card = (who = page) => who.locator('.poll').filter({ hasText: 'When do we play?' }).first();
+const card = (who = page) => who.locator('.poll').filter({ hasText: 'When do we play tonight?' }).first();
 const pick = (who, name) => who.locator('.poll__choice[aria-pressed]').filter({ hasText: name });
+const findPoll = async (who, text) => {
+	const poll = who.locator('.poll').filter({ hasText: text }).first();
+	const scroller = who.locator('.messages').first();
+	for (let i = 0; i < 28; i++) {
+		if (await poll.count()) {
+			await poll.scrollIntoViewIfNeeded().catch(() => {});
+			if (await poll.isVisible().catch(() => false)) return poll;
+		}
+		if (await scroller.count()) {
+			await scroller.evaluate((el, step) => {
+				el.scrollTop = Math.max(0, Math.min(el.scrollHeight, el.scrollTop + step));
+			}, i < 18 ? -Math.round((await scroller.evaluate((el) => el.clientHeight)) * 0.75) : Math.round((await scroller.evaluate((el) => el.clientHeight)) * 0.75));
+		}
+		await who.waitForTimeout(120);
+	}
+	await poll.waitFor();
+	await poll.scrollIntoViewIfNeeded();
+	return poll;
+};
+const findHas = async (who, locator) => {
+	const scroller = who.locator('.messages').first();
+	for (let i = 0; i < 28; i++) {
+		if (await locator.count()) {
+			await locator.first().scrollIntoViewIfNeeded().catch(() => {});
+			if (await locator.first().isVisible().catch(() => false)) return locator.first();
+		}
+		if (await scroller.count()) {
+			const height = await scroller.evaluate((el) => el.clientHeight);
+			await scroller.evaluate((el, step) => {
+				el.scrollTop = Math.max(0, Math.min(el.scrollHeight, el.scrollTop + step));
+			}, i < 18 ? -Math.round(height * 0.75) : Math.round(height * 0.75));
+		}
+		await who.waitForTimeout(120);
+	}
+	await locator.first().waitFor();
+	return locator.first();
+};
+const see = async (who) => { await who.scrollIntoViewIfNeeded(); return who; };
 
 await signIn(page, 'beekeeper');
 await go(page, chat);
-await card().waitFor();
+await findPoll(page, 'When do we play tonight?');
 await part('before voting the card hides the bars', async () => {
 	assert.equal(await card().locator('.poll__bar').count(), 0);
 	assert.match(await card().innerText(), /have voted|has voted|Show results/);
@@ -117,6 +159,7 @@ await part('a vote shows the bars', async () => {
 	await card().locator('.poll__bar').first().waitFor();
 	assert.match(await card().innerText(), /1 has voted|1 have voted/);
 	await card().screenshot({ path: `${shots}/after-voting.jpg`, type: 'jpeg', quality: 70 });
+	assert.equal(await card().locator('.poll__unknown, .poll__face img, .poll__face canvas').count() > 0, true);
 });
 await part('pressing again takes the vote back, and another answer replaces it', async () => {
 	await pick(card(), 'Friday').click();
@@ -124,9 +167,11 @@ await part('pressing again takes the vote back, and another answer replaces it',
 	await card().locator('.poll__choice.picked').filter({ hasText: 'Saturday' }).waitFor();
 });
 await part('several answers can be picked together', async () => {
-	const many = page.locator('.poll').filter({ hasText: 'What should we bring?' }).first();
+	const many = await findPoll(page, 'What should we bring?');
 	await pick(many, 'Bread').click();
+	await many.locator('.poll__choice.picked').filter({ hasText: 'Bread' }).waitFor();
 	await pick(many, 'Soup').click();
+	await many.locator('.poll__choice.picked').filter({ hasText: 'Soup' }).waitFor();
 	assert.equal(await many.locator('.poll__choice.picked').count(), 2);
 });
 await part('an older poll without the one-answer line still works', async () => {
@@ -137,7 +182,7 @@ await part('a block that is not a poll stays ordinary text', async () => {
 	assert.match(await page.locator('.markdown-content').filter({ hasText: 'Only one' }).innerText(), /Only one/);
 });
 await part('two polls in one message: only the first takes votes', async () => {
-	const both = page.locator('.message').filter({ hasText: 'What should we bring?' }).filter({ hasText: 'When do we play?' }).last();
+	const both = await findHas(page, page.locator('.message').filter({ hasText: 'What should we bring?' }).filter({ hasText: 'When do we play?' }));
 	const cards = both.locator('.poll');
 	assert.equal(await cards.count(), 2);
 	assert.equal(await cards.nth(0).locator('.poll__choice[aria-pressed]').count() > 0, true);
@@ -181,14 +226,17 @@ await part('reload keeps the vote', async () => {
 	await page.reload();
 	await waitForAppShell(page);
 	await go(page, chat);
+	await findPoll(page, 'When do we play tonight?');
 	await card().locator('.poll__choice.picked').filter({ hasText: 'Saturday' }).waitFor();
+	assert.match(await card().innerText(), /1 has voted|1 have voted/);
 });
 
 const otherPage = await open({ viewport: { width: 1280, height: 900 } });
 await signIn(otherPage, 'gardener');
 await go(otherPage, chat);
 await part('two people see each other\'s vote arrive', async () => {
-	await card(otherPage).waitFor();
+	await findPoll(page, 'When do we play tonight?');
+	await findPoll(otherPage, 'When do we play tonight?');
 	await pick(card(otherPage), 'Friday').click();
 	await card().getByText(/2 have voted|2 has voted/).waitFor();
 	await card(otherPage).getByText(/2 have voted|2 has voted/).waitFor();
@@ -196,18 +244,18 @@ await part('two people see each other\'s vote arrive', async () => {
 await part('who made it can end it, and a tie is a tie', async () => {
 	await pick(card(), 'Friday').click();
 	await pick(card(otherPage), 'Saturday').click();
-	const cake = otherPage.locator('.poll').filter({ hasText: 'Who brings the cake?' });
+	const cake = await findPoll(page, 'Who brings the cake?');
 	await cake.getByRole('button', { name: 'Change poll' }).click();
-	await otherPage.getByRole('button', { name: 'End now' }).click();
+	await page.getByRole('button', { name: 'End now' }).click();
 	await cake.getByText(/Ended/).waitFor();
 	await cake.screenshot({ path: `${shots}/ended.jpg`, type: 'jpeg', quality: 70 });
-	const play = otherPage.locator('.poll').filter({ hasText: 'When do we play?' }).first();
-	await play.getByRole('button', { name: 'Change poll' }).click();
+	await findPoll(otherPage, 'When do we play tonight?');
+	await card(otherPage).getByRole('button', { name: 'Change poll' }).click();
 	await otherPage.getByRole('button', { name: 'End now' }).click();
-	await play.getByText(/tie|Ended/).waitFor();
+	await card(otherPage).getByText(/tie|Ended/).waitFor();
 });
 await part('changing a poll keeps the words around it', async () => {
-	const row = otherPage.locator('.message').filter({ hasText: 'Hey all, please vote:' }).filter({ hasText: 'Thanks!' });
+	const row = await findHas(otherPage, otherPage.locator('.message').filter({ hasText: 'Hey all, please vote:' }).filter({ hasText: 'Thanks!' }));
 	await row.locator('.poll').getByRole('button', { name: 'Change poll' }).click();
 	await otherPage.locator('#poll-question').fill('When shall we play?');
 	await otherPage.getByRole('button', { name: 'Save' }).click();
@@ -216,7 +264,7 @@ await part('changing a poll keeps the words around it', async () => {
 	await otherPage.locator('.poll').filter({ hasText: 'When shall we play?' }).waitFor();
 });
 await part('Edit on a message with other words opens the ordinary editor', async () => {
-	const row = otherPage.locator('.message').filter({ hasText: 'Hey all, please vote:' });
+	const row = await findHas(otherPage, otherPage.locator('.message').filter({ hasText: 'Hey all, please vote:' }));
 	await row.hover();
 	await row.getByRole('button', { name: /edit/i }).click().catch(async () => {
 		await row.click({ button: 'right' });
@@ -230,41 +278,49 @@ await part('Edit on a message with other words opens the ordinary editor', async
 await part('an encrypted private chat shows the card', async () => {
 	const miller = await open({ viewport: { width: 1280, height: 900 } });
 	await signIn(miller, 'miller');
-	await openDmConversation(page, secret).catch(async () => { await page.reload(); await openDmConversation(page, secret); });
+	await openDmConversation(otherPage, secret).catch(async () => { await otherPage.reload(); await openDmConversation(otherPage, secret); });
 	await openDmConversation(miller, secret);
-	for (const who of [page, miller]) {
-		const gate = who.locator('.dm-gate');
-		if (await gate.count()) await gate.getByRole('button', { name: 'Turn on experimental encryption' }).click();
+	for (const who of [otherPage, miller]) {
+		const turnOn = who.getByRole('button', { name: 'Turn on experimental encryption' });
+		if (await turnOn.count()) await turnOn.click();
 		await who.locator('.dm-conversation textarea').first().waitFor();
 	}
 	await miller.locator('.dm-conversation textarea').first().fill(pollText);
 	await miller.keyboard.press('Enter');
-	await page.locator('.dm-conversation .poll').filter({ hasText: 'When do we play?' }).waitFor();
-	await pick(page.locator('.dm-conversation .poll').filter({ hasText: 'When do we play?' }), 'Friday').click();
+	await otherPage.locator('.dm-conversation .poll').filter({ hasText: 'When do we play?' }).waitFor();
+	await pick(otherPage.locator('.dm-conversation .poll').filter({ hasText: 'When do we play?' }), 'Friday').click();
 	await miller.locator('.dm-conversation .poll').getByText(/1 has voted|1 have voted/).waitFor();
 	await miller.close();
 });
 
 await page.close();
 await otherPage.close();
-page = await open({ viewport: { width: 320, height: 720 } });
+page = await open({ viewport: { width: 320, height: 900 } });
 await signIn(page, 'miller');
 await go(page, chat);
 await part('phone width', async () => {
-	await card().waitFor();
-	await page.screenshot({ path: `${shots}/phone.jpg`, type: 'jpeg', quality: 70 });
+	await findPoll(page, 'When do we play tonight?');
+	await card().evaluate((el) => {
+		const scroller = el.closest('.messages');
+		if (!scroller) return el.scrollIntoView({ block: 'start' });
+		const er = el.getBoundingClientRect();
+		const sr = scroller.getBoundingClientRect();
+		scroller.scrollTop += er.top - sr.top - 64;
+	});
+	await page.screenshot({ path: `${shots}/phone-page.jpg`, type: 'jpeg', quality: 70 });
+	await card().screenshot({ path: `${shots}/phone.jpg`, type: 'jpeg', quality: 70 });
 	const box = await card().boundingBox();
 	assert(box && box.width <= 320, `card is ${box?.width} wide`);
+	assert(box.y >= 0, `card top is ${box.y}`);
 });
 await part('a long question and long answers fit 320 px, in Thai too', async () => {
-	await page.evaluate(async () => {
-		const { locale } = await import('/src/lib/i18n');
-		locale.set('th');
-	}).catch(() => {});
 	await api('/api/messages', owner.accessToken, { channel_id: chat, content: '```poll\nคำถามที่ยาวมากสำหรับจอแคบของโทรศัพท์เพื่อดูว่าข้อความไม่ล้นออกไป\n- คำตอบที่ยาวมากเช่นกันและต้องตัดบรรทัดได้โดยไม่ดันหน้าออกด้านข้าง\n- อีกคำตอบหนึ่งที่ยาวพอสมควรเหมือนกัน\n```' });
+	await page.evaluate(() => localStorage.setItem('wabi_locale', 'th'));
+	await page.reload();
+	await waitForAppShell(page);
 	await go(page, chat);
-	const thai = page.locator('.poll').filter({ hasText: 'คำถามที่ยาวมาก' });
-	await thai.waitFor();
+	const thai = await findPoll(page, 'คำถามที่ยาวมาก');
+	await thai.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	const box = await thai.boundingBox();
 	assert(box && box.width <= 320, `thai card is ${box?.width} wide`);
 	await thai.screenshot({ path: `${shots}/phone-thai.jpg`, type: 'jpeg', quality: 70 });
@@ -272,10 +328,10 @@ await part('a long question and long answers fit 320 px, in Thai too', async () 
 await part('the edge panel with a narrow chat', async () => {
 	await page.setViewportSize({ width: 900, height: 800 });
 	await page.evaluate(async () => {
-		const layout = await import('/src/lib/layoutStore.ts');
-		layout.layoutStore?.openRightPanel?.('notes') ?? layout.openRightPanel?.('notes');
+		const layout = await import('/src/lib/layoutStoreRightPanel.ts');
+		layout.openRightPanel?.('notes');
 	}).catch(() => {});
-	await card().waitFor();
+	await findPoll(page, 'When do we play tonight?');
 	const box = await card().boundingBox();
 	assert(box && box.width <= 900, `panel card is ${box?.width} wide`);
 });

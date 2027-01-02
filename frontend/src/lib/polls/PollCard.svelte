@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { serverMembers } from '$lib/presenceIdentity';
-	import { userLookup, getUserByIdentityId } from '$lib/userLookupStore';
+	import { userLookup, getUserByIdentityId, getCurrentReactionIdentityIds } from '$lib/userLookupStore';
 	import { channelMessages } from '$lib/socket';
 	import { addReaction, removeReaction } from '$lib/messageReactions';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
@@ -33,10 +33,11 @@
 	const me = $derived($currentUser);
 	const membersReady = $derived($serverMembers.length > 0);
 	const here = (id: string) =>
-		countVoter(membersReady, Boolean(getUserByIdentityId(id, lookup)), Boolean(me && (id === me.id || id === `user-${me.dbUserId}`)));
+		countVoter(membersReady, Boolean(getUserByIdentityId(id, lookup)), getCurrentReactionIdentityIds(me).includes(id));
 	const tally = $derived(poll ? countVotes(poll, reactions, here) : null);
-	const counted = $derived(tally ? myVotes(tally, me?.id ?? (me?.dbUserId != null ? `user-${me.dbUserId}` : null)) : []);
+	const counted = $derived(tally ? myVotes(tally, getCurrentReactionIdentityIds(me)) : []);
 	let pending = $state<number[] | null>(null);
+	let voteSeq = 0;
 	const mine = $derived(pending ?? counted);
 	let now = $state(Date.now());
 	$effect(() => {
@@ -69,6 +70,7 @@
 	async function vote(index: number): Promise<void> {
 		if (!poll || !voting || !live.channelId || !ready) return;
 		const change = voteChange(poll, mine, index);
+		const seq = ++voteSeq;
 		pending = change.add
 			? (poll.one ? [index] : [...mine.filter((one) => one !== index), index])
 			: mine.filter((one) => one !== index);
@@ -76,7 +78,7 @@
 			if (change.add) await addReaction(live.channelId, messageId, change.add);
 			for (const id of change.remove) await removeReaction(live.channelId, messageId, id);
 		} finally {
-			pending = null;
+			if (seq === voteSeq) pending = null;
 		}
 	}
 
@@ -239,14 +241,16 @@
 		cursor: pointer;
 	}
 	.poll__face { display: inline-flex; }
-	.poll__pic { width: 18px; height: 18px; border-radius: 50%; }
+	.poll__face :global(img), .poll__face :global(canvas) { width: 20px; height: 20px; border-radius: 50%; }
 	.poll__unknown {
-		width: 18px;
-		height: 18px;
+		width: 20px;
+		height: 20px;
 		border-radius: 50%;
-		background: var(--w-sink);
-		color: var(--w-mute);
+		background: color-mix(in srgb, var(--w-text) 16%, var(--w-lift));
+		border: var(--w-bw) solid var(--w-line);
+		color: var(--w-text);
 		font-size: 11px;
+		font-weight: 600;
 		display: grid;
 		place-items: center;
 	}

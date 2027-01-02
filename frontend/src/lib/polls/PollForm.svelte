@@ -6,6 +6,7 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import { channelMessages, sendMessage } from '$lib/socket';
 	import { editMessage } from '$lib/messageEdits';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { asBlock, ANSWER_MAX, QUESTION_MAX, endedNow, endsAt, pollIn, readPoll, replacePoll, type Poll, type PollEnds } from './block';
 	import { pollDrafts, type PollDraft } from './drafts';
 
@@ -29,7 +30,7 @@
 		onclose: () => void;
 	} = $props();
 
-	const editing = Boolean(messageId);
+	const editing = untrack(() => Boolean(messageId));
 	const slot = untrack(() => (editing ? null : pollDrafts.open(channelId, () => true, 'form')));
 	const kept = slot?.initial;
 	let question = $state(untrack(() => poll?.question ?? asked ?? kept?.question ?? ''));
@@ -105,9 +106,13 @@
 				const text = liveText();
 				const current = pollIn(text) ?? poll;
 				const keptPoll = locked && current ? { ...nextPoll, answers: current.answers, one: current.one } : nextPoll;
-				if (!(await editMessage(channelId, messageId, replacePoll(text, keptPoll)))) return;
+				const words = filterOutgoing(replacePoll(text, keptPoll));
+				if (words === null) return;
+				if (!(await editMessage(channelId, messageId, words))) return;
 			} else {
-				const sent = await sendMessage(channelId, asBlock(nextPoll), 'text', replyTo ? { replyTo } : {});
+				const words = filterOutgoing(asBlock(nextPoll));
+				if (words === null) return;
+				const sent = await sendMessage(channelId, words, 'text', replyTo ? { replyTo } : {});
 				if (!sent.ok) return;
 				slot?.clear();
 			}
@@ -125,7 +130,9 @@
 			const text = liveText();
 			const current = pollIn(text) ?? poll;
 			if (!current) return;
-			if (await editMessage(channelId, messageId, replacePoll(text, endedNow(current)))) {
+			const words = filterOutgoing(replacePoll(text, endedNow(current)));
+			if (words === null) return;
+			if (await editMessage(channelId, messageId, words)) {
 				slot?.release();
 				onclose();
 			}

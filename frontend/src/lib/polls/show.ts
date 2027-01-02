@@ -31,7 +31,7 @@ const MARKS = 'pre.language-poll, pre[data-reader-language="poll"]';
 
 export const holdsPoll = (html: string): boolean => html.includes('language-poll') || html.includes('data-reader-language="poll"') || hasPoll(html);
 
-const liveOf = (place: PollPlace, first: boolean): PollLive => ({
+const liveOf = (place: PollPlace, first: boolean): ConstructorParameters<typeof PollLive>[0] => ({
 	channelId: place.channelId ?? '',
 	messageId: place.messageId ?? '',
 	clientMessageId: place.clientMessageId ?? '',

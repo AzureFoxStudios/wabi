@@ -24,6 +24,7 @@ describe('counting votes', () => {
 		expect(tally.total).toBe(3);
 		expect(tally.voters[0]).toEqual(['user-1', 'user-2']);
 		expect(myVotes(tally, 'user-1')).toEqual([0]);
+		expect(myVotes(tally, ['socket-1', 'user-1'])).toEqual([0]);
 	});
 
 	test('several answers count each pick', () => {

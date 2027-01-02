@@ -4,6 +4,7 @@
 use crate::state::AppState;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
+use wabidb::engine::wabi_store::WabiStore;
 
 const VOTE_IDS: [&str; 10] = [
     "0031-FE0F-20E3", "0032-FE0F-20E3", "0033-FE0F-20E3", "0034-FE0F-20E3", "0035-FE0F-20E3",
@@ -154,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_shared_examples_read_the_same_as_the_page() {
-        let raw = include_str!("../../../../../../frontend/src/lib/polls/read-examples.json");
+        let raw = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../frontend/src/lib/polls/read-examples.json"));
         let examples: Vec<Value> = serde_json::from_str(raw).expect("examples");
         for example in examples {
             let text = example["text"].as_str().unwrap();
