@@ -6,6 +6,9 @@
 // An app is an AppImage, or a `wabi-desktop` that is unpacked or just built. They meet on the server that comes with the first;
 // WABI_SMOKE_SERVER_BINARY names another one. ROUNDS=20. Needs WebKitWebDriver, xvfb-run, dbus-run-session and PulseAudio. Screen,
 // message bus, microphone and speakers of each app are made up, so nobody sees or hears any of it.
+//
+// SILENT: somebody heard nothing. NOT KNOWN: it could not find out, for example because a made-up sound card did not hold, and that says
+// nothing about the apps.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -68,16 +71,39 @@ async function api(path, body, token) {
 	return response.json();
 }
 
+/** The made-up sound card of an app: a microphone that says one tone, and speakers. On a machine with a lot to do it may end while it
+ *  starts: so it gets three tries, and what it said is printed. Without "realtime" nobody ends it for taking too long over something.
+ *  Gives back how to ask whether it is still there. */
+async function soundCard(name, home, tone, env) {
+	for (let tries = 1; ; tries++) {
+		let said = '', ended = '';
+		await rm(join(home, 'sound'), { force: true });
+		const card = start('pulseaudio', ['-n', '--daemonize=no', '--exit-idle-time=-1', '--log-level=info', '--realtime=no', '--high-priority=no', '--no-cpu-limit=yes',
+			'-L', `module-native-protocol-unix auth-anonymous=1 socket=${home}/sound`,
+			'-L', `module-sine-source source_name=microphone frequency=${tone}`, '-L', 'module-null-sink sink_name=speakers'], env, ['ignore', 'pipe', 'pipe']);
+		for (const stream of [card.stdout, card.stderr]) stream.on('data', (text) => { said = `${said}${text}`.slice(-3000); });
+		card.on('error', (error) => { ended = error.message; });
+		card.on('exit', (code, signal) => { ended ||= `it ended with ${signal ?? code}`; });
+		const gone = () => ended && `the sound card of ${name}: ${ended}. ${said}`;
+		const there = await until('a sound server', () => ended || Boolean(execFileSync('pactl', ['info'], { env: { ...process.env, ...env }, stdio: 'pipe' })), 20).catch((error) => error.message);
+		if (there === true) return gone;
+		console.log(`Try ${tries}: ${gone() || `the sound card of ${name} does not answer. ${there} ${said}`}`);
+		try { process.kill(-card.pid, 'SIGKILL'); } catch { /* has ended */ }
+		if (tries === 3) throw new Error(`no sound card for ${name}`);
+		await sleep(2000);
+	}
+}
+
 /** Somebody at an app of their own, who says one tone without an end. */
 async function person(name, program, tone, room) {
 	const home = join(scratch, name), env = { HOME: home, PULSE_RUNTIME_PATH: home, PULSE_SERVER: `unix:${home}/sound` };
 	for (const folder of ['', 'data', 'config', 'cache']) await mkdir(join(home, folder), { mode: 0o700 });
-	start('pulseaudio', ['-n', '--daemonize=no', '--exit-idle-time=-1', '-L', `module-native-protocol-unix auth-anonymous=1 socket=${home}/sound`,
-		'-L', `module-sine-source source_name=microphone frequency=${tone}`, '-L', 'module-null-sink sink_name=speakers'], env);
-	await until('a sound server', () => execFileSync('pactl', ['info'], { env: { ...process.env, ...env }, stdio: 'pipe' }));
+	const noCard = await soundCard(name, home, tone, env);
 	const heard = []; // the last half a minute that came out of the speakers, in tenths of a second, and when
-	let rest = Buffer.alloc(0);
-	start('parec', ['--device=speakers.monitor', '--format=s16le', `--rate=${RATE}`, '--channels=1', '--latency-msec=50'], env, ['ignore', 'pipe', 'ignore']).stdout.on('data', (data) => {
+	let rest = Buffer.alloc(0), noEar = '';
+	const ear = start('parec', ['--device=speakers.monitor', '--format=s16le', `--rate=${RATE}`, '--channels=1', '--latency-msec=50'], env, ['ignore', 'pipe', 'ignore']);
+	ear.on('exit', (code, signal) => { noEar = `nobody listens at the speakers of ${name} any more: ${signal ?? code}`; });
+	ear.stdout.on('data', (data) => {
 		rest = Buffer.concat([rest, data]);
 		for (; rest.length >= TENTH * 2; rest = rest.subarray(TENTH * 2)) heard.push({ at: Date.now(), sound: Array.from({ length: TENTH }, (_, i) => rest.readInt16LE(i * 2)) });
 		heard.splice(0, heard.length - 300);
@@ -114,6 +140,7 @@ async function person(name, program, tone, room) {
 	await ready();
 	return {
 		name, tone,
+		broken: () => noCard() || noEar,
 		load: async () => { await page('window.__old = true; location.reload()'); await ready(); },
 		enter: () => press(door),
 		leave: () => press('.voice-status__leave'),
@@ -124,7 +151,8 @@ async function person(name, program, tone, room) {
 	};
 }
 
-let silent = 0;
+/** How many rounds somebody heard nothing in, and why the rest is not known. */
+let silent = 0, unknown = '';
 try {
 	const accounts = [];
 	for (const name of ['owner', 'Ann', 'Ben']) accounts.push(await api('/auth/register', { username: name, password: PASSWORD }));
@@ -149,18 +177,19 @@ try {
 		await both((one) => one.sees(2));
 		const since = Date.now();
 		const ears = await Promise.all([[ann, ben], [ben, ann]].map(([one, other]) => one.hears(other, since).then(() => `${one.name} hears ${other.name} after ${((Date.now() - since) / 1000).toFixed(1)} s`, () => `${one.name} HEARS NOTHING`)));
-		const good = !ears.some((ear) => ear.includes('NOTHING'));
+		const good = !ears.some((ear) => ear.includes('NOTHING')), broken = ann.broken() || ben.broken();
+		if (!good && broken) throw new Error(broken); // without it nobody can hear anything
 		console.log(`${good ? 'ok    ' : 'SILENT'} ${String(round).padStart(2)}. ${way}: ${ears.join(', ')}`);
 		if (!good) { silent++; for (const one of [ann, ben]) console.log(`          ${one.name}: ${await one.counts()}`); }
 	}
-	console.log(silent ? `FAILED: in ${silent} of ${ROUNDS} rounds somebody heard nothing` : `PASS: in all of ${ROUNDS} rounds both heard each other`);
 } catch (error) {
-	silent = -1;
-	console.log(`FAILED: ${error.message}`);
+	unknown = error.message.replace(/\s+/g, ' ').slice(0, 1500);
 	for (const [name, words] of shown) console.log(`The app of ${name} shows: ${(await words().catch(String)).replace(/\s+/g, ' ').slice(0, 800)}`);
 } finally {
 	for (const child of running.reverse()) try { process.kill(-child.pid, 'SIGKILL'); } catch { /* has ended */ }
 	await server.stop();
 	await rm(scratch, { recursive: true, force: true });
 }
-process.exit(silent ? 1 : 0);
+if (silent) console.log(`FAILED: somebody heard nothing in ${silent} rounds of ${ROUNDS}`);
+else console.log(unknown ? `NOT KNOWN: ${unknown}` : `PASS: in all of ${ROUNDS} rounds both heard each other`);
+process.exit(silent || unknown ? 1 : 0);
