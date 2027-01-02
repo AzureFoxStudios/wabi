@@ -112,6 +112,7 @@
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
+	import { keepLeavePlacesQuiet } from '$lib/leaveKeys';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 	import { callDevices, lookForCallDevices, pickCallDevice } from '$lib/callDevices';
@@ -137,7 +138,7 @@
 		recordingReadout,
 		shownConnectionState
 	} from '$lib/callShell';
-	import { onDestroy, afterUpdate } from 'svelte';
+	import { onDestroy, onMount, afterUpdate } from 'svelte';
 
 	type CallViewportMode = 'embedded' | 'focus' | 'docked';
 
@@ -1063,6 +1064,7 @@
 		}
 	}
 
+	onMount(keepLeavePlacesQuiet);
 	onDestroy(() => {
 		stopCallRingtone();
 		callNotification?.close();
@@ -1183,7 +1185,7 @@
 				title={$isDeafened ? $_('call_modal.sound_on') : $_('call_modal.deafen')}
 				on:click={handleToggleDeafen}
 			><Icon name={$isDeafened ? 'headphonesOff' : 'headphones'} /></button>
-			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" on:click={handleEndCall}>
+			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" data-leaves={stageSession?.id} on:click={handleEndCall}>
 				<Icon name="phoneOff" />{$_('call_modal.leave')}
 			</button>
 		</div>
@@ -1389,6 +1391,7 @@
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
 				onOpenWhiteboard={openWhiteboardFromCall}
 				onEndCall={handleEndCall}
+				callId={stageSession?.id ?? null}
 				onPresenterOverlayToolChange={(tool) => (presenterOverlayTool = tool)}
 				onPresenterOverlayColorChange={(color) => (presenterOverlayColor = color)}
 				onPresenterOverlayStrokeWidthChange={(width) => (presenterOverlayStrokeWidth = width)}

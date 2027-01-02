@@ -121,6 +121,26 @@ try {
 			await roomSees(false, `after ${what}`);
 		}
 	}, { fresh: false });
+	await step('Leave pressed twice, or a moment after the other one has hung up: the call is over, and the room goes on', async () => {
+		for (const first of [ann, cat]) {
+			await ann.ring(cat); await ringing(cat, ann); await cat.answer();
+			await ann.page.locator('.call-head__title').filter({ hasText: `Call with ${cat.name}` }).waitFor();
+			const pressed = ann.page.evaluate((twice) => new Promise((done) => {
+				const { left, top, width, height } = document.querySelector('.call-dock [data-call-leave]').getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+				const press = () => document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
+				const again = () => setTimeout(() => { press(); setTimeout(done, 500); }, 100);
+				if (twice) { press(); return again(); }
+				void import('/src/lib/callSessionManager.ts').then(({ callSessions }) => {
+					let over = false;
+					callSessions.subscribe((calls) => { if (!over && [...calls.values()].every(({ kind }) => kind === 'channel')) { over = true; again(); } });
+				});
+			}), first === ann);
+			if (first === cat) await cat.hangUp();
+			await pressed; await lab.ended(cat);
+			const { inCall, mode } = await ann.state();
+			assert.deepEqual({ inCall, mode }, { inCall: true, mode: 'channel' }, first === ann ? 'after two presses on Leave' : 'after a press on Leave just after cat had hung up');
+		}
+	}, { fresh: false });
 	// The server notices up to 45 seconds later that the connection from the old network is gone. Until then it lists Dan with both.
 	await step('somebody in the room is in another network all at once: everybody has them once, and the last picture of their screen goes', async () => {
 		await dan.enter(room); await dan.camera(); await dan.call('startScreenShare');

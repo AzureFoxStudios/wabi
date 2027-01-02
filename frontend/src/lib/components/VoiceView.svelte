@@ -583,7 +583,7 @@
 								aria-valuetext={silenced ? `${session.volume}%, silenced` : `${session.volume}%`}
 							/>
 							<span class="call-card__level" aria-hidden="true">{silenced ? 'Off' : `${session.volume}%`}</span>
-							<button type="button" class="w-btn w-btn--danger w-btn--sm call-card__leave" onclick={() => leaveCall(session, room)} aria-label={`${t('calls.leave')} ${room}`}>
+							<button type="button" class="w-btn w-btn--danger w-btn--sm call-card__leave" data-leaves={session.id} onclick={() => leaveCall(session, room)} aria-label={`${t('calls.leave')} ${room}`}>
 								{t('calls.leave')}
 							</button>
 						</div>
