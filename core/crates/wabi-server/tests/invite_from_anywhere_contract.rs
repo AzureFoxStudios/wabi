@@ -202,10 +202,13 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     assert_eq!(at["address"], "tcMOCKADDRESS1234567890", "{at}");
     assert!(home.starts("").last().unwrap().contains(&key('c')), "the friend's device is on the members' list");
     assert!(!home.starts("").iter().any(|args| args.contains(&key('b'))), "the members' door knows no invitation");
-    for _ in 0..50 {
-        if left() <= 120 { break; }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // The answer with the address may have been lost on the way: then this key is the only way to ask again.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(left() > 3000, "being let in is not being in: {} s", left());
+    let members = at["pipePort"].as_u64().unwrap() as u16;
+    assert_eq!(home.get(members, "/api/addons/tailcat/connect", owner).await.0, StatusCode::OK);
+    assert!(left() > 3000, "somebody else came in: {} s", left());
+    assert_eq!(home.get(members, "/api/addons/tailcat/connect", friend).await.0, StatusCode::OK);
     assert!((1..=120).contains(&left()), "the key of the message ends soon after: {} s", left());
 
     // The next invitation, as the app makes it, and the friend who registers once more after a lost

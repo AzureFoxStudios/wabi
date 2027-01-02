@@ -975,16 +975,6 @@ impl TailcatManager {
         inner.address.clone()
     }
 
-    /// Whether the listener runs, has an address and lets in a device of this account.
-    pub async fn lets_in(&self, user_id: i64) -> bool {
-        let keys = self.keys_for_access().await.0;
-        let inner = self.inner.read().await;
-        let Some(running) = inner.running_allow.as_deref().filter(|_| inner.address.is_some()) else {
-            return false;
-        };
-        keys.iter().any(|k| k.user_id == user_id && running.split(',').any(|key| key == canonical_key(&k.public_key)))
-    }
-
     pub async fn status(&self) -> StatusSnapshot {
         self.probe_binary_version().await;
         let keys = self.store.try_load_keys();
@@ -1009,6 +999,15 @@ impl TailcatManager {
         self.store.read_audit(limit)
     }
 
+    /// Whether a request came through the members' door, so from a registered device.
+    pub fn came_as_member(&self, headers: &http::HeaderMap, peer: &std::net::SocketAddr) -> bool {
+        peer.ip().is_loopback()
+            && headers
+                .get(forwarder::PIPE_AUTH_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == self.pipe_auth_token)
+    }
+
     /// Stable IP bucket for the authenticated loopback transport, scoped
     /// separately from public ingress. The forwarder has no remote member
     /// identity: its ephemeral source port must never reset a creation quota.
@@ -1019,12 +1018,7 @@ impl TailcatManager {
         if self.came_invited(headers, peer) {
             return "pipe:invited".into();
         }
-        let authenticated = peer.ip().is_loopback()
-            && headers
-                .get(forwarder::PIPE_AUTH_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v == self.pipe_auth_token);
-        if authenticated {
+        if self.came_as_member(headers, peer) {
             if let Some(client) = headers
                 .get(forwarder::PIPE_CLIENT_HEADER)
                 .and_then(|v| v.to_str().ok())
@@ -1046,8 +1040,6 @@ impl TailcatManager {
         match address {
             Some(address) => {
                 inner.address = Some(address);
-                // Somebody who just joined may have their own way in now.
-                self.invitations_changed();
             }
             None => {
                 inner.last_error =

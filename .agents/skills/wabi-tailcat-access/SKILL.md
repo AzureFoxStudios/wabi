@@ -97,9 +97,10 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
       only if somebody without an account needs it to join. Registration there always needs an
       invitation, and staff cannot sign in there.
     - The key ends with its invitation (time up, taken back, maker no longer owner). Once used it
-      goes on for an hour. Once the members' listener has an address and runs with the new member's
-      own device (`lets_in`), two minutes are left. A registered device alone is not enough: that
-      listener may not run. Ending it at the sign-up would cut off the answer that says they are in.
+      goes on for an hour. Once the new member has asked `/connect` through the members' door, two
+      minutes are left. A device that is registered, or even let in, is not enough: if the answer
+      with the members' address got lost, this key is the only way to ask again. Ending it at the
+      sign-up would cut off the answer that says they are in.
     - A list that cannot be read shuts the door, shows in `invitedError`, and is read again with
       growing pauses. It is never taken for "no invitations".
 12. **Both listeners keep their address**: each has a saved key (`door.private.json`,

@@ -374,11 +374,19 @@ async fn revoke_key(
 /// GET /api/addons/tailcat/connect — connection info for registered
 /// members. Guests and bots are refused before any read, so they learn
 /// neither `enabled`, `registered` nor `pipePort`.
+///
+/// Somebody who has just joined asks again once they came in with their own
+/// device: then the invitation's key may end.
 async fn connect_info(
     auth: AuthUser,
+    peer: axum::extract::ConnectInfo<std::net::SocketAddr>,
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
 ) -> Result<Json<ConnectInfo>> {
     require_member(&state, &auth).await?;
+    if state.tailcat.came_as_member(&headers, &peer.0) {
+        state.invite_door.came_by_own_device(auth.user_id);
+    }
     let address = state.tailcat.address_for(auth.user_id).await;
     let registered = state
         .tailcat

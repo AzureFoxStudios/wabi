@@ -22,7 +22,7 @@ const MOST_KEYS: usize = 200;
 /// Who has just made an account can come back in for as long, if something went
 /// wrong before their own device was let in.
 const AFTER_JOINING: i64 = 3600;
-/// Enough to fetch the members' address and change over.
+/// Their own way in has worked once. A last request on the old one may still be out.
 const AFTER_OWN_DEVICE: i64 = 120;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -121,15 +121,10 @@ impl InviteDoor {
         self.change(|key| key.invitation == invitation && key.for_one, |key| key.joined_user_id = Some(user_id));
     }
 
-    /// Who joined with an invitation for one and may still need its key.
-    pub(crate) fn moving_in(&self) -> Vec<i64> {
-        let until = chrono::Utc::now().timestamp() + AFTER_OWN_DEVICE;
-        let list = self.list.get().unwrap_or_default();
-        list.keys.iter().filter(|key| key.ends_at > until).filter_map(|key| key.joined_user_id).collect()
-    }
-
-    /// This account's own device is let in now, so the key ends soon.
-    pub(crate) fn has_own_device(&self, user_id: i64) {
+    /// This account came in with a device of its own, so the key ends soon. Not
+    /// before: a device that is merely let in may not know where to dial yet, and
+    /// the key is then the only way to ask.
+    pub(crate) fn came_by_own_device(&self, user_id: i64) {
         let until = chrono::Utc::now().timestamp() + AFTER_OWN_DEVICE;
         self.change(|key| key.joined_user_id == Some(user_id) && key.ends_at > until, |key| key.ends_at = until);
     }
@@ -216,10 +211,9 @@ mod tests {
         }
         assert!((AFTER_JOINING..AFTER_JOINING + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING, "others still come in with a link for a group");
-        door.has_own_device(8);
-        assert_eq!(door.moving_in(), [7], "another account's device changes nothing");
-        door.has_own_device(7);
-        assert!(door.moving_in().is_empty());
+        door.came_by_own_device(8);
+        assert!(ends(0) >= AFTER_JOINING - 5, "another account's device changes nothing");
+        door.came_by_own_device(7);
         assert!((AFTER_OWN_DEVICE..AFTER_OWN_DEVICE + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING);
         assert!(door.knows("nodekey:a") && !door.knows("nodekey:c"));
