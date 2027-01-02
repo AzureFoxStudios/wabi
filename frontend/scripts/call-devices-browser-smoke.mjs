@@ -208,9 +208,13 @@ try {
 		await pia.page.getByRole('menuitem', { name: 'Make biggest' }).waitFor();
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 		await pia.page.keyboard.press('Escape');
-		const size = async () => { const { width, height } = await own.boundingBox(); return width * height; }, before = await size();
+		await pia.page.getByRole('menuitem').first().waitFor({ state: 'hidden' });
 		await own.tap();
-		await until('the tapped picture is the biggest', async () => (await size()) > before * 1.3);
+		await until('the tapped picture is the biggest', () => own.evaluate((tile) => {
+			const size = (one) => { const { width, height } = one.getBoundingClientRect(); return width * height; };
+			const sizes = [tile, ...document.querySelectorAll('.media-tile:not([data-tile-id="local"])')].map((one) => Math.round(size(one)));
+			return (tile.querySelector('.press').ariaPressed === 'true' && sizes[0] > Math.max(...sizes.slice(1)) * 1.4) || { picked: tile.querySelector('.press').ariaPressed, sizes };
+		}));
 		await pia.hangUp(); await lab.ended(ben, pia);
 	});
 	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {

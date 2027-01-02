@@ -166,8 +166,7 @@ try {
 			for (const one of [ann, bob, cat]) {
 				await one.sees(dan, { sound: true, camera: 'moving', screenShown: false }, why);
 				await until(`${one.name} has everybody on the call screen once, ${why}`, async () => {
-					// Somebody with a picture has a second tile for it.
-					const screen = await one.screen(), names = screen.people.filter((shown) => !('moves' in shown)).map((shown) => shown.name).sort();
+					const screen = await one.screen(), names = screen.people.map((shown) => (shown.name === 'You' ? one.name : shown.name)).sort();
 					return names.join() === [ann, bob, cat, dan].map((other) => other.name).sort().join() || screen;
 				});
 			}
