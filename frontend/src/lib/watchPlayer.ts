@@ -94,6 +94,8 @@ export function createWatchPlayer(options: Options) {
 	let stumbledAt = 0;
 	/** Until then a change of the player is the answer to an order of ours, not a press. */
 	let ownUntil = 0;
+	/** What the player was doing when it was last looked at, or when it last said so: whichever comes first. */
+	let known = -1;
 	/** Somebody pressed on the video: the room's answer is on its way. */
 	let heldUntil = 0;
 	/** Counts the players made, so that one that comes too late is dropped. */
@@ -155,15 +157,17 @@ export function createWatchPlayer(options: Options) {
 				options.ontitle(entry, data.title);
 			}
 		}
+		noticed(here.state);
 		if (here.state === YT.ended) saysEnded();
 		if (now >= heldUntil) carryOut(steer.step(now, here, options.room(), inSight()));
 		if (steer.standsStill(now)) goMuted();
 		say();
 	}
 
-	function changed(state: number): void {
-		if (!player || !entry) return;
-		if (state === YT.ended) return look();
+	/** A press on the video itself. Seen too late, it would look like a stop nobody meant, and be undone. */
+	function noticed(state: number): void {
+		if (!player || state === known) return;
+		known = state;
 		const byHand = inSight() && document.activeElement === player.getIframe() && Date.now() > ownUntil;
 		const playing = options.room().playing;
 		if (byHand && ((state === YT.paused && playing) || (state === YT.playing && !playing))) {
@@ -176,6 +180,7 @@ export function createWatchPlayer(options: Options) {
 		turn += 1;
 		clearTimeout(late);
 		ready = false;
+		known = -1;
 		try {
 			player?.destroy();
 		} catch {
@@ -242,7 +247,9 @@ export function createWatchPlayer(options: Options) {
 					look();
 				},
 				onStateChange: (event: { data: number }) => {
-					if (mine === turn) changed(event.data);
+					if (mine !== turn || !entry) return;
+					noticed(event.data);
+					if (event.data === YT.ended) look();
 				},
 				onAutoplayBlocked: () => {
 					if (mine === turn) goMuted();

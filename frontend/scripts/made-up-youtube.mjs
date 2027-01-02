@@ -5,6 +5,7 @@
 // In the page: `__yt.players` (one that was thrown away is gone from it), `__yt.calls` (what Wabi asked of
 // it), `__yt.set` (how this "line" behaves, can be changed while it runs). `settings` is that from the start:
 //   loadMs, jumpMs   how long the first loading and every jump take
+//   tellsAfterMs     how much later than it does something it says so
 //   blocked          '' | 'event' | 'silent': the browser wants a click before there is sound, and says so or not
 export const VIDEOS = {
 	nightwalk01: { title: 'Night walk through the old town, no talking', length: 1470, sky: ['#141b3c', '#5a3a6e', '#e0876a'], land: '#0c1020' },
@@ -16,7 +17,7 @@ export const VIDEOS = {
 export const linkTo = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 function inThePage(videos) {
-	const set = Object.assign({ loadMs: 200, jumpMs: 200, blocked: '' }, window.__ytSettings);
+	const set = Object.assign({ loadMs: 200, jumpMs: 200, tellsAfterMs: 0, blocked: '' }, window.__ytSettings);
 	const yt = (window.__yt = { set, players: [], calls: [], made: 0 });
 	class Player {
 		constructor(frame, options) {
@@ -48,7 +49,7 @@ function inThePage(videos) {
 			this.since = performance.now();
 			if (this.state === state) return;
 			this.state = state;
-			setTimeout(() => this.events.onStateChange({ data: state, target: this }));
+			setTimeout(() => this.events.onStateChange({ data: state, target: this }), set.tellsAfterMs);
 		}
 		fail() { this.later(50, () => { this.turn(-1); this.events.onError({ data: videos[this.id].error }); }); }
 		load(ms) { this.turn(3); this.later(ms, () => { this.loaded = true; this.turn(1); }); }

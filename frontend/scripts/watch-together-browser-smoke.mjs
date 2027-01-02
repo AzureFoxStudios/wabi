@@ -217,6 +217,8 @@ try {
 		assert.equal(pressed(), from);
 
 		await wait(1_200);
+		// The player stands before it says so, and somebody looks at it in between: that is still the press.
+		await owen.set({ tellsAfterMs: 700 });
 		await owen.view.locator('iframe').click();
 		await until('a press on the video stops it for both', async () => (await mira.state()) === 2 && (await owen.state()) === 2, 4_000);
 		assert.equal(pressed(), from + 1);
