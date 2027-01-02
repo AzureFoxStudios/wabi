@@ -42,6 +42,8 @@ Wabi should provide useful moderation, reporting, audit, export, and recovery to
 | Forever/archived public chat | Server-readable | Visible until explicitly deleted; underlying event records and backups may remain |
 | New DM or group | Encryption-pending blocks plaintext, then experimental encrypted text after participant devices are ready; each sender may explicitly choose server-readable fallback | Policy/implementation dependent |
 | Earlier DM or group | Keeps its previous policy, including server-readable mode unless experimental encryption was already enabled | Policy/implementation dependent |
+| Call between two people | Experimental encryption from device to device. Where one of the two has an older app, or a device that can keep no key, the call is server-readable and says so | Not kept, unless one of them records it; the other one sees that |
+| Group call, voice room, LiveKit | Server-readable while it goes on | Not kept, unless somebody records it; the others see that |
 | Presence/typing/transient call state | Server/runtime-visible | Intended to be transient |
 | Client-local preferences/effects | Device-local unless a feature explicitly syncs them | Local lifecycle |
 

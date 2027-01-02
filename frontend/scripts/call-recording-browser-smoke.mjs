@@ -251,6 +251,17 @@ try {
 		assert.deepEqual(await signs(bob), []); assert.equal((await recording(ann)).status, 'idle');
 	}, { fresh: false });
 
+	await step('Stop, and Record again at once: the other side sees who records until the second one is over', async () => {
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		await until(`${ann.name} records`, async () => (await recording(ann)).status === 'recording');
+		await pause(1000);
+		await ann.page.evaluate(async () => { const { startCallRecording, stopCallRecording } = await import('/src/lib/callRecording.ts'); await stopCallRecording(); await startCallRecording({ mode: 'audio' }); });
+		await pause(2000);
+		assert.deepEqual(await signs(bob), [ann.name]);
+		await recorder(ann, 'stopCallRecording');
+		await signGone(bob);
+	}, { fresh: false });
+
 	await step('a browser that cannot record says so before, not after', async () => {
 		// The engine of the Linux app has a recorder, but nothing comes out of it.
 		const asked = (engine) => ann.page.evaluate(async (engine) => {

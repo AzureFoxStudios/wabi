@@ -19,7 +19,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 | Whiteboards, flow maps | Works. Not tried with a real pen |
 | Maps, 3D viewer, CAD drawings to look at and mark up | Works. Not a CAD editor |
 | Voice, video, screen sharing | Works in the browser. In the Linux app everything goes over the server; camera and screen sharing were repaired for it, but nobody has tried them in the finished app. |
-| Encryption of new private chats and groups | Experimental: built and tested, not checked by anybody independent. See [what that means](ENCRYPTION_STATUS.md) |
+| Encryption of new private chats and groups, and of calls between two people | Experimental: built and tested, not checked by anybody independent. Group calls and voice rooms are not encrypted from device to device yet. See [what that means](ENCRYPTION_STATUS.md) |
 | Documents, Sheets, Present | Preview. Sheets got most of the work lately: it follows Excel's rules, keeps charts, prints, and opens and saves Excel files |
 | Desktop app for Linux and Windows, with a place of your own in it | Test builds after most merges into `main`. The Windows app has been tried on Windows 11 by one person ([#575](https://github.com/AzureFoxStudios/wabi/pull/575)); a place of your own on a real Windows PC has not |
 | Mac app | Test build, sometimes older than the others, nobody has tried it |

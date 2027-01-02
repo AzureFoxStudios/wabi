@@ -1,6 +1,6 @@
 # Conversation encryption: what "experimental" means, and what has been tested
 
-Last checked against `main` on 2026-11-13. Written for people and for AI agents. Read this before changing, reviewing or describing encryption in direct messages and groups.
+Last checked against `main` on 2026-11-13, the part about calls written on 2027-01-02. Written for people and for AI agents. Read this before changing, reviewing or describing encryption in direct messages, groups and calls.
 
 ## The short version
 
@@ -94,6 +94,39 @@ In `main` since 24 December 2026. That such a group can be encrypted at all was 
 
 Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No outside review.
 
+## Calls
+
+Since 2 January 2027 a call between two people is encrypted from device to device, over the server and straight from browser to browser, whatever their chat is set to. It says so with the words of the chats, **Experimental encryption**, for the same three reasons as above. How it works: [How a call is locked](architecture/CALL_LOCK.md).
+
+Group calls, voice rooms and calls over LiveKit are not encrypted from device to device yet. They are server-readable, like a channel, and nothing there says otherwise.
+
+What holds, and where the proof is. `Lock` stands for `frontend/src/lib/callLock/callLock.test.ts`, `Browser` for `frontend/scripts/call-lock-browser-smoke.mjs`: two real browsers, with a check between them and the server that reads, loses and changes their messages.
+
+| Property | Proof |
+|---|---|
+| No sound, no picture and nothing about them goes over the server in the open | Lock: `is locked from the first word, and only the two can read it`. Browser: `over the server: both hear and see each other, …` |
+| Once the other side has shown that it can encrypt, nothing opens the call again | Lock: `cannot open a call that was locked, with no message in the open and no story about an older app` |
+| With an older app, or a device that can keep no key, the call says "Server-readable" and why before the first open piece goes out | Lock: `an app that is known to be older: the sign first, then in the open, as it always was`, `a device without a key says so, and the other one knows the reason`. Browser: `a browser that keeps no keys: …` |
+| Where calls with somebody were encrypted on this device before, an open one asks first, and nothing goes out until the person says so | Lock: `where calls were locked before, nothing goes out until the person says so`. Browser: `an app that says nothing of a lock, …` |
+| What was changed, repeated or swapped on the way is not heard or seen | Lock: `cannot change a piece, or say that it is another one`, `cannot play something twice, and not to the one who said it`, `cannot play it twice by handing over the key once more`. Browser: `what was changed on the way …` |
+| Keys of somebody else don't count, and a known device with other keys ends the call | Lock: `cannot put its own keys in between`, `cannot hand over a key of its own in the name of the other one`, `a device that was known with other keys ends the call as well`. Browser: `keys of somebody else: …` |
+| A direct connection whose fingerprint was changed is not used, and the call ends | Lock: `a fingerprint that somebody has changed ends the call; so does an answer that is no answer`. Browser: `directly, with the end of a connection that is not theirs: …` |
+| A key that doesn't come never opens the call. It says so and offers to try again | Lock: `the call says so when the key does not come, and goes on trying`. Browser: `keys that do not come: …` |
+| A connection that nobody signed for counts only in a call that says it is open, and that call stays open until its end | Lock: `what waits for the person is let in by their yes to this very device, and by nothing else`, `a call with a connection that nobody signed for stays open until its end, and says so` |
+| Voice, camera and screen of a call go to the person in it and to nobody else | `frontend/src/lib/callLocks.test.ts`: `a shared screen goes to the person in the call, and only their answer connects it`. `frontend/src/lib/callVoiceRoom.test.ts`: `somebody whose voice goes to every room: to those they hear` |
+| That one of them records goes through the encryption as well. Over the server it stands in every piece, so leaving it out means leaving out all of them | Lock: `that one of them records goes along with everything, and stands in the open nowhere`, `it says who records as well, and a browser may write its description down in its own way` |
+| A call learns from the chats which devices there are, and the chats learn nothing from a call | `frontend/src/lib/e2ee.test.ts`: `a call learns from the chats which devices there are, and the chats learn nothing from a call` |
+| What exactly is signed and locked: the call, the person, the device and what it is for, word for word | `frontend/src/lib/callLock/protocol.test.ts` |
+| Keys live as long as the call, and each call has new ones | Lock: `a key from another call, or for another device, opens nothing` |
+
+What it does not do:
+
+- **An operator who changes the server is not kept out** (reasons 2 and 3). In a call the other app says by itself which device it is. A device that was never seen counts by itself, unless the person switched "Update encryption keys automatically" off; then the call asks, but there is nothing yet to check the device against.
+- **The server still sees** who calls whom, when and for how long, that somebody records, whether a piece is voice, camera or screen, and how large it is. A voice makes larger pieces for some sounds than for others, so somebody who keeps all the sizes could guess at some of what was said.
+- **The server can say that the other app is older.** Then the call is open and says so, or asks first where calls were encrypted before. It can also hold pieces back or end a call. In a call straight from browser to browser it can hold back the word that somebody records, because that one passes the server.
+- **Guests** have a key as long as they are signed in. Their device doesn't remember earlier calls, so an open one doesn't ask.
+- **No protection against a future quantum computer**, as in the chats.
+
 ## Known gaps, with their state
 
 | Gap | State |
@@ -141,5 +174,6 @@ The owner has decided to plan for such a review (ADR-0002 §9, answer 9). Until 
 - Client rules for decrypted content: `frontend/src/lib/privacy/`
 - What users are told: `docs/PRIVACY_STANCE.md`
 - Direction and decisions: `docs/architecture/ADR-0002-dm-encryption-direction.md`
+- Calls: `frontend/src/lib/callLock/`, `frontend/src/lib/callLocks.ts`, [how it works](architecture/CALL_LOCK.md)
 - Comparison with Signal and Matrix, and the 2026 RSA news: `docs/research/2026-12-01-encryption-baseline-rsa-signal-matrix.md`
 - Direct DM while the server is down (signed codes, ML-KEM layer): `frontend/src/lib/directDm/`, `docs/plans/2026-12-01-direct-dm-when-server-down.md`
