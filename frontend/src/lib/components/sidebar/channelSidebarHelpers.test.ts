@@ -388,6 +388,12 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 	});
 });
 
+test('the menu of a room offers no thread: only a forum shows threads, and it has a button of its own', () => {
+	const sidebar = readFileSync(new URL('../ChannelSidebar.svelte', import.meta.url), 'utf8');
+	const menu = sidebar.slice(sidebar.indexOf('function buildChannelMenuItems('), sidebar.indexOf('function openCreateForm('));
+	expect([menu.includes("id: 'pinned-messages'"), /thread/i.test(menu)]).toEqual([true, false]);
+});
+
 describe('communityUnreadIds (CHANNELS > Mark all read)', () => {
 	const list = [
 		{ id: 'general', type: 'text' },

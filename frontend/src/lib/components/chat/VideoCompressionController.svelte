@@ -18,6 +18,7 @@
 		getVideoCompressionPresetOptions,
 		getVideoCompressionRuntimeProfile,
 		isVideoCompressionEnabled,
+		whyNoSmallerVideo,
 		type VideoCompressionPresetOption,
 		type VideoCompressionRuntime
 	} from '$lib/video/videoCompressionSettings';
@@ -81,7 +82,7 @@
 	export async function maybeCompressVideoFile(file: File): Promise<File | null> {
 		const runtime = resolveVideoCompressionRuntime();
 		const runtimeProfile = getVideoCompressionRuntimeProfile(runtime);
-		if (!runtimeProfile.enabled) return file;
+		if (!runtimeProfile.enabled || whyNoSmallerVideo()) return file;
 		if (!isVideoCompressionEnabled()) return file;
 		if (!isVideoFile(file)) return file;
 		if (runtimeProfile.maxInputBytes !== null && file.size > runtimeProfile.maxInputBytes) {

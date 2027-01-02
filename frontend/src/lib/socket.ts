@@ -85,13 +85,13 @@ export function createDM(userId: string): Promise<CreateDMResult> {
 	return awaitDmCreation(sock, targetUserId);
 }
 
-/** Resolves with the server's answer for this DM, so a refusal can be shown. */
+/** Resolves with the server's answer for this DM, so a refusal can be shown. Throws when it could neither be sent nor kept for later. */
 export async function deleteDM(channelId: string): Promise<DeleteDmResult> {
 	const sock = getSocket();
-	if (!sock) return { ok: false, error: 'Not connected' };
-	const db = getWabiDB();
-	const online = get(connected);
-	if (db && !online) {
+	// Between two attempts to connect there is no socket at all.
+	if (!sock || !get(connected)) {
+		const db = getWabiDB();
+		if (!db) throw new Error('Not connected');
 		await db.enqueue({ scopeId: 'corechat', type: 'delete-dm', payload: { channelId } });
 		return { ok: true, queued: true };
 	}

@@ -62,7 +62,8 @@ try {
 			if (!request.url().startsWith(away.origin)) return;
 			const key = request.headers().authorization;
 			const said = `${home.name}'s window: ${request.method()} ${request.url().replace(away.origin, away.name)}`;
-			if (!['GET', 'OPTIONS', 'HEAD'].includes(request.method()) || request.url().includes('/socket.io/')) strays.push(said);
+			const question = ['GET', 'OPTIONS', 'HEAD'].includes(request.method()) || request.url().endsWith('/api/following/poll');
+			if (!question || request.url().includes('/socket.io/')) strays.push(said);
 			// A window may look something up on another saved server, with that server's own key.
 			else if (key) foreignKeys.push(fetch(`${away.origin}/api/user/me`, { headers: { Authorization: key } }).then((answer) => { if (answer.status !== 200) strays.push(`${said} with a key of ${home.name}`); }));
 		});
@@ -289,6 +290,26 @@ try {
 		await sees(first, harbour);
 		await second.reload();
 		await sees(second, attic);
+	});
+
+	await step('the last words of a channel followed on the other server are here, without what they hide', async () => {
+		const { status } = await attic.api('/messages', { token: attic.owner.token, body: { channel_id: attic.roomId, content: 'The key is ||under the mat||' } });
+		assert.ok(status < 300, `the message was written: ${status}`);
+		const follow = (on) => runInPage(first, async ({ origin, roomId, on }) => {
+			const { followChannel, unfollowChannel } = await import('/src/lib/following.ts');
+			(on ? followChannel : unfollowChannel)(roomId, origin);
+		}, { origin: attic.origin, roomId: attic.roomId, on });
+		await follow(true);
+		await first.reload();
+		await sees(first, harbour);
+		const words = () => first.evaluate(async () => {
+			let all = [];
+			(await import('/src/lib/followingSnapshots.ts')).followedChannelSnapshots.subscribe((now) => { all = now; })();
+			return all.flatMap(({ previewMessages }) => previewMessages.map(({ text }) => text));
+		});
+		await until('the words arriving', async () => (await words()).length > 0);
+		assert.deepEqual(await words(), ['The key is •••']);
+		await follow(false);
 	});
 
 	await step('a new window starts where somebody last was', async () => {

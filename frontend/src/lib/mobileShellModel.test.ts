@@ -6,6 +6,7 @@ import {
 	mobileNavItems,
 	nextMobileBackSurface,
 	reconcileMobileSurfaceStack,
+	roomOnStage,
 	shouldRenderMobileNavigation,
 	sidebarFlowWidth,
 	sumUnreadCommunityCount,
@@ -123,6 +124,14 @@ describe('root navigation: five truthful destinations (§8.12)', () => {
 		// Server home (from the drawer's community block) and the following feed are not nav places.
 		expect(mobileNavDestination({ ...inChat, activeView: 'server', workspaceView: 'voice' })).toBeNull();
 		expect(mobileNavDestination({ ...inChat, activeView: 'following' })).toBeNull();
+	});
+
+	test('a room is in the middle with its chat or its whiteboard, also under an open drawer', () => {
+		const at = (place: Partial<MobileNavPlace>) => roomOnStage({ ...inChat, ...place });
+		for (const place of [{}, { workspaceView: 'whiteboard' }, { channelsOpen: true }, { settingsOpen: true }]) expect(at(place), JSON.stringify(place)).toBe(true);
+		for (const place of [{ conversationOpen: true }, { activeView: 'dm' }, { activeView: 'following' }, { activeView: 'server' }, { youOpen: true }, { workspaceView: 'files' }] as const) {
+			expect(at(place), JSON.stringify(place)).toBe(false);
+		}
 	});
 
 	test('badges: Channels unread, DMs unread plus friend requests, Activity; counts in the names', () => {

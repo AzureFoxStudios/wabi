@@ -1,6 +1,6 @@
 import type { WikiPage } from './wikiStore';
 import { clip, plainWords } from './forumPreview';
-import { putIntoHtml } from './putIntoHtml';
+import { COVER, mapPieces, OURS, veiled } from './hiddenWords';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -171,16 +171,43 @@ export function mapWikiLinks(markdown: string, say: (title: string, label: strin
 		.join('');
 }
 
-/** Puts the links where their tokens (wabiwikilinkx0x) stand. In the address or the title of another link one stays as it was written. */
-export function placeWikiLinks(html: string, links: { html: string; written: string }[]): string {
-	const of = (token: string) => links[Number(/\d+/.exec(token)?.[0])];
-	return putIntoHtml(html, /wabiwikilinkx\d+x/g, (token) => of(token)?.html ?? '', (token) => of(token)?.written ?? '');
+/** Text for a place between tags or in an attribute. */
+export function escapeWikiText(value: string): string {
+	return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** The titles a page links to with [[Title]], each once, in the order they stand there. */
+/** A tag as a cleaned page writes it, or the word that stands for a link. */
+const TAG_OR_LINK = new RegExp(`</?([a-z][^\\s>]*)(?: [^\\s=>]+="[^"]*")*>|wabiwikilink${OURS}(\\d+)x`, 'gi');
+const LINK_IN_TAG = new RegExp(`wabiwikilink${OURS}(\\d+)x`, 'g');
+
+/**
+ * Draws a page and its [[links]]: `draw` makes safe HTML of the Markdown, and after that `link` puts the
+ * tag around the words of each link, because parseMessage reads "#wikipage-…" as a room. A link in the
+ * words of another link would end that one and the cover of hidden words with it, so there it is words alone.
+ * In a tag, as in the address of a link, it would end the tag: there it stays as it was written.
+ */
+export function drawWikiLinks(markdown: string, draw: (staged: string) => string, link: (title: string, words: string) => string): string {
+	const links: { title: string; words: string; written: string }[] = [];
+	const staged = mapWikiLinks(markdown, (title, label) => {
+		const said = label || title;
+		links.push({ title, words: mapPieces(said, ({ words }) => `${COVER}${escapeWikiText(words)}</span>`, escapeWikiText), written: escapeWikiText(veiled(`[[${label ? `${title}|${label}` : title}]]`)) });
+		return `wabiwikilink${OURS}${links.length - 1}x`;
+	});
+	let inLink = false;
+	return draw(staged).replace(TAG_OR_LINK, (found: string, tag?: string, index?: string) => {
+		if (tag) {
+			if (tag.toLowerCase() === 'a') inLink = !found.startsWith('</');
+			return found.replace(LINK_IN_TAG, (typed, at) => links[at]?.written ?? typed);
+		}
+		const at = links[Number(index)];
+		return !at ? found : inLink ? at.words : link(at.title, at.words);
+	});
+}
+
+/** The titles a page links to with [[Title]], each once, in the order they stand there. A link between ||marks|| is not told. */
 export function wikiLinkTitles(markdown: string): string[] {
 	const titles = new Map<string, string>();
-	mapWikiLinks(markdown, (title) => {
+	mapWikiLinks(veiled(markdown), (title) => {
 		const key = title.toLocaleLowerCase();
 		if (title && !titles.has(key)) titles.set(key, title);
 		return '';
@@ -247,7 +274,7 @@ export function wikiWantedPages(pages: WikiPage[]): WikiWantedPage[] {
 
 /** The first words of a page for a list: no headings, code or tables, because those are no sentence. */
 export function wikiLead(body: string, most = 150): string {
-	const prose = body.replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n').filter((line) => !/^\s*(?:#{1,6}\s|\|)/.test(line)).join('\n');
+	const prose = veiled(body).replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n').filter((line) => !/^\s*(?:#{1,6}\s|\|)/.test(line)).join('\n');
 	return clip(plainWords(prose), most);
 }
 
@@ -313,7 +340,7 @@ export function searchWikiPages(pages: WikiPage[], query: string, excerptRadius 
 		let passage = plainWords(page.body);
 		let pos = needle ? passage.toLowerCase().indexOf(needle) : 0;
 		if (pos < 0) {
-			const source = page.body.replace(/\|\|.+?\|\|/g, '•••');
+			const source = veiled(page.body);
 			pos = source.toLowerCase().indexOf(needle!);
 			if (pos >= 0) passage = source;
 		}

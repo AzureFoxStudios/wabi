@@ -1,6 +1,7 @@
 ---
 kind: better
 area: Calls
+headline: In calls the voice comes first
 picture: calls-direct-picture.webp
 picture-text: The same call on a phone twice, on a good line and when the line got weak. Where the pictures were, a few words say why they are gone
 ---

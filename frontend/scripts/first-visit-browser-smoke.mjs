@@ -50,7 +50,7 @@ try {
 	await register('made_up_owner');
 	const token = await register('made_up_member');
 	await fetch(`${server.origin}/api/server-center/reception/complete`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-	const list = JSON.parse(/const files = (\{.*\});/.exec(await (await fetch(server.origin)).text())?.[1] ?? 'null');
+	const html = await (await fetch(server.origin)).text(), list = JSON.parse(/const files = (\{.*\});/.exec(html)?.[1] ?? 'null');
 	assert.ok(list?.door.length && list.app.length, 'the page names the files of a visit; the server needs a static build');
 
 	// How the server sends build files.
@@ -173,6 +173,31 @@ try {
 		assert.equal(privacy.left.size, 0, 'the text was lost');
 		assert.deepEqual(await rawKeys(privacy.page), [], '/privacy after a lost file');
 		await privacy.context.close();
+		// A file of the start itself. No browser asks for a lost script again by itself: the start screen stayed, or an
+		// error page came, and the button did nothing. So the page fetches the file and starts over.
+		for (const kind of ['entry/start', 'nodes/0', 'nodes/2', 'assets/door']) {
+			const path = new RegExp(`/_app/immutable/${kind}\\.[\\w-]+\\.\\w+`).exec(html)[0], start = await losing([path], '/');
+			await start.page.locator(SIGN_IN).waitFor();
+			assert.equal(start.left.size, 0, `${path} was lost`);
+			await start.context.close();
+		}
+	}
+
+	{ // One that stays away although the server answers: three more starts, then the page stands still, says why, and its button works.
+		const { context, page } = await visitor(PHONE);
+		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		let gone = true, starts = 0;
+		page.on('domcontentloaded', () => starts++);
+		await page.route((url) => /\/nodes\/2\./.test(url.pathname), (route) => gone ? route.fulfill({ status: 404, body: 'Not found' }) : route.continue());
+		await page.goto(origin);
+		const why = page.getByText('Part of this page got lost on the way.', { exact: true });
+		for (let wait = 0; !(starts === 4 && await why.isVisible().catch(() => false)); wait++) { assert.ok(wait < 600, `it says why (${starts} starts)`); await page.waitForTimeout(100); }
+		await page.waitForTimeout(3000);
+		assert.equal(starts, 4, 'the page does not start over for ever');
+		gone = false;
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		await page.locator(SIGN_IN).waitFor();
+		await context.close();
 	}
 
 	{ // A flow map whose files get lost: its sketch stays, nobody is told off, and it plays with all its looks once the line is back.
