@@ -308,7 +308,7 @@
 						description={serverAddonDescription(addon)}
 						enabled={addon.enabled}
 						locked={!addon.runtimeSwitch || !canSwitchServerAddons}
-						fixedWord={addon.runtimeSwitch ? (addon.enabled ? 'On' : 'Off') : undefined}
+						fixedWord={addon.runtimeSwitch ? $t(addon.enabled ? 'audio_settings.on' : 'audio_settings.off') : undefined}
 						meta={$t('addon.version', { values: { version: addon.version } })}
 						onToggle={addon.runtimeSwitch && canSwitchServerAddons ? () => void toggleServerAddon(addon) : undefined}
 					/>

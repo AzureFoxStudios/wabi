@@ -6,6 +6,7 @@
 	import Select from '../ui/Select.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import { askText } from '$lib/ask';
+	import { copyToClipboard } from '$lib/clipboard';
 	import { confirmAction } from '$lib/confirm';
 	import { layoutStore } from '$lib/layoutStore';
 	import {
@@ -15,14 +16,15 @@
 		isMobile,
 		type HomeLayoutMode,
 		railDensity,
-		railSide,
+		railEdge,
+		railLayoutLoaded,
 		type RailDensity,
 		type RailSide
 	} from '$lib/layoutStoreStates';
 	import { isTauriRuntime } from '$lib/mediaRuntime';
 	import { animationQuality } from '$lib/motion/animationQuality';
 	import { getOpeningSurface, setOpeningSurface, type OpeningSurface } from '$lib/openingSurface';
-	import { persistRailLayout } from '$lib/railLayout';
+	import { loadRailLayout, setRailDensity, setRailSide } from '$lib/railLayout';
 	import { railPeekKey, type RailPeekKey } from '$lib/railPrefs';
 	import { dockLimitOptions, layoutScopeHint } from './settingsFrame';
 
@@ -38,27 +40,14 @@
 	onMount(() => {
 		nativeApp = isTauriRuntime();
 		openingSurface = getOpeningSurface();
+		// Somebody with one server has no rail on the page that would have asked.
+		if (!$railLayoutLoaded) void loadRailLayout();
 	});
 
 	// ---------------------------------------------------------------- layout
 	function updateOpeningSurface(surface: OpeningSurface) {
 		openingSurface = surface;
 		setOpeningSurface(surface);
-	}
-
-	/**
-	 * The server rail's density and side live in the account's layout container (railLayout.ts).
-	 * These rows are their only writer, so they save through it: without this a change here never
-	 * reached the account and the account's older copy came back on the next load.
-	 */
-	function setRailDensity(value: RailDensity) {
-		railDensity.set(value);
-		persistRailLayout();
-	}
-
-	function setRailSide(value: RailSide) {
-		railSide.set(value);
-		persistRailLayout();
 	}
 
 	function loadWorkspaceByName(name: string) {
@@ -91,10 +80,12 @@
 
 	async function exportWorkspaceJson() {
 		const json = layoutStore.exportLayoutJson();
-		if (navigator.clipboard?.writeText) {
-			await navigator.clipboard.writeText(json);
+		try {
+			await copyToClipboard(json);
 			void confirmAction({ title: $t('appset.layout_copied'), body: $t('appset.layout_copied_body'), confirm: $t('login.wizard.step_done'), cancel: null });
 			return;
+		} catch {
+			// The browser refused. It is shown instead, to be copied by hand.
 		}
 		void askText({ title: $t('appset.prompt_copy_json'), value: json, multiline: true, readonly: true, confirm: $t('login.wizard.step_done'), cancel: $t('common.cancel') });
 	}
@@ -115,7 +106,7 @@
 
 <section class="settings-block" aria-labelledby="layout-navigation-title">
 	<h3 class="settings-block__title" id="layout-navigation-title">{$t('settings.layout.navigation')}</h3>
-	{#if scopeHint}<p class="settings-block__hint" id="layout-scope">{scopeHint}</p>{/if}
+	{#if scopeHint && !$isMobile}<p class="settings-block__hint" id="layout-scope">{scopeHint}</p>{/if}
 	<div class="w-srows">
 		<div class="w-srow">
 			<div class="w-srow__text">
@@ -131,99 +122,102 @@
 				/>
 			</div>
 		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-visible-nav">{$t('appset.visible_nav')}</p>
-				<p class="w-srow__hint">{$t('appset.visible_nav_hint')}</p>
+		<!-- A phone has no channel list or server rail beside the page, and no panels to pin. -->
+		{#if !$isMobile}
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-visible-nav">{$t('appset.visible_nav')}</p>
+					<p class="w-srow__hint">{$t('appset.visible_nav_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Segmented
+						labelledby="layout-visible-nav"
+						options={[{ value: 'server-browser', label: $t('appset.nav_both') }, { value: 'dm-focused', label: $t('appset.nav_channels') }, { value: 'dm-pure', label: $t('appset.nav_none') }]}
+						value={$homeLayout}
+						onchange={(value) => homeLayout.set(value as HomeLayoutMode)}
+					/>
+				</div>
 			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="layout-visible-nav"
-					options={[{ value: 'server-browser', label: $t('appset.nav_both') }, { value: 'dm-focused', label: $t('appset.nav_channels') }, { value: 'dm-pure', label: $t('appset.nav_none') }]}
-					value={$homeLayout}
-					onchange={(value) => homeLayout.set(value as HomeLayoutMode)}
-				/>
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-nav-dock">{$t('appset.nav_side')}</p>
+					<p class="w-srow__hint">{$t('appset.nav_side_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Segmented
+						labelledby="layout-nav-dock"
+						options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
+						value={$layoutStore.navDock}
+						onchange={(value) => layoutStore.setNavDock(value as 'left' | 'right')}
+					/>
+				</div>
 			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-nav-dock">{$t('appset.nav_side')}</p>
-				<p class="w-srow__hint">{$t('appset.nav_side_hint')}</p>
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-rail-density">{$t('appset.rail_density')}</p>
+					<p class="w-srow__hint">{$t('appset.rail_density_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Segmented
+						labelledby="layout-rail-density"
+						options={[{ value: 'full', label: $t('appset.rail_full') }, { value: 'icons-only', label: $t('appset.rail_icons') }, { value: 'hidden', label: $t('appset.rail_hidden') }]}
+						value={$railDensity}
+						onchange={(value) => setRailDensity(value as RailDensity)}
+					/>
+				</div>
 			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="layout-nav-dock"
-					options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
-					value={$layoutStore.navDock}
-					onchange={(value) => layoutStore.setNavDock(value as 'left' | 'right')}
-				/>
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-rail-side">{$t('appset.rail_side')}</p>
+					<p class="w-srow__hint">{$t('appset.rail_side_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Segmented
+						labelledby="layout-rail-side"
+						options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
+						value={$railEdge}
+						onchange={(value) => setRailSide(value as RailSide)}
+					/>
+				</div>
 			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-rail-density">{$t('appset.rail_density')}</p>
-				<p class="w-srow__hint">{$t('appset.rail_density_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="layout-rail-density"
-					options={[{ value: 'full', label: $t('appset.rail_full') }, { value: 'icons-only', label: $t('appset.rail_icons') }, { value: 'hidden', label: $t('appset.rail_hidden') }]}
-					value={$railDensity}
-					onchange={(value) => setRailDensity(value as RailDensity)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-rail-side">{$t('appset.rail_side')}</p>
-				<p class="w-srow__hint">{$t('appset.rail_side_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="layout-rail-side"
-					options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
-					value={$railSide}
-					onchange={(value) => setRailSide(value as RailSide)}
-				/>
-			</div>
-		</div>
+		{/if}
 	</div>
 </section>
 
-<section class="settings-block" aria-labelledby="layout-panels-title">
-	<h3 class="settings-block__title" id="layout-panels-title">{$t('settings.layout.panels')}</h3>
-	<p class="settings-block__hint">{$t('settings.layout.panels_hint')}</p>
-	<div class="w-srows">
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-dock-limit">{$t('appset.dock_limit')}</p>
-				<p class="w-srow__hint">{$t('appset.dock_limit_hint')}</p>
+{#if !$isMobile}
+	<section class="settings-block" aria-labelledby="layout-panels-title">
+		<h3 class="settings-block__title" id="layout-panels-title">{$t('settings.layout.panels')}</h3>
+		<p class="settings-block__hint">{$t('settings.layout.panels_hint')}</p>
+		<div class="w-srows">
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-dock-limit">{$t('appset.dock_limit')}</p>
+					<p class="w-srow__hint">{$t('appset.dock_limit_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Select
+						ariaLabel={$t('appset.dock_limit')}
+						align="end"
+						options={dockLimits}
+						value={String($dockStackLimit)}
+						onchange={(value) => layoutStore.setDockStackLimit(Number(value))}
+					/>
+				</div>
 			</div>
-			<div class="w-srow__control">
-				<Select
-					ariaLabel={$t('appset.dock_limit')}
-					align="end"
-					options={dockLimits}
-					value={String($dockStackLimit)}
-					onchange={(value) => layoutStore.setDockStackLimit(Number(value))}
-				/>
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="layout-peek-key">{$t('appset.peek')}</p>
+					<p class="w-srow__hint">{$t('appset.peek_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Segmented
+						labelledby="layout-peek-key"
+						options={[{ value: 'shift', label: $t('appset.key_shift') }, { value: 'alt', label: $t('appset.key_alt') }, { value: 'ctrl', label: $t('appset.key_ctrl') }, { value: 'none', label: $t('appset.peek_hover') }]}
+						value={$railPeekKey}
+						onchange={(value) => railPeekKey.set(value as RailPeekKey)}
+					/>
+				</div>
 			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="layout-peek-key">{$t('appset.peek')}</p>
-				<p class="w-srow__hint">{$t('appset.peek_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="layout-peek-key"
-					options={[{ value: 'shift', label: $t('appset.key_shift') }, { value: 'alt', label: $t('appset.key_alt') }, { value: 'ctrl', label: $t('appset.key_ctrl') }, { value: 'none', label: $t('appset.peek_hover') }]}
-					value={$railPeekKey}
-					onchange={(value) => railPeekKey.set(value as RailPeekKey)}
-				/>
-			</div>
-		</div>
-		{#if !$isMobile}
 			<div class="w-srow">
 				<div class="w-srow__text">
 					<p class="w-srow__label" id="layout-disable-windows">
@@ -240,9 +234,9 @@
 					/>
 				</div>
 			</div>
-		{/if}
-	</div>
-</section>
+		</div>
+	</section>
+{/if}
 
 {#if nativeApp}
 	<section class="settings-block" aria-labelledby="layout-presets-title">

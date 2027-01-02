@@ -67,8 +67,7 @@ const ACCESS: Record<QuickVerb, QuickAccess> = {
 	rail: {
 		read: () => get(railDensity),
 		write: async (value) => {
-			railDensity.set(value as RailDensity);
-			(await import('$lib/railLayout')).persistRailLayout();
+			(await import('$lib/railLayout')).setRailDensity(value as RailDensity);
 		}
 	},
 	notifications: {

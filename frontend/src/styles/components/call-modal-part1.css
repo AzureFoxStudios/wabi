@@ -38,7 +38,7 @@
 	box-shadow: var(--w-shadow);
 	color: var(--w-text);
 	font: var(--w-t-ui);
-	animation: w-enter-up var(--w-dur-3) var(--w-ease);
+	animation: w-enter-up var(--w-in-3) var(--w-ease);
 }
 
 .caller-info {
@@ -237,7 +237,7 @@
 	translate: -50% 0;
 	background: var(--w-bg2);
 	box-shadow: var(--w-shadow);
-	animation: w-enter var(--w-dur-2) var(--w-ease);
+	animation: w-enter var(--w-in-2) var(--w-ease);
 }
 
 .stage-bar ~ .call-offline-banner.w-notice {
@@ -277,7 +277,7 @@
 	border-top: var(--w-bw) solid var(--w-line);
 	background: var(--w-bg);
 	color: var(--w-text);
-	animation: w-enter var(--w-dur-2) var(--w-ease);
+	animation: w-enter var(--w-in-2) var(--w-ease);
 }
 
 .docked-status {

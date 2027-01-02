@@ -11,6 +11,7 @@
 		type ChatAvatarMode,
 		type DeletionCountdownMode
 	} from '$lib/accessibility';
+	import { isMobile } from '$lib/layoutStoreStates';
 	import { isTauriRuntime } from '$lib/mediaRuntime';
 	import { getTauriPlatform } from '$lib/tauri-platform';
 	import type { VideoCompressionPresetId } from '$lib/video/videoCompressor';
@@ -108,15 +109,17 @@
 				/>
 			</div>
 		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="chat-send-button">{$t('appset.send_button')}</p>
-				<p class="w-srow__hint">{$t('appset.send_button_hint')}</p>
+		{#if !$isMobile}
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="chat-send-button">{$t('appset.send_button')}</p>
+					<p class="w-srow__hint">{$t('appset.send_button_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<Switch labelledby="chat-send-button" checked={clickableSendEnabled} onchange={setClickableSend} />
+				</div>
 			</div>
-			<div class="w-srow__control">
-				<Switch labelledby="chat-send-button" checked={clickableSendEnabled} onchange={setClickableSend} />
-			</div>
-		</div>
+		{/if}
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="chat-deletion-timer">{$t('appset.deletion_timer')}</p>

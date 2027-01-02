@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	/**
 	 * One add-on in Settings › Add-ons (§7.25): a hairline settings row with the name, one line
 	 * of what it does and a switch. Add-ons with options open them with a disclosure under the row.
@@ -74,7 +75,7 @@
 				</button>
 			{/if}
 			{#if fixed}
-				<span class="w-addon__fixed">{fixedWord ?? (enabled ? 'Always on' : 'Off in this build')}</span>
+				<span class="w-addon__fixed">{fixedWord ?? $_(enabled ? 'addon.always_on' : 'addon.not_in_build')}</span>
 			{:else}
 				<button
 					type="button"

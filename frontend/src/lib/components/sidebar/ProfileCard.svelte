@@ -17,12 +17,13 @@
 	import { whatsNewWaits } from '$lib/whatsNew/seen';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import { currentUser, getSocket } from '$lib/socket';
 	import { isMuted as callMuted, isDeafened as callDeafened, toggleMute, toggleDeafen, isInCall, endCall } from '$lib/calling';
 	import { focusedCallSessionId } from '$lib/callSessionManager';
 	import { clearActiveCustomStatusPreset, customStatusPresetsStore, getActiveCustomStatusPreset } from '$lib/customStatusPresets';
-	import { selectPresence, getStoredPresence, maskedStatus, type PresenceState } from '$lib/presenceControl';
+	import { ownPresence, selectPresence, maskedStatus, type PresenceState } from '$lib/presenceControl';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { handleLabel, loadHandle, userHandles } from '$lib/userHandles';
 	import { inkFor } from '$lib/theme/identity';
@@ -58,7 +59,7 @@
 	// Self-selected presence (not the broadcast status): invisible is kept
 	// locally so the picker can re-highlight it even though everyone else
 	// (including our own roster row) sees "offline".
-	let selectedPresence: PresenceState = getStoredPresence();
+	$: selectedPresence = $ownPresence;
 	let presenceMenuOpen = false;
 	let avatarWrap: HTMLElement | null = null;
 
@@ -83,9 +84,10 @@
 		? 'active'
 		: maskedStatus(selectedPresence);
 
-	$: activeCustomStatus = getActiveCustomStatusPreset($customStatusPresetsStore);
+	$: activeCustomStatus = $displayEnhancementSettingsStore.customStatusPresetsEnabled ? getActiveCustomStatusPreset($customStatusPresetsStore) : null;
 
-	const PRESENCE_OPTIONS: Array<{ value: PresenceState; label: string }> = [
+	let PRESENCE_OPTIONS: Array<{ value: PresenceState; label: string }>;
+	$: PRESENCE_OPTIONS = [
 		{ value: 'active', label: $_('user.status.online') },
 		{ value: 'away', label: $_('user.status.away') },
 		{ value: 'busy', label: $_('user.status.busy') },
@@ -94,7 +96,6 @@
 	$: presenceLabel = PRESENCE_OPTIONS.find((option) => option.value === selectedPresence)?.label ?? $_('user.status.online');
 
 	function changePresence(presence: PresenceState): void {
-		selectedPresence = presence;
 		clearActiveCustomStatusPreset();
 		selectPresence(presence);
 	}

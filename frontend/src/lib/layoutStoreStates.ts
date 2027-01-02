@@ -243,7 +243,10 @@ export function seedStubStripIfAbsent(stacks: Array<{ tabs: WorkspacePanelId[] }
 export const stubStrip = writable<WorkspacePanelId[]>(readStubStrip());
 export const stubSide = writable<StubSide>(readStubSide());
 export const railDensity = writable<RailDensity>('full');
-export const railSide = writable<RailSide>('left');
+/** The side somebody chose for the server rail; null while nobody did, and it stands beside the channel list (railLayout.ts). */
+export const railSide = writable<RailSide | null>(null);
+/** The side of the window the server rail is on. */
+export const railEdge = derived([railSide, navDock], ([$side, $dock]): RailSide => $side ?? ($dock === 'right' ? 'right' : 'left'));
 export const railLayoutLoaded = writable(false);
 export const focusMode = writable(false);
 

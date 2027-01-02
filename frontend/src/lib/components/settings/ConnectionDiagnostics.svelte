@@ -57,8 +57,9 @@
 
 	/** "Relay (TURN), media server" — the services this server says it runs. */
 	function servicesWord(runtime: ServerMediaRuntimeResponse | null): string {
-		const components = runtime?.media?.boosterRelay?.components;
-		const turn = runtime?.media?.turn?.configured || components?.turnConfigured;
+		if (!runtime) return $_('conn_diag.services_unknown');
+		const components = runtime.media?.boosterRelay?.components;
+		const turn = runtime.media?.turn?.configured || components?.turnConfigured;
 		const parts: string[] = [];
 		if (turn) parts.push($_('conn_diag.relay_turn'));
 		if (components?.sfuConfigured) parts.push($_('conn_diag.media_server'));

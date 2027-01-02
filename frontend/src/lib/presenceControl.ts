@@ -9,12 +9,16 @@
  * see, while keeping the real selection only in localStorage.
  */
 
-import { get } from 'svelte/store';
+import { get, writable, type Readable } from 'svelte/store';
 import { getSocket } from './socketConnection';
 import { getStoredPresence, storePresence, type PresenceState } from './presenceChoice';
 import { currentUser, users, serverMembers } from './socket-manager';
 
 export { getStoredPresence, isPresenceState, type PresenceState } from './presenceChoice';
+
+const chosen = writable<PresenceState>(getStoredPresence());
+/** What somebody chose for themselves here, for every place that shows it. */
+export const ownPresence: Readable<PresenceState> = chosen;
 
 /// What the rest of the world sees for each self-selected state.
 /// Invisible masks to offline (Discord parity — your own dot goes grey too).
@@ -49,6 +53,7 @@ function applyLocalStatus(status: 'active' | 'away' | 'busy' | 'offline'): void 
  */
 export function selectPresence(presence: PresenceState): void {
 	storePresence(presence);
+	chosen.set(presence);
 	applyLocalStatus(maskedStatus(presence));
 	getSocket()?.emit('set-presence', { presence });
 }
@@ -60,6 +65,7 @@ export function selectPresence(presence: PresenceState): void {
  */
 export function restorePresence(): void {
 	const presence = getStoredPresence();
+	chosen.set(presence);
 	if (presence === 'active') return;
 	getSocket()?.emit('set-presence', { presence });
 }

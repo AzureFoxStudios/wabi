@@ -624,7 +624,7 @@
 	cursor: pointer;
 	pointer-events: auto;
 	transition: background-color var(--w-dur-1) var(--w-ease);
-	animation: w-enter-up var(--w-dur-2) var(--w-ease) both;
+	animation: w-enter-up var(--w-in-2) var(--w-ease) both;
 }
 :root[data-mode='light'] .messages-pane .stream-jump__btn {
 	background: var(--w-lift);

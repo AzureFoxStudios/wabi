@@ -24,7 +24,7 @@
 	color: var(--w-text);
 	font: var(--w-t-ui);
 	outline: none;
-	animation: w-enter var(--w-dur-2) var(--w-ease);
+	animation: w-enter var(--w-in-2) var(--w-ease);
 }
 :root[data-mode='light'] .popout-container {
 	--pop-surface: var(--w-lift);
@@ -394,7 +394,7 @@
 	max-height: calc(100dvh - 48px);
 	margin: auto;
 	border-radius: var(--radius-xl);
-	animation: w-enter-up var(--w-dur-3) var(--w-ease);
+	animation: w-enter-up var(--w-in-3) var(--w-ease);
 }
 .popout-container.profile-expanded .popout-body {
 	padding: 24px 28px 28px;

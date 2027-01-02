@@ -66,6 +66,8 @@ export interface SettingsPage {
 export interface ExtraPages {
 	desktopApp?: boolean;
 	canKeepAi?: boolean;
+	/** A phone leaves out rows that do nothing there. */
+	phone?: boolean;
 }
 
 export interface SettingsNavGroup {
@@ -279,8 +281,12 @@ export function dockLimitOptions(max: number): Array<{ value: string; label: str
 
 export interface SettingsSearchEntry {
 	tab: SettingsTab;
-	/** The row or section label as it appears on the page (used to find it there). */
+	/** The row or section label in English: what somebody from an English guide types, in any language. */
 	label: string;
+	/** Its words on the page, in the language of the app. The row is looked up there by them. */
+	labelKey: string;
+	/** Not on the page of a phone. */
+	computer?: boolean;
 	/** Other words people use for it. */
 	keywords?: string[];
 	/** The part of the page it is in, on a page that has them (SETTINGS_PARTS). */
@@ -288,85 +294,85 @@ export interface SettingsSearchEntry {
 }
 
 /**
- * What "Search settings" can find. Labels are the visible row or section labels on each page,
- * so choosing a result can scroll to it; keywords catch other words for the same thing.
+ * What "Search settings" can find. Each entry uses the words of a row or section on its page,
+ * so choosing a result can scroll to it; keywords catch other (English) words for the same thing.
  */
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	// Account
-	{ tab: 'profile', part: 'about', label: 'Display name', keywords: ['name', 'nickname'] },
-	{ tab: 'profile', part: 'look', label: 'Profile picture', keywords: ['avatar', 'photo', 'picture'] },
-	{ tab: 'profile', part: 'look', label: 'Banner', keywords: ['header image', 'cover'] },
-	{ tab: 'profile', part: 'about', label: 'Status message', keywords: ['status', 'custom status'] },
-	{ tab: 'profile', part: 'about', label: 'About me', keywords: ['bio', 'description'] },
-	{ tab: 'profile', part: 'account', label: 'Password', keywords: ['change password', 'account', 'sign in'] },
-	{ tab: 'privacy', part: 'messages', label: 'Privacy & security', keywords: ['encryption', 'server-readable', 'who can read', 'privacy'] },
-	{ tab: 'privacy', part: 'files', label: 'Take the place out of photos I send', keywords: ['location', 'gps', 'exif', 'metadata', 'photo', 'video', 'camera'] },
-	{ tab: 'privacy', part: 'files', label: 'Add to gallery from private conversations', keywords: ['gallery', 'dm', 'private', 'encrypted', 'images'] },
-	{ tab: 'privacy', part: 'files', label: 'Direct file offers', keywords: ['file', 'transfer', 'send file', 'friends', 'peer to peer'] },
-	{ tab: 'privacy', part: 'device', label: 'Directions GPS', keywords: ['location', 'gps', 'directions'] },
-	{ tab: 'privacy', part: 'device', label: 'Boost this server', keywords: ['bandwidth', 'volunteer', 'relay', 'network address'] },
-	{ tab: 'notifications', label: 'Notifications', keywords: ['alerts', 'desktop notifications', 'push'] },
-	{ tab: 'notifications', label: 'Notification sound', keywords: ['sound', 'chime', 'volume'] },
-	{ tab: 'notifications', label: 'Message preview', keywords: ['preview', 'notification text'] },
-	{ tab: 'notifications', label: 'Mentions', keywords: ['@everyone', '@here', 'role mentions'] },
-	{ tab: 'notifications', label: 'Ringtone', keywords: ['call sound', 'ring'] },
+	{ tab: 'profile', part: 'about', label: 'Display name', labelKey: 'settings.sections.display_name', keywords: ['name', 'nickname'] },
+	{ tab: 'profile', part: 'look', label: 'Profile picture', labelKey: 'settings.sections.profile_picture', keywords: ['avatar', 'photo', 'picture'] },
+	{ tab: 'profile', part: 'look', label: 'Banner', labelKey: 'profile_settings.banner', keywords: ['header image', 'cover'] },
+	{ tab: 'profile', part: 'about', label: 'Status message', labelKey: 'profile_settings.status_message', keywords: ['status', 'custom status'] },
+	{ tab: 'profile', part: 'about', label: 'About me', labelKey: 'user.popout.about_me', keywords: ['bio', 'description'] },
+	{ tab: 'profile', part: 'account', label: 'Password', labelKey: 'login.auth.password_placeholder', keywords: ['change password', 'account', 'sign in'] },
+	{ tab: 'privacy', part: 'messages', label: 'Privacy & security', labelKey: 'settings.tabs.privacy', keywords: ['encryption', 'server-readable', 'who can read', 'privacy'] },
+	{ tab: 'privacy', part: 'files', label: 'Take the place out of photos I send', labelKey: 'photo_place.label', keywords: ['location', 'gps', 'exif', 'metadata', 'photo', 'video', 'camera'] },
+	{ tab: 'privacy', part: 'files', label: 'Add to gallery from private conversations', labelKey: 'settings.private_gallery.label', keywords: ['gallery', 'dm', 'private', 'encrypted', 'images'] },
+	{ tab: 'privacy', part: 'files', label: 'Direct file offers', labelKey: 'file_offers.title', keywords: ['file', 'transfer', 'send file', 'friends', 'peer to peer'] },
+	{ tab: 'privacy', part: 'device', label: 'Directions GPS', labelKey: 'device_sharing.directions_gps', keywords: ['location', 'gps', 'directions'] },
+	{ tab: 'privacy', part: 'device', label: 'Boost this server', labelKey: 'volunteer_boost.title', keywords: ['bandwidth', 'volunteer', 'relay', 'network address'] },
+	{ tab: 'notifications', label: 'Notifications', labelKey: 'notif.desktop_label', keywords: ['alerts', 'desktop notifications', 'push'] },
+	{ tab: 'notifications', label: 'Notification sound', labelKey: 'notif.sound_label', keywords: ['sound', 'chime', 'volume'] },
+	{ tab: 'notifications', label: 'Message preview', labelKey: 'notif.preview_label', keywords: ['preview', 'notification text'] },
+	{ tab: 'notifications', label: 'Mentions and previews', labelKey: 'notif.mentions_title', keywords: ['@everyone', '@here', 'role mentions'] },
+	{ tab: 'notifications', label: 'Ringtone', labelKey: 'notif.ringtone_label', keywords: ['call sound', 'ring'] },
 	// This device
-	{ tab: 'appearance', part: 'theme', label: 'Theme', keywords: ['color', 'colour', 'dark mode', 'light mode', 'thai', 'more themes'] },
-	{ tab: 'appearance', part: 'reading', label: 'Text size', keywords: ['font size', 'zoom', 'scale', 'bigger text'] },
-	{ tab: 'appearance', part: 'reading', label: 'Message density', keywords: ['compact', 'cozy', 'spacing'] },
-	{ tab: 'appearance', part: 'reading', label: 'Your messages on the right', keywords: ['align', 'bubbles', 'own messages'] },
-	{ tab: 'appearance', part: 'reading', label: 'Reduce motion', keywords: ['animation', 'motion', 'movement'] },
-	{ tab: 'appearance', part: 'reading', label: 'Language', keywords: ['locale', 'translation', 'english', 'español', 'ไทย'] },
-	{ tab: 'appearance', part: 'people', label: 'Chat background', keywords: ['backdrop', 'wallpaper', 'background image', 'scene'] },
-	{ tab: 'chat', label: 'Avatars in chat', keywords: ['profile pictures', 'avatars'] },
-	{ tab: 'chat', label: 'Send button', keywords: ['composer'] },
-	{ tab: 'chat', label: 'Deletion timer', keywords: ['expiry', 'countdown', 'retention'] },
-	{ tab: 'layout', label: 'Open to', keywords: ['start page', 'opening', 'home'] },
-	{ tab: 'layout', label: 'Panels pinned side by side', keywords: ['dock', 'right panel', 'pins'] },
-	{ tab: 'layout', label: 'Peek a side panel', keywords: ['peek', 'hover', 'rail', 'stub'] },
-	{ tab: 'layout', label: 'Keep panels inline', keywords: ['window', 'pop-out', 'detach', 'floating', 'new window'] },
-	{ tab: 'layout', label: 'Server rail', keywords: ['servers', 'rail density', 'rail side'] },
-	{ tab: 'chat', label: 'Video compression', keywords: ['upload', 'video quality'] },
-	{ tab: 'appearance', part: 'people', label: 'Show profile decorations', keywords: ['cosmetics', 'nameplates', 'styled names', 'banners'] },
-	{ tab: 'appearance', part: 'theme', label: 'Customize theme', keywords: ['custom theme', 'colors', 'panel colors', 'import theme'] },
-	{ tab: 'appearance', part: 'people', label: 'One font for every name', keywords: ['uniform font', 'name font', 'username font'] },
-	{ tab: 'appearance', part: 'theme', label: 'Theme background', keywords: ['moving background', 'background effects', 'ambient', 'animated background', 'scenery', 'still', 'plain', 'simple', 'rain'] },
-	{ tab: 'appearance', part: 'theme', label: 'Start over', keywords: ['reset theme', 'default theme', 'undo'] },
-	{ tab: 'appearance', part: 'effects', label: 'Old monitor', keywords: ['crt', 'scanlines', 'distortion'] },
-	{ tab: 'appearance', part: 'effects', label: 'Pointer effects', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
-	{ tab: 'appearance', part: 'effects', label: 'Upload animation', keywords: ['loading', 'progress', 'black and white', 'uploading'] },
-	{ tab: 'appearance', part: 'effects', label: 'How new posts, pages and pictures come in', keywords: ['animation', 'project', 'discussion', 'forum', 'wiki', 'gallery', 'write', 'drop', 'flip', 'sound'] },
-	{ tab: 'accessibility', label: 'Text size', keywords: ['interface scale', 'zoom', 'larger'] },
-	{ tab: 'accessibility', label: 'Color assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
-	{ tab: 'accessibility', label: 'Reduce motion', keywords: ['animation', 'vestibular'] },
-	{ tab: 'accessibility', label: 'Motion polish', keywords: ['transitions', 'animation preset', 'speed'] },
-	{ tab: 'accessibility', label: 'Simple animations', keywords: ['performance', 'spring', 'slow', 'older device'] },
-	{ tab: 'accessibility', label: 'Name colors', keywords: ['role colors', 'role colours', 'usernames'] },
-	{ tab: 'keyboard', label: 'Keyboard shortcuts', keywords: ['hotkeys', 'keybindings', 'key bindings', 'shortcuts', 'keys', 'keyboard', 'ctrl', 'command'] },
-	{ tab: 'audio', label: 'Microphone', keywords: ['input', 'mic', 'push to talk', 'voice activity'] },
-	{ tab: 'audio', label: 'Camera', keywords: ['video', 'webcam'] },
-	{ tab: 'audio', label: 'Noise suppression', keywords: ['echo', 'noise', 'gain'] },
-	{ tab: 'audio', label: 'Test your microphone', keywords: ['mic test', 'hear myself', 'input level'] },
-	{ tab: 'audio', label: 'Place voices around you', keywords: ['spatial audio', 'headphones', '3d sound'] },
-	{ tab: 'audio', label: 'Screen share resolution', keywords: ['screen share', 'bitrate', 'media quality'] },
-	{ tab: 'audio', label: 'Show connection details during calls', keywords: ['connection', 'ping', 'diagnostics', 'troubleshooting'] },
-	{ tab: 'desktop', label: 'Quit when window is closed', keywords: ['close', 'tray', 'background', 'exit'] },
-	{ tab: 'desktop', label: 'Interface zoom', keywords: ['scale', 'bigger', 'smaller'] },
-	{ tab: 'desktop', label: 'Check for updates', keywords: ['update', 'version', 'upgrade'] },
-	{ tab: 'desktop', label: 'Get development builds', keywords: ['beta', 'dev channel', 'nightly'] },
-	{ tab: 'desktop', label: 'Open logs folder', keywords: ['logs', 'diagnostics', 'bug report'] },
-	{ tab: 'games', label: 'Games', keywords: ['steam', 'game board'] },
-	{ tab: 'addons', label: 'Add-ons', keywords: ['plugins', 'sheets', 'present', 'extensions'] },
-	{ tab: 'storage', label: 'Chat history', keywords: ['storage', 'offline', 'archive', 'export'] },
+	{ tab: 'appearance', part: 'theme', label: 'Theme', labelKey: 'settings.appearance.theme', keywords: ['color', 'colour', 'dark mode', 'light mode', 'thai', 'more themes'] },
+	{ tab: 'appearance', part: 'reading', label: 'Text size', labelKey: 'settings.appearance.text_size', keywords: ['font size', 'zoom', 'scale', 'bigger text'] },
+	{ tab: 'appearance', part: 'reading', label: 'Message density', labelKey: 'settings.appearance.density', keywords: ['compact', 'cozy', 'spacing'] },
+	{ tab: 'appearance', part: 'reading', label: 'Your messages on the right', labelKey: 'settings.appearance.own_right', keywords: ['align', 'bubbles', 'own messages'] },
+	{ tab: 'appearance', part: 'reading', label: 'Reduce motion', labelKey: 'settings.appearance.reduce_motion', keywords: ['animation', 'motion', 'movement'] },
+	{ tab: 'appearance', part: 'reading', label: 'Language', labelKey: 'settings.language', keywords: ['locale', 'translation', 'english', 'español', 'ไทย'] },
+	{ tab: 'appearance', part: 'people', label: 'Chat background', labelKey: 'chat_bg.title', keywords: ['backdrop', 'wallpaper', 'background image', 'scene'] },
+	{ tab: 'chat', label: 'Avatars in chat', labelKey: 'appset.avatars', keywords: ['profile pictures', 'avatars'] },
+	{ tab: 'chat', label: 'Send button', labelKey: 'appset.send_button', computer: true, keywords: ['composer'] },
+	{ tab: 'chat', label: 'Deletion timer', labelKey: 'appset.deletion_timer', keywords: ['expiry', 'countdown', 'retention'] },
+	{ tab: 'layout', label: 'Open to', labelKey: 'appset.open_to', keywords: ['start page', 'opening', 'home'] },
+	{ tab: 'layout', label: 'Panels pinned side by side', labelKey: 'appset.dock_limit', computer: true, keywords: ['dock', 'right panel', 'pins'] },
+	{ tab: 'layout', label: 'Peek a side panel', labelKey: 'appset.peek', computer: true, keywords: ['peek', 'hover', 'rail', 'stub'] },
+	{ tab: 'layout', label: 'Keep panels inline', labelKey: 'appset.keep_inline', computer: true, keywords: ['window', 'pop-out', 'detach', 'floating', 'new window'] },
+	{ tab: 'layout', label: 'Server rail', labelKey: 'appset.rail_density', computer: true, keywords: ['servers', 'rail density', 'rail side'] },
+	{ tab: 'chat', label: 'Video compression', labelKey: 'appset.video_comp', keywords: ['upload', 'video quality'] },
+	{ tab: 'appearance', part: 'people', label: 'Show profile decorations', labelKey: 'appset.show_decorations', keywords: ['cosmetics', 'nameplates', 'styled names', 'banners'] },
+	{ tab: 'appearance', part: 'theme', label: 'Customize theme', labelKey: 'appset.customize_theme', keywords: ['custom theme', 'colors', 'panel colors', 'import theme'] },
+	{ tab: 'appearance', part: 'people', label: 'One font for every name', labelKey: 'uniform_font.title', keywords: ['uniform font', 'name font', 'username font'] },
+	{ tab: 'appearance', part: 'theme', label: 'Theme background', labelKey: 'appset.scenery', keywords: ['moving background', 'background effects', 'ambient', 'animated background', 'scenery', 'still', 'plain', 'simple', 'rain'] },
+	{ tab: 'appearance', part: 'theme', label: 'Start over', labelKey: 'appset.start_over', keywords: ['reset theme', 'default theme', 'undo'] },
+	{ tab: 'appearance', part: 'effects', label: 'Old monitor', labelKey: 'crt.heading', keywords: ['crt', 'scanlines', 'distortion'] },
+	{ tab: 'appearance', part: 'effects', label: 'Pointer effects', labelKey: 'feeler.heading', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
+	{ tab: 'appearance', part: 'effects', label: 'Upload animation', labelKey: 'upload_arrival.title', keywords: ['loading', 'progress', 'black and white', 'uploading'] },
+	{ tab: 'appearance', part: 'effects', label: 'How new posts, pages and pictures come in', labelKey: 'project_news.set_style', keywords: ['animation', 'project', 'discussion', 'forum', 'wiki', 'gallery', 'write', 'drop', 'flip', 'sound'] },
+	{ tab: 'accessibility', label: 'Text size', labelKey: 'a11y.text_size', keywords: ['interface scale', 'zoom', 'larger'] },
+	{ tab: 'accessibility', label: 'Color assist', labelKey: 'a11y.color_assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
+	{ tab: 'accessibility', label: 'Reduce motion', labelKey: 'a11y.reduce_motion', keywords: ['animation', 'vestibular'] },
+	{ tab: 'accessibility', label: 'Motion polish', labelKey: 'a11y.motion_polish', keywords: ['transitions', 'animation preset', 'speed'] },
+	{ tab: 'accessibility', label: 'Simple animations', labelKey: 'appset.simple_anim', keywords: ['performance', 'spring', 'slow', 'older device'] },
+	{ tab: 'accessibility', label: 'Name colors', labelKey: 'a11y.name_colors', keywords: ['role colors', 'role colours', 'usernames'] },
+	{ tab: 'keyboard', label: 'Keyboard shortcuts', labelKey: 'settings.keyboard.title', keywords: ['hotkeys', 'keybindings', 'key bindings', 'shortcuts', 'keys', 'keyboard', 'ctrl', 'command'] },
+	{ tab: 'audio', label: 'Microphone', labelKey: 'audio_settings.microphone', keywords: ['input', 'mic', 'push to talk', 'voice activity'] },
+	{ tab: 'audio', label: 'Camera', labelKey: 'calls.camera', keywords: ['video', 'webcam'] },
+	{ tab: 'audio', label: 'Noise suppression', labelKey: 'audio_settings.noise_suppression', keywords: ['echo', 'noise', 'gain'] },
+	{ tab: 'audio', label: 'Test your microphone', labelKey: 'audio_settings.test_mic_label', keywords: ['mic test', 'hear myself', 'input level'] },
+	{ tab: 'audio', label: 'Place voices around you', labelKey: 'audio_settings.place_voices', keywords: ['spatial audio', 'headphones', '3d sound'] },
+	{ tab: 'audio', label: 'Screen share resolution', labelKey: 'audio_settings.screen_res', keywords: ['screen share', 'bitrate', 'media quality'] },
+	{ tab: 'audio', label: 'Show connection details during calls', labelKey: 'calls.show_connection_details', keywords: ['connection', 'ping', 'diagnostics', 'troubleshooting'] },
+	{ tab: 'desktop', label: 'Quit when window is closed', labelKey: 'titlebar.quit_when_closed', keywords: ['close', 'tray', 'background', 'exit'] },
+	{ tab: 'desktop', label: 'Interface zoom', labelKey: 'settings.desktop.zoom', keywords: ['scale', 'bigger', 'smaller'] },
+	{ tab: 'desktop', label: 'Check for updates', labelKey: 'titlebar.check_updates', keywords: ['update', 'version', 'upgrade'] },
+	{ tab: 'desktop', label: 'Get development builds', labelKey: 'titlebar.dev_builds', keywords: ['beta', 'dev channel', 'nightly'] },
+	{ tab: 'desktop', label: 'Open logs folder', labelKey: 'titlebar.open_logs', keywords: ['logs', 'diagnostics', 'bug report'] },
+	{ tab: 'games', label: 'Games', labelKey: 'settings.tabs.games', keywords: ['steam', 'game board'] },
+	{ tab: 'addons', label: 'Add-ons', labelKey: 'settings.tabs.addons', keywords: ['plugins', 'sheets', 'present', 'extensions'] },
+	{ tab: 'storage', label: 'Chat history', labelKey: 'storage.archiveBoundary.title', keywords: ['storage', 'offline', 'archive', 'export'] },
 	// Community
-	{ tab: 'emojis', label: 'Custom emojis', keywords: ['emoji', 'stickers', 'upload emoji'] },
-	{ tab: 'my_ai', label: 'My AI', keywords: ['bot', 'assistant', 'artificial intelligence', 'connect', 'claude', 'codex', 'chatgpt', 'mcp'] },
-	{ tab: 'admin', label: 'Admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
-	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] },
-	{ tab: 'about', label: "What's new", keywords: ['changelog', 'change log', 'changes', 'release notes', 'updates'] }
+	{ tab: 'emojis', label: 'Custom emojis', labelKey: 'emoji_tab.custom_title', keywords: ['emoji', 'stickers', 'upload emoji'] },
+	{ tab: 'my_ai', label: 'My AI', labelKey: 'settings.tabs.my_ai', keywords: ['bot', 'assistant', 'artificial intelligence', 'connect', 'claude', 'codex', 'chatgpt', 'mcp'] },
+	{ tab: 'admin', label: 'Admin', labelKey: 'settings.tabs.admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
+	{ tab: 'about', label: 'About', labelKey: 'settings.tabs.about', keywords: ['version', 'build', 'licence', 'license'] },
+	{ tab: 'about', label: "What's new", labelKey: 'whats_new.title', keywords: ['changelog', 'change log', 'changes', 'release notes', 'updates'] }
 ];
 
-export interface SettingsSearchResult extends SettingsSearchEntry {
+export interface SettingsSearchResult extends Omit<SettingsSearchEntry, 'labelKey'> {
 	destination?: boolean;
 	/** Title of the page the result opens. */
 	pageLabel: string;
@@ -377,6 +383,21 @@ export interface SettingsSearchResult extends SettingsSearchEntry {
 	theme?: string;
 }
 
+/** The words for a key in the language of the app, or the English ones while there are none. */
+function inWords(translate: ((key: string) => string) | undefined, key: string, english: string): string {
+	const words = translate?.(key);
+	return words && words !== key ? words : english;
+}
+
+/** How well a row's words fit what was typed: whole, its start, the start of a word, somewhere in it. */
+function fits(words: string, needle: string): number {
+	const label = normalize(words);
+	if (label === needle) return 5;
+	if (label.startsWith(needle)) return 4;
+	if (label.split(' ').some((word) => word.startsWith(needle))) return 3;
+	return label.includes(needle) ? 2 : 0;
+}
+
 function normalize(text: string): string {
 	return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -384,23 +405,23 @@ function normalize(text: string): string {
 /**
  * Results for a query, best first: a label that starts with it, then a label word that starts
  * with it, then a keyword or page name that contains it. Pages that are not for this person are left out.
+ * With `translate`, results carry the words on the page; the English ones are found too.
  */
-export function searchSettings(query: string, canManageAdmin: boolean, limit = 8, extra: ExtraPages = {}): SettingsSearchResult[] {
+export function searchSettings(
+	query: string, canManageAdmin: boolean, limit = 8, extra: ExtraPages = {}, translate?: (key: string) => string
+): SettingsSearchResult[] {
 	const needle = normalize(query);
 	if (!needle) return [];
 	const allowed = new Set(settingsTabOrder(canManageAdmin, extra));
 	const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
-	SETTINGS_SEARCH_INDEX.forEach((entry, order) => {
-		if (!allowed.has(entry.tab)) return;
+	SETTINGS_SEARCH_INDEX.forEach(({ labelKey, ...entry }, order) => {
+		if (!allowed.has(entry.tab) || (entry.computer && extra.phone)) return;
 		const page = PAGES[entry.tab];
-		const label = normalize(entry.label);
-		let score = 0;
-		if (label === needle) score = 5;
-		else if (label.startsWith(needle)) score = 4;
-		else if (label.split(' ').some((word) => word.startsWith(needle))) score = 3;
-		else if (label.includes(needle)) score = 2;
-		else if ((entry.keywords ?? []).some((keyword) => normalize(keyword).includes(needle)) || normalize(page.label).includes(needle)) score = 1;
-		if (score) scored.push({ result: { ...entry, pageLabel: page.label }, score, order });
+		const label = inWords(translate, labelKey, entry.label);
+		const pageLabel = inWords(translate, page.labelKey, page.label);
+		let score = Math.max(fits(label, needle), fits(entry.label, needle));
+		if (!score && [...(entry.keywords ?? []), page.label, pageLabel].some((word) => normalize(word).includes(needle))) score = 1;
+		if (score) scored.push({ result: { ...entry, label, pageLabel }, score, order });
 	});
 	scored.sort((a, b) => b.score - a.score || a.order - b.order);
 	return scored.slice(0, limit).map((item) => item.result);
@@ -444,8 +465,7 @@ export function searchDestinations(
 	const hits: SettingsSearchResult[] = [];
 	for (const tab of settingsTabOrder(admin, extra)) {
 		const page = PAGES[tab];
-		const translated = translate(page.labelKey);
-		const pageLabel = translated && translated !== page.labelKey ? translated : page.label;
+		const pageLabel = inWords(translate, page.labelKey, page.label);
 		if (normalize(pageLabel).startsWith(needle)) {
 			hits.push({ tab, label: pageLabel, pageLabel, destination: true });
 		}

@@ -145,6 +145,12 @@
 	background: transparent;
 	color: var(--w-faint);
 }
+/* Settings › Chat › Send button, off. Only where a keyboard sends: on a phone the key is the way out. */
+@media (min-width: 769px) {
+	:root[data-clickable-send='false'] .composer .composer__send {
+		display: none;
+	}
+}
 .composer .composer__send[aria-disabled='true'] {
 	opacity: 1;
 	cursor: default;

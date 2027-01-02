@@ -63,6 +63,7 @@
 	} from '$lib/localWabiAccounts';
 	import {
 		applyLocalWabiProfileImport,
+		importedFieldWords,
 		getLocalWabiProfileImportPreview
 	} from '$lib/localWabiProfileImport';
 
@@ -641,8 +642,7 @@
 			showToast(result.errors.join(' ') || $_('app_page.import_failed'), 'error');
 			return;
 		}
-		const importedSummary = result.importedFields.join($_('app_page.join_and'));
-		showToast($_('app_page.imported', { values: { fields: importedSummary } }), 'info');
+		showToast($_('app_page.imported', { values: { fields: importedFieldWords(result.importedFields, $_, $currentLocale) } }), 'info');
 	}
 
 	function cancelProfileImportPrompt(): void {

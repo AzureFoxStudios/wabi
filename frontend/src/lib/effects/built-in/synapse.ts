@@ -40,7 +40,8 @@ export class SynapseEffect implements AmbientEffect {
 
 	init(canvas: HTMLCanvasElement, _config: EffectConfig): void {
 		this.ctx = canvas.getContext('2d');
-		this.buildGrid(canvas.width, canvas.height);
+		// The size on the page: the host has already scaled the drawing for a dense screen.
+		this.buildGrid(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
 	}
 
 	private buildGrid(w: number, h: number): void {

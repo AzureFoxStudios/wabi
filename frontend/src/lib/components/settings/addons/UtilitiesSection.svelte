@@ -46,7 +46,7 @@
 	let communityTranslator: CommunityTranslatorConfig | null = getCachedCommunityTranslator();
 	let chatAliasTriggerDraft = '';
 	let chatAliasReplacementDraft = '';
-	let quoteTemplateDraft = '';
+	let quoteTemplateDraft = get(customQuoteSettingsStore).template;
 
 	function languageName(code: string): string {
 		try {

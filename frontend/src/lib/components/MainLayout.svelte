@@ -11,7 +11,8 @@
 	import { setupWaits } from '$lib/adminNavigationState';
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
-	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
+	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, homeLayout, isCompactShell, isNavRail, railDensity, railEdge } from '$lib/layoutStoreStates';
+	import { channelsInset, SERVER_RAIL_WIDTHS, stageInsets, type FrameParts, type FrameSide } from '$lib/railFrame';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
@@ -218,7 +219,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// 769–1023px band (§8.13), where the full column opens over the stage instead.
 	$: compactShell = !$layoutStore.isMobile && $isCompactShell;
 	$: sidebarColumnWidth = $layoutStore.isMobile ? 0 : sidebarFlowWidth($layoutStore.channelSidebarWidth, compactShell);
-	$: dockSidebar = $layoutStore.isMobile ? 0 : sidebarColumnWidth + desktopServerRailOffset;
+	// "Visible navigation" can take the list away (LayoutRouter), and the rail with it.
+	$: channelsWidth = $homeLayout === 'dm-pure' ? 0 : sidebarColumnWidth;
+	$: dockSidebar = $layoutStore.isMobile ? 0 : channelsWidth + desktopServerRailOffset;
 
 	// The compact band's drawer: the full sidebar over the stage, with a scrim; the stage keeps its
 	// width. Escape, the scrim, the toggle or choosing a place (a channel, DMs, a workspace) close it.
@@ -284,10 +287,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(measureRailWidth);
 	// The scrim covers exactly the stage (everything between the sidebar and the rail), and a peek
 	// hangs over the stage's edge on the rail side: past the sidebar when both share that side.
-	$: navOnStubSide = ($layoutStore.navDock === 'right') === ($layoutStore.stubSide !== 'left');
-	$: peekInset = dockRail + (navOnStubSide ? dockSidebar : 0);
-	$: scrimLeft = ($layoutStore.stubSide === 'left' ? dockRail : 0) + ($layoutStore.navDock === 'right' ? 0 : dockSidebar);
-	$: scrimRight = ($layoutStore.stubSide === 'left' ? 0 : dockRail) + ($layoutStore.navDock === 'right' ? dockSidebar : 0);
+	$: frameParts = {
+		rail: { side: $railEdge, width: $layoutStore.isMobile ? 0 : desktopServerRailOffset },
+		channels: { side: $layoutStore.navDock === 'right' ? 'right' : 'left', width: channelsWidth },
+		stubs: { side: $layoutStore.stubSide === 'left' ? 'left' : 'right', width: dockRail }
+	} satisfies FrameParts;
+	$: scrim = stageInsets(frameParts);
+	$: peekInset = scrim[frameParts.stubs.side];
+	$: gripInset = channelsInset({ ...frameParts, stubs: { ...frameParts.stubs, width: dockRail + (dockPinned ? dock.width : 0) } });
 
 	// Under a held peek's scrim the covered stage (masthead, surface, voice strip) is out of
 	// reach for the pointer, so it is inert for the keyboard too. The covered parts stay direct
@@ -587,17 +594,19 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
 	const MOBILE_EDGE_SWIPE_MAX_MS = 700;
-	const SERVER_RAIL_WIDTH = 84;
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&
 		$savedServerRailItems.length > 1 &&
+		$homeLayout === 'server-browser' &&
 		(!isDesktopTauri() || $desktopServerRailPinned);
-	$: desktopServerRailOffset = desktopServerRailVisible ? SERVER_RAIL_WIDTH : 0;
+	$: desktopServerRailOffset = desktopServerRailVisible ? SERVER_RAIL_WIDTHS[$railDensity] : 0;
 	$: currentChannelData = $channels.find(ch => ch.id === $currentChannel);
 	$: isGalleryChannel = currentChannelData?.type === 'gallery';
 
-	layoutStore.isResizingChannel.subscribe(v => resizingChannel = v);
+	// Kept from the start of the pull: a list pulled shut takes the rail away with it.
+	let gripStart = 0;
+	layoutStore.isResizingChannel.subscribe(v => { if (v && !resizingChannel) gripStart = gripInset; resizingChannel = v; });
 	layoutStore.isResizingRight.subscribe(v => resizingRight = v);
 	$: if (!showSettings) {
 		requestedSettingsPaymentSurface = null;
@@ -934,7 +943,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}
 	}
 
-	function openServerSwitcher(): void {
+	/** Over the channel list, or beside the rail it was opened from. */
+	let switcherSide: FrameSide = 'left';
+	function openServerSwitcher(side: FrameSide = frameParts.channels.side): void {
+		switcherSide = side;
 		showServerSwitcher = true;
 	}
 
@@ -1284,7 +1296,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	function handleMouseMove(e: MouseEvent) {
 		if (resizingChannel) {
 			const isRightDock = !$layoutStore.isMobile && $layoutStore.navDock === 'right';
-			const width = isRightDock ? window.innerWidth - e.clientX : e.clientX;
+			const width = (isRightDock ? window.innerWidth - e.clientX : e.clientX) - gripStart;
 			layoutStore.channelSidebarWidth.set(Math.max(0, Math.min(width, window.innerWidth)));
 		}
 		if (resizingRight) {
@@ -1551,6 +1563,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class:nav-rail={navRailShown}
 		class:compact-shell={compactShell}
 		class:nav-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
+		class:servers-right={$railEdge === 'right'}
 		class:obvious-grab-rails={$layoutStore.obviousGrabRails}
 		class:rail-on={!$layoutStore.isMobile && !$focusMode}
 		class:dock-pinned={dockPinned}
@@ -1581,7 +1594,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	{#if desktopServerRailVisible}
 		<div class="server-rail-container">
-			<ServerRail on:manage={openServerSwitcher} />
+			<ServerRail on:manage={() => openServerSwitcher($railEdge)} />
 		</div>
 	{/if}
 
@@ -1603,7 +1616,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			on:close={() => { layoutStore.showMobileChannels.set(false); closeCompactSidebar(false); }}
 			on:openMessages={() => selectMessagesHub(true)}
 			on:openFriends={openFriendsHub}
-			on:openServerSwitcher={openServerSwitcher}
+			on:openServerSwitcher={() => openServerSwitcher()}
 			on:openServerHub={openServerHub}
 			bind:activeView
 			dmHubTab={dmHubActiveTab}
@@ -1647,10 +1660,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		<div
 			class="server-switcher-overlay"
 			class:mobile={$layoutStore.isMobile}
-			class:dock-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
+			class:dock-right={!$layoutStore.isMobile && switcherSide === 'right'}
 			style:width={!$layoutStore.isMobile ? `${desktopServerRailOffset + Math.max($layoutStore.channelSidebarWidth, 320)}px` : null}
 		>
-			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={$layoutStore.navDock} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
+			<ServerSwitcherPanel mobile={$layoutStore.isMobile} dockSide={switcherSide} joinOrCreate={joinOrCreateAsked} on:close={closeServerSwitcher} />
 		</div>
 	{/if}
 
@@ -1666,8 +1679,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			<div
 				class="stage-scrim"
 				class:closing={!stageScrim}
-				style:left="{scrimLeft}px"
-				style:right="{scrimRight}px"
+				style:left="{scrim.left}px"
+				style:right="{scrim.right}px"
 				aria-hidden="true"
 				on:click={() => endPeek()}
 			></div>
@@ -1772,7 +1785,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			{/if}
 			<div class="chat-surface">
 				{#if youPageShown}
-					<YouPage onopensettings={openSettingsPage} onopenservers={openServerSwitcher} onsignout={signOutFromYou} />
+					<YouPage onopensettings={openSettingsPage} onopenservers={() => openServerSwitcher()} onsignout={signOutFromYou} />
 				{:else if activeView === 'server'}
 					<ServerHub welcome={serverHubWelcome} on:complete={completeServerWelcome} on:openRoom={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:settings={openServerSettings} on:manage={() => layoutStore.showAdminCenterStage()} />
 				{:else if activeOfficeTool}

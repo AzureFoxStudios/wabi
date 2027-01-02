@@ -31,6 +31,7 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
+	import { railEdge } from '$lib/layoutStoreStates';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -145,7 +146,7 @@
 	// The panel places itself: beside the server rail, at the sidebar's own width with a usable
 	// floor (lib/serverSwitcherLayout.ts). It does not rely on how MainLayout sizes the overlay
 	// element around it; the rest of that overlay lets the pointer through.
-	$: geometry = switcherPanelGeometry($layoutStore.channelSidebarWidth, $desktopServerRailWidth);
+	$: geometry = switcherPanelGeometry($layoutStore.channelSidebarWidth, dockSide === $railEdge ? $desktopServerRailWidth : 0);
 
 	function close(): void {
 		dispatch('close');

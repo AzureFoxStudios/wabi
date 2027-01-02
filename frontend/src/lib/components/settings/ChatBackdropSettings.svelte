@@ -6,7 +6,7 @@
 	- scene, motion, darken and frost: `wabi.chatBackdrop` in this browser (theme/chatBackdrop.ts);
 	- the uploaded image and its fit: the top-level `background_image` preference, saved to the
 	  account when signed in (themeStore.persistBackgroundImageSetting). A legacy
-	  `customTheme.backgroundImage` is still read as a fallback and never deleted here.
+	  `customTheme.backgroundImage` is still read as a fallback, and goes with Remove.
 -->
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
@@ -21,6 +21,7 @@
 		persistBackgroundImageSetting
 	} from '$lib/theme/themeStore';
 	import { applyBackgroundImageVars, resolveThemeBackground } from '$lib/theme/themeManager';
+	import { saveThemeRecord } from '$lib/theme/themeRecord';
 	import {
 		defaultChatBackdropSettings,
 		loadChatBackdropSettings,
@@ -219,10 +220,14 @@
 	}
 
 	async function removeImage() {
+		// An older version kept the picture inside the theme. Left there, it would come straight back.
+		const inTheTheme = Boolean(wornCustomTheme(get(themeStore))?.backgroundImage);
+		if (inTheTheme) themeStore.dropCustomBackground();
 		backgroundImage = null;
 		saveError = '';
 		applyBackgroundImageVars(undefined);
 		try {
+			if (inTheTheme) await saveThemeRecord();
 			if (getAuthToken()) await persistBackgroundImageSetting(null);
 			else loadBackgroundImageSetting(null);
 		} catch (error) {

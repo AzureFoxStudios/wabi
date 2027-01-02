@@ -119,7 +119,7 @@
 	gap: 12px;
 	padding-bottom: 16px;
 	border-bottom: var(--w-bw) solid var(--w-line);
-	animation: w-enter var(--w-dur-3) var(--w-ease) both;
+	animation: w-enter var(--w-in-3) var(--w-ease) both;
 }
 .server-switcher .switcher-start .switcher-editor-actions > .w-btn {
 	flex: 1;

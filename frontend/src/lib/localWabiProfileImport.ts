@@ -16,18 +16,20 @@ export interface LocalWabiProfileImportSelection {
 	profilePicture: boolean;
 }
 
+type ImportedField = 'displayName' | 'profilePicture';
+
 export interface LocalWabiProfileImportPreview {
 	source: LocalWabiAccountRecord;
 	sourceLabel: string;
 	targetKey: string;
-	importableFields: Array<'displayName' | 'profilePicture'>;
+	importableFields: ImportedField[];
 	canImport: boolean;
 }
 
 export interface LocalWabiProfileImportResult {
 	success: boolean;
-	importedFields: string[];
-	skippedFields: string[];
+	importedFields: ImportedField[];
+	skippedFields: ImportedField[];
 	errors: string[];
 }
 
@@ -52,7 +54,7 @@ export function getLocalWabiProfileImportPreview(
 	const targetKey = getLocalWabiAccountKey(resolvedTargetUser, getServerUrl());
 	if (!source || !resolvedTargetUser?.dbUserId || !targetKey || source.key === targetKey) return null;
 
-	const importableFields: Array<'displayName' | 'profilePicture'> = [];
+	const importableFields: ImportedField[] = [];
 	const nextDisplayName = source.usernameSnapshot?.trim() || '';
 	if (nextDisplayName && nextDisplayName !== (resolvedTargetUser.username || '').trim()) {
 		importableFields.push('displayName');
@@ -72,6 +74,12 @@ export function getLocalWabiProfileImportPreview(
 		importableFields,
 		canImport: importableFields.length > 0
 	};
+}
+
+/** "display name and profile picture", in the person's language. */
+export function importedFieldWords(fields: readonly ImportedField[], t: (key: string) => string, locale?: string | null): string {
+	const words = fields.map((field) => t(field === 'displayName' ? 'profile_settings.copied_name' : 'profile_settings.copied_picture'));
+	return new Intl.ListFormat(locale || undefined, { type: 'conjunction' }).format(words);
 }
 
 export async function applyLocalWabiProfileImport(
@@ -99,13 +107,13 @@ export async function applyLocalWabiProfileImport(
 		if (preview.importableFields.includes('displayName')) {
 			const response = await updateProfileAsync({ username: preview.source.usernameSnapshot || undefined });
 			if (response.success) {
-				result.importedFields.push('display name');
+				result.importedFields.push('displayName');
 			} else {
 				result.success = false;
 				result.errors.push(response.error || 'Failed to import display name.');
 			}
 		} else {
-			result.skippedFields.push('display name');
+			result.skippedFields.push('displayName');
 		}
 	}
 
@@ -122,7 +130,7 @@ export async function applyLocalWabiProfileImport(
 					profilePicture: uploadedProfilePictureUrl
 				});
 				if (response.success) {
-					result.importedFields.push('profile picture');
+					result.importedFields.push('profilePicture');
 				} else {
 					result.success = false;
 					result.errors.push(response.error || 'Failed to import profile picture.');
@@ -134,7 +142,7 @@ export async function applyLocalWabiProfileImport(
 				);
 			}
 		} else {
-			result.skippedFields.push('profile picture');
+			result.skippedFields.push('profilePicture');
 		}
 	}
 

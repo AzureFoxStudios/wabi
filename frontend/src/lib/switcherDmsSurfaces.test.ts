@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SERVER_RAIL_WIDTHS } from './railFrame';
 import { readFileSync } from 'node:fs';
 import { inEnglish } from '../lib/i18n/sourceEnglish';
 
@@ -37,8 +38,10 @@ describe('switcher and rail stylesheets are on roles', () => {
 	});
 
 	test('the frame reserves exactly the width the rail draws', () => {
-		const width = withoutComments(read('../styles/components/server-rail.css')).match(/\.server-rail\s*\{[^}]*\bwidth: (\d+)px/)?.[1];
-		expect(read('../lib/components/MainLayout.svelte')).toContain(`const SERVER_RAIL_WIDTH = ${width};`);
+		const css = withoutComments(read('../styles/components/server-rail.css'));
+		const drawn = (selector: string) => Number(css.match(new RegExp(`${selector.replaceAll('.', '\\.')}\\s*\\{[^}]*\\bwidth: (\\d+)`))?.[1]);
+		expect(SERVER_RAIL_WIDTHS).toEqual({ full: drawn('\n.server-rail'), 'icons-only': drawn('.density-icons-only'), hidden: drawn('.density-hidden') } as never);
+		expect(read('../lib/components/MainLayout.svelte')).toContain('SERVER_RAIL_WIDTHS[$railDensity]');
 	});
 });
 

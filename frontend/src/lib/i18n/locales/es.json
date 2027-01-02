@@ -3575,7 +3575,14 @@
     "not_confirmed": "Sin confirmar.",
     "not_saved": "No se guardó.",
     "no_email_recovery_owner": "No hay recuperación por correo electrónico y nadie más puede restablecer la contraseña del propietario. Guarda códigos de recuperación: se crean en Administración › Personas.",
-    "guest_account": "Los invitados no tienen contraseña aquí. Crea una cuenta para conservar este nombre."
+    "guest_account": "Los invitados no tienen contraseña aquí. Crea una cuenta para conservar este nombre.",
+    "copied_name": "el nombre visible",
+    "copied_picture": "la foto de perfil",
+    "picture_uploading": "Subiendo tu foto…",
+    "picture_choose": "Elige primero una foto.",
+    "picture_offline": "Sin conexión. Tu foto no se cambió.",
+    "picture_updated": "Tu foto ya está cambiada.",
+    "picture_failed": "No se pudo subir tu foto. Inténtalo de nuevo."
   },
   "jump_palette": {
     "ph_channels": "Buscar canales",
@@ -4825,14 +4832,14 @@
     "nav_channels": "Solo canales",
     "nav_none": "Ninguno",
     "nav_side": "Lado de la navegación",
-    "nav_side_hint": "A qué lado se ancla la lista de servidores.",
+    "nav_side_hint": "En qué lado de la ventana está la lista de canales.",
     "rail_density": "Barra de servidores",
-    "rail_density_hint": "Cuánto de la barra de servidores del extremo izquierdo se muestra.",
+    "rail_density_hint": "Cuánto se ve de la barra con tus servidores. Aparece cuando tienes dos.",
     "rail_full": "Completa",
     "rail_icons": "Iconos",
     "rail_hidden": "Oculta",
     "rail_side": "Lado de la barra de servidores",
-    "rail_side_hint": "A qué borde de la pantalla se fija la barra de servidores.",
+    "rail_side_hint": "En qué lado de la ventana está la barra.",
     "dock_limit": "Paneles fijados lado a lado",
     "dock_limit_hint": "Cuántos paneles laterales permanecen abiertos a la vez. Al reducirlo se cierran los anclajes más antiguos.",
     "peek": "Vista previa de un panel lateral",
@@ -4894,7 +4901,11 @@
     "effects_hint": "Extras para cualquier tema. El CRT y los efectos del puntero vienen desactivados.",
     "start_over": "Empezar de nuevo",
     "start_over_hint": "Vuelve al tema predeterminado. Se conservan las opciones de lectura, fondo del chat y perfiles.",
-    "start_over_button": "Restablecer tema y efectos…"
+    "start_over_button": "Restablecer tema y efectos…",
+    "sign_in_first": "Inicia sesión primero",
+    "sign_in_references": "Las referencias de pago guardadas necesitan una cuenta registrada.",
+    "sign_in_history": "El historial de pagos necesita una cuenta registrada.",
+    "sign_in_requests": "Las solicitudes de pago necesitan una cuenta registrada."
   },
   "mv": {
     "display": "Pantalla",
@@ -5438,7 +5449,9 @@
     "restart_off": "{name} estará desactivado después del próximo reinicio del servidor.",
     "now_on": "{name} está activo.",
     "now_off": "{name} está desactivado.",
-    "kind_on": "{on} de {total} activados"
+    "kind_on": "{on} de {total} activados",
+    "always_on": "Siempre activado",
+    "not_in_build": "Desactivado en esta versión"
   },
   "live": {
     "promise": "Vive el momento. No se guarda nada.",
@@ -10376,7 +10389,6 @@
     "import_profile_2": "Si el nombre para mostrar no está disponible en este servidor, {brand} intentará igualmente importar la foto.",
     "import_failed": "La importación del perfil no se completó.",
     "imported": "Importado: {fields}.",
-    "join_and": " y ",
     "perf_title": "Efectos más ligeros activados",
     "perf_desc": "Los gráficos de este dispositivo parecían lentos, así que Wabi usa animaciones más simples y no abre ventanas adicionales.",
     "perf_settings_path": "Ajustes",
@@ -10768,7 +10780,8 @@
     "right_now": "Ahora mismo",
     "last_route": "Ruta de la última llamada",
     "offers": "Este servidor ofrece",
-    "relay_note": "Algunos servicios de relé que este servidor solicita no están en ejecución. Sus operadores quizá necesiten iniciarlos."
+    "relay_note": "Algunos servicios de relé que este servidor solicita no están en ejecución. Sus operadores quizá necesiten iniciarlos.",
+    "services_unknown": "El servidor no respondió."
   },
   "live_leave": {
     "title": "¿Salir de la sala en vivo?",

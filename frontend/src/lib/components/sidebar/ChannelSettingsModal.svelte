@@ -388,6 +388,8 @@
 	];
 	void hasAddonCapability('lore').then((ok) => {
 		loreBindingAvailable = ok;
+		// The answer can come after the window opened. What is set for this room is read then.
+		if (ok && channel) void loadLoreBinding(channel.id);
 	});
 
 	async function loadLoreBinding(channelId: string): Promise<void> {

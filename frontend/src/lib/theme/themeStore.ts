@@ -60,6 +60,15 @@ function createThemeStore() {
 			}));
 		},
 
+		// Takes the picture an older version kept inside the custom theme out of it. Which theme is on stays.
+		dropCustomBackground: () => {
+			update((state) => {
+				if (!state.customTheme?.backgroundImage) return state;
+				const { backgroundImage: _gone, ...customTheme } = state.customTheme;
+				return { ...state, customTheme };
+			});
+		},
+
 		// Set loading state
 		setLoading: (isLoading: boolean) => {
 			update((state) => ({ ...state, isLoading }));
@@ -233,7 +242,7 @@ export function loadBackgroundImageSetting(bg: BackgroundImage | null): void {
 /**
  * Resolve the effective background: prefer the theme-agnostic top-level
  * setting when present, otherwise fall back to the legacy
- * `custom_theme.backgroundImage`. Never deletes the legacy field.
+ * `custom_theme.backgroundImage`, which goes when somebody removes the picture.
  */
 export function resolveEffectiveBackgroundImage(
 	topLevel: BackgroundImage | null | undefined,

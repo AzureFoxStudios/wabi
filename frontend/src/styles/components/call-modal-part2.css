@@ -97,7 +97,7 @@
 	color: var(--w-text);
 	font: var(--w-t-small);
 	text-align: center;
-	animation: w-enter-up var(--w-dur-2) var(--w-ease);
+	animation: w-enter-up var(--w-in-2) var(--w-ease);
 }
 
 :root[data-mode='light'] .call-dock-feedback {
@@ -170,7 +170,7 @@
 	box-shadow: var(--w-shadow);
 	color: var(--w-text);
 	font: var(--w-t-ui);
-	animation: w-enter-up var(--w-dur-2) var(--w-ease);
+	animation: w-enter-up var(--w-in-2) var(--w-ease);
 }
 
 :root[data-mode='light'] .device-picker {

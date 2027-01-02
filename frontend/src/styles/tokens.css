@@ -38,6 +38,9 @@
 	--w-dur-1: 120ms; /* color, border, opacity */
 	--w-dur-2: 180ms; /* menus, popovers, tooltips (after a 400ms hover delay), switch thumb */
 	--w-dur-3: 240ms; /* peeks, sheets, drawers, dialogs */
+	/* The same two for things that come in, longer or shorter as Motion polish says (lib/animationPass.ts). */
+	--w-in-2: calc(var(--w-dur-2) * var(--wabi-animation-multiplier, 1));
+	--w-in-3: calc(var(--w-dur-3) * var(--wabi-animation-multiplier, 1));
 	--w-ease: cubic-bezier(0.2, 0, 0, 1);
 
 	/* Legacy motion names (older components) */

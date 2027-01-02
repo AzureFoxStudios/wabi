@@ -1080,7 +1080,7 @@
 		background: var(--w-bg2);
 		box-shadow: var(--w-shadow);
 		color: var(--w-text);
-		animation: w-enter var(--w-dur-2) var(--w-ease);
+		animation: w-enter var(--w-in-2) var(--w-ease);
 	}
 	:global(:root[data-mode='light']) .jump {
 		background: var(--w-lift);

@@ -27,7 +27,7 @@
 	import {
 		centerPanelView,
 		railDensity,
-		railSide,
+		railEdge,
 		railLayoutLoaded
 	} from '$lib/layoutStoreStates';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
@@ -45,7 +45,7 @@
 		type SavedServerRailItem,
 		type SavedServerView
 	} from '$lib/savedServers';
-	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
+	import { loadRailLayout } from '$lib/railLayout';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -53,14 +53,10 @@
 		manage: void;
 	}>();
 
-	// Load persisted rail chrome (density + side) from DB on mount
+	// Its density and side, from the account.
 	$: if (!$railLayoutLoaded) {
 		void loadRailLayout();
 	}
-	$: if ($railLayoutLoaded) {
-		persistRailLayout();
-	}
-	$: $railDensity, $railSide, $railLayoutLoaded, void persistRailLayout;
 
 	let draggedServerUrl: string | null = null;
 	let draggedItemId: string | null = null;
@@ -133,7 +129,7 @@
 			return;
 		}
 		const box = tile.getBoundingClientRect();
-		const edge = $railSide === 'right' ? box.left - 10 : box.right + 10;
+		const edge = $railEdge === 'right' ? box.left - 10 : box.right + 10;
 		folderAnchor = { left: edge, right: edge, top: box.top, bottom: box.top };
 		openFolderId = folderId;
 	}
@@ -245,7 +241,7 @@
 	{/if}
 {/snippet}
 
-<aside class="server-rail" class:density-full={$railDensity === 'full'} class:density-icons-only={$railDensity === 'icons-only'} class:density-hidden={$railDensity === 'hidden'} class:rail-right={$railSide === 'right'} aria-label={$_('rail.saved_servers')} bind:offsetWidth={renderedWidth}>
+<aside class="server-rail" class:density-full={$railDensity === 'full'} class:density-icons-only={$railDensity === 'icons-only'} class:density-hidden={$railDensity === 'hidden'} class:rail-right={$railEdge === 'right'} aria-label={$_('rail.saved_servers')} bind:offsetWidth={renderedWidth}>
 	<div class="rail-list">
 		{#each $savedServerRailItems as item (item.id)}
 			{@const folder = item.kind === 'folder' ? item.folder : null}
@@ -253,7 +249,7 @@
 			{@const active = item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive}
 			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder, $followUnreadCountsByServer) : getServerUnreadCount(item.server.url, $followUnreadCountsByServer)}
 			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread)}
-			<Tooltip text={label} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
+			<Tooltip text={label} placement={$railEdge === 'right' ? 'left' : 'right'} describe={false}>
 				<button
 					type="button"
 					class="server-pill"
@@ -293,12 +289,12 @@
 	</div>
 
 	<div class="rail-foot">
-		<Tooltip text={$_('rail.admin_dashboard')} placement={$railSide === 'right' ? 'left' : 'right'}>
+		<Tooltip text={$_('rail.admin_dashboard')} placement={$railEdge === 'right' ? 'left' : 'right'}>
 			<button type="button" class="w-ibtn rail-manage" aria-label={$_('rail.admin_dashboard')} on:click={() => centerPanelView.set('admin')}>
 				<Icon name="shield" />
 			</button>
 		</Tooltip>
-		<Tooltip text={$_('rail.add_or_switch')} placement={$railSide === 'right' ? 'left' : 'right'}>
+		<Tooltip text={$_('rail.add_or_switch')} placement={$railEdge === 'right' ? 'left' : 'right'}>
 			<button type="button" class="w-ibtn rail-manage" aria-label={$_('rail.add_or_switch')} on:click={() => dispatch('manage')}>
 				<Icon name="plus" />
 			</button>
@@ -311,7 +307,7 @@
 	items={folderItems}
 	anchor={folderAnchor}
 	gap={0}
-	align={$railSide === 'right' ? 'end' : 'start'}
+	align={$railEdge === 'right' ? 'end' : 'start'}
 	ariaLabel={openFolder?.effectiveName ?? ''}
 	headerLabel={openFolder?.effectiveName ?? null}
 	onClose={() => (openFolderId = null)}

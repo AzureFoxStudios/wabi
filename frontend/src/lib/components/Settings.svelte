@@ -131,7 +131,7 @@
 	$: communityName = $currentSavedServer?.effectiveName || serverHostLabel();
 	const desktopApp = isDesktopTauri();
 	$: canKeepAi = mayKeepAi($currentUser);
-	$: extra = { desktopApp, canKeepAi };
+	$: extra = { desktopApp, canKeepAi, phone: $isMobile };
 	$: navSections = navSectionsFor(communityName, canManageAdmin, extra);
 	$: tabOrder = settingsTabOrder(canManageAdmin, extra);
 	$: activePage = SETTINGS_PAGES[activeSettingsTab];
@@ -316,7 +316,7 @@
 	function openPaymentConnections(): void {
 		const token = getAuthToken();
 		if (!token || !$currentUser?.dbUserId) {
-			void confirmAction({ title: 'Sign in first', body: 'Sign in with a registered account to manage saved payment references.', confirm: 'Got it', cancel: null });
+			void confirmAction({ title: $_('appset.sign_in_first'), body: $_('appset.sign_in_references'), confirm: $_('appset.got_it'), cancel: null });
 			return;
 		}
 		paymentConnectionsOpen = true;
@@ -325,7 +325,7 @@
 	function openPaymentHistory(): void {
 		const token = getAuthToken();
 		if (!token || !$currentUser?.dbUserId) {
-			void confirmAction({ title: 'Sign in first', body: 'Sign in with a registered account to view your payment history.', confirm: 'Got it', cancel: null });
+			void confirmAction({ title: $_('appset.sign_in_first'), body: $_('appset.sign_in_history'), confirm: $_('appset.got_it'), cancel: null });
 			return;
 		}
 		paymentHistoryOpen = true;
@@ -358,7 +358,7 @@
 	function openProfilePaymentSheet(options: Parameters<typeof setPaymentSheetPrefill>[0] = {}): void {
 		const token = getAuthToken();
 		if (!token || !$currentUser?.dbUserId) {
-			void confirmAction({ title: 'Sign in first', body: 'Sign in with a registered account to create payment requests.', confirm: 'Got it', cancel: null });
+			void confirmAction({ title: $_('appset.sign_in_first'), body: $_('appset.sign_in_requests'), confirm: $_('appset.got_it'), cancel: null });
 			return;
 		}
 		setPaymentSheetPrefill({
@@ -391,19 +391,19 @@
 
 	function handleAvatarSelected(event: CustomEvent<{ file: File; dataUrl: string }>): void {
 		selectedAvatarFile = event.detail.file;
-		avatarUploadStatus = 'Uploading avatar…';
+		avatarUploadStatus = $_('profile_settings.picture_uploading');
 		avatarUploadError = '';
 		void uploadProfilePicture();
 	}
 
 	async function uploadProfilePicture(): Promise<void> {
 		if (!selectedAvatarFile) {
-			avatarUploadError = 'Choose an image to upload.';
+			avatarUploadError = $_('profile_settings.picture_choose');
 			avatarUploadStatus = '';
 			return;
 		}
 		if (!getSocket()) {
-			avatarUploadError = 'Not connected. Reconnect before updating your profile picture.';
+			avatarUploadError = $_('profile_settings.picture_offline');
 			avatarUploadStatus = '';
 			return;
 		}
@@ -412,10 +412,10 @@
 			const uploadedProfilePictureUrl = await uploadProfilePictureFile(selectedAvatarFile);
 			await updateProfile({ profilePicture: uploadedProfilePictureUrl });
 			currentUser.update((user) => user ? { ...user, profilePicture: uploadedProfilePictureUrl } : user);
-			avatarUploadStatus = 'Avatar updated and synced.';
+			avatarUploadStatus = $_('profile_settings.picture_updated');
 		} catch (error) {
 			console.error('Error uploading profile picture:', error);
-			avatarUploadError = error instanceof Error ? error.message : 'Failed to upload profile picture. Please try again.';
+			avatarUploadError = error instanceof Error ? error.message : $_('profile_settings.picture_failed');
 			avatarUploadStatus = '';
 		} finally {
 			selectedAvatarFile = null;

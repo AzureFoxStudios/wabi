@@ -36,7 +36,7 @@ mock.module('$lib/notificationSwitch', () => ({
 
 const layoutStates = { navDock: writable('left'), railDensity: writable('full') };
 mock.module('$lib/layoutStore', () => ({ layoutStore: { setNavDock: (side: string) => layoutStates.navDock.set(side) } }));
-mock.module('$lib/railLayout', () => ({ persistRailLayout: () => done.push('rail') }));
+mock.module('$lib/railLayout', () => ({ setRailDensity: (value: string) => done.push(`rail ${value}`) }));
 mock.module('$lib/layoutStoreStates', () => layoutStates);
 
 const { quickAccess } = await import('./quickSettingAccess');
@@ -100,7 +100,7 @@ describe('quick settings are saved where Settings saves them', () => {
 		await run('/noise -strong');
 		await run('/spatial -on');
 		await run('/rail -icons');
-		expect(done).toEqual(['guard', 'noise', 'spatial', 'rail']);
+		expect(done).toEqual(['guard', 'noise', 'spatial', 'rail icons-only']);
 	});
 });
 

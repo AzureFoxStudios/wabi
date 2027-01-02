@@ -81,6 +81,7 @@
 	let notificationVolume = 0.5;
 	let callRingtoneMode: CallRingtoneMode = 'classic-bell';
 	let callRingtoneLabel = 'Classic Bell';
+	let hasOwnRingtone = false;
 	let callRingtoneVolume = 0.65;
 	let callRingtoneCustomSynth: CustomSynthRingtonePreset = getDefaultCustomSynthRingtonePreset();
 	let notificationSoundInput: HTMLInputElement;
@@ -128,6 +129,7 @@
 		const storedCallRingtoneMode = localStorage.getItem('callRingtoneMode');
 		callRingtoneMode = isCallRingtoneMode(storedCallRingtoneMode) ? storedCallRingtoneMode : 'classic-bell';
 		callRingtoneLabel = getResolvedCallRingtoneLabel(callRingtoneMode);
+		hasOwnRingtone = localStorage.getItem('callRingtoneCustomAudio') !== null;
 		const storedCallRingtoneVolume = parseFloat(localStorage.getItem('callRingtoneVolume') || '0.65');
 		callRingtoneVolume = Number.isFinite(storedCallRingtoneVolume)
 			? Math.min(1, Math.max(0, storedCallRingtoneVolume))
@@ -261,6 +263,13 @@
 		saveCallRingtoneCustomSynth();
 	}
 
+	/** Read when somebody is done with the field. On every key, "440" became 120 at the first 4. An emptied field keeps what it had. */
+	function typedSynthField(key: keyof CustomSynthRingtonePreset, field: HTMLInputElement) {
+		const typed = field.value.trim();
+		if (typed) updateCallRingtoneCustomSynthField(key, field.type === 'number' ? Number(typed) : typed);
+		field.value = String(callRingtoneCustomSynth[key]);
+	}
+
 	function testNotificationSound() {
 		try {
 			playNotificationSound();
@@ -303,6 +312,7 @@
 
 	function resetCallRingtoneToDefault(): void {
 		localStorage.removeItem('callRingtoneCustomAudio');
+		hasOwnRingtone = false;
 		localStorage.removeItem('callRingtoneLabel');
 		callRingtoneCustomSynth = getDefaultCustomSynthRingtonePreset();
 		localStorage.setItem('callRingtoneCustomSynth', JSON.stringify(callRingtoneCustomSynth));
@@ -436,6 +446,7 @@
 				throw new Error('Unsupported audio encoding.');
 			}
 			localStorage.setItem('callRingtoneCustomAudio', dataUrl);
+			hasOwnRingtone = true;
 			localStorage.setItem('callRingtoneLabel', file.name);
 			callRingtoneLabel = file.name;
 			updateCallRingtoneMode('custom-audio');
@@ -745,7 +756,7 @@
 			<div class="w-srow__control">
 				<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={testCallRingtone}>{$_('notif.play')}</button>
 				{#if callRingtoneMode === 'custom-audio'}
-					<button type="button" class="w-btn w-btn--sm" on:click={triggerCallRingtoneFilePicker}>{callRingtoneLabel === 'Custom audio' ? $_('notif.choose_file') : $_('notif.replace_file')}</button>
+					<button type="button" class="w-btn w-btn--sm" on:click={triggerCallRingtoneFilePicker}>{hasOwnRingtone ? $_('notif.replace_file') : $_('notif.choose_file')}</button>
 				{/if}
 				<Select ariaLabel={$_('notif.ringtone_label')} options={RINGTONE_SELECT_OPTIONS} value={callRingtoneMode} align="end" onchange={(value) => updateCallRingtoneMode(value as CallRingtoneMode)} />
 			</div>
@@ -763,7 +774,7 @@
 						<div class="notif-synth__grid">
 							<div class="notif-synth__field">
 								<label class="w-label" for="notif-synth-name">{$_('notif.name_label')}</label>
-								<input id="notif-synth-name" class="w-field" maxlength="48" value={callRingtoneCustomSynth.name} on:input={(e) => updateCallRingtoneCustomSynthField('name', e.currentTarget.value)} />
+								<input id="notif-synth-name" class="w-field" maxlength="48" value={callRingtoneCustomSynth.name} on:change={(e) => typedSynthField('name', e.currentTarget)} />
 							</div>
 							<div class="notif-synth__field">
 								<span class="w-label" id="notif-synth-wave">{$_('notif.waveform')}</span>
@@ -772,7 +783,7 @@
 							{#each synthNumberFields as field (field.key)}
 								<div class="notif-synth__field">
 									<label class="w-label" for={`notif-synth-${field.key}`}>{field.label}</label>
-									<input id={`notif-synth-${field.key}`} class="w-field" type="number" min={field.min} max={field.max} step={field.step} value={callRingtoneCustomSynth[field.key]} on:input={(e) => updateCallRingtoneCustomSynthField(field.key, Number(e.currentTarget.value))} />
+									<input id={`notif-synth-${field.key}`} class="w-field" type="number" min={field.min} max={field.max} step={field.step} value={callRingtoneCustomSynth[field.key]} on:change={(e) => typedSynthField(field.key, e.currentTarget)} />
 								</div>
 							{/each}
 							{#each synthRangeFields as field (field.key)}

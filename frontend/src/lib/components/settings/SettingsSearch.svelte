@@ -33,7 +33,7 @@
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const results = $derived.by(() => {
 		const direct = searchDestinations(query, canManageAdmin, extra ?? {}, $t);
-		const rows = searchSettings(query, canManageAdmin, undefined, extra)
+		const rows = searchSettings(query, canManageAdmin, undefined, extra, $t)
 			.filter(row => !direct.some(hit => hit.tab === row.tab && hit.label === row.label && hit.part === row.part));
 		return [...direct, ...rows, ...searchLongLists(query, mac)];
 	});

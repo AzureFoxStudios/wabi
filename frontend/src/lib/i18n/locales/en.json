@@ -3575,7 +3575,14 @@
     "not_confirmed": "Not confirmed.",
     "not_saved": "Not saved.",
     "no_email_recovery_owner": "There is no email recovery, and nobody else can reset the owner's password. Keep recovery codes: you make them in Admin › People.",
-    "guest_account": "Guests have no password here. Make an account to keep this name."
+    "guest_account": "Guests have no password here. Make an account to keep this name.",
+    "copied_name": "display name",
+    "copied_picture": "profile picture",
+    "picture_uploading": "Uploading your picture…",
+    "picture_choose": "Choose a picture first.",
+    "picture_offline": "Not connected. Your picture was not changed.",
+    "picture_updated": "Your picture is changed.",
+    "picture_failed": "Your picture couldn't be uploaded. Try again."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -4825,14 +4832,14 @@
     "nav_channels": "Channels only",
     "nav_none": "Neither",
     "nav_side": "Navigation side",
-    "nav_side_hint": "Which side the server list docks to.",
+    "nav_side_hint": "Which side of the window the channel list is on.",
     "rail_density": "Server rail",
-    "rail_density_hint": "How much of the far-left server strip shows.",
+    "rail_density_hint": "How much of the strip with your servers shows. It's there once you have two.",
     "rail_full": "Full",
     "rail_icons": "Icons",
     "rail_hidden": "Hidden",
     "rail_side": "Server rail side",
-    "rail_side_hint": "Which screen edge the server rail pins to.",
+    "rail_side_hint": "Which side of the window the strip is on.",
     "dock_limit": "Panels pinned side by side",
     "dock_limit_hint": "How many side panels stay open together. Lowering it closes the oldest pins.",
     "peek": "Peek a side panel",
@@ -4894,7 +4901,11 @@
     "effects_hint": "Extras for any theme. CRT and pointer effects start off.",
     "start_over": "Start over",
     "start_over_hint": "Back to the default theme. Reading, chat background and profile choices stay.",
-    "start_over_button": "Reset theme and effects…"
+    "start_over_button": "Reset theme and effects…",
+    "sign_in_first": "Sign in first",
+    "sign_in_references": "Saved payment references need a registered account.",
+    "sign_in_history": "Your payment history needs a registered account.",
+    "sign_in_requests": "Payment requests need a registered account."
   },
   "mv": {
     "display": "Display",
@@ -5438,7 +5449,9 @@
     "restart_off": "{name} is off after the server next restarts.",
     "now_on": "{name} is on.",
     "now_off": "{name} is off.",
-    "kind_on": "{on} of {total} on"
+    "kind_on": "{on} of {total} on",
+    "always_on": "Always on",
+    "not_in_build": "Off in this build"
   },
   "live": {
     "promise": "Be here now. Nothing is saved.",
@@ -10376,7 +10389,6 @@
     "import_profile_2": "If the display name is unavailable on this server, {brand} will still try the picture.",
     "import_failed": "Profile import did not complete.",
     "imported": "Imported {fields}.",
-    "join_and": " and ",
     "perf_title": "Lighter effects are on",
     "perf_desc": "This device's graphics looked slow, so Wabi uses simpler animations and doesn't open extra windows.",
     "perf_settings_path": "Settings",
@@ -10768,7 +10780,8 @@
     "right_now": "Right now",
     "last_route": "Last call route",
     "offers": "This server offers",
-    "relay_note": "Some relay services this server asks for are not running. Its operators may need to start them."
+    "relay_note": "Some relay services this server asks for are not running. Its operators may need to start them.",
+    "services_unknown": "The server didn't answer."
   },
   "live_leave": {
     "title": "Leave Live Room?",

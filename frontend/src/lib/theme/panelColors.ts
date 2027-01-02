@@ -27,7 +27,7 @@
 import { get } from 'svelte/store';
 import type { PanelColorOverride, PanelColors } from '../../types/theme';
 import { styleSheet } from '../styleNonce';
-import { appliedTheme, deriveRoles, luminance, mixHex, readableOn, toHex } from './roles';
+import { appliedTheme, contrastRatio, deriveRoles, luminance, mixHex, readableOn, toHex } from './roles';
 import type { Theme } from './themeTypes';
 
 const STYLE_ELEMENT_ID = 'wabi-panel-overrides';
@@ -51,45 +51,20 @@ const PANELS: PanelSpec[] = [
 	{ key: 'rightPanel', container: '.right-panel', shell: '' }
 ];
 
-/**
- * Parse a representative solid color out of a value that may be a hex color,
- * an rgb()/rgba() string, or a gradient (first color stop is used).
- */
+/** The colors in a fill as `#rrggbb`: one, or the stops of a gradient. */
+function colorsIn(fill: string | undefined): string[] {
+	const written = (fill ?? '').match(/#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|rgba?\([^)]*\)/gi) ?? [];
+	return written.map((color) => toHex(color)).filter((color) => color !== null);
+}
+
+/** The color that stands for a fill: itself, or the first stop of a gradient. */
 function extractRgb(value: string): Rgb | null {
-	if (!value) return null;
-
-	const hexMatch = value.match(/#([0-9a-f]{3}|[0-9a-f]{6})\b/i);
-	if (hexMatch) {
-		let hex = hexMatch[1];
-		if (hex.length === 3) {
-			hex = hex
-				.split('')
-				.map((c) => c + c)
-				.join('');
-		}
-		return [
-			parseInt(hex.slice(0, 2), 16),
-			parseInt(hex.slice(2, 4), 16),
-			parseInt(hex.slice(4, 6), 16)
-		];
-	}
-
-	const rgbMatch = value.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-	if (rgbMatch) {
-		return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
-	}
-
-	return null;
+	const hex = colorsIn(value)[0];
+	return hex ? [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)] : null;
 }
 
-/** WCAG relative luminance (0 = black, 1 = white). */
-function relativeLuminance([r, g, b]: Rgb): number {
-	const channel = (c: number) => {
-		const s = c / 255;
-		return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-	};
-	return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-}
+/** Dark text reads better on it than light text. The same measure picks the panel's roles (`readableOn`). */
+const wantsDarkText = (fill: string): boolean => contrastRatio(DARK_TEXT, fill) >= contrastRatio(LIGHT_TEXT, fill);
 
 /** Linear mix of a color toward a target by amount (0..1). */
 function mix([r, g, b]: Rgb, [tr, tg, tb]: Rgb, amount: number): Rgb {
@@ -108,6 +83,8 @@ function rgbTriple([r, g, b]: Rgb): string {
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
+const DARK_TEXT = '#141414';
+const LIGHT_TEXT = '#f5f5f7';
 
 /**
  * Auto-contrasting text palette for a background.
@@ -116,17 +93,15 @@ const BLACK: Rgb = [0, 0, 0];
  */
 export function contrastText(bg: string): { base: string; secondary: string; muted: string } {
 	const rgb = extractRgb(bg);
-	const isLightBg = rgb ? relativeLuminance(rgb) > 0.5 : false;
-
-	if (isLightBg) {
+	if (rgb && wantsDarkText(rgbToHex(rgb))) {
 		return {
-			base: '#141414',
+			base: DARK_TEXT,
 			secondary: 'rgba(20, 20, 20, 0.72)',
 			muted: 'rgba(20, 20, 20, 0.5)'
 		};
 	}
 	return {
-		base: '#f5f5f7',
+		base: LIGHT_TEXT,
 		secondary: 'rgba(245, 245, 247, 0.72)',
 		muted: 'rgba(245, 245, 247, 0.5)'
 	};
@@ -134,7 +109,7 @@ export function contrastText(bg: string): { base: string; secondary: string; mut
 
 /** A color or a plain gradient. The value goes into a stylesheet, and themes can come from a file. */
 export function safePanelFill(bg: string): boolean {
-	return /^(#[0-9a-f]{3,8}|(rgba?|linear-gradient)\([-#%(),.\w\s]+\))$/i.test(bg.trim());
+	return /^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(rgba?|linear-gradient)\([-#%(),.\w\s]+\))$/i.test(bg.trim());
 }
 
 export interface PanelGradient {
@@ -145,7 +120,7 @@ export interface PanelGradient {
 
 /** The two ends and the angle of a panel fill; a solid color is a gradient that goes nowhere. */
 export function readGradient(bg: string | undefined): PanelGradient {
-	const stops = (bg ?? '').match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\([^)]*\)/gi)?.map((stop) => toHex(stop)).filter((stop) => stop !== null) ?? [];
+	const stops = colorsIn(bg);
 	const from = stops[0] ?? '#101417';
 	return { angle: Number((bg ?? '').match(/(\d+)deg/)?.[1] ?? 180), from, to: stops[1] ?? from };
 }
@@ -212,7 +187,7 @@ function buildRules(spec: PanelSpec, override: PanelColorOverride, theme: Theme 
 
 	// ── Surface palette (retint so all descendant surfaces follow) ──────────
 	if (rgb) {
-		const light = relativeLuminance(rgb) > 0.5;
+		const light = wantsDarkText(rgbToHex(rgb));
 		// "raised" gets a subtle elevation step for depth (buttons, cards, bubbles).
 		const raised = mix(rgb, light ? BLACK : WHITE, 0.08);
 		// "app" is the deepest layer — nudge slightly away from raised.

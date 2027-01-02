@@ -50,7 +50,6 @@
 }
 
 .server-rail-container {
-	order: 1;
 	flex-shrink: 0;
 	position: relative;
 }
@@ -77,8 +76,9 @@
 	order: 0;
 }
 
-.app-container.nav-right .server-rail-container {
-	order: 4;
+/* The server rail has a side of its own (Settings › Layout & panels): the first thing in the row, or the last. */
+.app-container.servers-right .server-rail-container {
+	order: 5;
 }
 
 .app-container.nav-right .channel-sidebar-container {
@@ -91,8 +91,7 @@
 	order: 1;
 }
 
-/* spec §2 DOM order: [main] [nav-right] [right pinned zone] — the zone is the
-   rightmost child, tying with the rail at order 4 but later in DOM. */
+/* spec §2 DOM order: [main] [nav-right] [right pinned zone] */
 .app-container.nav-right .right-panel-zone {
 	order: 4;
 }
@@ -100,11 +99,6 @@
 .server-rail-container :global(.server-rail) {
 	height: 100dvh;
 	height: 100dvh;
-}
-
-.app-container.nav-right .server-rail-container :global(.server-rail) {
-	border-right: none;
-	border-left: 1px solid rgba(var(--border-rgb), var(--opacity-light));
 }
 
 /* Hide border when sidebar is collapsed */

@@ -14,6 +14,7 @@
 		type CustomStatusPresetPresence
 	} from '$lib/customStatusPresets';
 	import { confirmAction } from '$lib/confirm';
+	import { selectPresence } from '$lib/presenceControl';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
 
@@ -76,6 +77,7 @@
 		presetId: string,
 		status: CustomStatusPresetPresence
 	): void {
+		selectPresence(status);
 		setActiveCustomStatusPreset(presetId);
 		customStatusPresetsStatus = $_('addon_identity.preset_applied');
 	}

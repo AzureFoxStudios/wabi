@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	/**
 	 * Settings › Profile (design contract §8.9): a flat preview of how members see you, then one
 	 * form (display name, status message, About me) with one save. The sticky footer
@@ -13,7 +13,7 @@
 	import { currentUser } from '$lib/socket';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { saveProfilePatch } from '$lib/profileSave';
-	import { selectPresence, getStoredPresence, type PresenceState } from '$lib/presenceControl';
+	import { ownPresence, selectPresence, type PresenceState } from '$lib/presenceControl';
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import ProfileName from '$lib/components/ProfileName.svelte';
 	import { getAuthToken, authSessionGeneration } from '$lib/authSession';
@@ -36,6 +36,7 @@
 	} from '$lib/localWabiAccounts';
 	import {
 		applyLocalWabiProfileImport,
+		importedFieldWords,
 		getLocalWabiProfileImportPreview
 	} from '$lib/localWabiProfileImport';
 	import UsernameFontCustomizer from '../UsernameFontCustomizer.svelte';
@@ -181,7 +182,7 @@
 	}
 
 	// ── Presence (applies right away) ──
-	let selectedPresence = $state<PresenceState>(getStoredPresence());
+	const selectedPresence = $derived($ownPresence);
 	const PRESENCE_OPTIONS: { value: PresenceState; label: string }[] = [
 		{ value: 'active', label: $_('user.status.online') },
 		{ value: 'away', label: $_('user.status.away') },
@@ -190,7 +191,6 @@
 	];
 	function changePresence(next: PresenceState): void {
 		clearActiveCustomStatusPreset();
-		selectedPresence = next;
 		selectPresence(next);
 	}
 
@@ -244,7 +244,7 @@
 				linkedWabiImportStatus = result.errors.join(' ') || $_('profile_settings.import_failed');
 				return;
 			}
-			linkedWabiImportStatus = $_('profile_settings.copied', { values: { fields: result.importedFields.join(' and ') } });
+			linkedWabiImportStatus = $_('profile_settings.copied', { values: { fields: importedFieldWords(result.importedFields, $_, $currentLocale) } });
 		} finally {
 			linkedWabiImporting = false;
 		}
