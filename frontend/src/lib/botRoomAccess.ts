@@ -155,7 +155,7 @@ export async function loadBotRooms(scope: Scope, deps: BotRoomDeps): Promise<Bot
  */
 export function notGiven(save: BotRoomSave | null, everything: boolean): { missed: BotRoomFailure[] | null; humanLeftOut: boolean } {
 	if (save && save.kind !== 'done') return { missed: null, humanLeftOut: false };
-	const failed = save?.failed ?? [], human = failed.filter((room) => everything && room.reason === 'humanSpace');
+	const failed = save?.kind === 'done' ? save.failed : [], human = failed.filter((room) => everything && room.reason === 'humanSpace');
 	return { missed: failed.filter((room) => !human.includes(room)), humanLeftOut: human.length > 0 };
 }
 

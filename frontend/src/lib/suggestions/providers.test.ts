@@ -43,7 +43,7 @@ describe('shared prose adapters', () => {
 		const botCommands = [{ name: 'help-me', description: 'asks for help', botUserId: 7, botName: 'dice', picture: null, typed: '/help-me' }];
 		const rows = complete({ ...request('/he'), atEnd: true, botCommands }, chatProviders)!.items;
 		expect(rows[0].label).toBe('/help');
-		expect(rows.at(-1)).toMatchObject({ label: '/help-me', detail: 'asks for help', hint: 'dice', insert: '/help-me ', bot: { name: 'dice', picture: '' } });
+		expect(rows.at(-1)).toMatchObject({ label: '/help-me', detail: 'asks for help', hint: 'dice', insert: '/help-me ', bot: { name: 'dice', picture: null } });
 		expect(rows.at(-1)!.runs).toBeUndefined();
 	});
 

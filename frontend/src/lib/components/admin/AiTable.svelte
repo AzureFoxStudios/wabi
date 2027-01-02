@@ -182,7 +182,7 @@
 			</div>
 		{/if}
 		{#if adding && pick === 'ai'}<AiConnectForm {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => { adding = false; pick = null; }} />
-		{:else if adding && pick}<MakeBotForm kind={pick} {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => { adding = false; pick = null; }} />{/if}
+		{:else if adding && (pick === 'bot' || pick === 'address')}<MakeBotForm kind={pick} {ais} {deps} {work} onmade={(now) => void made(now)} oncancel={() => { adding = false; pick = null; }} />{/if}
 		{#if !ais.length}
 			{#if !adding}<p>{$_('ai_list.none')}</p>{/if}
 		{:else}

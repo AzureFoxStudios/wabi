@@ -2,7 +2,6 @@ import { emoteToken, scanShortcodes, standardEmoji, suggestEmotes } from '$lib/e
 import { bundledStickers, stickerToken } from '$lib/stickers/catalog';
 import { getMatchingCommands } from '$lib/commands';
 import { matchingBotCommands, type BotCommand } from '$lib/botCommands';
-import { mediaUrl } from '$lib/mediaUrl';
 import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 import type { Emoji } from '$lib/socket-types';
 import type { MentionSuggestion } from '$lib/components/chat/types';
@@ -52,7 +51,7 @@ export const commandProvider: SuggestionProvider = ({ before, atEnd, botCommands
 			}),
 			...matchingBotCommands(before, botCommands).map((command) => ({
 				key: `bot-${command.botUserId}-${command.name}`, label: command.typed, detail: command.description,
-				hint: command.botName, insert: command.typed + ' ', bot: { name: command.botName, picture: mediaUrl(command.picture) }
+				hint: command.botName, insert: command.typed + ' ', bot: { name: command.botName, picture: command.picture }
 			}))
 		]
 	};

@@ -76,6 +76,9 @@ function start(program, file) {
 }
 
 const page = await signIn('gardener'), other = await signIn('neighbour');
+/** What the neighbour's page asked for because of a link: another server, or a preview from its own. */
+const loaded = [];
+other.on('request', (request) => { if (/^https?:/.test(request.url()) && (!request.url().startsWith(base) || /\/api\/(url-preview|image-proxy)/.test(request.url()))) loaded.push(request.url()); });
 const table = page.locator('.ai-table'), question = page.getByRole('alertdialog');
 const row = (name) => table.locator('li', { has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
 const shot = (name, of = page) => of.screenshot({ path: `${shots}/${name}.png` });
@@ -236,6 +239,23 @@ try {
 	await inChat('gardener opened pull request #12 A frost warning for the porch in garden-club/seeds').waitFor();
 	await other.waitForTimeout(600);
 	await shot('5-github', other);
+	assert.equal((await post(address, { text: 'https://pictures.example/cat.png and https://example.org/cats' })).status, 200);
+	await inChat('https://pictures.example/cat.png').first().waitFor();
+	await other.waitForTimeout(1000);
+	assert.deepEqual(loaded, [], 'a link in a post of an address loaded something');
+	// The same from the history, and the same words from a person do load: this check can see it.
+	await other.reload();
+	await waitForAppShell(other);
+	await openRoom(other, 'porch');
+	await inChat('https://pictures.example/cat.png').first().waitFor();
+	await other.waitForTimeout(1000);
+	assert.deepEqual(loaded, [], 'and not from the history either');
+	await openRoom(other, 'kitchen');
+	await say('https://pictures.example/dog.png');
+	for (const end = Date.now() + 10_000; !loaded.length && Date.now() < end;) await other.waitForTimeout(100);
+	assert(loaded.some((url) => url.includes('dog.png')), 'a picture a person links to');
+	await openRoom(other, 'porch');
+	ok('a link in a post of an address loads nothing, live and from the history');
 	ok('an address takes text, a form with a file from a Discord program, and GitHub in both of its forms');
 
 	await table.getByRole('button', { name: 'New address…' }).click();

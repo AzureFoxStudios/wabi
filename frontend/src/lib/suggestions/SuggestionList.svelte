@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { followField } from './placement';
 	import EmojiPicture from '$lib/components/emoji/EmojiPicture.svelte';
+	import { mediaUrl } from '$lib/mediaUrl';
 	import { consumeKey, popupPlacement, revealOption, suggestionKey, type SuggestionKind, type SuggestionRow } from './navigation';
 
 	// The provider owns the data and the edit. A list owns one field's focus and navigation.
@@ -109,7 +110,7 @@
 			onpointermove={event => { if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) selected = item.key; }}
 			onclick={() => onpick(index)}>
 			{#if item.character}<span class="glyph" aria-hidden="true">{item.character}</span>
-			{:else if item.bot}<span class="glyph face" aria-hidden="true">{#if item.bot.picture}<img src={item.bot.picture} alt="" />{:else}{item.bot.name.charAt(0).toUpperCase()}{/if}</span>
+			{:else if item.bot}<span class="glyph face" aria-hidden="true">{#if item.bot.picture}<img src={mediaUrl(item.bot.picture)} alt="" />{:else}{item.bot.name.charAt(0).toUpperCase()}{/if}</span>
 			{:else if item.emoji}<span class="glyph"><EmojiPicture emoji={item.emoji} /></span>{/if}
 			<span class="copy">
 				<span class="mention-label">{item.label}</span>
