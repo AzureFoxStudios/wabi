@@ -735,7 +735,9 @@ async fn several_roles_open_a_room_for_either_of_them() {
     let talk = shown["rooms"].as_array().unwrap().iter().find(|room| room["key"] == "talk").unwrap();
     assert_eq!((talk["inherited"].as_bool(), talk["roleName"].as_str()), (Some(true), Some("Crew or Captain")));
     // Plans from before still name one role.
-    assert_eq!(s.preview(&blueprint("business")).await["rooms"][0]["access"]["who"], "everyone");
+    let old = s.preview(&blueprint("business")).await;
+    let sales = old["rooms"].as_array().unwrap().iter().find(|room| room["key"] == "g1").unwrap();
+    assert_eq!(sales["access"], json!({ "who": "role", "role": "g1" }));
 
     let (crew, captain, other) = (s.person("crew").await, s.person("captain").await, s.person("other").await);
     s.build(&plan).await;

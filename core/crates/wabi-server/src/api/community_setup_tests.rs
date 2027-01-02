@@ -230,7 +230,7 @@ async fn half_built_with_several_roles_goes_on_and_opens_for_either() {
     let id = |name: &str| now.roles.iter().find(|role| role.name == name).unwrap().id.clone();
     server_center::give_invited_role(&state, people.painter as i64, &id("Crew")).await.unwrap();
     server_center::give_invited_role(&state, captain as i64, &id("Captain")).await.unwrap();
-    let seen = |user: u64| async {
+    let seen = |user: u64| async move {
         crate::channel_access::discoverable_channels(&state, user as i64).await.unwrap().into_iter().map(|channel| channel.name).collect::<BTreeSet<_>>()
     };
     let crew_sees = seen(people.painter).await;
