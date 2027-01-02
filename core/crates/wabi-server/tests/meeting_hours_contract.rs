@@ -168,11 +168,15 @@ async fn who_marked_the_hour_stands_in_the_meeting_until_they_answer() {
         assert_eq!((status, other.get("couldUserIds")), (200, None), "{other}");
     }
 
-    let room = w.room("Shed", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let room = w.room("Shed", ChannelKind::Text, &[w.hana, w.milo, w.moderator]).await;
     let row = asked(&w, &room, w.hana, json!({})).await;
-    give(&w, &row, w.milo, &free(&[40..44])).await;
+    for who in [w.milo, w.moderator] {
+        give(&w, &row, who, &free(&[40..44])).await;
+    }
     let (_, meeting) = take(&w, &row, w.hana, 40).await;
-    assert_eq!(meeting["couldUserIds"], json!([w.milo]), "also when the whole room was asked");
+    assert_eq!(meeting["couldUserIds"], json!([w.milo, w.moderator]), "also when the whole room was asked");
+    w.leave(&room, w.moderator).await;
+    assert_eq!(could(&w, &room, w.hana).await, json!([w.milo]), "who left since is not counted on");
     let answer = format!("/meetings/{room}/{}/answer", meeting["meetingId"].as_str().unwrap());
     assert_eq!(w.call(Method::POST, &answer, &w.person(w.milo), json!({"coming": "no", "forMove": 0})).await.0, 200);
     assert_eq!(could(&w, &room, w.hana).await, json!([]));
