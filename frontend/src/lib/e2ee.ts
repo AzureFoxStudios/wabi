@@ -677,6 +677,18 @@ export function knownReadable(channelId: string): boolean {
 let told: (channelId: string) => void = () => {};
 export function whenTold(then: typeof told): void { told = then; }
 
+/**
+ * The server keeps only the newest key, sealed for each device, and a device opens one when a message needs it. So the last one that
+ * came for this device is opened before another one takes its place here. Null where there is nothing to do. It never asks the server.
+ */
+function openedBefore(next: number, account: string, channelId: string): Promise<unknown> | null {
+	const known = cachedRoomStatus(channelId);
+	const mine = storedDeviceId(account);
+	if (!known?.enabled || known.epoch === next || !known.devices?.some(({ deviceId }) => deviceId === mine) ||
+		!known.keyEnvelopes?.some(({ recipientDeviceId }) => recipientDeviceId === mine)) return null;
+	return currentRoomKey(account, channelId, known.epoch, known).catch(() => {});
+}
+
 /** Questions are numbered as they go out. What an earlier one brings never replaces what a later one has brought. */
 let questions = 0;
 const newest = new Map<string, number>();
@@ -701,6 +713,8 @@ async function askForRoomStatus(channelId: string, allowCached: boolean | 'seale
 		stillAt(account);
 		// The server had taken this device before the question went out, and does not list it now: it registers again at the next step.
 		if (registered && status.devices && !lists(status, registered.identity) && deviceRegistrationSuccess.get(account) === registered) deviceRegistrationSuccess.delete(account);
+		const old = openedBefore(status.epoch, account, channelId);
+		if (old) { await old; stillAt(account); }
 		if (!status.enabled && !counts()) return status;
 		const known = cachedRoomStatus(channelId);
 		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return startingAgain.get(key) ?? known;
@@ -955,15 +969,25 @@ async function buildRoomEnvelopes(account: string, channelId: string, status: E2
 /**
  * The number of a new key. Keys are looked up by it, so none may ever come twice. Counting on is not enough: a device
  * that was away, or a server that was put back to an earlier day, knows a lower number than the others. So it is the time.
- * A clock that is far ahead stops short of the highest first number the server takes (2^32 - 1), which leaves room to count on.
+ * A clock that is far ahead stops short of the highest first number the server takes (2^32 - 1), which leaves room to go on.
  */
-const freeEpoch = (after: number): number => Math.max(after + 1, Math.min(Math.floor(Date.now() / 1000), 0xf0000000));
+const freeEpoch = (after: number): number => {
+	const now = Math.min(Math.floor(Date.now() / 1000), 0xf0000000);
+	// Where the last one is ahead of this clock, "one more" can have been given before the server was put back. So it is some more there.
+	return after < now + 60 ? Math.max(after + 1, now) : after + 1 + crypto.getRandomValues(new Uint16Array(1))[0];
+};
 
 async function setRoom(account: string, channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
-	const identity = await ensureE2eeDeviceRegistered(account);
-	stillAt(account);
-	const status = await askHowItIs(channelId, false, true);
-	stillAt(account);
+	const ask = async () => {
+		const identity = await ensureE2eeDeviceRegistered(account);
+		stillAt(account);
+		const status = await askHowItIs(channelId, false, true);
+		stillAt(account);
+		return { identity, status };
+	};
+	let { identity, status } = await ask();
+	// The server lost this device since it was registered. That showed just now, so the second time it is registered again first.
+	if (!lists(status, identity)) ({ identity, status } = await ask());
 	// Somebody else was quicker. Or what it needs is a key update, and that asks about devices this one does not know.
 	if (status.enabled && (!rekey || !status.needsRekey)) return status;
 	// The server would turn it on all the same, and there is no way back.
@@ -989,9 +1013,12 @@ async function setRoom(account: string, channelId: string, rekey: boolean, allow
 			envelopes,
 			// The server turns encryption on only when these are exactly the AI accounts there now.
 			...(first ? { withoutAiAccountUserIds: status.startsAgain ? status.aiAccountUserIds ?? [] : withoutAiAccounts } : {}),
+			// A choice for server-readable messages can have been made since the question. It goes before this.
+			...(byItself ? { byItself } : {}),
 		})
 	}));
 	await cacheRoomKey(account, channelId, epoch, roomKey);
+	await openedBefore(epoch, account, channelId);
 	stillAt(account);
 	// It is on. That stays known here, whatever becomes of the last question, or of one from before.
 	newest.set(roomStatusStorageKey(channelId), ++questions);
@@ -1039,7 +1066,7 @@ export async function rekeyE2eeRoom(channelId: string, allowNewDevices = false, 
 		// Of two devices that make a key at the same time the server takes one. The other goes on with that.
 		const now = error.status === 409 ? await askHowItIs(channelId, false, true) : null;
 		stillAt(account);
-		if (now?.enabled && !now.needsRekey) return now;
+		if (now?.enabled && (!now.needsRekey || (byItself && now.startsAgain === 'asked'))) return now;
 		throw error;
 	}
 }

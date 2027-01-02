@@ -23,10 +23,11 @@ let store = new Map<string, string>();
 };
 let token: string | null = jwt(ME);
 let roomStatus: () => Response = () => new Response('{}', { status: 500 });
-let registeredDeviceId = '';
+/** The device that registered last, the way the server lists it from then on. */
+let registered: Record<string, unknown> | null = null;
 (globalThis as any).fetch = async (url: string, init?: RequestInit) => {
 	if (String(url).includes('/api/e2ee/devices')) {
-		registeredDeviceId = JSON.parse(String(init?.body)).deviceId;
+		registered = { ...senderBundle, userId: ME, ...JSON.parse(String(init?.body)) };
 		return new Response('{}', { status: 200 });
 	}
 	return roomStatus();
@@ -79,7 +80,7 @@ await prepareIncomingE2eeMessage('warmup', message(await envelopeText({ room: 'w
 function setStatus(over: Record<string, unknown>) {
 	const status = {
 		enabled: true, epoch: 1, membershipRevision: 'r1', currentMembershipRevision: 'r1', needsRekey: false,
-		devices: [senderBundle], missingUserIds: [], keyEnvelopes: [], downgradeAllowed: false, ...over,
+		devices: registered ? [senderBundle, registered] : [senderBundle], missingUserIds: [], keyEnvelopes: [], downgradeAllowed: false, ...over,
 	};
 	roomStatus = () => new Response(JSON.stringify(status), { status: 200 });
 }
@@ -182,13 +183,13 @@ test('a bad message signature is a failed check', async () => {
 });
 
 test('a room-key envelope for this device whose sender device is gone is a failed check', async () => {
-	const deviceId = registeredDeviceId;
+	const deviceId = registered!.deviceId;
 	setStatus({ keyEnvelopes: [{ recipientUserId: ME, recipientDeviceId: deviceId, senderDeviceId: 'd_gone', ephemeralPublicKey: '', salt: '', iv: '', ciphertext: '', signature: '' }] });
 	expectFailedCheck(await prepareIncomingE2eeMessage(channel, message(await envelopeText())));
 });
 
 test('a room-key envelope with a bad signature is a failed check', async () => {
-	const deviceId = registeredDeviceId;
+	const deviceId = registered!.deviceId;
 	setStatus({ keyEnvelopes: [{ recipientUserId: ME, recipientDeviceId: deviceId, senderDeviceId: SENDER_DEVICE, ephemeralPublicKey: senderEncryptionPublic, salt: '', iv: '', ciphertext: '', signature: b64(new Uint8Array(64)) }] });
 	expectFailedCheck(await prepareIncomingE2eeMessage(channel, message(await envelopeText())));
 });
@@ -835,7 +836,7 @@ test('somebody else signs in between two pins: the second one is not written', a
 	const me = person += 10;
 	await inAConversation(me);
 	// Turning it on pins everybody in the list. The own identity is read out between that and the sealing for them.
-	setStatus({ enabled: false, epoch: 0, devices: [senderBundle, { ...senderBundle, deviceId: 'd_second' }] });
+	setStatus({ enabled: false, epoch: 0, devices: [senderBundle, { ...senderBundle, deviceId: 'd_second' }, registered] });
 	const { setItem } = localStorage;
 	localStorage.setItem = (key: string, value: string) => { setItem(key, value); if (key === pinOf(me)) token = jwt(OTHER); };
 	token = jwt(me);
@@ -894,7 +895,7 @@ test('somebody else signs in while the new identity is being made: the one from 
 test('somebody else signs in while the keys for everybody are sealed: encryption is not turned on in their name', async () => {
 	const me = person += 10;
 	await inAConversation(me);
-	setStatus({ enabled: false, epoch: 0, devices: [senderBundle] });
+	setStatus({ enabled: false, epoch: 0 });
 	const original = (globalThis as any).fetch;
 	const posted: string[] = [];
 	(globalThis as any).fetch = async (url: string, init?: RequestInit) => { if (init?.method === 'POST') posted.push(new URL(String(url)).pathname); return original(url, init); };

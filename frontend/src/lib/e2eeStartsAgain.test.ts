@@ -39,14 +39,16 @@ function statusFor(user: number) {
 }
 
 /** `set_room` */
-function setRoom(input: { epoch: number; basedOnEpoch?: number; envelopes: SealedKey[]; withoutAiAccountUserIds?: number[] }, rekey: boolean): Response {
+function setRoom(input: { senderDeviceId: string; epoch: number; basedOnEpoch?: number; byItself?: boolean; envelopes: SealedKey[]; withoutAiAccountUserIds?: number[] }, rekey: boolean): Response {
 	const refused = (status: number, error: string) => Response.json({ error }, { status });
 	if (waitedFor().length || (!rekey && String(input.withoutAiAccountUserIds ?? []) !== String(ais))) return refused(409, 'Every participant needs an E2EE device');
+	if (!server.devices.some(({ deviceId }) => deviceId === input.senderDeviceId)) return refused(403, 'The sender E2EE device is not registered');
 	if (served(input.envelopes) !== listed()) return refused(409, 'Room keys must be wrapped to every active participant device');
 	if (Boolean(server.room) !== rekey) return refused(409, rekey ? 'E2EE is not enabled for this conversation yet' : 'This conversation is already E2EE');
+	if (!rekey && input.byItself && server.chose === 'readable') return refused(409, 'A participant chose server-readable messages here');
 	const last = server.room?.epoch ?? 0;
 	if ((input.basedOnEpoch ?? input.epoch - 1) !== last) return refused(409, `The last E2EE epoch here is ${last}`);
-	if (input.epoch <= last || input.epoch - last > 0xffffffff) return refused(400, 'The next E2EE epoch must be higher');
+	if (input.epoch <= last || input.epoch > Math.max(0xffffffff, last + 0x10000)) return refused(400, 'The next E2EE epoch must be higher');
 	server.room = { epoch: input.epoch, keys: input.envelopes };
 	return Response.json({});
 }
@@ -165,6 +167,22 @@ test('somebody has chosen server-readable since: nothing starts for a message or
 	expect((await at(ben).encryptAttachmentForChannel(CHANNEL, file))?.metadata.epoch).toBe(server.room!.epoch);
 });
 
+test('somebody chooses server-readable while a device makes the new key: that goes before what starts by itself, not before the button', async () => {
+	const { anna, ben } = await anEncryptedChat();
+	forgets();
+	const phone = await open(BEN);
+	for (const browser of [anna, ben, phone]) await signsIn(browser);
+	between = (path) => { if (path === '/enable') server.chose = 'readable'; };
+	await expect(writes(anna, 'not yet')).rejects.toThrow('only a person starts it');
+	server.chose = null;
+	await expect(at(phone).enableE2eeRoom(CHANNEL, [], { byItself: true })).rejects.toThrow('chose server-readable');
+	expect(changes).toEqual(['enable', 'enable']);
+	expect(server.room).toBeNull();
+	server.chose = null;
+	await at(anna).rekeyE2eeRoom(CHANNEL, true);
+	await everybodyReads([anna, ben, phone], [await writes(ben, 'a person did it')]);
+});
+
 test('a device that nobody knows gets a key there only the way it does in any key update', async () => {
 	const { anna, ben } = await anEncryptedChat();
 	forgets();
@@ -216,12 +234,19 @@ test('no key ever gets the number of another one: the server is put back to a da
 	await everybodyReads([anna, ben], [before, lost, after]);
 	await everybodyReads([phone], [lost, after]);
 
-	// 1970: then it can only count on, and a number in the future is nothing special either.
+	// 1970: the last number is far ahead of that clock. The server is put back to this same day again and again, and "one more" is not free any more then.
 	setSystemTime(new Date(5000));
-	const last = server.room!.epoch;
 	await signsIn(await open(ANNA));
+	const day = structuredClone(server);
 	await everybodyReads([ben, phone], [await writes(anna, 'with a wrong clock')]);
-	expect(server.room!.epoch).toBe(last + 1);
+	const numbers = new Set([server.room!.epoch]);
+	for (let time = 0; time < 3; time += 1) {
+		server = structuredClone(day);
+		await writes(anna, `and again ${time}`);
+		numbers.add(server.room!.epoch);
+	}
+	expect(numbers.size).toBeGreaterThan(1);
+	expect(Math.min(...numbers)).toBeGreaterThan(day.room!.epoch);
 
 	// The year 2200, and then the server loses everything once more: the next number still is one it takes.
 	clock = Date.UTC(2200, 0, 1);
@@ -244,6 +269,12 @@ test('the server loses it just after a device signed in: that one signs in again
 		await signsIn(browser);
 	}
 	await everybodyReads([anna, ben], [before, await writes(anna, 'at once')]);
+
+	// Each account has another device there again already, so nobody is missing. The button works the first time all the same.
+	server = { devices: [], room: null, chose: null };
+	for (const user of [ANNA, BEN]) await signsIn(await open(user));
+	await at(anna).rekeyE2eeRoom(CHANNEL, true);
+	expect([server.devices.length, server.room!.keys.length]).toEqual([3, 3]);
 
 	// An answer from before it signed in says nothing about that, and costs no second request.
 	const phone = await open(BEN);
@@ -344,6 +375,25 @@ test('an AI account in the chat had no key before and gets none now, and nobody 
 	expect(served(server.room!.keys)).not.toContain(`${AN_AI},`);
 	await everybodyReads([anna, ben], [after]);
 });
+
+for (const way of ['the server forgets it, and another device starts again', 'another device updates the key', 'this device updates the key'] as const) {
+	test(`a key that no message has needed here yet is not lost when the next one comes: ${way}`, async () => {
+		const { anna, ben } = await anEncryptedChat();
+		await signsIn(await open(ANNA));
+		const unopened = await writes(anna, 'for later');
+		await at(ben).getE2eeRoomStatus(CHANNEL);
+		const keys = () => [...ben.store.keys()].filter((key) => key.includes('e2ee-room-key')).length;
+		expect(keys()).toBe(1);
+		if (way.startsWith('the server')) {
+			forgets();
+			await signsIn(ben);
+		} else await signsIn(await open(ANNA));
+		const next = await writes(way.startsWith('this') ? ben : anna, 'with the next one');
+		await at(ben).getE2eeRoomStatus(CHANNEL);
+		await everybodyReads([ben, await open(BEN, ben.store)], [unopened, next]);
+		expect(keys()).toBe(3);
+	});
+}
 
 test('an old message opens with what this device remembers, also where its key is only in the last answer', async () => {
 	const { ben, before } = await anEncryptedChat();
