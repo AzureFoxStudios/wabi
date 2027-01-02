@@ -32,7 +32,7 @@
 <style>
 	.discord-asks {
 		position: fixed;
-		z-index: 60;
+		z-index: var(--z-toast);
 		top: 104px;
 		left: 50%;
 		width: min(480px, calc(100vw - 32px));

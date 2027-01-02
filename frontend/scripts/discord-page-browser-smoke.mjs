@@ -300,8 +300,9 @@ try {
 		const before = await keys();
 		await page.evaluate(() => { window.surface.asks = ['audio', 'video']; window.surface.up(); });
 		await asks.getByText('Discord wants to use your microphone').waitFor();
+		assert.equal(await keys(), before);
 		await asks.getByRole('button', { name: 'Allow' }).click();
-		assert.deepEqual([await answers(), await keys()], [[], before]);
+		assert.deepEqual(await answers(), []);
 		leavesOut(await settled(), await box('.discord-asks'), 'the question');
 		await picture('asks');
 		// Twice, as some do: the second press lands on the question for the camera and must not answer it.
@@ -312,6 +313,9 @@ try {
 		await tile().click();
 		await page.locator('.discord-stage').waitFor({ state: 'detached' });
 		await page.waitForTimeout(800);
+		const hidden = await asks.evaluate((part) => { const { left, top, right, bottom } = part.getBoundingClientRect(); return [[left + 8, top + 8], [right - 8, top + 8], [left + 8, bottom - 8]].filter(([x, y]) => !part.contains(document.elementFromPoint(x, y))); });
+		assert.deepEqual(hidden, [], 'nothing of Wabi’s lies over it');
+		await picture('asks-over-wabi');
 		await asks.getByRole('button', { name: 'Not now' }).click();
 		await asks.waitFor({ state: 'detached' });
 		assert.deepEqual(await answers(), ['audio true', 'video false']);
