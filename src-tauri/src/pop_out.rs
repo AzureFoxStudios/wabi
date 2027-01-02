@@ -196,9 +196,15 @@ pub async fn open_panel_window(
                     if let Err(error) = crate::linux_window::show_title_bar(&window) {
                         log::warn!("A panel's window has no title bar: {error}");
                     }
+                    if later {
+                        if let Err(error) = window.show() {
+                            log::warn!("A panel's window did not come up: {error}");
+                        }
+                    }
                 })
                 .map_err(|e| e.to_string())?;
         }
+        #[cfg(not(target_os = "linux"))]
         if later {
             opened.show().map_err(|e| e.to_string())?;
         }
