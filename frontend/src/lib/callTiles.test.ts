@@ -140,6 +140,17 @@ describe('screens', () => {
 	});
 });
 
+/** How much of its height the tile leaves of a wide camera, before the tile stays empty at its edges. */
+const seenOf = ({ tiles }: TileArrangement): number[] => tiles.map(({ width, height }) => Math.min(1, 16 / 9 / (width / height)));
+/** Whether so many wide cameras fit in rows about as long as each other without a face being cut, large enough to see. A room that is too long gets shorter. */
+function evenRows(count: number, { width, height, gap = 8 }: TileRoom): boolean {
+	const shape = 16 / 9, long = Math.min(width, count * height * (shape / 0.7) + gap * (count - 1)), high = Math.min(height, (count * width) / (shape / 2) + gap * (count - 1));
+	return Array.from({ length: count }, (_, i) => i + 1).some((rows) => [Math.floor(count / rows), Math.ceil(count / rows)].every((inRow) => {
+		const w = (long + gap) / inRow - gap, h = (high + gap) / rows - gap;
+		return w / h > shape / 2 && w / h < shape / 0.72 && w >= 80 && h >= 60;
+	}));
+}
+
 describe('what is seen of a picture', () => {
 	const camera: CallTile = { id: 'a', kind: 'camera', aspect: 16 / 9 }, held: CallTile = { id: 'b', kind: 'camera', aspect: 9 / 16 };
 	test('a camera loses at most half of its width, one held upright at most a good third of its height', () => {
@@ -149,6 +160,25 @@ describe('what is seen of a picture', () => {
 		const wide = pictureIn(held, { width: 320, height: 180 });
 		expect(wide.width / wide.height).toBeCloseTo(9 / 16 / 0.62, 5);
 		expect(wide.x).toBeGreaterThan(0);
+	});
+	test('a wide camera never loses so much of its height that hair and chin are gone, however flat its tile is', () => {
+		const flat = pictureIn(camera, { width: 400, height: 75 });
+		expect(16 / 9 / (flat.width / flat.height)).toBeCloseTo(0.7, 5);
+		expect(flat.x).toBeGreaterThan(0);
+	});
+	test('four cameras on a phone on its side stand in one row: two flat ones above each other would lose hair and chin', () => {
+		expect(seenOf(arrangeTiles(cameras(4), [], { width: 620, height: 158, gap: 8 })).every((seen) => seen > 0.95)).toBe(true);
+	});
+	test('while nobody is big every face is whole, wherever that can be done', () => {
+		let could = 0;
+		for (let width = 300; width <= 1700; width += 100) for (let height = 110; height <= 950; height += 60) for (let count = 2; count <= 9; count++) {
+			const room = { width, height, gap: width < 600 ? 6 : 8 };
+			if (!evenRows(count, room)) continue;
+			could++;
+			const least = Math.min(...seenOf(arrangeTiles(cameras(count), [], room)));
+			if (least < 0.69) throw new Error(`${count} in ${width} by ${height}: of one only ${least.toFixed(2)} of its height is left`);
+		}
+		expect(could).toBeGreaterThan(900);
 	});
 	test('nothing is lost when somebody wants all of it', () => {
 		const all = pictureIn({ ...camera, whole: true }, { width: 200, height: 200 });

@@ -43,9 +43,16 @@ export function pickTile(picked: readonly string[], id: string): string[] {
 }
 
 const CAMERA = 16 / 9;
-/** Of a picture at least this much is seen. A face is in the middle, so the sides may go; its top and bottom may not. */
+/**
+ * Of a picture at least this much is seen: what would be cropped beyond it stays, and the tile is empty at its edges. A
+ * face is in the middle, so the sides may go; its top and bottom may not. In a wide picture it is more than half as high
+ * as the picture, and soon hair and chin are gone. Held upright there is much above it and below.
+ */
 const KEEPS_WIDTH = 0.5;
-const KEEPS_HEIGHT = 0.62;
+const KEEPS_HEIGHT = 0.7;
+const KEEPS_HEIGHT_UPRIGHT = 0.62;
+/** While nobody is big that is so much worse than anything else that an arrangement in which every face is whole wins whenever there is one. */
+const TOO_MUCH = 80;
 /** Each picked tile has this many times the room of the next one, and the last of them of somebody who is not picked. */
 const STEP = 2;
 /** The picked ones together get this much of the room, however many others there are. */
@@ -77,12 +84,15 @@ interface Item {
 	/** The room it should get, in square pixels, and how much it counts that it does. */
 	wants: number;
 	care: number;
+	/** Nobody is big, so it only matters that everybody is seen well. Next to somebody big the sizes and short ways go first. */
+	even: boolean;
 	/** Where its middle was before this change; null for somebody new. */
 	was: { x: number; y: number } | null;
 }
 interface Plan { cost: number; rects: TileRect[] }
 
 const sum = (numbers: number[]): number => numbers.reduce((total, one) => total + one, 0);
+const keepsHeight = (aspect: number): number => (aspect < 1 ? KEEPS_HEIGHT_UPRIGHT : KEEPS_HEIGHT);
 const order = (a: number, b: number): number => (a === b ? 0 : a < b ? -1 : 1);
 
 /** The narrowest and the widest shape a tile can have and still be full of its picture. */
@@ -90,7 +100,7 @@ export function shapesOf(tile: Pick<CallTile, 'kind' | 'aspect' | 'whole'>): { n
 	if (tile.kind === 'person') return { narrowest: 0.5, widest: 2.6 };
 	const aspect = tile.aspect && tile.aspect > 0 ? tile.aspect : CAMERA;
 	if (tile.kind === 'screen' || tile.whole) return { narrowest: aspect, widest: aspect };
-	return { narrowest: aspect * KEEPS_WIDTH, widest: aspect / KEEPS_HEIGHT };
+	return { narrowest: aspect * KEEPS_WIDTH, widest: aspect / keepsHeight(aspect) };
 }
 
 /** The part of a tile that its picture covers, from the tile's corner: all of it, unless too much would be cropped. */
@@ -112,7 +122,7 @@ export function ranksOf(tiles: readonly CallTile[], picked: readonly string[]): 
 function itemsOf(tiles: readonly CallTile[], ranks: Map<string, number>): Item[] {
 	const items = tiles.map(({ id, kind, aspect, whole }): Item => ({
 		id, kind, aspect: aspect && aspect > 0 ? aspect : CAMERA, whole: kind === 'screen' || Boolean(whole),
-		rank: ranks.get(id) ?? 0, weight: 1, wants: 1, care: 1, was: null
+		rank: ranks.get(id) ?? 0, weight: 1, wants: 1, care: 1, even: !ranks.size, was: null
 	}));
 	const plain = items.filter(({ rank }) => !rank), ranked = items.filter(({ rank }) => rank);
 	const pictures = plain.filter(({ kind }) => kind !== 'person').length, persons = plain.length - pictures;
@@ -141,9 +151,10 @@ function costOf(item: Item, { x, y, width, height }: TileRect, gap: number, acro
 		cost = off * off * 2;
 	} else if (item.whole) cost = (1 - seen) * 2;
 	else {
-		const sides = shape < item.aspect, keeps = sides ? KEEPS_WIDTH : KEEPS_HEIGHT;
-		const gone = Math.max(0, (sides ? 0.9 : 0.95) - seen) / ((sides ? 0.9 : 0.95) - keeps);
-		cost = gone * gone + Math.max(0, keeps - seen) * 8;
+		const sides = shape < item.aspect, free = sides ? 0.9 : 0.95;
+		const keeps = sides ? KEEPS_WIDTH : item.even ? keepsHeight(item.aspect) : KEEPS_HEIGHT_UPRIGHT;
+		const gone = Math.max(0, free - seen) / (free - keeps);
+		cost = gone * gone + Math.max(0, keeps - seen) * (item.even && !sides ? TOO_MUCH : 8);
 	}
 	const size = Math.log2((w * h * (item.whole ? seen : 1)) / item.wants);
 	// A click that hardly shows is worse than one that moves somebody.
