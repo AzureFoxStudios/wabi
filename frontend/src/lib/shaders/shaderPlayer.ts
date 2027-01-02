@@ -4,7 +4,9 @@
  * It starts at 96 pixels across and waits for the card after every frame. Only when a few of them came back
  * fast does the next size follow, and never more than one frame is on its way. A frame that does not come back,
  * a program that takes too long to make, or a card that gives up ends it: then `ontrouble` says `heavy`,
- * and nothing here tries again by itself. Only the graphics program of a file runs, and nothing is fetched.
+ * and nothing here tries again by itself. When frames are slow, one is drawn aside, where
+ * nobody sees it: what that takes is the shader's own doing, and the rest is a page or a computer that is busy.
+ * Only the graphics program of a file runs, and nothing is fetched.
  *
  * It draws on a flat field or on a thing (thingStage.ts). A file made for a flat screen is painted first, and the thing wears it.
  */
@@ -20,8 +22,11 @@ const WIDTHS = [96, 240, 480, 720, 960, 1280, 1920];
 /** A frame may take this long before a bigger size is tried, and no longer than the second before it goes back to a smaller one. */
 const EASY = 24, HARD = 55;
 /** At the smallest size frames that take this long are too much, once they did for a while: the computer may have been busy
- * with something else. One that never comes is given up after the last of these. */
-const TOO_MUCH = 260, FOR_A_WHILE = 5000, GIVEN_UP = 3000;
+ * with something else. One that never comes is given up after the last of these: the first ones took up to five
+ * seconds on a busy machine, and a shorter wait spares the card nothing, because what was sent cannot be called back. */
+const TOO_MUCH = 260, FOR_A_WHILE = 5000, GIVEN_UP = 8000;
+/** How often slow frames are held against one that is drawn aside. */
+const ASIDE = 1500;
 /** Making the program takes this long at most. */
 const MAKING = 12000;
 
@@ -63,6 +68,13 @@ export class ShaderPlayer {
 	/** Since when even the smallest size is too much. */
 	private slowSince = 0;
 	private paces: number[] = [];
+	/** Where a frame is drawn that nobody sees, and when the last one was. */
+	private aside: { into: WebGLFramebuffer; color: WebGLRenderbuffer; depth: WebGLRenderbuffer; width: number; height: number } | null = null;
+	private asideAt = -Infinity;
+	/** The frame that is on its way is such a one. */
+	private unshown = false;
+	/** What a frame takes on a computer that is too busy for more: it gets as long a pause after each. */
+	private breath = 0;
 	private skip = 1;
 	/** Sizes that were too much: how often, and when they may be tried again. It can have been the page that was busy. */
 	private fell = new Map<number, { times: number; until: number }>();
@@ -277,23 +289,47 @@ export class ShaderPlayer {
 
 	private draw() {
 		const gl = this.gl!, now = performance.now(), shape = this.shape;
-		if (this.moving) this.clock += Math.min(0.25, (now - this.last) / 1000);
-		this.last = now;
-		const width = Math.min(WIDTHS[this.step], this.most()), height = Math.max(1, Math.round(width / shape));
+		if (this.moving && !this.unshown) this.clock += Math.min(0.25, (now - this.last) / 1000);
+		if (!this.unshown) this.last = now;
+		const width = this.unshown ? this.canvas.width : Math.min(WIDTHS[this.step], this.most()), height = this.unshown ? this.canvas.height : Math.max(1, Math.round(width / shape));
 		if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height; }
 		if (this.plan.solid) this.drawSolid(width, height);
 		else if (this.stage) {
 			const side = Math.min(1024, this.canvas.width), low = this.wishes.thing!.mesh.wraps ? side / 2 : side;
 			this.coatOf(side, low);
 			this.paint(side, low, side / low);
-			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, this.unshown ? this.aside!.into : null);
 			gl.activeTexture(gl.TEXTURE0 + this.textures.get('coat')!.unit);
 			gl.generateMipmap(gl.TEXTURE_2D);
 			gl.viewport(0, 0, width, height);
 			this.stage.clear(null);
 			this.stage.wear(this.textures.get('coat')!.unit, width / height);
 		} else this.paint(width, height, shape);
-		this.frame += 1;
+		if (!this.unshown) this.frame += 1;
+	}
+
+	/** The same frame again where nobody sees it, so that the page has nothing to do with it. */
+	private drawAside() {
+		const gl = this.gl!, { width, height } = this.canvas;
+		const aside = this.aside ??= { into: gl.createFramebuffer()!, color: gl.createRenderbuffer()!, depth: gl.createRenderbuffer()!, width: 0, height: 0 };
+		gl.bindFramebuffer(gl.FRAMEBUFFER, aside.into);
+		if (aside.width !== width || aside.height !== height) {
+			// With edges as smooth as the canvas has them, because they cost something too.
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			const smooth = gl.getParameter(gl.SAMPLES) as number;
+			gl.bindFramebuffer(gl.FRAMEBUFFER, aside.into);
+			for (const [buffer, kind, at] of [[aside.color, gl.RGBA8, gl.COLOR_ATTACHMENT0], [aside.depth, gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]] as const) {
+				gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+				gl.renderbufferStorageMultisample(gl.RENDERBUFFER, smooth, kind, width, height);
+				gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, buffer);
+			}
+			Object.assign(aside, { width, height });
+		}
+		this.unshown = true;
+		this.draw();
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		this.asideAt = performance.now();
+		this.send(this.asideAt);
 	}
 
 	/** The flat field, on the canvas or on what a thing wears. */
@@ -371,17 +407,23 @@ export class ShaderPlayer {
 	/** One frame is on its way at most: the next one waits until the card is through with it. */
 	private next() {
 		if (this.over || this.resting || !this.program || this.fence || this.timer || !(this.wanted || this.moving)) return;
-		const wait = this.shown && this.moving ? Math.max(0, 1000 / this.pace() - (performance.now() - this.sent) - 2) : 0;
+		const wait = this.shown && this.moving ? Math.max(0, Math.max(1000 / this.pace(), 2 * this.breath) - (performance.now() - this.sent) - 2) : 0;
 		this.timer = window.setTimeout(() => requestAnimationFrame(() => {
 			this.timer = 0;
 			if (this.over || this.resting || !this.gl) return;
 			this.wanted = false;
-			this.sent = performance.now();
+			const now = performance.now();
 			this.draw();
-			this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-			this.gl.flush();
-			this.wait();
+			this.send(now);
 		}), wait);
+	}
+
+	/** Sends off what was drawn, and waits for the card to be through with it. */
+	private send(now: number) {
+		this.sent = now;
+		this.fence = this.gl!.fenceSync(this.gl!.SYNC_GPU_COMMANDS_COMPLETE, 0);
+		this.gl!.flush();
+		this.wait();
 	}
 
 	/** Thirty frames a second, and sixty only where that costs nothing. */
@@ -400,8 +442,9 @@ export class ShaderPlayer {
 			gl.deleteSync(this.fence);
 			this.fence = null;
 			if (!this.shown) { this.shown = true; this.wishes.onshown(); }
-			if (this.unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else this.weigh(took);
-			this.unseen = false;
+			const { unseen, unshown } = this;
+			this.unseen = this.unshown = false;
+			if (unseen) this.wanted ||= WIDTHS[this.step] < this.most(); else if (unshown) this.judge(took); else this.weigh(took);
 			this.next();
 		}, 3);
 	}
@@ -413,10 +456,19 @@ export class ShaderPlayer {
 		this.paces = [...this.paces.slice(-5), took];
 		if (this.paces.length < 3) { this.wanted ||= WIDTHS[this.step] < this.most(); return; }
 		const middle = [...this.paces].sort((a, b) => a - b)[this.paces.length >> 1];
-		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.wanted = true; };
+		this.breath = middle > TOO_MUCH ? Math.min(middle, 500) : 0;
+		if (middle < this.easy()) return this.judge(middle);
+		// Slow, but whose doing is it?
+		if (performance.now() - this.asideAt > ASIDE) this.drawAside();
+	}
+
+	/** A picture that stands still may take its time: it is drawn once, and never gets coarser again. */
+	private easy(): number { return this.moving ? EASY : TOO_MUCH / 3; }
+
+	/** `middle` is what a frame of this size costs the card. */
+	private judge(middle: number) {
+		const step = (by: number) => { this.step += by; this.paces = []; this.skip = 1; this.asideAt = -Infinity; this.wanted = true; };
 		if (middle <= TOO_MUCH) this.slowSince = 0;
-		// A picture that stands still may take its time: it is drawn once, and never gets coarser again.
-		const easy = this.moving ? EASY : TOO_MUCH / 3;
 		if (this.moving && middle > HARD) {
 			if (this.step > 0) {
 				const times = (this.fell.get(this.step)?.times ?? 0) + 1;
@@ -431,7 +483,7 @@ export class ShaderPlayer {
 		}
 		const bigger = WIDTHS[this.step + 1];
 		// What a frame takes is mostly waiting when it is small, so the next size is tried and not worked out.
-		if (!bigger || WIDTHS[this.step] >= this.most() || middle >= easy) return;
+		if (!bigger || WIDTHS[this.step] >= this.most() || middle >= this.easy()) return;
 		const wait = (this.fell.get(this.step + 1)?.until ?? 0) - performance.now();
 		if (wait <= 0) return step(1);
 		// Nothing asks for another frame while it stands still, and it should not stay a coarse one.
@@ -442,7 +494,7 @@ export class ShaderPlayer {
 	private still(): HTMLCanvasElement | null {
 		if (!this.shown || !this.gl || this.gl.isContextLost()) return null;
 		const moving = this.moving;
-		this.moving = false;
+		this.moving = this.unshown = false;
 		this.draw();
 		this.moving = moving;
 		const copy = Object.assign(document.createElement('canvas'), { width: this.canvas.width, height: this.canvas.height });
