@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPieces, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
+const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, holdUnderCovers, pieceLines, putPieces, shownWords, takePieces, typedCover, veiled } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -271,11 +271,53 @@ test('a cover says which one it is, and only what can be pressed is a button', (
 	expect(dressCovers(html, 'm', () => 'covered', '')).not.toContain('role=');
 });
 
+test('a cover typed as HTML holds its pictures back too, and only its own', () => {
+	const drawn = parseMessage('<span class="spoiler" data-spoiler="true">who <span>was</span> it ![a](/uploads/a.png)</span> ![b](/uploads/b.png)');
+	expect(drawn).toContain('data-held-src="/uploads/a.png"');
+	expect(drawn).not.toContain(' src="/uploads/a.png"');
+	expect(drawn).toContain(' src="/uploads/b.png"');
+	// However its tag is written, and neither in an open one nor in one that only sounds like it.
+	const picture = '<img src="/a.png">', held = '<img data-held-src="/a.png">';
+	expect(holdUnderCovers(`<span data-spoiler="true" class="x spoiler">${picture}<span>${picture}</span>${picture}</span>${picture}`))
+		.toBe(`${COVER}${held}<span>${held}</span>${held}</span>${picture}`);
+	// One press opens it, with one that stands in it, and brings its pictures and no others.
+	const two = holdUnderCovers(`<span class="spoiler">${picture}${COVER}${picture}</span>${picture}</span><span class="spoiler">${picture}</span>`);
+	expect(two).toBe(`${COVER}${held}<span>${held}</span>${held}</span>${COVER}${held}</span>`);
+	expect(dressCovers(two, 'm', (piece) => (piece ? 'closed' : 'open'), '').split(picture).length - 1).toBe(3);
+	// What other attributes say is no class of it.
+	for (const tag of ['<span class="spoiler" title="already revealed here">', '<span title="a > b < c" class="spoiler">'])
+		expect(holdUnderCovers(`${tag}${picture}</span>`)).toBe(`${COVER}${held}</span>`);
+	// An excerpt leaves its words out.
+	expect(veiled('it was <span class="spoiler">the <span>old</span> butler</span>, so')).toBe('it was •••, so');
+	expect(veiled("it was <SPAN title='x' class=spoiler>the butler")).toBe('it was •••');
+	expect(veiled('<span title="a > b < c" class="spoiler">the butler</span>')).toBe('•••');
+	expect(typedCover('a <span title="x">plain</span> word')).toBeNull();
+	expect(veiled('a <span>plain</span> word')).toBe('a <span>plain</span> word');
+	for (const other of ['no-spoiler', 'spoiler revealed']) expect(holdUnderCovers(`<span class="${other}">${picture}</span>`)).toBe(`<span class="${other}">${picture}</span>`);
+});
+
+test('a picture under a cover keeps its address where no browser loads it, until the cover opens', () => {
+	// What an author writes in the words of a picture is not an address of it.
+	const picture = '<img src="/uploads/a.png" alt="my src= src=" title="x > y">';
+	const html = putPieces(`<p>${drawnPlace(0)} ${picture} ${drawnPlace(1)}</p>`, () => `<em>see</em> ${picture}`);
+	const held = picture.replace(' src="/', ' data-held-src="/');
+	expect(html).toBe(`<p>${COVER}<em>see</em> ${held}</span> ${picture} ${COVER}<em>see</em> ${held}</span></p>`);
+	const dressed = dressCovers(html, 'm', (piece) => (piece ? 'closed' : 'open'), '');
+	expect(dressed.split(picture).length - 1).toBe(2);
+	expect(dressed.split(held).length - 1).toBe(1);
+	expect(dressed.lastIndexOf(held)).toBeGreaterThan(dressed.lastIndexOf(picture));
+	expect(holdPictures(html)).not.toContain('<img src');
+	expect(holdPictures(holdPictures(html))).toBe(holdPictures(html));
+});
+
 test('a list of what changed knows in every line what is hidden', () => {
 	expect(pieceLines('It was ||Rose|| and ||Lamp||\n`a || b || c`\n||```\nthe key\n```|| x\n\nend')).toEqual([
 		['It was ', '||Rose||', ' and ', '||Lamp||', ''], ['`a || b || c`'], ['', '||```', ''], ['', 'the key', ''], ['', '```||', ' x'], [''], ['end']
 	]);
 	expect(pieceLines('a\nb')).toEqual([['a'], ['b']]);
+	expect(pieceLines('||a|| <span class="spoiler">Rose\nLamp</span> and ||b||')).toEqual([
+		['', '||a||', ' ', '<span class="spoiler">Rose', ''], ['', 'Lamp</span>', ' and ', '||b||', '']
+	]);
 });
 
 /** What a list shows of each text. The message has a cover for every ••• in it. */

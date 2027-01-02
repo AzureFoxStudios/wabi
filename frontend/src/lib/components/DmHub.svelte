@@ -167,17 +167,20 @@
   let contextMenuPos = { x: 0, y: 0 };
   let contextMenuChannel: Channel | null = null;
 
-  function otherUserFor(channel: Channel): User | null {
-    return resolveDmOtherUser(channel, $currentUser, $users, $serverMembers);
+  function otherUserFor(channel: Channel, me = $currentUser, people = $users, members = $serverMembers): User | null {
+    return resolveDmOtherUser(channel, me, people, members);
   }
 
-  function conversationLabel(channel: Channel, t: Translate): string {
+  function conversationLabel(channel: Channel, t: Translate, me = $currentUser, people = $users, members = $serverMembers): string {
     if (channel.type === 'group') {
       return channel.name || t('channel_type.group');
     }
-    const other = otherUserFor(channel);
+    const other = otherUserFor(channel, me, people, members);
     return other?.handle || other?.username || t('dm_hub.recipient_unavailable');
   }
+
+  // A new function when a name changes, so the page redraws the names it shows.
+  $: labelOf = (channel: Channel) => conversationLabel(channel, $_, $currentUser, $users, $serverMembers);
 
   function lastMessageTime(msgs: Message[] | undefined): string {
     const ts = latestNews(msgs)?.timestamp;
@@ -256,14 +259,14 @@
       : [])
   ];
 
-  function nameOf(channel: Channel, t: Translate): string[] {
-    if (channel.type === 'group') return [conversationLabel(channel, t)];
-    const other = otherUserFor(channel);
+  function nameOf(channel: Channel, t: Translate, me = $currentUser, people = $users, members = $serverMembers): string[] {
+    if (channel.type === 'group') return [conversationLabel(channel, t, me, people, members)];
+    const other = otherUserFor(channel, me, people, members);
     return [other?.handle, other?.username, other?.handle ? `@${other.handle}` : null].filter((value): value is string => Boolean(value));
   }
 
   $: listChannels = batchMode ? groupChannels : dmChannels;
-  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel, $_))) : listChannels;
+  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel, $_, $currentUser, $users, $serverMembers))) : listChannels;
 
   function upsertLocalDmPlaceholder(channel: Channel): Channel {
     channels.update((allChannels) => {
@@ -568,7 +571,7 @@
               {:else if avatar}
                 <ProfileMedia class="dm-hub-stamp" src={mediaUrl(avatar)} decorative />
               {:else}
-                <span class="dm-hub-stamp" aria-hidden="true">{conversationLabel(channel, $_).charAt(0).toUpperCase()}</span>
+                <span class="dm-hub-stamp" aria-hidden="true">{labelOf(channel).charAt(0).toUpperCase()}</span>
               {/if}
               {#if presence === 'active' || presence === 'away' || presence === 'busy'}
                 <span class="dm-hub-status-dot" data-presence={presence} aria-hidden="true"></span>
@@ -576,7 +579,7 @@
             </span>
             <span class="dm-hub-body">
               <span class="dm-hub-top">
-                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{conversationLabel(channel, $_)}{/if}</span><span class="sr-only">{['', ...conversationFacts({ isGroup: channel.type === 'group', presence, unread, pinned }, $_), ''].join(', ')}</span>
+                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{labelOf(channel)}{/if}</span><span class="sr-only">{['', ...conversationFacts({ isGroup: channel.type === 'group', presence, unread, pinned }, $_), ''].join(', ')}</span>
                 {#if pinned}<span class="dm-hub-pin" title={$_('dm.pinned')} aria-hidden="true"><Icon name="pin" size={12} /></span>{/if}
                 {#if lastMessageTime(previewMessages)}
                   <span class="dm-hub-time">{lastMessageTime(previewMessages)}</span>
@@ -604,7 +607,7 @@
   y={contextMenuPos.y}
   items={contextMenuItems}
   ariaLabel={$_('dm_hub.conversation_actions')}
-  headerLabel={contextMenuChannel ? conversationLabel(contextMenuChannel, $_) : null}
+  headerLabel={contextMenuChannel ? labelOf(contextMenuChannel) : null}
   on:close={() => (contextMenuOpen = false)}
 />
 

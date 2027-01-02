@@ -96,14 +96,37 @@ The whole takes as long as the app is heavy: 543 kB until the form, about 1 MB m
 | over plain http a browser opens six connections to a server, and six large files took them all: what somebody pressed waited behind them | four files at a time |
 | the app's start stood in the page before the script that takes the start screen away. If the end of the page came late, nobody heard the app say "ready", and **the start screen stayed for good**. On `/` as well, for everybody who had the files already | the app comes last in the page |
 | a stylesheet of the invitation page lost on the way led to an error page, without the invitation | it is asked for until it is here |
-| a script lost on the way cannot be asked for again without a reload (see below) | the start screen says so and offers "Try again"; the link stays, and so does the name typed before |
+| a script lost on the way cannot be asked for again without a reload (see below) | the page fetches it and starts over by itself (since 2 January 2027; before, it only offered "Try again"); the link stays |
 | after joining, the app opened at once and showed its sign-in form until its files had come | the invitation page stays, with a line that shows how much has arrived |
 
-Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+The app's frame was covered by this before. Since 1 January 2027 the sheets that only the sign-in page has are asked for in the same way too. Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+
+## An invitation without the app around it, 1 January 2027
+
+The invitation waited for 543 kB, and most of that was not its own: every page shared one layout, and that one holds the whole frame of the app. Now every other page is in `src/routes/(app)/` (the addresses stay as they are), and `/join` has a layout of its own with only the sheets it uses.
+
+| | before | now |
+|---|---|---|
+| What an invitation loads, after a build, packed with brotli, without the page itself | 543 kB | 125 kB in 14 files |
+| One bar of signal, a phone, plain http: the form is there | 54 s | 25 s |
+| …the account is made | 68 s | 37 s |
+| …the app's message field is there | 153 s | 158 s |
+
+Times from one run each on a made line (100 kbit/s down, 50 up, 600 ms there and back, one packet in a hundred lost), with the name typed in no time. The last row is the same within what two runs differ by: the app behind it weighs what it did.
+
+- `src/routes/+layout.svelte` must not come back: what stands there is loaded by an invitation too. `src/lib/routesInApp.test.ts` fails for a page beside `(app)`, because it would open without styles and words.
+- The words: `LIGHT_SECTIONS` in `src/lib/i18n/door/sections.ts` is what an invitation says. Everything else comes with the layout of the app.
+- The stylesheets: `index.html` names none any more. The script in `src/app.html` asks for those of the page that is opened, in the order the app needs (`styles` in `scripts/first-visit-build.ts`).
+- What only the desktop app, the Android app or the showcase needs is loaded there (`src/hooks.client.ts`).
+- Gone from `/join`, on purpose: the sign for a lost connection and the line before an update (both belong to the live connection, which this page does not have), and the scenery behind some looks. The worker for the offline copy is no longer set up there either: it would fetch the whole app in the background, on the same weak line. It is set up when the app opens.
+- Going from the app to an invitation and back loads the app anew, because the sheets of both on one page would mix.
+- The form was compared with the one before in all 22 looks, before anything is typed, style by style for every element: only the scenery is gone. `check-first-visit.mjs` fails when an invitation uses a value that only a sheet of the app sets.
+
+What still weighs the most: the Svelte and SvelteKit runtime, the reader for plural forms in texts, the colours of the themes and the icons.
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app, an invitation and pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.
@@ -129,7 +152,7 @@ The files of the app are asked for again until they are here, those of the start
 - The start screen in `src/app.html` now asks for all files of the start until they are on the device. Then it loads the page again, and that one finds them there.
 - Before the app's code runs, the sign of it is the import that failed. After that SvelteKit reports the loss to `handleError` in `src/hooks.client.ts`, which keeps it from showing its error page.
 - Three times at most, because a mistake in a file looks the same as a lost one. Then the page says that a part of it got lost, and "Try again" loads it. The count is kept in the session storage; where a browser blocks that, the page does not load itself again, it only says so.
-- An invitation keeps its own words and its button. Screens that are opened later are as they were.
+- An invitation, the opening page and the start right after joining do the same, with their own words: the invitation is in the address, and nothing is typed yet. Screens that are opened later are as they were.
 - `first-visit-browser-smoke.mjs` loses one file of each kind, and lets one stay away.
 
 ## Chosen without asking

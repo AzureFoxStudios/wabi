@@ -164,6 +164,9 @@ test('a picture between hidden marks stays in the text, where it is covered', ()
 	const body = 'It was ||her ![ring](/uploads/ring.png)||.\n\n![the lake](/uploads/lake.png)\n![||key||](/uploads/key.png)';
 	expect(extractForumAttachments(body).map(({ url, name }) => [url, name])).toEqual([['/uploads/lake.png', 'the lake'], ['/uploads/key.png', '•••']]);
 	expect(stripForumImageMarkdown(body)).toBe('It was ||her ![ring](/uploads/ring.png)||.');
+	const typed = 'See <span class="spoiler">![ring](/uploads/ring.png)</span>';
+	expect(stripForumImageMarkdown(`${typed}\n\n![a](/uploads/a.png)`)).toBe(typed);
+	expect(extractForumAttachments(`${typed}\n\n![a](/uploads/a.png)`).map((a) => a.url)).toEqual(['/uploads/a.png']);
 	expect(stripForumImageMarkdown('![a](/uploads/a.png)\n\nNothing ![b](/uploads/b.png) hidden')).toBe('Nothing  hidden');
 });
 

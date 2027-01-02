@@ -1,8 +1,8 @@
 import { fetchWithTimeout, parseApiJson } from './api/utils';
 import type { WatchStatus } from './loreLocalDetection';
-import { parseState, planChanges, publishStaged, stageChange, keepLocal, type WorkspaceState, type LocalFile, type RemoteFile, type Change, type Stage, type Published, type Baseline } from './loreLocalChanges';
+import { parseState, planChanges, sameFiles, publishStaged, stageChange, keepLocal, type WorkspaceState, type LocalFile, type RemoteFile, type Change, type Stage, type Published, type Baseline } from './loreLocalChanges';
 
-interface Connection { handle: string; folder: string; identity: string; state: unknown }
+interface Connection { handle: string; folder: string; identity: string; state: unknown; /** The folder is still linked to this account and project at that address. */ linkedAt?: string }
 interface Scan { files: LocalFile[]; ignore: string }
 interface Manifest { files: RemoteFile[]; read_only?: boolean; readOnly?: boolean }
 export interface LocalSnapshot { changes: Change[]; online: boolean; notice: string; readOnly: boolean; reviewRequired: boolean }
@@ -12,6 +12,38 @@ async function native<T>(command: string, args: Record<string, unknown>): Promis
 }
 export function desktopAvailable(): boolean {
 	return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function projectAt(base: string, channel: number, token: string): Promise<{ manifest: Manifest; reviewRequired: boolean }> {
+	const url = `${base}/api/addons/lore/repos/${channel}`;
+	const headers = { Authorization: `Bearer ${token}` };
+	const [manifestResponse, repoResponse] = await Promise.all([
+		fetchWithTimeout(`${url}/manifest`, { headers }), fetchWithTimeout(url, { headers })
+	]);
+	if (!manifestResponse.ok || !repoResponse.ok) {
+		throw new Error(`Server comparison failed (HTTP ${!manifestResponse.ok ? manifestResponse.status : repoResponse.status}).`);
+	}
+	const manifest = await parseApiJson(manifestResponse) as Manifest | null;
+	const repo = await parseApiJson(repoResponse) as Record<string, unknown> | null;
+	if (!manifest || !Array.isArray(manifest.files) || !repo) throw new Error('This server did not return a valid Lore project.');
+	return { manifest, reviewRequired: repo.auto_branch_on_upload === true || repo.autoBranchOnUpload === true };
+}
+
+/**
+ * A folder that is linked to the same account and project at another address: the server moved, or
+ * it has two addresses, or it is another server where the numbers happen to be the same. The app
+ * keeps it closed until the person answers.
+ */
+export interface FolderElsewhere {
+	folder: string;
+	linkedAt: string;
+	known: number;
+	same: number;
+	verdict: 'same' | 'unknown' | 'other';
+	/** Yes, it is the same server: the folder goes on here, with what was changed and ticked. */
+	goOn: () => Promise<LocalWorkspace>;
+	/** Nothing in the folder changes, and it stays with the other address. */
+	leave: () => Promise<void>;
 }
 
 /** A connection is bound to one explicitly selected folder and one authenticated context. */
@@ -27,18 +59,39 @@ export class LocalWorkspace {
 		this.folder = connection.folder;
 		this.state = parseState(connection.state, connection.identity);
 	}
-	static async connect(base: string, channel: number, account: string, active: () => boolean): Promise<LocalWorkspace | null> {
+	private static async open(connection: Connection, base: string, channel: number, active: () => boolean, token: () => string): Promise<LocalWorkspace | FolderElsewhere> {
+		const address = base.replace(/\/+$/, '');
+		const linkedAt = connection.linkedAt;
+		if (!linkedAt) return new LocalWorkspace(connection, address, channel, active);
+		const leave = () => native<void>('lore_local_forget', { handle: connection.handle });
+		try {
+			const known = parseState(connection.state, String((connection.state as { identity?: unknown } | null)?.identity));
+			const { manifest } = await projectAt(address, channel, token());
+			if (!active()) throw new Error('Account or project changed while choosing a folder.');
+			return { folder: connection.folder, linkedAt, ...sameFiles(known, manifest.files), leave, goOn: async () => {
+				if (!active()) throw new Error('The account, server, or project changed. Reconnect the local folder.');
+				return new LocalWorkspace(await native<Connection>('lore_local_adopt', { handle: connection.handle }), address, channel, active);
+			} };
+		} catch (error) { await leave().catch(() => {}); throw error; }
+	}
+	static async connect(base: string, channel: number, account: string, active: () => boolean, token: () => string): Promise<LocalWorkspace | FolderElsewhere | null> {
 		if (!desktopAvailable()) throw new Error('Local folders require the Wabi desktop app. Browser downloads are unlinked copies.');
 		const connection = await native<Connection | null>('lore_local_choose', { serverUrl: base, channelId: channel, accountId: account });
 		if (!active()) throw new Error('Account or project changed while choosing a folder.');
-		return connection ? new LocalWorkspace(connection, base.replace(/\/+$/, ''), channel, active) : null;
+		return connection ? LocalWorkspace.open(connection, base, channel, active, token) : null;
 	}
 	/** The folder this project used last time on this computer, if it still checks out. No dialog. */
-	static async restore(base: string, channel: number, account: string, active: () => boolean): Promise<LocalWorkspace | null> {
+	static async restore(base: string, channel: number, account: string, active: () => boolean, token: () => string): Promise<LocalWorkspace | FolderElsewhere | null> {
 		if (!desktopAvailable()) return null;
 		const connection = await native<Connection | null>('lore_local_restore', { serverUrl: base, channelId: channel, accountId: account });
 		if (!active()) throw new Error('Account or project changed while reconnecting the folder.');
-		return connection ? new LocalWorkspace(connection, base.replace(/\/+$/, ''), channel, active) : null;
+		if (!connection?.linkedAt) return connection ? LocalWorkspace.open(connection, base, channel, active, token) : null;
+		// Nobody chose this one just now: it is only offered when the server has its files. A server
+		// that doesn't answer is said, or people would start a second folder.
+		const found = await LocalWorkspace.open(connection, base, channel, active, token);
+		if (found instanceof LocalWorkspace || found.verdict === 'same') return found;
+		await found.leave();
+		return null;
 	}
 	/** Stop using this folder for the project and forget it. Files in the folder are untouched. */
 	async forget(): Promise<void> { await this.stopWatching(); await native('lore_local_forget', this.args()); }
@@ -54,18 +107,8 @@ export class LocalWorkspace {
 	}
 	async openFolder(): Promise<void> { this.assertActive(); await native('lore_local_open', this.args()); }
 	private async remote(token: string): Promise<Manifest> {
-		const url = `${this.base}/api/addons/lore/repos/${this.channel}`;
-		const headers = { Authorization: `Bearer ${token}` };
-		const [manifestResponse, repoResponse] = await Promise.all([
-			fetchWithTimeout(`${url}/manifest`, { headers }), fetchWithTimeout(url, { headers })
-		]);
-		if (!manifestResponse.ok || !repoResponse.ok) {
-			throw new Error(`Server comparison failed (HTTP ${!manifestResponse.ok ? manifestResponse.status : repoResponse.status}).`);
-		}
-		const manifest = await parseApiJson(manifestResponse) as Manifest | null;
-		const repo = await parseApiJson(repoResponse) as Record<string, unknown> | null;
-		if (!manifest || !Array.isArray(manifest.files) || !repo) throw new Error('This server did not return a valid Lore project.');
-		this.reviewRequired = repo.auto_branch_on_upload === true || repo.autoBranchOnUpload === true;
+		const { manifest, reviewRequired } = await projectAt(this.base, this.channel, token);
+		this.reviewRequired = reviewRequired;
 		return manifest;
 	}
 	async probeChanges(): Promise<WatchStatus> {

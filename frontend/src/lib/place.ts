@@ -1,7 +1,7 @@
 /**
  * The address of a server's community. Mostly `/`. An owner can give it one of its own
  * (`WABI_COMMUNITY_PATH=test`): then it opens at `/test`, and `/` is the opening page, which belongs to
- * no server in particular (routes/opening).
+ * no server in particular (routes/(app)/opening).
  *
  * Only the page has another address. The API, uploads, invitations and copied links stay where they
  * were, and so does everything this browser keeps: sign-ins, keys, drafts.
