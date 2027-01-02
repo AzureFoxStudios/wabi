@@ -100,8 +100,9 @@ try {
     assert.ok((await history()).some(message => message.id === old.id));
     assert.ok((await history()).some(message => message.id === long.id));
     const timeline = await api(instance, `/api/channels/${channelId}/retention`, 'GET', undefined, account.accessToken);
-    assert.equal(timeline.epochs[0].label, 'forever');
-    assert.deepEqual(timeline.epochs.map(epoch => epoch.label).slice(-2), ['1h', '5s']);
+    const labels = timeline.epochs.map(epoch => epoch.label);
+    assert.deepEqual(labels.slice(0, 2), ['24h', 'forever'], 'a day until somebody chose, then what the oldest message goes by');
+    assert.deepEqual(labels.slice(-2), ['1h', '5s']);
     const download = await fetch(instance.origin + file.url, { headers: { Authorization: `Bearer ${account.accessToken}` } });
     assert.ok(download.ok, 'uploaded file has an independent lifecycle');
     assert.equal(hash(Buffer.from(await download.arrayBuffer())), file.sha256);
