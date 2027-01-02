@@ -582,7 +582,7 @@ await part('a post in an announcement room shows its poll below what it opens wi
 	} finally { await context.close(); }
 });
 await part('two polls in a post with a list between them: only the first takes votes', async () => {
-	const post = await gardener.say(news, `# Two things\n\nFirst this:\n\n${pollOf('Which day?', ['Monday', 'Tuesday'])}\n\n- **Place**: the barn\n- **Food**: soup\n\nAnd this:\n\n${pollOf('Which soup?', ['Leek', 'Pea'])}\n\n## The rest\n\n${'We sweep the yard. '.repeat(90)}`);
+	const post = await gardener.say(news, `# Two things\n\nFirst this:\n\n${pollOf('Which day?', ['Monday', 'Tuesday'])}\n\n- **Place**: the barn\n- **Food**: soup\n\nAnd this:\n\n${pollOf('Which soup?', ['Leek', 'Pea'])}\n\n## The rest\n\n${'We sweep the yard. '.repeat(150)}`);
 	await go(page, news);
 	const first = page.locator('.post .poll').filter({ hasText: 'Which day?' });
 	const second = page.locator('.post .poll').filter({ hasText: 'Which soup?' });
