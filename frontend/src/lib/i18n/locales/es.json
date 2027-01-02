@@ -4634,6 +4634,8 @@
     "unreadable": "No se puede leer",
     "lost_note": "Archivos que faltan en el servidor, o que no son los que se subieron: {count}. Nadie puede abrirlos. Puede que se los haya llevado un antivirus o una limpieza.",
     "lost_fix": "Devuélvelos a {folder}, cada uno con el nombre largo de su segunda línea, y actualiza esta página.",
+    "unreadable_fix": "Los que no se pueden leer siguen ahí: o el servidor no tiene permiso para abrirlos, o el disco está fallando.",
+    "lost_hidden": "No se muestran aquí: {count}, de chats privados en los que no estás.",
     "uploads_folder": "la carpeta de subidas",
     "lost_show": "Mostrarlos",
     "lost_type": "Archivos que faltan",

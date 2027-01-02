@@ -1,7 +1,7 @@
 //! Local operator control for owned, bounded encrypted core checkpoint jobs.
 //! This module is outside normal operation admission; it never promotes a copy.
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::VecDeque,
     fs::{self, OpenOptions},
     io::Write,
     net::SocketAddr,
@@ -17,6 +17,7 @@ use crate::{
     instance_archive::{LiveArchiveReceipt, LiveExportLimits},
     instance_checkpoint::StandingStill,
     state::AppState,
+    upload_registry::Lost,
 };
 use anyhow::{bail, ensure, Context, Result};
 use axum::{
@@ -482,23 +483,22 @@ fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
 /// What the disk with the uploads says before anybody has to wait: the files that are gone, and
 /// that the server does not know of yet. A backup without most of them is none, and would be taken
 /// for one.
-async fn look_at_the_uploads(state: &AppState, at_most: Duration) -> Result<Vec<String>> {
+async fn look_at_the_uploads(state: &AppState, at_most: Duration) -> Result<Vec<(String, Lost)>> {
     let (uploads, engine) = (Path::new(&state.config.uploads_dir), state.wdb.engine());
     let gone = tokio::time::timeout(at_most, state.upload_registry.gone_since_the_last_look(uploads, engine));
     Ok(gone.await.context("the disk with the uploaded files does not answer")??)
 }
 
-/// A backup has what was there. Whoever relies on it has to know what was not. `gone` is what the
-/// look before it found, and `unreadable` are the uploads that it could not read, which is how the
-/// server learns of them.
-async fn say_what_is_missing(state: &AppState, id: &str, gone: Vec<String>, unreadable: &[String]) {
-    let names: Vec<_> = unreadable.iter().filter_map(|path| path.rsplit('/').next()).collect();
-    let noted = state.instance_operations.run(state.upload_registry.note_unreadable(&names)).await;
+/// A backup has what was there. Whoever relies on it has to know what was not: `gone` is what the
+/// look before it found, and `unreadable` are the uploads that it could not read.
+async fn say_what_is_missing(state: &AppState, id: &str, mut gone: Vec<(String, Lost)>, unreadable: &[String]) {
+    let names = unreadable.iter().filter_map(|path| path.rsplit('/').next());
+    gone.extend(names.map(|name| (name.to_owned(), Lost::Unreadable)));
+    let noted = state.instance_operations.run(state.upload_registry.note_lost(&gone)).await;
     if let Err(error) = noted {
-        tracing::warn!(%error, "the uploads that cannot be read were not noted");
+        tracing::warn!(%error, "the uploads that are missing in the backup were not noted");
     }
-    let mut lost: BTreeSet<String> = state.upload_registry.all_lost().await.into_iter().collect();
-    lost.extend(gone);
+    let lost = state.upload_registry.all_lost().await;
     if !lost.is_empty() {
         let first = lost.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
         let more = if lost.len() > 5 { " and more" } else { "" };

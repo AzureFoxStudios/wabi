@@ -1420,6 +1420,21 @@ mod tests {
         )
     }
 
+    /// One bad spot on the disk is enough, and then the host has to know which file it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, data, uploads, recipient, _) = fixture();
+        let file = uploads.join("file.txt");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(&file).is_ok() {
+            return; // root may read everything
+        }
+        let refused = format!("{:#}", export(&data, &uploads, &recipient, &temp.path().join("backup.age")).unwrap_err());
+        assert!(refused.contains(&format!("{} cannot be read", file.display())), "{refused}");
+    }
+
     #[test]
     fn export_restore_roundtrip_preserves_complete_roots() {
         let (temp, data, uploads, recipient, identity) = fixture();

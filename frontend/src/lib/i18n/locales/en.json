@@ -4634,6 +4634,8 @@
     "unreadable": "Can’t be read",
     "lost_note": "Files that are missing on the server, or are not the ones that were uploaded: {count}. Nobody can open them. An antivirus or a clean-up may have taken them.",
     "lost_fix": "Put them back into {folder}, each under the long name in its second line, and refresh this page.",
+    "unreadable_fix": "Files that can’t be read are still there. Either the server isn’t allowed to open them, or the disk is failing.",
+    "lost_hidden": "Not listed here: {count}, from private chats you are not in.",
     "uploads_folder": "the uploads folder",
     "lost_show": "Show them",
     "lost_type": "Missing files",

@@ -157,7 +157,7 @@ async fn the_bytes_of_a_lost_file_are_not_cleared() {
     let staged = s.file("uploads/.tmp").join(format!("registry-{}", hex::encode(Sha256::digest("lost.png"))));
     std::fs::rename(s.file("uploads/lost.png"), &staged).unwrap();
     std::fs::File::options().write(true).open(&staged).unwrap().set_modified(SystemTime::now() - Duration::from_secs(2 * 86_400)).unwrap();
-    registry.note_unreadable(&["lost.png"]).await.unwrap();
+    registry.note_lost(&[("lost.png".into(), wabi_server::upload_registry::Lost::Missing)]).await.unwrap();
     assert_eq!(clear_unfinished(&s.state, KEPT_UNFINISHED, false).await, 0);
     assert!(staged.exists());
     registry.revoke_canonical("lost.png", s.state.wdb.engine(), 1).await.unwrap();

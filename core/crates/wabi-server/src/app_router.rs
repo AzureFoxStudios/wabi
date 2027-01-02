@@ -130,9 +130,16 @@ async fn upload_response(
         if record.size != metadata.len() {
             return not_there(&state, &filename).await;
         }
-        // Somebody wrote to it, and until the next look nobody knows what. So no device keeps it
-        // under the name of the uploaded bytes.
-        let is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        // Somebody wrote to it. Mostly a moment settles whether it is still the uploaded file. A
+        // long film goes out meanwhile, and no device keeps it under the name of the uploaded bytes.
+        let mut is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        if !is_untouched {
+            crate::lost_uploads::look_for_a_moment(&state).await;
+            if state.upload_registry.is_lost(&filename).await {
+                return not_there(&state, &filename).await;
+            }
+            is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        }
         is_untouched.then(|| format!("\"sha256-{}\"", record.sha256))
     } else {
         None

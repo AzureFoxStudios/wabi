@@ -565,7 +565,7 @@ pub(crate) fn export_frozen(
     // Nothing else stands on an uploaded file, so one of them does not keep the rest from being
     // saved. On a disk that begins to fail that is when it matters most.
     let uploaded = if embedded { format!("data/{embedded_name}/") } else { "uploads/".to_owned() };
-    let mut unreadable = Vec::new();
+    let (mut unreadable, mut patience) = (Vec::new(), 10);
     let (ciphertext_hash, ciphertext_bytes) = {
         let mut sink = CiphertextWriter {
             file: &mut file,
@@ -589,6 +589,11 @@ pub(crate) fn export_frozen(
             } else {
                 writer.write_all(&entry.size.to_le_bytes())?;
                 let or_zeros = entry.archive_path.starts_with(&uploaded);
+                // Another program can hold it for a moment, as an antivirus does on Windows.
+                if or_zeros && patience > 0 && File::open(&entry.source_path).is_err() {
+                    patience -= 1;
+                    std::thread::sleep(Duration::from_millis(300));
+                }
                 let (digest, whole) = read_file(entry, Some(&mut writer), &budget, or_zeros)?;
                 if !whole {
                     unreadable.push(entry.archive_path.clone());
