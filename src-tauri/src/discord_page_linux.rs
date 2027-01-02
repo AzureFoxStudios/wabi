@@ -143,6 +143,8 @@ fn make(app: &AppHandle, layer: &gtk::Overlay, place: Place) -> Result<Surface, 
     if let Some(settings) = WebViewExt::settings(&view) {
         settings.set_enable_developer_extras(false);
     }
+    // Discord's own ground, so that nothing flashes white before its first picture.
+    view.set_background_color(&gtk::gdk::RGBA::new(0.11, 0.11, 0.12, 1.0));
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
     holder.pack_start(&view, true, true, 0);
     view.show();
@@ -300,24 +302,24 @@ fn own_region(holder: &gtk::Box, place: &Place) -> cairo::Region {
 }
 
 fn leave_out_what_wabi_covers(holder: &gtk::Box, place: &Rc<RefCell<Place>>) {
-    let before = place.clone();
+    let place = place.clone();
+    // Cut out, drawn and darkened in one go: GTK puts the clip back after every
+    // handler, so one that only cuts would change nothing.
     holder.connect_draw(move |holder, pen| {
-        let region = own_region(holder, &before.borrow());
-        for index in 0..region.num_rectangles() {
-            let part = region.rectangle(index);
-            pen.rectangle(part.x().into(), part.y().into(), part.width().into(), part.height().into());
-        }
+        let (region, dim) = {
+            let place = place.borrow();
+            (own_region(holder, &place), if holder.widget_name() == FULL { 0.0 } else { place.dim.clamp(0.0, 1.0) })
+        };
+        pen.add_region(&region);
         pen.clip();
-        glib::Propagation::Proceed
-    });
-    let after = place.clone();
-    holder.connect_local("draw", true, move |values| {
-        let dim = after.borrow().dim.clamp(0.0, 1.0);
-        if let (true, Some(pen)) = (dim > 0.0, values.get(1).and_then(|pen| pen.get::<cairo::Context>().ok())) {
+        for child in holder.children() {
+            holder.propagate_draw(&child, pen);
+        }
+        if dim > 0.0 {
             pen.set_source_rgba(0.0, 0.0, 0.0, dim);
             let _ = pen.paint();
         }
-        Some(false.to_value())
+        glib::Propagation::Stop
     });
     // A new size comes with a new region.
     holder.connect_size_allocate(|_, _| {
