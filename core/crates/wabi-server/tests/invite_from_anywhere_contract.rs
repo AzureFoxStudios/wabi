@@ -205,10 +205,16 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     // The answer with the address may have been lost on the way: then this key is the only way to ask again.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(left() > 3000, "being let in is not being in: {} s", left());
-    let members = at["pipePort"].as_u64().unwrap() as u16;
-    assert_eq!(home.get(members, "/api/addons/tailcat/connect", owner).await.0, StatusCode::OK);
+    let through_members_door = |token: Option<&str>| home.web
+        .get(format!("http://127.0.0.1:{}/api/addons/tailcat/connect", home.server))
+        .header("x-wabi-pipe-auth", state.tailcat.pipe_auth_token_for_tests())
+        .bearer_auth(token.unwrap())
+        .send();
+    assert_eq!(through_members_door(owner).await.unwrap().status(), StatusCode::OK);
     assert!(left() > 3000, "somebody else came in: {} s", left());
-    assert_eq!(home.get(members, "/api/addons/tailcat/connect", friend).await.0, StatusCode::OK);
+    assert_eq!(home.get(home.server, "/api/addons/tailcat/connect", friend).await.0, StatusCode::OK);
+    assert!(left() > 3000, "asked from somewhere else: {} s", left());
+    assert_eq!(through_members_door(friend).await.unwrap().status(), StatusCode::OK);
     assert!((1..=120).contains(&left()), "the key of the message ends soon after: {} s", left());
 
     // The next invitation, as the app makes it, and the friend who registers once more after a lost

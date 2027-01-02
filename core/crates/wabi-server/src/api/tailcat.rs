@@ -379,12 +379,12 @@ async fn revoke_key(
 /// device: then the invitation's key may end.
 async fn connect_info(
     auth: AuthUser,
-    peer: axum::extract::ConnectInfo<std::net::SocketAddr>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<ConnectInfo>> {
     require_member(&state, &auth).await?;
-    if state.tailcat.came_as_member(&headers, &peer.0) {
+    if peer.is_some_and(|peer| state.tailcat.came_as_member(&headers, &peer.0.0)) {
         state.invite_door.came_by_own_device(auth.user_id);
     }
     let address = state.tailcat.address_for(auth.user_id).await;

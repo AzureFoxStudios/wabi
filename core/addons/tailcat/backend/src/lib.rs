@@ -788,15 +788,11 @@ impl TailcatManager {
     ) -> anyhow::Result<StatusSnapshot> {
         let _change = self.changes.lock().await;
         let mut settings = self.store.load_settings();
-        {
-            // Every invitation for another house asks for it. What runs already is left
-            // alone: a restart would hang up on the friends who are inside.
-            let inner = self.inner.read().await;
-            if enabled && settings.enabled && inner.wanted && inner.running {
-                drop(inner);
-                self.invitations_changed();
-                return Ok(self.status().await);
-            }
+        // Every invitation for another house asks for it. What runs already is left
+        // alone: a restart would hang up on the friends who are inside.
+        if enabled && settings.enabled && self.runs_with_todays_list().await {
+            self.invitations_changed();
+            return Ok(self.status().await);
         }
         settings.enabled = enabled;
         self.store.save_settings(&settings)?;
@@ -840,10 +836,8 @@ impl TailcatManager {
             self.store
                 .append_audit(user_id, "key-label-update", Some(key.clone()));
             // A friend whose signal broke off registers once more: that is no reason to
-            // hang up on everybody, unless the listener does not let this device in yet.
-            let inside = self.inner.read().await.running_allow.as_deref()
-                .is_some_and(|running| running.split(',').any(|known| known == key));
-            if !inside {
+            // hang up on everybody, unless the listener runs with another list than today's.
+            if !self.runs_with_todays_list().await {
                 self.bounce_if_wanted().await;
             }
             return Ok(updated);
@@ -1185,6 +1179,13 @@ impl TailcatManager {
             drop(inner);
             delay = next_recheck_delay(delay);
         }
+    }
+
+    /// Whether a restart of the listener would change nothing.
+    async fn runs_with_todays_list(&self) -> bool {
+        let allow = self.allow_list().await;
+        let inner = self.inner.read().await;
+        inner.wanted && inner.running && inner.running_allow.as_deref() == Some(allow.keys.as_str())
     }
 
     /// Blocked devices come from ALL keys, whoever holds them; allowed keys
