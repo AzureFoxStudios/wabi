@@ -4102,6 +4102,7 @@
     "no": "No"
   },
   "lore_viewer": {
+    "change_takes_long": "This takes longer than usual. Wabi may still be working on it, so look whether it's done before you try again.",
     "fullscreen_unavailable": "Fullscreen is unavailable in this window.",
     "too_large_editor": "This file is too large for the inline editor. Use your local folder.",
     "open_editor_failed": "Could not open editor.",

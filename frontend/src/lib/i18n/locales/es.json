@@ -4102,6 +4102,7 @@
     "no": "No"
   },
   "lore_viewer": {
+    "change_takes_long": "Esto tarda más de lo normal. Puede que Wabi siga en ello, así que mire si ya está hecho antes de intentarlo de nuevo.",
     "fullscreen_unavailable": "La pantalla completa no está disponible en esta ventana.",
     "too_large_editor": "Este archivo es demasiado grande para el editor integrado. Usa tu carpeta local.",
     "open_editor_failed": "No se pudo abrir el editor.",
