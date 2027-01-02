@@ -1,5 +1,6 @@
 /** Who calls, and who is called, stands there with their picture. Without one it is their letter. */
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
@@ -21,3 +22,11 @@ for (const [name, Window] of [['somebody calls', Incoming], ['calling somebody',
 		expect(face(Window)).toBe('N');
 	});
 }
+
+test('the windows get the picture of the one whose name they show, and a group that is called keeps its letter', () => {
+	const source = readFileSync(new URL('./CallModal.svelte', import.meta.url), 'utf8');
+	const given = (window: string) => new RegExp(`<${window}\\b[^>]*?picture=\\{(.*?)\\}\\n`, 's').exec(source)?.[1];
+	expect(given('IncomingCallModal')).toBe('pictureOf($incomingCall.userId)');
+	// Only a call to one person has a `targetUserId`.
+	expect(given('OutgoingCallModal')).toBe('pictureOf($outgoingCall.targetUserId)');
+});

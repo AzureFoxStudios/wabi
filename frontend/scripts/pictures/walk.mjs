@@ -15,7 +15,9 @@ const texts = (locator) => locator.evaluateAll((nodes) => nodes.map((node) => no
 
 /** A request that fails, or is still open when the window closes, fails on the page and doesn't end the tour. The list says what is missing. */
 const orGiveUp = (answer) => (route) => answer(route).catch((problem) => {
-	if (!route.request().frame().page().isClosed()) console.log(`        did not arrive: ${route.request().url().split('#')[0]} (${String(problem.message).split('\n')[0]})`);
+	let over = true;
+	try { over = route.request().frame().page().isClosed(); } catch { /* its page is on the way out */ }
+	if (!over) console.log(`        did not arrive: ${route.request().url().split('#')[0]} (${String(problem.message).split('\n')[0]})`);
 	return route.abort().catch(() => {});
 });
 /** Small enough to read on a phone. */
