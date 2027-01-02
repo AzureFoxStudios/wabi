@@ -32,6 +32,7 @@
 
 use super::log::{Gap, Log, Streams};
 use super::{describe, is_own, say_how_far, There};
+use crate::domain::ChannelKind;
 use crate::error::{Result, WabiError};
 use crate::projections::channel_members::{self, ChannelMembersProjection};
 use crate::projections::channels::{decode_stored, ChannelProjection};
@@ -166,12 +167,13 @@ impl What {
         })
     }
 
-    /// Whether it was made after this moment. Two people can open their chat again when it was
-    /// deleted, and it has the same name then. Nothing else that was deleted is made again.
-    fn is_newer_than(&self, state: &ProjectionState, at: Option<i64>) -> Result<bool> {
+    /// Whether it is a private chat that was opened after this moment. Two people can open theirs
+    /// again when it was deleted, and it has the same name then. Nothing else that was deleted is
+    /// made again, whatever the clock of the computer said.
+    fn is_opened_after(&self, state: &ProjectionState, at: Option<i64>) -> Result<bool> {
         let (Self::Room(room), Some(at)) = (self, at) else { return Ok(false) };
-        let row = ChannelProjection::stored_record(state, room)?;
-        Ok(row.and_then(|row| decode_stored(&row).ok()).is_some_and(|room| room.created_at_micros > at))
+        let row = ChannelProjection::stored_record(state, room)?.and_then(|row| decode_stored(&row).ok());
+        Ok(row.is_some_and(|room| room.channel_kind == ChannelKind::Dm && room.created_at_micros > at))
     }
 }
 
@@ -471,7 +473,7 @@ impl<'a> Look<'a> {
         let [named, more] = self.lives.not_there(|what| what.is_there(state).map(Some), |life, now| life.fits(*now))?;
         for (what, word) in named {
             // Nothing makes a deleted one again, or it would be `Either`.
-            let is_back = matches!(word.says, Life::Deleted) && !what.is_newer_than(state, time_of(word.seq))?;
+            let is_back = matches!(word.says, Life::Deleted) && !what.is_opened_after(state, time_of(word.seq))?;
             let changes = if is_back || word.seq >= whole_from { &mut missed } else { &mut perhaps };
             changes.push(word.change());
         }

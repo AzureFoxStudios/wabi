@@ -149,12 +149,12 @@ all of them, from the first to the last one that any of the files knows, when no
 on purpose, and when every one can be read. (A number that is missing in the middle of an index
 file was given to a change that failed. Most of those were refused before they wrote anything,
 and nothing is left of them. When there are events of one, the index can also have lost it, so
-such a log does not count as whole. Saved tables from before the loss know which of the two it
-was. When the saved tables are older than the change, it is not done, and the server says so at
-every start. Neither is a log whole when a number is missing between two files: there nobody can
-tell.) The two files with saved tables are witnesses then (`import/witness.rs`). Each says which
-change is the last one in it, and when the new tables are at that change, every saved row is
-looked for in them:
+such a log does not count as whole. Saved tables that are newer than the change know which of the
+two it was, unless the version before had run on without it by then. When they are older than the
+change, it is not done, and the server says so at every start. Neither is a log whole when a
+number is missing between two files: there nobody can tell.) The two files with saved tables are
+witnesses then (`import/witness.rs`). Each says which change is the last one in it, and when the
+new tables are at that change, every saved row is looked for in them:
 
 - It is there and says the same. Fields count, not bytes: older versions wrote some rows
   differently.
@@ -245,7 +245,9 @@ For changes that are newer:
 - That version wrote at most 32 changes at once, so one power cut leaves no more than that in
   one place. The move goes on, says what it found at every start, and the old files stay until
   somebody deletes them. An event that is cut off at the end of its file does not count:
-  it was never confirmed to anybody.
+  it was never confirmed to anybody. (When damage takes the entry of a change and its events as
+  well, and the saved tables are older, the change looks like one that was refused, or like one
+  that the power cut off. Nothing can show that.)
 - It began a new file of the index at the first write after a start, and did so after the
   events were written. So a file without any change in it is what a power cut leaves at that
   moment, or a full disk, and every such file stands for 32 changes more. (The power can also go

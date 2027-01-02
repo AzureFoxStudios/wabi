@@ -3274,37 +3274,38 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
 }
 
 /// Two people deleted their chat and opened it again. It has the same name then, and the change
-/// that made it again cannot be read. Its row says that it is the new one.
+/// that made it again cannot be read. Its row says that it is the new one. Of a room that row says
+/// nothing: no room is ever made again, so the clock was wrong, and the tables lack the deletion.
 #[tokio::test]
 async fn a_chat_that_was_opened_again_is_no_fault() {
     const CHAT: &str = "dm-user-7-user-8";
     // `add_change` gives every change the same time.
     const DELETED_AT: i64 = 1_798_000_000_000_000;
-    let made = |at: i64| {
-        serde_json::to_vec(&serde_json::json!({
-            "channel_id": CHAT, "name": "two people", "channel_kind": "Dm", "owner_user_id": 7, "created_at_micros": at,
-            "is_active": true,
-        }))
-        .unwrap()
-    };
-    let (before, again) = (made(DELETED_AT - 1_000_000), made(DELETED_AT + 1_000_000));
-    for is_the_new_one in [true, false] {
+    let (earlier, later) = (DELETED_AT - 1_000_000, DELETED_AT + 1_000_000);
+    for (name, kind, made_again_at) in [(CHAT, "Dm", later), (CHAT, "Dm", earlier), ("ch_64", "Text", later)] {
+        let made = |at: i64| {
+            serde_json::to_vec(&serde_json::json!({
+                "channel_id": name, "name": "two people", "channel_kind": kind, "owner_user_id": 7, "created_at_micros": at,
+                "is_active": true,
+            }))
+            .unwrap()
+        };
         let dir = old("stopped");
-        add_change(dir.path(), 64, &[(CHAT, "channel_created", &before)]);
-        let deleted = serde_json::to_vec(&serde_json::json!({ "channel_id": CHAT })).unwrap();
-        add_change(dir.path(), 65, &[("channels:dm-user-7-user-8", "channel_deleted", &deleted)]);
-        add_change(dir.path(), 66, &[(CHAT, "channel_created", if is_the_new_one { &again } else { &before })]);
+        add_change(dir.path(), 64, &[(name, "channel_created", &made(earlier))]);
+        let deleted = serde_json::to_vec(&serde_json::json!({ "channel_id": name })).unwrap();
+        add_change(dir.path(), 65, &[(&format!("channels:{name}"), "channel_deleted", &deleted)]);
+        add_change(dir.path(), 66, &[(name, "channel_created", &made(made_again_at))]);
         save_what_the_log_says(dir.path()).await;
         lose_events(dir.path(), 66);
-        if !is_the_new_one {
+        if (name, made_again_at) != (CHAT, later) {
             let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
-            assert!(refused.contains("change 65 (channel_deleted) is not in the saved tables"), "{refused}");
-            assert!(refused.contains("The log does not have everything either"), "{refused}");
+            assert!(refused.contains("change 65 (channel_deleted) is not in the saved tables"), "{name}: {refused}");
+            assert!(refused.contains("The log does not have everything either"), "{name}: {refused}");
             continue;
         }
         let engine = Arc::new(open(dir.path()).await);
         let chat = channels::ChannelProjection::stored_record(engine.projection_state(), CHAT).unwrap().unwrap();
-        assert_eq!(channels::decode_stored(&chat).unwrap().created_at_micros, DELETED_AT + 1_000_000);
+        assert_eq!(channels::decode_stored(&chat).unwrap().created_at_micros, later);
         assert!(!engine.must_sign_everybody_out().unwrap());
         let told = why(forget(&engine).await.unwrap());
         let perhaps = "change 65 (channel_deleted) is not in the saved tables (projections), and one that is missing or cannot be read";
