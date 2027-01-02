@@ -148,7 +148,11 @@
 		<button type="button" class="w-btn" onclick={again}>{$_('discord_page.again')}</button>
 	{:else if !up}
 		<span class="w-loadline" role="progressbar" aria-label={$_('discord_page.opening')}></span>
-		<p>{$_('discord_page.opening')}</p>
+		{#if $discordNews.fetching === null}
+			<p>{$_('discord_page.opening')}</p>
+		{:else}
+			<p>{$_('discord_page.fetching', { values: { part: $discordNews.fetching } })}</p>
+		{/if}
 	{/if}
 </section>
 

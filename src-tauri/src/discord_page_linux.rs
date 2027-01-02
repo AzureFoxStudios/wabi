@@ -1,4 +1,5 @@
-//! The surface on Linux: a second WebKitGTK view over Wabi's, in the same window.
+//! The surface on Linux where Chromium can't stand in Wabi's window (Wayland, and
+//! systems that forbid it its locks): a second WebKitGTK view over Wabi's.
 //! It works the same on X11 and on Wayland, because GTK lays both into one
 //! window instead of asking the desktop for a second one.
 use super::{free_name, is_discord, unread, way_of, News, Place, Way, NEWS, PRESSED, START, WANTED};
@@ -10,8 +11,6 @@ use webkit2gtk::{
     NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt, PolicyError, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt, SecurityOrigin, SettingsExt,
     URIRequestExt, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
 };
-
-pub const THERE: bool = true;
 
 struct Surface {
     app: AppHandle,

@@ -13818,6 +13818,7 @@
   },
   "discord_page": {
     "opening": "Opening Discord…",
+    "fetching": "Getting Discord ready, only this once: {part} % of 120 MB",
     "no_answer": "Discord didn't answer.",
     "stopped": "Discord stopped.",
     "again": "Try again",

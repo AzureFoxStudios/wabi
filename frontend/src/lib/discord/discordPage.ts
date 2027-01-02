@@ -14,6 +14,8 @@ export interface DiscordNews {
 	ready: boolean;
 	unread: number;
 	dot: boolean;
+	/** Chromium is being fetched, once: how much of it is here, in percent. */
+	fetching: number | null;
 	trouble: 'line' | 'stopped' | null;
 }
 
@@ -28,7 +30,7 @@ export interface DiscordPlace {
 	dim: number;
 }
 
-const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, trouble: null };
+const quiet: DiscordNews = { running: false, ready: false, unread: 0, dot: false, fetching: null, trouble: null };
 
 /** This app can show it. A browser and a phone can't, and have no button for it. */
 export const discordThere = writable(false);

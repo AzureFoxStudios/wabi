@@ -12,8 +12,31 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 #[cfg(target_os = "linux")]
+#[path = "discord_page_chromium.rs"]
+mod chromium;
+#[cfg(target_os = "linux")]
+#[path = "discord_engine.rs"]
+mod discord_engine;
+#[cfg(target_os = "linux")]
 #[path = "discord_page_linux.rs"]
-mod surface;
+mod webkit;
+/// Chromium where it can stand in Wabi's window, otherwise the system's own engine.
+#[cfg(target_os = "linux")]
+mod surface {
+    use super::{chromium, webkit, News, Place};
+    pub const THERE: bool = true;
+    /// Asked once: it stays the same as long as Wabi runs. Main thread only.
+    fn in_chromium() -> bool {
+        thread_local!(static CHOICE: bool = chromium::possible());
+        CHOICE.with(|choice| *choice)
+    }
+    pub fn open(app: &tauri::AppHandle, place: Place) -> Result<(), String> { if in_chromium() { chromium::open(app, place) } else { webkit::open(app, place) } }
+    pub fn place(place: Place) { if in_chromium() { chromium::place(place) } else { webkit::place(place) } }
+    pub fn hide() { if in_chromium() { chromium::hide() } else { webkit::hide() } }
+    pub fn close() { if in_chromium() { chromium::close() } else { webkit::close() } }
+    pub fn again() { if in_chromium() { chromium::again() } else { webkit::again() } }
+    pub fn news() -> News { if in_chromium() { chromium::news() } else { webkit::news() } }
+}
 #[cfg(not(target_os = "linux"))]
 mod surface {
     use super::Place;
@@ -67,6 +90,8 @@ pub struct News {
     /// The number in the title. `dot` is unread without a number.
     pub unread: u32,
     pub dot: bool,
+    /// How much of Chromium is here, in percent, while it is being fetched.
+    pub fetching: Option<u8>,
     /// `line`: it could not be loaded. `stopped`: its process ended.
     pub trouble: Option<&'static str>,
 }

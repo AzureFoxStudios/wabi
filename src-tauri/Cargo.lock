@@ -7899,6 +7899,7 @@ dependencies = [
  "bytemuck",
  "bytes",
  "futures-util",
+ "gdkx11",
  "getrandom 0.3.4",
  "glam",
  "gltf",
@@ -7938,7 +7939,9 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
  "zbus-secret-service-keyring-store",
+ "zip",
 ]
 
 [[package]]

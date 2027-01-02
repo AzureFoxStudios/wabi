@@ -26,7 +26,7 @@ function theApp() {
 	const heard = new Map();
 	const calls = new Map();
 	let id = 0;
-	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, trouble: null });
+	const news = () => ({ running: surface.running, ready: surface.ready, unread: 0, dot: false, fetching: surface.fetching ?? null, trouble: null });
 	surface.say = (event, payload) => { for (const handler of heard.get(event) ?? []) calls.get(handler)?.({ event, id: 0, payload }); };
 	surface.up = () => { surface.ready = true; surface.say('discord-news', news()); };
 	const commands = {
@@ -141,6 +141,10 @@ try {
 		const waiting = await settled();
 		assert.deepEqual(waiting.cuts, [[waiting.left, waiting.top, waiting.width, waiting.height]], 'until it is up, the line under it is seen');
 		await picture('opening');
+		await page.evaluate(() => { window.surface.fetching = 34; window.surface.say('discord-news', { running: true, ready: false, unread: 0, dot: false, fetching: 34, trouble: null }); });
+		await page.getByText('34 % of 120 MB').waitFor();
+		await picture('fetching');
+		await page.evaluate(() => { window.surface.fetching = null; });
 		await page.evaluate(() => window.surface.up());
 		const place = await settled();
 		const rail = await box('.server-rail-container'), stack = await box('.chat-stack');

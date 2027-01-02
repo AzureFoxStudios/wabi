@@ -59,6 +59,10 @@ zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["crypto-ru
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 # Also the one tauri resolves; for the title bar on Wayland (src/linux_window.rs).
 gtk = "0.18"
+# Discord's page in Chromium: its window inside ours, and the package it comes in (src/discord_page_chromium.rs).
+gdkx11 = "0.18"
+x11-dl = "2.21"
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 # Native voice engine: capture, processing, Opus and playback outside the webview.
 wabi-voice = { path = "../crates/wabi-voice" }
 

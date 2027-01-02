@@ -13818,6 +13818,7 @@
   },
   "discord_page": {
     "opening": "กำลังเปิด Discord…",
+    "fetching": "กำลังเตรียม Discord แค่ครั้งเดียว: {part} % จาก 120 MB",
     "no_answer": "Discord ไม่ตอบ",
     "stopped": "Discord หยุดทำงาน",
     "again": "ลองอีกครั้ง",
