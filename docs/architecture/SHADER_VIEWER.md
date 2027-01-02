@@ -47,5 +47,5 @@ Godot's visual shader graph, drawing in several rounds, `#include`, sound as an 
 - `bun test src/lib/shaders`: sliders, line numbers, odd files.
 - `node scripts/shader-files-browser-smoke.mjs`: about forty files in the ways people write them, drawn by a real browser, each with what it has to paint or which line has to be named. A kind of file that fails for somebody gets its line there first.
 - `node scripts/shader-things-browser-smoke.mjs`: what `spatial` files can ask for, each with what it has to paint. With `--texts` it prints them, to ask Godot itself whether it takes them.
-- `node scripts/shaders-browser-smoke.mjs`: the whole way through the app, with two shaders that are heavy on purpose. `node scripts/shaders-on-things-browser-smoke.mjs` does the same for things and models.
+- `node scripts/shaders-browser-smoke.mjs`: the whole way through the app, with two shaders that are heavy on purpose. A machine without a graphics card can need seconds for one picture, so the checks set `__wabiShaderPatience` and only those two run against the real limits; the steps about growing and about a busy computer say themselves how long a frame takes. `node scripts/shaders-on-things-browser-smoke.mjs` does the same for things and models.
 - Our own examples are in `frontend/scripts/fixtures/shaders/`.
