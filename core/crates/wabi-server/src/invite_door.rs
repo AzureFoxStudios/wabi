@@ -13,6 +13,7 @@ use crate::{
     sidecar_store::{SidecarError, SidecarStore},
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub(crate) const FILE: &str = "tailcat/invitations.json";
 
@@ -29,6 +30,17 @@ const AFTER_OWN_DEVICE: i64 = 120;
 #[serde(default, rename_all = "camelCase")]
 struct List {
     keys: Vec<Entry>,
+    /// Keys that are off the list, the oldest first (`short`): each still stands in
+    /// somebody's message, so it never becomes a device.
+    gone: Vec<String>,
+}
+
+/// Enough for years of invitations; the file stays below 200 kB.
+const MOST_GONE: usize = 10_000;
+
+/// Long enough to tell keys apart. A public key is no secret.
+fn short(public_key: &str) -> String {
+    hex::encode(&Sha256::digest(public_key.as_bytes())[..8])
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,7 +98,9 @@ impl InviteDoor {
     /// Whether this key came with an invitation: it stands in a message, so it
     /// never becomes somebody's device.
     pub(crate) fn knows(&self, public_key: &str) -> bool {
-        self.list.get().is_ok_and(|list| list.keys.iter().any(|key| key.public_key == public_key))
+        self.list.get().is_ok_and(|list| {
+            list.keys.iter().any(|key| key.public_key == public_key) || list.gone.contains(&short(public_key))
+        })
     }
 
     /// Call it before the invitation itself is saved: without one it opens nothing.
@@ -100,7 +114,15 @@ impl InviteDoor {
             // One that was taken back stays listed until its time is up: it stands in
             // a message, so `knows` has to go on refusing it as a device. It takes no
             // room, and the invitation it belongs to can be made again.
-            list.keys.retain(|key| key.ends_at > now && (key.public_key != public_key || key.used || counts(key)));
+            let List { keys, gone } = list;
+            keys.retain(|key| {
+                let stays = key.ends_at > now && (key.public_key != public_key || key.used || counts(key));
+                if !stays {
+                    gone.push(short(&key.public_key));
+                }
+                stays
+            });
+            gone.drain(..gone.len().saturating_sub(MOST_GONE));
             if list.keys.iter().any(|key| key.public_key == public_key) {
                 return Err(AppError::Conflict("This key belongs to another invitation".into()));
             }
@@ -138,10 +160,19 @@ impl InviteDoor {
     /// whether there was one. An error when it could not be saved: then they still do.
     /// Caller holds GRANTS.
     pub(crate) fn end(&self, invitations: &[&str]) -> Result<bool> {
-        let which = |key: &Entry| invitations.contains(&key.invitation.as_str());
+        self.end_these(|key| invitations.contains(&key.invitation.as_str()))
+    }
+
+    /// All of them, also the used ones: the server belongs to somebody else now.
+    /// Caller holds GRANTS.
+    pub(crate) fn end_all(&self) -> Result<bool> {
+        self.end_these(|_| true)
+    }
+
+    fn end_these(&self, which: impl Fn(&Entry) -> bool) -> Result<bool> {
         // A list that cannot be read opens nothing, and the next invitation starts a new one.
         let Ok(list) = self.list.get() else { return Ok(false) };
-        if !list.keys.iter().any(which) {
+        if !list.keys.iter().any(&which) {
             return Ok(false);
         }
         self.list
@@ -262,6 +293,8 @@ mod tests {
             assert_eq!(open, ["nodekey:b"], "whoever just joined with the other one can still come back");
             assert!(door.knows("nodekey:a"));
         }
+        // Another owner: nobody comes back in, whoever used theirs.
+        assert!(door.end_all().unwrap() && door.open_keys(Some(1)).unwrap().is_empty() && door.knows("nodekey:b"));
         // It could not be saved: said, and nothing claims that it ended.
         std::fs::write(dir.path().join(FILE), "broken").unwrap();
         assert!(door.end(&["other"]).is_err());
@@ -283,6 +316,11 @@ mod tests {
         door.add("more", "nodekey:more", ends, true, 1).unwrap();
         assert!(door.knows("nodekey:0"), "it still stands in a message");
         door.add("again", "nodekey:0", ends, true, 1).unwrap();
+        // The time of the others is up, and the next invitation clears them out.
+        door.list.update(|list| list.keys.iter_mut().filter(|key| key.invitation != "again").for_each(|key| key.ends_at = 0)).unwrap();
+        door.add("later", "nodekey:later", ends, true, 1).unwrap();
+        assert_eq!(door.list.get().unwrap().keys.len(), 2);
+        assert!(door.knows("nodekey:1") && door.knows("nodekey:more") && !door.knows("nodekey:unknown"));
         // The list of invitations cannot be read for a moment: nothing opens, and it is said.
         std::fs::write(dir.path().join("join-invites-v1.json"), "broken").unwrap();
         assert!(door.open_keys(Some(1)).is_err());
