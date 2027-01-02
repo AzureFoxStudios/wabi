@@ -323,7 +323,7 @@ export function giveHours(question: Question, free: Free): void {
 export const usualWeekOf = (): string | null => (settle() && key ? readKept(key).usual : null);
 
 /**
- * When the last try for each came back. The server dates a press by when it arrives: a later press of the same
+ * When the last answer for each came back. The server dates a press by when it arrives: a later press of the same
  * person must not look older than one that was long on its way.
  */
 const arrived = new Map<string, number>();
@@ -364,7 +364,8 @@ async function send(): Promise<void> {
 			const path = what === 'pressed' ? `${at(channelId, id)}/answer` : `${at(channelId, 'questions', id)}/hours`;
 			done = await ask<Meeting | Question>(path, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - Math.max(pressedAtMillis, arrived.get(id) ?? 0)) });
 		} catch (cause) { error = cause; }
-		arrived.set(id, Date.now());
+		// Not when nothing came back: what was marked without a signal keeps the moment it was marked.
+		if (done) arrived.set(id, Date.now());
 		if (started !== epoch) break;
 		if (!done && !(error instanceof MeetingError && final(error.status))) { left = true; continue; }
 		// The room was read meanwhile, and this answer may be from before that.
