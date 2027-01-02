@@ -54,6 +54,20 @@ export function isCurrentTailcatProxy(): boolean {
 	}
 }
 
+/** This window goes through the tunnel to a place that is reached this way only: there is no usual address to go back to. */
+export function isPlaceOfItsOwn(tunnel: { connected: boolean; proxyPort: number | null } | null): boolean {
+	return tunnel?.connected === true && getConfiguredServerUrl() === `http://127.0.0.1:${tunnel.proxyPort}` && !isCurrentTailcatProxy();
+}
+
+/** The tunnel somebody opened under Settings, so "Disconnect" leads back to the address before it. */
+export function hasWayBack(tunnel: { connected: boolean; proxyPort: number | null } | null): boolean {
+	try {
+		return tunnel?.connected === true && !!localStorage.getItem(PREVIOUS_URL_KEY) && localStorage.getItem(PROXY_URL_KEY) === `http://127.0.0.1:${tunnel.proxyPort}`;
+	} catch {
+		return false;
+	}
+}
+
 /** One is this app's tunnel and the other the address used before it: the same community. */
 export function areTunnelAndUsualAddress(one: string, other: string): boolean {
 	try {

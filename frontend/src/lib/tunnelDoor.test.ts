@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { TunnelStatus } from './tunnelDoor';
 
 const kept = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -26,7 +27,7 @@ Object.defineProperty(globalThis, 'window', {
 	}
 });
 
-const { closedToOthers, doorOf, forgetTunnelAddress, installTunnelDoor, keyedAttribute, keyedUrl, tunnelDoor, useDoor, withoutKey } = await import('./tunnelDoor');
+const { closedToOthers, doorOf, forgetTunnelAddress, installTunnelDoor, isTunnelAddress, keyedAttribute, keyedUrl, tunnelDoor, useDoor, waitsToBeOpened, withoutKey } = await import('./tunnelDoor');
 const view = window as unknown as { fetch: typeof fetch; XMLHttpRequest: typeof XMLHttpRequest; WebSocket: typeof WebSocket };
 const KEY = 'ab'.repeat(32);
 const DOOR = 'http://127.0.0.1:41000';
@@ -103,6 +104,19 @@ test('nothing is sent to an old address of a tunnel, until somebody chooses it f
 	expect(went).toEqual([`fetch ${DOOR}/api/x`]);
 });
 
+test('of two places in other houses, the one that is not connected waits', () => {
+	useDoor({ ...door(), origin: 'http://127.0.0.1:42000' });
+	expect(waitsToBeOpened(DOOR)).toBe(true);
+	expect(waitsToBeOpened('http://127.0.0.1:42000')).toBe(false);
+	expect(waitsToBeOpened('https://wabi.example')).toBe(false);
+	useDoor(door());
+	expect(waitsToBeOpened(`${DOOR}/`)).toBe(false);
+	// Open or not, it is one of the tunnels'.
+	expect([`${DOOR}/`, 'http://127.0.0.1:3001', 'https://wabi.example'].map(isTunnelAddress)).toEqual([true, false, false]);
+	expect(waitsToBeOpened('http://127.0.0.1:42000')).toBe(true);
+	forgetTunnelAddress('http://127.0.0.1:42000');
+});
+
 test('the browser is another program', () => {
 	expect(closedToOthers(`${DOOR}/x`)).toBe(true);
 	expect(closedToOthers('http://127.0.0.1:41001/x')).toBe(false);
@@ -124,6 +138,52 @@ test('the app opens even when its native part says nothing', async () => {
 	await installTunnelDoor(async () => ({ connected: true, proxyPort: 41000, tunnelKey: KEY }), true);
 	expect(keyedUrl(`${DOOR}/x`)).toBe(`${KEYED}/x`);
 	expect([...kept.values()].join()).not.toContain(KEY);
+});
+
+test('a place that is reached this way only is connected to before anything else', async () => {
+	const status = async () => ({ connected: false, proxyPort: null });
+	const asked: number[] = [];
+	const open = async (port: number) => { asked.push(port); return { connected: true, proxyPort: port, tunnelKey: KEY }; };
+	await installTunnelDoor(status, true, { url: DOOR, open });
+	expect(keyedUrl(`${DOOR}/x`)).toBe(`${KEYED}/x`);
+	// A server on this computer that was never a tunnel, and one somewhere else.
+	for (const url of ['http://127.0.0.1:3001', 'https://wabi.example', null]) await installTunnelDoor(status, true, { url, open });
+	expect(asked).toEqual([41000]);
+	await installTunnelDoor(status, true, { url: DOOR, open: () => Promise.reject(new Error('the port is taken')) });
+	expect(tunnelDoor()).toBeNull();
+});
+
+test('a place that opens later than the page waits is there as soon as it does', async () => {
+	useDoor(null);
+	let done = (_: TunnelStatus | null) => {};
+	const open = () => new Promise<TunnelStatus | null>((resolve) => { done = resolve; });
+	const nothing = async () => ({ connected: false, proxyPort: null });
+	await installTunnelDoor(nothing, true, { url: DOOR, open }, 5);
+	expect(tunnelDoor()).toBeNull();
+	done({ connected: true, proxyPort: 41000, tunnelKey: KEY });
+	await new Promise((after) => setTimeout(after, 5));
+	expect(keyedUrl(`${DOOR}/x`)).toBe(`${KEYED}/x`);
+	// Whoever chose another way meanwhile keeps that one.
+	useDoor(null);
+	await installTunnelDoor(nothing, true, { url: DOOR, open }, 5);
+	useDoor({ ...door(), origin: 'http://127.0.0.1:42000' });
+	done({ connected: true, proxyPort: 41000, tunnelKey: KEY });
+	await new Promise((after) => setTimeout(after, 5));
+	expect(tunnelDoor()?.origin).toBe('http://127.0.0.1:42000');
+});
+
+test('an invitation\'s way in ends with the page somebody was joining on', async () => {
+	let ended = 0;
+	const end = async () => { ended++; };
+	// Open already, or still opening.
+	for (const connected of [true, false]) {
+		useDoor(null);
+		await installTunnelDoor(async () => ({ connected, proxyPort: 41000, tunnelKey: KEY, visiting: true }), true, { url: 'http://127.0.0.1:3001', open: async () => null, end });
+		expect(tunnelDoor()).toBeNull();
+	}
+	expect(ended).toBe(2);
+	await installTunnelDoor(async () => ({ connected: true, proxyPort: 41000, tunnelKey: KEY, visiting: false }), true, { url: null, open: async () => null, end });
+	expect([ended, tunnelDoor()?.origin]).toEqual([2, DOOR]);
 });
 
 test('a pop-out gets the key from the main window, and hears when it changes', async () => {

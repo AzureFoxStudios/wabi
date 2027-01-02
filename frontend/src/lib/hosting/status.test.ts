@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { firstHostStep, hasOwnPlace, hostState, shouldOpenHosting, type HostStatus } from './status';
 
 const fresh: HostStatus = {
-	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
+	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', byItself: false, error: null,
 	dataDirectory: '/profile/community', logDirectory: '/profile/logs', backupIds: [], binaryAvailable: true,
 	buildRevision: 'test', testBuild: true, communityName: null, hasCommunity: false, serverId: null
 };
@@ -58,6 +58,7 @@ describe('which screen the hosting page begins with', () => {
 		expect(firstHostStep(own, '', own.localUrl)).toBe('start');
 		expect(firstHostStep(own, 'invite', own.localUrl)).toBe('wifi');
 		expect(firstHostStep({ ...own, sharing: 'lan' }, 'invite', own.localUrl)).toBe('code');
+		expect(firstHostStep({ ...own, sharing: 'away' }, 'invite', own.localUrl)).toBe('code');
 	});
 });
 
