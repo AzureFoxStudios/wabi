@@ -1,5 +1,5 @@
 /** Which files are shaders. This is all that the first page knows of them; reading and drawing one loads when somebody presses play. */
-export const SHADER_EXTENSIONS: ReadonlySet<string> = new Set(['glsl', 'frag', 'fs', 'gdshader']);
+export const SHADER_EXTENSIONS: ReadonlySet<string> = new Set(['glsl', 'frag', 'fs', 'gdshader', 'tres']);
 
 export function shaderExtension(name: string | null | undefined): string | null {
 	const ext = /\.([a-z0-9]+)$/i.exec((name ?? '').trim())?.[1].toLowerCase();
