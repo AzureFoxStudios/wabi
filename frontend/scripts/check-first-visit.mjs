@@ -15,7 +15,8 @@ const LIMITS = {
 	'sign-in page': { files: 20, kB: 430 },
 	'app after sign-in, on top': { files: 14, kB: 720 },
 	// A person with one bar of signal waits for every one of these before they can type their name.
-	'invitation': { files: 16, kB: 140 },
+	// A few of them are a single line each: what opens a page or a layout (first-visit-build.ts).
+	'invitation': { files: 19, kB: 140 },
 	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
