@@ -257,7 +257,8 @@ the other's network addresses. It happens only after the call is answered.
 covers 1:1 calls only: in a group call a member's client may still answer a
 mesh or screen-share offer. This is about who learns a network address, not
 about encryption. A call between two people and the call of a group are locked
-from device to device on either route: [how that works](CALL_LOCK.md).
+from device to device on either route, and so is a voice room:
+[how that works](CALL_LOCK.md).
 
 **Compatibility.** An older client or server sends no `routes` or `route`. The
 call is then un-negotiated and each side connects as it did before (for `auto`,

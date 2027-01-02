@@ -9,8 +9,8 @@ The label is the one of the chats: **experimental**. No outside professional has
 | Two people, over the server | Every piece of sound and picture is locked in the browser of whoever sends it and opened in the other one |
 | Two people, straight from browser to browser | The browser locks the connection itself (DTLS-SRTP). Each side signs for its own end of it |
 | A group | The same two, with a key of its own for every device that sends ([below](#the-call-of-a-group)) |
-| LiveKit | None yet. A call that goes that way says so |
-| Voice rooms | None yet, and nothing on the screen says there is one |
+| A voice room | The one of a group, with fewer words for many people, and it may open again ([below](#a-voice-room)) |
+| LiveKit | None yet. A call or a room that goes that way says so |
 
 Whether the people in it also have an encrypted chat makes no difference.
 
@@ -105,6 +105,43 @@ The states are those of a call of two, mostly about one person and not about the
 
 From browser to browser each offer and answer is signed for the one person it goes to. One that doesn't fit isn't used, and that pair goes on over the server. A connection that nobody signed for only stands in an open call, and is cut when the call locks itself.
 
+## A voice room
+
+`RoomLock` in `roomLock.ts` is the lock of a group with other habits. In a room people come and go all the time, there may be a hundred of them, and most of them only listen.
+
+1. **Only who sends hands out a key**, and before the first piece goes out: for sound and pictures to everybody in the room, for words about pictures to whoever showed one in the last minute. Nobody waits for the key of somebody who is silent. After 30 seconds without a piece the next one counts as a first one again. A first piece waits two seconds at most; whoever has no key by then hears it from there on.
+2. **The hello isn't sent around.** The list of people says of each connection only whether it can lock. Who speaks asks the server for the hellos it needs, 16 at a time (about 10 KB). Who only listens asks for none: with the first key from somebody the server hands over their hello too.
+3. **Keys share the line with the voice.** Three go out at a time, and only as the line has room. First comes who asked, then whom the next key still waits for, then who spoke last.
+4. **Somebody comes:** the key takes a step, as in a group, if it was used before they came.
+5. **Somebody leaves,** with a goodbye or without: after 10 seconds a new key goes round, one for all who left in that time. Until everybody has it the one from before counts, so no voice stops for it, for 45 seconds at most. A round that took long is followed by a rest three times as long. Who is silent makes the new key with their next word. Until the new one counts, who left can still read, if the server lets them.
+6. **It opens** when somebody is in it who can't lock it, and nobody is asked: in a room people want to hear each other first of all. The sign changes, then the first open piece goes out. It is locked again 10 seconds after the last of them has left, or at once when somebody new comes in who can.
+7. **Who asks for a lost key** waits longer the more people are there (half a second, and a quarter of one for each). Otherwise a hundred would ask at the same moment.
+
+Whoever left is forgotten after ten minutes, so a room that is open for days doesn't fill up. Nothing of theirs can be played once more afterwards. A page that was away for five minutes, or a computer that slept as long, comes back with a new lock, so nobody mistakes it for the forgotten one.
+
+The server's messages, besides the ones of a group:
+
+| Message | What the lock reads in it |
+|---|---|
+| `voice-channel-join`, `voice-channel-subscribe` (from the app) | `lock`, as in a group |
+| `voice-channel-admitted` | `with`: account and connection of everybody else in the room, and `true`, `false` or nothing for "can lock", "can keep no key" and "an older app" |
+| `voice-channel-state`, `voice-channel-joined` | The same word for each person, never the hello: with 30 people that would be 19 KB each time somebody mutes |
+| `voice-channel-cards` (both ways) | The connections whose hello is needed, 32 at once, and then those hellos. Only for who is in the room |
+| `call-keys` with `card: 1` | The server puts the sender's own hello beside the words |
+| `join-error` | One line for an older app that comes into a room which was encrypted until then: a reload or the newest version, and it is again |
+
+Whoever a moderator moves to another room keeps the word "can lock" there and not their hello, which was made for the first room. Their app brings the new one a moment later. So no room opens because somebody was moved.
+
+What it costs one person who speaks, without the voice, on one bar of signal (50 kbit/s up, 100 down):
+
+| People in the room | The hellos to them | Their key to the others |
+|---|---|---|
+| 8 | 5 KB, 0.4 s | 3.2 KB, 0.5 s |
+| 30 | 19 KB, 1.5 s | 12 KB, 1.9 s |
+| 100 | 62 KB, 5 s | 40 KB, 6.4 s |
+
+Somebody who comes in costs each who speaks less than 900 bytes. Somebody who leaves costs them the last column once more.
+
 ## Recording
 
 Whoever records says so in every piece and in every signed description, besides the sign that the server passes on. Over the server it is there with the next piece, and whoever wants to hide it has to hold all of them back. From browser to browser it goes with a description, which is sent for it at once and passes the server: nobody can make one up, but a server that cheats can hold it back or send an older one again.
@@ -113,7 +150,7 @@ Whoever records says so in every piece and in every signed description, besides 
 
 What locks a call is not part of the app's first load. `callLocks.ts` brings it (`callLock/parts.ts`) with the first ring or the first call from here, and is the only file that may: everybody else takes types and nothing more, and `scripts/check-first-visit.mjs` fails otherwise. It is there before anything of a call goes out. When it gets lost on the way, the call does not begin, and the next try asks for the file again.
 
-`callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another, and the one of a group also while the connection to the server is a new one. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
+`callLocks.ts` also holds the lock of the call that goes on and keeps it while the call moves from one way to another, and the one of a group or a room also while the connection to the server is a new one. A page can be in several rooms, so there is one lock for each. Over the server a `LockedWire` stands between the connection and the two parts that send and play (`wabidbMediaRelay.ts`, `wabidbVideoLane.ts`): they know nothing of keys. When another key counts, both begin anew, with a full picture and how the sound is to be read. The server hands whoever comes in how each sound began, also from the call before; what doesn't open is dropped, and it is no sign that somebody is there.
 
 ## Tests
 
@@ -121,7 +158,8 @@ What locks a call is not part of the app's first load. `callLocks.ts` brings it 
 - `callLock/protocol.test.ts`: what exactly stands under each signature and each lock. Whoever changes one of these texts locks out the apps that are out there, so that needs a new name in it (`-v2`) and both for a while.
 - `callLock/callLock.test.ts`: two devices and a server between them that loses, changes, repeats, swaps and makes up messages.
 - `callLock/groupLock.test.ts`: several devices that come, go, drop and come back, and the same kind of server between them.
-- `callLocks.test.ts` and `callLocksGroup.test.ts`: the same through the real code that rings, answers, moves and ends a call.
+- `callLock/roomLock.test.ts`: the same for a room, also with a hundred people in it and with a line that has no room for keys.
+- `callLocks.test.ts`, `callLocksGroup.test.ts` and `callLocksRoom.test.ts`: the same through the real code that rings, answers, comes in, moves and ends a call.
 - `callLockLate.test.ts`: the file with the lock gets lost on the way.
 - `scripts/call-lock-browser-smoke.mjs`: two real browsers. Every message between them and the server goes through the check.
-- `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`, and for groups `the_devices_in_a_group_call_hear_what_each_says_about_itself`, `an_app_that_cannot_lock_a_group_call_stays_out_of_a_locked_one`, `words_about_keys_go_from_one_device_in_a_group_call_to_another` and `the_others_hear_which_device_left_a_group_call`.
+- `core/crates/wabi-server/tests/fresh_review_contract.rs`: `what_the_two_devices_of_a_direct_call_say_about_themselves_goes_through_as_it_is`, and for groups `the_devices_in_a_group_call_hear_what_each_says_about_itself`, `an_app_that_cannot_lock_a_group_call_stays_out_of_a_locked_one`, `words_about_keys_go_from_one_device_in_a_group_call_to_another` and `the_others_hear_which_device_left_a_group_call`. For rooms `the_devices_in_a_voice_room_know_who_can_lock_it_and_ask_for_their_cards` and `somebody_who_is_moved_to_another_voice_room_brings_no_card_of_the_first`.

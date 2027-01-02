@@ -27,6 +27,18 @@ const inTime = (answer, what) => {
 
 const file = (path) => readFile(new URL(path, import.meta.url));
 
+/** What the app of somebody says about its keys when they come into a voice room (docs/architecture/CALL_LOCK.md). Without it they have an
+ *  older app, and the room is open because of them. These people say nothing there, so the keys themselves may go. */
+async function callCard(channelId, id) {
+	const { subtle } = globalThis.crypto, text = (bytes) => Buffer.from(bytes).toString('base64');
+	const pair = (name, uses) => subtle.generateKey({ name, namedCurve: 'P-256' }, false, uses);
+	const made = await Promise.all([pair('ECDH', ['deriveBits']), pair('ECDSA', ['sign', 'verify']), pair('ECDH', ['deriveBits'])]);
+	const [enc, sign, call] = await Promise.all(made.map(async ({ publicKey }) => text(await subtle.exportKey('raw', publicKey)))), device = randomUUID();
+	const signed = `wabi-call-v1|${JSON.stringify(['wabi-call-hello-v1', `channel:${channelId}`, `user-${id}`, device, enc, sign, call])}`;
+	const sig = text(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, made[1].privateKey, Buffer.from(signed)));
+	return JSON.stringify({ hello: { v: 1, device, enc, sign, call, sig } });
+}
+
 /** Draws in the browser, on a page of its own: a square cut out of one of our drawings, or the drawing as a pencil sketch. */
 async function easel(browser) {
 	const context = await browser.newContext(), page = await context.newPage();
@@ -236,7 +248,8 @@ export async function fillWorld({ api, server, browser }) {
 	await ask('/server-center/reports', upset, { ...report, channelId: rooms[room], messageId: said[about] });
 	/** Where everybody is while the pictures are taken. */
 	const takeSeat = async (who) => {
-		if (crew.IN_THE_LOUD_ROOM.includes(who)) await tell(who, 'voice-channel-join', { channelId: rooms['Loud Room'], muted: false, deafened: false }, 'voice-channel-admitted', 'voice-channel-error');
+		const loud = rooms['Loud Room'];
+		if (crew.IN_THE_LOUD_ROOM.includes(who)) await tell(who, 'voice-channel-join', { channelId: loud, muted: false, deafened: false, lock: await callCard(loud, people[who].id) }, 'voice-channel-admitted', 'voice-channel-error');
 		if (PEOPLE[who].away) online[who].socket.emit('set-presence', { presence: 'away' });
 	};
 	for (const who of everyone) {
