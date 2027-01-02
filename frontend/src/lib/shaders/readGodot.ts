@@ -4,7 +4,7 @@
  * every line stays the line that it was, so a mistake is told where it is in the file.
  */
 import { counts, onlyLines, partsOf, sizeOf, tokensOf, Unbalanced, valueOf, type Part, type Token } from './tokens';
-import { EITHER_WAY, floatPlaces, wholeNames, wholeNumbers } from './wholeNumbers';
+import { EITHER_WAY, waysOf, wholeNames, wholeNumbers } from './wholeNumbers';
 import { lineCount, roundStep, safeName, type Given, type Knob, type OwnPicture, type Reading, type ShaderPlan } from './plan';
 
 /** What Godot knows by itself. Each becomes `wabi_…`. */
@@ -239,12 +239,12 @@ export function readGodot(text: string): Reading {
 	const stages = new Set(['vertex', 'fragment', 'light']);
 	const functions = new Map<string, Part[]>();
 	for (const part of parts) if (part.kind === 'function' && part.name) functions.set(part.name, [...(functions.get(part.name) ?? []), part]);
-	const places = floatPlaces(functions), names = wholeNames(tokens), whole = wholeNumbers(tokens, places, names);
+	const ways = waysOf(functions), names = wholeNames(tokens), whole = wholeNumbers(tokens, ways, names);
 	/** What an order says, in words of its own: a macro calls functions as well. */
 	const orders = new Map<Token, Token[]>();
 	for (const token of tokens) {
 		if (token.kind !== 'order') continue;
-		const said = tokensOf(token.text.replace(/^#\s*/, '')), more = wholeNumbers(said, places, names);
+		const said = tokensOf(token.text.replace(/^#\s*/, '')), more = wholeNumbers(said, ways, names);
 		for (const way of ['from', 'to', 'calls'] as const) for (const one of more[way]) whole[way].add(one);
 		whole.either ||= more.either;
 		orders.set(token, said);
@@ -322,7 +322,7 @@ export function readGodot(text: string): Reading {
 		return (stage === 'vertex' ? inVertex : inFragment).has(part) ? listsWritten(part.tokens, word) : onlyLines(part.tokens.map((token) => token.text).join(''));
 	}).join('');
 	const travel = (way: 'in' | 'out') => varyings.map((one) => `${one.flat ? 'flat ' : ''}${way} ${one.type} wabi_to_${one.name}${one.array};\n${one.type} ${one.name}${one.array};\n`).join('');
-	const ways = whole.either ? EITHER_WAY : '', vertexHead = VERTEX + ways + travel('out'), fragmentHead = FRAGMENT + ways + travel('in');
+	const both = whole.either ? EITHER_WAY : '', vertexHead = VERTEX + both + travel('out'), fragmentHead = FRAGMENT + both + travel('in');
 	const roomy = functions.has('vertex') && functions.get('vertex')!.some((part) => part.tokens.some((token) => token.text === 'VERTEX'));
 	const uses = (name: string) => tokens.some((token) => token.kind !== 'note' && (token.text === name || (token.kind === 'order' && new RegExp(`\\b${name}\\b`).test(token.text))));
 	const sprite = uses('TEXTURE') || uses('TEXTURE_PIXEL_SIZE') || readsColor(functions.get('fragment')?.[0]);

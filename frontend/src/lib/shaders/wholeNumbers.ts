@@ -15,33 +15,42 @@ const POINTED = new Set(
 const BEFORE_A_BRACKET = new Set(['if', 'while', 'for', 'switch', 'return', 'layout', 'defined', 'case', 'else', 'do']);
 const QUALIFIERS = new Set(['in', 'out', 'inout', 'const', 'lowp', 'mediump', 'highp']);
 
-/** Which places of the file's own functions take a `float`. Where another one of that name takes a whole number, that one is meant. */
-export function floatPlaces(functions: Iterable<[string, Part[]]>): Map<string, boolean[]> {
-	const out = new Map<string, boolean[]>();
-	for (const [name, all] of functions) {
-		const ways = all.map(({ said }) => {
-			const places: boolean[] = [];
-			let fresh = true;
-			for (let at = said.findIndex(({ text }) => text === '(') + 1; at > 0 && at < said.length && said[at].text !== ')'; at++) {
-				if (said[at].text === ',') { fresh = true; continue; }
-				if (!fresh || QUALIFIERS.has(said[at].text)) continue;
-				places.push(said[at].text === 'float' && said[at + 1]?.text !== '[');
-				fresh = false;
-			}
-			return places;
-		});
-		out.set(name, (ways[0] ?? []).map((_one, place) => ways.every((way) => way[place] !== false)));
-	}
+/** What the file's own functions take, each way that one is written: one word for each place. */
+export type Ways = ReadonlyMap<string, string[][]>;
+export function waysOf(functions: Iterable<[string, Part[]]>): Ways {
+	const out = new Map<string, string[][]>();
+	for (const [name, all] of functions) out.set(name, all.map(({ said }) => {
+		const places: string[] = [];
+		let fresh = true;
+		for (let at = said.findIndex(({ text }) => text === '(') + 1; at > 0 && at < said.length && said[at].text !== ')'; at++) {
+			if (said[at].text === ',') { fresh = true; continue; }
+			if (!fresh || QUALIFIERS.has(said[at].text)) continue;
+			places.push(said[at].text + (said[at + 1]?.text === '[' ? '[]' : ''));
+			fresh = false;
+		}
+		return places;
+	}));
 	return out;
+}
+/** Whether a whole number there has to become one with a point. Where another way takes a whole one, that way is meant. */
+function wantsPoint(ways: string[][], place: number, count: number): boolean {
+	const there = ways.filter((way) => way.length === count).map((way) => way[place]);
+	return there.includes('float') && !there.includes('int') && !there.includes('uint');
 }
 
 const WHOLE = /^(0x[\da-f]+|\d+)u?$/i;
 /** `#define ROWS 4`: names that are whole numbers once the browser has put them in. A `const int` is none in Godot either. */
 export function wholeNames(tokens: Token[]): Set<string> {
-	const out = new Set<string>();
+	const out = new Set<string>(), rest = new Map<string, Token[]>();
 	for (const token of tokens) {
-		const given = token.kind === 'order' ? /^#\s*define\s+([A-Za-z_]\w*)[ \t]+(\S.*)$/.exec(token.text) : null, said = given ? tokensOf(given[2]).filter(counts) : [];
-		if (said.some(({ text }) => WHOLE.test(text) || out.has(text)) && said.every(({ text }) => WHOLE.test(text) || out.has(text) || /^[-+*/%()]$/.test(text))) out.add(given![1]);
+		const given = token.kind === 'order' ? /^#\s*define\s+([A-Za-z_]\w*)[ \t]+(\S.*)$/.exec(token.text) : null;
+		if (given) rest.set(given[1], tokensOf(given[2]).filter(counts));
+	}
+	const whole = ({ text }: Token) => WHOLE.test(text) || out.has(text);
+	// A name may be made of one that comes later, and that of another. Nobody writes more than a few on top of each other.
+	for (let round = 0, before = -1; round < 8 && before < out.size; round++) {
+		before = out.size;
+		for (const [name, said] of rest) if (said.some(whole) && said.every((token) => whole(token) || /^[-+*/%()]$/.test(token.text))) out.add(name);
 	}
 	return out;
 }
@@ -54,16 +63,16 @@ interface Found {
 	calls: Set<Token>;
 	either: boolean;
 }
-export function wholeNumbers(tokens: Token[], own: ReadonlyMap<string, boolean[]>, names: ReadonlySet<string>): Found {
+export function wholeNumbers(tokens: Token[], own: Ways, names: ReadonlySet<string>): Found {
 	const found: Found = { from: new Set(), to: new Set(), calls: new Set(), either: false };
-	type Call = { name: string | null; place: number; plain: boolean; whole: boolean; first?: Token };
+	type Call = { name: string | null; place: number; plain: boolean; whole: boolean; first?: Token; found: { place: number; first: Token; last: Token }[] };
 	const open: Call[] = [];
 	let before: Token | undefined;
 	/** One argument is over, and `before` is its last word. */
 	const settle = (call: Call) => {
 		if (!call.plain || !call.whole || !call.name) return;
 		if (isEither(call.name) && !own.has(call.name)) found.either = true;
-		else if (own.has(call.name) ? own.get(call.name)![call.place] : POINTED.has(call.name)) { found.from.add(call.first!); found.to.add(before!); }
+		else call.found.push({ place: call.place, first: call.first!, last: before! });
 	};
 	for (const token of tokens) {
 		if (!counts(token)) continue;
@@ -73,10 +82,14 @@ export function wholeNumbers(tokens: Token[], own: ReadonlyMap<string, boolean[]
 			const name = token.text === '(' ? (before?.kind === 'word' && !BEFORE_A_BRACKET.has(before.text) ? before.text : null) : '';
 			if (now) { now.first ??= token; if (name !== null) now.plain = false; }
 			if (name && isEither(name) && !own.has(name)) found.calls.add(before!);
-			open.push({ name, place: 0, plain: true, whole: false });
+			open.push({ name, place: 0, plain: true, whole: false, found: [] });
 		} else if (token.text === ')' || token.text === ']' || token.text === '}') {
 			const done = open.pop(), outer = open.at(-1);
-			if (done?.name) settle(done);
+			if (done?.name) {
+				settle(done);
+				const ways = own.get(done.name);
+				for (const { place, first, last } of done.found) if (ways ? wantsPoint(ways, place, done.place + 1) : POINTED.has(done.name)) { found.from.add(first); found.to.add(last); }
+			}
 			// A bracket for its own sake, as in `(1 + 2)`, belongs to what stands around it.
 			else if (done && done.name === null && outer) { outer.plain &&= done.plain && done.place === 0; outer.whole ||= done.whole; }
 		} else if (now) {

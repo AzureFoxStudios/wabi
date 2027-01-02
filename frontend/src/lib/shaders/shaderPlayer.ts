@@ -194,6 +194,7 @@ export class ShaderPlayer {
 	rest(on: boolean) {
 		if (this.resting === on) return;
 		this.resting = on;
+		if (on && this.fence) this.unseen = true;
 		this.last = performance.now();
 		if (!on) this.next();
 	}
