@@ -175,11 +175,13 @@ app.whenReady().then(() => {
 	});
 	/** Never a number that isn't a process of the page's: 0, when it is gone already, would mean a whole group. */
 	function endPage() {
+		const ids = new Set();
 		let frames = [];
 		try { frames = page.mainFrame.framesInSubtree; } catch { /* gone already */ }
-		for (const frame of frames) {
+		for (const frame of frames) try { ids.add(frame.osProcessId); } catch { /* gone already */ }
+		for (const id of ids) {
 			try {
-				if (frame.osProcessId > 0) process.kill(frame.osProcessId, 'SIGKILL');
+				if (id > 0) process.kill(id, 'SIGKILL');
 			} catch { /* gone already */ }
 		}
 	}
