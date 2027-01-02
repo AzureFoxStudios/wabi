@@ -76,12 +76,11 @@
 	.flow {
 		--flow-paper: var(--w-bg);
 		--flow-fill: color-mix(in srgb, var(--w-text) 5%, var(--flow-paper));
-		--flow-line: color-mix(in srgb, var(--w-text) 52%, var(--flow-paper));
+		--flow-line: var(--w-mute);
 		--flow-1: var(--w-accent);
 		--flow-2: color-mix(in srgb, var(--flow-second, var(--w-online)) 84%, var(--w-text));
 		--flow-3: color-mix(in srgb, var(--w-seal) 84%, var(--w-text));
 		--flow-4: color-mix(in srgb, var(--flow-fourth, var(--w-warn)) 84%, var(--w-text));
-		--flow-alert: var(--w-warn);
 		container: flow / inline-size;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
@@ -196,6 +195,8 @@
 	}
 	/* What travels, on the lines and in the key. */
 	.flow :global(.tok) {
+		stroke: var(--flow-paper);
+		stroke-width: 1.5;
 		fill: var(--w-text);
 	}
 	.flow :global(.tok--dot) {

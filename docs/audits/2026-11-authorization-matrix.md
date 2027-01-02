@@ -203,11 +203,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/incidents.rs:15` | API | `/incidents` | `/{channel_id}` | GET/POST | `list_incidents, create_incident` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/incidents.rs:16` | API | `/incidents` | `/{channel_id}/{incident_id}` | GET/PUT | `get_incident, update_incident` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/incidents.rs:20` | API | `/incidents` | `/{channel_id}/{incident_id}/resolve` | POST | `resolve_incident` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/invites.rs:341` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/invites.rs:342` | API | `/invites` | `/look` | POST | `look` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:343` | API | `/invites` | `/{id}` | DELETE/PATCH | `revoke, change` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:344` | API | `/invites` | `/{id}/link` | POST | `copy_again` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/invites.rs:345` | API | `/invites` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/invites.rs:342` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/invites.rs:343` | API | `/invites` | `/look` | POST | `look` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:344` | API | `/invites` | `/{id}` | DELETE/PATCH | `revoke, change` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:345` | API | `/invites` | `/{id}/link` | POST | `copy_again` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:346` | API | `/invites` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/jobs.rs:98` | API | `/jobs` | `/` | GET/POST | `list_jobs, submit_job` | AuthUser bearer, admin |
 | `core/crates/wabi-server/src/api/jobs.rs:99` | API | `/jobs` | `/claim` | POST | `claim_job` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/jobs.rs:100` | API | `/jobs` | `/{job_id}/result` | POST | `report_result` | no handler-level token — REVIEW |

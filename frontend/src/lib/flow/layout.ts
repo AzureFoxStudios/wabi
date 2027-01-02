@@ -1,3 +1,5 @@
+import { BIG, corners, edge, gapAt, HALF, halfOf, INTO_TIP, port, TIP, type Form, type Turn } from './signs';
+
 // ---------------------------------------------------------------------------
 // Where everything stands. A map fits any width: on a phone the columns move
 // together and names break into more lines, but text is never made smaller than
@@ -6,14 +8,16 @@
 // Nothing here knows about Svelte or the page. Text is measured by whoever asks.
 // ---------------------------------------------------------------------------
 
-export type Form = 'drop' | 'round' | 'hex' | 'diamond' | 'badge' | 'drain' | 'box';
 export type TextStyle = 'name' | 'note' | 'wire';
 export type SizeOf = (text: string, style: TextStyle, most: number) => { w: number; h: number };
 
 export interface Shape {
 	id: string;
 	form: Form;
+	/** Empty when the small words say it all. */
 	name: string;
+	/** The name is small and grey too, like everything that stands beside a sign. */
+	quiet?: boolean;
 	note?: string;
 	/** Column and row, from 1. */
 	at?: [number, number];
@@ -43,6 +47,7 @@ export interface Placed {
 	/** Half as wide and half as high as the shape. */
 	w: number;
 	h: number;
+	turn?: Turn;
 	label: Rect & { side: LabelSide };
 }
 export interface Routed {
@@ -52,9 +57,9 @@ export interface Routed {
 	/** x, y, x, y ... at even steps, for whatever travels along it. */
 	points: number[];
 	length: number;
-	/** Tip and direction of the arrow. */
-	tip: { x: number; y: number; angle: number };
-	label?: Rect;
+	/** Tip, direction and length of the arrow. */
+	tip: { x: number; y: number; angle: number; size: number };
+	label?: Rect & { align: 'start' | 'center' | 'end' };
 }
 export interface Layout {
 	width: number;
@@ -66,12 +71,18 @@ export interface Layout {
 	wires: Routed[];
 }
 
-const HALF: Record<Form, [number, number]> = { drop: [20, 23], round: [31, 31], hex: [25, 22], diamond: [23, 23], badge: [28, 28], drain: [23, 23], box: [60, 24] };
-const BIG = 46;
 const PAD = 8;
 /** Narrower than this and a column can't hold a word. */
 const LEAST_COLUMN = 70;
 const WIDEST_NAME = 156;
+/** Words to the right of a sign break early and stay close to it. */
+const WIDEST_ASIDE = 84;
+/** How long a line is from sign to sign: straight down, to the side, and how much more when a dotted one runs in between. */
+const DOWN = 43;
+const SLANTED = 53;
+const LANE = 29;
+/** Between a name and the small words under it. */
+export const BELOW_NAME = 2;
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 const mean = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0) / list.length;
@@ -102,7 +113,8 @@ interface Grid {
 function gridOf(shapes: readonly Shape[], wires: readonly Wire[], width: number): Grid {
 	const placedBy = shapes.filter((shape) => shape.at);
 	if (placedBy.length === shapes.length) {
-		const across = Math.max(1, ...shapes.map((shape) => Math.ceil(shape.at![0])));
+		// A little to the right of the last column is still in it.
+		const across = Math.max(1, ...shapes.map((shape) => Math.ceil(shape.at![0] - 0.25)));
 		if (width / across >= LEAST_COLUMN) {
 			const levels = [...new Set(shapes.map((shape) => shape.at![1]))].sort((a, b) => a - b);
 			return {
@@ -263,17 +275,35 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 		const room = row.filter((other) => other !== id).map((other) => Math.abs(grid.columns!.get(other)! - col) * column - (byId.get(other)!.big ? big : HALF[byId.get(other)!.form][0] * scale) - 34);
 		return Math.max(84, 2 * Math.min(Infinity, ...room));
 	};
+	const rowOf = new Map(grid.rows.flatMap((row, r) => row.map((id) => [id, r] as const)));
+	/** The way through a step: to what it makes, or away from what it takes. */
+	const turnOf = (id: string): Turn => {
+		const mine = rowOf.get(id)!;
+		const spot = (other: string) => grid.columns?.get(other) ?? grid.rows[rowOf.get(other)!].indexOf(other);
+		const outs = wires.filter((wire) => wire.kind === 'flow' && wire.from === id).map((wire) => wire.to);
+		const ins = wires.filter((wire) => wire.kind === 'flow' && wire.to === id).map((wire) => wire.from);
+		const rows = (others: string[], dir: number) => others.map((other) => Math.sign(rowOf.get(other)! - mine) * dir);
+		const ahead = outs.length ? rows(outs, 1) : rows(ins, -1);
+		if (ahead.includes(1) || !ahead.length) return down ? 'down' : 'right';
+		if (ahead.includes(0)) {
+			const [other, dir] = outs.length ? [outs.find((to) => rowOf.get(to) === mine)!, 1] : [ins.find((from) => rowOf.get(from) === mine)!, -1];
+			const on = (spot(other) - spot(id)) * dir > 0;
+			return down ? (on ? 'right' : 'left') : on ? 'down' : 'up';
+		}
+		return down ? 'up' : 'left';
+	};
+	const turns = new Map(shapes.filter((shape) => shape.form === 'step').map((shape) => [shape.id, turnOf(shape.id)]));
 	const half = (shape: Shape): [number, number] => {
 		if (shape.form === 'box') {
-			const most = Math.min(190, column < 110 ? column - 4 : column * (down ? 1.2 : 1.05) - 8, besideBox(shape.id));
+			const most = Math.min(200, column < 110 ? column - 4 : column * (down ? 1.25 : 1.05) - 8, besideBox(shape.id));
 			const inner = labelSize(shape, most - 16, sizeOf);
-			return [Math.min(most, Math.max(84, inner.w + 20)) / 2, inner.h / 2 + 9];
+			return [Math.min(most, Math.max(84, column < 130 ? inner.w + 16 : most)) / 2, Math.max(HALF.box[1] * scale, inner.h / 2 + 8)];
 		}
 		if (shape.big) return [big, big];
-		return [HALF[shape.form][0] * scale, HALF[shape.form][1] * scale];
+		const [w, h] = halfOf(shape.form, turns.get(shape.id));
+		return [w * scale, h * scale];
 	};
 	const halves = new Map(shapes.map((shape) => [shape.id, half(shape)]));
-	const rowOf = new Map(grid.rows.flatMap((row, r) => row.map((id) => [id, r] as const)));
 
 	// Which side of a shape is free for its name.
 	const touches = (id: string, dir: 1 | -1) =>
@@ -290,14 +320,26 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 		return name.w <= big * 1.6 && name.h <= 20;
 	};
 	const sides = new Map<string, LabelSide>();
-	for (const shape of shapes) {
-		const { id } = shape;
-		if (inside(shape)) sides.set(id, 'inside');
-		else if (!down) sides.set(id, 'below');
-		else if (!touches(id, 1)) sides.set(id, 'below');
-		else if (!touches(id, -1)) sides.set(id, 'above');
-		else sides.set(id, 'right');
-	}
+	for (const shape of shapes) if (inside(shape)) sides.set(shape.id, 'inside');
+	const textOf = (id: string, widest: number) => labelSize(byId.get(id)!, widest, sizeOf);
+	/** Where the words of this sign belong. Needs to know what stands left and right. */
+	const sideOf = ({ id, form }: Shape): LabelSide => {
+		if (form === 'source') return down && touches(id, -1) ? 'right' : 'above';
+		if (!down) return 'below';
+		if (form === 'round' || form === 'fork') return rowOf.get(id) === 0 ? 'above' : rowOf.get(id) === grid.rows.length - 1 ? 'below' : 'right';
+		const turn = turns.get(id);
+		if (form === 'diamond' || turn === 'down' || turn === 'up') return 'right';
+		// Under it, unless a line on its way down runs through there.
+		const deep = halves.get(id)![1] + 14;
+		const wide = textOf(id, WIDEST_NAME).w / 2 + 5;
+		const crossed = wires.some((wire) => {
+			if (wire.kind !== 'flow' || (wire.from !== id && wire.to !== id)) return false;
+			const other = wire.from === id ? wire.to : wire.from;
+			const rows = rowOf.get(other)! - rowOf.get(id)!;
+			return rows > 0 && (Math.abs(x.get(other)! - x.get(id)!) * deep) / (rows * 110 * scale) < wide;
+		});
+		return !crossed ? 'below' : touches(id, -1) ? 'right' : 'above';
+	};
 
 	const x = new Map<string, number>();
 	const y = new Map<string, number>();
@@ -311,8 +353,11 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 			const near = (id: string, dir: number) => wires.filter((wire) => wire.from === id || wire.to === id).map((wire) => (wire.from === id ? wire.to : wire.from)).filter((other) => Math.sign(rowOf.get(other)! - rowOf.get(id)!) === dir);
 			const room = (id: string) => {
 				const shape = byId.get(id)!;
-				const text = labelSize(shape, Math.min(WIDEST_NAME, Math.max(LEAST_COLUMN - 6, column - 10)), sizeOf);
-				return Math.max(halves.get(id)![0], sides.get(id) === 'inside' ? 0 : text.w / 2);
+				const [w] = halves.get(id)!;
+				if (sides.get(id) === 'inside') return w;
+				const aside = shape.form === 'diamond' || turns.get(id) === 'down';
+				const text = textOf(id, Math.min(aside ? WIDEST_ASIDE : WIDEST_NAME, Math.max(LEAST_COLUMN - 6, column - 10)));
+				return aside && w * 2 + 8 + text.w < column ? w + 4 + text.w / 2 : Math.max(w, text.w / 2);
 			};
 			for (let pass = 0; pass < 14; pass++) {
 				const dir = pass % 2 ? 1 : -1;
@@ -334,6 +379,7 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 			const to = Math.max(...[...byId.keys()].map((id) => x.get(id)! + room(id)));
 			for (const id of byId.keys()) x.set(id, x.get(id)! + (width - from - to) / 2);
 		}
+		for (const shape of shapes) if (!sides.has(shape.id)) sides.set(shape.id, sideOf(shape));
 		// Names may be as wide as the room to the next one in the row.
 		for (const [r, row] of grid.rows.entries()) {
 			row.forEach((id, i) => {
@@ -356,13 +402,15 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 						}
 						return far - halves.get(id)![0] - 8;
 					};
-					const words = Math.min(WIDEST_NAME, Math.max(free(1), free(-1)));
+					const { form } = byId.get(id)!;
+					const widest = form === 'diamond' || form === 'step' ? WIDEST_ASIDE : WIDEST_NAME;
+					const words = Math.min(widest, Math.max(free(1), free(-1)));
 					const need = Math.min(58, labelSize(byId.get(id)!, 58, sizeOf).w);
 					// Not even room for a word beside it: under it then, and the line runs behind.
 					if (words < need) sides.set(id, 'below');
 					else {
 						if (free(1) < need || (level(id) && free(-1) > free(1))) sides.set(id, 'left');
-						room = Math.min(WIDEST_NAME, free(sides.get(id) === 'left' ? -1 : 1));
+						room = Math.min(widest, free(sides.get(id) === 'left' ? -1 : 1));
 					}
 				}
 				most.set(id, Math.max(52, room));
@@ -370,6 +418,7 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 		}
 	} else {
 		grid.rows.forEach((row, r) => row.forEach((id) => x.set(id, pad + (r + 0.5) * column)));
+		for (const shape of shapes) if (!sides.has(shape.id)) sides.set(shape.id, sideOf(shape));
 		for (const id of byId.keys()) most.set(id, Math.min(WIDEST_NAME, column - 8));
 	}
 	for (const shape of shapes) labels.set(shape.id, sides.get(shape.id) === 'inside' ? { w: 0, h: 0 } : labelSize(shape, most.get(shape.id)!, sizeOf));
@@ -378,29 +427,54 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 		const side = sides.get(id)!;
 		const label = labels.get(id)!;
 		const h = halves.get(id)![1];
-		if ((dir === 'down' && side === 'below') || (dir === 'up' && side === 'above')) return h + 5 + label.h;
+		if ((dir === 'down' && side === 'below') || (dir === 'up' && side === 'above')) return h + OFF + 4 + label.h;
 		if (side === 'left' || side === 'right') return Math.max(h, label.h / 2);
 		return h;
 	};
 	let height = 0;
 	if (down) {
-		const between = 38 * clamp(scale, 0.86, 1);
-		let at = 4;
+		const air = clamp(scale, 0.86, 1);
+		/** How far the sign itself goes up and down. */
+		const ends = (id: string): [number, number] => {
+			const ys = corners(byId.get(id)!.form, ...halves.get(id)!, turns.get(id))?.map(([, at]) => at);
+			return ys ? [-Math.min(...ys), Math.max(...ys)] : [halves.get(id)![1], halves.get(id)![1]];
+		};
+		/** The room a sign and its words take, as if it stood at height 0. */
+		const room = (id: string): (Rect & { words: boolean })[] => {
+			const [w, h] = halves.get(id)!;
+			const sign = { x: x.get(id)! - w, y: -h, w: 2 * w, h: 2 * h, words: false };
+			return sides.get(id) === 'inside' ? [sign] : [sign, { ...labelRect(byId.get(id)!.form, x.get(id)!, 0, w, h, labels.get(id)!, sides.get(id)!, width), words: true }];
+		};
+		const rooms = new Map([...byId.keys()].map((id) => [id, room(id)]));
+		const centres: number[] = [];
 		grid.rows.forEach((row, r) => {
-			const up = Math.max(...row.map((id) => reach(id, 'up')));
-			const low = Math.max(...row.map((id) => reach(id, 'down')));
-			const centre = at + up;
-			for (const id of row) y.set(id, centre);
-			// Words on a line need a little more air.
-			const next = new Set(grid.rows[r + 1] ?? []);
-			const words = wires.filter((wire) => wire.label && ((row.includes(wire.from) && next.has(wire.to)) || (row.includes(wire.to) && next.has(wire.from))));
-			const tall = Math.max(0, ...words.map((wire) => sizeOf(wire.label!, 'wire', Math.min(120, column - 6)).h));
-			at = centre + low + Math.max(between, tall ? tall + 20 : 0);
-			height = centre + low;
+			/** A rule reaches this one from below, so its dotted line has to pass in between. */
+			const reached = (id: string) => wires.some((wire) => wire.kind === 'rule' && wire.to === id && rowOf.get(wire.from)! >= r);
+			let at = r ? centres[r - 1] + 40 * scale : Math.max(...row.map((id) => reach(id, 'up'))) + 4;
+			for (const wire of wires) {
+				if (wire.kind !== 'flow') continue;
+				const [up, low] = rowOf.get(wire.from)! < rowOf.get(wire.to)! ? [wire.from, wire.to] : [wire.to, wire.from];
+				if (rowOf.get(up) !== r - 1 || rowOf.get(low) !== r) continue;
+				const straight = Math.abs(x.get(up)! - x.get(low)!) < 30;
+				// Words on a line need a little more room.
+				const words = wire.label ? sizeOf(wire.label, 'wire', Math.min(120, column - 6)).h + 24 : 0;
+				// A slanted line leaves a round sign at its side and not at its foot.
+				const foot = straight ? ends(up)[1] : Math.min(ends(up)[1], HALF.diamond[1] * scale);
+				at = Math.max(at, centres[r - 1] + foot + Math.max((straight ? DOWN : SLANTED) * air + (reached(up) ? LANE * air : 0), words) + ends(low)[0]);
+			}
+			for (let q = 0; q < r; q++) for (const one of grid.rows[q].flatMap((id) => rooms.get(id)!)) for (const two of row.flatMap((id) => rooms.get(id)!)) {
+				if (one.x < two.x + two.w + 6 && two.x < one.x + one.w + 6) at = Math.max(at, centres[q] + one.y + one.h - two.y + (one.words || two.words ? 12 : 24));
+			}
+			centres.push(at);
+			for (const id of row) y.set(id, at);
+			height = Math.max(height, at + Math.max(...row.map((id) => reach(id, 'down'))));
 		});
 	} else {
 		const tall = (id: string) => ({ up: reach(id, 'up'), down: reach(id, 'down') });
 		const near = (id: string) => wires.filter((wire) => wire.kind === 'flow' && (wire.from === id || wire.to === id)).map((wire) => (wire.from === id ? wire.to : wire.from));
+		const need = (row: string[]) => row.slice(1).map((id, i) => tall(row[i]).down + tall(id).up + 20);
+		// The same distance in every column, so that what belongs together stands level.
+		const pitch = Math.max(0, ...grid.rows.flatMap(need));
 		grid.rows.forEach((row) => row.forEach((id, i) => y.set(id, i * 110)));
 		for (let pass = 0; pass < 14; pass++) {
 			for (const row of pass % 2 ? [...grid.rows].reverse() : grid.rows) {
@@ -408,7 +482,7 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 					const others = near(id).filter((other) => rowOf.get(other) !== rowOf.get(id));
 					return others.length ? mean(others.map((other) => y.get(other)!)) : y.get(id)! ;
 				});
-				const apart = row.slice(1).map((id, i) => tall(row[i]).down + tall(id).up + 20);
+				const apart = need(row).map((least) => Math.max(least, Math.min(pitch, least * 1.5)));
 				spread(wishes, apart, -1e6, 1e6).forEach((at, i) => y.set(row[i], at));
 			}
 		}
@@ -421,22 +495,28 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 	for (const shape of shapes) {
 		const { id } = shape;
 		const [w, h] = halves.get(id)!;
-		placed.set(id, { id, x: x.get(id)!, y: y.get(id)!, w, h, label: { ...labelRect(x.get(id)!, y.get(id)!, w, h, labels.get(id)!, sides.get(id)!, width), side: sides.get(id)! } });
+		const turn = turns.get(id);
+		placed.set(id, { id, x: x.get(id)!, y: y.get(id)!, w, h, ...(turn ? { turn } : {}), label: { ...labelRect(shape.form, x.get(id)!, y.get(id)!, w, h, labels.get(id)!, sides.get(id)!, width), side: sides.get(id)! } });
 	}
 	return { height, scale, direction: grid.direction, shapes: placed };
 }
 
-function labelSize(shape: Pick<Shape, 'name' | 'note'>, most: number, sizeOf: SizeOf): { w: number; h: number } {
-	const name = sizeOf(shape.name, 'name', most);
+function labelSize(shape: Pick<Shape, 'name' | 'note' | 'quiet'>, most: number, sizeOf: SizeOf): { w: number; h: number } {
+	const name = shape.name ? sizeOf(shape.name, shape.quiet ? 'note' : 'name', most) : { w: 0, h: 0 };
 	if (!shape.note) return name;
 	const note = sizeOf(shape.note, 'note', most);
-	return { w: Math.max(name.w, note.w), h: name.h + note.h };
+	return { w: Math.max(name.w, note.w), h: name.h + (name.h && !shape.quiet ? BELOW_NAME : 0) + note.h };
 }
 
-function labelRect(x: number, y: number, w: number, h: number, size: { w: number; h: number }, side: LabelSide, width: number): Rect {
+/** From a sign to its words. */
+const OFF = 5;
+
+function labelRect(form: Form, x: number, y: number, w: number, h: number, size: { w: number; h: number }, side: LabelSide, width: number): Rect {
 	if (side === 'inside') return { x: x - w, y: y - h, w: 2 * w, h: 2 * h };
-	const left = side === 'right' ? x + w + 7 : side === 'left' ? x - w - 7 - size.w : clamp(x - size.w / 2, 1, Math.max(1, width - size.w - 1));
-	const top = side === 'below' ? y + h + 5 : side === 'above' ? y - h - 5 - size.h : y - size.h / 2;
+	const left = side === 'right' ? x + w + 8 : side === 'left' ? x - w - 8 - size.w : clamp(x - size.w / 2, 1, Math.max(1, width - size.w - 1));
+	// Beside a step they start as high as the step does; over a tip they need more air than over a round one.
+	const beside = form === 'step' ? Math.min(-h * 0.8, -size.h / 2) : -size.h / 2;
+	const top = side === 'below' ? y + h + OFF : side === 'above' ? y - h - (form === 'source' ? OFF + 4 : OFF) - size.h : y + beside;
 	return { x: left, y: top, w: size.w, h: size.h };
 }
 
@@ -452,16 +532,6 @@ const ROOM = 28;
 const MOST_LANES = 12;
 const FEW_LANES = 4;
 const CROWDED = 60;
-
-/** How far from the middle the edge of a shape is, in this direction. */
-function edge(form: Form, w: number, h: number, dx: number, dy: number): number {
-	const long = Math.hypot(dx, dy) || 1;
-	const ux = Math.abs(dx / long);
-	const uy = Math.abs(dy / long);
-	if (form === 'diamond') return 1 / (ux / w + uy / h);
-	if (form === 'box' || form === 'badge') return Math.min(ux ? w / ux : Infinity, uy ? h / uy : Infinity);
-	return (w * h) / Math.hypot(h * ux, w * uy);
-}
 
 const overlap = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
@@ -563,31 +633,41 @@ interface Way {
 	/** What it costs at least, before anybody has looked at what is in the way. */
 	least: number;
 	extra: number;
+	/** Out of the sign, along a lane between two rows, and into the other one. */
+	lane?: { shift: number; s: number; e: number; lane: number };
+	/** A smaller arrow, where two signs leave no room for a whole one. */
+	tip?: number;
 	/** Drawn only for a way that may still win. */
 	draw(): { d: string; chain: Chain };
 }
 const PER_FLOW = 0.12;
 const PER_DOTTED = 0.07;
 
-function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number): Way | null {
-	const dx = b.x - a.x;
-	const dy = b.y - a.y;
+function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number, tip: number): Way | null {
+	const pa = port(a, b, true);
+	const pb = port(b, a, false);
+	const from = pa ?? [a.x, a.y];
+	const to = pb ?? [b.x, b.y];
+	const dx = to[0] - from[0];
+	const dy = to[1] - from[1];
 	const far = Math.hypot(dx, dy) || 1;
 	const off = clamp(bend * far, -150, 150);
-	const cx = (a.x + b.x) / 2 + (-dy / far) * off;
-	const cy = (a.y + b.y) / 2 + (dx / far) * off;
-	const out = edge(fa, a.w, a.h, cx - a.x, cy - a.y) + 3;
-	const into = edge(fb, b.w, b.h, cx - b.x, cy - b.y) + 10;
-	const la = Math.hypot(cx - a.x, cy - a.y) || 1;
-	const lb = Math.hypot(cx - b.x, cy - b.y) || 1;
-	if (!bend && out + into > far - 2) return null;
-	const ax = a.x + ((cx - a.x) / la) * out;
-	const ay = a.y + ((cy - a.y) / la) * out;
-	const bx = b.x + ((cx - b.x) / lb) * into;
-	const by = b.y + ((cy - b.y) / lb) * into;
+	const cx = (from[0] + to[0]) / 2 + (-dy / far) * off;
+	const cy = (from[1] + to[1]) / 2 + (dx / far) * off;
+	const out = (pa ? 0 : edge(fa, a.w, a.h, cx - a.x, cy - a.y, a.turn)) + gapAt(fa);
+	let into = (pb ? 0 : edge(fb, b.w, b.h, cx - b.x, cy - b.y, b.turn)) + gapAt(fb) - INTO_TIP;
+	const size = bend ? tip : Math.min(tip, far - 2 - out - into);
+	if (size < 4) return null;
+	into += size;
+	const la = Math.hypot(cx - from[0], cy - from[1]) || 1;
+	const lb = Math.hypot(cx - to[0], cy - to[1]) || 1;
+	const ax = from[0] + ((cx - from[0]) / la) * out;
+	const ay = from[1] + ((cy - from[1]) / la) * out;
+	const bx = to[0] + ((cx - to[0]) / lb) * into;
+	const by = to[1] + ((cy - to[1]) / lb) * into;
 	const straight = Math.hypot(bx - ax, by - ay);
-	if (!bend) return { extra: 0, least: straight * PER_DOTTED, draw: () => ({ d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]] }) };
-	const extra = 6 + Math.abs(bend) * 26;
+	if (!bend) return { extra: 0, tip: size, least: straight * PER_DOTTED, draw: () => ({ d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]] }) };
+	const extra = 26 + Math.abs(bend) * 26;
 	return {
 		extra,
 		least: extra + straight * PER_DOTTED,
@@ -602,34 +682,13 @@ function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number): Way | nu
 	};
 }
 
-/** Straight pieces with round corners. */
+/** Straight pieces with square corners. */
 function angled(raw: Chain, more = 0): Way {
-	const corners = raw.filter(([x, y], i) => !i || Math.hypot(x - raw[i - 1][0], y - raw[i - 1][1]) > 0.5);
-	const extra = 4 * (corners.length - 2) + more;
+	const chain = raw.filter(([x, y], i) => !i || Math.hypot(x - raw[i - 1][0], y - raw[i - 1][1]) > 0.5);
+	const extra = 4 * (chain.length - 2) + more;
 	let long = 0;
-	for (let i = 1; i < corners.length; i++) long += Math.hypot(corners[i][0] - corners[i - 1][0], corners[i][1] - corners[i - 1][1]);
-	return { extra, least: extra + (long - 6 * corners.length) * PER_DOTTED, draw: () => rounded(corners) };
-}
-
-function rounded(corners: Chain): { d: string; chain: Chain } {
-	let d = `M${n1(corners[0][0])} ${n1(corners[0][1])}`;
-	const chain: Chain = [corners[0]];
-	for (let i = 1; i < corners.length; i++) {
-		const [x, y] = corners[i];
-		const next = corners[i + 1];
-		if (!next) {
-			d += `L${n1(x)} ${n1(y)}`;
-			chain.push([x, y]);
-			break;
-		}
-		const [px, py] = corners[i - 1];
-		const r = Math.min(8, Math.hypot(x - px, y - py) / 2, Math.hypot(next[0] - x, next[1] - y) / 2);
-		const before: [number, number] = [x - Math.sign(x - px) * r, y - Math.sign(y - py) * r];
-		const after: [number, number] = [x + Math.sign(next[0] - x) * r, y + Math.sign(next[1] - y) * r];
-		d += `L${n1(before[0])} ${n1(before[1])}Q${n1(x)} ${n1(y)} ${n1(after[0])} ${n1(after[1])}`;
-		chain.push(before, [(before[0] + 2 * x + after[0]) / 4, (before[1] + 2 * y + after[1]) / 4], after);
-	}
-	return { d, chain };
+	for (let i = 1; i < chain.length; i++) long += Math.hypot(chain[i][0] - chain[i - 1][0], chain[i][1] - chain[i - 1][1]);
+	return { extra, least: extra + long * PER_DOTTED, draw: () => ({ chain, d: chain.map(([x, y], i) => `${i ? 'L' : 'M'}${n1(x)} ${n1(y)}`).join('') }) };
 }
 
 function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places & { width: number }, sizeOf: SizeOf): Routed[] {
@@ -639,7 +698,7 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 	const left = Math.min(...all.map((one) => Math.min(one.x - one.w, one.label.x)));
 	const ys = [...new Set(all.map((one) => Math.round(one.y)))].sort((a, b) => a - b);
 	const laneY = [...ys.slice(1).map((_, i) => laneBetween(all, ys[i], ys[i + 1])).flatMap((lane) => lane), placed.height + 8];
-	const laneX = [Math.max(3, left - 9), Math.max(3, left - 3), Math.min(placed.width - 3, right - 6), ...gapsX(all)];
+	const laneX = [Math.max(3, left - 14), Math.max(3, left - 5), Math.min(placed.width - 3, right - 6), ...gapsX(all)];
 	const mostLanes = wires.length > CROWDED ? FEW_LANES : MOST_LANES;
 	const done: Routed[] = [];
 	const chains: { chain: Chain; box: Rect }[] = [];
@@ -673,9 +732,9 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 				const mine = other.id === wire.from || other.id === wire.to;
 				const w = other.w + (mine ? -4 : 5);
 				const h = other.h + (mine ? -4 : 5);
-				if (Math.abs(px - other.x) < w && Math.abs(py - other.y) < h && Math.hypot(px - other.x, py - other.y) < edge(form.get(other.id)!, w, h, px - other.x, py - other.y)) cost += 40;
+				if (Math.abs(px - other.x) < w && Math.abs(py - other.y) < h && Math.hypot(px - other.x, py - other.y) < edge(form.get(other.id)!, w, h, px - other.x, py - other.y, other.turn)) cost += 40;
 				const text = other.label;
-				if (text.side !== 'inside' && px > text.x - 2 && px < text.x + text.w + 2 && py > text.y - 1 && py < text.y + text.h + 1) cost += mine ? 5 : 9;
+				if (text.side !== 'inside' && px > text.x - 2 && px < text.x + text.w + 2 && py > text.y - 1 && py < text.y + text.h + 1) cost += wire.kind === 'flow' ? 3 : mine ? 5 : 9;
 			}
 		}
 		for (const other of chains) {
@@ -694,8 +753,12 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 	const far = (wire: Wire) => {
 		const a = placed.shapes.get(wire.from)!;
 		const b = placed.shapes.get(wire.to)!;
-		return Math.hypot(a.x - b.x, a.y - b.y) + (wire.kind === 'flow' ? 0 : 1e5);
+		const long = Math.hypot(a.x - b.x, a.y - b.y);
+		// Of a rule's lines the longest shows the way, and the others branch off it.
+		return wire.kind === 'flow' ? long : wire.kind === 'hint' ? 1e5 + long : 3e5 - long;
 	};
+	/** The lane a rule took to a row of signs, for its next line to the same row. */
+	const taken = new Map<string, { shift: number; s: number; e: number; lane: number }>();
 	for (const wire of [...wires].sort((a, b) => far(a) - far(b))) {
 		const a = placed.shapes.get(wire.from)!;
 		const b = placed.shapes.get(wire.to)!;
@@ -707,56 +770,68 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 		const level = Math.abs(a.x - b.x) < 8 || Math.abs(a.y - b.y) < 8;
 		const bends = wire.kind === 'rule' ? (level ? [0] : []) : [0, 0.12, -0.12, 0.2, -0.2, 0.3, -0.3, 0.42, -0.42, 0.6, -0.6, 0.9, -0.9];
 		for (const bend of bends) {
-			const way = curve(a, fa, b, fb, bend);
+			const way = curve(a, fa, b, fb, bend, TIP[wire.kind]);
 			if (way && wire.kind === 'hint') {
 				way.extra += 10;
 				way.least += 10;
 			}
 			ways.push(way);
 		}
+		const row = `${wire.from}\n${Math.round(b.y)}`;
+		const shared = wire.kind === 'rule' ? taken.get(row) : undefined;
 		if (wire.kind === 'rule' || (wire.kind === 'hint' && !twin)) {
 			// Only the lanes nearby: in a map of thirty rows there are too many to try them all.
 			const [upper, lower] = a.y < b.y ? [a.y, b.y] : [b.y, a.y];
 			const off = (lane: number) => Math.max(0, upper - lane, lane - lower);
 			const lanes = laneY.length <= mostLanes ? laneY : [...laneY].sort((p, q) => off(p) - off(q)).slice(0, mostLanes);
-			const tipX = (side: number) => b.x + side * (b.w + 10);
-			const tipY = (side: number) => b.y + side * (b.h + 10);
-			for (const s of [-1, 1]) {
+			const tipX = (side: number) => b.x + side * (b.w + 4.6 + TIP[wire.kind] - INTO_TIP);
+			const tipY = (side: number) => b.y + side * (b.h + 4.6 + TIP[wire.kind] - INTO_TIP);
+			// A box is wide enough to be left near its ends as well.
+			for (const s of [-1, 1]) for (const shift of fa === 'box' ? [0, -0.46 * a.w, 0.46 * a.w] : [0]) {
 				const ax = a.x + s * (a.w + 2);
 				const ay = a.y + s * (a.h + 2);
 				for (const e of [-1, 1]) {
-					for (const lane of laneX)
+					if (!shift) for (const lane of laneX)
 						for (const aside of [0, 9, -9]) if ((lane - ax) * s >= 0 && (lane - tipX(e)) * e >= (aside ? 4 : 0)) ways.push(angled([[ax, a.y], [lane, a.y], [lane, b.y + aside], [tipX(e), b.y + aside]], aside ? 8 : 0));
 					for (const lane of lanes)
-						for (const aside of [0, 9, -9]) if ((lane - ay) * s >= 0 && (lane - tipY(e)) * e >= 4) ways.push(angled([[a.x, ay], [a.x, lane], [b.x + aside, lane], [b.x + aside, tipY(e)]]));
-					if ((b.x - ax) * s >= 0 && (a.y - tipY(e)) * e >= 0) ways.push(angled([[ax, a.y], [b.x, a.y], [b.x, tipY(e)]]));
-					if ((b.y - ay) * s >= 0 && (a.x - tipX(e)) * e >= 0) ways.push(angled([[a.x, ay], [a.x, b.y], [tipX(e), b.y]]));
-					for (const lane of laneX)
+						for (const aside of [0, 9, -9]) if ((lane - ay) * s >= 0 && (lane - tipY(e)) * e >= 4) {
+							const same = shared && shared.shift === shift && shared.s === s && shared.e === e && shared.lane === lane;
+							if (shared && !same) continue;
+							ways.push({ ...angled([[a.x + shift, ay], [a.x + shift, lane], [b.x + aside, lane], [b.x + aside, tipY(e)]], shift ? 1 : 0), lane: { shift, s, e, lane } });
+						}
+					if (!shift && (b.x - ax) * s >= 0 && (a.y - tipY(e)) * e >= 0) ways.push(angled([[ax, a.y], [b.x, a.y], [b.x, tipY(e)]]));
+					if ((b.y - ay) * s >= 0 && (a.x + shift - tipX(e)) * e >= 0) ways.push(angled([[a.x + shift, ay], [a.x + shift, b.y], [tipX(e), b.y]], shift ? 1 : 0));
+					if (!shift) for (const lane of laneX)
 						for (const low of lanes) if ((lane - ax) * s >= 0 && (low - tipY(e)) * e >= 4) ways.push(angled([[ax, a.y], [lane, a.y], [lane, low], [b.x + 9 * s, low], [b.x + 9 * s, tipY(e)]]));
 				}
 			}
 		}
-		let best: { d: string; chain: Chain; cost: number; points: number[]; length: number } | null = null;
+		let best: { d: string; chain: Chain; cost: number; points: number[]; length: number; lane?: Way['lane']; tip?: number } | null = null;
+		const branches = ways.filter((one) => one?.lane);
 		// The most promising first: most of the others can't win after that and are never looked at.
-		for (const way of ways.filter((one) => one !== null).sort((p, q) => p.least - q.least)) {
+		for (const way of (shared && branches.length ? branches : ways).filter((one) => one !== null).sort((p, q) => p.least - q.least)) {
 			if (best && way.least >= best.cost) break;
 			const { d, chain } = way.draw();
 			const now = price(chain, way.extra, wire, best?.cost ?? Infinity);
-			if (now) best = { d, chain, ...now };
+			if (now) best = { d, chain, ...now, lane: way.lane, tip: way.tip };
 		}
 		if (!best) continue;
+		if (best.lane && !shared) taken.set(row, best.lane);
+		// The lane itself is there already.
+		if (best.lane && shared) best.d = `M${best.chain.slice(-2).map(([x, y]) => `${n1(x)} ${n1(y)}`).join('L')}`;
 		const { chain } = best;
 		const [ex, ey] = chain[chain.length - 1];
 		const [qx, qy] = chain[chain.length - 2];
 		const angle = Math.atan2(ey - qy, ex - qx);
-		done.push({ id: wire.id, kind: wire.kind, d: best.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * 7, y: ey + Math.sin(angle) * 7, angle } });
+		const size = best.tip ?? TIP[wire.kind];
+		done.push({ id: wire.id, kind: wire.kind, d: best.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * (size - INTO_TIP), y: ey + Math.sin(angle) * (size - INTO_TIP), angle, size } });
 		trail.add(chains.length, best.points);
 		chains.push({ chain, box: boxOf(chain) });
 	}
 
-	settleLabels(shapes, placed, trail, sizeOf);
-	const texts: (Rect & { of?: string })[] = all.filter((one) => one.label.side !== 'inside').map((one) => ({ ...one.label, of: one.id }));
 	const tips = done.map(({ tip }): Rect => ({ x: tip.x - 5 - 5 * Math.cos(tip.angle), y: tip.y - 5 - 5 * Math.sin(tip.angle), w: 10, h: 10 }));
+	settleLabels(shapes, placed, trail, tips, sizeOf);
+	const texts: (Rect & { of?: string })[] = all.filter((one) => one.label.side !== 'inside').map((one) => ({ ...one.label, of: one.id }));
 	const byId = new Map(wires.map((wire) => [wire.id, wire]));
 	const spots = wires.length > CROWDED ? [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8] : [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85];
 	// Long words first, they have the fewest places to go.
@@ -765,8 +840,8 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 		if (!words) continue;
 		// Words close to a name read as if they were about that part.
 		const airTo = ({ of }: { of?: string }) => (kind === 'hint' ? 8 : of === from || of === to ? 1 : 6);
-		let best: { rect: Rect; cost: number } | null = null;
-		for (const most of [130, 84, 56]) {
+		let best: { rect: Routed['label'] & object; cost: number } | null = null;
+		for (const most of [130, 84, 62]) {
 			const size = sizeOf(words, 'wire', most);
 			for (const t of spots) {
 				const i = Math.min(line.points.length - 4, Math.max(0, Math.round((t * line.points.length) / 2) * 2));
@@ -774,10 +849,15 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 				const long = Math.hypot(qx - px, qy - py) || 1;
 				const nx = -(qy - py) / long;
 				const ny = (qx - px) / long;
-				for (const s of [1, -1, 0, 1.5, -1.5]) {
-					const away = s * (Math.abs(nx) * (size.w / 2 + 6) + Math.abs(ny) * (size.h / 2 + 4));
-					const rect = { x: px + nx * away - size.w / 2, y: py + ny * away - size.h / 2, w: size.w, h: size.h };
-					let cost = Math.abs(t - 0.5) * 16 + (s === 0 ? 14 : Math.abs(s) > 1 ? 9 : 0) + (most === 130 ? 0 : most === 84 ? 5 : 12);
+				for (const s of [1, -1, 0, 1.5, -1.5, 2.4, -2.4]) {
+					const away = s * (Math.abs(nx) * (size.w / 2 + 8) + Math.abs(ny) * (size.h / 2 + 4));
+					const standing = s !== 0 && Math.abs(nx) > 0.7;
+					const rect = { x: px + nx * away - size.w / 2, y: py + ny * away - size.h / 2, w: size.w, h: size.h, align: !standing ? ('center' as const) : nx * s > 0 ? ('start' as const) : ('end' as const) };
+					// Beside a line that runs up or down, narrow words stay closer to it.
+					let cost = Math.abs(t - 0.5) * 16 + (s === 0 || Math.abs(s) > 2 ? 14 : Math.abs(s) > 1 ? 9 : 0) + (most === 130 ? (standing ? 6 : 0) : most === 84 ? (standing ? 0 : 5) : standing ? 3 : 12);
+					// Wide words pushed far off belong to nothing any more.
+					const off = Math.abs(away) - Math.abs(nx) * (size.w / 2) - Math.abs(ny) * (size.h / 2);
+					if (off > 24) cost += (off - 24) * 1.5;
 					if (rect.x < 0 || rect.x + rect.w > placed.width || rect.y < 0) cost += 400;
 					for (const other of all) cost += overlap(rect, { x: other.x - other.w - 2, y: other.y - other.h - 2, w: 2 * other.w + 4, h: 2 * other.h + 4 }) * (form.get(other.id) === 'diamond' ? 0.5 : 1);
 					for (const text of texts) cost += overlap(rect, { x: text.x - 3, y: text.y - airTo(text), w: text.w + 6, h: text.h + 2 * airTo(text) }) * 1.2;
@@ -802,20 +882,21 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 }
 
 /** Once the lines are there, a name beside a shape may be better off on the other side. */
-function settleLabels(shapes: readonly Shape[], placed: Places & { width: number }, trail: Trail, sizeOf: SizeOf): void {
+function settleLabels(shapes: readonly Shape[], placed: Places & { width: number }, trail: Trail, tips: readonly Rect[], sizeOf: SizeOf): void {
 	const all = [...placed.shapes.values()];
 	const byId = new Map(shapes.map((shape) => [shape.id, shape]));
 	const { width } = placed;
 	for (const one of all) {
 		if (one.label.side === 'inside') continue;
 		const now = one.label.side;
-		const options = [now, ...(['right', 'left', 'below', 'above'] as const).filter((side) => side !== now)];
+		const others = placed.direction === 'down' ? (['right', 'left', 'below', 'above'] as const) : (['below', 'above', 'right', 'left'] as const);
+		const options = [now, ...others.filter((side) => side !== now)];
 		let best: { rect: Rect; side: LabelSide; cost: number } | null = null;
 		// Broken into more lines it may stand clear of what it would lie on.
 		const slim = labelSize(byId.get(one.id)!, 62, sizeOf);
 		for (const size of slim.w < one.label.w - 8 ? [one.label, slim] : [one.label]) for (const side of options) {
-			for (const lift of side === 'right' || side === 'left' ? [0, -0.35, 0.35] : [0]) {
-				const rect = labelRect(one.x, one.y, one.w, one.h, size, side, width);
+			for (const lift of side === 'right' || side === 'left' ? [0, -0.24, 0.24, -0.38, 0.38] : [0]) {
+				const rect = labelRect(byId.get(one.id)!.form, one.x, one.y, one.w, one.h, size, side, width);
 				rect.y += lift * (size.h + one.h);
 				let cost = (side === now ? 0 : 14) + (size === slim ? 12 : 0);
 				if (lift) cost += 4;
@@ -826,6 +907,7 @@ function settleLabels(shapes: readonly Shape[], placed: Places & { width: number
 					if (other.label.side !== 'inside') cost += overlap(rect, other.label) * 1.5;
 				}
 				cost += trail.inside(rect.x - 2, rect.y - 1, rect.w + 4, rect.h + 2) * 8;
+				for (const tip of tips) cost += overlap(rect, tip) * 0.6;
 				if (!best || cost < best.cost) best = { rect, side, cost };
 			}
 		}
