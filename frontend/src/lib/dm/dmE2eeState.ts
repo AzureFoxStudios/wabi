@@ -180,6 +180,11 @@ async function deviceHasKey(): Promise<boolean> {
 	return !refusal;
 }
 
+/** One of the account's devices was removed: where this one was refused a key, it asks again. */
+export async function askForKeyAgain(): Promise<void> {
+	if (whyNoKeyHere()) await deviceHasKey();
+}
+
 /** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */
 export const worthAnotherLook = (status: E2eeRoomStatus | null, noKey: unknown): boolean => !status || (!noKey && !status.enabled && !status.serverReadableSelected);
 

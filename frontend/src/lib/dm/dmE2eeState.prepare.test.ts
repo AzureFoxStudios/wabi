@@ -25,7 +25,7 @@ mock.module('$lib/e2ee', () => ({
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { askForKeyAgain, cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 const { dmEncryptionError } = await import('./dmConversationCopy');
 
 let heard: Array<E2eeRoomStatus | null> = [];
@@ -116,6 +116,21 @@ test('a device that gets no key: what needs none is open, the rest says why, and
 	answers = [encrypted];
 	await prepareNewConversationEncryption('dm-1');
 	expect(whyNoKeyHere()).toBeNull();
+});
+
+test('once another device was removed, one that was refused asks again and every view hears it; one that has a key asks nothing', async () => {
+	let asked = 0;
+	device = async () => { asked += 1; throw new Error('E2EE devices are limited to 8 active devices per account'); };
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	heard = [];
+	await askForKeyAgain();
+	expect([asked, heard.length, Boolean(whyNoKeyHere())]).toEqual([2, 0, true]);
+	device = async () => { asked += 1; };
+	await askForKeyAgain();
+	expect([asked, heard.length, whyNoKeyHere()]).toEqual([3, 1, null]);
+	await askForKeyAgain();
+	expect(asked).toBe(3);
 });
 
 test('looked at again by itself: what nobody knows yet, and what still waits for somebody', () => {

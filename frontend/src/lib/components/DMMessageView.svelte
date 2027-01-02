@@ -32,6 +32,7 @@
 	import { createRetentionPick } from '$lib/dm/retentionPick';
 	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
+	import { openDeviceList } from '$lib/e2eePlaces';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -127,6 +128,10 @@
 	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
 	// It cannot turn encryption on either, so it is not asked what that does to an AI.
 	$: noKey = whyNoKeyHere($e2eeStatusRevision);
+	// It got one after all, because another device was removed: this conversation looks again at once.
+	let wasRefused = false;
+	$: if (noKey) wasRefused = true;
+	else if (wasRefused) { wasRefused = false; looks.again(); if (channelId) void loadE2eeStatus(channelId); }
 	$: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
 	$: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
 	// The pause itself says that the check failed, so there is no second notice for it.
@@ -485,6 +490,7 @@
 						<p class="w-notice__title">{checkFailed ? checkFailed.title : sendGate.title}</p>
 						<p class="w-notice__text">{#if checkFailed}{checkFailed.text}{:else}{sendGate.text}{#if sendGate.detail}{' '}<span class="dm-gate-detail">{sendGate.detail}</span>{/if}{/if}</p>
 						<div class="w-notice__actions">
+							{#if checkFailed?.devicesFull}<button type="button" class="w-btn w-btn--sm w-btn--primary" on:click={openDeviceList}>{$_('device_keys.full_button')}</button>{/if}
 							{#each gateActions as action (action.id)}
 								<button
 									type="button"

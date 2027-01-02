@@ -12852,7 +12852,7 @@
     "this_device": "Este dispositivo",
     "dates": "Última apertura: {opened} · añadido: {added}",
     "fingerprint": "Huella de la clave",
-    "removing": "Un dispositivo que quitas deja de recibir las claves de los mensajes nuevos. No se puede deshacer, y ese dispositivo crea una clave nueva si vuelve a abrir Wabi. Tus conversaciones piden actualizar la clave antes de enviar el siguiente mensaje.",
+    "removing": "Un dispositivo que quitas deja de recibir las claves de los mensajes nuevos. No se puede deshacer, y ese dispositivo crea una clave nueva si vuelve a abrir Wabi. Los mensajes anteriores que no había abierto siguen cerrados allí. Tus conversaciones piden actualizar la clave antes de enviar el siguiente mensaje.",
     "remove_stale": "{count, plural, one {Quitar # sin abrir en {days} días} other {Quitar # sin abrir en {days} días}}",
     "remove_others": "Quitar los otros {count} dispositivos",
     "remove_others_ask": "Quitar todos los demás dispositivos…",
@@ -12865,7 +12865,17 @@
     "unknown": "desconocida",
     "today": "hoy",
     "yesterday": "ayer",
-    "days_ago": "hace {count} días"
+    "days_ago": "hace {count} días",
+    "full_title": "Este dispositivo todavía no tiene clave",
+    "full_text": "Otros {count} dispositivos de tu cuenta ya tienen una, y ese es el máximo. Quita uno que ya no uses y este recibirá su clave. No se ha enviado nada.",
+    "full_button": "Elegir cuál quitar",
+    "full_send": "Este dispositivo todavía no tiene clave: otros {count} dispositivos de tu cuenta ya tienen una, y ese es el máximo. Quita uno que ya no uses en Ajustes › Privacidad y seguridad › Este dispositivo. No se ha enviado nada.",
+    "full_edit": "Este dispositivo todavía no tiene clave: otros {count} dispositivos de tu cuenta ya tienen una, y ese es el máximo. Quita uno que ya no uses en Ajustes › Privacidad y seguridad › Este dispositivo. El mensaje no ha cambiado.",
+    "list_full": "Los {count} lugares están ocupados. Quita un dispositivo que ya no uses y este recibirá su clave. Arriba está el que llevas más tiempo sin abrir.",
+    "place_near_end": "Este dispositivo ocupa el lugar {place} de {count} para las claves de tus dispositivos. Cuando estén todos ocupados, un dispositivo nuevo no podrá usar los chats con cifrado experimental hasta que quites uno.",
+    "place_last": "Este dispositivo ocupa el último de los {count} lugares para las claves de tus dispositivos. Un dispositivo nuevo no podrá usar los chats con cifrado experimental hasta que quites uno.",
+    "see_devices": "Ver tus dispositivos",
+    "other_window": "Los ajustes se abren en la ventana principal: Privacidad y seguridad › Este dispositivo."
   },
   "downtime": {
     "title": "Se actualiza a las {time}",

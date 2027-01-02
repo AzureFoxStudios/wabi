@@ -1,0 +1,78 @@
+/** An account has eight places for device keys. A device that gets one of the last says so, once, and leads to their list. */
+import { beforeEach, expect, mock, test } from 'bun:test';
+import { addMessages, init } from 'svelte-i18n';
+import en from './i18n/locales/en.json';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
+
+const SERVER = 'https://wabi.test';
+const store = new Map<string, string>();
+Object.assign(globalThis, { localStorage: {
+	getItem: (key: string) => store.get(key) ?? null,
+	setItem: (key: string, value: string) => { store.set(key, value); },
+	removeItem: (key: string) => { store.delete(key); }
+} });
+let account = 1;
+mock.module('$app/environment', () => ({ browser: true }));
+mock.module('$lib/authSession', () => ({
+	keyOfAccount: () => null, onAuthSessionCleared: () => () => {},
+	getAuthToken: () => `e30.${Buffer.from(JSON.stringify({ sub: account })).toString('base64url')}.sig`
+}));
+mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
+mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
+const said: { message: string; action?: string; onAction?: () => void }[] = [];
+mock.module('./toast', () => ({ toast: (message: string, options = {}) => { said.push({ message, ...options }); } }));
+
+/** What the server has: the others, and when this one was seen. */
+let others = 0, seen = 'now', asked: string[] = [];
+globalThis.fetch = (async (url: string, options?: RequestInit) => {
+	asked.push(`${options?.method ?? 'GET'} ${new URL(url).pathname}`);
+	if (options?.method === 'POST') {
+		const { deviceId } = JSON.parse(String(options.body));
+		return Response.json({ device: { deviceId, createdAt: 'now', lastSeenAt: seen } });
+	}
+	return Response.json({ devices: Array.from({ length: others + 1 }, (_, n) => ({ deviceId: `d_${n}`, encryptionPublicKey: 'AA==', signingPublicKey: 'AA==', revokedAt: null, lastSeenAt: 'now' })) });
+}) as typeof fetch;
+
+const { ensureE2eeDeviceRegistered, renameThisE2eeDevice } = await import('./e2ee');
+const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
+const added = async (beside: number) => { account += 1; others = beside; await ensureE2eeDeviceRegistered(); await settled(); };
+beforeEach(() => { said.length = 0; asked = []; seen = 'now'; });
+
+test('only the last places are worth a word, and the very last one says so', async () => {
+	await added(5);
+	expect(said).toEqual([]);
+	await added(6);
+	await added(7);
+	expect(said.map(({ message }) => message)).toEqual([
+		expect.stringContaining('This device takes place 7 of 8'),
+		expect.stringContaining('This device takes the last of 8 places')
+	]);
+});
+
+test('it is said once, and an older device neither says it nor asks for the list', async () => {
+	await added(7);
+	await renameThisE2eeDevice('Laptop');
+	await settled();
+	expect(said).toHaveLength(1);
+	expect(asked.filter((one) => one.startsWith('GET'))).toHaveLength(1);
+	asked = [];
+	seen = 'later';
+	await added(7);
+	expect([said.length, asked]).toEqual([1, ['POST /api/e2ee/devices']]);
+});
+
+test('its button opens Settings at the list; a window without Settings says where they are', async () => {
+	const page = new EventTarget(), tabs: string[] = [];
+	Object.assign(globalThis, { window: page });
+	await added(7);
+	const open = (event: Event) => { event.preventDefault(); tabs.push((event as CustomEvent).detail.tab); };
+	page.addEventListener('wabi:open-settings', open);
+	said[0].onAction?.();
+	page.removeEventListener('wabi:open-settings', open);
+	expect([tabs, said.length]).toEqual([['server'], 1]);
+	said[0].onAction?.();
+	expect(said[1].message).toContain('main window');
+	Reflect.deleteProperty(globalThis, 'window');
+});

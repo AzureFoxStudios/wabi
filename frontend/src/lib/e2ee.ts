@@ -346,7 +346,11 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 		identity = await loadLocalIdentity();
 		response = await postDevice(identity);
 	}
-	await responseJson(response);
+	const device = (await responseJson(response))?.device;
+	// New here: whoever takes one of the last places hears it. An older device was seen later than it was added.
+	if (device?.createdAt && device.createdAt === device.lastSeenAt) {
+		void import('./e2eePlaces').then(({ sayPlaceOnce }) => sayPlaceOnce(identity.deviceId)).catch(() => {});
+	}
 	return identity;
 }
 
@@ -391,12 +395,6 @@ export async function setAlbumsAgreement(channelId: string, agree: boolean): Pro
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ agree })
 	}));
-}
-
-export async function revokeCurrentE2eeDevice(): Promise<void> {
-	const identity = await loadLocalIdentity();
-	await responseJson(await authorizedFetch(`/api/e2ee/devices/${encodeURIComponent(identity.deviceId)}`, { method: 'DELETE' }));
-	deviceRegistrationSuccess.delete(e2eeClientRealmKey());
 }
 
 export type MyE2eeDevice = E2eeDeviceBundle & { fingerprint: string; current: boolean };
