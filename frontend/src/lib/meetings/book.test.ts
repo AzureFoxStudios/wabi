@@ -95,6 +95,25 @@ test('an answer without a signal shows at once, is kept and goes out later', asy
 	expect(mine()).toBe('yes');
 });
 
+test('what is pressed while an answer is on its way goes out right after it', async () => {
+	reply = () => list(meeting(), meeting({ meetingId: 'other' }));
+	connected.set(true);
+	await open();
+	sent.length = 0;
+	const ways: (() => void)[] = [];
+	reply = (path, body) => new Promise((done) => ways.push(() => done({ body: meeting({ meetingId: path.split('/')[2], answers: [{ userId: 1, coming: body.coming, lateMinutes: body.lateMinutes, atMillis: 1 }] }) })));
+	const [one, other] = meetingsIn(get(meetingBook), 'room');
+	press(one, 'yes');
+	await new Promise((done) => setTimeout(done, 5));
+	press(one, 'yes', 5);
+	press(other, 'no');
+	await settled();
+	expect(sent).toHaveLength(1);
+	for (let turn = 0; turn < 3; turn++) { ways.shift()?.(); await settled(); }
+	expect(sent.map(({ path, body }) => [path, body.coming, body.lateMinutes])).toEqual([['/room/m/answer', 'yes', 0], ['/room/m/answer', 'yes', 5], ['/room/other/answer', 'no', 0]]);
+	expect(get(meetingBook).pressed).toEqual({});
+});
+
 test('an answer the server will never take goes away, and it is said', async () => {
 	reply = () => list(meeting());
 	connected.set(true);

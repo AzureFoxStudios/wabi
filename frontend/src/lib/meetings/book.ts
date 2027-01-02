@@ -274,6 +274,8 @@ export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
 }
 
 let sending = false;
+/** Somebody pressed, or the connection came back, while answers were on their way: they go out once more right after. */
+let sendMore = false;
 let sendLater: ReturnType<typeof setTimeout> | undefined;
 /** Whoever has to be told that an answer did not count. What says so may come later than the refusal. */
 type Refused = (meeting: Meeting | undefined, error: MeetingError) => void;
@@ -285,8 +287,10 @@ export function onRefused(tell: Refused): () => void {
 	return () => { if (refused === tell) refused = null; };
 }
 async function send(): Promise<void> {
-	if (sending || !settle()) return;
+	if (sending) { sendMore = true; return; }
+	if (!settle()) return;
 	sending = true;
+	sendMore = false;
 	clearTimeout(sendLater);
 	const started = epoch;
 	let left = false;
@@ -303,11 +307,11 @@ async function send(): Promise<void> {
 		if (started !== epoch) break;
 		if (!done && !(error instanceof MeetingError && final(error.status))) { left = true; continue; }
 		if (done) put(done);
-		// Pressed again while this one was on its way: that one still has to go.
+		// Pressed again while this one was on its way: that one stays, and goes next.
 		if (book.pressed[id]?.pressedAtMillis === one.pressedAtMillis) {
 			const { [id]: _sent, ...rest } = book.pressed;
 			show({ pressed: rest });
-		} else if (book.pressed[id]) left = true;
+		}
 		keep({ [id]: one });
 		if (!done) {
 			const why: Parameters<Refused> = [book.meetings.find((meeting) => meeting.meetingId === id), error as MeetingError];
@@ -316,7 +320,7 @@ async function send(): Promise<void> {
 		}
 	}
 	sending = false;
-	if (started !== epoch) return void send();
+	if (started !== epoch || sendMore) return void send();
 	if (left) sendLater = setTimeout(() => void send(), TRY_AGAIN_MS);
 }
 
