@@ -98,9 +98,11 @@ mod tests {
 
     #[test]
     fn a_gallery_takes_from_an_ai_what_its_page_shows() {
-        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../frontend/src/lib");
+        // Written out in full: a check of ours looks for these paths, so that a change there starts this test.
+        let page = ["../../../frontend/src/lib/galleryFilter.ts", "../../../frontend/src/lib/shaders/shaderFile.ts"]
+            .map(|file| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)));
         // A container build copies only the server's own folders.
-        let (Ok(page), Ok(shaders)) = (std::fs::read_to_string(lib.join("galleryFilter.ts")), std::fs::read_to_string(lib.join("shaders/shaderFile.ts"))) else { return };
+        let [Ok(page), Ok(shaders)] = page else { return };
         let page = page + &shaders;
         let mut shown: Vec<&str> = page.split("new Set([").skip(1)
             .flat_map(|list| list.split("])").next().unwrap().split(',').map(|one| one.trim().trim_matches('\'')))
